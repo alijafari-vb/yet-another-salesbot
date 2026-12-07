@@ -1,10 +1,20 @@
 <?php
 use Faoxima\Admin\Web\Support\Icons;
+
+$levelFeedback = $_SESSION['user_agent_feedback'] ?? null;
+if (($levelFeedback[0] ?? null) === (string) $user['id']) {
+    unset($_SESSION['user_agent_feedback']);
+} else {
+    $levelFeedback = null;
+}
 ?>
 
 <div class="user-profile-settings">
-    <section class="user-profile-card" aria-labelledby="profile-terms-title">
+    <section class="user-profile-card" id="profile-terms" aria-labelledby="profile-terms-title">
         <h2 id="profile-terms-title"><?= Icons::icon('user-tag') ?> سطح کاربری و تخفیف</h2>
+        <?php if ($levelFeedback): ?>
+            <p class="user-profile-feedback" data-result="<?= $levelFeedback[1] ? 'ok' : 'error' ?>" role="status"><?= $escape($levelFeedback[2]) ?></p>
+        <?php endif; ?>
         <dl class="user-profile-facts">
             <div><dt>سطح کاربری</dt><dd><?= $escape($agent_display) ?></dd></div>
             <div><dt>تخفیف اختصاصی</dt><dd><?= $num((int) ($user['pricediscount'] ?? 0)) ?>٪</dd></div>

@@ -9,7 +9,11 @@ app_user=${APP_USER:-rbphp_dcf6a4bf6086}
 php=${PHP_BIN:-/usr/bin/php8.3}
 service=${FPM_SERVICE:-php8.3-fpm}
 oldest=ce8f7737b01357bd3c67efffeb9170a16c83aeea
+workspace_base=5ff56945eb69201e94ec97a9c97a7cc9e8e4b40c
 bases=(
+    13f06030ed4666227799152e8a7d370b8b1ec07e
+    6cecd6b8e60c5a12f003f546a961cd4f3e88d308
+    904af614c005f6ec07d5f57647bbb81035d237ee
     f791110b867461ca8245f06321f91ae5188c27b2
     96b2b2f3f4c43611f447de231954b63f3c1100f6
     380ddb6561f3cd106e3d3de255cfb027cf6d96d0
@@ -35,13 +39,19 @@ patch=$backup/update.patch
 cd "$app"
 # Existing installations can have a local table.php. Apply schema changes below.
 git -C "$src" diff --name-only -z --no-renames "$oldest" "$target" -- panel src > "$backup/paths"
+if git -C "$src" cat-file -e "$workspace_base^{commit}" 2>/dev/null; then
+    bases+=("$workspace_base")
+    # Include files shipped only by the alternative workspace release.
+    git -C "$src" diff --name-only -z --no-renames --diff-filter=D "$workspace_base" "$target" -- panel src >> "$backup/paths"
+    LC_ALL=C sort -zu -o "$backup/paths" "$backup/paths"
+fi
 test -s "$backup/paths"
 : > "$backup/originals"
 : > "$backup/added"
 : > "$backup/expected"
 
 while IFS= read -r -d '' path; do
-    dest=$(git -C "$src" rev-parse --verify "$target:$path")
+    dest=$(git -C "$src" rev-parse --verify "$target:$path" 2>/dev/null) || dest=missing
     parent=$(realpath -m -- "$(dirname "$path")")
     [[ "$parent" = "$PWD" || "$parent" = "$PWD/"* ]] && [[ ! -L "$path" ]] || { echo "Unsafe path: $path" >&2; exit 1; }
     current=missing
@@ -63,7 +73,7 @@ while IFS= read -r -d '' path; do
     else
         printf '%s\0' "$path" >> "$backup/originals"
     fi
-    if [[ $path = *.php ]]; then git -C "$src" show "$target:$path" | as_app "$php" -l >/dev/null; fi
+    if [[ $path = *.php && $dest != missing ]]; then git -C "$src" show "$target:$path" | as_app "$php" -l >/dev/null; fi
 done < "$backup/paths"
 
 if [[ -s $patch ]]; then
@@ -89,6 +99,10 @@ if [[ -s $patch ]]; then
 fi
 
 while IFS=$'\t' read -r expected path; do
+    if [[ $expected = missing ]]; then
+        [[ ! -e "$path" && ! -L "$path" ]] || { echo "Verification failed: $path" >&2; exit 1; }
+        continue
+    fi
     [[ $(git hash-object --no-filters "$path") = "$expected" ]] || { echo "Verification failed: $path" >&2; exit 1; }
 done < "$backup/expected"
 as_app "$php" -d display_errors=0 > "$backup/schema.log" <<'PHP'

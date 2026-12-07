@@ -173,11 +173,30 @@ final class UserRequest
                 exit;
             }
             if ($act === 'user_agent' && $targetUid !== '') {
-                $agent = (string)($_POST['agent'] ?? '');
+                $agent = $_POST['agent'] ?? '';
+                $saved = false;
+                $message = 'یک سطح کاربری معتبر انتخاب کنید.';
                 if (in_array($agent, ['f', 'n', 'n2'], true)) {
-                    \Faoxima\Core\Database\Db::update("user", "agent", $agent, "id", $targetUid);
+                    try {
+                        $change = $pdo->prepare('UPDATE user SET agent = ? WHERE id = ? AND agent <=> ?');
+                        $change->execute([$agent, $user['id'], $user['agent']]);
+                        $saved = $change->rowCount() === 1;
+                        if (!$saved) {
+                            $actual = $pdo->prepare('SELECT agent FROM user WHERE id = ?');
+                            $actual->execute([$user['id']]);
+                            $saved = $actual->fetchColumn() === $agent;
+                        }
+                        if ($saved) {
+                            \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('user', 'id', (string) $user['id']);
+                        }
+                        $message = $saved ? 'سطح کاربری ذخیره شد.' : 'سطح کاربری در این فاصله تغییر کرده است. دوباره بررسی کنید.';
+                    } catch (Throwable $error) {
+                        error_log('[user level] ' . $error->getCode());
+                        $message = 'ذخیرهٔ سطح کاربری ممکن نشد. دوباره تلاش کنید.';
+                    }
                 }
-                header('Location: ' . UserProfile::url($targetUid, $listContext, 'settings'), true, 303);
+                $_SESSION['user_agent_feedback'] = [(string) $user['id'], $saved, $message];
+                header('Location: ' . UserProfile::url($targetUid, $listContext, 'settings', '#profile-terms'), true, 303);
                 exit;
             }
             if ($act === 'user_message' && $targetUid !== '') {

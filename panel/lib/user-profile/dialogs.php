@@ -82,7 +82,7 @@
             </div>
             <div class="form-group">
                 <label class="form-label" for="add_d_vt">نوع تخفیف</label>
-                <select id="add_d_vt" name="value_type" class="form-control" data-discount-money="add_d_price">
+                <select id="add_d_vt" name="value_type" class="form-control" data-discount-money="add_d_price" data-native-select>
                     <option value="percent">درصدی</option>
                     <option value="amount">مبلغی (تومان)</option>
                     <option value="free">رایگان</option>
@@ -90,7 +90,7 @@
             </div>
             <div class="form-group">
                 <label class="form-label" for="modal-user-discount-section">بخش کد</label>
-                <select id="modal-user-discount-section" name="section" class="form-control">
+                <select id="modal-user-discount-section" name="section" class="form-control" data-native-select>
                     <option value="all">همه بخش‌ها</option>
                     <option value="buy">خرید</option>
                     <option value="extend">تمدید</option>
@@ -155,13 +155,14 @@
             <input type="hidden" name="_action" value="user_agent">
             <div class="form-group">
                 <label class="form-label" for="modal-change-agent-agent">انتخاب سطح</label>
-                <select id="modal-change-agent-agent" name="agent" class="form-control">
+                <select id="modal-change-agent-agent" name="agent" class="form-control" data-native-select required>
+                    <?php if (!in_array($user['agent'], ['f', 'n', 'n2'], true)): ?><option value="" selected disabled>سطح کاربری را انتخاب کنید</option><?php endif; ?>
                     <option value="f"  <?php if ($user['agent']=='f')  echo 'selected'; ?>>کاربر عادی</option>
                     <option value="n"  <?php if ($user['agent']=='n')  echo 'selected'; ?>>نماینده معمولی</option>
                     <option value="n2" <?php if ($user['agent']=='n2') echo 'selected'; ?>>نماینده پیشرفته</option>
                 </select>
             </div>
-            <button type="submit" class="btn btn-soft-purple btn-block">تغییر سطح</button>
+            <button type="submit" class="btn btn-primary btn-block">ذخیرهٔ سطح</button>
         </form>
     </div>
 </dialog>
@@ -201,7 +202,7 @@
             </div>
             <div class="form-group">
                 <label class="form-label" for="eu_d_vt">نوع تخفیف</label>
-                <select id="eu_d_vt" name="value_type" class="form-control" data-discount-money="eu_d_price">
+                <select id="eu_d_vt" name="value_type" class="form-control" data-discount-money="eu_d_price" data-native-select>
                     <option value="percent">درصدی</option>
                     <option value="amount">مبلغی (تومان)</option>
                     <option value="free">رایگان</option>
@@ -209,7 +210,7 @@
             </div>
             <div class="form-group">
                 <label class="form-label" for="eu_d_section">بخش کد</label>
-                <select id="eu_d_section" name="section" class="form-control">
+                <select id="eu_d_section" name="section" class="form-control" data-native-select>
                     <option value="all">همه بخش‌ها</option>
                     <option value="buy">خرید</option>
                     <option value="extend">تمدید</option>
