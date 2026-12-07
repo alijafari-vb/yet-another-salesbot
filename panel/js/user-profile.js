@@ -70,19 +70,22 @@
         const output = preview.querySelector('output');
         amount.addEventListener('input', () => {
             const digits = money?.rawValue(amount) ?? amount.value;
-            const value = Number(digits);
-            const balance = Number(form.dataset.balance);
-            const debit = form.dataset.walletAdjustment === 'debit';
-            const next = debit ? balance - value : balance + value;
-            const valid = digits.length <= 10 && Number.isSafeInteger(value) && value > 0 && Number.isSafeInteger(next);
-            const error = !valid && amount.value !== '' ? 'مبلغ معتبر وارد کنید.'
-                : debit && value > balance ? 'موجودی برای این کسر کافی نیست.' : '';
+            const valid = /^\d{1,10}$/.test(digits) && Number(digits) > 0;
+            const error = !valid && amount.value !== '' ? 'مبلغ معتبر وارد کنید.' : '';
             amount.setCustomValidity(error);
-            preview.hidden = !valid && !error;
-            if (!preview.hidden) {
-                label.hidden = error !== '';
-                output.value = error || `${figure.format(next)} تومان`;
-                output.dataset.negative = String(error !== '' || next < 0);
+            preview.hidden = !valid && error === '';
+            if (error) {
+                label.hidden = true;
+                output.value = error;
+                output.dataset.negative = 'true';
+            } else if (valid) {
+                const value = BigInt(digits);
+                const balance = BigInt(form.dataset.balance);
+                const next = balance + (form.dataset.walletAdjustment === 'debit' ? -value : value);
+                label.hidden = false;
+                label.textContent = next < 0n ? 'بدهی احتمالی پس از ثبت' : 'ماندهٔ احتمالی پس از ثبت';
+                output.value = `${figure.format(next < 0n ? -next : next)} تومان`;
+                output.dataset.negative = String(next < 0n);
             }
         });
     });

@@ -41,13 +41,13 @@
         </form>
     </div>
 </dialog>
-<?php if ($profileView === 'wallet' && $balance > 0): ?>
-<dialog id="modal-low-balance" class="user-profile-dialog" aria-labelledby="modal-low-balance-title">
+<dialog id="modal-low-balance" class="user-profile-dialog" aria-labelledby="modal-low-balance-title" aria-describedby="wallet-debit-hint">
     <div class="modal-box">
         <div class="modal-head">
             <span class="modal-head__title" id="modal-low-balance-title">کسر موجودی کاربر</span>
             <button type="button" class="modal-close" data-profile-close aria-label="بستن">&times;</button>
         </div>
+        <p id="wallet-debit-hint" class="user-profile-muted">کسر مبلغی بیشتر از مانده، برای کاربر بدهی ثبت می‌کند. اگر حساب بدهی داشته باشد، مبلغ کسر به بدهی اضافه می‌شود.</p>
         <form action="<?= $escape($profileAction) ?>" method="post" data-wallet-adjustment="debit" data-balance="<?= $balance ?>">
             <input type="hidden" name="_csrf" value="<?php echo htmlspecialchars($_csrf, ENT_QUOTES, 'UTF-8'); ?>">
             <input type="hidden" name="_action" value="user_balance_lower">
@@ -61,11 +61,10 @@
                 <input type="text" id="modal-low-balance-pricelow" name="pricelow" class="form-control" data-money placeholder="مثلا 10000" required>
             </div>
             <p class="user-profile-wallet-preview" hidden><span>ماندهٔ احتمالی پس از ثبت</span> <output></output></p>
-            <button type="submit" class="btn btn-soft-warning btn-block">کسر موجودی</button>
+            <button type="submit" class="btn btn-soft-warning btn-block">ثبت کسر موجودی</button>
         </form>
     </div>
 </dialog>
-<?php endif; ?>
 <?php endif; ?>
 <?php if ($profileView === 'settings'): ?>
 <dialog id="modal-user-discount" class="user-profile-dialog" aria-labelledby="modal-user-discount-title">

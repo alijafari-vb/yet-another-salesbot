@@ -79,7 +79,7 @@ if (($profileMessageFeedback[0] ?? null) === $userId) {
     <link rel="stylesheet" href="css/user-profile.css?v=1">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/money-input.js?v=fx1" defer></script>
-    <script src="js/user-profile.js?v=1" defer></script>
+    <script src="js/user-profile.js?v=2" defer></script>
 </head>
 <body class="fx-user-detail">
 <section id="container">
@@ -118,6 +118,7 @@ if (($profileMessageFeedback[0] ?? null) === $userId) {
                     <div class="user-profile-hero-actions">
                         <?php if ($__hdr_can_manage_subscriptions && $profileView === 'overview'): ?>
                             <button type="button" class="btn btn-primary" data-profile-dialog="modal-add-balance" aria-haspopup="dialog"><?= Icons::icon('plus') ?> افزایش موجودی</button>
+                            <button type="button" class="btn btn-outline" data-profile-dialog="modal-low-balance" aria-haspopup="dialog"><?= Icons::icon('minus') ?> کسر موجودی</button>
                         <?php endif; ?>
                         <button type="button" class="btn btn-outline" data-profile-dialog="modal-send-msg" aria-haspopup="dialog"><?= Icons::icon('message') ?> ارسال پیام</button>
                     </div>

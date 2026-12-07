@@ -6,6 +6,7 @@ use Faoxima\Core\Database\SelectCache;
 use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Wallet\Balance\Balances;
 use PDO;
+use PDOException;
 use Throwable;
 use RuntimeException;
 
@@ -66,13 +67,31 @@ final class Ledger
                 }
                 return false;
             }
-            if ($direction === 'debit' && (int) $balance < $amount) {
-                throw new RuntimeException('insufficient_balance');
+            $next = (int) $balance + ($direction === 'debit' ? -$amount : $amount);
+            if (!is_int($next)) {
+                throw new RuntimeException('balance_out_of_range');
             }
-            $updated = $direction === 'credit' ? Balances::credit($pdo, $userId, $amount)
-                : (bool) (Balances::charge($pdo, $userId, $amount)['ok'] ?? false);
+            $update = $pdo->prepare('UPDATE user SET Balance = ? WHERE id = ?');
+            $update->bindValue(1, $next, PDO::PARAM_INT);
+            $update->bindValue(2, $userId, PDO::PARAM_STR);
+            try {
+                $updated = $update->execute();
+            } catch (PDOException $error) {
+                if ($error->getCode() === '22003') {
+                    throw new RuntimeException('balance_out_of_range', 0, $error);
+                }
+                throw $error;
+            }
+            if (!$updated) {
+                throw new RuntimeException('adjustment_failed');
+            }
+            // Some installations use SQL modes that clamp out-of-range values.
+            $stored = Balances::read($pdo, $userId);
+            if ($stored === false || (int) $stored !== $next) {
+                throw new RuntimeException('balance_out_of_range');
+            }
             $category = $direction === 'credit' ? 'admin_credit' : 'admin_debit';
-            if (!$updated || !self::record($pdo, $userId, $direction, $amount, $category, $reason, $operation, 'admin', $adminId)) {
+            if (!self::record($pdo, $userId, $direction, $amount, $category, $reason, $operation, 'admin', $adminId)) {
                 throw new RuntimeException('adjustment_failed');
             }
             return true;

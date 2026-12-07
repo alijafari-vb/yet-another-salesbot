@@ -164,7 +164,7 @@ final class UserRequest
                 } catch (Throwable $error) {
                     $_SESSION['wallet_adjustment_feedback'] = ['user' => $targetUid, 'ok' => false, 'message' => match ($error->getMessage()) {
                         'invalid_adjustment' => 'مبلغ معتبر و دلیل تغییر موجودی را وارد کنید.',
-                        'insufficient_balance' => 'موجودی کاربر برای این کسر کافی نیست.',
+                        'balance_out_of_range' => 'ماندهٔ نهایی خارج از محدودهٔ قابل ثبت است. مبلغ کوچک‌تری وارد کنید.',
                         'adjustment_conflict' => 'این شمارهٔ درخواست قبلاً با اطلاعات دیگری ثبت شده است.',
                         default => 'ثبت تغییر موجودی تأیید نشد. سوابق کیف پول را بررسی کنید.',
                     }];

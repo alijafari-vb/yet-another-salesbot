@@ -18,10 +18,6 @@ if (($walletFeedback['user'] ?? null) === $userId) {
     </div>
     <div class="user-profile-actions">
         <button type="button" class="btn btn-primary" data-profile-dialog="modal-add-balance" aria-haspopup="dialog"><?= Icons::icon('plus') ?> افزایش موجودی</button>
-        <?php if ($balance > 0): ?>
-            <button type="button" class="btn btn-outline" data-profile-dialog="modal-low-balance" aria-haspopup="dialog"><?= Icons::icon('minus') ?> کسر موجودی</button>
-        <?php else: ?>
-            <p class="user-profile-muted">کسر موجودی با ماندهٔ مثبت در دسترس است.</p>
-        <?php endif; ?>
+        <button type="button" class="btn btn-outline" data-profile-dialog="modal-low-balance" aria-haspopup="dialog"><?= Icons::icon('minus') ?> کسر موجودی</button>
     </div>
 </section>

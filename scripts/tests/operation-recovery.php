@@ -7,6 +7,7 @@ use Faoxima\Services\Subscriptions\InvoiceDeletion;
 use Faoxima\Services\Subscriptions\RelocationPolicy;
 use Faoxima\Services\Subscriptions\TrafficTrend;
 use Faoxima\Telegram\Runtime\WebhookDelivery;
+use Faoxima\Wallet\Balance\Balances;
 use Faoxima\Wallet\Ledger\Ledger;
 
 require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
@@ -24,7 +25,7 @@ $pdo = new PDO($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_T
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
 ]);
 $pdo->exec("CREATE TEMPORARY TABLE user (id VARCHAR(40) PRIMARY KEY, Balance INT)");
-$pdo->exec("INSERT INTO user VALUES ('10', 1000), ('20', 800)");
+$pdo->exec("INSERT INTO user VALUES ('10', 1000), ('20', 800), ('30', 75), ('40', 0)");
 $pdo->exec("CREATE TEMPORARY TABLE setting (redis_enabled VARCHAR(10))");
 $pdo->exec("INSERT INTO setting VALUES ('off')");
 $pdo->exec("CREATE TEMPORARY TABLE wallet_ledger (id INT AUTO_INCREMENT PRIMARY KEY, id_user VARCHAR(40), direction VARCHAR(10),
@@ -34,6 +35,37 @@ $ref = 'abababababababababababababababab';
 expect(Ledger::adjustByAdmin($pdo, '10', '99', 'debit', 125, 'Fixture', $ref), 'Adjustment was applied');
 expect(!Ledger::adjustByAdmin($pdo, '10', '99', 'debit', 125, 'Fixture', $ref), 'Retry must replay');
 expect((int) $pdo->query("SELECT Balance FROM user WHERE id = '10'")->fetchColumn() === 875, 'Replay must not mutate balance');
+
+$debtRef = str_repeat('2', 32);
+expect(Ledger::adjustByAdmin($pdo, '30', '99', 'debit', 100, 'Debt fixture', $debtRef), 'The administrator can debit more than the positive balance');
+expect(!Ledger::adjustByAdmin($pdo, '30', '99', 'debit', 100, 'Debt fixture', $debtRef)
+    && (int) Balances::read($pdo, '30') === -25, 'A replay does not add the same debt twice');
+$entry = $pdo->query("SELECT amount, balance_after, category, description, ref_id FROM wallet_ledger WHERE id_order = '$debtRef'")->fetch(PDO::FETCH_ASSOC);
+expect((int) $entry['amount'] === 100 && (int) $entry['balance_after'] === -25
+    && $entry['category'] === 'admin_debit' && $entry['description'] === 'Debt fixture' && $entry['ref_id'] === '99',
+    'The ledger tracks the full debit, negative balance, reason and administrator');
+expect(Ledger::adjustByAdmin($pdo, '30', '99', 'debit', 20, 'Increase debt', str_repeat('3', 32))
+    && (int) Balances::read($pdo, '30') === -45, 'Further debits increase existing debt');
+expect(Ledger::adjustByAdmin($pdo, '30', '99', 'credit', 10, 'Repay debt', str_repeat('4', 32))
+    && (int) Balances::read($pdo, '30') === -35, 'An admin credit reduces existing debt');
+expect(Ledger::adjustByAdmin($pdo, '40', '99', 'debit', 1, 'Starting from zero', str_repeat('5', 32))
+    && (int) Balances::read($pdo, '40') === -1, 'Administrative debits work at zero');
+expect(!Balances::charge($pdo, '40', 1)['ok'] && !Balances::charge($pdo, '20', 801)['ok']
+    && (int) Balances::read($pdo, '20') === 800, 'Regular wallet charges retain their balance guard');
+
+$sqlMode = $pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+$pdo->exec("SET SESSION sql_mode = ''");
+try {
+    Ledger::adjustByAdmin($pdo, '40', '99', 'debit', 2147483648, 'Overflow fixture', str_repeat('6', 32));
+    throw new LogicException('Out-of-range adjustment unexpectedly succeeded');
+} catch (RuntimeException $error) {
+    expect($error->getMessage() === 'balance_out_of_range', 'The adjustment rejects a database-clamped balance');
+} finally {
+    $pdo->prepare('SET SESSION sql_mode = ?')->execute([$sqlMode]);
+}
+expect((int) Balances::read($pdo, '40') === -1 && (int) $pdo->query("SELECT COUNT(*) FROM wallet_ledger WHERE id_user = '40'")->fetchColumn() === 1,
+    'Overflow is rejected without changing the balance or creating a ledger row');
+
 $pdo->exec("CREATE TEMPORARY TABLE Payment_report (id INT PRIMARY KEY, id_user VARCHAR(40), id_order VARCHAR(64), price INT,
     payment_Status VARCHAR(30), direct_payment_done INT, id_invoice VARCHAR(200))");
 $pdo->exec("CREATE TEMPORARY TABLE payment_fulfillment (id_order VARCHAR(64), state VARCHAR(30))");
@@ -49,7 +81,7 @@ $pdo->exec("INSERT INTO service_other VALUES (123, '10', 'paid-account', 'change
 expect(InvoiceDeletion::selected($pdo, ['live', 'abandoned', 'foreign'], '10') === 1, 'Only the owner’s unfulfilled draft can be deleted');
 expect((int) $pdo->query("SELECT COUNT(*) FROM invoice")->fetchColumn() === 2, 'Live and foreign orders survive');
 
-$pdo->exec("ALTER TABLE wallet_ledger ADD CONSTRAINT reject_fixture_credit CHECK (direction <> 'credit')");
+$pdo->exec("ALTER TABLE wallet_ledger ADD CONSTRAINT reject_fixture_credit CHECK (id_user <> '10' OR direction <> 'credit')");
 try {
     Ledger::adjustByAdmin($pdo, '10', '99', 'credit', 125, 'Fixture', str_repeat('1', 32));
     throw new LogicException('Ledger write unexpectedly succeeded');
@@ -57,6 +89,14 @@ try {
     expect($error->getMessage() === 'adjustment_failed', 'Ledger failure is recognized');
 }
 expect((int) $pdo->query("SELECT Balance FROM user WHERE id = '10'")->fetchColumn() === 875, 'Ledger failure rolls the balance back');
+$pdo->exec("ALTER TABLE wallet_ledger ADD CONSTRAINT reject_fixture_debt CHECK (balance_after >= -50)");
+try {
+    Ledger::adjustByAdmin($pdo, '30', '99', 'debit', 20, 'Rejected debt fixture', str_repeat('7', 32));
+    throw new LogicException('Ledger debt check unexpectedly succeeded');
+} catch (RuntimeException $error) {
+    expect($error->getMessage() === 'adjustment_failed', 'A failed debt ledger write is recognized');
+}
+expect((int) Balances::read($pdo, '30') === -35, 'A failed ledger write also rolls back the debt');
 
 $pdo->exec("CREATE TEMPORARY TABLE admin_login_attempt (client_key CHAR(64), window_started INT, attempts SMALLINT, PRIMARY KEY (client_key, window_started))");
 for ($n = 0; $n < 12; $n++) {
