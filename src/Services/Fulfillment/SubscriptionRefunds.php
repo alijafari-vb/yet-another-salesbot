@@ -292,15 +292,66 @@ final class SubscriptionRefunds
     public static function automaticQuote(PDO $pdo, array $invoice, array $live): ?int
     {
         $now = time();
-        if (($live['expire'] ?? 0) > 0 && (int) $live['expire'] <= $now) {
-            return 0;
-        }
         // Avoid making a proposal obsolete every second while the administrator reads it.
-        return self::automaticAmount($pdo, $invoice, $live, intdiv($now, 60) * 60);
+        return self::calculateAutomaticAmount($pdo, $invoice, $live, intdiv($now, 60) * 60, $now);
     }
 
     public static function automaticAmount(PDO $pdo, array $invoice, array $live, int $now): ?int
     {
+        return self::calculateAutomaticAmount($pdo, $invoice, $live, $now);
+    }
+
+    private static function isRebeccaPanel(array $invoice, array $live): bool
+    {
+        if (array_key_exists('rebecca_refund_evidence', $live)) {
+            return true;
+        }
+        if (empty($invoice['Service_location'])) {
+            return false;
+        }
+        $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
+        return ($panel['type'] ?? '') === 'rebecca';
+    }
+
+    private static function rebeccaRefundState(array $invoice, array $live): ?array
+    {
+        // Legacy server-side providers can supply explicit typed values. The native driver always supplies evidence.
+        $evidence = array_key_exists('rebecca_refund_evidence', $live) ? $live['rebecca_refund_evidence'] : [
+            'username' => $live['username'] ?? $invoice['username'],
+            'status' => $live['status'] ?? null,
+            'usage_bytes' => $live['used_traffic'] ?? null,
+            'data_limit' => $live['data_limit'] ?? null,
+            'expire' => $live['expire'] ?? null,
+        ];
+        $id = ServiceSearch::numericId($live['panel_user_id'] ?? null);
+        $cached = ServiceSearch::cachedPanelUserId($invoice);
+        if (($evidence['username'] ?? null) !== $invoice['username'] || $id === null || ($cached !== null && $id !== $cached)
+            || !in_array($evidence['status'] ?? null, ['active', 'expired', 'limited', 'disabled'], true)
+            || !is_int($evidence['usage_bytes'] ?? null) || $evidence['usage_bytes'] <= 0
+            || !is_int($evidence['data_limit'] ?? null) || $evidence['data_limit'] < 0
+            || !is_int($evidence['expire'] ?? null) || $evidence['expire'] < 0) {
+            return null;
+        }
+        return [
+            'status' => $evidence['status'],
+            'used_traffic' => $evidence['usage_bytes'],
+            'data_limit' => $evidence['data_limit'],
+            'expire' => $evidence['expire'],
+        ];
+    }
+
+    private static function calculateAutomaticAmount(PDO $pdo, array $invoice, array $live, int $now, ?int $quoteTime = null): ?int
+    {
+        $rebecca = self::isRebeccaPanel($invoice, $live)
+            && !(($live['status'] ?? '') === 'on_hold' && self::isStock($pdo, $invoice));
+        if ($rebecca) {
+            $live = self::rebeccaRefundState($invoice, $live);
+            if ($live === null) {
+                return null;
+            }
+        } elseif ($quoteTime !== null && ($live['expire'] ?? 0) > 0 && (int) $live['expire'] <= $quoteTime) {
+            return 0;
+        }
         if (($invoice['bottype'] ?? '') === \Faoxima\Admin\Reporting\ManualSales::INVOICE_TYPE
             || !in_array($live['status'] ?? '', ['active', 'on_hold', 'expired', 'limited', 'disabled'], true)) {
             return null;
@@ -313,7 +364,7 @@ final class SubscriptionRefunds
         $stmt->execute([$invoice['id_user'], $invoice['username'], $invoice['id_invoice']]);
         $events = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $price = max(0, (int) $invoice['price_product']);
-        $days = (float) ($invoice['Service_time'] ?? 0);
+        $term = $invoice['Service_time'] ?? 0;
         $renewedAt = null;
         foreach ($events as $event) {
             if ($event['type'] !== 'extend_user') {
@@ -337,7 +388,7 @@ final class SubscriptionRefunds
                 return null;
             }
             $price = max(0, (int) $event['price']);
-            $days = (float) $terms['Service_time'];
+            $term = $terms['Service_time'];
             $renewedAt = $settledAt;
         }
         foreach ($events as $event) {
@@ -357,6 +408,15 @@ final class SubscriptionRefunds
         }
         $limit = (int) ($live['data_limit'] ?? 0);
         $expire = (int) ($live['expire'] ?? 0);
+        $days = (float) $term;
+        if ($rebecca && $expire > 0) {
+            if (!is_numeric($term) || !is_finite($days) || $days <= 0) {
+                return null;
+            }
+            if ($quoteTime !== null && $expire <= $quoteTime) {
+                return 0;
+            }
+        }
         if ($limit <= 0 && $expire <= 0) {
             return null;
         }
@@ -431,6 +491,10 @@ final class SubscriptionRefunds
         $id = (int) $request['id'];
         $invoiceId = $request['id_invoice'];
         $national = ($request['request_kind'] ?? '') === 'national';
+        $resuming = $request['status'] === 'processing';
+        $freshRebeccaAutomatic = false;
+        $approvedPanel = null;
+        $claimPanelUserId = null;
         $open = $national ? ['nm_refund_pending'] : self::OPEN_STATUS;
         if (SubscriptionInvoice::hasOpenTransfer($pdo, $invoiceId)) {
             return ['status' => 'busy'];
@@ -452,16 +516,18 @@ final class SubscriptionRefunds
                 $live = self::panelState($pdo, $provider, $invoice);
                 $liveId = ServiceSearch::numericId($live['panel_user_id'] ?? null);
                 $expected = ServiceSearch::numericId($request['panel_user_id'] ?? null) ?? ServiceSearch::cachedPanelUserId($invoice);
-                $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
-                if (($live['status'] ?? 'Unsuccessful') === 'Unsuccessful' || (($panel['type'] ?? '') === 'rebecca' && $liveId === null)) {
-                    return ['status' => 'panel_unavailable'];
+                $rebecca = self::isRebeccaPanel($invoice, $live);
+                $freshRebeccaAutomatic = $automatic && !$national && $rebecca;
+                $approvedPanel = $invoice['Service_location'];
+                if (($live['status'] ?? 'Unsuccessful') === 'Unsuccessful' || ($rebecca && $liveId === null)) {
+                    return ['status' => $freshRebeccaAutomatic ? 'review_required' : 'panel_unavailable'];
                 }
-                if (($expected !== null && $liveId !== $expected) || SubscriptionInvoice::sharesPanelAccount($pdo, $invoice)) {
+                if (($freshRebeccaAutomatic && $expected === null) || ($expected !== null && $liveId !== $expected)
+                    || SubscriptionInvoice::sharesPanelAccount($pdo, $invoice)) {
                     return ['status' => 'review_required'];
                 }
                 if ($expected === null && $liveId !== null) {
-                    $pdo->prepare("UPDATE cancel_service SET panel_user_id = ? WHERE id = ? AND status = 'waiting'")
-                        ->execute([$liveId, $request['id']]);
+                    $claimPanelUserId = $liveId;
                 }
             } else {
                 $live = ['status' => 'on_hold'];
@@ -476,11 +542,13 @@ final class SubscriptionRefunds
                 }
             }
         }
-        $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?
+        $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?,
+            panel_user_id = COALESCE(panel_user_id, ?)
             WHERE id = ? AND status = 'waiting'");
-        $claim->execute([$amount, $actor, $id]);
+        $claim->execute([$amount, $actor, $claimPanelUserId, $id]);
         if ($request['status'] === 'waiting' && $claim->rowCount() !== 1) return ['status' => 'closed'];
 
+        $previousRequest = $request;
         $pdo->beginTransaction();
         try {
             $invoice = self::invoice($pdo, $invoiceId, $request['id_user'], true);
@@ -494,18 +562,48 @@ final class SubscriptionRefunds
             $name = $invoice['username'];
             $openInvoice = "Status IN ('" . implode("','", $open) . "')";
             $stock = self::isStock($pdo, $invoice);
+            if ($freshRebeccaAutomatic && ($stock || $panel !== $approvedPanel)) {
+                self::restoreUnstartedRequest($pdo, $previousRequest);
+                return ['status' => 'review_required'];
+            }
             if (!$stock) {
                 $other = $pdo->prepare('SELECT 1 FROM invoice WHERE Service_location = ? AND BINARY username = ?
                     AND id_invoice <> ? AND Status IN (' . implode(',', array_map($pdo->quote(...), [...self::OPEN_STATUS, 'nm_refund_pending'])) . ') LIMIT 1');
                 $other->execute([$panel, $name, $invoiceId]);
                 if ($other->fetchColumn() !== false) {
-                    $pdo->rollBack();
+                    if ($freshRebeccaAutomatic) {
+                        self::restoreUnstartedRequest($pdo, $previousRequest);
+                    } else {
+                        $pdo->rollBack();
+                    }
                     return ['status' => 'review_required'];
                 }
                 $live = self::panelState($pdo, $provider, $invoice);
                 $expected = ServiceSearch::numericId($request['panel_user_id'] ?? null) ?? ServiceSearch::cachedPanelUserId($invoice);
                 $actual = ServiceSearch::numericId($live['panel_user_id'] ?? null);
-                $missing = ($live['status'] ?? '') === 'Unsuccessful' && ((int) ($live['http_code'] ?? 0) === 404 || strcasecmp((string) ($live['msg'] ?? ''), 'User not found') === 0);
+                $rebecca = self::isRebeccaPanel($invoice, $live);
+                $missing = ($live['status'] ?? '') === 'Unsuccessful' && ((int) ($live['http_code'] ?? 0) === 404
+                    || (!$rebecca && strcasecmp((string) ($live['msg'] ?? ''), 'User not found') === 0));
+                if ($resuming && !$national && $rebecca) {
+                    $storedAmount = filter_var($request['refund_amount'], FILTER_VALIDATE_INT,
+                        ['options' => ['min_range' => 0, 'max_range' => 2147483647]]);
+                    if (!$missing || $expected === null || $storedAmount === false) {
+                        $pdo->rollBack();
+                        return ['status' => 'review_required'];
+                    }
+                }
+                if ($freshRebeccaAutomatic) {
+                    $currentAmount = self::automaticQuote($pdo, $invoice, $live);
+                    $sameAccount = $rebecca && $expected !== null && $actual === $expected;
+                    if (!$sameAccount || $currentAmount !== $amount) {
+                        self::restoreUnstartedRequest($pdo, $previousRequest);
+                        if (!$sameAccount) {
+                            return ['status' => 'review_required'];
+                        }
+                        return $currentAmount === null ? ['status' => 'manual_amount_required']
+                            : ['status' => 'quote_changed', 'amount' => $currentAmount];
+                    }
+                }
                 if (!$missing && $expected !== null && $actual !== $expected) {
                     $pdo->rollBack();
                     return ['status' => ($live['status'] ?? '') === 'Unsuccessful' ? 'processing' : 'review_required'];
@@ -544,5 +642,15 @@ final class SubscriptionRefunds
             error_log('Subscription refund ' . $id . ': ' . $error->getMessage());
             return ['status' => 'processing'];
         }
+    }
+
+    private static function restoreUnstartedRequest(PDO $pdo, array $request): void
+    {
+        // Only a new claim which has not called the provider can return to waiting here.
+        $pdo->prepare("UPDATE cancel_service SET status = 'waiting', refund_amount = ?, decided_by = ?, panel_user_id = ?
+            WHERE id = ? AND status = 'processing'")->execute([
+                $request['refund_amount'], $request['decided_by'], $request['panel_user_id'], $request['id'],
+            ]);
+        $pdo->commit();
     }
 }
