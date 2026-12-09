@@ -1,0 +1,30 @@
+name: YASB audit coordination
+on:
+  pull_request:
+    branches:
+      - integration/next
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  audit-scope:
+    name: Audit-only scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate trusted target policy and changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          test "$HEAD_REPO" = "$BASE_REPO"
+          git show "$BASE_SHA:tools/coordination/verify_audit_scope.py" > "$RUNNER_TEMP/verify_audit_scope.py"
+          python3 "$RUNNER_TEMP/verify_audit_scope.py" "$BASE_SHA" "$HEAD_SHA" "$HEAD_REF"
