@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "batch_id": "BATCH-004",
+  "base": "b55e46aa3ecd251dbb6441f732c06e4ffd642494",
+  "members": [
+    {
+      "task_id": "CORE-004",
+      "pr": 25,
+      "review_base": "afcb96b77be8b3b7402a6615472606ff203a74b5",
+      "head": "70db39628dc89ad3c450659c3a973cbf54136d28"
+    },
+    {
+      "task_id": "EXP-003",
+      "pr": 21,
+      "review_base": "afcb96b77be8b3b7402a6615472606ff203a74b5",
+      "head": "b23059e4a3924d1298c3d9eaec67b7870b9df834"
+    },
+    {
+      "task_id": "EXP-004",
+      "pr": 27,
+      "review_base": "afcb96b77be8b3b7402a6615472606ff203a74b5",
+      "head": "2d8e9339ac282a185b1cdb7b683a5055ecadb641"
+    },
+    {
+      "task_id": "REL-004",
+      "pr": 29,
+      "review_base": "afcb96b77be8b3b7402a6615472606ff203a74b5",
+      "head": "c842e1e53073c5263a4a6869ef1f8968e9c08f64"
+    }
+  ]
+}
