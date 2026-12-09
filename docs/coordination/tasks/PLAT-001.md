@@ -1,0 +1,11 @@
+# PLAT-001 — Identity, tenancy and agency boundary ADR
+
+Role A3; P0 proposal only. Ready only after SETUP-001 merged and all four audit artifacts in target. No inter-ADR draft dependency. Branch `agent/a3/PLAT-001`. Only allowed repository change: add `docs/coordination/decisions/PLAT-001.md`. Do not modify product code, schemas, dependencies, tests, shared policy or other roles' files. Disposable isolated source/fixture experiments are permitted without committed changes; no production/customer data.
+
+## Deliverable
+Specify identity vs customer vs tenant vs store vs bot, cardinalities, stable IDs, composite ownership and actor/principal/context, default-deny resolver, membership and permissions. Propose web/TG authentication/linking without asset transfer, session refresh and 401/403/step-up rules, resource-level grants, cache/job/export boundaries, registry and domain lifecycle. Map legacy child bot data and ambiguous historical ownership, separate reseller supply, financial scopes and sale suspension from valid customer access. Coordinate A1 wallet and ledger, A2 delivery and secrets, A4 storefront/session recovery. Provide threat model, sequence/state diagrams, migration/rollback and two-tenant/multi-store test matrix. Record alternative models and decision tradeoffs.
+
+Use a structured proposed ADR: source/line/commit evidence; alternatives and tradeoffs; recommended design and contracts; examples and invariants; migration/rollback; security/performance; benchmark/test commands and actual outcomes or not-run reason; open decisions and cross-role compatibility; small proposed follow-up scopes and dependencies. No final technology or business decision without owner approval. Preserve existing behavior. Read all four merged audit summaries as relevant, do not re-audit everything. If another role's answer is unavailable, state assumptions and options, finish the rest; this is a proposal, not implementation.
+
+## Acceptance
+One new Markdown file, clear evidence vs inference, explicit alternatives, concrete tests and no fabricated results, CI and exact current head. Post READY_FOR_A5_REVIEW with source links and outstanding questions; A5 coordinates. Do not self-merge or wait indefinitely.
