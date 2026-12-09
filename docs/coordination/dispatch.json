@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0 stabilization wave 2 — continuous queue",
+  "phase": "P0 stabilization wave 3 + reusable foundations",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -249,7 +249,7 @@
       "id": "CORE-003",
       "role": "A1",
       "branch": "agent/a1/CORE-003",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -278,7 +278,7 @@
       "id": "CORE-004",
       "role": "A1",
       "branch": "agent/a1/CORE-004",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 2,
       "depends_on_artifacts": [
@@ -307,7 +307,7 @@
       "id": "REL-003",
       "role": "A2",
       "branch": "agent/a2/REL-003",
-      "state": "ready",
+      "state": "retired",
       "kind": "dependency_inventory",
       "priority": 1,
       "depends_on_artifacts": [
@@ -328,7 +328,7 @@
       "id": "REL-004",
       "role": "A2",
       "branch": "agent/a2/REL-004",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 2,
       "depends_on_artifacts": [
@@ -357,7 +357,7 @@
       "id": "PLAT-003",
       "role": "A3",
       "branch": "agent/a3/PLAT-003",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -386,7 +386,7 @@
       "id": "PLAT-004",
       "role": "A3",
       "branch": "agent/a3/PLAT-004",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 2,
       "depends_on_artifacts": [
@@ -415,7 +415,7 @@
       "id": "EXP-003",
       "role": "A4",
       "branch": "agent/a4/EXP-003",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -444,7 +444,7 @@
       "id": "EXP-004",
       "role": "A4",
       "branch": "agent/a4/EXP-004",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 2,
       "depends_on_artifacts": [
@@ -476,7 +476,2777 @@
       "card": "docs/coordination/tasks/EXP-004.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-005",
+      "role": "A1",
+      "branch": "agent/a1/CORE-005",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/CORE-004.md",
+        "docs/coordination/handoffs/REL-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Panels/PanelInspection.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/SubscriptionRefunds.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-005-refund-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-005.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-005.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "CORE-006",
+      "role": "A1",
+      "branch": "agent/a1/CORE-006",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/CORE-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Money/ExactInteger.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-006-exact-integer.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-006.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-006.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-005",
+      "role": "A2",
+      "branch": "agent/a2/REL-005",
+      "state": "ready",
+      "kind": "dependency_remediation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/REL-003.md"
+      ],
+      "changes": [
+        {
+          "path": "composer.json",
+          "status": "M"
+        },
+        {
+          "path": "composer.lock",
+          "status": "A"
+        },
+        {
+          "path": "vendor/autoload.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/InstalledVersions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/autoload_files.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/composer/autoload_psr4.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/autoload_real.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/autoload_static.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/installed.json",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/installed.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/composer/platform_check.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/endroid/qr-code/README.md",
+          "status": "M"
+        },
+        {
+          "path": "vendor/maennchen/zipstream-php/.editorconfig",
+          "status": "A"
+        },
+        {
+          "path": "vendor/maennchen/zipstream-php/.phive/phars.xml",
+          "status": "A"
+        },
+        {
+          "path": "vendor/maennchen/zipstream-php/.php-cs-fixer.dist.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/maennchen/zipstream-php/.phpdoc/template/base.html.twig",
+          "status": "A"
+        },
+        {
+          "path": "vendor/maennchen/zipstream-php/.tool-versions",
+          "status": "A"
+        },
+        {
+          "path": "vendor/markbaker/complex/.github/workflows/main.yml",
+          "status": "A"
+        },
+        {
+          "path": "vendor/markbaker/matrix/.github/workflows/main.yaml",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/LICENSE",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/build-phar.sh",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/composer.json",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/dist/random_compat.phar.pubkey",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/dist/random_compat.phar.pubkey.asc",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/lib/random.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/other/build_phar.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/psalm-autoload.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/random_compat/psalm.xml",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/LICENSE",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/README.md",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/autoload-php7.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/autoload.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/composer-php52.json",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/composer.json",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/constants.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/namespaced.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/php72compat.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/php72compat_const.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/php84compat.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/php84compat_const.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/pqcrypto.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/ristretto255.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/sodium_compat.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/lib/stream-xchacha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Compat.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/BLAKE2b.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/ChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/ChaCha20/Ctx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/ChaCha20/IetfCtx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Fe.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Ge/Cached.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Ge/P1p1.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Ge/P2.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Ge/P3.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/Ge/Precomp.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Curve25519/H.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Ed25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/HChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/HSalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Keccak.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/Field.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/InternalSignature.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/InternalSigningKey.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/InternalVerificationKey.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/Ntt.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/Operations.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/Params.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA/Ring.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLDSA44.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLKEM768.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLKem/FieldElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLKem/NttElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLKem/Operations.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/MLKem/RingElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Object256.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Poly1305.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Poly1305/State.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Salsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/SipHash.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Util.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/X25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/XChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/XWing.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Core/Xsalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/Crypto.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/namespaced/File.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Compat.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AEGIS/State128L.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AEGIS/State256.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AEGIS128L.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AEGIS256.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AES.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AES/Block.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AES/Expanded.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/AES/KeySchedule.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/BLAKE2b.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Base64/Original.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Base64/UrlSafe.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/ChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/ChaCha20/Ctx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/ChaCha20/IetfCtx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Fe.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Ge/Cached.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Ge/P1p1.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Ge/P2.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Ge/P3.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/Ge/Precomp.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/H.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Curve25519/README.md",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Ed25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/HChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/HSalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Keccak.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Keccak64.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/Field.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/InternalSignature.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/InternalSigningKey.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/InternalVerificationKey.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/Ntt.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/Operations.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/Params.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA/Ring.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLDSA44.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLKEM768.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLKem/FieldElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLKem/NttElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLKem/Operations.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/MLKem/RingElement.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Object256.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Poly1305.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Poly1305/State.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Ristretto255.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Salsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/SecretStream/State.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/SipHash.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/Util.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/X25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/XChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/XSalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core/XWing.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/BLAKE2b.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/ChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/ChaCha20/Ctx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/ChaCha20/IetfCtx.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Fe.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Ge/Cached.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Ge/P1p1.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Ge/P2.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Ge/P3.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/Ge/Precomp.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/H.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Curve25519/README.md",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Ed25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/HChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/HSalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Int32.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Int64.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Keccak.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Poly1305.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Poly1305/State.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Salsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/SecretStream/State.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/SipHash.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/Util.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/X25519.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/XChaCha20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Core32/XSalsa20.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Crypto.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/Crypto32.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/File.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/PHP52/SplFixedArray.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/paragonie/sodium_compat/src/SodiumException.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/CHANGELOG.md",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/CONTRIBUTING.md",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/LICENSE",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/README.md",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/composer.json",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/ArrayEnabled.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/BinaryComparison.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Calculation.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/CalculationBase.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/CalculationLocale.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/CalculationParserOnly.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DAverage.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DCount.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DCountA.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DGet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DMax.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DMin.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DProduct.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DStDev.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DStDevP.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DSum.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DVar.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DVarP.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Database/DatabaseAbstract.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Date.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/DateParts.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/DateValue.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Days.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Days360.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Difference.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Month.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/NetworkDays.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Time.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/TimeParts.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/TimeValue.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/Week.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/WorkDay.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/DateTimeExcel/YearFrac.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/ArrayArgumentHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/ArrayArgumentProcessor.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/BranchPruner.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/CyclicReferenceStack.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/FormattedNumber.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/Logger.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/Operands/Operand.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engine/Operands/StructuredReference.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/BesselI.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/BesselJ.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/BesselK.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/BesselY.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/BitWise.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/Compare.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/Complex.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ComplexFunctions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ComplexOperations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertBinary.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertDecimal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertHex.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertOctal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ConvertUOM.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/Erf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Engineering/ErfC.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Amortization.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Constant/Periodic.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Constant/Periodic/Cumulative.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Constant/Periodic/Interest.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Constant/Periodic/Payments.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Variable/NonPeriodic.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/CashFlow/Variable/Periodic.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Coupons.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Dollar.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Securities/AccruedInterest.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Securities/Price.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Securities/Rates.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Financial/Securities/Yields.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/FormulaParser.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/FormulaToken.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/FunctionArray.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Functions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Information/ErrorValue.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Information/ExcelError.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Information/Info.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Information/Value.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Internal/ExcelArrayPseudoFunctions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Internal/MakeMatrix.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Logical/Conditional.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Logical/Operations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Address.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/ChooseRowsEtc.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/ExcelMatch.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Filter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Formula.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/HLookup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Hstack.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Hyperlink.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Indirect.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Lookup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/LookupBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/LookupRefValidations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Matrix.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Offset.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/RowColumnInformation.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Selection.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Sort.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/TorowTocol.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Unique.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/VLookup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/Vstack.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/LookupRef/XLookup.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Absolute.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Angle.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Arabic.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Base.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Ceiling.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Combinations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Exp.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Factorial.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Floor.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/IntClass.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Lcm.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Logarithms.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/MatrixFunctions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Operations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Random.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Roman.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Round.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/SeriesSum.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Sign.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Sqrt.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Subtotal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Sum.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/SumSquares.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Cosecant.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Cosine.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Cotangent.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Secant.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Sine.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trig/Tangent.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/MathTrig/Trunc.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Averages.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Conditional.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Confidence.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Deviations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Beta.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Binomial.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/ChiSquared.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Exponential.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/F.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Fisher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Gamma.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/GammaBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/HyperGeometric.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/LogNormal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/NewtonRaphson.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Normal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Poisson.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/StandardNormal.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/StudentT.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Distributions/Weibull.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Maximum.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Minimum.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Percentiles.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Permutations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Size.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Standardize.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Statistical/Trends.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/CaseConvert.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/CharacterConvert.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Concatenate.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Extract.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Format.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Replace.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Search.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Text.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Thai.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/TextData/Trim.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Token/Stack.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/Web/Service.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/locale/Translations.xlsx",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Calculation/locale/nl/functions",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/AddressHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/AddressRange.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/AdvancedValueBinder.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/Cell.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/CellAddress.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/Coordinate.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/DataType.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/DataValidator.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/DefaultValueBinder.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/Hyperlink.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/IgnoredErrors.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Cell/RowRange.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Axis.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Chart.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/ChartColor.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/DataSeries.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/DataSeriesValues.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/DataTable.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Layout.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Legend.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/PlotArea.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Properties.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Renderer/JpGraph.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Renderer/JpGraphRendererBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Chart/Title.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Collection/Cells.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Document/Security.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/Dimension.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/Downloader.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/Handler.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/Html.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/Sample.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/TextGrid.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Helper/TextGridRightAlign.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/IOFactory.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/NamedRange.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/BaseReader.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Csv.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Csv/Delimiter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/CsvNoEscape.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/EmptyWorksheetInfo.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Gnumeric.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Gnumeric/PageSetup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Gnumeric/Styles.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Html.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/IReader.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/IReader2.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Ods.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Ods/FormulaTranslator.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Ods/PageSettings.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Ods/Properties.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Security/XmlScanner.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Slk.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Biff5.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Biff8.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Color.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Color/BIFF5.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Color/BIFF8.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Color/BuiltIn.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/ConditionalFormatting.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/DataValidationHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/Escher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/ListFunctions.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/LoadSpreadsheet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/MD5.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xls/RC4.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/XlsBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/AutoFilter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Chart.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/ColumnAndRowAttributes.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/ConditionalStyles.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Hyperlinks.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Namespaces.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/PageSetup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/PivotTableReader.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Properties.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Sparklines.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/Styles.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/TableReader.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xlsx/WorkbookView.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/DataValidations.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/PageSettings.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Properties.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/Alignment.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/Border.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/Fill.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/Font.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/NumberFormat.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Reader/Xml/Style/StyleBase.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/ReferenceHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Settings.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/CodePage.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Date.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Drawing.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Escher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Escher/DgContainer/SpgrContainer.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Escher/DgContainer/SpgrContainer/SpContainer.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Escher/DggContainer.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/File.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Font.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/OLE.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/OLE/ChainedBlockStream.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/OLE/PPS.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/OLE/PPS/Root.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/OLERead.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/PasswordHasher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/StringHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Trend/BestFit.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Trend/LinearBestFit.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Trend/PolynomialBestFit.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Trend/Trend.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/XMLWriter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Xls.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Shared/Xlsx/AgileEncryption.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Spreadsheet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Alignment.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Border.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Borders.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Color.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Conditional.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/CellMatcher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/CellStyleAssessor.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/ConditionalColorScale.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/ConditionalDataBarExtension.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/ConditionalFormatValueObject.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/ConditionalFormattingRuleExtension.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/ConditionalIconSet.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/IconSetValues.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/MergedCellStyle.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/StyleMerger.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/Wizard/CellValue.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/Wizard/Duplicates.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/Wizard/Expression.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/Wizard/TextValue.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/ConditionalFormatting/Wizard/WizardAbstract.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Fill.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Font.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/DateFormatter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Formatter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/NumberFormatter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/PercentageFormatter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/Date.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/DateTime.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/DateTimeWizard.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/Duration.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/Locale.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/NumberFormat/Wizard/Time.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Protection.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/RgbTint.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Style.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Style/Supervisor.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Theme.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/AutoFilter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/AutoFilter/Column/Rule.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/AutoFit.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/BaseDrawing.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/ColumnDimension.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Drawing.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/HeaderFooter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/MemoryDrawing.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PageSetup.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PivotTable/PivotCacheDefinition.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PivotTable/PivotField.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PivotTable/PivotFieldGroup.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PivotTable/PivotTable.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/PivotTable/PivotTableBuilder.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/ProtectedRange.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/RowCellIterator.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/RowDimension.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Sparkline/Sparkline.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Sparkline/SparklineGroup.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Sparkline/SparklineType.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Table.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Table/TableDxfsStyle.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Table/TableStyle.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Worksheet/Worksheet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/BaseWriter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Csv.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Html.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Cell/Style.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Content.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Drawing.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Formula.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/MetaInf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Settings.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Ods/Styles.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Pdf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Pdf/Dompdf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Pdf/Mpdf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Pdf/Tcpdf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Pdf/TcpdfNoDie.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/BIFFwriter.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/CellDataValidation.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/ConditionalHelper.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/ErrorCode.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Escher.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Parser.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Style/CellBorder.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Style/CellFill.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Workbook.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Worksheet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xls/Xf.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Chart.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Comments.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/ContentTypes.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/DefinedNames.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Drawing.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/FeaturePropertyBag.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/FunctionPrefix.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Metadata.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/PivotTable.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Rels.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/RelsRibbon.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/RichDataDrawing.php",
+          "status": "A"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/StringTable.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Style.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Table.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Workbook.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/Writer/Xlsx/Worksheet.php",
+          "status": "M"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/LICENSE",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/README.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/composer.json",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/AbstractEnum.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/EnumMap.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/CloneNotSupportedException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/ExceptionInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/ExpectationException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/IllegalArgumentException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/MismatchException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/SerializeNotSupportedException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/Exception/UnserializeNotSupportedException.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/phpoffice/phpspreadsheet/src/PhpSpreadsheet/dasprid/enum/src/NullValue.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/CHANGELOG.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/LICENSE",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/README.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/composer.json",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/src/ClientExceptionInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/src/ClientInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/src/NetworkExceptionInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-client/src/RequestExceptionInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/LICENSE",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/README.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/composer.json",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/RequestFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/ResponseFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/ServerRequestFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/StreamFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/UploadedFileFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-factory/src/UriFactoryInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/CHANGELOG.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/LICENSE",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/README.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/composer.json",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/docs/PSR7-Interfaces.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/docs/PSR7-Usage.md",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/MessageInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/RequestInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/ResponseInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/ServerRequestInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/StreamInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/UploadedFileInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/http-message/src/UriInterface.php",
+          "status": "D"
+        },
+        {
+          "path": "vendor/psr/simple-cache/.editorconfig",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-005-dependency-smoke.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-005.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-005.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "REL-006",
+      "role": "A2",
+      "branch": "agent/a2/REL-006",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/REL-004.md",
+        "docs/coordination/handoffs/REL-003.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Endpoints/Qr.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Support/QrAndKeys.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-006-qr-runtime.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-006.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-006.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-005",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-005",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/PLAT-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Runtime/Auth.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-005-auth-validation.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-005.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-005.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "PLAT-006",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-006",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/PLAT-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Scope/ScopeRef.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-006-scope-ref.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-006.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-006.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-005",
+      "role": "A4",
+      "branch": "agent/a4/EXP-005",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/EXP-004.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/api.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/service.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-002-api-retry.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-005.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-005.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "EXP-006",
+      "role": "A4",
+      "branch": "agent/a4/EXP-006",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/FOUNDATION-001.md",
+        "docs/coordination/handoffs/EXP-004.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/foundation-tokens.css",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-006.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-006.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Wave 2: one active writer per role; priority 1 then 2, fresh target branches, independent tasks can be delivered before previous PR merges. Scope exact; no cosmetic edits. Do not start delivered/retired task. Dependency inventory is documentation-only; product release remains blocked on remediation."
+  "note": "Wave 3: one active writer per role; priority 1 then 2, fresh independent branches. Exact scope. REL-005 dependency inventory requires full tree and SHA-256/mode review in addition to scope guard; release gate remains closed until dependency and runtime verified. No cosmetic changes."
 }
