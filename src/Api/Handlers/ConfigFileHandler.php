@@ -6,35 +6,72 @@ namespace Faoxima\Api\Handlers;
 
 final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
 {
+    private const DOWNLOAD_TOKEN_TTL = 300;
+    private const DOWNLOAD_SIGNATURE_LENGTH = 32;
+
     public $mode = null;
 
-    public static function signDownloadToken(int $userId, int $ttl = 300): string
+    public static function signDownloadToken(int $userId, int $ttl = self::DOWNLOAD_TOKEN_TTL): ?string
     {
-        $exp = time() + max(60, $ttl);
-        $secret = (string)($GLOBALS['APIKEY'] ?? '');
-        $sig = hash_hmac('sha256', $userId . '.' . $exp, $secret);
-        return $userId . '.' . $exp . '.' . substr($sig, 0, 32);
+        $secret = self::downloadSigningKey();
+        $now = time();
+        $ttl = max(60, $ttl);
+        if ($secret === null || $userId <= 0 || $ttl > PHP_INT_MAX - $now) {
+            return null;
+        }
+
+        $payload = $userId . '.' . ($now + $ttl);
+        return $payload . '.' . self::downloadSignature($payload, $secret);
     }
 
     public static function verifyDownloadToken(string $token): ?int
     {
-        $parts = explode('.', $token);
+        $secret = self::downloadSigningKey();
+        $maxLength = 2 * strlen((string) PHP_INT_MAX) + 2 + self::DOWNLOAD_SIGNATURE_LENGTH;
+        if ($secret === null || strlen($token) > $maxLength) {
+            return null;
+        }
+
+        $parts = explode('.', $token, 4);
         if (count($parts) !== 3) {
             return null;
         }
         [$userId, $exp, $sig] = $parts;
-        if (!ctype_digit($userId) || !ctype_digit($exp)) {
+        $uid = self::positiveInteger($userId);
+        $expiry = self::positiveInteger($exp);
+        if ($uid === null || $expiry === null || $expiry < time() || strlen($sig) !== self::DOWNLOAD_SIGNATURE_LENGTH) {
             return null;
         }
-        if ((int)$exp < time()) {
+
+        $expected = self::downloadSignature($userId . '.' . $exp, $secret);
+        return hash_equals($expected, $sig) ? $uid : null;
+    }
+
+    private static function downloadSigningKey(): ?string
+    {
+        $secret = $GLOBALS['APIKEY'] ?? null;
+        // APIKEY is the Telegram bot token on both installer and Docker deployments.
+        if (!is_string($secret) || !preg_match('/\A[1-9][0-9]*:[A-Za-z0-9_-]{35}\z/', $secret)) {
             return null;
         }
-        $secret = (string)($GLOBALS['APIKEY'] ?? '');
-        $expected = substr(hash_hmac('sha256', $userId . '.' . $exp, $secret), 0, 32);
-        if (!hash_equals($expected, $sig)) {
+        return $secret;
+    }
+
+    private static function downloadSignature(string $payload, string $secret): string
+    {
+        return substr(hash_hmac('sha256', $payload, $secret), 0, self::DOWNLOAD_SIGNATURE_LENGTH);
+    }
+
+    private static function positiveInteger(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+        if (!is_string($value) || strlen($value) > strlen((string) PHP_INT_MAX) || !preg_match('/\A[1-9][0-9]*\z/', $value)) {
             return null;
         }
-        return (int)$userId;
+        $number = (int) $value;
+        return (string) $number === $value ? $number : null;
     }
 
     public function handle(): void
@@ -42,11 +79,17 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
         $this->requireMethod('GET');
 
         if (($this->mode ?? '') === 'token') {
-            $uid = (int)($this->user['id'] ?? 0);
-            if ($uid <= 0) {
+            $uid = self::positiveInteger($this->user['id'] ?? null);
+            if ($uid === null) {
                 \Faoxima\Api\Runtime\Response::forbidden('Invalid user');
+                return;
             }
-            \Faoxima\Api\Runtime\Response::ok(['dl_token' => self::signDownloadToken($uid), 'ttl' => 300]);
+            $token = self::signDownloadToken($uid);
+            if ($token === null) {
+                \Faoxima\Api\Runtime\Response::fail(503, 'Download token unavailable');
+                return;
+            }
+            \Faoxima\Api\Runtime\Response::ok(['dl_token' => $token, 'ttl' => self::DOWNLOAD_TOKEN_TTL]);
             return;
         }
 
