@@ -14,8 +14,44 @@ const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'exp
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+const legacyKeys = ['faoxima.initData', 'faoxima.initDataUnsafe'];
+function launchData(id, startParam = '') {
+    return new URLSearchParams({ user: JSON.stringify({ id }), start_param: startParam, hash: 'synthetic-proof' }).toString();
+}
+const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
+const verifyCalls = [];
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
+    if (url.pathname === '/telegram-auth-fixture') {
+        response.setHeader('Content-Type', 'text/html; charset=utf-8');
+        response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <main id="view"></main><div id="toast-host"></div>
+            ${url.searchParams.has('sdk') ? '<script src="/fixture-telegram-sdk.js"></script>' : ''}
+            <script type="module">
+                import * as telegram from '/v1.3.5/telegram.js?v=0.0.52';
+                import {verify} from '/v1.3.5/api.js?v=0.0.53';
+                window.authFixture = {telegram, verify, startupKeys: null};
+                try { window.authFixture.startupKeys = ${JSON.stringify(legacyKeys)}.map(key => localStorage.getItem(key)); } catch (_) {}
+                if (new URLSearchParams(location.search).has('boot')) await import('/v1.3.5/app.js');
+            </script>`);
+        return;
+    }
+    if (url.pathname === '/fixture-telegram-sdk.js') {
+        response.setHeader('Content-Type', 'text/javascript');
+        response.end(readFileSync(join(assets, '../js/telegram-web-app.js')));
+        return;
+    }
+    if (url.pathname === '/api/verify.php') {
+        let raw = '';
+        for await (const chunk of request) raw += chunk;
+        const { initData } = JSON.parse(raw);
+        const accepted = request.method === 'POST' && initData === liveProof
+            && request.headers['x-telegram-init-data'] === liveProof;
+        verifyCalls.push({ accepted });
+        response.writeHead(accepted ? 200 : 401, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(accepted ? { status: true, token: 'buyer' } : { status: false }));
+        return;
+    }
     if (url.pathname === '/') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -106,6 +142,96 @@ const server = createServer(async (request, response) => {
         response.writeHead(404).end();
     }
 });
+
+async function testTelegramLaunch(browser, origin) {
+    const page = await browser.newPage();
+    const stale = launchData(48102);
+    await page.addInitScript(({ keys, stale, liveProof }) => {
+        const mode = new URLSearchParams(location.search);
+        if (mode.has('deny')) {
+            Object.defineProperty(window, 'localStorage', {
+                get() { throw new DOMException('Fixture storage disabled', 'SecurityError'); },
+            });
+        } else if (!sessionStorage.getItem('fixture-seeded')) {
+            localStorage.setItem(keys[0], stale);
+            localStorage.setItem(keys[1], JSON.stringify({ user: { id: 48102 } }));
+            sessionStorage.setItem('fixture-seeded', '1');
+        }
+        if (mode.has('sdk') || mode.has('delay')) return;
+        window.Telegram = { WebApp: mode.has('live') ? { initData: liveProof } : {} };
+    }, { keys: legacyKeys, stale, liveProof });
+    const fixture = `${origin}/telegram-auth-fixture`;
+    const noProof = async () => {
+        await page.locator('#retry-btn').waitFor();
+        const diagnostic = await page.locator('#view pre').textContent();
+        assert.match(diagnostic, /NO_INIT_DATA/);
+        assert.doesNotMatch(diagnostic, /48102|synthetic-proof|unsafeUserId|hasPersistedInitData/);
+        assert.equal(await page.evaluate(() => authFixture.telegram.getInitDataUnsafe()), null);
+    };
+
+    await page.goto(`${fixture}?boot`);
+    await noProof();
+    assert.deepEqual(verifyCalls, []);
+    assert.deepEqual(await page.evaluate(() => authFixture.startupKeys), [null, null]);
+    await page.reload();
+    await noProof();
+    assert.deepEqual(verifyCalls, []);
+
+    // Simulate legacy data written after startup, then let the live SDK arrive.
+    await page.goto(`${fixture}?delay`);
+    const delayed = await page.evaluate(async ({ keys, stale, liveProof }) => {
+        localStorage.setItem(keys[0], stale);
+        localStorage.setItem(keys[1], JSON.stringify({ user: { id: 48102 } }));
+        const { telegram, verify } = authFixture;
+        const identityBeforeLaunch = telegram.getInitDataUnsafe();
+        const result = verify();
+        setTimeout(() => {
+            window.Telegram = { WebApp: {
+                downloadFile: ({ file_name }, callback) => callback(file_name === 'fixture.conf'),
+            } };
+        }, 75);
+        setTimeout(() => { window.Telegram.WebApp.initData = liveProof; }, 175);
+        return {
+            identityBeforeLaunch, token: await result,
+            user: telegram.getInitDataUnsafe()?.user.id,
+            diagnostics: telegram.diagnostics(),
+            keys: keys.map(key => localStorage.getItem(key)),
+            download: await telegram.downloadFileNative('/fixture.conf', 'fixture.conf'),
+        };
+    }, { keys: legacyKeys, stale, liveProof });
+    assert.equal(delayed.identityBeforeLaunch, null);
+    assert.equal(delayed.user, transferUser);
+    assert.equal(delayed.token, 'buyer');
+    assert.equal(delayed.diagnostics.hasInitData, true);
+    assert.doesNotMatch(JSON.stringify(delayed.diagnostics), /73421|synthetic-proof|unsafeUserId|hasPersistedInitData/);
+    assert.deepEqual(delayed.keys, [null, null]);
+    assert.deepEqual(delayed.download, { ok: true, reason: 'accepted' });
+    assert.deepEqual(verifyCalls, [{ accepted: true }]);
+
+    await page.goto(`${fixture}?deny&boot`);
+    await noProof();
+    assert.equal(verifyCalls.length, 1);
+    await page.goto(`${fixture}?deny&live`);
+    assert.equal(await page.evaluate(() => authFixture.verify()), 'buyer');
+
+    // Real vendored SDK supplies the launch on first entry and on ordinary reload in the same tab.
+    await page.goto(`${fixture}?live`);
+    await page.evaluate(({ keys, stale }) => {
+        localStorage.setItem(keys[0], stale);
+        localStorage.setItem(keys[1], JSON.stringify({ user: { id: 48102 } }));
+    }, { keys: legacyKeys, stale });
+    await page.goto(`${fixture}?sdk&boot#tgWebAppData=${encodeURIComponent(liveProof)}`);
+    await page.getByRole('heading', { name: 'نیازمند بررسی' }).waitFor();
+    assert.match(new URL(page.url()).hash, /^#\/watch\/tracking-order$/);
+    assert.deepEqual(await page.evaluate(() => authFixture.startupKeys), [null, null]);
+    await page.reload();
+    await page.getByRole('heading', { name: 'نیازمند بررسی' }).waitFor();
+    assert.equal(await page.evaluate(() => authFixture.telegram.getInitDataUnsafe()?.user.id), transferUser);
+    assert.deepEqual(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), legacyKeys), [null, null]);
+    assert.deepEqual(verifyCalls, Array.from({ length: 4 }, () => ({ accepted: true })));
+    await page.close();
+    console.log('Telegram launch, credential cleanup, late SDK, denied storage, and signed SDK reload passed.');
+}
 
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -278,6 +404,7 @@ const server = createServer(async (request, response) => {
         await page.getByRole('heading', {name: 'صفحه پیدا نشد'}).waitFor();
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
+        await testTelegramLaunch(browser, origin);
     } finally {
         await browser.close();
         await new Promise(resolve => server.close(resolve));
