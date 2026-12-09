@@ -184,8 +184,11 @@ final class BackupRun
             BackupRuntime::logMessage('CRITICAL', 'ZipArchive class not available');
             $this->abort("❌ ماژول ZipArchive در هاست فعال نیست و امکان ارسال بکاپ وجود ندارد.", 'ziparchive_unavailable', 'ZipArchive not available');
         }
-        $this->buildArchive($sql, $zipFile, $persistentZip);
-        $deliveryId = $this->recordDelivery($persistentZip);
+        try {
+            $deliveryId = $this->prepareDelivery($sql, $zipFile, $persistentZip);
+        } catch (RuntimeException) {
+            return; // prepareDelivery has recorded the failure.
+        }
         $this->deliver($deliveryId);
         if (file_exists($sql)) {
             unlink($sql);
@@ -273,8 +276,7 @@ final class BackupRun
         if (BackupRuntime::isExecAvailable() && function_exists('proc_open')) {
             $result = BackupRuntime::runMysqldumpWithFallback($dbhost, $usernamedb, $passworddb, $dbname, $tmp, $tmpErr, $this->deadline);
             if ($result['success']) {
-                @rename($tmp, $sql);
-                $created = file_exists($sql) && filesize($sql) > 0;
+                $created = @rename($tmp, $sql) && is_file($sql) && @filesize($sql) > 0;
             } else {
                 @unlink($tmp);
             }
@@ -291,43 +293,74 @@ final class BackupRun
 
     private function assertDumpUsable(string $sql): void
     {
-        if (!file_exists($sql) || filesize($sql) === 0) {
-            BackupRuntime::logMessage('ERROR', 'Backup file is empty or does not exist', ['file' => $sql]);
+        if (!is_file($sql) || @filesize($sql) <= 0) {
+            BackupRuntime::logMessage('ERROR', 'Backup file is empty or does not exist');
             $this->abort("❌ فایل بکاپ ایجاد شده خالی است. لطفا بررسی شود.", 'backup_empty', 'Backup file is empty', $sql);
         }
     }
 
-    private function buildArchive(string $sql, string $zipFile, string $persistentZip): void
+    private function prepareDelivery(string $sql, string $zipFile, string $persistentZip): int
     {
         $zip = new ZipArchive();
-        if ($zip->open($zipFile, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            BackupRuntime::logMessage('ERROR', 'Failed to open zip file for writing', ['file' => $zipFile]);
-            TaskState::rx_cron_task_fail('backup_zip_open_failed', false);
-            throw new RuntimeException('Zip file creation failed');
-        }
-        $zip->addFile($sql, basename($sql));
-
-        $vpnbotPath = $this->root . '/vpnbot';
-        if (is_dir($vpnbotPath)) {
-            BackupRuntime::addPathToZip($zip, $vpnbotPath, $this->root . '/');
-        } else {
-            BackupRuntime::logMessage('WARNING', 'vpnbot directory not found for inclusion in backup zip', [
-                'path' => $vpnbotPath,
-            ]);
-        }
-
-        $zip->close();
-        if (!file_exists($zipFile) || filesize($zipFile) === 0) {
-            BackupRuntime::logMessage('ERROR', 'Zip file is empty or does not exist', ['file' => $zipFile]);
-            $this->abort("❌ فایل فشرده‌ی بکاپ ایجاد نشد یا خالی است.", 'backup_zip_failed', 'Zip file creation failed', $zipFile);
-        }
-        if (!@rename($zipFile, $persistentZip)) {
-            if (!@copy($zipFile, $persistentZip)) {
-                TaskState::rx_cron_task_fail('backup_persist_failed', false);
-                throw new RuntimeException('Cannot persist backup archive');
+        $opened = false;
+        $ownsWorkArchive = false;
+        $failure = 'backup_zip_open_failed';
+        try {
+            if (@$zip->open($zipFile, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
+                throw new RuntimeException('Backup archive could not be opened for writing');
             }
-            @unlink($zipFile);
+            $opened = true;
+            $ownsWorkArchive = true;
+            $failure = 'backup_zip_failed';
+            $root = @realpath($this->root);
+            $sqlDirectory = @realpath(dirname($sql));
+            if ($root === false || $sqlDirectory === false) {
+                throw new RuntimeException('Backup source directory could not be resolved');
+            }
+            $source = $sqlDirectory . DIRECTORY_SEPARATOR . basename($sql);
+            $dump = BackupRuntime::addFileToZip($zip, $source, 'backup.sql');
+            if ($dump['size'] === 0) {
+                throw new RuntimeException('Backup SQL source is empty');
+            }
+            $entries = ['backup.sql' => $dump];
+
+            $vpnbotPath = $root . DIRECTORY_SEPARATOR . 'vpnbot';
+            if (@lstat($vpnbotPath) === false) {
+                $children = @scandir($root);
+                if ($children === false || in_array('vpnbot', $children, true)) {
+                    throw new RuntimeException('Backup source directory cannot be inspected');
+                }
+                BackupRuntime::logMessage('WARNING', 'vpnbot directory not found for inclusion in backup zip');
+            } else {
+                $entries += BackupRuntime::addPathToZip($zip, $vpnbotPath, $root);
+            }
+
+            if (!@$zip->close()) {
+                throw new RuntimeException('Backup archive could not be closed');
+            }
+            $opened = false;
+            $failure = 'backup_persist_failed';
+            BackupRuntime::persistArchive($zipFile, $persistentZip, $entries);
+        } catch (RuntimeException $error) {
+            BackupRuntime::logMessage('ERROR', $error->getMessage(), ['occurrence' => $this->occurrence, 'stage' => $failure]);
+            TaskState::rx_cron_task_fail($failure, false);
+            throw $error;
+        } finally {
+            if ($opened) {
+                try {
+                    @$zip->unchangeAll();
+                    @$zip->close();
+                } catch (Throwable) {
+                    // The initial archive failure determines the task outcome.
+                }
+            }
+            unset($zip);
+            if ($ownsWorkArchive && is_file($zipFile) && !@unlink($zipFile)) {
+                BackupRuntime::logMessage('ERROR', 'Backup work archive could not be removed');
+            }
         }
+
+        return $this->recordDelivery($persistentZip);
     }
 
     private function recordDelivery(string $persistentZip): int
