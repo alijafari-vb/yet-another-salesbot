@@ -3,13 +3,22 @@ window.__FAOXIMA_APP_STARTED__ = true;
 import * as Telegram from './telegram.js?v=0.0.52';
 import { verify, submitPhone } from './api.js?v=0.0.53';
 import { start as startRouter } from './router.js?v=0.0.129';
-import { getToken, clearToken } from './state.js?v=0.0.52';
+import { getSession, isCurrentSession, clearToken } from './state.js?v=0.0.52';
 import { loadSavedTheme } from './pages/settings.js?v=0.0.52';
 import { loadBrandFromServer } from './brand.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
 import { initNotifications } from './notifications.js?v=0.0.52';
 
 window.__FAOXIMA_MODULES_OK__ = true;
+
+// The shell and the home page share this reload action.
+const hardReload = window.__hardReload;
+if (typeof hardReload === 'function') {
+    window.__hardReload = () => {
+        clearToken();
+        return hardReload.call(window);
+    };
+}
 
 document.addEventListener('contextmenu', (event) => {
     const target = event.target instanceof Element ? event.target.closest('#app') : null;
@@ -215,6 +224,7 @@ function showAccessError(err) {
                 window.__hardReload();
                 return;
             }
+            clearToken();
             try { sessionStorage.clear(); } catch (_) {}
             try {
                 const u = new URL(location.href);
@@ -274,6 +284,8 @@ function showPhonePrompt({ title, body, primaryLabel, onPrimary, secondaryLabel,
 }
 
 function handleForceJoinGate(gateErr) {
+    const gateIsCurrent = () => gateErr?.sessionGeneration === getSession().generation;
+    if (!gateIsCurrent()) return;
     const gate = (gateErr && gateErr.data) || {};
     const channels = Array.isArray(gate.channels) ? gate.channels : [];
     const headMsg = gate.msg || 'برای استفاده از مینی‌اپ، ابتدا در کانال‌های زیر عضو شوید.';
@@ -304,6 +316,7 @@ function handleForceJoinGate(gateErr) {
     const btns = view.querySelectorAll('.join-channel-btn');
     for (let i = 0; i < btns.length; i++) {
         btns[i].addEventListener('click', () => {
+            if (!gateIsCurrent()) return;
             const idx = parseInt(btns[i].getAttribute('data-idx'), 10);
             const ch = channels[idx];
             if (ch && ch.link) {
@@ -315,6 +328,7 @@ function handleForceJoinGate(gateErr) {
     const recheck = document.getElementById('join-recheck-btn');
     if (recheck) {
         recheck.addEventListener('click', () => {
+            if (!gateIsCurrent()) return;
             showInitialSkeleton();
             bootstrap().catch((e) => {
                 logErr((e && e.message) || String(e), 'force-join-recheck', (e && e.stack) || '');
@@ -325,7 +339,8 @@ function handleForceJoinGate(gateErr) {
 }
 window.__handleForceJoinGate = handleForceJoinGate;
 
-async function handlePhoneGate(gateErr) {
+async function handlePhoneGate(gateErr, session) {
+    if (!isCurrentSession(session)) return false;
     const gate = (gateErr && gateErr.data) || {};
     const wantIran = !!gate.iran;
 
@@ -338,11 +353,13 @@ async function handlePhoneGate(gateErr) {
                 : 'نسخهٔ تلگرام شما از تأیید شماره داخل مینی‌اپ پشتیبانی نمی‌کند. لطفاً تلگرام را به‌روزرسانی کنید یا از داخل ربات شمارهٔ خود را تأیید کنید.',
             primaryLabel: botUsername ? 'باز کردن ربات' : 'تلاش مجدد',
             onPrimary: () => {
+                if (!isCurrentSession(session)) return;
                 if (botUsername) {
                     Telegram.openBot(botUsername + '?start=verify');
                 } else if (typeof window.__hardReload === 'function') {
                     window.__hardReload();
                 } else {
+                    clearToken();
                     location.reload();
                 }
             },
@@ -354,9 +371,10 @@ async function handlePhoneGate(gateErr) {
     try {
         contactResponse = await Telegram.requestContact();
     } catch (err) {
+        if (!isCurrentSession(session)) return false;
         const reason = (err && err.message) || '';
         if (reason === 'UNSUPPORTED') {
-            return handlePhoneGate(gateErr);
+            return handlePhoneGate(gateErr, session);
         }
         showPhonePrompt({
             title: 'احراز هویت الزامی است',
@@ -365,6 +383,7 @@ async function handlePhoneGate(gateErr) {
                 : 'برای دسترسی به خدمات این مینی‌اپ، باید شمارهٔ موبایل خود را تأیید کنید.',
             primaryLabel: 'تأیید شماره موبایل',
             onPrimary: () => {
+                if (!isCurrentSession(session)) return;
                 showInitialSkeleton();
                 bootstrap().catch((e) => {
                     logErr((e && e.message) || String(e), 'phone-gate-retry', (e && e.stack) || '');
@@ -375,19 +394,23 @@ async function handlePhoneGate(gateErr) {
         return false;
     }
 
+    if (!isCurrentSession(session)) return false;
     try {
-        await submitPhone(contactResponse);
+        await submitPhone(contactResponse, session);
     } catch (err) {
+        if (!isCurrentSession(session)) return false;
         logErr((err && err.message) || 'phone submit failed', 'phone-gate-submit', (err && err.stack) || '', {
             code: err && err.code, status: err && err.status, data: err && err.data,
         });
         const msg = (err && err.message) || 'تأیید شماره ناموفق بود.';
         await Telegram.showAlert(msg);
+        if (!isCurrentSession(session)) return false;
         showPhonePrompt({
             title: 'تأیید شماره ناموفق بود',
             body: msg,
             primaryLabel: 'تلاش مجدد',
             onPrimary: () => {
+                if (!isCurrentSession(session)) return;
                 showInitialSkeleton();
                 bootstrap().catch((e) => {
                     logErr((e && e.message) || String(e), 'phone-gate-retry', (e && e.stack) || '');
@@ -398,17 +421,21 @@ async function handlePhoneGate(gateErr) {
         return false;
     }
 
+    if (!isCurrentSession(session)) return false;
     Telegram.hapticNotify('success');
     return true;
 }
 
 async function bootstrap() {
+    const session = getSession();
     showInitialSkeleton();
 
     try {
         await Telegram.waitForSDK(4000);
+        if (!isCurrentSession(session)) return;
         Telegram.ready();
     } catch (err) {
+        if (!isCurrentSession(session)) return;
         logErr(err.message || 'SDK wait failed', 'bootstrap-sdk', err.stack || '');
         showAccessError(err);
         return;
@@ -417,13 +444,14 @@ async function bootstrap() {
     applyStartParam();
 
     try {
-        await verify();
+        await verify(session);
     } catch (err) {
+        if (!isCurrentSession(session)) return;
         if (err && err.code === 'FORCE_JOIN') {
             handleForceJoinGate(err);
             return;
         } else if (err && err.code === 'PHONE_REQUIRED') {
-            const passed = await handlePhoneGate(err);
+            const passed = await handlePhoneGate(err, session);
             if (!passed) {
                 return;
             }
@@ -436,6 +464,7 @@ async function bootstrap() {
         }
     }
 
+    if (!isCurrentSession(session)) return;
     try {
         startRouter();
         loadContentOverrides().catch(() => {});

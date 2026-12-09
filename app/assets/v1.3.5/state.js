@@ -1,19 +1,70 @@
 const TOKEN_KEY = 'faoxima.token';
 const buyDraftKey = 'faoxima.buyDraft';
 
+function storedToken() {
+    try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return null; }
+}
+
+function initialSession() {
+    const stored = storedToken();
+    return { generation: 0, token: stored || '', stored };
+}
+
+// Versioned imports of this file share the document's authentication context.
+const sessionKey = Symbol.for('faoxima.miniapp.session');
+const session = globalThis[sessionKey] ??= initialSession();
+
 const memory = {
     user: null,
     settings: null,
 };
 
+function snapshot() {
+    return { generation: session.generation, token: session.token };
+}
+
+export function getSession() {
+    const stored = storedToken();
+    if (stored === null) {
+        if (session.token) {
+            session.generation++;
+            session.token = '';
+        }
+    } else if (stored !== session.stored) {
+        // If storage was unavailable at startup, the first readable value is only a baseline.
+        if (session.stored !== null) {
+            session.generation++;
+            session.token = stored;
+        }
+        session.stored = stored;
+    }
+    return snapshot();
+}
+
+export function isCurrentSession(expected) {
+    const current = getSession();
+    return current.generation === expected.generation && current.token === expected.token;
+}
+
 export function getToken() {
-    try { return sessionStorage.getItem(TOKEN_KEY) || ''; } catch (_) { return ''; }
+    return getSession().token;
 }
+
 export function setToken(token) {
-    try { sessionStorage.setItem(TOKEN_KEY, token); } catch (_) {}
+    getSession();
+    session.generation++;
+    session.token = '';
+    try {
+        if (token) sessionStorage.setItem(TOKEN_KEY, token);
+        else sessionStorage.removeItem(TOKEN_KEY);
+        session.stored = token;
+        session.token = token;
+    } catch (_) {}
+    return snapshot();
 }
+
 export function clearToken() {
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch (_) {}
+    return setToken('');
 }
 
 export function getUser() { return memory.user; }
