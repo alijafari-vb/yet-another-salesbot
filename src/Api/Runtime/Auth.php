@@ -37,13 +37,17 @@ final class Auth
             throw new InvalidArgumentException('Telegram init data is missing required signature');
         }
 
-        $receivedHash = (string)$initData['hash'];
+        $receivedHash = $initData['hash'];
+        if (!self::isSignatureHash($receivedHash)) {
+            throw new RuntimeException('User verification failed');
+        }
         unset($initData['hash']);
 
         // Telegram spec: build data_check_string from EVERY remaining field
         // (including empty ones), sorted by key, joined with \n as `key=value`.
         $checkString = self::signaturePayload($initData, 'Telegram init data payload is empty');
 
+        self::requireBotToken($botToken);
         $secretKey = hash_hmac('sha256', $botToken, 'WebAppData', true);
         $calcHash = hash_hmac('sha256', $checkString, $secretKey);
 
@@ -51,13 +55,11 @@ final class Auth
             throw new RuntimeException('User verification failed');
         }
 
-        $authDate = $initData['auth_date'] ?? null;
-        if (!is_scalar($authDate) || !ctype_digit((string) $authDate)) {
+        $authDate = self::parsePositiveInt($initData['auth_date'] ?? null);
+        if ($authDate === null) {
             throw new RuntimeException('Telegram auth date is missing or invalid');
         }
-        $authDate = (int) $authDate;
-        $now = time();
-        if ($authDate <= 0 || $authDate > $now + 30 || $now - $authDate > 3600) {
+        if (!self::isFresh($authDate, 3600)) {
             throw new RuntimeException('Telegram init data has expired or has an invalid date');
         }
 
@@ -70,7 +72,7 @@ final class Auth
             $userData = null;
         }
 
-        if (!is_array($userData) || !isset($userData['id'])) {
+        if (!is_array($userData) || self::parsePositiveInt($userData['id'] ?? null) === null) {
             throw new RuntimeException('User data is missing or malformed in init data');
         }
 
@@ -93,11 +95,15 @@ final class Auth
             throw new InvalidArgumentException('Contact data is missing required signature');
         }
 
-        $receivedHash = (string)$data['hash'];
+        $receivedHash = $data['hash'];
+        if (!self::isSignatureHash($receivedHash)) {
+            throw new RuntimeException('Contact verification failed');
+        }
         unset($data['hash']);
 
         $checkString = self::signaturePayload($data, 'Contact data payload is empty');
 
+        self::requireBotToken($botToken);
         $secrets = [
             hash_hmac('sha256', $botToken, 'WebAppData', true),
             $botToken,
@@ -114,9 +120,8 @@ final class Auth
             throw new RuntimeException('Contact verification failed');
         }
 
-        $authDate = $data['auth_date'] ?? null;
-        $now = time();
-        if (!is_string($authDate) || !ctype_digit($authDate) || (int) $authDate < $now - 86400 || (int) $authDate > $now + 30) {
+        $authDate = self::parsePositiveInt($data['auth_date'] ?? null);
+        if ($authDate === null || !self::isFresh($authDate, 86400)) {
             throw new RuntimeException('Contact data has expired or has an invalid date');
         }
 
@@ -128,13 +133,51 @@ final class Auth
         } else {
             $contact = null;
         }
-        if (!is_array($contact) || (!isset($contact['user_id']) && !isset($contact['phone_number']))) {
+        if (!is_array($contact) || (!isset($contact['user_id']) && !isset($contact['phone_number']))
+            || (array_key_exists('user_id', $contact) && self::parsePositiveInt($contact['user_id']) === null)) {
             throw new RuntimeException('Contact payload is missing or malformed');
         }
 
         return $contact;
     }
 
+
+    private static function requireBotToken(string $botToken): void
+    {
+        // Match the installer token shape and require the complete value.
+        if (preg_match('/\A[0-9]{6,12}:[A-Za-z0-9_-]{35}\z/', $botToken) !== 1) {
+            throw new RuntimeException('Telegram bot credential is invalid');
+        }
+    }
+
+    private static function isSignatureHash(mixed $hash): bool
+    {
+        return is_string($hash) && preg_match('/\A[0-9a-f]{64}\z/', $hash) === 1;
+    }
+
+    private static function parsePositiveInt(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+        if (!is_string($value)) {
+            return null;
+        }
+
+        $max = (string) PHP_INT_MAX;
+        $length = strlen($value);
+        if ($length > strlen($max) || preg_match('/\A[1-9][0-9]*\z/', $value) !== 1
+            || ($length === strlen($max) && strcmp($value, $max) > 0)) {
+            return null;
+        }
+        return (int) $value;
+    }
+
+    private static function isFresh(int $authDate, int $ttl): bool
+    {
+        $age = time() - $authDate;
+        return $age >= -30 && $age <= $ttl;
+    }
 
     private static function signaturePayload(array $fields, string $emptyMessage): string
     {
