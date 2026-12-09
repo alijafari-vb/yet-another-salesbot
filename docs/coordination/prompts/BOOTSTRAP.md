@@ -1,1 +1,1 @@
-Bootstrap installed on integration/next. Do not rerun or overwrite. Issues disabled; use four approved task cards under docs/coordination/tasks/. Owner must verify protection and CI before merge. Use individual role prompts only.
+Round 0 bootstrap and four audits are merged. Do not recreate them. Read the merged v2 dispatch and prompts/CONTINUE.md. Owner dispatches sessions; A5 reviews and coordinates. No automatic dispatch or merge.
