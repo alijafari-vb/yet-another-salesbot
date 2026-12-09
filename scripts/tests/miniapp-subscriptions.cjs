@@ -41,6 +41,11 @@ const server = createServer(async (request, response) => {
         response.end(readFileSync(join(assets, '../js/telegram-web-app.js')));
         return;
     }
+    if (/^\/fonts\/Vazirmatn-(Regular|Medium|Bold)\.woff2$/.test(url.pathname)) {
+        response.setHeader('Content-Type', 'font/woff2');
+        response.end(readFileSync(join(assets, '..', url.pathname)));
+        return;
+    }
     if (url.pathname === '/api/verify.php') {
         let raw = '';
         for await (const chunk of request) raw += chunk;
@@ -233,6 +238,99 @@ async function testTelegramLaunch(browser, origin) {
     console.log('Telegram launch, credential cleanup, late SDK, denied storage, and signed SDK reload passed.');
 }
 
+function contrastRatio(foreground, background) {
+    function luminance(rgb) {
+        const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb)?.slice(1).map(Number);
+        assert.ok(channels, `Expected an opaque computed color, received ${rgb}`);
+        const [r, g, b] = channels.map(value => {
+            const s = value / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    const [a, b] = [luminance(foreground), luminance(background)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+async function testUiFoundation(browser, origin) {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    const results = [];
+    for (const width of [320, 425, 1024]) {
+        await page.setViewportSize({ width, height: 760 });
+        await page.goto(`${origin}/?width=${width}#/services`);
+        const link = page.getByRole('link', { name: 'اشتراک جدید' });
+        await page.locator('.service-preview').getByText(name).waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await page.keyboard.press('Tab');
+        assert.equal(await link.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true, `${width}px Tab target`);
+        for (const [mode, accent] of [['dark', 'purple'], ['light', 'purple'], ['dark', '#171717'], ['light', '#f6f7fa']]) {
+            const metrics = await link.evaluate(async (el, { mode, accent }) => {
+                const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+                theme.applyMode(mode);
+                theme.applyColor(accent);
+                const themeStyle = getComputedStyle(document.documentElement);
+                const token = name => themeStyle.getPropertyValue(name).trim().toLowerCase();
+                const style = getComputedStyle(el);
+                const canvas = getComputedStyle(document.body).backgroundColor;
+                const outlineReach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+                const rect = el.getBoundingClientRect();
+                const pageRect = el.closest('.services-page').getBoundingClientRect();
+                return {
+                    matchesAliases: [
+                        ['--ui-canvas', '--bg'], ['--ui-surface', '--surface'], ['--ui-text', '--text'],
+                        ['--ui-status-success', '--green'], ['--ui-status-warning', '--yellow'], ['--ui-status-danger', '--red'],
+                        ['--ui-accent', '--accent'], ['--ui-radius-control', '--r-sm'], ['--ui-focus-color', '--text'],
+                    ].every(([semantic, legacy]) => token(semantic) && token(semantic) === token(legacy)),
+                    tokens: [token('--ui-space-sm'), token('--ui-space-md'), token('--ui-focus-width'), token('--ui-focus-offset')],
+                    canvasToken: token('--ui-canvas'), surfaceToken: token('--ui-surface'), textToken: token('--ui-text'),
+                    successToken: token('--ui-status-success'), accentToken: token('--ui-accent'),
+                    outline: [style.outlineWidth, style.outlineStyle, style.outlineOffset],
+                    focusColor: style.outlineColor, canvas, direction: style.direction,
+                    inlineEnd: Math.abs(rect.left - el.parentElement.getBoundingClientRect().left) < 1,
+                    ringInsideViewport: rect.left - outlineReach >= 0 && rect.right + outlineReach <= innerWidth
+                        && rect.top - outlineReach >= 0 && rect.bottom + outlineReach <= innerHeight,
+                    fits: document.documentElement.scrollWidth <= innerWidth
+                        && el.closest('.services-page').scrollWidth <= Math.ceil(pageRect.width),
+                };
+            }, { mode, accent });
+            results.push({ width, mode, accent, ratio: contrastRatio(metrics.focusColor, metrics.canvas), metrics });
+            const screenshotDir = process.env.MINIAPP_TEST_SCREENSHOTS;
+            if (screenshotDir && accent.startsWith('#')) {
+                await page.screenshot({ path: join(screenshotDir, `exp006-${width}-${mode}.png`) });
+            }
+        }
+        await page.keyboard.press('Tab');
+        assert.equal(await page.getByRole('searchbox').evaluate(el => el === document.activeElement), true);
+        // The same layout mirrors when inline direction changes.
+        assert.equal(await link.evaluate(el => {
+            document.documentElement.dir = 'ltr';
+            return Math.abs(el.getBoundingClientRect().right - el.parentElement.getBoundingClientRect().right) < 1;
+        }), true);
+    }
+    const least = results.reduce((min, result) => result.ratio < min.ratio ? result : min);
+    assert.ok(least.ratio >= 3, `${least.width}px, ${least.mode}, ${least.accent}: focus contrast ${least.ratio.toFixed(2)}:1`);
+    for (const { width, mode, accent, metrics } of results) {
+        const label = `${width}px, ${mode}, ${accent}`;
+        assert.deepEqual(metrics.outline, ['2px', 'solid', '3px'], label);
+        assert.equal(metrics.matchesAliases, true, label);
+        assert.deepEqual(metrics.tokens, ['8px', '16px', '2px', '3px'], label);
+        assert.equal(metrics.direction, 'rtl', label);
+        assert.ok(metrics.inlineEnd && metrics.ringInsideViewport && metrics.fits, label);
+        if (accent.startsWith('#')) assert.equal(metrics.accentToken, accent, label);
+    }
+    const [, light, darkCustom, lightCustom] = results.map(result => result.metrics);
+    for (const key of ['canvasToken', 'surfaceToken', 'textToken', 'successToken']) {
+        assert.notEqual(darkCustom[key], lightCustom[key], key);
+        assert.equal(lightCustom[key], light[key], key);
+    }
+    const tokenSheetRequests = await page.evaluate(() => performance.getEntriesByName(
+        new URL('/css/foundation-tokens.css', location.origin).href,
+    ).length);
+    assert.equal(tokenSheetRequests, 1);
+    await page.close();
+    console.log(`UI foundation passed at 320/425/1024px with dark, light and custom branding. Minimum focus contrast ${least.ratio.toFixed(2)}:1.`);
+}
+
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -405,6 +503,7 @@ async function testTelegramLaunch(browser, origin) {
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
+        await testUiFoundation(browser, origin);
     } finally {
         await browser.close();
         await new Promise(resolve => server.close(resolve));
