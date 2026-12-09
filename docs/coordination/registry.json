@@ -1,0 +1,802 @@
+{
+  "version": "1.0-bootstrap",
+  "repository": "alijafari-vb/yet-another-salesbot",
+  "reviewed_base_sha": "982cf2369627f01ce38d8914611f33ec9371f25e",
+  "target_branch": "integration/next",
+  "note": "Proposed 30 packages; only Round 0 audit handoffs admitted. Scope and approval required before later tasks. Compact adaptation; see owner-held roadmap.",
+  "tasks": [
+    {
+      "id": "CORE-000",
+      "role": "A1",
+      "phase": "P0",
+      "title": "Commercial and schema audit",
+      "depends_on": [],
+      "feature_ids": [],
+      "write_paths": [
+        "docs/coordination/handoffs/CORE-000.md"
+      ],
+      "scope_note": "Audit handoff only"
+    },
+    {
+      "id": "REL-000",
+      "role": "A2",
+      "phase": "P0",
+      "title": "Rebecca and engineering audit",
+      "depends_on": [],
+      "feature_ids": [],
+      "write_paths": [
+        "docs/coordination/handoffs/REL-000.md"
+      ],
+      "scope_note": "Audit handoff only"
+    },
+    {
+      "id": "PLAT-000",
+      "role": "A3",
+      "phase": "P0",
+      "title": "Identity and agency audit",
+      "depends_on": [],
+      "feature_ids": [],
+      "write_paths": [
+        "docs/coordination/handoffs/PLAT-000.md"
+      ],
+      "scope_note": "Audit handoff only"
+    },
+    {
+      "id": "EXP-000",
+      "role": "A4",
+      "phase": "P0",
+      "title": "UX, growth and AI audit",
+      "depends_on": [],
+      "feature_ids": [],
+      "write_paths": [
+        "docs/coordination/handoffs/EXP-000.md"
+      ],
+      "scope_note": "Audit handoff only"
+    },
+    {
+      "id": "CORE-001",
+      "role": "A1",
+      "phase": "P0",
+      "title": "Money, IDs, relational schema and migration ADR",
+      "depends_on": [
+        "CORE-000",
+        "REL-000",
+        "PLAT-000",
+        "EXP-000"
+      ],
+      "feature_ids": [
+        "F08"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-001",
+      "role": "A2",
+      "phase": "P0",
+      "title": "Foundation CI, PHPStan, framework/runtime ADR",
+      "depends_on": [
+        "CORE-000",
+        "REL-000",
+        "PLAT-000",
+        "EXP-000"
+      ],
+      "feature_ids": [
+        "F06",
+        "F07",
+        "F10"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-001",
+      "role": "A3",
+      "phase": "P0",
+      "title": "Identity and TenantContext contract ADR",
+      "depends_on": [
+        "CORE-000",
+        "REL-000",
+        "PLAT-000",
+        "EXP-000"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-001",
+      "role": "A4",
+      "phase": "P0",
+      "title": "Frontend and event contracts ADR",
+      "depends_on": [
+        "CORE-000",
+        "REL-000",
+        "PLAT-000",
+        "EXP-000"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-010",
+      "role": "A2",
+      "phase": "P0-P1",
+      "title": "Rebecca capability and fault contract",
+      "depends_on": [
+        "REL-001",
+        "CORE-001"
+      ],
+      "feature_ids": [
+        "F01"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-030",
+      "role": "A2",
+      "phase": "P0",
+      "title": "Signed backup, release and rollback",
+      "depends_on": [
+        "REL-001"
+      ],
+      "feature_ids": [
+        "F04",
+        "F05"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "CORE-010",
+      "role": "A1",
+      "phase": "P1",
+      "title": "Quote, order and shared API contracts",
+      "depends_on": [
+        "CORE-001",
+        "REL-001",
+        "PLAT-001",
+        "REL-010",
+        "REL-030"
+      ],
+      "feature_ids": [
+        "C01",
+        "C02"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-020",
+      "role": "A2",
+      "phase": "P1",
+      "title": "Outbox, job/recovery infrastructure and OpenAPI contract CI",
+      "depends_on": [
+        "REL-010",
+        "CORE-001",
+        "REL-030"
+      ],
+      "feature_ids": [
+        "F09"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "CORE-020",
+      "role": "A1",
+      "phase": "P1",
+      "title": "Payments, ledger, fulfillment and recovery",
+      "depends_on": [
+        "CORE-010",
+        "REL-020"
+      ],
+      "feature_ids": [
+        "C03"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "CORE-030",
+      "role": "A1",
+      "phase": "P1",
+      "title": "Entitlement, ownership history and refund",
+      "depends_on": [
+        "CORE-020",
+        "REL-010"
+      ],
+      "feature_ids": [
+        "C04"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-010",
+      "role": "A3",
+      "phase": "P2",
+      "title": "Tenant scope and identity migration",
+      "depends_on": [
+        "PLAT-001",
+        "CORE-020",
+        "REL-020"
+      ],
+      "feature_ids": [
+        "A06"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-020",
+      "role": "A3",
+      "phase": "P2",
+      "title": "Auth, account linking and strong reauthentication",
+      "depends_on": [
+        "PLAT-010"
+      ],
+      "feature_ids": [
+        "B04",
+        "B05",
+        "B06"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-010",
+      "role": "A4",
+      "phase": "P1-P2",
+      "title": "Design system and mock-backed UI",
+      "depends_on": [
+        "EXP-001",
+        "CORE-010",
+        "PLAT-001"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-030",
+      "role": "A3",
+      "phase": "P3",
+      "title": "Bot Registry and agency lifecycle",
+      "depends_on": [
+        "PLAT-020",
+        "CORE-030"
+      ],
+      "feature_ids": [
+        "A01",
+        "A07",
+        "A08",
+        "A09",
+        "A10"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-040",
+      "role": "A3",
+      "phase": "P3",
+      "title": "Agency API, branded domain and permissions",
+      "depends_on": [
+        "PLAT-030"
+      ],
+      "feature_ids": [
+        "A02",
+        "A03",
+        "A05"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-020",
+      "role": "A4",
+      "phase": "P4",
+      "title": "Storefront, agency UI, Mini App, PWA, Push and search",
+      "depends_on": [
+        "EXP-010",
+        "PLAT-040",
+        "CORE-030"
+      ],
+      "feature_ids": [
+        "B01",
+        "B02",
+        "B03",
+        "B07"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-021",
+      "role": "A3",
+      "phase": "P4",
+      "title": "Agency storefront domain and API acceptance",
+      "depends_on": [
+        "EXP-020",
+        "PLAT-040"
+      ],
+      "feature_ids": [
+        "A04"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "CORE-040",
+      "role": "A1",
+      "phase": "P5",
+      "title": "Cost, pricing, card, custom gateway and PAYG",
+      "depends_on": [
+        "CORE-030",
+        "PLAT-030",
+        "REL-010"
+      ],
+      "feature_ids": [
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-030",
+      "role": "A4",
+      "phase": "P6",
+      "title": "Segments, churn, offers, campaign, funnel and survey",
+      "depends_on": [
+        "EXP-020",
+        "CORE-040"
+      ],
+      "feature_ids": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-040",
+      "role": "A4",
+      "phase": "P6",
+      "title": "Rewards and missions",
+      "depends_on": [
+        "EXP-030",
+        "CORE-030"
+      ],
+      "feature_ids": [
+        "D08",
+        "D09"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-040",
+      "role": "A2",
+      "phase": "P7",
+      "title": "Node health, reconciliation and leak detection",
+      "depends_on": [
+        "REL-020",
+        "PLAT-010",
+        "CORE-030"
+      ],
+      "feature_ids": [
+        "F02",
+        "F03",
+        "F11"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-050",
+      "role": "A4",
+      "phase": "P8",
+      "title": "AI support, admin, media, receipts and content",
+      "depends_on": [
+        "EXP-030",
+        "EXP-040",
+        "REL-040",
+        "CORE-040"
+      ],
+      "feature_ids": [
+        "E01",
+        "E02",
+        "E03",
+        "E04",
+        "E05"
+      ],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "CORE-090",
+      "role": "A1",
+      "phase": "P9",
+      "title": "Final ledger and migration review",
+      "depends_on": [
+        "REL-030",
+        "EXP-021",
+        "CORE-040",
+        "REL-040",
+        "EXP-050"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "REL-090",
+      "role": "A2",
+      "phase": "P9",
+      "title": "Final load, restore and release review",
+      "depends_on": [
+        "REL-030",
+        "EXP-021",
+        "CORE-040",
+        "REL-040",
+        "EXP-050"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "PLAT-090",
+      "role": "A3",
+      "phase": "P9",
+      "title": "Final isolation and auth review",
+      "depends_on": [
+        "REL-030",
+        "EXP-021",
+        "CORE-040",
+        "REL-040",
+        "EXP-050"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    },
+    {
+      "id": "EXP-090",
+      "role": "A4",
+      "phase": "P9",
+      "title": "Final E2E and UX review",
+      "depends_on": [
+        "REL-030",
+        "EXP-021",
+        "CORE-040",
+        "REL-040",
+        "EXP-050"
+      ],
+      "feature_ids": [],
+      "write_paths": [],
+      "scope_note": "Proposed package; split into owner-approved scoped issues before implementation. Empty scope grants no writes."
+    }
+  ],
+  "features": [
+    {
+      "id": "A01",
+      "title": "Dedicated reseller bot",
+      "role": "A3",
+      "task": "PLAT-030"
+    },
+    {
+      "id": "A02",
+      "title": "Reseller web admin",
+      "role": "A3",
+      "task": "PLAT-040"
+    },
+    {
+      "id": "A03",
+      "title": "Reseller Mini App",
+      "role": "A3",
+      "task": "PLAT-040"
+    },
+    {
+      "id": "A04",
+      "title": "Reseller web storefront",
+      "role": "A3",
+      "task": "EXP-021"
+    },
+    {
+      "id": "A05",
+      "title": "Independent branding and domain",
+      "role": "A3",
+      "task": "PLAT-040"
+    },
+    {
+      "id": "A06",
+      "title": "Tenant-isolated customer and financial data",
+      "role": "A3",
+      "task": "PLAT-010"
+    },
+    {
+      "id": "A07",
+      "title": "Volume and product wholesale supply",
+      "role": "A3",
+      "task": "PLAT-030"
+    },
+    {
+      "id": "A08",
+      "title": "Commission and linked agents",
+      "role": "A3",
+      "task": "PLAT-030"
+    },
+    {
+      "id": "A09",
+      "title": "Agent credit and debt",
+      "role": "A3",
+      "task": "PLAT-030"
+    },
+    {
+      "id": "A10",
+      "title": "Agent membership, renewal and suspension",
+      "role": "A3",
+      "task": "PLAT-030"
+    },
+    {
+      "id": "B01",
+      "title": "Public storefront independent of Telegram",
+      "role": "A4",
+      "task": "EXP-020"
+    },
+    {
+      "id": "B02",
+      "title": "Customer and admin PWA",
+      "role": "A4",
+      "task": "EXP-020"
+    },
+    {
+      "id": "B03",
+      "title": "Push notifications",
+      "role": "A4",
+      "task": "EXP-020"
+    },
+    {
+      "id": "B04",
+      "title": "Email, phone and Telegram sign-in",
+      "role": "A3",
+      "task": "PLAT-020"
+    },
+    {
+      "id": "B05",
+      "title": "Web/Telegram account linking",
+      "role": "A3",
+      "task": "PLAT-020"
+    },
+    {
+      "id": "B06",
+      "title": "Passkeys/biometrics and 2FA",
+      "role": "A3",
+      "task": "PLAT-020"
+    },
+    {
+      "id": "B07",
+      "title": "Global settings search",
+      "role": "A4",
+      "task": "EXP-020"
+    },
+    {
+      "id": "C01",
+      "title": "Shared pricing engine",
+      "role": "A1",
+      "task": "CORE-010"
+    },
+    {
+      "id": "C02",
+      "title": "Unified order management",
+      "role": "A1",
+      "task": "CORE-010"
+    },
+    {
+      "id": "C03",
+      "title": "Automatic failed order recovery",
+      "role": "A1",
+      "task": "CORE-020"
+    },
+    {
+      "id": "C04",
+      "title": "Accurate subscription refunds",
+      "role": "A1",
+      "task": "CORE-030"
+    },
+    {
+      "id": "C05",
+      "title": "Cost and profit accounting",
+      "role": "A1",
+      "task": "CORE-040"
+    },
+    {
+      "id": "C06",
+      "title": "Cost-based pricing formulas",
+      "role": "A1",
+      "task": "CORE-040"
+    },
+    {
+      "id": "C07",
+      "title": "Advanced bank card allocation",
+      "role": "A1",
+      "task": "CORE-040"
+    },
+    {
+      "id": "C08",
+      "title": "PAYG usage billing",
+      "role": "A1",
+      "task": "CORE-040"
+    },
+    {
+      "id": "C09",
+      "title": "Declarative custom payment gateways",
+      "role": "A1",
+      "task": "CORE-040"
+    },
+    {
+      "id": "D01",
+      "title": "Smart customer segmentation",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D02",
+      "title": "Churn risk scoring",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D03",
+      "title": "Personalized offers",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D04",
+      "title": "Scheduled automatic campaigns",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D05",
+      "title": "Conversion funnel and cohorts",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D06",
+      "title": "Surveys and service ratings",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D07",
+      "title": "First purchase and early renewal discounts",
+      "role": "A4",
+      "task": "EXP-030"
+    },
+    {
+      "id": "D08",
+      "title": "Advanced loyalty",
+      "role": "A4",
+      "task": "EXP-040"
+    },
+    {
+      "id": "D09",
+      "title": "Daily missions and games",
+      "role": "A4",
+      "task": "EXP-040"
+    },
+    {
+      "id": "E01",
+      "title": "AI customer support",
+      "role": "A4",
+      "task": "EXP-050"
+    },
+    {
+      "id": "E02",
+      "title": "AI admin assistant",
+      "role": "A4",
+      "task": "EXP-050"
+    },
+    {
+      "id": "E03",
+      "title": "Customer image and voice analysis",
+      "role": "A4",
+      "task": "EXP-050"
+    },
+    {
+      "id": "E04",
+      "title": "Receipt review assistance",
+      "role": "A4",
+      "task": "EXP-050"
+    },
+    {
+      "id": "E05",
+      "title": "Channel post generation",
+      "role": "A4",
+      "task": "EXP-050"
+    },
+    {
+      "id": "F01",
+      "title": "Complete Rebecca audit",
+      "role": "A2",
+      "task": "REL-010"
+    },
+    {
+      "id": "F02",
+      "title": "API and real node health",
+      "role": "A2",
+      "task": "REL-040"
+    },
+    {
+      "id": "F03",
+      "title": "Rebecca reconciliation",
+      "role": "A2",
+      "task": "REL-040"
+    },
+    {
+      "id": "F04",
+      "title": "Signed backup and restore",
+      "role": "A2",
+      "task": "REL-030"
+    },
+    {
+      "id": "F05",
+      "title": "Safe updates and rollback",
+      "role": "A2",
+      "task": "REL-030"
+    },
+    {
+      "id": "F06",
+      "title": "Transaction and concurrency tests",
+      "role": "A2",
+      "task": "REL-001"
+    },
+    {
+      "id": "F07",
+      "title": "Progressive legacy removal",
+      "role": "A2",
+      "task": "REL-001"
+    },
+    {
+      "id": "F08",
+      "title": "Structured migrations",
+      "role": "A1",
+      "task": "CORE-001"
+    },
+    {
+      "id": "F09",
+      "title": "OpenAPI",
+      "role": "A2",
+      "task": "REL-020"
+    },
+    {
+      "id": "F10",
+      "title": "PHPStan",
+      "role": "A2",
+      "task": "REL-001"
+    },
+    {
+      "id": "F11",
+      "title": "Configuration leak detection",
+      "role": "A2",
+      "task": "REL-040"
+    }
+  ]
+}
+

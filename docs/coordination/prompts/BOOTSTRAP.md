@@ -1,0 +1,1 @@
+Bootstrap performed by owner-authorized session on new integration/next. Do not rerun or overwrite. Verify remote files, four initial issues and protection status; no product changes. Use role prompts only.
