@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Endpoints;
 
+use Endroid\QrCode\Writer\PngWriter;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -30,21 +32,12 @@ final class Qr
         $tintR,
         &$url
     ) {
-        if (!class_exists('\\Endroid\\QrCode\\Builder\\Builder')) {
-        
-        
-            $url = 'https://api.qrserver.com/v1/create-qr-code/?size=' . $size . 'x' . $size
-                 . '&data=' . rawurlencode($payload);
-            header('Location: ' . $url, true, 302);
-            exit;
-        }
-        
         try {
         
             $qrSize = $style === 'fancy' ? 560 : $size;
             $builder = new \Endroid\QrCode\Builder\Builder(
-                writer: new \Endroid\QrCode\Writer\PngWriter(),
-                writerOptions: [],
+                writer: new PngWriter(),
+                writerOptions: [PngWriter::WRITER_OPTION_NUMBER_OF_COLORS => null],
                 data: $payload,
                 encoding: new \Endroid\QrCode\Encoding\Encoding('UTF-8'),
                 errorCorrectionLevel: \Endroid\QrCode\ErrorCorrectionLevel::Medium,
@@ -53,6 +46,9 @@ final class Qr
             );
             $result = $builder->build();
             $qrBinary = $result->getString();
+            if ($qrBinary === '') {
+                throw new RuntimeException('Local QR writer produced no image');
+            }
         
         
             if ($style === 'fancy') {
@@ -239,12 +235,14 @@ final class Qr
         
             header('Content-Type: ' . $result->getMimeType());
             echo $qrBinary;
-        } catch (Throwable $e) {
-        
-            $url = 'https://api.qrserver.com/v1/create-qr-code/?size=' . $size . 'x' . $size
-                 . '&data=' . rawurlencode($payload);
-            header('Location: ' . $url, true, 302);
-            exit;
+        } catch (Throwable) {
+            $url = $result = null;
+            http_response_code(503);
+            header_remove('ETag');
+            header('Cache-Control: no-store');
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'QR generation unavailable';
+            return null;
         }
 
         return 1;

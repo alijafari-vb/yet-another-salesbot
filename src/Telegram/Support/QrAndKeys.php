@@ -334,22 +334,20 @@ final class QrAndKeys
         if (strlen($contents) > QR_MAX_BYTES) {
             return null;
         }
-        $builder = new Builder(
-            writer: new PngWriter(),
-            writerOptions: [],
-            data: $contents,
-            encoding: new Encoding('UTF-8'),
-            errorCorrectionLevel: ErrorCorrectionLevel::High,
-            size: 500,
-            margin: $margin,
-        );
-
         try {
-            $result = $builder->build();
+            $builder = new Builder(
+                writer: new PngWriter(),
+                writerOptions: [PngWriter::WRITER_OPTION_NUMBER_OF_COLORS => null],
+                data: $contents,
+                encoding: new Encoding('UTF-8'),
+                errorCorrectionLevel: ErrorCorrectionLevel::High,
+                size: 500,
+                margin: $margin,
+            );
+            return $builder->build();
         } catch (\Throwable $e) {
-            error_log('createqrcode failed: ' . $e->getMessage());
+            error_log('createqrcode failed: ' . $e::class);
             return null;
         }
-        return $result;
     }
 }
