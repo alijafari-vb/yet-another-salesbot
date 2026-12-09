@@ -6,9 +6,12 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   scope:
-    name: Coordination scope
+    name: Coordination scope v3
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -26,22 +29,24 @@ jobs:
         run: |
           set -eu
           test "$HEAD_REPO" = "$BASE_REPO"
-          if [ "$HEAD_REF" = "coordination/a5/SETUP-001" ] && [ "$BASE_SHA" = "d282ab4b46639d56abd2862d508a09bd2378e4b3" ]; then
+          if [ "$HEAD_REF" = "coordination/a5/SETUP-003" ] && [ "$BASE_SHA" = "8f956bdb6fbf1d4b306da9c9df4b4405206c2540" ]; then
             python3 - <<'PY'
           import os, subprocess
           base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
-          expected = {".github/workflows/yasb-audit-coordination.yml":"M","AGENTS.md":"M","docs/coordination/ADMISSION.md":"M","docs/coordination/README.md":"M","docs/coordination/decisions/README.md":"M","docs/coordination/dispatch.json":"A","docs/coordination/prompts/A1.md":"M","docs/coordination/prompts/A2.md":"M","docs/coordination/prompts/A3.md":"M","docs/coordination/prompts/A4.md":"M","docs/coordination/prompts/BOOTSTRAP.md":"M","docs/coordination/prompts/CONTINUE.md":"A","docs/coordination/roles/A1.md":"M","docs/coordination/roles/A2.md":"M","docs/coordination/roles/A3.md":"M","docs/coordination/roles/A4.md":"M","docs/coordination/roles/A5.md":"A","docs/coordination/tasks/CORE-001.md":"A","docs/coordination/tasks/EXP-001.md":"A","docs/coordination/tasks/PLAT-001.md":"A","docs/coordination/tasks/REL-001.md":"A","tools/coordination/test_verify_scope.py":"A","tools/coordination/verify_scope.py":"A"}
+          expected = {".github/workflows/regression.yml":"M",".github/workflows/yasb-audit-coordination.yml":"M","AGENTS.md":"M","docs/coordination/ADMISSION.md":"M","docs/coordination/README.md":"M","docs/coordination/prompts/CONTINUE.md":"M","tools/coordination/build_batch.py":"A","tools/coordination/ready_queue.py":"A","tools/coordination/test_verify_batch.py":"A","tools/coordination/verify_scope.py":"M"}
           subprocess.run(["git","merge-base","--is-ancestor",base,head], check=True)
           fields = subprocess.check_output(["git","diff","--name-status","-z","--no-renames",base,head]).decode("utf-8").split("\0")[:-1]
           actual = dict(zip(fields[1::2],fields[::2]))
           if len(fields) != 2 * len(expected) or actual != expected:
-              raise SystemExit("Unexpected SETUP-001 diff")
+              raise SystemExit("Unexpected SETUP-003 diff")
           for path in actual:
-              if not subprocess.check_output(["git","ls-tree","-z",head,"--",path]).startswith(b"100644 "):
+              if not subprocess.check_output(["git","--literal-pathspecs","ls-tree","-z",head,"--",path]).startswith(b"100644 "):
                   raise SystemExit("Non-regular setup file")
-          print("SETUP-001 explicit scope passed; owner must review new policy and code")
+          print("SETUP-003 explicit scope passed; owner review required")
           PY
             python3 tools/coordination/test_verify_scope.py
+            python3 tools/coordination/test_verify_batch.py
+            python3 -m py_compile tools/coordination/build_batch.py tools/coordination/ready_queue.py
           else
             git show "$BASE_SHA:tools/coordination/verify_scope.py" > "$RUNNER_TEMP/verify_scope.py"
             python3 "$RUNNER_TEMP/verify_scope.py" "$BASE_SHA" "$HEAD_SHA" "$HEAD_REF"

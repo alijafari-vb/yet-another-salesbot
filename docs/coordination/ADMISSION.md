@@ -1,4 +1,4 @@
-# Admission v2
+# Admission v3
 
 The required check `Coordination scope` validates exact paths/status from the trusted target dispatch.json, current-base ancestry, same-repo head, regular file modes, dependency artifacts and assigned branch. For retired P0 proposals exactly one newly added Markdown ADR was allowed; stabilization tasks require exact authorized path/status diff, including regression and handoff. No cosmetic changes to meet scope; request policy adjustment if needed. No agent may change the policy which grants its scope. Owner-authorized governance PRs have a separate restricted documentation/policy-only allowlist; validate candidate dispatch syntax and manually review changes. Branch names and self-controlled workflow checks are defense-in-depth, not authenticated role authorization; same account requires owner/A5 admission review.
 
@@ -11,7 +11,16 @@ SETUP-002 uses the existing Coordination scope check and ordinary protected PR m
 ## Normal admission
 1. Exact head/base and permitted diff verified. Dependencies present and approved for the type of task.
 2. Technical review posted by A5, peer review if requested, no unresolved blockers. No fabricated independent approval.
-3. All required checks pass on current head/base. Merge serially using expected head SHA; verify after merge. If stale, synchronize and rerun, not force.
+3. All required checks pass on current head/base. Merge with expected head SHA; verify after merge. Prefer reviewed batch admission for disjoint tasks; single-task fallback requires fresh base and CI. Never force.
 4. Proposal ADRs remain proposed; owner decides accepted architecture. Approved decision record and a fresh scoped policy entry are required before implementation. No production deploy here.
 
 Scope check is not a substitute for access control. Do not store secrets or customer data. No PR workflow has write permissions or production credentials.
+
+## SETUP-003 controlled transition
+Owner authorized faster integration while retaining quality. The existing required Coordination scope deliberately excludes workflow/guard edits. SETUP-003 introduces Coordination scope v3, with a pinned bootstrap branch/base (8f956bdb6fbf1d4b306da9c9df4b4405206c2540), exact allowlist and real isolated unit tests for old single-task and new batch checks. After it and all four unchanged named regression checks succeed, owner replaces only Coordination scope with Coordination scope v3 in integration/next Ruleset. Keep PR, strict current-base checks, thread resolution, no force/deletion/bypass. Main unchanged. No direct target writes or pretending old scope accepted this transition. Review exact changed workflow/guard/test code independently of green result. Individual agent tasks already authorized by SETUP-002 may start during transition; their scope does not change.
+
+## Batch admission gate
+A5 verifies each source PR's exact reviewed head/base, scope, actual test evidence, successful relevant hosted scope/regression runs on that head, and no unresolved blocking review. Validate current task policy and dependency/card unchanged. Batch manifest lists reviewed source commits, not approval credentials. Source heads remain separate parent commits; trusted target guard verifies exact union and reviewed tree entries. No policy changes, overlapping scopes, hidden file changes or arbitrary conflict resolutions in a batch. All five required checks run on the combined PR; named full regression checks unchanged. Merge only exact reviewed batch SHA with current base. Verify inclusion and source PR states before marking delivered. If current target moves, rebuild against it; never force a protected branch. Any change to a reviewed source head requires new review. A failed member need not stall other members. No automatic deployment or unreviewed autonomous merge.
+
+## CI efficiency
+Cancel superseded runs per workflow and PR/ref. Retain all required regression jobs. Skip redundant push-only runs on agent/ and coordination/ temporary branches; PR runs still execute, and push runs on integration/main and other branches remain. Add explicit execution of EXP-002 focused JS regression when the authorized file is present; PHP fixtures already run by existing loop. New check names only for scope transition. Benchmark actual timings before further cache or risk-based CI changes; no reduced required test coverage here.

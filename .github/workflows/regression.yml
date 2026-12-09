@@ -3,6 +3,13 @@ name: Faoxima regression
 on:
   pull_request:
   push:
+    branches-ignore:
+      - 'agent/**'
+      - 'coordination/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -117,3 +124,8 @@ jobs:
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/tests/miniapp-subscriptions.cjs
+      - name: Run focused transport regression when delivered
+        run: |
+          if [ -f scripts/tests/exp-002-api-retry.cjs ]; then
+            node scripts/tests/exp-002-api-retry.cjs
+          fi
