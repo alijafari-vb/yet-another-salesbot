@@ -3299,6 +3299,18 @@
         {
           "path": "docs/coordination/handoffs/CORE-008.md",
           "status": "A"
+        },
+        {
+          "path": "payment/zarinpal.php",
+          "status": "M"
+        },
+        {
+          "path": "payment/tronado.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Gateways/Tronado/Settlement.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/CORE-008.md",
