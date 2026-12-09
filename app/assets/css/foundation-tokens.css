@@ -1,0 +1,23 @@
+/* Keep these aliases in the active theme scope so overrides resolve there. */
+:where(:root, [data-theme]) {
+    --ui-canvas: var(--bg);
+    --ui-surface: var(--surface);
+    --ui-surface-raised: var(--surface-2);
+    --ui-text: var(--text);
+    --ui-text-muted: var(--text-muted);
+    --ui-accent: var(--accent, var(--gold));
+
+    --ui-status-success: var(--green);
+    --ui-status-warning: var(--yellow);
+    --ui-status-danger: var(--red);
+
+    /* A custom accent can match the canvas, so focus uses the theme's foreground. */
+    --ui-focus-color: var(--ui-text);
+    --ui-focus-width: 2px;
+    --ui-focus-offset: 3px;
+
+    --ui-space-sm: 8px;
+    --ui-space-md: 16px;
+    --ui-radius-control: var(--r-sm);
+    --ui-radius-panel: var(--r-lg);
+}
