@@ -1,0 +1,20 @@
+# CORE-002 — Fail-closed migration readiness and preservation of active reservations
+
+Role A1; peer reviewer A2; A5 admission. Status ready ONLY once SETUP-002 is merged and owner resumes your role. Fetch latest integration/next. Branch `agent/a1/CORE-002`. Read STABILIZATION-001 and relevant source/ADRs/handoffs. Use existing conventions; no unrelated formatting or rearchitecture.
+
+## Exact required diff (trusted dispatch)
+- M `table.php`
+- M `src/Orders/Checkout/Schema.php`
+- A `scripts/tests/core-002-migration-readiness.php`
+- A `docs/coordination/handoffs/CORE-002.md`
+Guard currently requires equality, not just a subset. Do not manufacture edits to meet scope. If any listed change is unnecessary, or necessary path/status is absent, stop that part, report exact revised diff to A5; do not expand scope yourself. No other tracked changes.
+
+## Task
+Evidence: table.php:1120-1157 attempts invoice.pricing_snapshot before the table exists and catches failure; invoice is created later. table.php:3898-3920 and Checkout/Schema.php:44-78 release ALL reserved checkout rows during schema readiness. Installer migration_runner.php emits success if table.php returns without throwing. See CORE-000/001 and REL-000/001. Confirm on current base and write red fixtures before fixing.
+
+Fix the ordering/postcondition of the invoice.pricing_snapshot migration so one fresh run creates it; validate critical affected schema postconditions (checkout required columns and reservation indexes/definition as relevant to this fix). Fail closed rather than reporting readiness on missing required schema; verify installer runner propagates actual failure via its existing catch/result protocol. Remove unconditional reservation release from both schema initialization paths; do not introduce new expiry, capture, refund or cancellation rules. Existing checkout lifecycle remains the authority. Ensure schema readiness does not issue implicit-commit DDL in an active transaction and cannot claim readiness for incomplete required schema merely because a transaction is open. Handle repeat initialization, failure/retry, and different database connections without assuming a global static readiness flag is valid across DBs. Only modify scoped blocks, not unrelated legacy migrations. If runner/installer changes or other files are necessary, record blocker and request scope instead of touching them.
+
+Acceptance: fresh DB single migration, upgrade from pre-column fixture, second run exact preservation of pending/reserved/captured/released rows and expiry fields, existing expired rows unchanged by migration, missing-column/DDL permission/forced failure returns non-ready or nonzero runner result with no false success; no DDL implicit commit inside active transaction, rollback verified; PHP lint and actual MySQL 8.0 and MariaDB 11.4 fixtures. Test supported PHP versions where possible. New executable regression invokes actual affected code and asserts financial state; no copied approximation masquerading as product test. Never run on production. Preserve existing schema/data meaning and release behavior. No general migration framework rewrite, new money unit, or ledger change.
+
+## Handoff and admission
+Report baseline and current head, actual defects confirmed vs inference, exact path/status diff, before/after reproduction and commands/results (incl failed/skipped), compatibility/security, migration and rollback constraints, peer interfaces, remaining risks, proposed follow-up scope. Reproduce in isolated synthetic fixtures. For destructive data/schema effects, state safe rollback/forward repair; no release or production tests. Execute actual new regression and relevant existing suite, PHP lint or JS checks as appropriate, `git diff --check`, trusted target guard with exact base/head/branch, and hosted CI. Publish one PR against integration/next with READY_FOR_A5_REVIEW or BLOCKED and exact commit. No self-merge, polling or waiting on peer's own acceptance. A5 handles integration.
