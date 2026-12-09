@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0 stabilization wave 3 + reusable foundations",
+  "phase": "P0 stabilization wave 4 + isolated runtime evidence",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -481,7 +481,7 @@
       "id": "CORE-005",
       "role": "A1",
       "branch": "agent/a1/CORE-005",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -515,7 +515,7 @@
       "id": "CORE-006",
       "role": "A1",
       "branch": "agent/a1/CORE-006",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 2,
       "depends_on_artifacts": [
@@ -544,7 +544,7 @@
       "id": "REL-005",
       "role": "A2",
       "branch": "agent/a2/REL-005",
-      "state": "ready",
+      "state": "retired",
       "kind": "dependency_remediation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3093,7 +3093,7 @@
       "id": "REL-006",
       "role": "A2",
       "branch": "agent/a2/REL-006",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 2,
       "depends_on_artifacts": [
@@ -3127,7 +3127,7 @@
       "id": "PLAT-005",
       "role": "A3",
       "branch": "agent/a3/PLAT-005",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3156,7 +3156,7 @@
       "id": "PLAT-006",
       "role": "A3",
       "branch": "agent/a3/PLAT-006",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 2,
       "depends_on_artifacts": [
@@ -3185,7 +3185,7 @@
       "id": "EXP-005",
       "role": "A4",
       "branch": "agent/a4/EXP-005",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3218,7 +3218,7 @@
       "id": "EXP-006",
       "role": "A4",
       "branch": "agent/a4/EXP-006",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 2,
       "depends_on_artifacts": [
@@ -3246,7 +3246,240 @@
       "card": "docs/coordination/tasks/EXP-006.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-007",
+      "role": "A1",
+      "branch": "agent/a1/CORE-007",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/CORE-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Payments/Fulfillment/Claims.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-007-claim-row-identity.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-007.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-007.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "CORE-008",
+      "role": "A1",
+      "branch": "agent/a1/CORE-008",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/CORE-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Payments/Settlement/CallbackClaims.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-008-callback-identity.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-008.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-008.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-007",
+      "role": "A2",
+      "branch": "agent/a2/REL-007",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/REL-005.md",
+        "docs/coordination/handoffs/REL-006.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Telegram/Handlers/Gateways/DigitalTronPayment.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-007-digitaltron-qr.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-007.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-007.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "REL-008",
+      "role": "A2",
+      "branch": "agent/a2/REL-008",
+      "state": "ready",
+      "kind": "runtime_evidence",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/REL-005.md",
+        "docs/coordination/handoffs/REL-006.md",
+        "docs/coordination/handoffs/REL-002.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-008-runtime-smoke.sh",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-008.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-008.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-007",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-007",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/PLAT-005.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Runtime/Auth.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-007-auth-query.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-007.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-007.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "PLAT-008",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-008",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/PLAT-004.md",
+        "docs/coordination/handoffs/EXP-005.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Handlers/ConfigFileHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-008-config-selection.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-008.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-008.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-007",
+      "role": "A4",
+      "branch": "agent/a4/EXP-007",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/EXP-005.md",
+        "docs/coordination/handoffs/EXP-004.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/download.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-002-api-retry.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-007.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-007.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "EXP-008",
+      "role": "A4",
+      "branch": "agent/a4/EXP-008",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-003.md",
+        "docs/coordination/handoffs/EXP-006.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-008.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-008.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Wave 3: one active writer per role; priority 1 then 2, fresh independent branches. Exact scope. REL-005 dependency inventory requires full tree and SHA-256/mode review in addition to scope guard; release gate remains closed until dependency and runtime verified. No cosmetic changes."
+  "note": "Wave 3 admitted. Eight independently eligible exact-scope tasks after SETUP-006 admission. Registry remains planning DAG; no capability, architecture choice or release automatically complete."
 }
