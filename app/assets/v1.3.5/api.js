@@ -68,9 +68,21 @@ async function readEnvelope(res) {
     }
 }
 
-export async function verify() {
-    const startingToken = getToken();
+function requireCurrentToken(expectedToken, requestContext) {
+    if (getToken() !== expectedToken) {
+        throw new ApiError('نشست تغییر کرده است. وضعیت را در نشست فعلی بررسی کنید.', {
+            code: 'SESSION_CHANGED', requestContext,
+        });
+    }
+}
+
+export function verify() {
+    return verifySession(getToken());
+}
+
+async function verifySession(expectedToken, requestContext) {
     const sdkLoaded = await waitForSDK(4000);
+    requireCurrentToken(expectedToken, requestContext);
     if (!sdkLoaded) {
         const diag = diagnostics();
         console.error('[verify] Telegram SDK never loaded', diag);
@@ -82,6 +94,7 @@ export async function verify() {
     }
 
     let initData = await waitForInitData(1500);
+    requireCurrentToken(expectedToken, requestContext);
     if (!initData) initData = getInitData();
 
     if (!initData) {
@@ -106,15 +119,15 @@ export async function verify() {
             body: JSON.stringify({ initData }),
         });
     } catch (err) {
+        requireCurrentToken(expectedToken, requestContext);
         console.error('[verify] network error', err);
         throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
     }
 
     const { body, text, parseError } = await readEnvelope(res);
+    requireCurrentToken(expectedToken, requestContext);
 
     if (res.ok && body && body.status === true && body.token) {
-        const currentToken = getToken();
-        if (currentToken && currentToken !== startingToken) return currentToken;
         setToken(body.token);
         return body.token;
     }
@@ -220,10 +233,11 @@ function notifyForceJoin(error) {
     }
 }
 
-async function authenticate() {
+async function authenticate(expectedToken, requestContext) {
     try {
-        return await verify();
+        return await verifySession(expectedToken, requestContext);
     } catch (error) {
+        requireCurrentToken(expectedToken, requestContext);
         notifyForceJoin(error);
         throw error;
     }
@@ -250,9 +264,10 @@ function operationContext(payload, query = {}) {
 
 async function fetchWithSession(url, init, { retryRead = false, timeoutMs = 0, requestContext = null } = {}) {
     const startingToken = getToken();
-    let token = startingToken || await authenticate();
+    let token = startingToken || await authenticate(startingToken, requestContext);
 
     async function send() {
+        requireCurrentToken(token, requestContext);
         const request = { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } };
         let timer = null;
         if (timeoutMs > 0) {
@@ -275,10 +290,20 @@ async function fetchWithSession(url, init, { retryRead = false, timeoutMs = 0, r
     const response = await send();
     if (response.status !== 401) return response;
 
-    clearRejectedToken(token);
-    if (!retryRead || !startingToken) return response;
+    if (!retryRead || !startingToken) {
+        clearRejectedToken(token);
+        return response;
+    }
 
-    token = getToken() || await authenticate();
+    // Keep the rejected token until verification finishes so a concurrent logout is visible.
+    requireCurrentToken(token, requestContext);
+    try {
+        token = await authenticate(token, requestContext);
+    } catch (error) {
+        clearRejectedToken(token);
+        throw error;
+    }
+
     const retried = await send();
     if (retried.status === 401) clearRejectedToken(token);
     return retried;

@@ -20,6 +20,7 @@ const refreshedSession = 'refreshed-fixture-token';
 let directory;
 let api;
 let state;
+let onTokenSet;
 
 function respond(status, body) {
     return () => Response.json(body, { status });
@@ -59,7 +60,10 @@ before(async () => {
         configurable: true,
         value: {
             getItem: key => storage.get(key) ?? null,
-            setItem: (key, value) => storage.set(key, value),
+            setItem: (key, value) => {
+                storage.set(key, value);
+                onTokenSet?.(value);
+            },
             removeItem: key => storage.delete(key),
         },
     });
@@ -89,6 +93,7 @@ beforeEach(() => {
     calls.length = 0;
     gates.length = 0;
     steps.length = 0;
+    onTokenSet = null;
     state.setToken(initialSession);
 });
 
@@ -148,29 +153,100 @@ test('Force Join from a 401 refresh opens the gate and prevents even the safe re
     assert.deepEqual(gates.map(error => error.data), [gate]);
 });
 
-test('a safe Blob read uses a newer concurrent token without clearing it or verifying again', async () => {
+test('a 401 from a private Blob read does not retarget it to a concurrent session', async () => {
     steps.push(() => {
-        state.setToken('concurrent-token');
+        state.setToken('replacement-session');
         return Response.json(authError, { status: 401 });
-    }, () => new Response(new Blob(['fixture image'], { type: 'image/png' })));
+    });
+    await assertApiError(() => api.callBlob('ticket_media', { params: { id: 1 } }), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(trace(), [['ticket_media', 'GET', `Bearer ${initialSession}`]]);
+    assert.equal(state.getToken(), 'replacement-session');
+});
+
+test('a normal 401 refresh retries a private Blob read with its own issued token', async () => {
+    steps.push(respond(401, authError), permitLogin(),
+        () => new Response(new Blob(['fixture image'], { type: 'image/png' })));
     const blob = await api.callBlob('ticket_media', { params: { id: 1 } });
     assert.equal(blob.type, 'image/png');
     assert.equal(await blob.text(), 'fixture image');
     assert.deepEqual(trace(), [
         ['ticket_media', 'GET', `Bearer ${initialSession}`],
-        ['ticket_media', 'GET', 'Bearer concurrent-token'],
+        ['verify.php', 'POST', null],
+        ['ticket_media', 'GET', `Bearer ${refreshedSession}`],
     ]);
-    assert.equal(state.getToken(), 'concurrent-token');
 });
 
-test('a delayed auth response preserves a replacement token', async () => {
+test('a replacement during refresh prevents dispatch of the old read and survives verification', async () => {
     steps.push(respond(401, authError), () => {
-        state.setToken('concurrent-token');
+        state.setToken('replacement-session');
         return permitLogin()();
-    }, respond(200, success));
-    await api.call('ticket_departments');
-    assert.equal(calls.at(-1).token, 'Bearer concurrent-token');
-    assert.equal(state.getToken(), 'concurrent-token');
+    });
+    await assertApiError(() => api.call('ticket_departments'), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['ticket_departments', 'verify.php']);
+    assert.equal(state.getToken(), 'replacement-session');
+});
+
+test('a session replacement during initial authentication stops both JSON and multipart intents', async () => {
+    const body = { order_id: 'order-fixture', operation_id: 'operation-fixture' };
+    const transports = [
+        () => api.call('purchase', { method: 'POST', body }),
+        () => api.callForm('payment_reset', body),
+    ];
+    for (const send of transports) {
+        state.clearToken();
+        calls.length = 0;
+        steps.push(() => {
+            state.setToken('replacement-session');
+            return permitLogin()();
+        });
+        await assertApiError(send, { code: 'SESSION_CHANGED', requestContext: body });
+        assert.deepEqual(trace(), [['verify.php', 'POST', null]]);
+        assert.equal(state.getToken(), 'replacement-session');
+    }
+});
+
+test('the first dispatch rechecks the issued token after asynchronous authentication', async () => {
+    state.clearToken();
+    onTokenSet = token => {
+        if (token === refreshedSession) queueMicrotask(() => state.setToken('replacement-session'));
+    };
+    steps.push(permitLogin());
+    await assertApiError(() => api.call('purchase', { method: 'POST' }), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['verify.php']);
+    assert.equal(state.getToken(), 'replacement-session');
+});
+
+test('logout while a 401 refresh is in flight leaves the session empty and stops the retry', async () => {
+    steps.push(respond(401, authError), () => {
+        assert.equal(state.getToken(), initialSession);
+        state.clearToken();
+        return permitLogin()();
+    });
+    await assertApiError(() => api.call('ticket_departments'), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['ticket_departments', 'verify.php']);
+    assert.equal(state.getToken(), '');
+});
+
+test('explicit verification cannot restore a session cleared while authentication is in flight', async () => {
+    steps.push(() => {
+        state.clearToken();
+        return permitLogin()();
+    });
+    await assertApiError(() => api.verify(), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['verify.php']);
+    assert.equal(state.getToken(), '');
+});
+
+test('a Force Join gate from a replaced session is discarded', async () => {
+    state.clearToken();
+    steps.push(() => {
+        state.setToken('replacement-session');
+        return respond(200, { status: false, gate: 'force_join', msg: 'Join first' })();
+    });
+    await assertApiError(() => api.call('purchase', { method: 'POST' }), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['verify.php']);
+    assert.deepEqual(gates, []);
+    assert.equal(state.getToken(), 'replacement-session');
 });
 
 test('second 401 from a safe read is terminal', async () => {
