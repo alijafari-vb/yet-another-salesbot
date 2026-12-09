@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0 stabilization wave 1",
+  "phase": "P0 stabilization wave 2 — continuous queue",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -113,7 +113,7 @@
       "id": "CORE-002",
       "role": "A1",
       "branch": "agent/a1/CORE-002",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "depends_on_artifacts": [
         "docs/coordination/decisions/CORE-001.md",
@@ -148,7 +148,7 @@
       "id": "REL-002",
       "role": "A2",
       "branch": "agent/a2/REL-002",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "depends_on_artifacts": [
         "docs/coordination/decisions/CORE-001.md",
@@ -183,7 +183,7 @@
       "id": "PLAT-002",
       "role": "A3",
       "branch": "agent/a3/PLAT-002",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "depends_on_artifacts": [
         "docs/coordination/decisions/CORE-001.md",
@@ -218,7 +218,7 @@
       "id": "EXP-002",
       "role": "A4",
       "branch": "agent/a4/EXP-002",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "depends_on_artifacts": [
         "docs/coordination/decisions/CORE-001.md",
@@ -244,7 +244,239 @@
       "card": "docs/coordination/tasks/EXP-002.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-003",
+      "role": "A1",
+      "branch": "agent/a1/CORE-003",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/CORE-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Checkout/Checkout.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-003-checkout-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-003.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-003.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "CORE-004",
+      "role": "A1",
+      "branch": "agent/a1/CORE-004",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/CORE-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Payments/Fulfillment/Store.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-004-payment-identity.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-004.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-004.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-003",
+      "role": "A2",
+      "branch": "agent/a2/REL-003",
+      "state": "ready",
+      "kind": "dependency_inventory",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/REL-002.md"
+      ],
+      "changes": [
+        {
+          "path": "docs/coordination/handoffs/REL-003.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-003.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "REL-004",
+      "role": "A2",
+      "branch": "agent/a2/REL-004",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/REL-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Panels/Drivers/Rebecca.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-004-rebecca-read-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-004.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-004.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-003",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-003",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/PLAT-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Telegram/Handlers/Tickets.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-003-telegram-ticket-ownership.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-003.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-003.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "PLAT-004",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-004",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/PLAT-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Handlers/ConfigFileHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-004-download-signing.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-004.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-004.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-003",
+      "role": "A4",
+      "branch": "agent/a4/EXP-003",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/EXP-002.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/telegram.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-003.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-003.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "EXP-004",
+      "role": "A4",
+      "branch": "agent/a4/EXP-004",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 2,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-002.md",
+        "docs/coordination/handoffs/EXP-002.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/state.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/api.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/app.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-002-api-retry.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-004.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-004.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Only exact ready task diffs are authorized. Proposal tasks retired after delivery, not architecture approval. Stabilization tasks do not authorize a general rewrite, dependency upgrade, deployment, or business-policy changes. If a necessary path/status differs from exact list, stop and request governance update; no cosmetic changes merely to satisfy guard."
+  "note": "Wave 2: one active writer per role; priority 1 then 2, fresh target branches, independent tasks can be delivered before previous PR merges. Scope exact; no cosmetic edits. Do not start delivered/retired task. Dependency inventory is documentation-only; product release remains blocked on remediation."
 }
