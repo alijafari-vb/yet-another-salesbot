@@ -66,6 +66,9 @@ final class BackupRuntime
 
     public static function errorHandler($errno, $errstr, $errfile, $errline)
     {
+        if (!(error_reporting() & $errno)) {
+            return false;
+        }
         $errorTypes = [
             E_ERROR => 'ERROR',
             E_WARNING => 'WARNING',
@@ -211,14 +214,15 @@ final class BackupRuntime
         if ($deadline === null) {
             $deadline = microtime(true) + 240;
         }
+        $handle = @fopen($filePath, 'w');
+        if ($handle === false) {
+            self::logMessage('ERROR', 'Unable to open dump file for writing');
+            return false;
+        }
+        $complete = false;
         try {
-            $handle = @fopen($filePath, 'w');
-            if ($handle === false) {
-                self::logMessage('ERROR', 'Unable to open dump file for writing', ['file' => $filePath]);
-                return false;
-            }
             $header = sprintf("-- Database: `%s`\n-- Generated at: %s\n\nSET FOREIGN_KEY_CHECKS=0;\n\n", $databaseName, date('c'));
-            fwrite($handle, $header);
+            self::writeDumpChunk($handle, $header);
             $tablesStmt = $pdo->query('SHOW TABLES');
             $tableCount = 0;
             while ($tableRow = $tablesStmt->fetch(PDO::FETCH_NUM)) {
@@ -232,8 +236,8 @@ final class BackupRuntime
                 if (!isset($createData['Create Table'])) {
                     continue;
                 }
-                fwrite($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
-                fwrite($handle, $createData['Create Table'] . ";\n\n");
+                self::writeDumpChunk($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
+                self::writeDumpChunk($handle, $createData['Create Table'] . ";\n\n");
                 $dataStmt = $pdo->query("SELECT * FROM `{$tableName}`");
                 $rowCount = 0;
                 while ($row = $dataStmt->fetch(PDO::FETCH_ASSOC)) {
@@ -257,45 +261,197 @@ final class BackupRuntime
                         implode(', ', $columns),
                         implode(', ', $values)
                     );
-                    fwrite($handle, $insertLine);
+                    self::writeDumpChunk($handle, $insertLine);
                 }
-                fwrite($handle, "\n");
+                self::writeDumpChunk($handle, "\n");
             }
-            fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
-            fclose($handle);
+            self::writeDumpChunk($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
+            if (!@fflush($handle) || !@fclose($handle)) {
+                throw new RuntimeException('Backup dump could not be flushed and closed');
+            }
+            $complete = true;
             return true;
         } catch (Throwable $throwable) {
-            self::logException($throwable, ['function' => 'createSqlDump', 'database' => $databaseName]);
+            self::logMessage('ERROR', 'Backup dump failed', ['exception_class' => $throwable::class]);
             return false;
+        } finally {
+            if (is_resource($handle)) {
+                @fclose($handle);
+            }
+            if (!$complete) {
+                @unlink($filePath);
+            }
         }
     }
 
-    public static function addPathToZip(ZipArchive $zip, $path, $basePath)
+    private static function writeDumpChunk($handle, string $chunk): void
     {
-        $normalizedBase = rtrim($basePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (@fwrite($handle, $chunk) !== strlen($chunk)) {
+            throw new RuntimeException('Backup dump write was incomplete');
+        }
+    }
+
+    /** @return array{size: int, sha256: string} */
+    public static function addFileToZip(ZipArchive $zip, string $path, string $entry): array
+    {
+        clearstatcache(true, $path);
+        $source = @lstat($path);
+        if ($source === false || ($source['mode'] & 0170000) !== 0100000 || @realpath($path) !== $path) {
+            throw new RuntimeException('Backup source is missing or is not a regular file');
+        }
+
+        $stream = @fopen($path, 'rb');
+        if ($stream === false) {
+            throw new RuntimeException('Backup source cannot be read');
+        }
         try {
-            if (is_dir($path)) {
-                $files = new RecursiveIteratorIterator(
-                    new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS),
-                    RecursiveIteratorIterator::SELF_FIRST
-                );
-                $fileCount = 0;
-                foreach ($files as $file) {
-                    $filePath = (string) $file;
-                    $relativePath = ltrim(str_replace($normalizedBase, '', $filePath), DIRECTORY_SEPARATOR);
-                    if ($file->isDir()) {
-                        $zip->addEmptyDir($relativePath);
-                    } elseif ($file->isFile()) {
-                        $zip->addFile($filePath, $relativePath);
-                        $fileCount++;
+            $opened = fstat($stream);
+            clearstatcache(true, $path);
+            if ($opened === false || $opened['dev'] !== $source['dev'] || $opened['ino'] !== $source['ino']
+                || @realpath($path) !== $path) {
+                throw new RuntimeException('Backup source changed while opening');
+            }
+            $hash = hash_init('sha256');
+            $bytes = @hash_update_stream($hash, $stream);
+            if ($bytes !== $source['size'] || !feof($stream)) {
+                throw new RuntimeException('Backup source read was incomplete');
+            }
+            $expected = ['size' => $bytes, 'sha256' => hash_final($hash)];
+        } finally {
+            fclose($stream);
+        }
+
+        if (!@$zip->addFile($path, $entry)) {
+            throw new RuntimeException('Backup archive could not add a file');
+        }
+        return $expected;
+    }
+
+    /** @return array<string, array{size: int, sha256: string}|null> */
+    public static function addPathToZip(ZipArchive $zip, string $path, string $basePath): array
+    {
+        $prefix = rtrim($basePath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (!str_starts_with($path, $prefix) || @realpath($path) !== $path || !is_dir($path)) {
+            throw new RuntimeException('Backup source directory is invalid');
+        }
+        $entries = [];
+        try {
+            $files = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($path, RecursiveDirectoryIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::SELF_FIRST
+            );
+            foreach ($files as $file) {
+                $filePath = $file->getPathname();
+                clearstatcache(true, $filePath);
+                if (!str_starts_with($filePath, $path . DIRECTORY_SEPARATOR) || @realpath($filePath) !== $filePath || $file->isLink()) {
+                    throw new RuntimeException('Backup source path is invalid or changed');
+                }
+                $relative = substr($filePath, strlen($prefix));
+                if (str_contains($relative, '\\')) {
+                    throw new RuntimeException('Backup archive entry name is invalid');
+                }
+                $entry = str_replace(DIRECTORY_SEPARATOR, '/', $relative);
+                if ($file->isDir()) {
+                    if (!@$zip->addEmptyDir($entry)) {
+                        throw new RuntimeException('Backup archive could not add a directory');
+                    }
+                    $entries[$entry . '/'] = null;
+                } else {
+                    $entries[$entry] = self::addFileToZip($zip, $filePath, $entry);
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            throw new RuntimeException('Backup directory traversal failed');
+        }
+        return $entries;
+    }
+
+    public static function persistArchive(string $zipFile, string $destination, array $entries): void
+    {
+        $staged = $destination . '.part';
+        if (@lstat($destination) !== false || @lstat($staged) !== false) {
+            throw new RuntimeException('Backup archive destination is occupied');
+        }
+        try {
+            if (!@rename($zipFile, $staged) && !@copy($zipFile, $staged)) {
+                throw new RuntimeException('Backup archive could not be staged');
+            }
+            self::verifyArchive($staged, $entries);
+            if (@lstat($destination) !== false || !@rename($staged, $destination)) {
+                throw new RuntimeException('Backup archive could not be published');
+            }
+        } finally {
+            if (is_file($staged) && !@unlink($staged)) {
+                self::logMessage('ERROR', 'Backup archive staging file could not be removed');
+            }
+        }
+    }
+
+    public static function verifyArchive(string $path, ?array $entries = null): void
+    {
+        clearstatcache(true, $path);
+        if (!is_file($path) || is_link($path)) {
+            throw new RuntimeException('Backup archive is not a regular file');
+        }
+        if (!class_exists(ZipArchive::class)) {
+            throw new RuntimeException('Backup archive verification requires ZipArchive');
+        }
+        $zip = new ZipArchive();
+        if (@$zip->open($path, ZipArchive::RDONLY | ZipArchive::CHECKCONS) !== true) {
+            throw new RuntimeException('Backup archive could not be reopened');
+        }
+        try {
+            $sql = $zip->statName('backup.sql');
+            if ($sql === false || $sql['size'] <= 0) {
+                throw new RuntimeException('Backup archive has no usable SQL entry');
+            }
+            if ($entries === null) {
+                // Queue rows store a file path, so check the CRC of each stored entry.
+                for ($index = 0; $index < $zip->numFiles; $index++) {
+                    $stat = $zip->statIndex($index);
+                    if ($stat === false) {
+                        throw new RuntimeException('Backup archive entry cannot be inspected');
+                    }
+                    if (!str_ends_with($stat['name'], '/') || $stat['size'] !== 0) {
+                        self::verifyEntry($zip, $stat, 'crc32b', sprintf('%08x', $stat['crc']));
                     }
                 }
-            } elseif (is_file($path)) {
-                $relativePath = ltrim(str_replace($normalizedBase, '', $path), DIRECTORY_SEPARATOR);
-                $zip->addFile($path, $relativePath);
+            } else {
+                if ($zip->numFiles !== count($entries)) {
+                    throw new RuntimeException('Backup archive entry count differs from the source');
+                }
+                foreach ($entries as $name => $expected) {
+                    $stat = $zip->statName($name);
+                    if ($stat === false || $stat['size'] !== ($expected['size'] ?? 0)) {
+                        throw new RuntimeException('Backup archive entry is missing or has the wrong length');
+                    }
+                    if ($expected !== null) {
+                        self::verifyEntry($zip, $stat, 'sha256', $expected['sha256']);
+                    }
+                }
             }
-        } catch (Throwable $e) {
-            self::logException($e, ['function' => 'addPathToZip', 'path' => $path]);
+        } finally {
+            $closed = @$zip->close();
+        }
+        if (!$closed) {
+            throw new RuntimeException('Backup archive verification could not close the file');
+        }
+    }
+
+    private static function verifyEntry(ZipArchive $zip, array $stat, string $algorithm, string $expected): void
+    {
+        $stream = @$zip->getStreamIndex($stat['index']);
+        if ($stream === false) {
+            throw new RuntimeException('Backup archive entry cannot be read');
+        }
+        try {
+            $hash = hash_init($algorithm);
+            $bytes = @hash_update_stream($hash, $stream);
+            if ($bytes !== $stat['size'] || !feof($stream) || !hash_equals($expected, hash_final($hash))) {
+                throw new RuntimeException('Backup archive entry failed its integrity check');
+            }
+        } finally {
+            fclose($stream);
         }
     }
 
@@ -347,8 +503,16 @@ final class BackupRuntime
             return 'busy';
         }
         $filePath = (string) ($row['file_path'] ?? '');
-        if ($filePath === '' || !is_file($filePath) || filesize($filePath) <= 0) {
+        if ($filePath === '' || !is_file($filePath) || @filesize($filePath) <= 0) {
             $fail = $pdo->prepare("UPDATE cron_backup_delivery SET state = 'failed', next_attempt_at = 0, last_error = 'backup_file_missing', updated_at = NOW() WHERE id = ? AND state = 'sending'");
+            $fail->execute([$id]);
+            return 'failed';
+        }
+        try {
+            self::verifyArchive($filePath);
+        } catch (RuntimeException $error) {
+            self::logMessage('ERROR', $error->getMessage(), ['delivery_id' => $id]);
+            $fail = $pdo->prepare("UPDATE cron_backup_delivery SET state = 'failed', next_attempt_at = 0, last_error = 'backup_file_invalid', updated_at = NOW() WHERE id = ? AND state = 'sending'");
             $fail->execute([$id]);
             return 'failed';
         }

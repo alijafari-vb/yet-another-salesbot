@@ -4,6 +4,13 @@ import { getToken, setToken, clearToken } from './state.js';
 const cfg = window.__APP_CONFIG__ || {};
 const API_URL = cfg.apiUrl || '/api';
 
+// Some legacy GET actions perform writes or reconciliation. Only replay audited reads.
+const retryableReads = new Set([
+    'brand_info', 'categories', 'countries', 'ticket_departments',
+    'ticket_media', 'tickets', 'time_ranges', 'transactions',
+]);
+const forceJoinMessage = 'برای ادامه در کانال‌های الزامی عضو شوید.';
+
 
 export async function configFileUrl(username, index = 0, clientType = '', downloadType = '', orderId = '') {
     let dlToken = null;
@@ -33,12 +40,13 @@ export async function configFileUrl(username, index = 0, clientType = '', downlo
 }
 
 class ApiError extends Error {
-    constructor(message, { status = 0, data = null, code = null } = {}) {
+    constructor(message, { status = 0, data = null, code = null, requestContext = null } = {}) {
         super(message);
         this.name = 'ApiError';
         this.status = status;
         this.data = data;
         this.code = code;
+        if (requestContext) this.requestContext = requestContext;
     }
 }
 
@@ -47,7 +55,7 @@ async function readEnvelope(res) {
     try {
         text = await res.text();
     } catch (_) {
-        return { body: null, text: '', parseError: null };
+        return { body: null, text: '', parseError: null, bodyReadFailed: true };
     }
     if (!text) {
         return { body: null, text: '', parseError: null };
@@ -60,8 +68,21 @@ async function readEnvelope(res) {
     }
 }
 
-export async function verify() {
+function requireCurrentToken(expectedToken, requestContext) {
+    if (getToken() !== expectedToken) {
+        throw new ApiError('نشست تغییر کرده است. وضعیت را در نشست فعلی بررسی کنید.', {
+            code: 'SESSION_CHANGED', requestContext,
+        });
+    }
+}
+
+export function verify() {
+    return verifySession(getToken());
+}
+
+async function verifySession(expectedToken, requestContext) {
     const sdkLoaded = await waitForSDK(4000);
+    requireCurrentToken(expectedToken, requestContext);
     if (!sdkLoaded) {
         const diag = diagnostics();
         console.error('[verify] Telegram SDK never loaded', diag);
@@ -73,6 +94,7 @@ export async function verify() {
     }
 
     let initData = await waitForInitData(1500);
+    requireCurrentToken(expectedToken, requestContext);
     if (!initData) initData = getInitData();
 
     if (!initData) {
@@ -97,11 +119,13 @@ export async function verify() {
             body: JSON.stringify({ initData }),
         });
     } catch (err) {
+        requireCurrentToken(expectedToken, requestContext);
         console.error('[verify] network error', err);
         throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
     }
 
     const { body, text, parseError } = await readEnvelope(res);
+    requireCurrentToken(expectedToken, requestContext);
 
     if (res.ok && body && body.status === true && body.token) {
         setToken(body.token);
@@ -203,103 +227,150 @@ export async function submitPhone(contactResponse) {
     throw new ApiError(msg, { status: res.status, code: 'PHONE_SUBMIT_FAILED', data });
 }
 
-export async function call(action, { method = 'GET', params = {}, body = null, retry = true, timeoutMs = 0 } = {}) {
-    const token = getToken();
-    if (!token) {
-        await verify();
-        return call(action, { method, params, body, retry: false, timeoutMs });
+function notifyForceJoin(error) {
+    if (error.code === 'FORCE_JOIN' && typeof window.__handleForceJoinGate === 'function') {
+        window.__handleForceJoinGate(error);
+    }
+}
+
+async function authenticate(expectedToken, requestContext) {
+    try {
+        return await verifySession(expectedToken, requestContext);
+    } catch (error) {
+        requireCurrentToken(expectedToken, requestContext);
+        notifyForceJoin(error);
+        throw error;
+    }
+}
+
+function clearRejectedToken(token) {
+    if (getToken() === token) clearToken();
+}
+
+function canRetryRead(action, query) {
+    // Match the serialized action and exclude ambiguous PHP query keys.
+    return retryableReads.has(action) && query.get('actions') === action
+        && Array.from(query.keys()).every(key => /^[A-Za-z0-9_]+$/.test(key));
+}
+
+function operationContext(payload, query = {}) {
+    const context = {};
+    for (const key of ['order_id', 'operation_id', 'resume_order_id']) {
+        const value = payload?.[key] ?? query?.[key];
+        if (typeof value === 'string' || typeof value === 'number') context[key] = String(value);
+    }
+    return Object.keys(context).length ? context : null;
+}
+
+async function fetchWithSession(url, init, { retryRead = false, timeoutMs = 0, requestContext = null } = {}) {
+    const startingToken = getToken();
+    let token = startingToken || await authenticate(startingToken, requestContext);
+
+    async function send() {
+        requireCurrentToken(token, requestContext);
+        const request = { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } };
+        let timer = null;
+        if (timeoutMs > 0) {
+            const controller = new AbortController();
+            request.signal = controller.signal;
+            timer = setTimeout(() => controller.abort(), timeoutMs);
+        }
+        try {
+            return await fetch(url, request);
+        } catch (error) {
+            if (error?.name === 'AbortError') {
+                throw new ApiError('پاسخ سرور بیش از حد طول کشید.', { code: 'TIMEOUT', requestContext });
+            }
+            throw new ApiError('اتصال به سرور برقرار نشد.', { code: 'NETWORK', requestContext });
+        } finally {
+            if (timer !== null) clearTimeout(timer);
+        }
     }
 
+    const response = await send();
+    if (response.status !== 401) return response;
+
+    if (!retryRead || !startingToken) {
+        clearRejectedToken(token);
+        return response;
+    }
+
+    // Keep the rejected token until verification finishes so a concurrent logout is visible.
+    requireCurrentToken(token, requestContext);
+    try {
+        token = await authenticate(token, requestContext);
+    } catch (error) {
+        clearRejectedToken(token);
+        throw error;
+    }
+
+    const retried = await send();
+    if (retried.status === 401) clearRejectedToken(token);
+    return retried;
+}
+
+function httpError(response, envelope, data, requestContext) {
+    const needsJoin = response.status === 403
+        && (envelope?.gate === 'force_join' || envelope?.msg === forceJoinMessage);
+    const error = new ApiError(envelope?.msg || `Request failed (${response.status})`, {
+        status: response.status, data, code: needsJoin ? 'FORCE_JOIN' : null, requestContext,
+    });
+    notifyForceJoin(error);
+    return error;
+}
+
+function rawBodyData(text) {
+    return text ? { rawBody: text.length > 500 ? text.slice(0, 500) + '…' : text } : null;
+}
+
+async function readResult(response, requestContext, { includeRawBody = false, allowEmpty = false } = {}) {
+    const { body: envelope, text, parseError, bodyReadFailed } = await readEnvelope(response);
+    const raw = includeRawBody ? rawBodyData(text) : null;
+
+    if (!response.ok) throw httpError(response, envelope, envelope ?? raw, requestContext);
+
+    if (bodyReadFailed) {
+        throw new ApiError('پاسخ سرور کامل دریافت نشد.', {
+            status: response.status, code: 'NETWORK', requestContext,
+        });
+    }
+    if (parseError) {
+        throw new ApiError(`پاسخ سرور قابل خواندن نبود (HTTP ${response.status}).`, {
+            status: response.status, code: 'BAD_JSON', data: raw, requestContext,
+        });
+    }
+    if (!text && !allowEmpty && response.status !== 204) {
+        throw new ApiError(`پاسخ سرور خالی بود (HTTP ${response.status}).`, {
+            status: response.status, code: 'EMPTY_BODY', requestContext,
+        });
+    }
+    if (envelope?.status === false) {
+        throw new ApiError(envelope.msg || 'Operation failed', {
+            status: response.status, data: envelope, requestContext,
+        });
+    }
+    return envelope || { status: true, obj: null };
+}
+
+export async function call(action, { method = 'GET', params = {}, body = null, retry = true, timeoutMs = 0 } = {}) {
     const qs = new URLSearchParams({ actions: action, ...params });
     const url = `${API_URL}/miniapp.php?${qs.toString()}`;
-
-    const init = {
-        method,
-        headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
-        },
-    };
-
-    if (method !== 'GET' && method !== 'HEAD') {
-        const payload = { actions: action, ...(body || {}) };
+    const init = { method, headers: { Accept: 'application/json' } };
+    const readMethod = method === 'GET' || method === 'HEAD';
+    const payload = readMethod ? null : { actions: action, ...(body || {}) };
+    const requestContext = operationContext(payload, params);
+    if (payload) {
         init.headers['Content-Type'] = 'application/json';
         init.body = JSON.stringify(payload);
     }
 
-    let timer = null;
-    if (timeoutMs > 0) {
-        const controller = new AbortController();
-        init.signal = controller.signal;
-        timer = setTimeout(() => controller.abort(), timeoutMs);
-    }
-
-    let res;
-    try {
-        res = await fetch(url, init);
-    } catch (err) {
-        console.error(`[api:${action}] network error`, err);
-        if (err && err.name === 'AbortError') {
-            throw new ApiError('پاسخ سرور بیش از حد طول کشید.', { status: 0, code: 'TIMEOUT' });
-        }
-        throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
-
-    const { body: envelope, text, parseError } = await readEnvelope(res);
-
-    if (res.status === 401 || res.status === 403) {
-        if (retry) {
-            if (getToken() === token) clearToken();
-            try {
-                if (!getToken()) await verify();
-            } catch (vErr) {
-                if (vErr && vErr.code === 'FORCE_JOIN' && typeof window.__handleForceJoinGate === 'function') {
-                    window.__handleForceJoinGate(vErr);
-                }
-                throw vErr;
-            }
-            return call(action, { method, params, body, retry: false, timeoutMs });
-        }
-    }
-
-    if (!res.ok) {
-        const msg = (envelope && envelope.msg) || `Request failed (${res.status})`;
-        throw new ApiError(msg, {
-            status: res.status,
-            data: envelope !== null
-                ? envelope
-                : (text ? { rawBody: text.length > 500 ? text.slice(0, 500) + '…' : text } : null),
-        });
-    }
-
-    if (parseError) {
-        throw new ApiError(
-            `پاسخ سرور قابل خواندن نبود (HTTP ${res.status}).`,
-            {
-                status: res.status,
-                code: 'BAD_JSON',
-                data: text ? { rawBody: text.length > 500 ? text.slice(0, 500) + '…' : text } : null,
-            }
-        );
-    }
-
-    if (envelope && envelope.status === false) {
-        throw new ApiError(envelope.msg || 'Operation failed', { status: res.status, data: envelope });
-    }
-
-    return envelope || { status: true, obj: null };
+    const response = await fetchWithSession(url, init, {
+        retryRead: retry && method === 'GET' && canRetryRead(action, qs), timeoutMs, requestContext,
+    });
+    return readResult(response, requestContext, { includeRawBody: true, allowEmpty: readMethod });
 }
 
-export async function callForm(action, fields = {}, files = null, { retry = true } = {}) {
-
-    const token = getToken();
-    if (!token) {
-        await verify();
-        return callForm(action, fields, files, { retry: false });
-    }
-
+export async function callForm(action, fields = {}, files = null) {
     const fd = new FormData();
     fd.append('actions', action);
     Object.keys(fields || {}).forEach((k) => {
@@ -311,62 +382,27 @@ export async function callForm(action, fields = {}, files = null, { retry = true
         arr.slice(0, 5).forEach((f) => { if (f) fd.append('media[]', f); });
     }
 
+    const requestContext = operationContext(fields);
     const url = `${API_URL}/miniapp.php?actions=${encodeURIComponent(action)}`;
-
-    let res;
-    try {
-        res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json' },
-            body: fd,
-        });
-    } catch (err) {
-        throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
-    }
-
-    const { body: envelope, text, parseError } = await readEnvelope(res);
-
-    if ((res.status === 401 || res.status === 403) && retry) {
-        clearToken();
-        await verify();
-        return callForm(action, fields, files, { retry: false });
-    }
-    if (!res.ok) {
-        const msg = (envelope && envelope.msg) || `Request failed (${res.status})`;
-        throw new ApiError(msg, { status: res.status, data: envelope });
-    }
-    if (parseError) {
-        throw new ApiError(`پاسخ سرور قابل خواندن نبود (HTTP ${res.status}).`, { status: res.status, code: 'BAD_JSON' });
-    }
-    if (envelope && envelope.status === false) {
-        throw new ApiError(envelope.msg || 'Operation failed', { status: res.status, data: envelope });
-    }
-    return envelope || { status: true, obj: null };
+    const response = await fetchWithSession(url, {
+        method: 'POST', headers: { Accept: 'application/json' }, body: fd,
+    }, { requestContext });
+    return readResult(response, requestContext);
 }
 
 export async function callBlob(action, { params = {}, retry = true } = {}) {
-    const token = getToken();
-    if (!token) {
-        await verify();
-        return callBlob(action, { params, retry: false });
-    }
     const qs = new URLSearchParams({ actions: action, ...params });
     const url = `${API_URL}/miniapp.php?${qs.toString()}`;
-    let res;
-    try {
-        res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
-    } catch (err) {
-        throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
+    const requestContext = operationContext(null, params);
+    const response = await fetchWithSession(url, {}, { retryRead: retry && canRetryRead(action, qs), requestContext });
+    if (response.status === 403) {
+        const { body: envelope } = await readEnvelope(response);
+        throw httpError(response, envelope, envelope, requestContext);
     }
-    if ((res.status === 401 || res.status === 403) && retry) {
-        clearToken();
-        await verify();
-        return callBlob(action, { params, retry: false });
+    if (!response.ok) {
+        throw new ApiError(`Request failed (${response.status})`, { status: response.status, requestContext });
     }
-    if (!res.ok) {
-        throw new ApiError(`Request failed (${res.status})`, { status: res.status });
-    }
-    return await res.blob();
+    return await response.blob();
 }
 
 export { ApiError };
