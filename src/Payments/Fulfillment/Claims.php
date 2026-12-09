@@ -119,7 +119,12 @@ final class Claims
                     return ['status' => 'already_completed', 'report' => $payment];
                 }
                 $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                $paymentId = (string) $payment['id'];
                 if ($record !== null) {
+                    $boundPaymentId = $record['payment_report_id'] ?? null;
+                    if ($boundPaymentId !== null && (string) $boundPaymentId !== $paymentId) {
+                        throw new RuntimeException('claim_payment_identity_changed');
+                    }
                     $state = (string) $record['state'];
                     $leaseActive = (int) ($record['lease_expires_at'] ?? 0) > $now;
                     if ($state === 'completed') {
@@ -154,17 +159,26 @@ final class Claims
                 }
                 $token = self::newToken();
                 self::writeClaim($pdo, $record, $orderId, $payment, 'claimed', $token, $now, true);
-                $sql = "UPDATE Payment_report SET payment_Status = ?, at_updated = ?" . ($decNote !== null ? ", dec_not_confirmed = ?" : "")
-                    . " WHERE id_order = ? AND payment_Status = ? AND COALESCE(direct_payment_done, 0) = 0";
+                $current = Store::lockPayment($pdo, $orderId);
+                if ($current === null || (string) $current['id'] !== $paymentId) {
+                    throw new RuntimeException('claim_payment_identity_changed');
+                }
+                // READ COMMITTED permits new matching rows between the recheck and the write.
+                $sql = "UPDATE Payment_report AS payment LEFT JOIN Payment_report AS duplicate
+                    ON duplicate.id_order = payment.id_order AND duplicate.id <> payment.id
+                    SET payment.payment_Status = ?, payment.at_updated = ?"
+                    . ($decNote !== null ? ", payment.dec_not_confirmed = ?" : "")
+                    . " WHERE payment.id = ? AND payment.id_order = ? AND duplicate.id IS NULL
+                    AND payment.payment_Status = ? AND COALESCE(payment.direct_payment_done, 0) = 0";
                 $params = [$to, date('Y/m/d H:i:s', $now)];
                 if ($decNote !== null) {
                     $params[] = $decNote;
                 }
+                $params[] = $paymentId;
                 $params[] = $orderId;
                 $params[] = (string) $payment['payment_Status'];
                 $stmt = $pdo->prepare($sql);
-                $stmt->execute($params);
-                if ($stmt->rowCount() < 1) {
+                if (!$stmt->execute($params) || $stmt->rowCount() !== 1) {
                     throw new RuntimeException('claim_status_update_failed');
                 }
                 $payment['payment_Status'] = $to;
