@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0 architecture proposals",
+  "phase": "P0 stabilization wave 1",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -25,7 +25,7 @@
       "id": "CORE-001",
       "role": "A1",
       "branch": "agent/a1/CORE-001",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "depends_on_artifacts": [
         "docs/coordination/handoffs/CORE-000.md",
@@ -47,7 +47,7 @@
       "id": "REL-001",
       "role": "A2",
       "branch": "agent/a2/REL-001",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "depends_on_artifacts": [
         "docs/coordination/handoffs/CORE-000.md",
@@ -69,7 +69,7 @@
       "id": "PLAT-001",
       "role": "A3",
       "branch": "agent/a3/PLAT-001",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "depends_on_artifacts": [
         "docs/coordination/handoffs/CORE-000.md",
@@ -91,7 +91,7 @@
       "id": "EXP-001",
       "role": "A4",
       "branch": "agent/a4/EXP-001",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "depends_on_artifacts": [
         "docs/coordination/handoffs/CORE-000.md",
@@ -108,7 +108,143 @@
       "card": "docs/coordination/tasks/EXP-001.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-002",
+      "role": "A1",
+      "branch": "agent/a1/CORE-002",
+      "state": "ready",
+      "kind": "stabilization",
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/CORE-001.md",
+        "docs/coordination/decisions/REL-001.md",
+        "docs/coordination/decisions/PLAT-001.md",
+        "docs/coordination/decisions/EXP-001.md",
+        "docs/coordination/decisions/accepted/STABILIZATION-001.md"
+      ],
+      "changes": [
+        {
+          "path": "table.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Orders/Checkout/Schema.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-002-migration-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-002.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-002.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-002",
+      "role": "A2",
+      "branch": "agent/a2/REL-002",
+      "state": "ready",
+      "kind": "stabilization",
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/CORE-001.md",
+        "docs/coordination/decisions/REL-001.md",
+        "docs/coordination/decisions/PLAT-001.md",
+        "docs/coordination/decisions/EXP-001.md",
+        "docs/coordination/decisions/accepted/STABILIZATION-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Backup/BackupRun.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Cron/Backup/BackupRuntime.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-002-backup-archive.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-002.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-002.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-002",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-002",
+      "state": "ready",
+      "kind": "stabilization",
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/CORE-001.md",
+        "docs/coordination/decisions/REL-001.md",
+        "docs/coordination/decisions/PLAT-001.md",
+        "docs/coordination/decisions/EXP-001.md",
+        "docs/coordination/decisions/accepted/STABILIZATION-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Handlers/TicketsHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Support/TicketReplies.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-002-ticket-ownership.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-002.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-002.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-002",
+      "role": "A4",
+      "branch": "agent/a4/EXP-002",
+      "state": "ready",
+      "kind": "stabilization",
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/CORE-001.md",
+        "docs/coordination/decisions/REL-001.md",
+        "docs/coordination/decisions/PLAT-001.md",
+        "docs/coordination/decisions/EXP-001.md",
+        "docs/coordination/decisions/accepted/STABILIZATION-001.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/api.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-002-api-retry.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-002.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-002.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Only tasks explicitly ready in the merged target policy may write. A merged proposal proves delivery, not approval of the architecture or completion of the wider registry package. Later code work requires a separately approved exact-path scope."
+  "note": "Only exact ready task diffs are authorized. Proposal tasks retired after delivery, not architecture approval. Stabilization tasks do not authorize a general rewrite, dependency upgrade, deployment, or business-policy changes. If a necessary path/status differs from exact list, stop and request governance update; no cosmetic changes merely to satisfy guard."
 }
