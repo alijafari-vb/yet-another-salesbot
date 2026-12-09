@@ -49,76 +49,101 @@ export function base64ToBlob(b64, mime = 'application/octet-stream') {
     } catch (_) { return null; }
 }
 
-async function blobFallback(blob, name, fallbackText, label) {
-    let ok = false;
+function downloadTarget(value) {
+    if (typeof value !== 'string' || /[\u0000-\u001f\u007f\\]/.test(value)) return null;
+    const input = value.trim();
     try {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 4000);
-        ok = true;
-    } catch (_) { ok = false; }
+        const url = new URL(input);
+        if (/^https?:\/\/[^/]/i.test(input) && !url.username && !url.password) return url;
+        if (url.protocol === 'blob:' && url.origin === window.location.origin && url.href.startsWith(`blob:${url.origin}/`)) {
+            return url;
+        }
+    } catch (_) {}
+    return null;
+}
 
-    if (!ok) {
+function clickDownloadLink(url, name) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.rel = 'noopener';
+    try {
+        document.body.appendChild(link);
+        link.click();
+    } finally {
+        link.remove();
+    }
+}
+
+function canDownloadNatively() {
+    if (!isTelegramApp() || !supportsNativeDownload()) return false;
+    try {
+        const webApp = window.Telegram.WebApp;
+        return typeof webApp.isVersionAtLeast !== 'function' || webApp.isVersionAtLeast('8.0');
+    } catch (_) {
+        return false;
+    }
+}
+
+function downloadFailed() {
+    toast('دانلود ممکن نشد. دوباره تلاش کنید.', 'error');
+    return false;
+}
+
+export async function downloadFromUrl(url, fileName) {
+    const target = downloadTarget(url);
+    if (!target) {
+        toast('پیوند دانلود معتبر نیست.', 'error');
+        return false;
+    }
+    hapticImpact('light');
+
+    // The vendored Telegram SDK accepts HTTPS only for native downloads.
+    if (target.protocol === 'https:' && canDownloadNatively()) {
+        const result = await downloadFileNative(target.href, fileName);
+        if (result.ok) {
+            toast('درخواست دانلود پذیرفته شد', 'success');
+            return true;
+        }
+        if (result.reason === 'declined') return false;
+        if (result.reason !== 'unsupported') return downloadFailed();
+    }
+
+    if (target.protocol === 'blob:') {
+        try {
+            clickDownloadLink(target.href, fileName);
+            return true;
+        } catch (_) {
+            return downloadFailed();
+        }
+    }
+    if (openLink(target.href)) {
+        toast('فایل در مرورگر باز شد', 'success');
+        return true;
+    }
+    return downloadFailed();
+}
+
+export async function downloadBlob(blob, fileName, { fallbackText = '' } = {}) {
+    if (!blob) {
+        toast('فایل نامعتبر است', 'error');
+        return false;
+    }
+    hapticImpact('light');
+    let url;
+    try {
+        url = URL.createObjectURL(blob);
+        clickDownloadLink(url, fileName);
+    } catch (_) {
+        if (url) URL.revokeObjectURL(url);
         if (fallbackText) {
             const copied = await copyToClipboard(fallbackText);
             toast(copied ? 'دانلود ممکن نبود — متن فایل کپی شد' : 'دانلود و کپی ناموفق بود', copied ? 'success' : 'error');
         } else {
             toast('دانلود در این مرورگر ممکن نیست', 'error');
         }
-    }
-    return ok;
-}
-
-export async function downloadFromUrl(url, fileName, { label = '' } = {}) {
-    if (!url) return false;
-    try { hapticImpact('light'); } catch (_) {}
-
-    if (isTelegramApp() && supportsNativeDownload()) {
-        const res = await downloadFileNative(url, fileName);
-        if (res.ok) {
-            toast('دانلود آغاز شد', 'success');
-            return true;
-        }
-        if (res.reason === 'declined') return true;
-    }
-
-    try {
-        openLink(url);
-        toast('فایل در مرورگر باز شد', 'success');
-        return true;
-    } catch (err) {
         return false;
     }
-}
-
-export async function downloadBlob(blob, fileName, { fallbackText = '', label = '' } = {}) {
-    if (!blob) {
-        toast('فایل نامعتبر است', 'error');
-        return false;
-    }
-    try { hapticImpact('light'); } catch (_) {}
-
-    if (isTelegramApp() && supportsNativeDownload()) {
-        let objUrl = null;
-        try {
-            objUrl = URL.createObjectURL(blob);
-            const res = await downloadFileNative(objUrl, fileName);
-            setTimeout(() => { try { URL.revokeObjectURL(objUrl); } catch (_) {} }, 30000);
-            if (res.ok) {
-                toast('دانلود آغاز شد', 'success');
-                return true;
-            }
-            if (res.reason === 'declined') return true;
-        } catch (_) {
-            if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (__) {} }
-        }
-    }
-
-    return blobFallback(blob, fileName, fallbackText, label);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
 }
