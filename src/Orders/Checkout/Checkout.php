@@ -41,10 +41,12 @@ final class Checkout
         if (!($pdo instanceof PDO)) {
             throw new RuntimeException('pdo_unavailable');
         }
+        if (!Schema::ensureSchema($pdo)) {
+            throw new RuntimeException('checkout_schema_unavailable');
+        }
         if ($pdo->inTransaction()) {
             return $fn($pdo);
         }
-        \Faoxima\Orders\Checkout\Schema::ensureSchema($runtimePdo);
         $pdo->beginTransaction();
         try {
             $out = $fn($pdo);
