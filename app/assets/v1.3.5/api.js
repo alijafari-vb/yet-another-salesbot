@@ -1,5 +1,5 @@
 import { waitForSDK, waitForInitData, getInitData, diagnostics } from './telegram.js?v=0.0.52';
-import { getToken, setToken, clearToken } from './state.js';
+import { getSession, isCurrentSession, setToken, clearToken } from './state.js';
 
 const cfg = window.__APP_CONFIG__ || {};
 const API_URL = cfg.apiUrl || '/api';
@@ -13,16 +13,15 @@ const forceJoinMessage = 'برای ادامه در کانال‌های الزا�
 
 
 export async function configFileUrl(username, index = 0, clientType = '', downloadType = '', orderId = '') {
+    const session = getSession();
+    const requestContext = operationContext({ order_id: orderId || undefined });
     let dlToken = null;
     try {
-        const res = await call('config_dl_token');
+        const res = await callWithSession(session, 'config_dl_token', {});
         dlToken = res && res.obj ? res.obj.dl_token : null;
-    } catch (_) {
-        dlToken = null;
-    }
-    if (!dlToken) {
-        dlToken = getToken();
-    }
+    } catch (_) {}
+    requireCurrentSession(session, requestContext);
+    if (!dlToken) dlToken = session.token;
     if (!dlToken) return null;
     const qs = new URLSearchParams({
         actions: 'config_file',
@@ -68,21 +67,35 @@ async function readEnvelope(res) {
     }
 }
 
-function requireCurrentToken(expectedToken, requestContext) {
-    if (getToken() !== expectedToken) {
+function requireCurrentSession(session, requestContext) {
+    if (!isCurrentSession(session)) {
         throw new ApiError('نشست تغییر کرده است. وضعیت را در نشست فعلی بررسی کنید.', {
             code: 'SESSION_CHANGED', requestContext,
         });
     }
 }
 
-export function verify() {
-    return verifySession(getToken());
+function installVerifiedToken(session, token, requestContext) {
+    requireCurrentSession(session, requestContext);
+    // Only the operation that received this token adopts the new generation.
+    Object.assign(session, setToken(String(token)));
+    if (!session.token) {
+        throw new ApiError('ذخیرهٔ نشست مینی‌اپ ممکن نبود.', { code: 'SESSION_UNAVAILABLE', requestContext });
+    }
+    return session.token;
 }
 
-async function verifySession(expectedToken, requestContext) {
+export async function verify(session = getSession()) {
+    try {
+        return await verifySession(session);
+    } finally {
+        requireCurrentSession(session);
+    }
+}
+
+async function verifySession(session, requestContext) {
     const sdkLoaded = await waitForSDK(4000);
-    requireCurrentToken(expectedToken, requestContext);
+    requireCurrentSession(session, requestContext);
     if (!sdkLoaded) {
         const diag = diagnostics();
         console.error('[verify] Telegram SDK never loaded', diag);
@@ -94,7 +107,7 @@ async function verifySession(expectedToken, requestContext) {
     }
 
     let initData = await waitForInitData(1500);
-    requireCurrentToken(expectedToken, requestContext);
+    requireCurrentSession(session, requestContext);
     if (!initData) initData = getInitData();
 
     if (!initData) {
@@ -109,6 +122,7 @@ async function verifySession(expectedToken, requestContext) {
 
     const url = `${API_URL}/verify.php`;
     let res;
+    requireCurrentSession(session, requestContext);
     try {
         res = await fetch(url, {
             method: 'POST',
@@ -119,17 +133,17 @@ async function verifySession(expectedToken, requestContext) {
             body: JSON.stringify({ initData }),
         });
     } catch (err) {
-        requireCurrentToken(expectedToken, requestContext);
+        requireCurrentSession(session, requestContext);
         console.error('[verify] network error', err);
         throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
     }
 
+    requireCurrentSession(session, requestContext);
     const { body, text, parseError } = await readEnvelope(res);
-    requireCurrentToken(expectedToken, requestContext);
+    requireCurrentSession(session, requestContext);
 
     if (res.ok && body && body.status === true && body.token) {
-        setToken(body.token);
-        return body.token;
+        return installVerifiedToken(session, body.token, requestContext);
     }
 
     if (res.ok && body && body.status === false && body.gate === 'phone_required') {
@@ -141,11 +155,13 @@ async function verifySession(expectedToken, requestContext) {
     }
 
     if (res.ok && body && body.status === false && body.gate === 'force_join') {
-        throw new ApiError(body.msg || 'برای استفاده از مینی‌اپ، ابتدا در کانال‌های زیر عضو شوید.', {
+        const error = new ApiError(body.msg || 'برای استفاده از مینی‌اپ، ابتدا در کانال‌های زیر عضو شوید.', {
             status: res.status,
             code: 'FORCE_JOIN',
             data: body,
         });
+        error.sessionGeneration = session.generation;
+        throw error;
     }
 
     let msg;
@@ -173,13 +189,24 @@ async function verifySession(expectedToken, requestContext) {
     throw new ApiError(msg, { status: res.status, code, data });
 }
 
-export async function submitPhone(contactResponse) {
+export async function submitPhone(contactResponse, session = getSession()) {
+    try {
+        return await submitPhoneForSession(contactResponse, session);
+    } finally {
+        requireCurrentSession(session);
+    }
+}
+
+async function submitPhoneForSession(contactResponse, session) {
+    requireCurrentSession(session);
     const sdkLoaded = await waitForSDK(4000);
+    requireCurrentSession(session);
     if (!sdkLoaded) {
         throw new ApiError('Telegram SDK failed to load.', { status: 0, code: 'NO_SDK' });
     }
 
     let initData = await waitForInitData(1500);
+    requireCurrentSession(session);
     if (!initData) initData = getInitData();
     if (!initData) {
         throw new ApiError('initData unavailable. Open this page from Telegram.', { status: 0, code: 'NO_INIT_DATA' });
@@ -191,6 +218,7 @@ export async function submitPhone(contactResponse) {
 
     const url = `${API_URL}/phone.php`;
     let res;
+    requireCurrentSession(session);
     try {
         res = await fetch(url, {
             method: 'POST',
@@ -201,14 +229,16 @@ export async function submitPhone(contactResponse) {
             body: JSON.stringify({ initData, contact_response: contactResponse }),
         });
     } catch (err) {
+        requireCurrentSession(session);
         throw new ApiError('اتصال به سرور برقرار نشد.', { status: 0, code: 'NETWORK' });
     }
 
+    requireCurrentSession(session);
     const { body, text, parseError } = await readEnvelope(res);
+    requireCurrentSession(session);
 
     if (res.ok && body && body.status === true && body.token) {
-        setToken(body.token);
-        return body.token;
+        return installVerifiedToken(session, body.token);
     }
 
     let msg;
@@ -233,18 +263,16 @@ function notifyForceJoin(error) {
     }
 }
 
-async function authenticate(expectedToken, requestContext) {
+async function authenticate(session, requestContext) {
     try {
-        return await verifySession(expectedToken, requestContext);
+        await verifySession(session, requestContext);
     } catch (error) {
-        requireCurrentToken(expectedToken, requestContext);
+        requireCurrentSession(session, requestContext);
+        if (session.token) Object.assign(session, clearToken());
+        if (error.code === 'FORCE_JOIN') error.sessionGeneration = session.generation;
         notifyForceJoin(error);
         throw error;
     }
-}
-
-function clearRejectedToken(token) {
-    if (getToken() === token) clearToken();
 }
 
 function canRetryRead(action, query) {
@@ -262,13 +290,13 @@ function operationContext(payload, query = {}) {
     return Object.keys(context).length ? context : null;
 }
 
-async function fetchWithSession(url, init, { retryRead = false, timeoutMs = 0, requestContext = null } = {}) {
-    const startingToken = getToken();
-    let token = startingToken || await authenticate(startingToken, requestContext);
+async function fetchWithSession(session, url, init, { retryRead = false, timeoutMs = 0, requestContext = null } = {}) {
+    const hadToken = !!session.token;
+    if (!hadToken) await authenticate(session, requestContext);
 
     async function send() {
-        requireCurrentToken(token, requestContext);
-        const request = { ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` } };
+        requireCurrentSession(session, requestContext);
+        const request = { ...init, headers: { ...init.headers, Authorization: `Bearer ${session.token}` } };
         let timer = null;
         if (timeoutMs > 0) {
             const controller = new AbortController();
@@ -284,37 +312,28 @@ async function fetchWithSession(url, init, { retryRead = false, timeoutMs = 0, r
             throw new ApiError('اتصال به سرور برقرار نشد.', { code: 'NETWORK', requestContext });
         } finally {
             if (timer !== null) clearTimeout(timer);
+            requireCurrentSession(session, requestContext);
         }
     }
 
-    const response = await send();
-    if (response.status !== 401) return response;
-
-    if (!retryRead || !startingToken) {
-        clearRejectedToken(token);
-        return response;
+    let response = await send();
+    requireCurrentSession(session, requestContext);
+    if (response.status === 401 && retryRead && hadToken) {
+        await authenticate(session, requestContext);
+        response = await send();
+        requireCurrentSession(session, requestContext);
     }
-
-    // Keep the rejected token until verification finishes so a concurrent logout is visible.
-    requireCurrentToken(token, requestContext);
-    try {
-        token = await authenticate(token, requestContext);
-    } catch (error) {
-        clearRejectedToken(token);
-        throw error;
-    }
-
-    const retried = await send();
-    if (retried.status === 401) clearRejectedToken(token);
-    return retried;
+    if (response.status === 401) Object.assign(session, clearToken());
+    return response;
 }
 
-function httpError(response, envelope, data, requestContext) {
+function httpError(session, response, envelope, data, requestContext) {
     const needsJoin = response.status === 403
         && (envelope?.gate === 'force_join' || envelope?.msg === forceJoinMessage);
     const error = new ApiError(envelope?.msg || `Request failed (${response.status})`, {
         status: response.status, data, code: needsJoin ? 'FORCE_JOIN' : null, requestContext,
     });
+    if (needsJoin) error.sessionGeneration = session.generation;
     notifyForceJoin(error);
     return error;
 }
@@ -323,11 +342,13 @@ function rawBodyData(text) {
     return text ? { rawBody: text.length > 500 ? text.slice(0, 500) + '…' : text } : null;
 }
 
-async function readResult(response, requestContext, { includeRawBody = false, allowEmpty = false } = {}) {
+async function readResult(session, response, requestContext, { includeRawBody = false, allowEmpty = false } = {}) {
+    requireCurrentSession(session, requestContext);
     const { body: envelope, text, parseError, bodyReadFailed } = await readEnvelope(response);
+    requireCurrentSession(session, requestContext);
     const raw = includeRawBody ? rawBodyData(text) : null;
 
-    if (!response.ok) throw httpError(response, envelope, envelope ?? raw, requestContext);
+    if (!response.ok) throw httpError(session, response, envelope, envelope ?? raw, requestContext);
 
     if (bodyReadFailed) {
         throw new ApiError('پاسخ سرور کامل دریافت نشد.', {
@@ -352,7 +373,20 @@ async function readResult(response, requestContext, { includeRawBody = false, al
     return envelope || { status: true, obj: null };
 }
 
-export async function call(action, { method = 'GET', params = {}, body = null, retry = true, timeoutMs = 0 } = {}) {
+async function requestResult(session, url, init, options, resultOptions) {
+    try {
+        const response = await fetchWithSession(session, url, init, options);
+        return await readResult(session, response, options.requestContext, resultOptions);
+    } finally {
+        requireCurrentSession(session, options.requestContext);
+    }
+}
+
+export function call(action, options = {}) {
+    return callWithSession(getSession(), action, options);
+}
+
+async function callWithSession(session, action, { method = 'GET', params = {}, body = null, retry = true, timeoutMs = 0 }) {
     const qs = new URLSearchParams({ actions: action, ...params });
     const url = `${API_URL}/miniapp.php?${qs.toString()}`;
     const init = { method, headers: { Accept: 'application/json' } };
@@ -364,13 +398,13 @@ export async function call(action, { method = 'GET', params = {}, body = null, r
         init.body = JSON.stringify(payload);
     }
 
-    const response = await fetchWithSession(url, init, {
+    return requestResult(session, url, init, {
         retryRead: retry && method === 'GET' && canRetryRead(action, qs), timeoutMs, requestContext,
-    });
-    return readResult(response, requestContext, { includeRawBody: true, allowEmpty: readMethod });
+    }, { includeRawBody: true, allowEmpty: readMethod });
 }
 
 export async function callForm(action, fields = {}, files = null) {
+    const session = getSession();
     const fd = new FormData();
     fd.append('actions', action);
     Object.keys(fields || {}).forEach((k) => {
@@ -384,25 +418,33 @@ export async function callForm(action, fields = {}, files = null) {
 
     const requestContext = operationContext(fields);
     const url = `${API_URL}/miniapp.php?actions=${encodeURIComponent(action)}`;
-    const response = await fetchWithSession(url, {
+    return requestResult(session, url, {
         method: 'POST', headers: { Accept: 'application/json' }, body: fd,
     }, { requestContext });
-    return readResult(response, requestContext);
 }
 
 export async function callBlob(action, { params = {}, retry = true } = {}) {
+    const session = getSession();
     const qs = new URLSearchParams({ actions: action, ...params });
     const url = `${API_URL}/miniapp.php?${qs.toString()}`;
     const requestContext = operationContext(null, params);
-    const response = await fetchWithSession(url, {}, { retryRead: retry && canRetryRead(action, qs), requestContext });
-    if (response.status === 403) {
-        const { body: envelope } = await readEnvelope(response);
-        throw httpError(response, envelope, envelope, requestContext);
+    try {
+        const response = await fetchWithSession(session, url, {}, {
+            retryRead: retry && canRetryRead(action, qs), requestContext,
+        });
+        requireCurrentSession(session, requestContext);
+        if (response.status === 403) {
+            const { body: envelope } = await readEnvelope(response);
+            requireCurrentSession(session, requestContext);
+            throw httpError(session, response, envelope, envelope, requestContext);
+        }
+        if (!response.ok) {
+            throw new ApiError(`Request failed (${response.status})`, { status: response.status, requestContext });
+        }
+        return await response.blob();
+    } finally {
+        requireCurrentSession(session, requestContext);
     }
-    if (!response.ok) {
-        throw new ApiError(`Request failed (${response.status})`, { status: response.status, requestContext });
-    }
-    return await response.blob();
 }
 
 export { ApiError };

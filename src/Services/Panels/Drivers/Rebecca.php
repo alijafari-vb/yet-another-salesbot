@@ -3,6 +3,7 @@
 namespace Faoxima\Services\Panels\Drivers;
 
 use Faoxima\Core\Http\CurlRequest;
+use stdClass;
 
 final class Rebecca
 {
@@ -144,6 +145,87 @@ final class Rebecca
     ];
 }
 
+    private static function invalidReadResponse(?int $code): array
+    {
+        return [
+            'status' => false,
+            'msg' => 'Invalid Rebecca read response',
+            // Legacy consumers treat http_code=404 as proof that the user is absent.
+            'http_code' => $code === 404 ? null : $code,
+            'response_http_code' => $code,
+            'invalid_response' => true,
+        ];
+    }
+
+    private static function decodeReadResponse(array $response, callable $matches, bool $userLookup = false): array
+    {
+        $code = $response['status'] ?? null;
+        if (!is_int($code) || $code < 200 || $code > 599) {
+            return self::invalidReadResponse(is_int($code) ? $code : null);
+        }
+        if (!empty($response['errno']) || ($code < 400 && ($code >= 300 || !empty($response['error'])))) {
+            return self::invalidReadResponse($code);
+        }
+
+        $body = $response['body'] ?? null;
+        if ($code >= 400) {
+            if ($userLookup && $code === 404) {
+                $error = is_string($body) ? json_decode($body) : null;
+                $detail = $error instanceof stdClass ? ($error->detail ?? $error->message ?? null) : null;
+                if (!empty($response['error']) || !is_string($detail)
+                    || preg_match('/\AUser (?:not found|does not exist)[.!]?\z/i', trim($detail)) !== 1) {
+                    return self::invalidReadResponse($code);
+                }
+                return ['status' => false, 'msg' => 'User not found', 'http_code' => 404, 'not_found' => true];
+            }
+            return ['status' => false, 'msg' => "Rebecca read failed (HTTP $code)", 'http_code' => $code];
+        }
+
+        // Validate JSON object and list types before the associative decode flattens them.
+        $object = is_string($body) ? json_decode($body) : null;
+        if (!$object instanceof stdClass || !$matches($object)) {
+            return self::invalidReadResponse($code);
+        }
+        return ['status' => true, 'data' => json_decode($body, true), 'raw' => $response];
+    }
+
+    private static function userRowIsValid(stdClass $user): bool
+    {
+        return is_string($user->username ?? null) && trim($user->username) !== ''
+            && is_string($user->status ?? null)
+            && in_array(strtolower($user->status), ['active', 'disabled', 'expired', 'limited', 'on_hold', 'deleted'], true);
+    }
+
+    private static function decodeSystemResponse(array $response): array
+    {
+        return self::decodeReadResponse($response, static function (stdClass $body): bool {
+            if (!(is_string($body->version ?? null) && trim($body->version) !== '') && !isset($body->total_user)) {
+                return false;
+            }
+            foreach (['total_user', 'online_users', 'users_active', 'users_expired', 'users_limited', 'users_disabled',
+                'cpu_usage', 'uptime_seconds', 'incoming_bandwidth', 'outgoing_bandwidth'] as $name) {
+                if (isset($body->$name) && (!is_numeric($body->$name) || !is_finite((float) $body->$name) || $body->$name < 0)) {
+                    return false;
+                }
+            }
+            foreach (['memory', 'disk'] as $name) {
+                $metric = $body->$name ?? null;
+                if ($metric === null) {
+                    continue;
+                }
+                if (!$metric instanceof stdClass) {
+                    return false;
+                }
+                foreach ([$metric->current ?? null, $metric->total ?? null] as $value) {
+                    if ($value !== null && (!is_numeric($value) || !is_finite((float) $value) || $value < 0)) {
+                        return false;
+                    }
+                }
+            }
+            return !isset($body->version) || is_string($body->version);
+        });
+    }
+
     public static function rebeccaTestConnection($baseUrl, $apiKey, bool $requireJson = false)
 {
     $apiKey = trim((string) $apiKey);
@@ -167,17 +249,10 @@ final class Rebecca
     ];
 
     $response = self::rebeccaApiRequest($panelConfig, 'GET', '/api/system', redactUrl: $requireJson, timeout: $requireJson ? 8 : null);
-    $code = (int) ($response['status'] ?? 0);
-    $decoded = $requireJson && ($code < 200 || $code >= 300)
-        ? ['status' => false, 'msg' => 'Unexpected HTTP status']
-        : self::rebeccaDecodeResponse($response, $requireJson);
+    $decoded = self::decodeSystemResponse($response);
 
     if ($decoded['status'] === false) {
-        $message = $decoded['msg'] ?? 'Unable to connect to Rebecca';
-        if (!empty($response['status'])) {
-            $message .= " (HTTP {$response['status']})";
-        }
-        return ['status' => false, 'msg' => $message, 'response' => $response];
+        return $decoded + ['response' => $response];
     }
 
     return [
@@ -401,7 +476,14 @@ final class Rebecca
     }
     $encodedUsername = urlencode($username);
     $response = self::rebeccaApiRequest($config, 'GET', "/api/user/{$encodedUsername}");
-    return self::rebeccaDecodeResponse($response, true);
+    $decoded = self::decodeReadResponse($response, static fn (stdClass $user): bool =>
+        self::userRowIsValid($user) && $user->username === $username, userLookup: true);
+    if ($decoded['status']) {
+        $usage = $decoded['data']['used_traffic'] ?? null;
+        // Rebecca returns zero both for real zero and for traffic masked by permissions.
+        $decoded['usage_bytes'] = is_int($usage) && $usage > 0 ? $usage : null;
+    }
+    return $decoded;
 }
 
     public static function rebeccaListUsers(string $namePanel, array $usernames = [], ?string $search = null, bool $links = false): iterable
@@ -446,12 +528,18 @@ final class Rebecca
         return $config;
     }
     $response = self::rebeccaApiRequest($config, 'GET', '/api/users?status=on_hold&limit=200');
-    $decoded = self::rebeccaDecodeResponse($response);
-    if ($decoded['status'] === false) {
-        return $decoded;
-    }
-    $users = is_array($decoded['data']['users'] ?? null) ? $decoded['data']['users'] : [];
-    return ['status' => true, 'users' => $users];
+    $decoded = self::decodeReadResponse($response, static function (stdClass $body): bool {
+        if (!is_array($body->users ?? null)) {
+            return false;
+        }
+        foreach ($body->users as $user) {
+            if (!$user instanceof stdClass || !self::userRowIsValid($user)) {
+                return false;
+            }
+        }
+        return true;
+    });
+    return $decoded['status'] ? ['status' => true, 'users' => $decoded['data']['users']] : $decoded;
 }
 
     public static function rebeccaUpdateUser($namePanel, string $username, array $payload)
@@ -525,7 +613,7 @@ final class Rebecca
         return $config;
     }
     $response = self::rebeccaApiRequest($config, 'GET', '/api/system');
-    return self::rebeccaDecodeResponse($response);
+    return self::decodeSystemResponse($response);
 }
 
     public static function rebeccaListNodes($namePanel)
@@ -757,14 +845,12 @@ final class Rebecca
     if ($config['status'] === false) {
         return ['status' => false, 'reason' => 'config_error', 'msg' => $config['msg'] ?? ''];
     }
-    $response = self::rebeccaApiRequest($config, 'GET', '/api/core/access/insights');
-    $httpStatus = $response['status'] ?? null;
-    if ($httpStatus === 403) {
+    $decoded = self::readAccessInsights($config);
+    if (($decoded['http_code'] ?? null) === 403 && empty($decoded['invalid_response'])) {
         return ['status' => false, 'reason' => 'forbidden', 'msg' => "You're not allowed"];
     }
-    $decoded = self::rebeccaDecodeResponse($response);
     if ($decoded['status'] === false) {
-        return ['status' => false, 'reason' => 'error', 'msg' => $decoded['msg'] ?? ''];
+        return $decoded + ['reason' => 'error'];
     }
     return ['status' => true, 'reason' => 'ok', 'msg' => ''];
 }
@@ -785,33 +871,49 @@ final class Rebecca
         if ($config['status'] === false) {
             return $config;
         }
-        $response = self::rebeccaApiRequest($config, 'GET', '/api/core/access/insights');
-        $decoded = self::rebeccaDecodeResponse($response);
+        $decoded = self::readAccessInsights($config);
         if ($decoded['status'] === false) {
             return $decoded;
         }
-        $items = $decoded['data']['items'] ?? null;
-        if (!is_array($items)) {
-            return ['status' => false, 'msg' => 'Invalid access insights'];
-        }
         $users = [];
-        foreach ($items as $item) {
-            if (!is_array($item) || !is_array($item['sources'] ?? null)) {
-                continue;
-            }
-            $names = array_unique([(string) ($item['user_key'] ?? ''), (string) ($item['user_label'] ?? '')]);
+        foreach ($decoded['data']['items'] as $item) {
+            $names = array_unique([$item['user_key'] ?? '', $item['user_label'] ?? '']);
             foreach ($names as $name) {
                 if ($name === '') {
                     continue;
                 }
                 foreach ($item['sources'] as $ip) {
-                    if (is_string($ip) && $ip !== '') {
-                        $users[$name][$ip] = $ip;
-                    }
+                    $users[$name][$ip] = $ip;
                 }
             }
         }
         return ['status' => true, 'users' => array_map('array_values', $users)];
+    }
+
+    private static function readAccessInsights(array $config): array
+    {
+        $response = self::rebeccaApiRequest($config, 'GET', '/api/core/access/insights');
+        return self::decodeReadResponse($response, static function (stdClass $body): bool {
+            if (!is_array($body->items ?? null)) {
+                return false;
+            }
+            foreach ($body->items as $item) {
+                if (!$item instanceof stdClass || !is_array($item->sources ?? null)) {
+                    return false;
+                }
+                $key = $item->user_key ?? '';
+                $label = $item->user_label ?? '';
+                if (!is_string($key) || !is_string($label) || (trim($key) === '' && trim($label) === '')) {
+                    return false;
+                }
+                foreach ($item->sources as $ip) {
+                    if (!is_string($ip) || trim($ip) === '') {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        });
     }
 
     public static function rebeccaCapabilityPermissions(array $admin)
@@ -851,16 +953,15 @@ final class Rebecca
     $admin = \Faoxima\Services\Panels\PanelCapability::rx_cap_json($adminResponse);
     $adminAvailable = empty($adminResponse['error']) && $adminStatus >= 200 && $adminStatus < 300 && $admin !== null;
     if (!$adminAvailable && empty($adminResponse['error']) && in_array($adminStatus, [404, 405], true)) {
-        $systemResponse = self::rebeccaApiRequest($config, 'GET', '/api/system');
-        $systemStatus = (int) ($systemResponse['status'] ?? 0);
-        if (empty($systemResponse['error']) && $systemStatus >= 200 && $systemStatus < 300) {
-            \Faoxima\Services\Panels\PanelCapability::rx_cap_set($report, 'connection', 'verified', 'GET /api/system موفق بود؛ /api/admin در این نسخه در دسترس نیست.');
-            \Faoxima\Services\Panels\PanelCapability::rx_cap_set_writes($report, 'unknown', 'این نسخه اطلاعات نقش و مجوز ادمین را ارائه نمی‌دهد.');
-            $admin = [];
-        } else {
-            $adminResponse = $systemResponse;
-            $adminStatus = $systemStatus;
+        $system = self::decodeSystemResponse(self::rebeccaApiRequest($config, 'GET', '/api/system'));
+        if (!$system['status']) {
+            \Faoxima\Services\Panels\PanelCapability::rx_cap_set($report, 'connection', 'failed', $system['msg']);
+            \Faoxima\Services\Panels\PanelCapability::rx_cap_mark_untested_after_connection_failure($report);
+            return;
         }
+        \Faoxima\Services\Panels\PanelCapability::rx_cap_set($report, 'connection', 'verified', 'GET /api/system موفق بود؛ /api/admin در این نسخه در دسترس نیست.');
+        \Faoxima\Services\Panels\PanelCapability::rx_cap_set_writes($report, 'unknown', 'این نسخه اطلاعات نقش و مجوز ادمین را ارائه نمی‌دهد.');
+        $admin = [];
     }
     if (!$adminAvailable && $admin !== []) {
         $note = !empty($adminResponse['error'])

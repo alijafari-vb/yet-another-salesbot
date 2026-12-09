@@ -2,23 +2,13 @@ function tg() {
     return (typeof window !== 'undefined' && window.Telegram && window.Telegram.WebApp) || null;
 }
 
-const INIT_DATA_KEY = 'faoxima.initData';
-
-function readPersistedInitData() {
-    try {
-        const v = localStorage.getItem(INIT_DATA_KEY);
-        return typeof v === 'string' ? v : '';
-    } catch (_) { return ''; }
+function clearLegacyInitData() {
+    for (const key of ['faoxima.initData', 'faoxima.initDataUnsafe']) {
+        try { localStorage.removeItem(key); } catch (_) {}
+    }
 }
 
-export function persistInitData(value) {
-    if (typeof value !== 'string' || value === '') return;
-    try { localStorage.setItem(INIT_DATA_KEY, value); } catch (_) {}
-}
-
-export function clearPersistedInitData() {
-    try { localStorage.removeItem(INIT_DATA_KEY); } catch (_) {}
-}
+clearLegacyInitData();
 
 function applySafeAreaVars() {
     try {
@@ -67,36 +57,21 @@ export function ready() {
     } catch (_) {  }
 }
 
+function liveInitData(webApp) {
+    const raw = webApp?.initData;
+    return typeof raw === 'string' ? raw : '';
+}
+
 export function getInitData() {
-    const w = tg();
-    const live = (w && w.initData) || '';
-    if (live) {
-
-        persistInitData(live);
-        return live;
-    }
-
-    return readPersistedInitData();
-}
-
-const INIT_DATA_UNSAFE_KEY = 'faoxima.initDataUnsafe';
-
-function readPersistedInitDataUnsafe() {
-    try {
-        const v = localStorage.getItem(INIT_DATA_UNSAFE_KEY);
-        return v ? JSON.parse(v) : null;
-    } catch (_) { return null; }
-}
-
-function persistInitDataUnsafe(value) {
-    try { localStorage.setItem(INIT_DATA_UNSAFE_KEY, JSON.stringify(value)); } catch (_) {}
+    clearLegacyInitData();
+    return liveInitData(tg());
 }
 
 function parseInitDataString(raw) {
-    if (typeof raw !== 'string' || raw === '') return null;
+    if (!raw) return null;
     try {
         const params = new URLSearchParams(raw);
-        const out = {};
+        const out = Object.create(null);
         params.forEach((value, key) => {
             if (key === 'user' || key === 'receiver' || key === 'chat') {
                 try { out[key] = JSON.parse(value); return; } catch (_) {}
@@ -108,20 +83,10 @@ function parseInitDataString(raw) {
 }
 
 export function getInitDataUnsafe() {
+    clearLegacyInitData();
     const w = tg();
-    const live = (w && w.initDataUnsafe) || null;
-    if (live && live.user) {
-        persistInitDataUnsafe(live);
-        return live;
-    }
-    const persisted = readPersistedInitDataUnsafe();
-    if (persisted && persisted.user) return persisted;
-    const derived = parseInitDataString(readPersistedInitData());
-    if (derived) {
-        persistInitDataUnsafe(derived);
-        return derived;
-    }
-    return persisted || live;
+    const unsafe = w?.initDataUnsafe;
+    return unsafe?.user ? unsafe : (parseInitDataString(liveInitData(w)) || unsafe || null);
 }
 
 export function waitForSDK(timeoutMs = 4000) {
@@ -143,13 +108,8 @@ export function waitForInitData(timeoutMs = 1500) {
     return new Promise((resolve) => {
         const start = Date.now();
         const tick = () => {
-            const v = getInitData();
-            if (v) return resolve(v);
-            if (Date.now() - start >= timeoutMs) {
-
-                resolve(getInitData() || readPersistedInitData() || '');
-                return;
-            }
+            const v = liveInitData(tg());
+            if (v || Date.now() - start >= timeoutMs) return resolve(v);
             setTimeout(tick, 50);
         };
         tick();
@@ -159,18 +119,14 @@ export function waitForInitData(timeoutMs = 1500) {
 export function diagnostics() {
     const w = tg();
     const unsafe = (w && w.initDataUnsafe) || null;
-    const persisted = readPersistedInitData();
     return {
         hasTelegram:           typeof window !== 'undefined' && !!window.Telegram,
         hasWebApp:             !!w,
         platform:              (w && w.platform) || null,
         version:               (w && w.version) || null,
         colorScheme:           (w && w.colorScheme) || null,
-        hasInitData:           !!(w && w.initData),
-        initDataLength:        (w && w.initData) ? w.initData.length : 0,
-        hasPersistedInitData:  !!persisted,
+        hasInitData:           !!liveInitData(w),
         hasUnsafeUser:         !!(unsafe && unsafe.user && unsafe.user.id),
-        unsafeUserId:          unsafe && unsafe.user ? unsafe.user.id : null,
     };
 }
 

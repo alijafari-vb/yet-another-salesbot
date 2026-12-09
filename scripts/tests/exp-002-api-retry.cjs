@@ -20,7 +20,9 @@ const refreshedSession = 'refreshed-fixture-token';
 let directory;
 let api;
 let state;
+let appState;
 let onTokenSet;
+let denyStorage;
 
 function respond(status, body) {
     return () => Response.json(body, { status });
@@ -59,15 +61,28 @@ before(async () => {
     Object.defineProperty(global, 'sessionStorage', {
         configurable: true,
         value: {
-            getItem: key => storage.get(key) ?? null,
+            getItem: key => {
+                if (denyStorage) throw new DOMException('Fixture storage disabled', 'SecurityError');
+                return storage.get(key) ?? null;
+            },
             setItem: (key, value) => {
+                if (denyStorage) throw new DOMException('Fixture storage disabled', 'SecurityError');
                 storage.set(key, value);
                 onTokenSet?.(value);
             },
-            removeItem: key => storage.delete(key),
+            removeItem: key => {
+                if (denyStorage) throw new DOMException('Fixture storage disabled', 'SecurityError');
+                storage.delete(key);
+            },
         },
     });
-    [api, state] = await Promise.all(['api.js', 'state.js'].map(file => import(pathToFileURL(join(directory, file)))));
+    const appStateUrl = pathToFileURL(join(directory, 'state.js'));
+    appStateUrl.search = '?v=0.0.52';
+    [api, state, appState] = await Promise.all([
+        import(pathToFileURL(join(directory, 'api.js'))),
+        import(pathToFileURL(join(directory, 'state.js'))),
+        import(appStateUrl),
+    ]);
     global.fetch = async (target, options) => {
         const url = new URL(target, 'https://fixture.invalid');
         const endpoint = url.searchParams.get('actions') ?? url.pathname.split('/').pop();
@@ -94,6 +109,7 @@ beforeEach(() => {
     gates.length = 0;
     steps.length = 0;
     onTokenSet = null;
+    denyStorage = false;
     state.setToken(initialSession);
 });
 
@@ -277,7 +293,7 @@ test('401 does not re-dispatch JSON and multipart, and an older reply cannot cle
         return Response.json(authError, { status: 401 });
     });
     await assertApiError(() => api.callForm('payment_reset', fields), {
-        status: 401, data: authError, requestContext: fields,
+        code: 'SESSION_CHANGED', data: null, requestContext: fields,
     });
     assert.equal(calls[1].body.get('order_id'), 'order-fixture');
     assert.deepEqual(calls.map(call => call.endpoint), ['purchase', 'payment_reset']);
@@ -376,4 +392,195 @@ test('normal JSON responses, application errors and multipart file payloads reta
     assert.equal(calls[2].body.get('t'), 'ticket-fixture');
     assert.equal(await calls[2].body.get('media[]').text(), 'fixture attachment');
     assert.deepEqual(await api.callForm('ticket_close'), { status: true, obj: null });
+});
+
+test('the app state alias invalidates an empty session before verification can dispatch', async () => {
+    assert.notEqual(appState, state);
+    state.clearToken();
+    steps.push(permitLogin());
+    const result = api.verify();
+    appState.clearToken();
+    await assertApiError(result, { code: 'SESSION_CHANGED', data: null });
+    assert.deepEqual(calls, []);
+    assert.equal(state.getToken(), '');
+});
+
+test('an empty logout during the verification body read cannot restore the session', async () => {
+    state.clearToken();
+    steps.push(() => ({
+        ok: true, status: 200, text: async () => {
+            appState.clearToken();
+            return JSON.stringify({ status: true, token: refreshedSession });
+        },
+    }));
+    await assertApiError(api.verify(), { code: 'SESSION_CHANGED', data: null });
+    assert.deepEqual(calls.map(call => call.endpoint), ['verify.php']);
+    assert.equal(state.getToken(), '');
+});
+
+test('same-token ABA during refresh prevents replay of the original read', async () => {
+    steps.push(respond(401, authError), () => {
+        appState.setToken('temporary-session');
+        appState.setToken(initialSession);
+        return permitLogin()();
+    });
+    await assertApiError(api.call('ticket_departments'), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['ticket_departments', 'verify.php']);
+    assert.equal(state.getToken(), initialSession);
+});
+
+test('a same-token refresh from the verifier allows the original bounded read', async () => {
+    const before = appState.getSession();
+    steps.push(respond(401, authError), respond(200, { status: true, token: initialSession }), respond(200, success));
+    assert.deepEqual(await api.call('ticket_departments'), success);
+    assert.deepEqual(trace(), [
+        ['ticket_departments', 'GET', `Bearer ${initialSession}`],
+        ['verify.php', 'POST', null],
+        ['ticket_departments', 'GET', `Bearer ${initialSession}`],
+    ]);
+    assert.equal(appState.isCurrentSession(before), false);
+});
+
+test('late successful mutation headers are discarded without consuming or replaying the response', async () => {
+    const body = { order_id: 'order-fixture', operation_id: 'existing-operation' };
+    let consumed = false;
+    steps.push(() => {
+        appState.clearToken();
+        appState.setToken(initialSession);
+        return {
+            ok: true, status: 200, text: async () => {
+                consumed = true;
+                return JSON.stringify(success);
+            },
+        };
+    });
+    await assertApiError(api.call('purchase', { method: 'POST', body }), {
+        code: 'SESSION_CHANGED', data: null, requestContext: body,
+    });
+    assert.equal(consumed, false);
+    assert.deepEqual(trace(), [['purchase', 'POST', `Bearer ${initialSession}`]]);
+    assert.equal(JSON.parse(calls[0].body).operation_id, body.operation_id);
+});
+
+test('late JSON, multipart, gated and Blob bodies do not reach the new session', async t => {
+    const gate = { status: false, gate: 'force_join', msg: 'Join first' };
+    const ctx = { order_id: 'order-fixture' };
+    const cases = [
+        ['JSON', () => api.call('payment_status', { params: ctx }), 'text', JSON.stringify(success), 200],
+        ['multipart', () => api.callForm('ticket_reply', ctx), 'text', JSON.stringify(success), 200],
+        ['late gate', () => api.callBlob('ticket_media', { params: ctx }), 'text', JSON.stringify(gate), 403],
+        ['successful Blob', () => api.callBlob('ticket_media', { params: ctx }), 'blob', new Blob(['fixture image']), 200],
+    ];
+    for (const [label, send, consume, result, status] of cases) {
+        await t.test(label, async () => {
+            calls.length = 0;
+            steps.push(() => ({
+                ok: status === 200, status, [consume]: async () => {
+                    appState.setToken(initialSession);
+                    return result;
+                },
+            }));
+            await assertApiError(send(), { code: 'SESSION_CHANGED', data: null, requestContext: ctx });
+            assert.equal(calls.length, 1);
+            assert.deepEqual(gates, []);
+        });
+    }
+});
+
+test('a same-session auth install completes phone verification and invalidates older reads', async () => {
+    let completeRead;
+    steps.push(() => new Promise(resolve => { completeRead = resolve; }), permitLogin());
+    const read = api.call('ticket_departments');
+    assert.equal(await api.submitPhone('synthetic-contact-response'), refreshedSession);
+    completeRead(Response.json(success));
+    await assertApiError(read, { code: 'SESSION_CHANGED', data: null });
+    assert.deepEqual(calls.map(call => call.endpoint), ['ticket_departments', 'phone.php']);
+    assert.equal(appState.getToken(), refreshedSession);
+});
+
+test('the phone gate cannot dispatch a captured contact after invalidation', async () => {
+    const session = appState.getSession();
+    appState.clearToken();
+    steps.push(permitLogin());
+    await assertApiError(api.submitPhone('synthetic-contact-response', session), { code: 'SESSION_CHANGED' });
+    assert.deepEqual(calls, []);
+});
+
+test('phone response after an ABA change cannot install a token', async () => {
+    steps.push(() => ({
+        ok: true, status: 200, text: async () => {
+            appState.clearToken();
+            appState.setToken(initialSession);
+            return JSON.stringify({ status: true, token: refreshedSession });
+        },
+    }));
+    await assertApiError(api.submitPhone('synthetic-contact-response'), { code: 'SESSION_CHANGED', data: null });
+    assert.equal(state.getToken(), initialSession);
+    assert.deepEqual(trace(), [['phone.php', 'POST', null]]);
+});
+
+test('late download grant acquisition cannot fall back to another session token', async () => {
+    global.location = { origin: 'https://fixture.invalid' };
+    try {
+        steps.push(() => {
+            appState.setToken('replacement-session');
+            return Response.json({ status: false }, { status: 503 });
+        });
+        await assertApiError(api.configFileUrl('fixture-user', 0, '', 'config', 'order-fixture'), {
+            code: 'SESSION_CHANGED', data: null, requestContext: { order_id: 'order-fixture' },
+        });
+        assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${initialSession}`]]);
+    } finally {
+        delete global.location;
+    }
+});
+
+test('a direct storage replacement that can be observed discards the old result', async () => {
+    steps.push(() => {
+        sessionStorage.setItem('faoxima.token', 'replacement-session');
+        return Response.json(success);
+    });
+    await assertApiError(api.call('ticket_departments'), { code: 'SESSION_CHANGED', data: null });
+    assert.equal(appState.getToken(), 'replacement-session');
+});
+
+test('storage denial cannot preserve a stale session or start a protected request', async () => {
+    const original = appState.getSession();
+    denyStorage = true;
+    appState.clearToken();
+    steps.push(permitLogin());
+    await assertApiError(api.call('purchase', { method: 'POST' }), { code: 'SESSION_UNAVAILABLE' });
+    assert.deepEqual(calls.map(call => call.endpoint), ['verify.php']);
+    denyStorage = false;
+    assert.equal(storage.get('faoxima.token'), initialSession);
+    assert.equal(state.getToken(), '');
+    assert.equal(state.isCurrentSession(original), false);
+    steps.push(permitLogin());
+    assert.equal(await api.verify(), refreshedSession);
+    assert.equal(appState.getToken(), refreshedSession);
+});
+
+test('the phone result is discarded when a replacement follows the token install', async () => {
+    onTokenSet = token => {
+        if (token === refreshedSession) queueMicrotask(() => appState.setToken('replacement-session'));
+    };
+    steps.push(permitLogin());
+    await assertApiError(api.submitPhone('synthetic-contact-response'), { code: 'SESSION_CHANGED', data: null });
+    assert.equal(state.getToken(), 'replacement-session');
+});
+
+test('a terminal 401 only clears its own session and drops a body completed after replacement', async () => {
+    const body = { order_id: 'order-fixture', operation_id: 'existing-operation' };
+    steps.push(() => ({
+        ok: false, status: 401, text: async () => {
+            assert.equal(appState.getToken(), '');
+            appState.setToken('replacement-session');
+            return JSON.stringify(authError);
+        },
+    }));
+    await assertApiError(api.call('purchase', { method: 'POST', body }), {
+        code: 'SESSION_CHANGED', data: null, requestContext: body,
+    });
+    assert.deepEqual(trace(), [['purchase', 'POST', `Bearer ${initialSession}`]]);
+    assert.equal(state.getToken(), 'replacement-session');
 });
