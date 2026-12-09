@@ -4116,7 +4116,10 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell .range-row .v{ color:var(--accent-bright); }
 [data-theme="light"] .buy-shell{ --accent-bright:var(--accent-ink); }
 .buy-shell .buy-orbit-core{ color:var(--text); }
-.buy-shell button:focus-visible, .buy-shell input:focus-visible{ outline:2px solid var(--accent-bright); outline-offset:4px; }
+.buy-shell button:focus-visible, .buy-shell input:focus-visible{
+    outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
+    outline-offset:4px;
+}
 @media (hover:hover){
     .buy-shell .plan:hover{ transform:translateY(-2px); border-color:var(--accent); box-shadow:0 10px 24px var(--accent-soft); }
     .buy-shell .plan:hover .buy-card-arrow{ background:var(--accent-soft-2); transform:translateX(-3px); }
@@ -4352,7 +4355,11 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .pending-payment .pending-banner-actions .btn-primary{ flex-grow:1.5; }
 .pending-payment .pending-banner-actions .btn-ghost{ color:var(--text-muted); background:var(--surface); }
 .pending-payment .pending-banner-actions .ico{ width:16px; height:16px; padding:0; margin:0; border:0; background:transparent; color:inherit; }
-.recharge-page button:focus-visible, .recharge-page input:focus-visible, .recharge-gift summary:focus-visible, .tpc-page button:focus-visible, .payment-detail button:focus-visible, .pay-bank-card button:focus-visible{ outline:2px solid var(--accent-bright); outline-offset:3px; }
+.recharge-page button:focus-visible, .recharge-page input:focus-visible, .recharge-gift summary:focus-visible,
+.tpc-page button:focus-visible, .payment-detail button:focus-visible, .pay-bank-card button:focus-visible{
+    outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
+    outline-offset:var(--ui-focus-offset, 3px);
+}
 [data-theme="light"] .recharge-page, [data-theme="light"] .tpc-page, [data-theme="light"] .payment-detail{ --accent-bright:var(--accent-ink); }
 [data-theme="light"] .tpc-notices #tpc-amount-warning{ color:#76530c; }
 @media (max-width:380px){
@@ -4451,7 +4458,11 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .identity-page #card-last4-input{ min-height:54px; font-variant-numeric:tabular-nums; direction:ltr; }
 .identity-page #card-dest-section .pay-bank-card{ margin-top:13px; }
 .identity-page #cv-new-card-btn{ color:var(--accent-bright); background:var(--accent-soft); }
-.payment-flow button:focus-visible, .payment-flow textarea:focus-visible, .crypto-qr-details summary:focus-visible, .identity-upload:focus-visible{ outline:2px solid var(--accent-bright); outline-offset:3px; }
+.payment-flow button:focus-visible, .payment-flow textarea:focus-visible,
+.crypto-qr-details summary:focus-visible, .identity-upload:focus-visible{
+    outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
+    outline-offset:var(--ui-focus-offset, 3px);
+}
 [data-theme="light"] .payment-flow{ --accent-bright:var(--accent-ink); }
 [data-theme="light"] .tpc-notices #apc-amount-warning{ color:#76530c; }
 @media (max-width:380px){
@@ -4498,7 +4509,10 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .verify-payment-page{ min-width:0; padding:0; }
 .verify-payment-page > .card-body{ padding:0; }
 .verify-amount-box{ border-radius:17px; }
-.payment-outcome button:focus-visible, .payment-outcome a:focus-visible{ outline:2px solid var(--accent-bright); outline-offset:3px; }
+.payment-outcome button:focus-visible, .payment-outcome a:focus-visible{
+    outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
+    outline-offset:var(--ui-focus-offset, 3px);
+}
 [data-theme="light"] .payment-outcome[data-outcome="warning"] .payment-result-kicker{ color:#76530c; }
 @media (max-width:380px){ .payment-outcome{ padding:23px 16px; } .payment-outcome h2, .payment-outcome h3{ font-size:20px !important; } }
 .sbv-box{ margin-top:16px; padding:16px; border:1px solid var(--border-strong); border-radius:18px; background:var(--surface); }
@@ -4587,7 +4601,10 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .direct-checkout .pay-card.is-selected{ border-color:var(--accent); background:var(--accent-soft); }
 .direct-checkout #pay-form-host:not(:empty), .direct-checkout #pay-result-host:not(:empty){ margin-top:17px; }
 .buy-content:has(.direct-checkout) > #do-purchase, .buy-content:has(.direct-checkout) > #do-purchase + p{ display:none; }
-.direct-checkout button:focus-visible, .direct-checkout summary:focus-visible{ outline:2px solid var(--accent-bright); outline-offset:3px; }
+.direct-checkout button:focus-visible, .direct-checkout summary:focus-visible{
+    outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
+    outline-offset:var(--ui-focus-offset, 3px);
+}
 [data-theme="light"] .direct-checkout{ --accent-bright:var(--accent-ink); }
 @media (hover:hover){ .direct-checkout .pay-card:hover{ border-color:var(--accent); background:var(--accent-soft); } }
 @media (max-width:380px){ .direct-checkout{ padding:15px; } .direct-checkout-badge{ display:none; } .direct-checkout-total > strong{ font-size:29px; } }
