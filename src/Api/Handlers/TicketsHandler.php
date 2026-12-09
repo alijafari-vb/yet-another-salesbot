@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Faoxima\Api\Handlers;
 
 use CURLFile;
+use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Telegram\Support\TicketReplies;
+use PDO;
 
 final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
 {
@@ -12,8 +15,16 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
 
     private const REACTION_EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
+    private const NO_OTHER_OWNER = 'NOT EXISTS (
+        SELECT 1 FROM support_message other
+        WHERE other.Tracking = s.Tracking AND NOT (BINARY other.iduser <=> BINARY s.iduser)
+    )';
+
     public function handle(): void
     {
+        if ($this->uid() === '') {
+            \Faoxima\Api\Runtime\Response::unauthorized();
+        }
         switch ($this->mode) {
             case 'thread':       $this->handleThread(); break;
             case 'departments':  $this->handleDepartments(); break;
@@ -72,30 +83,30 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $page  = \Faoxima\Api\Runtime\Input::intMin($this->data, 'page', 1, 1);
         $offset = ($page - 1) * $limit;
 
+        $owned = 's.iduser = :u AND BINARY s.iduser = :owner AND ' . self::NO_OTHER_OWNER;
+        $params = [':u' => $uid, ':owner' => $uid];
         $totalItems = (int) \Faoxima\Api\Runtime\Db::fetchScalar(
             "SELECT COUNT(*) FROM (
-                SELECT Tracking FROM support_message WHERE iduser = :u GROUP BY Tracking, name_departman
+                SELECT s.Tracking FROM support_message s WHERE $owned GROUP BY s.Tracking, s.name_departman
              ) t",
-            [':u' => $uid]
+            $params
         );
-        $totalPages = $totalItems > 0 ? (int)ceil($totalItems / $limit) : 0;
+        $totalPages = $totalItems > 0 ? (int) ceil($totalItems / $limit) : 0;
 
         $rows = \Faoxima\Api\Runtime\Db::fetchAll(
-            "SELECT Tracking, name_departman, MAX(id) last_id, MAX(time) last_time, MAX(status) status, COUNT(*) cnt
-               FROM support_message WHERE iduser = :u
-               GROUP BY Tracking, name_departman ORDER BY last_id DESC LIMIT :limit OFFSET :offset",
-            [':u' => $uid, ':limit' => $limit, ':offset' => $offset]
+            "SELECT t.*, first_message.text AS subject_text, last_message.status
+               FROM (
+                   SELECT s.Tracking, s.name_departman, MIN(s.id) AS first_id, MAX(s.id) AS last_id,
+                          MAX(s.time) AS last_time, COUNT(*) AS cnt
+                     FROM support_message s WHERE $owned
+                    GROUP BY s.Tracking, s.name_departman
+                    ORDER BY last_id DESC LIMIT :limit OFFSET :offset
+               ) t
+               JOIN support_message first_message ON first_message.id = t.first_id
+               JOIN support_message last_message ON last_message.id = t.last_id
+              ORDER BY t.last_id DESC",
+            $params + [':limit' => $limit, ':offset' => $offset]
         );
-
-        $subjects = [];
-        foreach (\Faoxima\Api\Runtime\Db::fetchAll(
-            "SELECT s.Tracking, s.text FROM support_message s
-               INNER JOIN (SELECT Tracking, MIN(id) mid FROM support_message WHERE iduser = :u GROUP BY Tracking) f
-               ON s.id = f.mid",
-            [':u' => $uid]
-        ) as $fr) {
-            $subjects[$fr['Tracking']] = $this->parseSubject($fr['text']);
-        }
 
         $items = [];
         foreach ($rows as $r) {
@@ -103,7 +114,7 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             $items[] = [
                 'tracking'   => (string)$r['Tracking'],
                 'department' => (string)$r['name_departman'],
-                'subject'    => $subjects[$r['Tracking']] ?? '',
+                'subject'    => $this->parseSubject($r['subject_text']),
                 'status'     => $st,
                 'open'       => $st !== 'close',
                 'last_time'  => $this->toJalaliTime((string)$r['last_time']),
@@ -129,24 +140,30 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('t is required');
         }
 
-        $head = \Faoxima\Api\Runtime\Db::fetchOne(
-            "SELECT * FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id ASC LIMIT 1",
-            [':t' => $T, ':u' => $uid]
-        );
-        if ($head === null) {
+        $result = Store::tx(\Faoxima\Api\Runtime\Db::pdo(), function (PDO $pdo) use ($T, $uid): ?array {
+            $thread = TicketReplies::ownedThread($pdo, $T, $uid, true);
+            if ($thread === null) {
+                return null;
+            }
+            $bounds = [$T, $uid, $thread['root']['id'], $thread['latest']['id']];
+            $all = \Faoxima\Api\Runtime\Db::fetchAll(
+                'SELECT * FROM support_message WHERE Tracking = ? AND BINARY iduser = ?
+                   AND id BETWEEN ? AND ? ORDER BY id',
+                $bounds
+            );
+            $reactions = $this->fetchReactions(array_keys($thread['messages']));
+            \Faoxima\Api\Runtime\Db::execute(
+                "UPDATE support_message SET seen_by_user = 1 WHERE Tracking = ? AND BINARY iduser = ?
+                   AND id BETWEEN ? AND ? AND result = 'admin' AND seen_by_user = 0",
+                $bounds
+            );
+            return [$all, $reactions];
+        });
+        if ($result === null) {
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
-
-        $all = \Faoxima\Api\Runtime\Db::fetchAll("SELECT * FROM support_message WHERE Tracking = :t ORDER BY id ASC", [':t' => $T]);
-
-        $ids = array_map(function ($m) { return (int)$m['id']; }, $all);
-        $reactionsByMsg = $this->fetchReactions($ids);
-
-        // Mark the counterparty's messages as seen by the current viewer (mini-app user).
-        \Faoxima\Api\Runtime\Db::execute(
-            "UPDATE support_message SET seen_by_user = 1 WHERE Tracking = :t AND result = 'admin' AND seen_by_user = 0",
-            [':t' => $T]
-        );
+        [$all, $reactionsByMsg] = $result;
+        $head = $all[0];
 
         $bodyById = [];
         foreach ($all as $m) {
@@ -171,9 +188,9 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'media_count' => count($mediaList),
                 'time'        => $this->toJalaliTime((string)$m['time']),
                 'seen'        => ($m['result'] === 'admin') ? true : ((int)($m['seen_by_admin'] ?? 0) === 1),
-                'reply_to'    => $replyToId > 0 ? [
+                'reply_to'    => isset($bodyById[$replyToId]) ? [
                     'id'   => $replyToId,
-                    'body' => $bodyById[$replyToId] ?? '',
+                    'body' => $bodyById[$replyToId],
                 ] : null,
                 'reactions'   => $reactionsByMsg[$mid] ?? [],
             ];
@@ -195,14 +212,16 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $messageIds = array_values(array_unique(array_filter($messageIds, function ($v) { return (int)$v > 0; })));
         if (count($messageIds) === 0) return [];
         $placeholders = [];
-        $params = [];
+        $params = [':owner' => $this->uid()];
         foreach ($messageIds as $i => $id) {
             $key = ":m$i";
             $placeholders[] = $key;
             $params[$key] = $id;
         }
         $rows = \Faoxima\Api\Runtime\Db::fetchAll(
-            "SELECT message_id, actor, actor_id, emoji FROM support_message_reaction WHERE message_id IN (" . implode(',', $placeholders) . ")",
+            "SELECT message_id, actor, actor_id, emoji FROM support_message_reaction
+              WHERE (actor = 'admin' OR (actor = 'user' AND BINARY actor_id = :owner))
+                AND message_id IN (" . implode(',', $placeholders) . ")",
             $params
         );
         $out = [];
@@ -212,7 +231,7 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             $out[$mid][] = [
                 'emoji' => (string)$r['emoji'],
                 'actor' => (string)$r['actor'],
-                'mine'  => ((string)$r['actor_id'] === $this->uid()),
+                'mine'  => ($r['actor'] === 'user' && (string)$r['actor_id'] === $this->uid()),
             ];
         }
         return $out;
@@ -231,30 +250,45 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('invalid emoji');
         }
 
-        $msg = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id, Tracking, result FROM support_message WHERE id = :id", [':id' => $messageId]);
-        if ($msg === null) {
+        $reactions = Store::tx(\Faoxima\Api\Runtime\Db::pdo(), function (PDO $pdo) use ($messageId, $uid, $emoji): ?array {
+            $tracking = \Faoxima\Api\Runtime\Db::fetchScalar(
+                'SELECT Tracking FROM support_message WHERE id = ? AND BINARY iduser = ?',
+                [$messageId, $uid]
+            );
+            if ($tracking === null) {
+                return null;
+            }
+            $thread = TicketReplies::ownedThread($pdo, (string) $tracking, $uid, true);
+            $msg = $thread['messages'][$messageId] ?? null;
+            if ($msg === null) {
+                return null;
+            }
+            if ($msg['result'] !== 'admin') {
+                return ['own_message' => true];
+            }
+            if ($emoji === '') {
+                \Faoxima\Api\Runtime\Db::execute(
+                    "DELETE FROM support_message_reaction WHERE message_id = ? AND BINARY actor_id = ? AND actor = 'user'",
+                    [$messageId, $uid]
+                );
+            } else {
+                \Faoxima\Api\Runtime\Db::execute(
+                    "INSERT INTO support_message_reaction (message_id, actor, actor_id, emoji, time)
+                     VALUES (?, 'user', ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE
+                         emoji = IF(actor = 'user' AND BINARY actor_id = BINARY VALUES(actor_id), VALUES(emoji), emoji),
+                         time = IF(actor = 'user' AND BINARY actor_id = BINARY VALUES(actor_id), VALUES(time), time)",
+                    [$messageId, $uid, $emoji, date('Y/m/d H:i:s')]
+                );
+            }
+            return $this->fetchReactions([$messageId]);
+        });
+        if ($reactions === null) {
             \Faoxima\Api\Runtime\Response::notFound('message not found');
         }
-        $own = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id FROM support_message WHERE Tracking = :t AND iduser = :u LIMIT 1", [':t' => $msg['Tracking'], ':u' => $uid]);
-        if ($own === null) {
-            \Faoxima\Api\Runtime\Response::fail(403, 'forbidden');
-        }
-        if ((string)$msg['result'] !== 'admin') {
+        if (isset($reactions['own_message'])) {
             \Faoxima\Api\Runtime\Response::fail(403, 'نمی‌توانید به پیام خودتان واکنش بدهید');
         }
-
-        if ($emoji === '') {
-            \Faoxima\Api\Runtime\Db::execute("DELETE FROM support_message_reaction WHERE message_id = :m AND actor_id = :a", [':m' => $messageId, ':a' => $uid]);
-        } else {
-            \Faoxima\Api\Runtime\Db::execute(
-                "INSERT INTO support_message_reaction (message_id, actor, actor_id, emoji, time)
-                 VALUES (:m, 'user', :a, :e, :tm)
-                 ON DUPLICATE KEY UPDATE emoji = VALUES(emoji), time = VALUES(time)",
-                [':m' => $messageId, ':a' => $uid, ':e' => $emoji, ':tm' => date('Y/m/d H:i:s')]
-            );
-        }
-
-        $reactions = $this->fetchReactions([$messageId]);
         \Faoxima\Api\Runtime\Response::ok(['reactions' => $reactions[$messageId] ?? []]);
     }
 
@@ -336,18 +370,16 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('t is required');
         }
 
-        $tk = \Faoxima\Api\Runtime\Db::fetchOne(
-            "SELECT * FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id ASC LIMIT 1",
-            [':t' => $T, ':u' => $uid]
-        );
-        if ($tk === null) {
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        $replyToId = \Faoxima\Api\Runtime\Input::int($this->data, 'reply_to_id');
+        $thread = TicketReplies::ownedThread($pdo, $T, $uid);
+        if ($thread === null || ($replyToId > 0 && !isset($thread['messages'][$replyToId]))) {
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
-
-        $cur = \Faoxima\Api\Runtime\Db::fetchOne("SELECT status FROM support_message WHERE Tracking = :t ORDER BY id DESC LIMIT 1", [':t' => $T]);
-        if (($cur['status'] ?? '') === 'close') {
+        if ($thread['latest']['status'] === 'close') {
             \Faoxima\Api\Runtime\Response::fail(409, 'این تیکت بسته است؛ تا زمانی که پشتیبانی پاسخ ندهد یا آن را باز نکند نمی‌توانید پیام ارسال کنید.');
         }
+        $tk = $thread['root'];
 
         $text = \Faoxima\Api\Runtime\Input::string($this->data, 'text');
         $uploads = $this->collectUploads();
@@ -355,7 +387,6 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('text or media is required');
         }
 
-        $replyToId = \Faoxima\Api\Runtime\Input::int($this->data, 'reply_to_id');
         $idsupport = (string)($tk['idsupport'] ?? '');
         $mediaArr = [];
         $uploadTarget = '';
@@ -366,7 +397,10 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
         $body = trim($text . $this->mediaTokens($mediaArr));
-        $outcome = \Faoxima\Telegram\Support\TicketReplies::record(\Faoxima\Api\Runtime\Db::pdo(), $T, $uid, $body, $replyToId);
+        $outcome = TicketReplies::record($pdo, $T, $uid, $body, $replyToId, (int) $tk['id']);
+        if ($outcome === 'missing') {
+            \Faoxima\Api\Runtime\Response::notFound('ticket not found');
+        }
         if ($outcome !== 'recorded') {
             \Faoxima\Api\Runtime\Response::fail(409, 'امکان پاسخ به این تیکت وجود ندارد. وضعیت تیکت را به‌روز کنید.');
         }
@@ -385,14 +419,10 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         if ($T === '') {
             \Faoxima\Api\Runtime\Response::badRequest('t is required');
         }
-        $tk = \Faoxima\Api\Runtime\Db::fetchOne(
-            "SELECT * FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id ASC LIMIT 1",
-            [':t' => $T, ':u' => $uid]
-        );
+        $tk = TicketReplies::close(\Faoxima\Api\Runtime\Db::pdo(), $T, $uid);
         if ($tk === null) {
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
-        \Faoxima\Core\Database\Db::update('support_message', 'status', 'close', 'Tracking', $T);
         $report = "🔒 کاربر <a href=\"tg://user?id=$uid\">$uid</a> تیکت <code>$T</code> را از مینی‌اپ بست.";
         $this->notifyAdmins((string)($tk['idsupport'] ?? ''), $report, [], '');
         \Faoxima\Api\Runtime\Response::ok(['message' => '🔒 تیکت بسته شد.']);
@@ -402,18 +432,12 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
     {
         $uid = $this->uid();
         $id = \Faoxima\Api\Runtime\Input::int($this->data, 'id');
-        if ($id <= 0) {
-            http_response_code(404);
-            exit;
-        }
-        $row = \Faoxima\Api\Runtime\Db::fetchOne("SELECT Tracking, text FROM support_message WHERE id = :id LIMIT 1", [':id' => $id]);
+        $row = \Faoxima\Api\Runtime\Db::fetchOne(
+            'SELECT s.text FROM support_message s WHERE s.id = ? AND BINARY s.iduser = ? AND ' . self::NO_OTHER_OWNER,
+            [$id, $uid]
+        );
         if ($row === null) {
             http_response_code(404);
-            exit;
-        }
-        $own = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id FROM support_message WHERE Tracking = :t AND iduser = :u LIMIT 1", [':t' => $row['Tracking'], ':u' => $uid]);
-        if ($own === null) {
-            http_response_code(403);
             exit;
         }
         $info = $this->parseMedia($row['text']);
@@ -442,7 +466,7 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $ext = strtolower((string)pathinfo($path, PATHINFO_EXTENSION));
         $ct = $item['type'] === 'video' ? 'video/mp4' : ($ext === 'png' ? 'image/png' : ($ext === 'gif' ? 'image/gif' : 'image/jpeg'));
         header('Content-Type: ' . $ct);
-        header('Cache-Control: private, max-age=3600');
+        header('Cache-Control: private, no-store');
         echo $bin;
         exit;
     }

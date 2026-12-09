@@ -1151,7 +1151,6 @@ try {
     rxSafeAddColumn($connect, "fx_rate_cache", "stale_notified_at", "INT UNSIGNED NOT NULL DEFAULT 0");
     rxSafeAddColumn($connect, "marzban_panel", "fx_pricing_config", "TEXT NULL");
     rxSafeAddColumn($connect, "marzban_panel", "custom_duration_pricing", "TEXT NULL");
-    rxSafeAddColumn($connect, "invoice", "pricing_snapshot", "TEXT NULL");
 } catch (Exception $e) {
     error_log('[fx-pricing-migrate] ' . $e->getMessage());
 }
@@ -1327,6 +1326,7 @@ try {
         time_sell VARCHAR(200) NULL,
         name_product varchar(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
         price_product varchar(200) NULL,
+        pricing_snapshot TEXT NULL,
         Volume varchar(200) NULL,
         Volume_unit varchar(10) NOT NULL DEFAULT 'GB',
         Service_time varchar(200) NULL,
@@ -1422,6 +1422,17 @@ try {
     }
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
+}
+
+$rxPricingSnapshotSql = "SHOW COLUMNS FROM invoice WHERE Field = 'pricing_snapshot'";
+$rxPricingSnapshot = $connect->query($rxPricingSnapshotSql);
+if ($rxPricingSnapshot && $rxPricingSnapshot->num_rows === 0) {
+    $connect->query('ALTER TABLE invoice ADD COLUMN pricing_snapshot TEXT NULL');
+    $rxPricingSnapshot = $connect->query($rxPricingSnapshotSql);
+}
+$rxPricingSnapshotColumn = $rxPricingSnapshot ? $rxPricingSnapshot->fetch_assoc() : null;
+if (!$rxPricingSnapshotColumn || $rxPricingSnapshotColumn['Type'] !== 'text' || $rxPricingSnapshotColumn['Null'] !== 'YES') {
+    throw new RuntimeException('invoice.pricing_snapshot is missing or has an incompatible definition');
 }
 
 try {
@@ -3865,59 +3876,6 @@ try {
     }
 
     try {
-        $connect->query("CREATE TABLE IF NOT EXISTS checkout_order (
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            checkout_id VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-            id_user VARCHAR(200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-            operation VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-            op_key VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-            target VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
-            final_price BIGINT NOT NULL DEFAULT 0,
-            wallet_choice VARCHAR(10) NOT NULL DEFAULT 'pending',
-            wallet_amount BIGINT NOT NULL DEFAULT 0,
-            external_amount BIGINT NOT NULL DEFAULT 0,
-            status VARCHAR(20) NOT NULL DEFAULT 'awaiting_choice',
-            reservation_state VARCHAR(10) NOT NULL DEFAULT 'none',
-            reservation_expires_at INT UNSIGNED NULL,
-            wallet_state VARCHAR(10) NOT NULL DEFAULT 'none',
-            resolution VARCHAR(20) NULL,
-            settle_order_id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
-            payment_order_id VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
-            payment_method VARCHAR(60) NULL,
-            fulfillment_state VARCHAR(20) NULL,
-            source VARCHAR(10) NOT NULL DEFAULT 'bot',
-            meta MEDIUMTEXT NULL,
-            expires_at INT UNSIGNED NOT NULL DEFAULT 0,
-            created_at INT UNSIGNED NOT NULL,
-            updated_at INT UNSIGNED NOT NULL,
-            UNIQUE KEY uniq_ck_checkout_id (checkout_id),
-            KEY idx_ck_user_res (id_user, reservation_state),
-            KEY idx_ck_user_key (id_user, op_key(191)),
-            KEY idx_ck_payment_order (payment_order_id),
-            KEY idx_ck_status_exp (status, expires_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-    } catch (Throwable $e) {
-        error_log('[table.php] checkout_order create: ' . $e->getMessage());
-    }
-
-    try {
-        $ckColumns = [
-            'wallet_state' => "VARCHAR(10) NOT NULL DEFAULT 'none'",
-            'resolution' => "VARCHAR(20) NULL",
-            'settle_order_id' => "VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL",
-        ];
-        foreach ($ckColumns as $ckColumn => $ckDefinition) {
-            $haveCkColumn = $connect->query("SHOW COLUMNS FROM checkout_order LIKE '" . $ckColumn . "'");
-            if ($haveCkColumn && $haveCkColumn->num_rows === 0) {
-                $connect->query("ALTER TABLE checkout_order ADD COLUMN {$ckColumn} {$ckDefinition}");
-            }
-        }
-        $connect->query("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved'");
-    } catch (Throwable $e) {
-        error_log('[table.php] checkout_order migrate: ' . $e->getMessage());
-    }
-
-    try {
         $connect->query("CREATE TABLE IF NOT EXISTS PublicLog_Queue (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             chat_id VARCHAR(600) NOT NULL,
@@ -4320,6 +4278,10 @@ if ($rxRenewalIdentifierProblems !== []) {
     throw new RuntimeException('renewal identifier upgrade failed: ' . implode('; ', $rxRenewalIdentifierProblems));
 }
 
+
+if (!\Faoxima\Orders\Checkout\Schema::ensureSchema($pdo)) {
+    throw new RuntimeException('checkout_order schema is incomplete or could not be upgraded');
+}
 
 // These migrations depend on tables created by the earlier installation stages.
 rxSafeAddColumn($connect, 'user', 'ui_section', 'VARCHAR(24) NULL');
