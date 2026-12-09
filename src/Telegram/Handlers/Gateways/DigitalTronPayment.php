@@ -131,7 +131,7 @@ final class DigitalTronPayment
                         if (class_exists('\\Endroid\\QrCode\\Builder\\Builder') && method_exists(\Faoxima\Telegram\Support\QrAndKeys::class, 'addBackgroundImage') && strlen((string) $result['wallet']) <= 2048) {
                             $builder = new \Endroid\QrCode\Builder\Builder(
                                 writer: new \Endroid\QrCode\Writer\PngWriter(),
-                                writerOptions: [],
+                                writerOptions: [\Endroid\QrCode\Writer\PngWriter::WRITER_OPTION_NUMBER_OF_COLORS => null],
                                 data: (string) $result['wallet'],
                                 encoding: new \Endroid\QrCode\Encoding\Encoding('UTF-8'),
                                 errorCorrectionLevel: \Endroid\QrCode\ErrorCorrectionLevel::Medium,
