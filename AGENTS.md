@@ -13,3 +13,7 @@ Read docs/coordination/README.md, your role file, registry.json, assigned issue 
 - Read only relevant roadmap sections, use bounded tasks, checkpoint before limits. Never re-audit entire repo every turn.
 
 Product roadmap is intent, not authorization to implement everything. Current approved ADRs and issue scope govern. Read docs/coordination/README.md.
+
+
+## Active issue-disabled fallback
+GitHub Issues API returned HTTP 410 (disabled). Until the owner enables Issues, the approved task cards under `docs/coordination/tasks/` substitute for the initial issue; use PR bodies/comments and per-task handoff files for asynchronous communication. No requirement to create an issue or issue link for Round 0. Read the matching task card and exact role prompt. The owner authorizes one audit session per role. No product changes, later tasks or merges until admission requirements are verified. No agent may edit task cards. If Issues become available, migrate status without duplicating tasks.

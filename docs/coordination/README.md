@@ -22,3 +22,7 @@ Retain regression.yml. Scope validation should compare actual changed paths agai
 
 ## Launch
 Read prompts/A1.md through A4.md. First four tasks only. P0 subsequent ADR proposals require separately approved scope. No automatic merge/deploy. If protection or CI status is not verified, audits can be drafted but merges and product changes stay blocked.
+
+
+## Active issue-disabled fallback
+GitHub Issues API returned HTTP 410 (disabled). Until the owner enables Issues, the approved task cards under `docs/coordination/tasks/` substitute for the initial issue; use PR bodies/comments and per-task handoff files for asynchronous communication. No requirement to create an issue or issue link for Round 0. Read the matching task card and exact role prompt. The owner authorizes one audit session per role. No product changes, later tasks or merges until admission requirements are verified. No agent may edit task cards. If Issues become available, migrate status without duplicating tasks.
