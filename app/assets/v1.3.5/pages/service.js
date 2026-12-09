@@ -1,5 +1,6 @@
 import { durationCardsHtml, bindDurationCards, customPriceSummaryHtml, updateCustomPriceSummary } from '../custom-duration.js?v=1';
-import { call, ApiError, configFileUrl } from '../api.js?v=0.0.55';
+import { call, ApiError, configFileUrl } from '../api.js?v=0.0.56';
+import { getSession, isCurrentSession } from '../state.js';
 import { downloadFromUrl, downloadBlob, dataUriToBlob, decodeDataUriText, isTelegramApp, tgPlatform } from '../download.js?v=0.0.52';
 import {
     escapeHtml, fmtPrice, fmtGb, fmtBytes, fmtIpLimit, skeletonList, copyToClipboard, toast, trafficPercent, serviceStatusBadge, blobToDataUrl,
@@ -135,30 +136,31 @@ function configName(c, i) {
     return 'کانفیگ ' + (i + 1);
 }
 
-async function serverDownload(username, index, name, clientType = '', downloadType = 'config', orderId = '') {
-    const url = await configFileUrl(username, index, clientType, downloadType, orderId);
-    if (!url) {
-        return false;
-    }
-
-    if (supportsNativeDownload()) {
-        const res = await downloadFileNative(url, name);
-        if (res.ok) {
-            toast('دانلود آغاز شد', 'success');
-            return true;
-        }
-        if (res.reason === 'declined') {
-            return true;
-        }
-    }
-
+async function serverDownload(button, username, index, name, clientType, downloadType, orderId) {
+    if (button.disabled) return false;
+    const session = getSession();
+    button.disabled = true;
     try {
-        openLink(url);
-        toast('فایل در مرورگر باز شد', 'success');
-        return true;
-    } catch (err) {
-        return false;
+        const url = await configFileUrl(username, index, clientType, downloadType, orderId, session);
+        if (!button.isConnected || !isCurrentSession(session)) return false;
+        if (url && supportsNativeDownload()) {
+            const result = await downloadFileNative(url, name);
+            if (!button.isConnected || !isCurrentSession(session) || result.reason === 'declined') return false;
+            if (result.ok) {
+                toast('درخواست دانلود پذیرفته شد', 'success');
+                return true;
+            }
+        } else if (url && openLink(url)) {
+            toast('فایل در مرورگر باز شد', 'success');
+            return true;
+        }
+    } catch (_) {
+        if (!isCurrentSession(session)) return false;
+    } finally {
+        button.disabled = false;
     }
+    if (button.isConnected) toast('دانلود ممکن نشد. دوباره تلاش کنید.', 'error');
+    return false;
 }
 
 async function triggerBlobDownload(blob, name, fallbackText) {
@@ -670,21 +672,12 @@ export function bindConfigList($scope) {
             try { hapticImpact('light'); } catch (_) {}
             const user = btn.dataset.wgUser || '';
             const idx = parseInt(btn.dataset.wgIndex || '0', 10) || 0;
-            const inTelegram = isTelegramApp();
-            if (inTelegram && user) {
-                const served = await serverDownload(user, idx, name, '', 'config', btn.dataset.orderId);
-                if (served) {
-                    closeOpenConfigDetail(btn);
-                    return;
-                }
+            if (isTelegramApp() && user) {
+                if (await serverDownload(btn, user, idx, name, '', 'config', btn.dataset.orderId)) closeOpenConfigDetail(btn);
+                return;
             }
             const ok = await triggerBlobDownload(new Blob([conf], { type: 'application/octet-stream' }), name, conf);
-            if (ok) {
-                closeOpenConfigDetail(btn);
-            } else if (user) {
-                const served2 = await serverDownload(user, idx, name, '', 'config', btn.dataset.orderId);
-                if (served2) closeOpenConfigDetail(btn);
-            }
+            if (ok) closeOpenConfigDetail(btn);
         });
     });
 
@@ -697,11 +690,9 @@ export function bindConfigList($scope) {
             if (!src) return;
             const sourceUser = btn.dataset.urlUser || '';
             if (sourceUser) {
-                const served = await serverDownload(sourceUser, parseInt(btn.dataset.urlIndex || '0', 10) || 0, name, '', 'config', btn.dataset.orderId);
-                if (served) {
-                    closeOpenConfigDetail(btn);
-                    return;
-                }
+                const index = parseInt(btn.dataset.urlIndex || '0', 10) || 0;
+                if (await serverDownload(btn, sourceUser, index, name, '', 'config', btn.dataset.orderId)) closeOpenConfigDetail(btn);
+                return;
             }
             const uok = await downloadFromUrl(src, name, { label: 'remote-file' });
             if (uok) closeOpenConfigDetail(btn);
@@ -721,11 +712,9 @@ export function bindConfigList($scope) {
             try { hapticImpact('light'); } catch (_) {}
             const fileUser = btn.dataset.fileUser || '';
             if (isTelegramApp() && fileUser) {
-                const served = await serverDownload(fileUser, parseInt(btn.dataset.fileIndex || '0', 10) || 0, name, '', 'file', btn.dataset.orderId);
-                if (served) {
-                    closeOpenConfigDetail(btn);
-                    return;
-                }
+                const index = parseInt(btn.dataset.fileIndex || '0', 10) || 0;
+                if (await serverDownload(btn, fileUser, index, name, '', 'file', btn.dataset.orderId)) closeOpenConfigDetail(btn);
+                return;
             }
             const blob = src
                 ? dataUriToBlob(src)
@@ -1215,8 +1204,8 @@ function bindClientFormatCard($host, username, orderId) {
             return;
         }
         if (isTelegramApp()) {
-            const served = await serverDownload(username, i, names[i], loadedType, 'config', orderId);
-            if (served) return;
+            await serverDownload(dl, username, i, names[i], loadedType, 'config', orderId);
+            return;
         }
         await triggerBlobDownload(new Blob([doc], { type: 'application/octet-stream' }), names[i], doc);
     });

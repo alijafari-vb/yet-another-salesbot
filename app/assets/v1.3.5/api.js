@@ -10,19 +10,18 @@ const retryableReads = new Set([
     'ticket_media', 'tickets', 'time_ranges', 'transactions',
 ]);
 const forceJoinMessage = 'برای ادامه در کانال‌های الزامی عضو شوید.';
+// ConfigFileHandler issues user ID, expiry, and 32 lowercase hex signature characters.
+const downloadGrantFormat = /^[1-9][0-9]{0,18}\.[1-9][0-9]{0,18}\.[a-f0-9]{32}$/;
 
-
-export async function configFileUrl(username, index = 0, clientType = '', downloadType = '', orderId = '') {
-    const session = getSession();
+export async function configFileUrl(username, index = 0, clientType = '', downloadType = '', orderId = '', session = getSession()) {
     const requestContext = operationContext({ order_id: orderId || undefined });
-    let dlToken = null;
+    let dlToken;
     try {
         const res = await callWithSession(session, 'config_dl_token', {});
-        dlToken = res && res.obj ? res.obj.dl_token : null;
+        dlToken = res?.obj?.dl_token;
     } catch (_) {}
     requireCurrentSession(session, requestContext);
-    if (!dlToken) dlToken = session.token;
-    if (!dlToken) return null;
+    if (typeof dlToken !== 'string' || dlToken === session.token || !downloadGrantFormat.test(dlToken)) return null;
     const qs = new URLSearchParams({
         actions: 'config_file',
         username: String(username || ''),

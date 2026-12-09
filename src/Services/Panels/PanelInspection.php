@@ -711,6 +711,14 @@ trait PanelInspection
             if ($inoice != false) {
                 $subscriptionUrl = "https://$domainhosts/sub/" . ($inoice['subscription_token'] ?? $inoice['id_invoice']);
             }
+            // Rebecca's nullable quota and expiry are explicit unbounded values. An omitted or malformed field is unknown.
+            $refundBound = static function (string $field) use ($userData): ?int {
+                if (!array_key_exists($field, $userData)) {
+                    return null;
+                }
+                $value = $userData[$field] ?? 0;
+                return is_int($value) && $value >= 0 ? $value : null;
+            };
             $Output = array(
                 'status' => $rebeccaStatus,
                 'panel_user_id' => \Faoxima\Services\Subscriptions\ServiceSearch::numericId($userData['id'] ?? null),
@@ -719,6 +727,13 @@ trait PanelInspection
                 'expire' => intval($userData['expire'] ?? 0),
                 'online_at' => $userData['online_at'] ?? null,
                 'used_traffic' => intval($userData['used_traffic'] ?? 0),
+                'rebecca_refund_evidence' => [
+                    'username' => $userData['username'],
+                    'status' => $rebeccaStatus,
+                    'usage_bytes' => $userResponse['usage_bytes'] ?? null,
+                    'data_limit' => $refundBound('data_limit'),
+                    'expire' => $refundBound('expire'),
+                ],
                 'links' => $links,
                 'links_diagnostic' => array('panel_type' => 'rebecca', 'outcome' => empty($links) ? 'empty' : 'ok'),
                 'subscription_url' => \Faoxima\Services\Delivery\ServiceDelivery::rxNormalizeSubscriptionUrl($subscriptionUrl),
