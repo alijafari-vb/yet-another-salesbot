@@ -16,6 +16,8 @@ const success = { status: true, obj: { id: 'fixture' } };
 const forceJoin = 'برای ادامه در کانال‌های الزامی عضو شوید.';
 const initialSession = 'existing-fixture-token';
 const refreshedSession = 'refreshed-fixture-token';
+const fixtureOrigin = 'https://fixture.invalid';
+const downloadGrant = '73421.2000000000.' + 'a'.repeat(32);
 
 let directory;
 let api;
@@ -58,6 +60,7 @@ before(async () => {
         ].join('\n')),
     ]);
     global.window = { __handleForceJoinGate: error => gates.push(error) };
+    global.location = { origin: fixtureOrigin };
     Object.defineProperty(global, 'sessionStorage', {
         configurable: true,
         value: {
@@ -100,6 +103,7 @@ before(async () => {
 });
 
 after(async () => {
+    delete global.location;
     if (directory) await rm(directory, { recursive: true, force: true });
 });
 
@@ -519,20 +523,59 @@ test('phone response after an ABA change cannot install a token', async () => {
     assert.deepEqual(trace(), [['phone.php', 'POST', null]]);
 });
 
-test('late download grant acquisition cannot fall back to another session token', async () => {
-    global.location = { origin: 'https://fixture.invalid' };
-    try {
-        steps.push(() => {
-            appState.setToken('replacement-session');
-            return Response.json({ status: false }, { status: 503 });
+test('download grant failures never return a URL or retry', async t => {
+    const cases = [
+        ['unavailable', respond(503, { status: false, msg: 'Download token unavailable' })],
+        ['forbidden', respond(403, denied)],
+        ['missing', respond(200, { status: true, obj: {} })],
+        ['non-string', respond(200, { status: true, obj: { dl_token: [downloadGrant] } })],
+        ['bearer-shaped response', respond(200, { status: true, obj: { dl_token: initialSession } })],
+        ['initData-shaped response', respond(200, { status: true, obj: { dl_token: 'user=fixture&hash=synthetic' } })],
+        ['trailing newline', respond(200, { status: true, obj: { dl_token: downloadGrant + '\n' } })],
+        ['noncanonical identifier', respond(200, { status: true, obj: { dl_token: '0' + downloadGrant } })],
+    ];
+    for (const [label, step] of cases) {
+        await t.test(label, async () => {
+            calls.length = 0;
+            steps.push(step);
+            assert.equal(await api.configFileUrl('fixture-user', 0, '', 'file', 'order-fixture'), null);
+            assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${initialSession}`]]);
+            assert.equal(state.getToken(), initialSession);
         });
-        await assertApiError(api.configFileUrl('fixture-user', 0, '', 'config', 'order-fixture'), {
-            code: 'SESSION_CHANGED', data: null, requestContext: { order_id: 'order-fixture' },
-        });
-        assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${initialSession}`]]);
-    } finally {
-        delete global.location;
     }
+});
+
+test('native URL contains the signed grant and exact download selection', async () => {
+    steps.push(respond(200, { status: true, obj: { dl_token: downloadGrant, ttl: 300 } }));
+    const url = new URL(await api.configFileUrl('fixture user&', 2, 'singbox', 'config', 'order-fixture'));
+    assert.equal(url.origin, fixtureOrigin);
+    assert.equal(url.pathname, '/api/miniapp.php');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+        actions: 'config_file', username: 'fixture user&', i: '2', download_type: 'config',
+        dl_token: downloadGrant, order_id: 'order-fixture', client_type: 'singbox',
+    });
+    assert.equal(url.href.includes(initialSession), false);
+    assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${initialSession}`]]);
+});
+
+test('even a correctly shaped bearer echoed by the endpoint cannot become a grant URL', async () => {
+    state.setToken(downloadGrant);
+    steps.push(respond(200, { status: true, obj: { dl_token: downloadGrant } }));
+    assert.equal(await api.configFileUrl('fixture-user'), null);
+    assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${downloadGrant}`]]);
+});
+
+test('a late valid grant is discarded after session replacement, with order context', async () => {
+    steps.push(() => ({
+        ok: true, status: 200, text: async () => {
+            appState.setToken('replacement-session');
+            return JSON.stringify({ status: true, obj: { dl_token: downloadGrant } });
+        },
+    }));
+    await assertApiError(api.configFileUrl('fixture-user', 0, '', 'config', 'order-fixture'), {
+        code: 'SESSION_CHANGED', data: null, requestContext: { order_id: 'order-fixture' },
+    });
+    assert.deepEqual(trace(), [['config_dl_token', 'GET', `Bearer ${initialSession}`]]);
 });
 
 test('a direct storage replacement that can be observed discards the old result', async () => {
