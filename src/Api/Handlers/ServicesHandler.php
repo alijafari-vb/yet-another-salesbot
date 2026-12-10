@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
+use Faoxima\Orders\Catalog\OfferPresentation;
+use Faoxima\Orders\Pricing\CatalogDisplayPrice;
+use Faoxima\Services\Subscriptions\RawPlanTerms;
+
 final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
 {
     public function handle(): void
@@ -69,27 +73,22 @@ final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
                 continue;
             }
 
-            $basePrice = \Faoxima\Orders\Pricing\PlanPrices::forRole($row, $userAgent);
-            $row = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($row, $panel, $userAgent);
-            $price = (float)($row['price_product'] ?? 0);
-            if ($discount !== 0) {
-                $price = $price - (($price * $discount) / 100);
-            }
-            $price = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($price, $panel, 'product');
+            $pricing = CatalogDisplayPrice::forMiniApp($row, $panel, $userAgent, $discount);
+            $terms = OfferPresentation::miniAppTerms(RawPlanTerms::fromRow($row));
 
             $list[] = [
                 'id'             => $row['code_product'],
                 'name'           => $row['name_product'],
                 'description'    => $row['note'] ?? '',
-                'price'          => $price,
-                'base_price'     => (float) $basePrice,
+                'price'          => $pricing['price'],
+                'base_price'     => $pricing['base_price'],
                 'fx_enabled'     => $fxEnabled,
                 'fx_quote'       => $fxQuote,
-                'traffic_gb'     => (float)($row['Volume_constraint'] ?? 0),
-                'time_days'      => (int)($row['Service_time'] ?? 0),
+                'traffic_gb'     => $terms['traffic_gb'],
+                'time_days'      => $terms['time_days'],
                 'category_id'    => $categoryRow['id'] ?? null,
                 'country_id'     => $panel['code_panel'],
-                'time_range_id'  => (int)($row['Service_time'] ?? 0),
+                'time_range_id'  => $terms['time_days'],
                 'ip_limit'       => (int)($row['ip_limit'] ?? 0),
                 'ip_limit_guard_active' => (($panel['ip_limit_guard'] ?? '') === 'onipguard'),
                 'symbolic_limit_enabled' => (\Faoxima\Telegram\Support\Texts::faoxima_symbolic_limit_label($row) !== null),
