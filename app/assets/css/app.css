@@ -5225,6 +5225,47 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell .range-label{ display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:var(--ui-space-sm); }
 .buy-shell #prod-host :is(.empty, .plan){ border-radius:var(--ui-radius-panel); }
 
+.catalog-compare{ margin-block:var(--ui-space-md); }
+.catalog-compare-bar{ display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--ui-space-sm); }
+.catalog-compare :is(h3,h4,h5,p){ margin:0; }
+.catalog-compare :is(h3,h4){ font-size:15px; }
+.catalog-compare :is(h3,h4,h5){ overflow-wrap:anywhere; }
+.catalog-compare h4{ inline-size:fit-content; }
+.catalog-compare :is(.catalog-compare-status,.catalog-compare-note,.catalog-compare-card dt),
+.catalog-compare-unavailable{ color:var(--ui-text-muted); font-size:12px; }
+.catalog-compare .catalog-compare-status{ margin-block-start:4px; }
+.catalog-compare .catalog-compare-note{ margin-block-start:6px; }
+.catalog-compare #catalog-compare-results{ margin-block-start:var(--ui-space-md); padding-block-start:var(--ui-space-md); border-block-start:1px solid var(--ui-border); }
+.catalog-compare-grid{ display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:var(--ui-space-sm); margin-block-start:var(--ui-space-md); }
+.catalog-compare-card{ display:flex; flex-direction:column; gap:var(--ui-space-sm); min-inline-size:0; padding:var(--ui-space-sm); border:1px solid var(--ui-border); border-radius:var(--ui-radius-panel); background:var(--ui-surface); }
+.catalog-compare-card h5{ display:grid; gap:2px; color:var(--ui-text); font-size:14px; }
+.catalog-compare-card h5 bdi{ justify-self:start; max-inline-size:100%; }
+.catalog-compare-card h5 span{ color:var(--ui-text-muted); font-size:11px; font-weight:400; }
+.catalog-compare-card dl{ display:grid; gap:3px; margin:0; }
+.catalog-compare-card dl div{ display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 6px; padding-block:5px; border-block-end:1px solid var(--ui-border); }
+.catalog-compare-card dd{ margin:0; color:var(--ui-text); font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.catalog-compare-card .catalog-compare-price{ padding-inline:8px; border:0; border-radius:8px; background:var(--accent-soft); }
+.catalog-compare-card .catalog-compare-price dd{ color:var(--accent-bright); }
+.catalog-compare-actions{ display:flex; flex-wrap:wrap; gap:6px; margin-block-start:auto; }
+.catalog-compare-actions .btn{ flex:1 1 auto; min-inline-size:0; }
+.catalog-compare .btn{ min-block-size:var(--ui-control-min-block); }
+.buy-catalog-entry{ display:flex; align-items:stretch; gap:var(--ui-space-sm); min-inline-size:0; }
+.buy-catalog-entry .plan{ flex:1; min-inline-size:0; }
+.catalog-compare-toggle{ display:inline-flex; align-items:center; justify-content:center; gap:5px; min-block-size:var(--ui-control-min-block); padding:6px 10px; align-self:center; color:var(--ui-text); background:var(--ui-surface); border:1px solid var(--ui-border); border-radius:var(--ui-radius-control); font:inherit; font-size:12px; cursor:pointer; }
+.catalog-compare-toggle svg{ width:14px; height:14px; visibility:hidden; }
+.catalog-compare-toggle[aria-pressed="true"]{ border-color:var(--accent-bright); background:var(--accent-soft); }
+.catalog-compare-toggle[aria-pressed="true"] svg{ visibility:visible; color:var(--accent-bright); }
+.catalog-compare-toggle[aria-disabled="true"]{ color:var(--ui-text-muted); cursor:default; }
+.catalog-compare-unavailable{ max-inline-size:8ch; align-self:center; }
+.catalog-compare :is(button,[tabindex="-1"]):focus-visible, .catalog-compare-toggle:focus-visible{ outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset); }
+@media (max-width:620px){
+    .catalog-compare-grid{ grid-auto-flow:row; grid-auto-columns:auto; }
+}
+@media (max-width:410px){
+    .buy-catalog-entry{ flex-direction:column; gap:4px; }
+    .buy-catalog-entry :is(.catalog-compare-toggle,.catalog-compare-unavailable){ align-self:flex-end; max-inline-size:none; }
+}
+
 .sd-hero .journey-title{ font-size:var(--ui-page-title-size); }
 .sd-connection-actions .sd-action{ min-block-size:var(--ui-control-min-block); }
 .sd-management .sd-section-title{ margin-block:0; }

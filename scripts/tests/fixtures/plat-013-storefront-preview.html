@@ -33,13 +33,13 @@
             --on-tint: #d7f0e2;
             --ring: #acf0ce;
         }
-        :root[data-brand="amber"] {
+        :root:is([data-brand="amber"], [data-brand="amber-updated"]) {
             --canvas: #f8f2e9;
             --border: #d7c8b3;
             --tint: #f7e8d1;
             --on-tint: #713e18;
         }
-        :root[data-theme="dark"][data-brand="amber"] {
+        :root[data-theme="dark"]:is([data-brand="amber"], [data-brand="amber-updated"]) {
             --canvas: #1b1713;
             --surface: #2a221c;
             --text: #f7efe5;
@@ -221,14 +221,16 @@
                 <p class="preview-note">Synthetic data. Visual choices are non-binding.</p>
             </div>
             <div class="control-groups">
-                <div class="choices" role="group" aria-label="Storefront example">
+                <div class="choices" role="group" aria-label="Directory storefront examples">
                     <button type="button" data-preview="amber" lang="fa" dir="rtl" aria-pressed="false">کهربا</button>
                     <button type="button" data-preview="jade" aria-pressed="false">Jade</button>
+                    <button type="button" data-preview="amber-updated" lang="fa" dir="rtl" aria-pressed="false">کهربای تازه</button>
                 </div>
                 <div class="choices" role="group" aria-label="Availability examples">
                     <button type="button" data-preview="draft" aria-label="Draft preview" aria-pressed="false">Draft</button>
                     <button type="button" data-preview="unknown" aria-label="Unknown preview" aria-pressed="false">Unknown</button>
                     <button type="button" data-preview="unavailable" aria-label="Unavailable preview" aria-pressed="false">Unavailable</button>
+                    <button type="button" data-preview="stale" aria-label="Stale preview" aria-pressed="false">Stale</button>
                 </div>
                 <div class="choices" role="group" aria-label="Theme preview">
                     <button type="button" data-mode="light" aria-pressed="false">Light</button>

@@ -25,10 +25,11 @@ const planTitle = (volume, days) => {
     return `${traffic === 'نامحدود' ? 'حجم نامحدود' : traffic}، ${duration === 'نامحدود' ? 'مدت نامحدود' : duration}`;
 };
 
-function catalogPlanNameHtml(name) {
-    const label = String(name ?? '').trim().replace(/^پیش[\s\u200c-]*فرض(?:\s+|$)/u, '');
-    return label ? `<div class="plan-name muted">${escapeHtml(label)}</div>` : '';
-}
+const catalogPlanName = (name) => String(name ?? '').trim().replace(/^پیش[\s\u200c-]*فرض(?:\s+|$)/u, '');
+const allowedUsers = (plan) => fmtSymbolicLimit(plan)
+    || (plan.ip_limit_guard_active ? fmtIpLimit(plan.ip_limit) : null);
+const deviceLimit = (plan) => plan.hwid_limit_supported && Number(plan.hwid_limit) > 0
+    ? `${plan.hwid_limit} دستگاه` : null;
 
 
 let _successModulePromise = null;
@@ -384,23 +385,28 @@ export async function buy(view) {
                     return;
                 }
                 target.innerHTML = `
-                    <div class="list mt-sm">
-                        ${list.map((p) => `
+                    <div class="list mt-sm buy-catalog">
+                        ${list.map((p) => {
+                            const name = catalogPlanName(p.name);
+                            const users = allowedUsers(p);
+                            return `
+                          <div class="buy-catalog-entry">
                             <button class="plan" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}" data-traffic="${escapeHtml(p.traffic_gb)}" data-time="${escapeHtml(p.time_days)}" data-price="${escapeHtml(p.price)}" data-iplimit="${escapeHtml(p.ip_limit || 0)}" data-ipguard="${p.ip_limit_guard_active ? '1' : '0'}" data-symlimit="${p.symbolic_limit_enabled ? '1' : '0'}" data-symlimitusers="${escapeHtml(p.symbolic_limit_users || 0)}" data-hwidlimit="${escapeHtml(p.hwid_limit || 0)}" data-hwidsupported="${p.hwid_limit_supported ? '1' : '0'}" data-fxquote="${escapeHtml(p.fx_quote || '')}">
                                 <div class="plan-info">
                                     <div class="plan-title" dir="rtl">${escapeHtml(planTitle(p.traffic_gb, p.time_days))}</div>
-                                    ${catalogPlanNameHtml(p.name)}
+                                    ${name ? `<div class="plan-name muted">${escapeHtml(name)}</div>` : ''}
                                     <div class="plan-meta">
                                         <span>${icon('box')} ${escapeHtml(fmtGb(p.traffic_gb))}</span>
                                         <span>${icon('calendar')} ${escapeHtml(fmtDays(p.time_days))}</span>
-                                        ${fmtSymbolicLimit(p) ? `<span>${icon('users')} ${escapeHtml(fmtSymbolicLimit(p))}</span>` : (p.ip_limit_guard_active ? `<span>${icon('users')} ${escapeHtml(fmtIpLimit(p.ip_limit))}</span>` : '')}
+                                        ${users ? `<span>${icon('users')} ${escapeHtml(users)}</span>` : ''}
                                     </div>
                                 </div>
                                 <div class="plan-price">
                                     <span class="amt">${escapeHtml(fmtPrice(p.price))}</span>
                                 </div>
                             </button>
-                        `).join('')}
+                          </div>
+                        `; }).join('')}
                     </div>
                 `;
                 target.querySelectorAll('.plan').forEach((btn) => {
@@ -425,6 +431,21 @@ export async function buy(view) {
                         persistAndNext();
                     });
                 });
+                const catalog = target.querySelector('.buy-catalog');
+                import('../catalog-compare.js?v=1').then(({ mountCatalogCompare }) => {
+                    if (!catalog.isConnected || request !== modeRequest) return;
+                    mountCatalogCompare(catalog, (index) => {
+                        const plan = list[index];
+                        return {
+                            name: catalogPlanName(plan.name) || planTitle(plan.traffic_gb, plan.time_days),
+                            price: plan.price == null || plan.price === '' ? '—' : fmtPrice(plan.price),
+                            traffic: fmtGb(plan.traffic_gb),
+                            duration: fmtDays(plan.time_days),
+                            users: allowedUsers(plan),
+                            devices: deviceLimit(plan),
+                        };
+                    });
+                }).catch((error) => console.warn('[buy] catalog comparison unavailable', error));
             } catch (err) {
                 if (request === modeRequest) showReadError(target, err, () => renderCatalog(target));
             } finally {
@@ -549,6 +570,8 @@ export async function buy(view) {
 
     async function renderConfirmStep(host) {
         const p = draft.product || {};
+        const users = allowedUsers(p);
+        const devices = deviceLimit(p);
         const showUsername = !!draft.panel?.is_username;
         const usernameRequired = !!draft.panel?.is_username_required;
         const usernameRandom = !!draft.panel?.is_username_random;
@@ -562,9 +585,9 @@ export async function buy(view) {
                 <div class="kv"><span class="kv-label">${icon('pin')} موقعیت</span><span class="kv-value">${escapeHtml(draft.panel.name)}</span></div>
                 <div class="kv"><span class="kv-label">${icon('box')} حجم</span><span class="kv-value">${escapeHtml(fmtGb(p.traffic_gb))}</span></div>
                 <div class="kv"><span class="kv-label">${icon('calendar')} مدت زمان</span><span class="kv-value">${escapeHtml(fmtDays(p.time_days))}</span></div>
-                ${fmtSymbolicLimit(p) ? `<div class="kv"><span class="kv-label">${icon('users')} تعداد کاربر مجاز</span><span class="kv-value">${escapeHtml(fmtSymbolicLimit(p))}</span></div>` : (p.ip_limit_guard_active ? `<div class="kv"><span class="kv-label">${icon('users')} تعداد کاربر مجاز</span><span class="kv-value">${escapeHtml(fmtIpLimit(p.ip_limit))}</span></div>` : '')}
+                ${users ? `<div class="kv"><span class="kv-label">${icon('users')} تعداد کاربر مجاز</span><span class="kv-value">${escapeHtml(users)}</span></div>` : ''}
                 ${(p.custom && Number(p.ip_limit) > 0) ? `<div class="kv"><span class="kv-label">${icon('users')} سقف IP هم‌زمان</span><span class="kv-value">${planNumber.format(p.ip_limit)}</span></div>` : ''}
-                ${(p.hwid_limit_supported && Number(p.hwid_limit) > 0) ? `<div class="kv"><span class="kv-label">${icon('mobileDevice')} محدودیت دستگاه</span><span class="kv-value">${escapeHtml(String(p.hwid_limit))} دستگاه</span></div>` : ''}
+                ${devices ? `<div class="kv"><span class="kv-label">${icon('mobileDevice')} محدودیت دستگاه</span><span class="kv-value">${escapeHtml(devices)}</span></div>` : ''}
                 ${p.duration_pricing ? `<div class="kv"><span class="kv-label">تعرفه هر گیگابایت</span><span class="kv-value" id="buy-tariff">${planNumber.format(p.price_per_gb)} تومان</span></div>` : ''}
                 <div class="kv"><span class="kv-label">${icon('wallet')} مبلغ قابل پرداخت</span><span class="kv-value gold" id="buy-price">${escapeHtml(fmtPrice(p.price))}</span></div>
             </div>
