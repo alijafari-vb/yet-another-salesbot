@@ -92,6 +92,8 @@ const server = createServer(async (request, response) => {
             payload = { operation_id: data.operation_id, new_balance: 2000 };
         } else if (action === 'ticket_departments') {
             payload = { items: [{ id: 1, name: 'پشتیبانی' }] };
+        } else if (action === 'brand_info' && admin) {
+            payload = { is_admin: true, accent: 'purple' };
         } else if (action === 'service') {
             payload = { ...subscription, display_username: name, status: 'active', product_name: 'Stored plan',
                 panel_type: 'rebecca', total_traffic_gb: 1, remaining_traffic_gb: 0.5, order_id: 'my-order',
@@ -351,15 +353,15 @@ async function tabTo(page, control, label) {
     assert.fail(`${label}: control was unreachable by Tab`);
 }
 
-async function paymentFocusContrast(page, control, dir, offset, label) {
-    const metrics = await control.evaluate(el => {
+async function paintedFocusContrast(page, control, { container, dir, offset, label }) {
+    const metrics = await control.evaluate((el, container) => {
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
         const style = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         const width = parseFloat(style.outlineWidth);
         const offset = parseFloat(style.outlineOffset);
         const reach = width + offset;
-        const surface = el.closest('.direct-checkout, .payment-outcome, .payment-flow, .payment-detail, .recharge-page, .buy-shell');
+        const surface = el.closest(container);
         const bounds = surface.getBoundingClientRect();
         const surfaceStyle = getComputedStyle(surface);
         const fitsSurface = surfaceStyle.overflowX === 'visible'
@@ -374,11 +376,11 @@ async function paymentFocusContrast(page, control, dir, offset, label) {
                 && fitsSurface && (surfaceStyle.overflowY === 'visible' || (rect.top - reach >= bounds.top && rect.bottom + reach <= bounds.bottom)),
             clip: { x: Math.floor((rect.left + rect.right) / 2), y: Math.floor(rect.top - reach) - 1, width: 1, height: width + 4 },
         };
-    });
+    }, container);
     assert.deepEqual(metrics.geometry, [2, 'solid', offset], label);
     assert.equal(metrics.direction, dir, label);
     assert.ok(metrics.visible && metrics.fits, `${label}: outline or layout overflow`);
-    // Sample the painted outline and both adjacent edges. The payment cards use gradients and alpha.
+    // Sample the painted outline and adjacent pixels after gradients and alpha are composited.
     const capture = await page.screenshot({ clip: metrics.clip, animations: 'disabled', scale: 'css' });
     const pixels = await page.evaluate(async png => {
         const snapshot = new Image();
@@ -396,34 +398,47 @@ async function paymentFocusContrast(page, control, dir, offset, label) {
     return Math.min(contrastRatio(metrics.color, pixels[0]), contrastRatio(metrics.color, pixels.at(-1)));
 }
 
+async function checkFocusModes(page, selector, { stage, width, container, screenshotPrefix, offset = 3 }) {
+    const control = page.locator(selector);
+    await control.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    let minContrast = Infinity;
+    for (const dir of ['rtl', 'ltr']) {
+        await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+        await tabTo(page, control, `${stage} ${width}px ${dir}`);
+        for (const [mode, accent] of [['dark', '#171717'], ['light', '#f6f7fa']]) {
+            await page.evaluate(async ({ mode, accent }) => {
+                const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+                theme.applyMode(mode);
+                theme.applyColor(accent);
+            }, { mode, accent });
+            const label = `${stage} ${width}px ${dir} ${mode}`;
+            const ratio = await paintedFocusContrast(page, control, { container, dir, offset, label });
+            assert.ok(ratio >= 3, `${label}: painted focus contrast ${ratio.toFixed(2)}:1`);
+            minContrast = Math.min(minContrast, ratio);
+            const screenshotDir = process.env.MINIAPP_TEST_SCREENSHOTS;
+            if (screenshotDir && (width === 425 ? dir === 'ltr' && mode === 'dark' : dir === 'rtl' && mode === 'light')) {
+                await page.screenshot({
+                    path: join(screenshotDir, `${screenshotPrefix}-${stage}-${width}-${dir}-${mode}.png`),
+                    animations: 'disabled',
+                });
+            }
+        }
+    }
+    return minContrast;
+}
+
 async function testPaymentFocus(browser, origin) {
     let minContrast = Infinity;
     for (const width of [320, 425, 1024]) {
         const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
         const url = `${origin}/?payment-focus=${width}#`;
         const check = async (stage, selector, offset = 3) => {
-            const control = page.locator(selector);
-            await control.waitFor();
-            await page.evaluate(() => document.fonts.ready);
-            for (const dir of ['rtl', 'ltr']) {
-                await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
-                await tabTo(page, control, `${stage} ${width}px ${dir}`);
-                for (const [mode, accent] of [['dark', '#171717'], ['light', '#f6f7fa']]) {
-                    await page.evaluate(async ({ mode, accent }) => {
-                        const theme = await import('/v1.3.5/theme.js?v=0.0.52');
-                        theme.applyMode(mode);
-                        theme.applyColor(accent);
-                    }, { mode, accent });
-                    const label = `${stage} ${width}px ${dir} ${mode}`;
-                    const ratio = await paymentFocusContrast(page, control, dir, offset, label);
-                    assert.ok(ratio >= 3, `${label}: painted focus contrast ${ratio.toFixed(2)}:1`);
-                    minContrast = Math.min(minContrast, ratio);
-                    const dirPath = process.env.MINIAPP_TEST_SCREENSHOTS;
-                    if (dirPath && (width === 425 ? dir === 'ltr' && mode === 'dark' : dir === 'rtl' && mode === 'light')) {
-                        await page.screenshot({ path: join(dirPath, `exp008-${stage}-${width}-${dir}-${mode}.png`), animations: 'disabled' });
-                    }
-                }
-            }
+            const ratio = await checkFocusModes(page, selector, {
+                stage, width, offset, screenshotPrefix: 'exp008',
+                container: '.direct-checkout, .payment-outcome, .payment-flow, .payment-detail, .recharge-page, .buy-shell',
+            });
+            minContrast = Math.min(minContrast, ratio);
         };
 
         await page.goto(`${url}/buy`);
@@ -452,6 +467,41 @@ async function testPaymentFocus(browser, origin) {
         await page.close();
     }
     console.log(`Checkout and payment focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
+}
+
+async function testAccountFocus(browser, origin) {
+    let minContrast = Infinity;
+    for (const width of [320, 425, 1024]) {
+        const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
+        const url = `${origin}/?account-focus=${width}#`;
+        const check = async (stage, selector, container) => {
+            const ratio = await checkFocusModes(page, selector, { stage, width, container, screenshotPrefix: 'exp009' });
+            minContrast = Math.min(minContrast, ratio);
+        };
+
+        await page.goto(`${url}/account`);
+        await check('account', '.account-shortcut-support', '.account-content');
+        await page.keyboard.press('Enter');
+        await check('support-link', '.tk-list-heading a[href="#/tickets/new"]', '.support-page');
+        await page.keyboard.press('Enter');
+        await page.locator('#tk-dep option[value="1"]').waitFor({ state: 'attached' });
+        await check('support-message', '#tk-text', '.support-page');
+
+        await page.goto(`${url}/history`);
+        await page.locator('#history-host[aria-busy="false"]').waitFor();
+        await check('history-toggle', '#history-custom-toggle', '.history-page');
+        await page.keyboard.press('Enter');
+        await check('history-days', '#history-custom-days', '.history-page');
+        assert.equal(await page.locator('#history-custom-toggle').getAttribute('aria-expanded'), 'true');
+
+        await page.goto(`${origin}/?admin=1&account-focus=${width}#/settings`);
+        await check('settings', '.settings-accordion:has(#admin-brand-host) > summary', '.settings-page');
+        assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
+            .map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/css/')).sort()),
+        ['/css/app.css', '/css/foundation-tokens.css']);
+        await page.close();
+    }
+    console.log(`Account, support, history, and settings focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
 }
 
 (async () => {
@@ -627,6 +677,7 @@ async function testPaymentFocus(browser, origin) {
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
+        await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);
     } finally {
         await browser.close();
