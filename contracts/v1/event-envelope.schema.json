@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YASB v1 local event envelope",
+  "description": "Synthetic local envelope. Pass trusted scope and opaque references; no customer data or free-form payload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_ref",
+    "aggregate_ref",
+    "aggregate_sequence",
+    "producer",
+    "occurred_at",
+    "correlation_ref",
+    "scope",
+    "payload"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "event_ref": {
+      "$ref": "#/$defs/ref"
+    },
+    "aggregate_ref": {
+      "$ref": "#/$defs/ref"
+    },
+    "aggregate_sequence": {
+      "$ref": "#/$defs/sequence"
+    },
+    "producer": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9.-]{0,63}(?![\\s\\S])"
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z(?![\\s\\S])"
+    },
+    "correlation_ref": {
+      "$ref": "#/$defs/ref"
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "revision",
+        "enabled"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "fixture.recorded"
+        },
+        "revision": {
+          "$ref": "#/$defs/sequence"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}(?![\\s\\S])"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "scope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tenant_id"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tenant"
+            },
+            "tenant_id": {
+              "$ref": "#/$defs/ref"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tenant_id",
+            "store_id"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "store"
+            },
+            "tenant_id": {
+              "$ref": "#/$defs/ref"
+            },
+            "store_id": {
+              "$ref": "#/$defs/ref"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "schema_version": 1,
+      "event_ref": "event-synthetic",
+      "aggregate_ref": "aggregate-synthetic",
+      "aggregate_sequence": 1,
+      "producer": "fixture",
+      "occurred_at": "2024-02-29T12:00:00Z",
+      "correlation_ref": "correlation-synthetic",
+      "scope": {
+        "kind": "store",
+        "tenant_id": "tenant-synthetic",
+        "store_id": "store-synthetic"
+      },
+      "payload": {
+        "kind": "fixture.recorded",
+        "revision": 1,
+        "enabled": true
+      }
+    }
+  ]
+}

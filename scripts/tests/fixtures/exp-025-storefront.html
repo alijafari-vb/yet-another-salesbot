@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Storefront component fixture</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="../../../app/assets/css/storefront.css">
+    <style>
+        body { margin: 0; background: #e7edf1; }
+        .fixture-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .8rem 1.25rem;
+            background: #fff; color: #172635; font: .85rem system-ui, sans-serif; border-block-end: 1px solid #b6c1ca; }
+        .fixture-controls button { border: 1px solid #526977; border-radius: .5rem; min-block-size: 44px;
+            padding-inline: .8rem; color: #172635; background: #fff; font: inherit; cursor: pointer; }
+        .fixture-controls button[aria-pressed="true"] { background: #172635; color: #fff; }
+        .fixture-controls button:focus-visible { outline: 2px solid #172635; outline-offset: 3px; }
+        main { min-block-size: 100vh; display: grid; }
+    </style>
+</head>
+<body>
+    <nav class="fixture-controls" aria-label="Synthetic storefront fixtures">
+        <strong>Storefront fixture</strong>
+        <button type="button" data-store="juniper" aria-pressed="true">Juniper</button>
+        <button type="button" data-store="sepidar" aria-pressed="false" lang="fa">سپیدار</button>
+        <button type="button" data-store="unavailable" aria-pressed="false">Unavailable</button>
+    </nav>
+    <main id="storefront"></main>
+    <script type="module">
+        import { renderStorefront } from '../../../app/assets/v1.3.5/storefront/storefront-view.js';
+
+        function brand(store_id, brand_revision, locale, direction, name, short_label, mode, accent, mark) {
+            return { schema_version: 1, state: 'available', store: {
+                store_id, brand_revision, locale, direction, name, short_label,
+                theme: { mode, accent }, logo: { kind: 'initials', mark }, support: null,
+            } };
+        }
+        function item(name, description, details, amount_minor) {
+            return { name, description, details, price: { amount_minor, currency: 'IRR', currency_spec_version: 1 } };
+        }
+        function snapshot(metadata, items) {
+            const { store_id, brand_revision } = metadata.store;
+            return { expectedReference: store_id, metadata, offers: { store_id, brand_revision, items } };
+        }
+        const snapshots = {
+            juniper: snapshot(brand('juniper-demo', 'r1', 'en', 'ltr', 'Juniper Studio', 'A small digital workshop', 'light', '#20776e', 'JS'), [
+                item('Field Notes', 'A compact collection for getting started.', 'Sample contents include six layouts and a reference sheet.', '1250000'),
+                item('Studio Library', 'A broader set for ongoing projects.', 'Sample contents include 24 layouts and the editing guide.', '3200000'),
+                item('Archive Edition', 'An example with a deliberately large display amount.', 'This fixture verifies exact digits beyond JavaScript’s safe integer limit.', '9007199254740993'),
+            ]),
+            sepidar: snapshot(brand('sepidar-demo', 'r4', 'fa', 'rtl', 'فروشگاه سپیدار', 'کارگاه کوچک محصولات دیجیتال', 'dark', '#46a79b', 'س'), [
+                item('دفتر شروع', 'مجموعه‌ای کوچک برای شروع کار.', 'در این نمونه شش چیدمان و یک برگهٔ راهنما وجود دارد.', '1750000'),
+                item('کتابخانهٔ کارگاه', 'مجموعه‌ای گسترده‌تر برای پروژه‌های جاری.', 'در این نمونه ۲۴ چیدمان و راهنمای ویرایش وجود دارد.', '4100000'),
+                item('نسخهٔ بایگانی', 'نمونه‌ای برای نمایش مبلغ‌های بزرگ.', 'این نمونه رقم‌ها را بدون از دست دادن دقت نمایش می‌دهد.', '9223372036854775807'),
+            ]),
+            unavailable: { expectedReference: 'unavailable-demo', metadata: { schema_version: 1, state: 'unavailable', store: null } },
+        };
+        const root = document.getElementById('storefront');
+        const controls = [...document.querySelectorAll('[data-store]')];
+        for (const control of controls) {
+            control.addEventListener('click', () => {
+                controls.forEach(button => button.setAttribute('aria-pressed', String(button === control)));
+                renderStorefront(root, snapshots[control.dataset.store]);
+            });
+        }
+        window.storefrontFixture = { snapshots, render: input => renderStorefront(root, input) };
+        renderStorefront(root, snapshots.juniper);
+    </script>
+</body>
+</html>
