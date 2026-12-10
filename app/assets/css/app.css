@@ -5206,13 +5206,29 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 
 .services-controls{ display:grid; gap:var(--ui-space-md); }
 .services-controls .subscription-tools{ margin:0; }
+.services-controls #subscriptions-cached{ margin:0; font-size:12px; line-height:1.75; }
 .services-controls .services-search{ min-block-size:var(--ui-control-min-block); background:var(--ui-surface); }
 .services-controls :is(select, .subscription-sort button, .services-filters button), .services-add{ min-block-size:var(--ui-control-min-block); }
 .services-controls .subscription-sort select{ background:var(--ui-surface); }
 .services-controls .services-filter-bar[hidden]{ display:none; }
 .services-controls button[aria-disabled="true"]{ opacity:.55; cursor:default; }
 .services-controls .services-filters button[aria-pressed="true"]{ color:var(--ui-text); font-weight:700; }
-.services-results-head{ font-size:12px; }
+.services-list-context{
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+    gap:var(--ui-space-sm); padding:var(--ui-space-sm) var(--ui-space-md);
+    border:1px solid var(--ui-border); border-radius:var(--ui-radius-panel); background:var(--ui-surface-raised);
+}
+.services-list-context[hidden], .services-results-head [hidden]{ display:none; }
+.services-list-context ul{ display:flex; flex-wrap:wrap; gap:5px; list-style:none; margin:0; padding:0; min-inline-size:0; }
+.services-list-context li{
+    padding:3px 8px; border-radius:999px; background:var(--accent-soft); color:var(--ui-text);
+    font-size:12px; overflow-wrap:anywhere;
+}
+.services-list-context .btn{ margin-inline-start:auto; min-block-size:var(--ui-control-min-block); font-size:12px; }
+.services-list-context .btn:focus-visible{
+    outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset);
+}
+.services-results-head{ color:var(--ui-text-muted); font-size:12px; }
 .services-list .service-preview{ border-radius:var(--ui-radius-panel); }
 
 .buy-hero.journey-panel{ min-block-size:0; min-height:0; padding:var(--ui-space-md); }

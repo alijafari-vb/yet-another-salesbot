@@ -1,18 +1,19 @@
 import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, skeletonList, fmtNumber, fmtBytes, serviceStatusBadge } from '../utils.js?v=0.0.53';
 import { icon } from '../icons.js?v=0.0.52';
+import { mountSubscriptionListContext } from '../subscription-list-context.js?v=1';
 
 export async function services(view) {
     let page = 1;
     const limit = 10;
     let query = '';
     let totalPages = 1;
-    let totalItems = 0;
     let sort = 'recent';
     let direction = 'desc';
     let searchAll = false;
     let statusFilter = 'all';
-    let currentItems = [];
+    let result = { kind: 'loading' };
+    let searchTimer = null;
     let requestSeq = 0;
     let disposed = false;
 
@@ -60,9 +61,15 @@ export async function services(view) {
                         </div>
                     </div>
                 </div>
-                <div class="services-results-head"><span id="services-results-label" role="status" aria-atomic="true">در حال دریافت اشتراک‌ها…</span><span id="services-count" class="hidden"></span></div>
+                <div id="services-list-context" class="services-list-context" hidden>
+                    <ul aria-label="فیلترهای فعال اشتراک‌ها"></ul>
+                    <button type="button" class="btn btn-ghost">بازنشانی فیلترها</button>
+                </div>
+                <div class="services-results-head" role="status" aria-atomic="true">
+                    <span id="services-results-label" dir="rtl">در حال دریافت اشتراک‌ها…</span>
+                    <span id="services-count" dir="rtl" hidden></span>
+                </div>
                 <div id="services-list" class="services-list" aria-busy="true">
-                    ${skeletonList(4)}
                 </div>
 
                 <nav class="pager services-pager hidden" id="services-pager" aria-label="صفحه‌بندی اشتراک‌ها">
@@ -81,8 +88,6 @@ export async function services(view) {
     const $next = view.querySelector('#services-next');
     const $search = view.querySelector('#services-search');
     const $searchClear = view.querySelector('#services-search-clear');
-    const $count = view.querySelector('#services-count');
-    const $resultsLabel = view.querySelector('#services-results-label');
     const $filterBar = view.querySelector('#services-filter-bar');
     const $filters = [...view.querySelectorAll('[data-service-filter]')];
 
@@ -92,15 +97,62 @@ export async function services(view) {
     const $sort = view.querySelector('#subscriptions-sort');
     const $sortField = view.querySelector('#subscriptions-sort-field');
     const $direction = view.querySelector('#subscriptions-direction');
-    $all.addEventListener('change', () => {
-        searchAll = $all.checked;
+    const context = mountSubscriptionListContext(view, resetList);
+
+    function cancelPendingSearch() {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+    }
+
+    function readSearch() {
+        return $search.value.trim();
+    }
+
+    function hasFilters() {
+        return searchAll || query !== '' || statusFilter !== 'all' || sort !== 'recent' || page !== 1;
+    }
+
+    function syncFilters() {
+        $filters.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.serviceFilter === statusFilter)));
+    }
+
+    function syncScope() {
+        $all.checked = searchAll;
         $sort.hidden = searchAll;
         $filterBar.hidden = searchAll;
-        $cached.hidden = true;
+    }
+
+    function submitSearch() {
+        cancelPendingSearch();
+        query = readSearch();
         page = 1;
-        statusFilter = 'all';
-        $filters.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.serviceFilter === 'all')));
         load();
+    }
+
+    function resetList() {
+        const reload = hasFilters();
+        cancelPendingSearch();
+        $search.value = '';
+        query = '';
+        searchAll = false;
+        statusFilter = 'all';
+        sort = $sortField.value = 'recent';
+        direction = 'desc';
+        page = 1;
+        syncScope();
+        syncFilters();
+        updateDirection();
+        $search.focus();
+        if (reload) load();
+        else render();
+    }
+
+    $all.addEventListener('change', () => {
+        searchAll = $all.checked;
+        statusFilter = 'all';
+        syncScope();
+        syncFilters();
+        submitSearch();
     });
     function updateDirection() {
         const ascending = direction === 'asc';
@@ -113,32 +165,23 @@ export async function services(view) {
         sort = $sortField.value;
         direction = sort === 'username' ? 'asc' : 'desc';
         updateDirection();
-        page = 1;
-        load();
+        submitSearch();
     });
     $direction.addEventListener('click', () => {
         direction = direction === 'asc' ? 'desc' : 'asc';
         updateDirection();
-        page = 1;
-        load();
+        submitSearch();
     });
 
-    function renderItems() {
-        const items = currentItems;
-        $resultsLabel.textContent = `${fmtNumber(items.length)} اشتراک در این صفحه`;
+    function renderItems(items) {
         if (!items.length) {
-            const filtered = statusFilter !== 'all';
+            const filtered = statusFilter !== 'all' || Boolean(query);
             $list.innerHTML = `<div class="services-empty">
-                <span class="services-empty-icon">${icon(query || filtered ? 'search' : 'box')}</span>
-                <h2>${filtered ? 'اشتراکی با این وضعیت پیدا نشد' : query ? 'نتیجه‌ای پیدا نشد' : 'اولین اشتراک را بسازید'}</h2>
-                <p>${filtered ? 'وضعیت دیگری را انتخاب کنید.' : query ? 'شناسه را بررسی کنید یا جست‌وجو را پاک کنید.' : 'پس از خرید، اشتراک شما در این فهرست نمایش داده می‌شود.'}</p>
-                ${filtered ? '<button type="button" class="btn btn-ghost" id="services-reset-filter">نمایش همه</button>' : query ? '<button type="button" class="btn btn-ghost" id="services-reset-search">پاک کردن جست‌وجو</button>' : `<a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اولین اشتراک</a>`}
+                <span class="services-empty-icon">${icon(filtered ? 'search' : 'box')}</span>
+                <h2>${query ? 'نتیجه‌ای پیدا نشد' : filtered ? 'اشتراکی با این وضعیت پیدا نشد' : 'اولین اشتراک را بسازید'}</h2>
+                <p>${filtered ? 'عبارت جستجو یا فیلترها را تغییر دهید.' : 'پس از خرید، اشتراک شما در این فهرست نمایش داده می‌شود.'}</p>
+                ${filtered ? '' : `<a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اولین اشتراک</a>`}
             </div>`;
-            $list.querySelector('#services-reset-filter')?.addEventListener('click', () => {
-                $search.focus();
-                setFilter('all');
-            });
-            $list.querySelector('#services-reset-search')?.addEventListener('click', () => $searchClear.click());
         } else {
             $list.innerHTML = items.map(renderItem).join('');
         }
@@ -147,68 +190,55 @@ export async function services(view) {
     function setFilter(value) {
         if (statusFilter === value) return;
         statusFilter = value;
-        page = 1;
-        $filters.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.serviceFilter === value)));
-        load();
+        syncFilters();
+        submitSearch();
     }
     $filters.forEach(btn => btn.addEventListener('click', () => {
         if (btn.getAttribute('aria-disabled') !== 'true') setFilter(btn.dataset.serviceFilter);
     }));
 
-    async function load() {
-        const seq = ++requestSeq;
-        if (searchAll && !query) {
-            currentItems = [];
-            $count.classList.add('hidden');
-            $pager.classList.add('hidden');
-            $list.setAttribute('aria-busy', 'false');
-            $filters.forEach(btn => btn.setAttribute('aria-disabled', 'true'));
-            $resultsLabel.textContent = 'جستجوی همهٔ اشتراک‌ها';
-            $list.innerHTML = '<p class="muted">عبارت جستجو را وارد کنید.</p>';
-            return;
-        }
-        $list.innerHTML = skeletonList(4);
-        $list.setAttribute('aria-busy', 'true');
-        $filters.forEach(btn => btn.setAttribute('aria-disabled', 'true'));
-        $resultsLabel.textContent = 'در حال دریافت اشتراک‌ها…';
+    function render() {
+        const pending = searchTimer !== null;
+        const kind = pending ? 'pending' : result.kind;
+        const busy = kind === 'loading' || pending;
+        context.filters({
+            active: hasFilters() || pending,
+            searching: Boolean(query),
+            pending,
+            searchAll,
+            status: !searchAll && statusFilter !== 'all'
+                ? $filters.find(btn => btn.dataset.serviceFilter === statusFilter).textContent : '',
+            sort: !searchAll && sort !== 'recent' ? $sortField.selectedOptions[0].textContent : '',
+            ascending: direction === 'asc',
+            page,
+        });
+        $searchClear.classList.toggle('hidden', readSearch() === '');
+        $list.setAttribute('aria-busy', String(busy));
+        $filters.forEach(btn => btn.setAttribute('aria-disabled', String(searchAll || kind === 'loading')));
         $pager.classList.add('hidden');
+        $info.textContent = '';
+        $cached.hidden = true;
 
-        try {
-            const params = { page, limit, sort, direction, status_filter: statusFilter };
-            const res = query
-                ? await call('invoices', { method: 'POST', body: { ...params, q: query, scope: searchAll ? 'all' : 'mine' } })
-                : await call('invoices', { params });
-            if (disposed || seq !== requestSeq) return;
-
-            $scope.hidden = res?.obj?.can_search_all !== true;
-            $cached.hidden = searchAll || res?.obj?.cached_usage !== true;
-            page = Number(res?.obj?.page || page);
-            const items = res?.obj?.items || [];
-            totalPages = Number(res?.obj?.total_pages) || 1;
-            totalItems = Number(res?.obj?.total) || items.length;
-
-            $count.classList.toggle('hidden', totalItems === 0);
-            $count.textContent = `${fmtNumber(totalItems)} اشتراک در مجموع`;
-            currentItems = items;
-
-            renderItems();
-
+        if (kind === 'ready') {
+            context.results(result.items.length, result.total, Boolean(query) || statusFilter !== 'all');
+            renderItems(result.items);
+            $cached.hidden = searchAll || !result.cached || !result.items.length;
             if (totalPages > 1) {
                 $pager.classList.remove('hidden');
-                $info.textContent = `صفحه ${fmtNumber(page)} از ${fmtNumber(totalPages)} (${fmtNumber(totalItems)} اشتراک)`;
+                $info.textContent = `صفحهٔ ${fmtNumber(page)} از ${fmtNumber(totalPages)}`;
                 $prev.disabled = page <= 1;
                 $next.disabled = page >= totalPages;
             }
-        } catch (err) {
-            if (disposed || seq !== requestSeq) return;
-            $count.classList.add('hidden');
-            currentItems = [];
-            $resultsLabel.textContent = 'دریافت اشتراک‌ها انجام نشد';
+        } else if (kind === 'needs-search') {
+            context.feedback('جستجوی همهٔ اشتراک‌ها');
+            $list.innerHTML = '<p class="muted">عبارت جستجو را وارد کنید.</p>';
+        } else if (kind === 'error') {
+            context.feedback('دریافت اشتراک‌ها انجام نشد');
             $list.innerHTML = `
                 <div class="empty">
                     ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                     <h3>خطا در دریافت لیست</h3>
-                    <p class="muted">${escapeHtml(err.message || '')}</p>
+                    ${hasFilters() ? '<p class="muted">می‌توانید فیلترها را بازنشانی کنید.</p>' : ''}
                     <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
                 </div>
             `;
@@ -216,12 +246,36 @@ export async function services(view) {
                 $search.focus();
                 load();
             });
-        } finally {
-            if (!disposed && seq === requestSeq) {
-                $list.setAttribute('aria-busy', 'false');
-                $filters.forEach(btn => btn.setAttribute('aria-disabled', String(searchAll)));
-            }
+        } else {
+            context.feedback(pending ? 'در انتظار جستجو…' : 'در حال دریافت اشتراک‌ها…');
+            $list.innerHTML = skeletonList(4);
         }
+    }
+
+    async function load() {
+        const seq = ++requestSeq;
+        const current = () => !disposed && $list.isConnected && seq === requestSeq;
+        result = { kind: searchAll && !query ? 'needs-search' : 'loading' };
+        render();
+        if (result.kind === 'needs-search') return;
+
+        try {
+            const params = { page, limit, sort, direction, status_filter: statusFilter };
+            const res = query
+                ? await call('invoices', { method: 'POST', body: { ...params, q: query, scope: searchAll ? 'all' : 'mine' } })
+                : await call('invoices', { params });
+            if (!current()) return;
+
+            const { items = [], page: responsePage, total, total_pages: pages, cached_usage: cached, can_search_all: allowed } = res?.obj ?? {};
+            $scope.hidden = allowed !== true;
+            page = Number(responsePage) || page;
+            totalPages = Number(pages) || 1;
+            result = { kind: 'ready', items, total: total ?? items.length, cached: cached === true };
+        } catch {
+            if (!current()) return;
+            result = { kind: 'error' };
+        }
+        if (searchTimer === null) render();
     }
 
     function renderItem(it) {
@@ -271,25 +325,25 @@ export async function services(view) {
         return value == null ? '—' : Number(value) === -1 ? '∞' : format(Number(value));
     }
 
-    let searchTimer = null;
     function applySearch() {
-        const next = ($search.value || '').trim();
-        $searchClear.classList.toggle('hidden', next === '');
-        if (next === query) return;
-        query = next;
-        page = 1;
-        load();
+        if (readSearch() !== query) submitSearch();
+        else {
+            cancelPendingSearch();
+            render();
+        }
     }
     $search.addEventListener('input', () => {
-        $searchClear.classList.toggle('hidden', ($search.value || '').trim() === '');
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(applySearch, 400);
+        const wasPending = searchTimer !== null;
+        cancelPendingSearch();
+        const value = readSearch();
+        if (value !== query) searchTimer = setTimeout(applySearch, 400);
+        $searchClear.classList.toggle('hidden', value === '');
+        if (wasPending !== (searchTimer !== null)) render();
     });
     $search.addEventListener('keydown', (e) => {
         if (e.isComposing) return;
         if (e.key === 'Enter') {
             e.preventDefault();
-            clearTimeout(searchTimer);
             applySearch();
         } else if (e.key === 'Escape' && $search.value) {
             e.preventDefault();
@@ -298,7 +352,6 @@ export async function services(view) {
     });
     $searchClear.addEventListener('click', () => {
         $search.value = '';
-        clearTimeout(searchTimer);
         applySearch();
         $search.focus();
     });
@@ -306,5 +359,5 @@ export async function services(view) {
     $next.addEventListener('click', () => { if (page < totalPages) { page++; load(); } });
 
     load();
-    return () => { disposed = true; ++requestSeq; clearTimeout(searchTimer); };
+    return () => { disposed = true; ++requestSeq; cancelPendingSearch(); };
 }
