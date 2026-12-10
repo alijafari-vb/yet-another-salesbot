@@ -1,0 +1,5 @@
+# STABILIZATION-006 — product reliability and settings search queue 7
+
+Baseline 4c6feb8eaeffc8309c6ddee2f5c51af66ca99840. Wave 6 four deliverables admitted via #65 and #66; all required checks passed. CORE-011 and REL-011 establish synthetic evidence, PLAT-011 remains a proposal, EXP-011 improves existing UI. These do not close the full roadmap packages. CORE-008 and REL-008 remain blocked; no retries, reassignment, bypass or deployment.
+
+Following owner request to continue, prioritize two independent, narrowly scoped implementation tasks after protected SETUP-010 merge: REL-012 coherent PDO backup snapshot for supported InnoDB fixtures and EXP-012 local Mini App settings search (first increment of B07, not global settings search completion). A1 and A3 may perform assigned read-only peer reviews; no new source writes for them. Do not infer acceptance of commercial unit/precision decisions, storefront lifecycle, resolver, schema or financial policies. Preserve existing behavior beyond the specified scope. Existing five required checks and A5 review remain mandatory; no production data, deployment or new permissions. Issue #50 mandatory; owner resumes sessions.
