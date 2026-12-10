@@ -1,5 +1,9 @@
 <?php
 
+use Faoxima\Admin\Web\Pages\CategoryDirectoryView;
+use Faoxima\Admin\Web\Support\Pagination;
+use Faoxima\Admin\Web\Support\PanelAccess;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'category.php';
 
@@ -30,6 +34,10 @@ if (\Faoxima\Admin\Web\Pages\CategoryRequest::handle(
 }
 
 unset($adminWebPage);
+$categoryActor = PanelAccess::current();
+$canSearchCategoryProducts = $categoryActor !== null && PanelAccess::allows($categoryActor, 'product.php', 'GET', $adminnumber ?? null);
+$categoryView = CategoryDirectoryView::build($catQ, (int) $pg['total'], $categories, $canSearchCategoryProducts);
+$escapeCategoryView = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -40,6 +48,23 @@ unset($adminWebPage);
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/order_modal.css?v=ord1">
     <script src="js/theme.js?v=contrast1" defer></script>
+    <style>
+        .category-directory-context { display:grid; gap:9px; margin-block-end:15px; }
+        .category-directory-context p { margin:0; color:var(--text-muted); overflow-wrap:anywhere; }
+        .category-directory-context bdi, .category-directory-context dd { font-weight:650; }
+        .category-directory-context dl { display:flex; flex-wrap:wrap; gap:8px 20px; margin:0; }
+        .category-directory-context dl > div { display:flex; align-items:baseline; gap:7px; }
+        .category-directory-context dt { color:var(--text-muted); font-size:.84rem; }
+        .category-directory-context dd { margin:0; font-variant-numeric:tabular-nums; }
+        .category-product-search {
+            display:inline-flex; align-items:center; min-block-size:44px; margin-inline-start:8px;
+            color:var(--accent-ink); text-decoration:underline; text-underline-offset:3px;
+        }
+        .category-product-search:focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; border-radius:4px; }
+        @media (max-width:640px) {
+            .category-product-search { margin-inline-start:0; margin-block-start:4px; }
+        }
+    </style>
 </head>
 <body class="fx-categories">
 <section id="container">
@@ -58,7 +83,7 @@ unset($adminWebPage);
                     <button onclick="openModal('modal-add-category')" class="btn btn-primary btn-sm">
                         <?php echo \Faoxima\Admin\Web\Support\Icons::icon('plus', 'svg-icon'); ?> افزودن دسته‌بندی
                     </button>
-                    <button onclick="openModal('modal-move-category')" class="btn btn-soft-purple btn-sm">
+                    <button onclick="openModal('modal-move-category')" class="btn btn-soft-purple btn-sm" aria-describedby="category-order-context">
                         <?php echo \Faoxima\Admin\Web\Support\Icons::icon('arrow-right-arrow-left', 'svg-icon'); ?> جابجایی دسته‌بندی‌ها
                     </button>
                 </div>
@@ -70,7 +95,20 @@ unset($adminWebPage);
             <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('category.php', $catQ, [], 'جستجو در شناسه یا نام دسته‌بندی…'); ?>
 
             <div class="card category-catalog<?php echo empty($categories) ? ' category-catalog--empty' : ''; ?>">
-                <div class="category-catalog__head"><div><h2>دسته‌بندی محصولات</h2><p>گروه‌بندی محصولات برای دسترسی سریع‌تر کاربران</p></div><span class="category-count"><?php echo strtr(number_format((int)$pg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> دسته‌بندی<?php echo $catQ !== '' ? ' مطابق جستجو' : ''; ?></span></div>
+                <div class="category-catalog__head"><div><h2 id="category-directory-heading">دسته‌بندی محصولات</h2></div></div>
+                <section class="category-directory-context" aria-labelledby="category-directory-heading">
+                    <?php if ($categoryView['query'] !== ''): ?>
+                        <p>جست‌وجوی جاری <bdi><?= $escapeCategoryView($categoryView['query']) ?></bdi></p>
+                    <?php endif; ?>
+                    <dl>
+                        <div><dt>کل نتایج</dt><dd><?= Pagination::fx_persian_num(number_format($categoryView['total'])) ?></dd></div>
+                        <div><dt>دسته‌بندی‌های این صفحه</dt><dd><?= Pagination::fx_persian_num(number_format($categoryView['shown'])) ?></dd></div>
+                    </dl>
+                    <?php if ($categoryView['productSearch'] !== []): ?>
+                        <p id="category-product-search-context">پیوند هر دسته، نام آن را در جست‌وجوی عمومی محصولات وارد می‌کند. جست‌وجو شناسه، نام محصول، پنل و دسته را بررسی می‌کند.</p>
+                    <?php endif; ?>
+                    <p id="category-order-context">جابجایی، ترتیب همهٔ دسته‌بندی‌های کاتالوگ را تنظیم می‌کند.</p>
+                </section>
                 <?php if (empty($categories)): ?>
                 <div class="category-empty"><span class="category-empty__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('folder', 'svg-icon'); ?></span><h3><?php echo $catQ !== '' ? 'دسته‌بندی موردنظر پیدا نشد' : 'اولین دسته‌بندی را بسازید'; ?></h3><p><?php echo $catQ !== '' ? 'عبارت دیگری را جستجو کنید یا به فهرست کامل برگردید.' : 'محصولات خود را در گروه‌های مشخص قرار دهید تا انتخاب برای کاربران ساده‌تر شود.'; ?></p><?php if ($catQ !== ''): ?><a href="category.php" class="btn btn-outline btn-sm">نمایش همهٔ دسته‌بندی‌ها</a><?php else: ?><button type="button" class="btn btn-primary btn-sm" onclick="openModal('modal-add-category')"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('plus', 'svg-icon svg-sm'); ?> افزودن دسته‌بندی</button><?php endif; ?></div>
                 <?php endif; ?>
@@ -88,11 +126,16 @@ unset($adminWebPage);
                                 </tr>
                             </thead>
                             <tbody>
-                            <?php foreach ($categories as $cat): ?>
+                            <?php foreach ($categories as $categoryIndex => $cat): ?>
                                 <tr data-detail-row data-detail-title="<?php echo htmlspecialchars($cat['remark'], ENT_QUOTES, 'UTF-8'); ?>">
                                     <td><label class="fx-check-row"><input type="checkbox" name="ids[]" value="<?php echo $cat['id']; ?>"></label></td>
                                     <td data-label="شناسه" data-summary="1"><bdi class="category-id">#<?php echo (int)$cat['id']; ?></bdi></td>
-                                    <td data-label="نام دسته‌بندی" data-summary="1"><span class="category-name"><span class="category-name__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('folder', 'svg-icon svg-sm'); ?></span><b><?php echo htmlspecialchars($cat['remark'], ENT_QUOTES, 'UTF-8'); ?></b></span></td>
+                                    <td data-label="نام دسته‌بندی" data-summary="1">
+                                        <span class="category-name"><span class="category-name__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('folder', 'svg-icon svg-sm'); ?></span><b><?php echo htmlspecialchars($cat['remark'], ENT_QUOTES, 'UTF-8'); ?></b></span>
+                                        <?php if (isset($categoryView['productSearch'][$categoryIndex])): ?>
+                                            <a class="category-product-search" href="<?= $escapeCategoryView($categoryView['productSearch'][$categoryIndex]) ?>" aria-label="جست‌وجوی محصولات برای <?= $escapeCategoryView($cat['remark']) ?>" aria-describedby="category-product-search-context">جست‌وجوی محصولات</a>
+                                        <?php endif; ?>
+                                    </td>
                                     <td data-label="عملیات" class="cell-actions">
                                         <div class="cell-actions__group">
                                             <button type="button"
