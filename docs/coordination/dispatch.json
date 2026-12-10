@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P4 substantial roadmap packages milestone 2",
+  "phase": "P1-P6 substantial roadmap packages milestone 3",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -4085,7 +4085,7 @@
       "id": "CORE-015",
       "role": "A1",
       "branch": "agent/a1/CORE-015",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4127,7 +4127,7 @@
       "id": "REL-015",
       "role": "A2",
       "branch": "agent/a2/REL-015",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4165,7 +4165,7 @@
       "id": "PLAT-015",
       "role": "A3",
       "branch": "agent/a3/PLAT-015",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4205,7 +4205,7 @@
       "id": "EXP-015",
       "role": "A4",
       "branch": "agent/a4/EXP-015",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4246,7 +4246,196 @@
       "card": "docs/coordination/tasks/EXP-015.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-016",
+      "role": "A1",
+      "branch": "agent/a1/CORE-016",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-010.md",
+        "docs/coordination/handoffs/CORE-015.md",
+        "docs/coordination/handoffs/CORE-014.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Presentation/OrderOverview.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Web/Pages/InvoiceRequest.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Web/Pages/ServiceRequest.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/invoice.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/service.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-015-order-presentation.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-016-order-overview.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-016.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-016.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-016",
+      "role": "A2",
+      "branch": "agent/a2/REL-016",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-010.md",
+        "docs/coordination/handoffs/REL-015.md",
+        "docs/coordination/handoffs/REL-014.md",
+        "docs/coordination/decisions/REL-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Release/ReleaseInventory.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Release/ReleaseComparison.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/release-compare.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-016-release-compare.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-016.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-016.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-016",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-016",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-010.md",
+        "docs/coordination/handoffs/PLAT-015.md",
+        "docs/coordination/handoffs/PLAT-006.md",
+        "docs/coordination/decisions/PLAT-009.md",
+        "docs/coordination/decisions/PLAT-011.md",
+        "docs/coordination/decisions/PLAT-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Storefront/StorePublicSnapshot.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/StorefrontCatalogSnapshot.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/StorefrontPreviewModel.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-016-storefront-snapshot.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/plat-013-storefront-preview.html",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-013-storefront-preview.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-016.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-016.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-016",
+      "role": "A4",
+      "branch": "agent/a4/EXP-016",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-010.md",
+        "docs/coordination/handoffs/EXP-015.md",
+        "docs/coordination/handoffs/EXP-014.md",
+        "docs/coordination/decisions/EXP-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/CustomerCohortReport.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/PanelReport.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/reports.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/admin-workspace.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/admin-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-016-customer-cohorts.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-016-customer-cohorts.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-016.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-016.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Milestone 1 admitted. Milestone 2 four substantial independent packages active only after protected SETUP-013 merge; existing blocked tasks and material decision gates unchanged."
+  "note": "Milestone 2 admitted. Milestone 3 independent product and operator increments active only after protected SETUP-014 merge; no implicit commercial, tenant or release decision acceptance."
 }
