@@ -1,0 +1,258 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YASB v1 shared components",
+    "version": "1.0.0",
+    "description": "Contract components for the first implementation slice. This document declares no endpoints."
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "Money": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount_minor",
+          "currency",
+          "currency_spec_version"
+        ],
+        "properties": {
+          "amount_minor": {
+            "type": "string",
+            "maxLength": 20,
+            "pattern": "^(?:0|-?(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807))(?![\\s\\S])"
+          },
+          "currency": {
+            "type": "string",
+            "const": "IRR"
+          },
+          "currency_spec_version": {
+            "type": "integer",
+            "const": 1
+          }
+        },
+        "description": "Canonical signed IRR integer string, exponent zero and symmetric signed 64-bit bounds.",
+        "examples": [
+          {
+            "amount_minor": "12345",
+            "currency": "IRR",
+            "currency_spec_version": 1
+          }
+        ]
+      },
+      "OpaquePublicToken": {
+        "description": "Exact, case-sensitive logical reference. Issuance and persistence are outside this contract.",
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}(?![\\s\\S])"
+      },
+      "PlainDisplayText": {
+        "type": "string",
+        "pattern": "^(?![\\s\\S]*(?://|\\b(?:[Hh][Tt][Tt][Pp][Ss]|[Hh][Tt][Tt][Pp]|[Ff][Tt][Pp]|[Ff][Ii][Ll][Ee]|[Mm][Aa][Ii][Ll][Tt][Oo]|[Dd][Aa][Tt][Aa]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Tt][Ee][Ll]|[Tt][Gg]|[Vv][Bb][Ss][Cc][Rr][Ii][Pp][Tt]):))(?=[^\\u0000-\\u001F\\u007F-\\u009F<>]*[^\\u0000-\\u001F\\u007F-\\u009F<>\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])[^\\u0000-\\u001F\\u007F-\\u009F<>]+(?![\\s\\S])",
+        "description": "Plain display text without markup or URL syntax."
+      },
+      "StorePublic": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "store_id",
+          "brand_revision",
+          "locale",
+          "direction",
+          "name",
+          "short_label",
+          "theme",
+          "logo",
+          "support"
+        ],
+        "properties": {
+          "store_id": {
+            "$ref": "#/components/schemas/OpaquePublicToken"
+          },
+          "brand_revision": {
+            "$ref": "#/components/schemas/OpaquePublicToken"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "fa",
+              "en"
+            ]
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "rtl",
+              "ltr"
+            ]
+          },
+          "name": {
+            "$ref": "#/components/schemas/PlainDisplayText",
+            "maxLength": 256,
+            "x-max-utf8-bytes": 256,
+            "description": "Runtime also enforces the UTF-8 byte limit."
+          },
+          "short_label": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlainDisplayText",
+                "maxLength": 128,
+                "x-max-utf8-bytes": 128,
+                "description": "Runtime also enforces the UTF-8 byte limit."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "theme": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "accent"
+            ],
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "light",
+                  "dark"
+                ]
+              },
+              "accent": {
+                "type": "string",
+                "pattern": "^#[A-Fa-f0-9]{6}(?![\\s\\S])"
+              }
+            }
+          },
+          "logo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "mark"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "initials"
+              },
+              "mark": {
+                "$ref": "#/components/schemas/PlainDisplayText",
+                "maxLength": 32,
+                "x-max-utf8-bytes": 32,
+                "description": "Runtime also enforces the UTF-8 byte limit."
+              }
+            }
+          },
+          "support": {
+            "type": "null"
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "locale": {
+                "type": "string",
+                "const": "fa"
+              },
+              "direction": {
+                "type": "string",
+                "const": "rtl"
+              }
+            }
+          },
+          {
+            "properties": {
+              "locale": {
+                "type": "string",
+                "const": "en"
+              },
+              "direction": {
+                "type": "string",
+                "const": "ltr"
+              }
+            }
+          }
+        ]
+      },
+      "StorePublicEnvelope": {
+        "description": "Available metadata must be bound to the caller’s expected public reference. All unavailable outcomes use the same neutral envelope.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schema_version",
+              "state",
+              "store"
+            ],
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "state": {
+                "type": "string",
+                "const": "available"
+              },
+              "store": {
+                "$ref": "#/components/schemas/StorePublic"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schema_version",
+              "state",
+              "store"
+            ],
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "state": {
+                "type": "string",
+                "const": "unavailable"
+              },
+              "store": {
+                "type": "null"
+              }
+            }
+          }
+        ],
+        "examples": [
+          {
+            "schema_version": 1,
+            "state": "available",
+            "store": {
+              "store_id": "opaque-demo",
+              "brand_revision": "r1",
+              "locale": "fa",
+              "direction": "rtl",
+              "name": "Demo",
+              "short_label": null,
+              "theme": {
+                "mode": "light",
+                "accent": "#336699"
+              },
+              "logo": {
+                "kind": "initials",
+                "mark": "D"
+              },
+              "support": null
+            }
+          },
+          {
+            "schema_version": 1,
+            "state": "unavailable",
+            "store": null
+          }
+        ]
+      }
+    }
+  }
+}
