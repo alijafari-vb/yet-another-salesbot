@@ -3,6 +3,7 @@ const { createServer } = require('node:http');
 const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
+const { testCatalogCompare } = require('./exp-017-catalog-compare.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -37,6 +38,18 @@ function launchData(id, startParam = '') {
 const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
 const verifyCalls = [];
 const experienceFailures = new Set();
+const catalogPlans = [
+    { id: 'offer', name: 'پلن نمونه', traffic_gb: 20, time_days: 60, price: 50000, fx_quote: 'fixture-first',
+        ip_limit_guard_active: true, ip_limit: 9, symbolic_limit_enabled: true, symbolic_limit_users: 2 },
+    { id: 'second', name: 'پلن نمونه', traffic_gb: 40.5, time_days: 30, price: 73500, fx_quote: 'fixture-second',
+        ip_limit_guard_active: true, ip_limit: 0, hwid_limit_supported: true, hwid_limit: 3 },
+    { id: 'unlimited', name: 'نامحدود <em>ویژه</em>', traffic_gb: 0, time_days: 0, price: 80000,
+        hwid_limit_supported: false, hwid_limit: 96, ip_limit: 97 },
+    { id: 'partial', name: 'شرایط ثبت‌نشده', traffic_gb: null, time_days: null, price: 0 },
+    { id: 'duplicate', name: 'کد تکراری اول', traffic_gb: 70, time_days: 60, price: 70000 },
+    { id: 'DUPLICATE', name: 'کد تکراری دوم', traffic_gb: 90, time_days: 60, price: 90000 },
+    { id: '', name: 'بدون کد', traffic_gb: 12, time_days: 30, price: 12000 },
+];
 const brandLogo = 'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAwUlEQVR42u2Xuw2AMAxEyS3BLHTMwADUjETNAMxIQRM+MvbFKCDZZYT9cvinpLbvmhqGppIFOMABPtiyzhXAO5Vm/+1X50I50XBJLcGGV0FZ2T/JsSzLJDrp9/Ep7jhM8rmP4tvo++GJpNT97RwLcmnRKCwo2gtW/1xu/s21pmT2J3OskUuLfujjko0r9zRozxKqYXKZpGuuC8dYr4xMZUT9/eCYNlNBJO61yG0khwGSk7jKR2G30P2W4mEe4AB72QZuRF3rJYB2qwAAAABJRU5ErkJggg==';
 const fixtureBrands = new Map();
 
@@ -112,6 +125,7 @@ const server = createServer(async (request, response) => {
         for await (const chunk of request) raw += chunk;
         const scenario = new URL(request.headers.referer || url.href).searchParams;
         const brandCase = scenario.get('brand-preview');
+        const catalogCase = scenario.get('catalog-compare');
         const data = action === 'brand_upload_logo'
             ? { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') }
             : raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
@@ -205,14 +219,19 @@ const server = createServer(async (request, response) => {
             payload = { order_id: 'fixture-crypto-invoice', network: 'Fixture', wallet_to: 'fixture-wallet', crypto_amount: '1' };
         } else if (action === 'countries') {
             payload = [{ id: 'rb', name: 'ربکا', is_username: true, is_username_required: true, is_custom: true }];
+            if (catalogCase === 'context') payload.push({ id: 'alternate', name: 'موقعیت دوم' });
         } else if (action === 'custom_price') {
             if (scenario.has('experience-race') && data.traffic_gb === '0') await new Promise(resolve => setTimeout(resolve, 600));
             payload = { price: Number(data.traffic_gb) * 10000, price_per_gb: 10000, traffic_min: 1, traffic_max: 20,
                 time_min: 7, time_max: 30, duration_pricing: false, ip_limit: 2 };
+            if (catalogCase) payload.fx_quote = 'fixture-custom-quote';
         } else if (action === 'categories' || action === 'time_ranges') {
             payload = [];
+            if (catalogCase === 'context') payload = action === 'categories'
+                ? [{ id: 'cat', name: 'دستهٔ منتخب' }] : [{ day: 30, name: 'دورهٔ کوتاه' }];
         } else if (action === 'services') {
-            payload = [
+            if (catalogCase) payload = catalogCase === 'empty' ? [] : catalogPlans;
+            else payload = [
                 { id: 'offer', name: 'پیش‌فرض تست', traffic_gb: 20, time_days: 60, price: 50000, symbolic_limit_enabled: true, symbolic_limit_users: 2 },
                 { id: 'unlimited', name: 'پلن داخلی', traffic_gb: 0, time_days: 0, price: 80000 },
             ];
@@ -1360,6 +1379,10 @@ async function captureExperience(browser, origin, folder) {
             await testBrandPreview(browser, origin);
             return;
         }
+        if (process.env.EXP017_COMPARE_ONLY) {
+            await testCatalogCompare(browser, origin, calls, process.env.EXP017_COMPARE_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1460,7 +1483,10 @@ async function captureExperience(browser, origin, folder) {
         await page.goto(`${origin}/#/buy`);
         const offer = page.locator('[data-id="offer"]');
         await offer.waitFor();
-        assert.doesNotMatch(await page.locator('#view').innerText(), /مقایسه/);
+        const preview = page.getByRole('region', { name: 'مقایسهٔ پلن‌ها' })
+            .getByRole('button', { name: 'نمایش مقایسه', exact: true });
+        await preview.waitFor();
+        assert.ok(await preview.isDisabled());
         assert.equal(await page.locator('#panel-list').count(), 0);
         assert.match(await page.locator('.buy-step-count').innerText(), /از\s+۴/);
         assert.equal(await offer.locator('.plan-title').innerText(), '۲۰ گیگ، ۶۰ روز');
@@ -1535,6 +1561,7 @@ async function captureExperience(browser, origin, folder) {
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);
         await testExperiencePackage(browser, origin);
+        await testCatalogCompare(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
