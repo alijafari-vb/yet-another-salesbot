@@ -17,12 +17,29 @@
 
 | تعداد انتشار | میانهٔ ساخت | میانهٔ hit | میانهٔ miss |
 | --- | ---: | ---: | ---: |
-| ۱۶ | ۹٫۰۵۱ µs | ۰٫۱۵۱ µs | ۰٫۱۵۴ µs |
-| ۱٬۰۲۴ | ۵۶۶٫۵۸۲ µs | ۰٫۱۴۵ µs | ۰٫۱۴۷ µs |
+| ۱۶ | ۹٫۲۳۳ µs | ۰٫۱۵۰ µs | ۰٫۱۵۵ µs |
+| ۱٬۰۲۴ | ۵۹۹٫۴۱۰ µs | ۰٫۱۵۶ µs | ۰٫۱۶۰ µs |
 
 ```sh
 php scripts/tests/plat-025-public-store-contract.php
 php scripts/tests/plat-025-public-store-contract.php --benchmark
+```
+
+## بازبینی اختلاف PHP، OpenAPI و JavaScript
+
+- رگرسیون جدید روی head اولیهٔ PR با پذیرش نادرست `ناحیهTEL:123` و کد خروج ۲۵۵ شکست خورد. اعتبارسنجی اصلاح‌شده آغاز طرح URL را با مرز و تبدیل حروف ASCII می‌سنجد. قواعد یونیکد متن و حد بایتی UTF-8 به‌صورت جداگانه بررسی می‌شوند. متن دارای `TEL:` پس از حرف فارسی رد می‌شود و متن مجاور حرف، رقم یا زیرخط ASCII و متن دارای `ſ` یونیکد مطابق قواعد قرارداد پذیرفته می‌شود. [درخواست اصلاح A5](https://github.com/alijafari-vb/yet-another-salesbot/pull/132#issuecomment-7600782450) · [شواهد A4](https://github.com/alijafari-vb/yet-another-salesbot/issues/50#issuecomment-7600717480)
+- ۴۸ نمونهٔ جدید، همین قواعد را در نام، برچسب کوتاه و حروف نشان، همراه با ترکیب حروف بزرگ و کوچک، متن عادی فارسی و انگلیسی، نشانه‌گذاری، نویسهٔ کنترلی و یک بایت کمتر، برابر و بیشتر از هر حد آزمودند. با ۲۵ نمونهٔ REL-025، هر ۷۳ مورد در OpenAPI روی Ajv 8.18.0 با `x-max-utf8-bytes` و در خوانندهٔ EXP-025 روی Chromium گذشتند. تولیدکنندهٔ PHP روی هر سه نسخه، ۶۸ ورودی انتشار نسخهٔ ۱ و خروجی خنثی را با همان داده‌ها بررسی کرد. آزمون مرورگر A4 هر ۲۳ نمونهٔ Money و ۱۶ چیدمان خود را هم گذراند. [OpenAPI A2](https://github.com/alijafari-vb/yet-another-salesbot/blob/975489e4684886fb72e724e7ae4f099dbc9c947d/contracts/v1/openapi.json) · [آزمون مرورگر A4](https://github.com/alijafari-vb/yet-another-salesbot/blob/6d697b449ef5b7e1df0b09eeb7dbbf59921592fb/scripts/tests/exp-025-storefront.cjs)
+- در اجرای مکمل، helper آزمایشی PHP در REL-025 که الگوی ECMAScript را با PCRE `/u` اجرا می‌کند، مورد مجاورت حرف فارسی را برای هر سه فیلد پذیرفت. برای آزمون یکپارچه، الگوی منتشرشده را در موتور ECMAScript اجرا کنید. در همین اجرا Ajv مطابق خوانندهٔ مرورگر هر سه مورد را رد کرد. [helper آزمون A2](https://github.com/alijafari-vb/yet-another-salesbot/blob/975489e4684886fb72e724e7ae4f099dbc9c947d/scripts/tests/rel-025-event-outbox.php#L73-L82)
+
+برای اجرای مجموعهٔ مشترک، `REL025_ROOT` را به checkout کامیت A2 و `EXP025_ROOT` را به checkout کامیت A4 در پیوندهای بالا تنظیم کنید. Playwright و Chromium باید در دسترس باشند.
+
+```sh
+review_dir=$(mktemp -d)
+php "$REL025_ROOT/scripts/tests/rel-025-event-outbox.php" --schema-cases > "$review_dir/rel.json"
+php scripts/tests/plat-025-public-store-contract.php --text-cases > "$review_dir/plat.json"
+jq -s '.[0] + {StorePublicEnvelope: (.[0].StorePublicEnvelope + .[1].StorePublicEnvelope)}' \
+  "$review_dir/rel.json" "$review_dir/plat.json" > "$review_dir/shared.json"
+EXP025_SHARED_CASES="$review_dir/shared.json" node "$EXP025_ROOT/scripts/tests/exp-025-storefront.cjs"
 ```
 
 ## مقایسهٔ منابع پین‌شده

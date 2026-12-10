@@ -53,6 +53,43 @@ $wire = json_decode($availableJson, true, flags: JSON_THROW_ON_ERROR);
 $neutral = json_decode($neutralJson, true, flags: JSON_THROW_ON_ERROR);
 $brand = $wire['store'];
 
+$textCases = [];
+foreach (['name' => 256, 'short_label' => 128, 'logo.mark' => 32] as $field => $limit) {
+    $exactBytes = str_repeat('آ', intdiv($limit, 2));
+    $examples = [
+        ['persian-adjacent-scheme', 'ناحیهTEL:123', false],
+        ['ascii-letter-adjacent', 'ATel:123', true],
+        ['ascii-digit-adjacent', '1tEl:123', true],
+        ['ascii-underscore-adjacent', '_TEL:123', true],
+        ['mixed-case-scheme', '(mAiLtO:demo)', false],
+        ['non-ascii-case-lookalike', 'httpſ:demo', true],
+        ['persian-text', 'فروشگاه نمونه', true],
+        ['english-text', 'Demo & Co.', true],
+        ['html', '<b>Demo</b>', false],
+        ['explicit-url', 'HTTPS://fixture.invalid', false],
+        ['protocol-relative-url', '//fixture.invalid', false],
+        ['control-character', "Demo\u{0085}", false],
+        ['unicode-separators-only', " \u{2003}", false],
+        ['below-utf8-limit', substr($exactBytes, 2) . 'x', true],
+        ['exact-utf8-limit', $exactBytes, true],
+        ['above-utf8-limit', $exactBytes . 'x', false],
+    ];
+    foreach ($examples as [$case, $value, $expected]) {
+        $sample = $wire;
+        if ($field === 'logo.mark') {
+            $sample['store']['logo']['mark'] = $value;
+        } else {
+            $sample['store'][$field] = $value;
+        }
+        $textCases[$field . '/' . $case] = [$sample, $expected];
+    }
+}
+
+if (($argv[1] ?? '') === '--text-cases') {
+    echo json_encode(['StorePublicEnvelope' => array_values($textCases)], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), PHP_EOL;
+    exit;
+}
+
 if (($argv[1] ?? '') === '--benchmark') {
     foreach ([16, 1024] as $size) {
         $records = [];
@@ -164,6 +201,14 @@ foreach ([
     ['tenant_id' => 'synthetic-private-tenant'], ['session_token' => 'synthetic-private-session'], ['customer_id' => 'synthetic-private-customer'],
 ] as $overrides) {
     rejects(static fn () => PublicStoreMetadata::fromPublication($contextA, $refA, $overrides + $brand), 'allowlist or display validation');
+}
+foreach ($textCases as $label => [$sample, $expected]) {
+    $publish = static fn () => PublicStoreMetadata::fromPublication($contextA, $refA, $sample['store']);
+    if ($expected) {
+        same($publish()->project($refA->value), $sample, $label . ' preserves public text');
+    } else {
+        rejects($publish, $label);
+    }
 }
 foreach (array_keys($brand) as $field) {
     $incomplete = $brand;

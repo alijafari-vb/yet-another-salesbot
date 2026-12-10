@@ -91,9 +91,11 @@ final readonly class PublicStoreMetadata
 
     private static function requireText(mixed $value, int $maxBytes): string
     {
+        // The wire pattern uses ASCII word boundaries and case matching for schemes.
         if (!is_string($value) || strlen($value) > $maxBytes
             || preg_match('/[^\p{Z}]/u', $value) !== 1
-            || preg_match('~[<>\p{Cc}]|//|\b(?:https?|ftp|file|mailto|data|javascript|tel|tg|vbscript):~iu', $value) !== 0) {
+            || preg_match('/[<>\p{Cc}]/u', $value) !== 0
+            || preg_match('~//|(?<![A-Za-z0-9_])(?:https?|ftp|file|mailto|data|javascript|tel|tg|vbscript):~', strtolower($value)) !== 0) {
             throw new InvalidArgumentException('Invalid public store display text.');
         }
         return $value;
