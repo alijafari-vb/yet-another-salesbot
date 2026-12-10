@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 approved architecture read integration milestone 11",
+  "phase": "P1-P2 operational read integration milestone 12 (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5557,7 +5557,7 @@
       "id": "CORE-026",
       "role": "A1",
       "branch": "agent/a1/CORE-026",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5598,7 +5598,7 @@
       "id": "REL-026",
       "role": "A2",
       "branch": "agent/a2/REL-026",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5635,7 +5635,7 @@
       "id": "PLAT-026",
       "role": "A3",
       "branch": "agent/a3/PLAT-026",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5668,7 +5668,7 @@
       "id": "EXP-026",
       "role": "A4",
       "branch": "agent/a4/EXP-026",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5708,7 +5708,121 @@
       "card": "docs/coordination/tasks/EXP-026.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-027",
+      "role": "A1",
+      "branch": "agent/a1/CORE-027",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-003.md",
+        "docs/coordination/handoffs/CORE-026.md",
+        "docs/coordination/handoffs/CORE-025.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Checkout/CheckoutPreview.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Checkout/Checkout.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-027-checkout-preview.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-027.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-027.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-027",
+      "role": "A2",
+      "branch": "agent/a2/REL-027",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-003.md",
+        "docs/coordination/handoffs/REL-026.md",
+        "docs/coordination/handoffs/REL-017.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Backup/BackupRestoreReadiness.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/backup-restore-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-027-backup-restore-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-027.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-027.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-027",
+      "role": "A4",
+      "branch": "agent/a4/EXP-027",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-003.md",
+        "docs/coordination/handoffs/EXP-026.md",
+        "docs/coordination/handoffs/CORE-026.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/purchase-review.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/buy.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-027-purchase-review.cjs",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/exp-027-purchase-review.html",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-027.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-027.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Milestone 10 admitted; milestone 11 read-side integration and durable shared regression active only after protected SETUP-022 merge. ARCHITECTURE-001 unchanged; remaining policy/release decisions open."
+  "note": "Milestone 11 admitted via BATCH-023; milestone 12 ready after SETUP-023 merges. Owner reports A3 session unavailable for approximately 20 hours; no active A3 scope. Three independent tasks; no reassignment of A3 ownership. Existing blocked tasks and remaining decisions unchanged."
 }
