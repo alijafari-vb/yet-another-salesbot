@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Faoxima\Admin\Reporting;
+
+/** Context for already validated report filters and already loaded evidence. */
+final class ReportViewContext
+{
+    /** Preserve the existing query keys for active evidence and export links. */
+    public static function activeFilters(array $filter): array
+    {
+        $params = ['tab' => $filter['tab'], 'kind' => $filter['kind'], 'dimension' => $filter['dimension']];
+        if ($filter['tab'] === 'sales') {
+            $params['group_by'] = $filter['group_by'];
+        }
+        if ($filter['tab'] === 'manual_sales') {
+            $params['manual_view'] = $filter['manual_view'];
+        }
+        return $params;
+    }
+
+    public static function periodParams(array $filter): array
+    {
+        return ['period' => $filter['period'], 'from' => $filter['from']->format('Y-m-d'), 'to' => $filter['to']->format('Y-m-d')];
+    }
+
+    public static function returnHref(array $filter): string
+    {
+        return 'reports.php?' . http_build_query(self::activeFilters($filter) + self::periodParams($filter)) . '#report-summary';
+    }
+
+    public static function unavailable(array $filter, array $data): bool
+    {
+        return match ($filter['tab']) {
+            'cohorts' => $data['cohorts'] === null,
+            // The unavailable manual source has no labels; all available manual sources
+            // supply fixed labels even when the selected range contains no records.
+            'manual_sales' => $data['kindOptions'] === [],
+            default => false,
+        };
+    }
+
+    public static function groupLabel(array $filter, ?array $data): string
+    {
+        return match ($filter['tab']) {
+            'sales' => $filter['group_by'] === 'product' ? 'پلن' : 'موقعیت فعلی اشتراک',
+            'manual_sales' => 'موقعیت',
+            'cohorts' => !isset($data['cohorts']) ? '—'
+                : ($data['cohorts']['monthly'] ? 'ثبت‌نام ماهانهٔ میلادی' : 'ثبت‌نام روزانه'),
+            default => $data['dimensionLabel'] ?? '—',
+        };
+    }
+
+    public static function recordScopeLabel(string $scope): string
+    {
+        return match ($scope) {
+            'members' => 'کاربران یکتای گزارش',
+            'outgoing' => 'ردیف‌های مبالغ کاهشی',
+            'unassigned' => 'ردیف‌های فاقد گروه',
+            default => 'ردیف‌های گزارش',
+        };
+    }
+}

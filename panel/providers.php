@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Web\Pages\PanelProviders;
 use Faoxima\Admin\Web\Pages\PanelSettings;
+use Faoxima\Admin\Web\Pages\ProviderDirectoryView;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
+use Faoxima\Admin\Web\Support\Pagination;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Services\Panels\ConnectionPolicy;
 use Faoxima\Services\Panels\PanelLimits;
@@ -52,6 +54,7 @@ if ($id > 0 && $panel === null && $error === '') {
 }
 $features = $panel !== null ? PanelProviders::features($panel) : [];
 $capacity = $panel !== null ? PanelLimits::panel_limit_stats($panel) : null;
+$directory = !$creating && $panel === null ? ProviderDirectoryView::present($panels) : null;
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <!doctype html>
@@ -61,6 +64,30 @@ $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QU
     <title>موقعیت‌ها و پنل‌ها | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1"><link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
     <script src="js/theme.js?v=contrast1" defer></script>
+    <?php if ($directory !== null): ?>
+        <style>
+            .aw-provider-directory { display: grid; gap: 14px; }
+            .aw-provider-directory .aw-card__head { margin-block-end: 0; }
+            .aw-provider-directory .aw-filter { align-items: end; }
+            .aw-provider-directory .aw-filter label:first-child { flex-basis: 220px; }
+            .aw-provider-directory .aw-filter .aw-field > :is(input, select), .aw-provider-directory .aw-filter button,
+            .aw-provider-directory td a { min-height: 44px; }
+            .aw-provider-directory td a { display: inline-flex; align-items: center; }
+            .aw-provider-directory__counts { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+            .aw-provider-directory__counts > div { background: var(--surface-2); border: 1px solid var(--border-mid); border-radius: 9px; padding: 8px 11px; }
+            .aw-provider-directory__counts dt { color: var(--text-muted); font-size: .82rem; }
+            .aw-provider-directory__counts dd { font-weight: 700; }
+            .aw-provider-directory tr[data-sale="active"] .aw-status { color: var(--sem-success-fg); background: var(--sem-success-bg); }
+            .aw-provider-directory .aw-table { table-layout: fixed; }
+            .aw-provider-directory td { overflow-wrap: anywhere; }
+            @media (max-width: 600px) {
+                .aw-provider-directory td:nth-child(1)::before { content: 'موقعیت'; }
+                .aw-provider-directory td:nth-child(2)::before { content: 'نوع ثبت‌شدهٔ پنل'; }
+                .aw-provider-directory td:nth-child(3)::before { content: 'تنظیم فروش'; }
+                .aw-provider-directory td:nth-child(4)::before { content: 'اقدام'; }
+            }
+        </style>
+    <?php endif; ?>
 </head>
 <body><div id="container">
 <?php require __DIR__ . '/header.php'; ?>
@@ -181,16 +208,102 @@ $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QU
             </footer>
         </form>
     <?php else: ?>
-        <section class="aw-card">
-            <div class="aw-card__head"><h2>موقعیت‌های ثبت‌شده</h2></div>
-            <?php if ($panels === []): ?><p class="aw-note">هنوز موقعیتی ثبت نشده است.</p><?php else: ?>
-            <div class="aw-table-wrap"><table class="aw-table"><thead><tr><th>موقعیت</th><th>نوع پنل</th><th>فروش</th><th>اقدام</th></tr></thead>
-                <tbody><?php foreach ($panels as $row): ?><tr>
-                    <td><?= $escape($row['name_panel']) ?></td><td><bdi><?= $escape($row['type']) ?></bdi></td>
-                    <td><?= $row['status'] === 'active' ? 'فعال' : 'غیرفعال' ?></td>
-                    <td><a href="providers.php?id=<?= (int) $row['id'] ?>">تنظیم موقعیت</a></td>
-                </tr><?php endforeach; ?></tbody>
-            </table></div>
+        <section id="provider-directory" class="aw-card aw-provider-directory" aria-labelledby="provider-directory-title">
+            <div class="aw-card__head"><div>
+                <h2 id="provider-directory-title">موقعیت‌های ثبت‌شده</h2>
+                <p>این فهرست تنظیم فروش را نشان می‌دهد. نتیجهٔ پایش اتصال در صفحهٔ سلامت موقعیت‌ها دیده می‌شود.</p>
+            </div></div>
+            <?php if ($directory['rows'] === []): ?>
+                <p class="aw-notice">هنوز موقعیتی ثبت نشده است.</p>
+            <?php else: ?>
+                <dl class="aw-provider-directory__counts" aria-label="تنظیم فروش در کل فهرست">
+                    <?php foreach ($directory['sales'] as $state => $label): ?>
+                        <div data-provider-total="<?= $state ?>">
+                            <dt>فروش <?= $label ?></dt><dd><?= Pagination::fx_persian_num($directory['counts'][$state]) ?></dd>
+                        </div>
+                    <?php endforeach; ?>
+                </dl>
+                <div class="aw-filter" role="search" aria-label="جستجو در فهرست موقعیت‌ها" hidden>
+                    <label class="aw-field">جستجوی نام یا نوع پنل
+                        <input type="search" id="provider-search" maxlength="100" autocomplete="off" dir="auto" aria-controls="provider-directory-table">
+                    </label>
+                    <label class="aw-field">نوع ثبت‌شدهٔ پنل
+                        <select id="provider-type" data-native-select aria-controls="provider-directory-table">
+                            <option value="">همهٔ نوع‌ها</option>
+                            <?php foreach ($directory['types'] as $typeId => $type): ?><option value="<?= $typeId ?>"><?= $escape($type) ?></option><?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label class="aw-field">تنظیم فروش
+                        <select id="provider-sale" data-native-select aria-controls="provider-directory-table">
+                            <option value="">همهٔ وضعیت‌ها</option>
+                            <?php foreach ($directory['sales'] as $state => $label): ?><option value="<?= $state ?>"><?= $label ?></option><?php endforeach; ?>
+                        </select>
+                    </label>
+                    <button type="button" class="btn btn-outline">پاک‌کردن فیلترها</button>
+                </div>
+                <p class="aw-note" role="status" id="provider-count"><?= Pagination::fx_persian_num(count($directory['rows'])) ?> از <?= Pagination::fx_persian_num(count($directory['rows'])) ?> موقعیت</p>
+                <p class="aw-notice" id="provider-no-results" hidden>موقعیتی با این جستجو و فیلترها پیدا نشد.</p>
+                <div class="aw-table-wrap"><table class="aw-table aw-records" id="provider-directory-table">
+                    <thead><tr><th scope="col">موقعیت</th><th scope="col">نوع ثبت‌شدهٔ پنل</th><th scope="col">تنظیم فروش</th><th scope="col">اقدام</th></tr></thead>
+                    <tbody><?php foreach ($directory['rows'] as $row): ?>
+                        <tr data-type="<?= $row['type_id'] ?>" data-sale="<?= $row['sale'] ?>">
+                            <td><?php if ($row['name'] !== ''): ?><bdi><?= $escape($row['name']) ?></bdi><?php else: ?>نام ثبت نشده<?php endif; ?></td>
+                            <td><?php if ($row['type'] !== ''): ?><bdi><?= $escape($row['type']) ?></bdi><?php else: ?>نوع ثبت نشده<?php endif; ?></td>
+                            <td><span class="aw-status"><?= $directory['sales'][$row['sale']] ?></span></td>
+                            <td><a class="text-link" href="providers.php?id=<?= $row['id'] ?>">تنظیم موقعیت</a></td>
+                        </tr>
+                    <?php endforeach; ?></tbody>
+                </table></div>
+                <script>
+                    (() => {
+                        const directory = document.getElementById('provider-directory');
+                        const controls = directory.querySelector('.aw-filter');
+                        const search = document.getElementById('provider-search');
+                        const type = document.getElementById('provider-type');
+                        const sale = document.getElementById('provider-sale');
+                        const count = document.getElementById('provider-count');
+                        const empty = document.getElementById('provider-no-results');
+                        const table = document.getElementById('provider-directory-table');
+                        const number = new Intl.NumberFormat('fa-IR');
+                        const normalize = text => text.normalize('NFKC').toLowerCase()
+                            .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\s\u200c]+/g, ' ').trim();
+                        const rows = Array.from(table.tBodies[0].rows, row => ({
+                            row,
+                            type: row.dataset.type,
+                            sale: row.dataset.sale,
+                            text: normalize([row.cells[0], row.cells[1]]
+                                .map(cell => cell.querySelector('bdi')?.textContent ?? '').join(' ')),
+                        }));
+                        const total = number.format(rows.length);
+                        function update() {
+                            const query = normalize(search.value.slice(0, search.maxLength)).split(' ').filter(Boolean);
+                            const selectedType = type.value;
+                            const selectedSale = sale.value;
+                            let visible = 0;
+                            for (const item of rows) {
+                                const matches = (!selectedType || item.type === selectedType)
+                                    && (!selectedSale || item.sale === selectedSale)
+                                    && query.every(token => item.text.includes(token));
+                                if (item.row.hidden === matches) item.row.hidden = !matches;
+                                if (matches) visible++;
+                            }
+                            if (table.hidden === (visible > 0)) table.hidden = visible === 0;
+                            if (empty.hidden !== (visible > 0)) empty.hidden = visible > 0;
+                            const summary = number.format(visible) + ' از ' + total + ' موقعیت';
+                            if (count.textContent !== summary) count.textContent = summary;
+                        }
+                        search.addEventListener('input', update);
+                        type.addEventListener('change', update);
+                        sale.addEventListener('change', update);
+                        controls.querySelector('button').addEventListener('click', () => {
+                            search.value = type.value = sale.value = '';
+                            update();
+                            search.focus();
+                        });
+                        update();
+                        controls.hidden = false;
+                    })();
+                </script>
             <?php endif; ?>
         </section>
     <?php endif; ?>
