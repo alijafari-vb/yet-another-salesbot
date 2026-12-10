@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0-P1 independent implementation and executable evidence queue 8",
+  "phase": "P1-P4 substantial roadmap packages milestone 1",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -3771,7 +3771,7 @@
       "id": "CORE-013",
       "role": "A1",
       "branch": "agent/a1/CORE-013",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3801,7 +3801,7 @@
       "id": "REL-013",
       "role": "A2",
       "branch": "agent/a2/REL-013",
-      "state": "ready",
+      "state": "retired",
       "kind": "runtime_evidence",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3827,7 +3827,7 @@
       "id": "PLAT-013",
       "role": "A3",
       "branch": "agent/a3/PLAT-013",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3858,7 +3858,7 @@
       "id": "EXP-013",
       "role": "A4",
       "branch": "agent/a4/EXP-013",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3887,7 +3887,200 @@
       "card": "docs/coordination/tasks/EXP-013.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-014",
+      "role": "A1",
+      "branch": "agent/a1/CORE-014",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-008.md",
+        "docs/coordination/handoffs/CORE-013.md",
+        "docs/coordination/decisions/CORE-009.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Catalog/OfferPresentation.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Pricing/CatalogDisplayPrice.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Api/Handlers/ServicesHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Keyboard/CatalogKeyboard.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-014-catalog-presentation.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-014.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-014.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-014",
+      "role": "A2",
+      "branch": "agent/a2/REL-014",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-008.md",
+        "docs/coordination/handoffs/REL-013.md",
+        "docs/coordination/handoffs/REL-012.md",
+        "docs/coordination/handoffs/REL-002.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Backup/BackupArtifactManifest.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Cron/Backup/BackupRuntime.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-014-backup-artifact.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-002-backup-archive.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-014-restore-rehearsal.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-014.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-014.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-014",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-014",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-008.md",
+        "docs/coordination/handoffs/PLAT-013.md",
+        "docs/coordination/handoffs/PLAT-006.md",
+        "docs/coordination/decisions/PLAT-009.md",
+        "docs/coordination/decisions/PLAT-011.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Storefront/LegacyBrandPresentation.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Api/Handlers/BrandHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "app/index.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-014-brand-presentation.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/plat-013-storefront-preview.html",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-013-storefront-preview.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-014.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-014.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-014",
+      "role": "A4",
+      "branch": "agent/a4/EXP-014",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-008.md",
+        "docs/coordination/handoffs/EXP-013.md",
+        "docs/coordination/handoffs/EXP-012.md",
+        "docs/coordination/handoffs/EXP-011.md",
+        "docs/coordination/decisions/EXP-001.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/pages/home.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/buy.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/services.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/service.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/account.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/settings.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/foundation-tokens.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-014.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-014.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Wave 7 admitted. Queue 8 contains four independent exact scopes only after protected SETUP-011 merge. CORE-008 and REL-008 remain blocked. No deployment or commercial/architecture acceptance."
+  "note": "Queue 8 admitted. Milestone 1 contains four substantial coherent packages, active only after protected SETUP-012 merge. Existing blocked tasks unchanged. No production authorization or implicit commercial/architecture acceptance."
 }
