@@ -95,7 +95,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=cohorts1">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isCohort ? 'cohorts2' : 'cohorts1' ?>">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
     <style>
@@ -218,6 +218,27 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
             <?php else:
                 $totals = $cohorts['totals'];
                 $incomplete = $totals['registered'] - $totals['fullyObserved'];
+                $windows = array_keys($totals['mature']);
+                $renderMature = static function (array $window, int $registered) use ($rate, $formatRate, $number): void {
+                    $share = $rate($window);
+                    $pending = $registered - $window['registered'];
+                    $state = $share !== null ? 'observed' : ($pending > 0 ? 'pending' : 'empty');
+                    ?>
+                    <div class="aw-cohorts__window" data-window-state="<?= $state ?>">
+                        <?php if ($share !== null): ?>
+                            <div class="aw-cohorts__share">
+                                <bdi><?= $formatRate($share) ?></bdi>
+                                <span><bdi><?= $number($window['withEvidence']) ?></bdi> از <bdi><?= $number($window['registered']) ?></bdi> نفر</span>
+                            </div>
+                            <span class="aw-cohorts__bar" aria-hidden="true"><i style="--cohort-share:<?= $share ?>%"></i></span>
+                            <?php if ($pending > 0): ?><small><bdi><?= $number($pending) ?></bdi> نفر هنوز پنجرهٔ کامل ندارند</small><?php endif; ?>
+                        <?php else: ?>
+                            <span aria-hidden="true">—</span>
+                            <small><?= $pending > 0 ? 'پنجره هنوز برای هیچ ثبت‌نامی کامل نشده' : 'بدون ثبت‌نام' ?></small>
+                        <?php endif; ?>
+                    </div>
+                    <?php
+                };
             ?>
                 <section class="aw-card aw-cohorts" aria-labelledby="cohort-title">
                     <header class="aw-card__head aw-cohorts__head">
@@ -239,14 +260,29 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                         <p class="aw-notice" role="status">در این بازه ثبت‌نامی با زمان معتبر پیدا نشد. سهم خرید قابل محاسبه نیست.</p>
                     <?php endif; ?>
                     <p class="aw-note" id="cohort-method">بازهٔ انتخابی، زمان ثبت‌نام را تعیین می‌کند. هر کاربر با حداقل یک شاهد ثبت‌شدهٔ خرید اشتراک در پنجرهٔ مشاهده یک‌بار شمرده می‌شود. ثبت‌های فاقد زمان معتبر کنار گذاشته می‌شوند. شاهد خرید لزوماً نخستین پرداخت کاربر را مشخص نمی‌کند.</p>
+                    <section class="aw-cohorts__comparison" aria-labelledby="cohort-mature-title">
+                        <h3 id="cohort-mature-title">نرخ خرید پس از تکمیل پنجره</h3>
+                        <p class="aw-note" id="cohort-mature-method">مخرج هر نرخ فقط ثبت‌نام‌هایی است که فرصت مشاهدهٔ کامل همان پنجره را داشته‌اند. خرید از لحظهٔ ثبت‌نام تا پیش از پایان پنجره شمرده می‌شود.</p>
+                        <div class="aw-cohorts__comparison-grid">
+                            <?php foreach ($windows as $days): ?>
+                                <div class="aw-cohorts__comparison-card" data-cohort-window="<?= $days ?>">
+                                    <h4>پنجرهٔ <?= $number($days) ?> روزه</h4>
+                                    <?php $renderMature($totals['mature'][$days], $totals['registered']); ?>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    </section>
                     <?php if ($totals['registered'] > 0): ?>
-                        <table class="aw-table aw-cohorts__table" role="table" aria-describedby="cohort-method">
+                        <table class="aw-table aw-cohorts__table" role="table" aria-describedby="cohort-method cohort-mature-method">
                             <caption>گروه‌های <?= $cohorts['monthly'] ? 'ماهانهٔ میلادی' : 'روزانه' ?> بر اساس تاریخ ثبت‌نام</caption>
                             <thead role="rowgroup"><tr role="row">
                                 <th scope="col" role="columnheader">دورهٔ ثبت‌نام</th>
                                 <th scope="col" role="columnheader">ثبت‌نام‌ها</th>
                                 <th scope="col" role="columnheader">دارای شاهد خرید و سهم</th>
                                 <th scope="col" role="columnheader">پنجرهٔ مشاهده</th>
+                                <?php foreach ($windows as $days): ?>
+                                    <th scope="col" role="columnheader">نرخ در <?= $number($days) ?> روز کامل</th>
+                                <?php endforeach; ?>
                             </tr></thead>
                             <tbody role="rowgroup">
                             <?php foreach ($cohorts['rows'] as $row):
@@ -267,12 +303,18 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                                             <span class="aw-cohorts__bar" aria-hidden="true"><i style="--cohort-share:<?= $share ?>%"></i></span>
                                         <?php endif; ?>
                                     </td>
-                                    <td role="cell"><span class="aw-cohorts__mobile-label" aria-hidden="true">پنجرهٔ مشاهده</span>
+                                    <td role="cell" class="aw-cohorts__observation"><span class="aw-cohorts__mobile-label" aria-hidden="true">پنجرهٔ مشاهده</span>
                                         <?php if ($row['registered'] === 0): ?>—
                                         <?php elseif ($full): ?>کامل
                                         <?php else: ?><span class="aw-cohorts__observing">ناتمام</span> <bdi><?= $number($row['fullyObserved']) ?></bdi> از <bdi><?= $number($row['registered']) ?></bdi> کامل
                                         <?php endif; ?>
                                     </td>
+                                    <?php foreach ($windows as $days): ?>
+                                        <td role="cell" data-cohort-window="<?= $days ?>">
+                                            <span class="aw-cohorts__mobile-label" aria-hidden="true">نرخ در <?= $number($days) ?> روز کامل</span>
+                                            <?php $renderMature($row['mature'][$days], $row['registered']); ?>
+                                        </td>
+                                    <?php endforeach; ?>
                                 </tr>
                             <?php endforeach; ?>
                             </tbody>
