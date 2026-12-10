@@ -1,5 +1,8 @@
 <?php
 
+use Faoxima\Admin\Web\Support\PanelAccess;
+use Faoxima\Orders\Presentation\OrderDisplay;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'invoice.php';
 
@@ -51,6 +54,7 @@ unset($adminWebPage);
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>سفارش‌های خرید | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
+    <link rel="stylesheet" href="css/activity.css?v=contrast1">
 <script src="js/theme.js?v=contrast1" defer>
 
 </script>
@@ -76,6 +80,14 @@ unset($adminWebPage);
             <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_bulk_delete_flash_html(); ?>
 
             <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_flash_html(); ?>
+
+            <nav aria-label="خرید و عملیات اشتراک" class="fx-ops-tabs">
+                <a href="invoice.php" aria-current="page">سفارش‌های خرید</a>
+                <?php if (PanelAccess::allows($__header_admin, 'service.php', 'GET', $__owner)): ?>
+                    <a href="service.php">همهٔ عملیات</a>
+                    <a href="service.php?state=open">عملیات معلق</a>
+                <?php endif; ?>
+            </nav>
 
             <div class="invoice-overview">
                 <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('cart-check-round', 'svg-icon'); ?></span><div><span><?php echo $invFilterActive ? 'سفارش‌های مطابق فیلتر' : 'کل سفارش‌های ثبت‌شده'; ?></span><strong><?php echo strtr(number_format((int)$pg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?><small>سفارش</small></strong></div></div>
@@ -130,30 +142,14 @@ unset($adminWebPage);
                         <?php foreach ($listinvoice as $list):
                             $time_sell = $list['time_sell'];
                             if (is_numeric($time_sell)) $time_sell = jdate('Y/m/d | H:i', $time_sell);
-                            $statusText = htmlspecialchars($invStatusOptions[$list['Status']] ?? 'وضعیت نامشخص', ENT_QUOTES, 'UTF-8');
-                            $statusClass = 'badge-gray';
-                            switch ($list['Status']) {
-                                case 'unpaid':         $statusText = 'در انتظار پرداخت'; $statusClass = 'badge-unpaid'; break;
-                                case 'active':         $statusText = 'فعال';            $statusClass = 'badge-active'; break;
-                                case 'disabledn':      $statusText = 'ناموجود در پنل';   $statusClass = 'badge-gray';   break;
-                                case 'disabled':       $statusText = 'غیرفعال شده';     $statusClass = 'badge-gray';   break;
-                                case 'end_of_time':    $statusText = 'اتمام زمان';      $statusClass = 'badge-danger'; break;
-                                case 'end_of_volume':  $statusText = 'اتمام حجم';       $statusClass = 'badge-danger'; break;
-                                case 'sendedwarn':     $statusText = 'هشدار پایانی';    $statusClass = 'badge-warning';break;
-                                case 'send_on_hold':   $statusText = 'در انتظار اولین اتصال'; $statusClass = 'badge-info'; break;
-                                case 'removebyuser':   $statusText = 'حذف توسط کاربر';   $statusClass = 'badge-gray';   break;
-                                case 'removebyadmin':  $statusText = 'حذف توسط ادمین';   $statusClass = 'badge-danger'; break;
-                                case 'nm_refund_pending':
-                                case 'pending':       $statusClass = 'badge-warning'; break;
-                            }
-                            $price = ($list['price_product'] == 0) ? 'رایگان' : number_format($list['price_product']);
+                            $display = OrderDisplay::webPurchase($list['Status'], $list['price_product'], $invStatusOptions);
                         ?>
                             <tr data-detail-row data-detail-title="سفارش <?php echo htmlspecialchars((string)$list['id_invoice'], ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب سفارش <?= htmlspecialchars((string) $list['id_invoice'], ENT_QUOTES, 'UTF-8') ?>" value="<?php echo htmlspecialchars($list['id_invoice'], ENT_QUOTES, 'UTF-8'); ?>"></label></td><?php endif; ?>
                                 <td data-label="شماره سفارش" data-summary="1"><bdi class="invoice-reference">#<?php echo htmlspecialchars((string)$list['id_invoice'], ENT_QUOTES, 'UTF-8'); ?></bdi></td>
                                 <td data-label="شناسهٔ تلگرام کاربر">
-                                    <a href="user.php?id=<?php echo $list['id_user']; ?>" class="text-link">
-                                        <?php echo $list['id_user']; ?>
+                                    <a href="user.php?id=<?= rawurlencode((string) $list['id_user']) ?>" class="text-link">
+                                        <?= htmlspecialchars((string) $list['id_user'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
                                     </a>
                                 </td>
                                 <td data-label="نام اشتراک" style="direction:ltr; text-align:right;">
@@ -167,8 +163,8 @@ unset($adminWebPage);
                                 <td data-label="موقعیت اشتراک"><span class="invoice-location"><?php echo htmlspecialchars($list['Service_location'], ENT_QUOTES, 'UTF-8'); ?></span></td>
                                 <td data-label="نام پلن" data-summary="1"><span class="invoice-product"><?= \Faoxima\Services\Subscriptions\PlanLabel::escapedDisplay($list) ?></span></td>
                                 <td data-label="تاریخ سفارش" style="direction:ltr; text-align:right;"><span class="invoice-date"><?php echo htmlspecialchars((string)$time_sell, ENT_QUOTES, 'UTF-8'); ?></span></td>
-                                <td data-label="مبلغ (تومان)"><span class="invoice-amount"><bdi><?php echo $price; ?></bdi><?php if ((float)$list['price_product'] !== 0.0): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
-                                <td data-label="وضعیت" data-summary="1"><span class="badge <?php echo $statusClass; ?>"><?php echo $statusText; ?></span></td>
+                                <td data-label="مبلغ (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?= $display['amount_label'] ?></bdi><?php if ($display['show_currency']): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
+                                <td data-label="وضعیت" data-summary="1"><span class="badge <?= $display['state_marker'] ?>"><?= htmlspecialchars($display['state_label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
