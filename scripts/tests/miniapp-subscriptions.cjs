@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
-const { readFileSync } = require('node:fs');
+const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
 
-const assets = join(__dirname, '../../app/assets');
+const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
 const paymentFailureReason = '<strong>توضیح آزمایشی درگاه</strong>';
 const name = 'customer-with-a-long-username-1234567890';
@@ -37,6 +37,25 @@ function launchData(id, startParam = '') {
 const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
 const verifyCalls = [];
 const experienceFailures = new Set();
+const brandLogo = 'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAwUlEQVR42u2Xuw2AMAxEyS3BLHTMwADUjETNAMxIQRM+MvbFKCDZZYT9cvinpLbvmhqGppIFOMABPtiyzhXAO5Vm/+1X50I50XBJLcGGV0FZ2T/JsSzLJDrp9/Ep7jhM8rmP4tvo++GJpNT97RwLcmnRKCwo2gtW/1xu/s21pmT2J3OskUuLfujjko0r9zRozxKqYXKZpGuuC8dYr4xMZUT9/eCYNlNBJO61yG0khwGSk7jKR2G30P2W4mEe4AB72QZuRF3rJYB2qwAAAABJRU5ErkJggg==';
+const fixtureBrands = new Map();
+
+function fixtureBrand(key) {
+    if (!fixtureBrands.has(key)) {
+        const [logo, mode] = key.split(':');
+        const hasLogo = logo === 'custom' || logo === 'default';
+        fixtureBrands.set(key, {
+            is_admin: true, name: 'نمونهٔ سرو', mark: 'س', title: 'فروشگاه سرو', accent: '#7550bb', mode,
+            avatar_state: ['custom', 'missing', 'broken', 'remote'].includes(logo) ? 'custom' : logo,
+            is_default_logo: logo === 'default', has_custom_logo: logo === 'custom',
+            logo_url: hasLogo ? 'data:image/png;base64,' + brandLogo
+                : logo === 'broken' ? 'data:image/png;base64,Zml4dHVyZQ=='
+                : logo === 'remote' ? 'https://images.example.test/fixture.png' : '',
+        });
+    }
+    return fixtureBrands.get(key);
+}
+
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/telegram-auth-fixture') {
@@ -81,7 +100,7 @@ const server = createServer(async (request, response) => {
             <link rel="stylesheet" href="/css/app.css"><div class="app-shell"${showTabBar ? ' id="app"' : ''}>
             <main id="view"${showTabBar ? ' class="view"' : ''}></main>${showTabBar ? tabBar : ''}</div><div id="toast-host"></div>
             <script type="module">import {start} from '/v1.3.5/router.js';
-            ${showTabBar ? 'window.__APP_CONFIG__ = { qrEnabled: false };' : ''}
+            ${showTabBar || url.searchParams.has('brand-preview') ? 'window.__APP_CONFIG__ = { qrEnabled: false, apiUrl: "/api" };' : ''}
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
             sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
         return;
@@ -91,9 +110,12 @@ const server = createServer(async (request, response) => {
         const admin = request.headers.authorization === 'Bearer admin';
         let raw = '';
         for await (const chunk of request) raw += chunk;
-        const data = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
-        calls.push({ action, method: request.method, search: url.search, data });
         const scenario = new URL(request.headers.referer || url.href).searchParams;
+        const brandCase = scenario.get('brand-preview');
+        const data = action === 'brand_upload_logo'
+            ? { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') }
+            : raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
+        calls.push({ action, method: request.method, search: url.search, data });
         const requestedFailure = scenario.get('experience-failure');
         const failureKey = `${scenario.get('experience-package')}:${requestedFailure}`;
         if (requestedFailure && requestedFailure === action && !experienceFailures.has(failureKey)) {
@@ -129,7 +151,26 @@ const server = createServer(async (request, response) => {
         } else if (action === 'ticket_departments') {
             payload = { items: [{ id: 1, name: 'پشتیبانی' }] };
         } else if (action === 'brand_info' && admin) {
-            payload = { is_admin: true, accent: 'purple' };
+            payload = brandCase ? fixtureBrand(brandCase) : { is_admin: true, accent: 'purple' };
+        } else if (brandCase && admin && action === 'brand_save') {
+            if (data.title === 'رد آزمایشی') {
+                response.writeHead(422, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false, msg: 'عنوان آزمایشی رد شد' }));
+                return;
+            }
+            const brand = fixtureBrand(brandCase);
+            if (Object.hasOwn(data, 'accent')) brand.accent = data.accent;
+            if (Object.hasOwn(data, 'mark')) brand.mark = data.mark || 'M';
+            if (Object.hasOwn(data, 'title')) brand.title = data.title.replace(/\s+/g, ' ');
+            payload = brand;
+        } else if (brandCase && admin && action === 'brand_upload_logo') {
+            const brand = fixtureBrand(brandCase);
+            Object.assign(brand, {
+                avatar_state: data.clear ? 'initials' : 'custom',
+                logo_url: data.clear ? '' : 'data:image/png;base64,' + brandLogo,
+                is_default_logo: false, has_custom_logo: !data.clear,
+            });
+            payload = brand;
         } else if (action === 'service') {
             payload = { ...subscription, display_username: name, status: 'active', product_name: 'Stored plan',
                 panel_type: 'rebecca', total_traffic_gb: 1, remaining_traffic_gb: 0.5, order_id: 'my-order',
@@ -547,6 +588,209 @@ async function testAccountFocus(browser, origin) {
         await page.close();
     }
     console.log(`Account, support, history, and settings focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
+}
+
+async function testBrandPreview(browser, origin) {
+    const screenshots = process.env.PLAT015_SCREENSHOTS;
+    if (screenshots) mkdirSync(screenshots, { recursive: true });
+
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    const outside = [];
+    await page.route('**/*', route => {
+        if (route.request().url().startsWith(origin + '/')) return route.continue();
+        outside.push(route.request().url());
+        return route.abort();
+    });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${origin}/?brand-preview=default:dark#/settings`);
+    await page.getByRole('heading', { name: 'این بخش مخصوص ادمین است' }).waitFor();
+    assert.equal(await page.locator('.brand-preview-panel').count(), 0);
+
+    const editor = page.locator('#admin-brand-host');
+    const panel = editor.locator('.brand-preview-panel');
+    const canvas = panel.locator('.brand-preview-canvas');
+    const mark = page.locator('#brand-mark-input');
+    const title = page.locator('#brand-title-input');
+    const accent = page.locator('#accent-hex');
+    const previewMark = panel.locator('[data-preview-mark]');
+    const previewTitle = panel.locator('[data-preview-title]');
+    const previewImage = panel.locator('img');
+    const reset = panel.getByRole('button', { name: 'بازنشانی پیش‌نویس' });
+    const heading = panel.getByRole('heading', { name: 'پیش‌نمایش برند' });
+    const status = panel.getByRole('status');
+    const scope = () => page.evaluate(() => ({
+        accent: document.documentElement.style.getPropertyValue('--accent'),
+        mode: document.documentElement.dataset.theme,
+        saved: localStorage.getItem('faoxima.brand'),
+    }));
+    const previewAccent = () => canvas.evaluate(el => el.style.getPropertyValue('--brand-preview-accent'));
+    const brandCalls = start => calls.slice(start).filter(call => call.action.startsWith('brand_'));
+    let minContrast = Infinity;
+
+    for (const [width, dir, logo] of [
+        [320, 'rtl', 'default'], [320, 'ltr', 'broken'], [425, 'rtl', 'missing'],
+        [425, 'ltr', 'remote'], [1024, 'rtl', 'initials'], [1024, 'ltr', 'custom'],
+    ]) {
+        const start = calls.length;
+        const mode = dir === 'rtl' ? 'dark' : 'light';
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto(`${origin}/?admin=1&brand-preview=${logo}:${mode}#/settings`);
+        await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+        await page.locator('.settings-accordion:has(#admin-brand-host) > summary').click();
+        await mark.waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        if (screenshots) await editor.screenshot({ path: join(screenshots, `editor-${width}-${dir}.png`) });
+        await heading.waitFor({ timeout: 5000 });
+        const saved = await scope();
+        assert.equal(await status.textContent(), 'برند ذخیره‌شده');
+        assert.equal(await previewTitle.textContent(), 'فروشگاه سرو');
+        assert.equal(await canvas.getAttribute('data-preview-mode'), mode);
+        if (logo === 'custom') {
+            await previewImage.waitFor();
+            assert.equal(await previewImage.evaluate(el => el.naturalWidth), 40);
+        } else {
+            assert.equal(await previewImage.isVisible(), false, logo);
+            assert.equal(await previewMark.textContent(), 'س');
+            if (logo !== 'broken') assert.equal(await previewImage.getAttribute('src'), null, logo);
+        }
+
+        await mark.fill(dir === 'rtl' ? 'آ' : 'D');
+        await title.fill(dir === 'rtl' ? 'سرو آزمایش' : 'Jade & Co');
+        await accent.fill('#no');
+        assert.equal(await accent.getAttribute('aria-invalid'), 'true');
+        assert.equal(await previewAccent(), '#7550bb');
+        await page.locator('#accent-native').evaluate(el => {
+            el.value = '#16765c';
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        assert.equal(await accent.inputValue(), '#16765c');
+        await page.locator('#accent-grid [data-accent]').first().click();
+        assert.equal(await page.locator('#accent-grid [aria-pressed="true"]').count(), 1);
+        await accent.fill(dir === 'rtl' ? '#ffd78c' : '#16765c');
+        assert.equal(await previewAccent(), dir === 'rtl' ? '#ffd78c' : '#16765c');
+        assert.equal(await previewTitle.textContent(), dir === 'rtl' ? 'سرو آزمایش' : 'Jade & Co');
+        assert.equal(await previewMark.textContent(), dir === 'rtl' ? 'آ' : 'D');
+        if (logo === 'custom') assert.equal(await panel.locator('.brand-preview-fallback bdi').textContent(), 'D');
+        assert.equal(await status.textContent(), 'پیش‌نویس ذخیره‌نشده');
+
+        if (width === 320) await page.getByRole('searchbox').fill('رنگ');
+        await page.locator('#open-brand-preview').press('Enter');
+        assert.equal(await heading.evaluate(el => el === document.activeElement), true);
+        if (width === 320) assert.equal(await page.getByRole('searchbox').inputValue(), '');
+
+        for (const [choice, label] of [['light', 'روشن'], ['dark', 'تاریک']]) {
+            const button = panel.getByRole('button', { name: label });
+            await button.press('Enter');
+            assert.equal(await button.getAttribute('aria-pressed'), 'true');
+            assert.equal(await button.evaluate(el => el.matches(':focus-visible')), true);
+            const colors = await canvas.evaluate(el => {
+                const catalog = el.querySelector('.brand-preview-catalog');
+                const sample = el.querySelector('.brand-preview-sample-action');
+                const style = getComputedStyle(sample);
+                return { choice: el.dataset.previewMode, dir: getComputedStyle(el).direction,
+                    noOverflow: el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+                    pairs: [[style.color, style.backgroundColor],
+                        [getComputedStyle(catalog.querySelector('small')).color, getComputedStyle(catalog).backgroundColor]] };
+            });
+            assert.deepEqual([colors.choice, colors.dir, colors.noOverflow], [choice, dir, true]);
+            for (const pair of colors.pairs) {
+                const contrast = contrastRatio(...pair);
+                minContrast = Math.min(minContrast, contrast);
+                assert.ok(contrast >= 4.5, `${width} ${dir} ${choice} contrast ${contrast}`);
+            }
+            if (screenshots) await panel.screenshot({ path: join(screenshots, `draft-${width}-${dir}-${choice}.png`) });
+        }
+        assert.deepEqual(await scope(), saved, 'draft must not alter document theme or storage');
+        await reset.press('Enter');
+        assert.equal(await heading.evaluate(el => el === document.activeElement), true);
+        assert.equal(await reset.isDisabled(), true);
+        assert.equal(await canvas.getAttribute('data-preview-mode'), mode);
+        assert.deepEqual([await mark.inputValue(), await title.inputValue(), await accent.inputValue()], ['س', 'فروشگاه سرو', '#7550bb']);
+        assert.deepEqual(brandCalls(start).map(call => call.action), ['brand_info']);
+    }
+
+    const start = calls.length;
+    await page.goto(`${origin}/?admin=1&brand-preview=initials:dark#/settings`);
+    await page.locator('.settings-accordion:has(#admin-notification-host) > summary').click();
+    await page.locator('#notif-message').fill('اعلان ذخیره‌نشده');
+    await page.locator('#open-brand-preview').click();
+    const before = await scope();
+    const save = page.locator('#brand-save-btn');
+    await title.fill('رد آزمایشی');
+    await save.click();
+    await page.getByText('عنوان آزمایشی رد شد', { exact: true }).waitFor();
+    assert.equal(await status.textContent(), 'پیش‌نویس ذخیره‌نشده');
+    assert.deepEqual(await scope(), before);
+
+    await title.fill('سرو  نو');
+    await mark.fill('ن');
+    await accent.fill('#7351a9');
+    await save.click();
+    await page.getByText('نشان ذخیره شد', { exact: true }).waitFor();
+    assert.equal(await title.inputValue(), 'سرو نو');
+    assert.equal(await status.textContent(), 'پیش‌نویس ذخیره‌نشده');
+    assert.equal(await accent.inputValue(), '#7351a9');
+    assert.equal(await page.locator('#notif-message').inputValue(), 'اعلان ذخیره‌نشده');
+    assert.equal((await scope()).accent, '#7550bb');
+
+    // Keep an edit made while the explicit save is still in flight.
+    let resumeSave;
+    const paused = new Promise(resolve => { resumeSave = resolve; });
+    const delaySave = async route => {
+        await paused;
+        await route.continue();
+    };
+    const saveUrl = url => url.pathname === '/api/miniapp.php' && url.searchParams.get('actions') === 'brand_save';
+    await page.route(saveUrl, delaySave);
+    try {
+        await Promise.all([
+            page.waitForRequest(request => saveUrl(new URL(request.url())), { timeout: 5000 }),
+            page.locator('#accent-save').click(),
+        ]);
+        await accent.fill('#235731');
+    } finally {
+        resumeSave();
+        await page.unroute(saveUrl, delaySave);
+    }
+    await page.getByText('رنگ برای همهٔ کاربران ذخیره شد', { exact: true }).waitFor();
+    assert.equal((await scope()).accent, '#7351a9');
+    assert.equal(await previewAccent(), '#235731');
+
+    await title.fill('نشان دیگر');
+    const logoFile = page.locator('#brand-logo-file');
+    await logoFile.setInputFiles({ name: 'fixture.png', mimeType: 'image/png', buffer: Buffer.from(brandLogo, 'base64') });
+    await previewImage.waitFor();
+    assert.equal(await title.inputValue(), 'نشان دیگر');
+    assert.equal(await accent.inputValue(), '#235731');
+    await page.locator('#brand-logo-clear').press('Enter');
+    await previewImage.waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#brand-logo-pick').evaluate(el => el === document.activeElement), true);
+    assert.equal(await previewTitle.textContent(), 'نشان دیگر');
+    assert.equal(await page.locator('#notif-message').inputValue(), 'اعلان ذخیره‌نشده');
+    assert.equal(await status.textContent(), 'پیش‌نویس ذخیره‌نشده');
+    await reset.click();
+    assert.equal(await status.textContent(), 'برند ذخیره‌شده');
+    assert.deepEqual([await title.inputValue(), await accent.inputValue()], ['سرو نو', '#7351a9']);
+    assert.deepEqual(brandCalls(start).map(({ action, method, data }) => [action, method, data]), [
+        ['brand_info', 'GET', { actions: 'brand_info' }],
+        ['brand_save', 'POST', { actions: 'brand_save', mark: 'س', title: 'رد آزمایشی' }],
+        ['brand_save', 'POST', { actions: 'brand_save', mark: 'ن', title: 'سرو  نو' }],
+        ['brand_save', 'POST', { actions: 'brand_save', accent: '#7351a9' }],
+        ['brand_upload_logo', 'POST', { clear: false, logo: true }],
+        ['brand_upload_logo', 'POST', { clear: true, logo: false }],
+    ]);
+
+    await page.reload();
+    await page.locator('#open-brand-preview').click();
+    assert.equal(await previewTitle.textContent(), 'سرو نو');
+    assert.equal(await previewAccent(), '#7351a9');
+    assert.equal(await previewMark.textContent(), 'ن');
+    assert.equal(await previewImage.isVisible(), false);
+    assert.deepEqual(outside, []);
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(`PLAT-015: draft/reset and confirmed saves, upload/clear, and 12 rendered layouts passed; minimum sampled contrast ${minContrast.toFixed(2)}:1.`);
 }
 
 async function testSettingsSearch(browser, origin) {
@@ -1112,6 +1356,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.PLAT015_PREVIEW_ONLY === '1') {
+            await testBrandPreview(browser, origin);
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1281,6 +1529,7 @@ async function captureExperience(browser, origin, folder) {
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
         await testSettingsSearch(browser, origin);
+        await testBrandPreview(browser, origin);
         await testHistoryPageFilter(browser, origin);
         await testNavigationText(browser, origin);
         await testAccountFocus(browser, origin);
