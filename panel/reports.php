@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\CustomerCohortReport;
+use Faoxima\Admin\Reporting\ReportViewContext;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -16,9 +17,11 @@ require_once dirname(__DIR__) . '/jdf.php';
 
 $error = '';
 $data = null;
+$resolvedFilter = null;
+$showRecords = false;
 $recordScope = is_string($_GET['scope'] ?? null) && in_array($_GET['scope'], ['members', 'outgoing', 'unassigned'], true) ? $_GET['scope'] : '';
 try {
-    $filter = PanelReport::filters($_GET);
+    $filter = $resolvedFilter = PanelReport::filters($_GET);
     if ($filter['tab'] === 'cohorts' && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records')) {
         http_response_code(400);
         throw new InvalidArgumentException(PanelReport::AGGREGATE_ONLY);
@@ -45,14 +48,12 @@ $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QU
 $number = static fn ($value): string => Pagination::fx_persian_num(number_format((float) $value));
 $day = static fn (DateTimeImmutable $value): string => jdate('Y/m/d', $value->getTimestamp());
 $displayPeriod = $error !== '' && ($_GET['period'] ?? null) === 'custom' ? 'custom' : $filter['period'];
-$activeFilters = ['tab' => $filter['tab'], 'kind' => $filter['kind'], 'dimension' => $filter['dimension']];
-if ($filter['tab'] === 'sales') $activeFilters['group_by'] = $filter['group_by'];
-if ($filter['tab'] === 'manual_sales') {
-    $activeFilters['manual_view'] = $filter['manual_view'];
-}
+$activeFilters = ReportViewContext::activeFilters($filter);
 $unit = ($data['amountLabel'] ?? '') !== '';
-$rangeLabel = $day($filter['from']) . ' تا ' . $day($filter['to']);
-$periodLinks = ['period' => $filter['period'], 'from' => $filter['from']->format('Y-m-d'), 'to' => $filter['to']->format('Y-m-d')];
+$rangeLabel = $resolvedFilter === null ? '' : $day($resolvedFilter['from']) . ' تا ' . $day($resolvedFilter['to']);
+$periodLinks = ReportViewContext::periodParams($filter);
+$reportUnavailable = $data !== null && ReportViewContext::unavailable($filter, $data);
+$recordTitle = ReportViewContext::recordScopeLabel($recordScope);
 $reportLink = static fn (array $extra): string => 'reports.php?' . http_build_query($extra + $periodLinks);
 $rate = static fn (array $record): ?float => $record['registered'] === 0 ? null
     : 100 * $record['withEvidence'] / $record['registered'];
@@ -97,6 +98,15 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <link rel="stylesheet" href="css/admin-workspace.css?v=cohorts1">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
+    <style>
+        #report-summary, #report-records { scroll-margin-block-start: calc(var(--header-h, 64px) + 12px); }
+        .report-context .aw-card__head { flex-wrap: wrap; gap: .55rem; }
+        .report-context__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .45rem; margin: .6rem 0 0; }
+        .report-context__facts > div { min-width: 0; padding: .45rem .6rem; border-radius: .5rem; background: var(--surface-2); }
+        .report-context__facts dt { color: var(--text-muted); font-size: .79rem; }
+        .report-context__facts dd { margin: .18rem 0 0; color: var(--text-main); font-weight: 600; overflow-wrap: anywhere; }
+        .report-context .btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+    </style>
 </head>
 <body>
 <div id="container">
@@ -107,7 +117,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                 <div><h1>گزارش‌ها و تحلیل</h1><p><?= $isCohort ? 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام' : 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی' ?></p></div>
             </div>
             <div class="aw-filter__actions">
-                <div class="aw-hero__meta"><?= Icons::icon('clock') ?><bdi><?= $escape($rangeLabel) ?></bdi></div>
+                <?php if ($rangeLabel !== ''): ?><div class="aw-hero__meta"><?= Icons::icon('clock') ?><bdi><?= $escape($rangeLabel) ?></bdi></div><?php endif; ?>
                 <?php if ($data !== null && !$isCohort): ?>
                     <a class="btn btn-outline" href="<?= $escape($reportLink(['download' => 'csv'] + $activeFilters)) ?>"><?= Icons::icon('download') ?> خروجی CSV</a>
                 <?php endif; ?>
@@ -170,6 +180,35 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
             <div class="aw-filter__actions"><button type="submit" class="btn btn-primary"><?= Icons::icon('filter') ?> اعمال فیلتر</button>
                 <a class="btn btn-outline" href="reports.php?tab=<?= $escape($filter['tab']) ?>">پاک‌کردن</a></div>
         </form>
+
+        <section class="aw-card report-context" id="report-summary" aria-labelledby="report-context-title">
+            <header class="aw-card__head">
+                <div>
+                    <h2 id="report-context-title">زمینهٔ گزارش</h2>
+                    <p><?= $showRecords ? 'نمای ردیف‌های شواهد · شاخص‌های خلاصه به کل نتیجهٔ فیلترشده مربوط‌اند.' : 'نمای خلاصهٔ تجمیعی' ?></p>
+                </div>
+                <?php if ($showRecords): ?>
+                    <a class="btn btn-outline" data-report-return href="<?= $escape(ReportViewContext::returnHref($resolvedFilter)) ?>">بازگشت به خلاصهٔ گزارش</a>
+                <?php endif; ?>
+            </header>
+            <dl class="report-context__facts">
+                <div><dt>گزارش</dt><dd data-context="report"><?= $escape(PanelReport::TABS[$filter['tab']]) ?></dd></div>
+                <?php if ($resolvedFilter !== null): ?>
+                    <div><dt>بازهٔ گزارش (تهران)</dt><dd data-context="range"><bdi><?= $escape($rangeLabel) ?></bdi></dd></div>
+                    <div><dt>گروه‌بندی</dt><dd data-context="group"><?= $escape(ReportViewContext::groupLabel($resolvedFilter, $data)) ?></dd></div>
+                    <?php if ($resolvedFilter['tab'] === 'manual_sales'): ?>
+                        <div><dt>نمای فروش دستی</dt><dd data-context="manual-view"><?= $escape(PanelReport::MANUAL_VIEWS[$resolvedFilter['manual_view']]) ?></dd></div>
+                    <?php endif; ?>
+                    <?php if (!$isCohort): ?>
+                        <div><dt><?= $escape($data['kindLabel'] ?? 'نوع ثبت') ?></dt><dd data-context="kind"><bdi><?= $escape($resolvedFilter['kind'] === '' ? 'همه' : ($data['kindOptions'][$resolvedFilter['kind']] ?? $resolvedFilter['kind'])) ?></bdi></dd></div>
+                        <div><dt>مقدار گروه انتخاب‌شده</dt><dd data-context="dimension"><bdi><?= $escape($resolvedFilter['dimension'] === '' ? 'همه' : $resolvedFilter['dimension']) ?></bdi></dd></div>
+                    <?php endif; ?>
+                    <?php if ($showRecords): ?><div><dt>دامنهٔ ردیف‌ها</dt><dd data-context="scope"><?= $escape($recordTitle) ?></dd></div><?php endif; ?>
+                <?php else: ?>
+                    <div><dt>بازه و فیلترها</dt><dd>اعمال نشدند</dd></div>
+                <?php endif; ?>
+            </dl>
+        </section>
 
         <?php if ($error !== ''): ?>
             <p class="aw-notice aw-notice--error" role="alert"><?= $escape($error) ?></p>
@@ -246,24 +285,30 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                 <?php foreach ($overview as [$label, $value, $icon, $money, $scope]): ?>
                     <a class="aw-card aw-metric" href="<?= $escape($reportLink(['view' => 'records', 'scope' => $scope] + $activeFilters)) ?>#report-records"><span class="aw-metric__icon"><?= Icons::icon($icon) ?></span>
                         <div><span class="aw-metric__label"><?= $escape($label) ?></span>
-                            <strong><bdi><?= $number($value) ?></bdi><?php if ($money): ?> <small>تومان</small><?php endif; ?></strong></div>
+                            <strong><bdi><?= $reportUnavailable ? '—' : $number($value) ?></bdi><?php if ($money && !$reportUnavailable): ?> <small>تومان</small><?php endif; ?></strong></div>
                     </a>
                 <?php endforeach; ?>
             </div>
-            <?php if ((int) $data['all']['quantity'] === 0): ?>
-                <p class="aw-notice" role="status">برای بازه و فیلتر انتخاب‌شده داده‌ای ثبت نشده است.</p>
+            <?php if ($reportUnavailable): ?>
+                <p class="aw-notice aw-notice--error" role="status">منبع فروش دستی برای محاسبهٔ گزارش در دسترس نیست.</p>
+            <?php elseif ((int) $data['all']['quantity'] === 0): ?>
+                <p class="aw-notice" role="status"><?= $showRecords ? 'برای بازه و فیلتر انتخاب‌شده ردیفی در این نما ثبت نشده است.' : 'برای بازه و فیلتر انتخاب‌شده داده‌ای ثبت نشده است.' ?></p>
             <?php else: ?>
                 <?php if ($data['records'] === null): ?>
                     <a class="btn btn-outline" href="<?= $escape($reportLink(['view' => 'records'] + $activeFilters)) ?>#report-records"><?= Icons::icon('list') ?> ردیف‌های تشکیل‌دهندهٔ گزارش</a>
                 <?php else: $records = $data['records']; ?>
                     <section class="aw-card aw-report-card" id="report-records">
-                        <header class="aw-card__head"><h2><?= match ($recordScope) { 'members' => 'کاربران یکتای گزارش', 'outgoing' => 'ردیف‌های مبالغ کاهشی', 'unassigned' => 'ردیف‌های فاقد گروه', default => 'ردیف‌های گزارش' } ?></h2>
+                        <header class="aw-card__head"><h2><?= $escape($recordTitle) ?></h2>
                             <div class="aw-filter__actions">
                                 <a class="text-link" href="<?= $escape($reportLink(['download' => 'records', 'scope' => $recordScope] + $activeFilters)) ?>">CSV ردیف‌ها</a>
                                 <a class="text-link" href="<?= $escape($reportLink($activeFilters)) ?>">بستن جزئیات</a>
                             </div>
                         </header>
-                        <?php if (!$records['rows']): ?><p class="aw-note">در این نما ردیفی ثبت نشده است.</p><?php endif; ?>
+                        <?php if (!$records['rows']): ?>
+                            <p class="aw-note" role="status">در این نما ردیفی ثبت نشده است.</p>
+                        <?php else: ?>
+                            <p class="aw-note">صفحهٔ <?= $number($records['page']) ?> از <?= $number($records['pages']) ?> · <?= $number(count($records['rows'])) ?> ردیف در این صفحه از <?= $number($records['total']) ?> ردیف در این نما</p>
+                        <?php endif; ?>
                         <div class="aw-table-wrap"><table class="aw-table aw-records">
                             <thead><tr><th>زمان</th><th>نوع و مرجع ثبت</th><th>کاربر</th><?php if ($unit): ?><th>مبلغ (تومان)</th><?php endif; ?></tr></thead>
                             <tbody><?php foreach ($records['rows'] as $entry):

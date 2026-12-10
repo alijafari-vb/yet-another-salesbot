@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Web\Pages\ConnectionGuides;
+use Faoxima\Admin\Web\Pages\GuideDirectoryView;
 use Faoxima\Admin\Web\Pages\PanelSettings;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
@@ -60,6 +61,7 @@ try {
 }
 
 $editing = $guide !== null || $adding;
+$library = $listing === null ? null : GuideDirectoryView::build($listing['rows']);
 $values = $guide ?? [];
 if ($posted && ($_POST['action'] ?? '') === 'save') {
     foreach (['name_os', 'category', 'Description_os', 'Media_os', 'type_Media_os', 'app_title', 'app_link'] as $field) {
@@ -78,6 +80,27 @@ $revision = $posted && is_string($_POST['revision'] ?? null) ? $_POST['revision'
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
     <script src="js/theme.js?v=contrast1" defer></script>
+    <?php if (!$editing): ?>
+        <style>
+            .guide-directory { display:grid; gap:12px; }
+            .guide-scope { display:flex; flex-wrap:wrap; gap:8px 24px; margin:0; }
+            .guide-scope > div { display:flex; align-items:baseline; gap:6px; }
+            .guide-scope dd { margin:0; font-weight:650; }
+            .guide-filters { min-inline-size:0; }
+            .aw .guide-filters select, .guide-filters .btn { min-block-size:44px; }
+            .guide-filters :focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
+            .guide-local-status { margin:0; }
+            .guide-local-status:empty { position:absolute; }
+            .guide-directory-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 236px), 1fr)); gap:12px; }
+            .aw-guide-card { display:flex; flex-direction:column; align-items:flex-start; gap:8px; overflow-wrap:anywhere; }
+            .aw-guide-card :is(h2,p) { margin:0; }
+            .aw-guide-card h2 { font-size:1rem; }
+            .aw-guide-card .btn { margin-block-start:auto; min-block-size:44px; }
+            .guide-evidence { display:flex; flex-wrap:wrap; gap:4px 8px; list-style:none; padding:0; margin:0; }
+            .guide-evidence li { padding:2px 8px; border:1px solid var(--border-mid); border-radius:8px; font-size:.8rem; }
+            .guide-directory [hidden] { display:none !important; }
+        </style>
+    <?php endif; ?>
 </head>
 <body><div id="container">
 <?php require __DIR__ . '/header.php'; ?>
@@ -135,30 +158,98 @@ $revision = $posted && is_string($_POST['revision'] ?? null) ? $_POST['revision'
                 <?php endif; ?>
             </div>
         </div>
-    <?php elseif ($listing !== null): ?>
-        <form method="get" class="aw-card aw-filter">
-            <label>جست‌وجو در راهنماها<input type="search" name="q" maxlength="150" value="<?= $escape($search) ?>" placeholder="نام راهنما یا دسته"></label>
-            <button type="submit" class="btn btn-outline"><?= Icons::icon('search') ?> جست‌وجو</button>
-            <?php if ($search !== ''): ?><a href="guides.php" class="btn btn-outline">پاک‌کردن</a><?php endif; ?>
-        </form>
-        <?php if ($listing['rows'] === []): ?>
-            <p class="aw-card"><?= $search === '' ? 'راهنمای اتصالی ثبت نشده است.' : 'راهنمایی پیدا نشد.' ?></p>
-        <?php else: ?>
-            <div class="panel-directory__grid">
-                <?php foreach ($listing['rows'] as $item): ?>
-                    <article class="aw-card aw-guide-card">
-                        <p class="aw-note"><?= $escape($item['category']) ?></p>
-                        <h2><?= $escape($item['name_os']) ?></h2>
-                        <?php if (!empty($item['Media_os']) || !empty($item['app_link'])): ?>
-                            <p><?= $escape(!empty($item['Media_os']) ? ConnectionGuides::MEDIA[$item['type_Media_os']] ?? 'رسانه' : '') ?>
-                                <?= !empty($item['Media_os']) && !empty($item['app_link']) ? ' · ' : '' ?>
-                                <?= !empty($item['app_link']) ? 'لینک دانلود' : '' ?></p>
-                        <?php endif; ?>
-                        <a href="<?= $escape($url('id=' . rawurlencode((string) $item['id']))) ?>" class="btn btn-outline">ویرایش راهنما</a>
-                    </article>
-                <?php endforeach; ?>
-            </div>
-            <?= Pagination::fx_pager_html($listing['page'], $listing['pages'], $listing['count'], count($listing['rows']), 'guides.php', ['q' => $search], pageSize: ConnectionGuides::PAGE_SIZE) ?>
-        <?php endif; ?>
+    <?php else: ?>
+        <section class="guide-directory" aria-label="فهرست راهنماهای اتصال">
+            <form method="get" class="aw-card aw-filter">
+                <label>جست‌وجو در راهنماها<input type="search" name="q" maxlength="150" value="<?= $escape($search) ?>" placeholder="نام راهنما یا دسته"></label>
+                <button type="submit" class="btn btn-outline"><?= Icons::icon('search') ?> جست‌وجو</button>
+                <?php if ($search !== ''): ?><a href="guides.php" class="btn btn-outline">پاک‌کردن</a><?php endif; ?>
+            </form>
+            <?php if ($library === null): ?>
+                <?php $retry = http_build_query(['id' => $id, 'p' => $page > 1 ? $page : null], '', '&', PHP_QUERY_RFC3986); ?>
+                <p><a class="btn btn-outline" href="<?= $escape($retry === '' ? $base : $url($retry)) ?>">تلاش دوباره</a></p>
+            <?php else: ?>
+                <dl class="guide-scope">
+                    <div><dt>کل نتایج جست‌وجو</dt><dd><?= Pagination::fx_persian_num(number_format($listing['count'])) ?></dd></div>
+                    <div><dt>راهنماهای این صفحه</dt><dd><?= Pagination::fx_persian_num(number_format(count($listing['rows']))) ?></dd></div>
+                </dl>
+                <?php if ($listing['rows'] === []): ?>
+                    <p class="aw-card"><?= $search === '' ? 'راهنمای اتصالی ثبت نشده است.' : 'راهنمایی پیدا نشد. عبارت دیگری را جست‌وجو کنید یا فیلتر جست‌وجو را پاک کنید.' ?></p>
+                <?php else: ?>
+                    <fieldset class="aw-card aw-filter guide-filters" data-guide-filters hidden>
+                        <legend>فیلترهای همین صفحه</legend>
+                        <label>دسته<select data-guide-category data-native-select>
+                            <option value="">همهٔ دسته‌ها</option>
+                            <?php foreach ($library['categories'] as $option => $label): ?>
+                                <option value="<?= $escape($option) ?>"><?= $escape($label) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                        <label>محتوای ثبت‌شده<select data-guide-content data-native-select>
+                            <option value="">همهٔ محتوا</option>
+                            <?php foreach ($library['contentTypes'] as $option => $label): ?>
+                                <option value="<?= $escape($option) ?>"><?= $escape($label) ?></option>
+                            <?php endforeach; ?>
+                        </select></label>
+                        <button class="btn btn-outline" type="button" data-guide-reset>پاک‌کردن فیلترهای همین صفحه</button>
+                    </fieldset>
+                    <p class="aw-note">نشان‌های محتوا، ثبت رسانه یا لینک دانلود را نشان می‌دهند. دسترس‌پذیری آن‌ها بررسی نشده است.</p>
+                    <p class="guide-local-status aw-note" data-guide-status role="status" aria-atomic="true"></p>
+                    <div class="panel-directory__grid guide-directory-grid" data-guide-grid>
+                        <?php foreach ($listing['rows'] as $index => $item): ?>
+                            <?php $card = $library['cards'][$index]; ?>
+                            <article class="aw-card aw-guide-card" data-category="<?= $escape($card['category']) ?>" data-content="<?= $escape(implode(' ', $card['content'])) ?>">
+                                <p class="aw-note"><bdi><?= $escape($library['categories'][$card['category']]) ?></bdi></p>
+                                <h2><bdi><?= $escape($item['name_os']) ?></bdi></h2>
+                                <?php if ($card['badges'] !== []): ?>
+                                    <ul class="guide-evidence" aria-label="محتوای ثبت‌شده">
+                                        <?php foreach ($card['badges'] as $label): ?><li><?= $escape($label) ?></li><?php endforeach; ?>
+                                    </ul>
+                                <?php endif; ?>
+                                <a href="<?= $escape($url('id=' . rawurlencode((string) $item['id']))) ?>" class="btn btn-outline">ویرایش راهنما</a>
+                            </article>
+                        <?php endforeach; ?>
+                    </div>
+                    <?= Pagination::fx_pager_html($listing['page'], $listing['pages'], $listing['count'], count($listing['rows']), 'guides.php', ['q' => $search], pageSize: ConnectionGuides::PAGE_SIZE) ?>
+                <?php endif; ?>
+            <?php endif; ?>
+        </section>
     <?php endif; ?>
-</div></main></div></body></html>
+</div></main></div>
+<?php if (!$editing && $library !== null && $library['cards'] !== []): ?>
+    <script>
+        (() => {
+            const filters = document.querySelector('[data-guide-filters]');
+            const category = filters.querySelector('[data-guide-category]');
+            const content = filters.querySelector('[data-guide-content]');
+            const status = document.querySelector('[data-guide-status]');
+            const cards = [...document.querySelector('[data-guide-grid]').children];
+            const number = new Intl.NumberFormat('fa-IR');
+            function applyFilters() {
+                let shown = 0;
+                for (const card of cards) {
+                    const match = (!category.value || card.dataset.category === category.value)
+                        && (!content.value || card.dataset.content.split(' ').includes(content.value));
+                    card.hidden = !match;
+                    shown += Number(match);
+                }
+                if (!category.value && !content.value) {
+                    status.textContent = '';
+                } else {
+                    status.textContent = shown === 0
+                        ? 'در این صفحه راهنمایی با فیلترهای انتخابی پیدا نشد. فیلترهای همین صفحه را پاک کنید.'
+                        : number.format(shown) + ' راهنما پس از فیلتر در این صفحه';
+                }
+            }
+            category.addEventListener('change', applyFilters);
+            content.addEventListener('change', applyFilters);
+            filters.querySelector('[data-guide-reset]').addEventListener('click', () => {
+                category.value = '';
+                content.value = '';
+                applyFilters();
+            });
+            applyFilters();
+            filters.hidden = false;
+        })();
+    </script>
+<?php endif; ?>
+</body></html>

@@ -4773,6 +4773,24 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .ut-error p{ margin:0; font-size:11px; line-height:1.9; }
 .ut-unavailable, .ut-page #ut-host > .empty{ padding:22px 17px; border:1px solid var(--border); border-radius:20px; background:var(--surface-2); }
 .ut-unavailable .empty{ margin:0 0 17px; padding:0; border:0; background:transparent; }
+.ut-read-status, .ut-search p, .ut-location-empty{ color:var(--ui-text-muted); font-size:12px; }
+.ut-read-status{ margin:0 3px 8px; }
+.ut-read-status:empty{ margin:0; }
+.ut-page .ut-read-error h2{ margin:7px 0 5px; font-size:17px; }
+.ut-page .ut-read-error .btn{ margin:10px auto 0; inline-size:fit-content; }
+.ut-search{ display:grid; gap:7px; margin-block-end:12px; }
+.ut-search label{ color:var(--ui-text); font-size:12px; font-weight:650; }
+.ut-search-controls{ display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; }
+.ut-search-controls input{ box-sizing:border-box; padding:8px 10px; color:var(--ui-text); }
+.ut-search-controls .btn:disabled{ opacity:.55; cursor:default; }
+.ut-search p{ margin:0; }
+.ut-page .ut-location[hidden], .ut-location-empty[hidden]{ display:none; }
+.ut-location-empty{ margin:0; padding:14px; border:1px dashed var(--ui-border); border-radius:14px; }
+.ut-location-arrow .ico:dir(ltr){ transform:scaleX(-1); }
+.ut-page :is(#ut-location-title,#ut-read-title):focus-visible{
+    outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset);
+}
+@media (max-width:380px){ .ut-search-controls{ grid-template-columns:minmax(0,1fr); } .ut-search-controls .btn{ justify-self:end; } }
 .ut-page .empty h3{ font-size:17px; line-height:1.8; }
 .ut-page .empty p{ font-size:11px; line-height:1.9; }
 .ut-success-heading{ display:flex; align-items:center; gap:13px; padding:20px; border:1px solid color-mix(in srgb,var(--green) 35%,var(--border)); border-radius:20px; background:radial-gradient(ellipse at top right,var(--green-soft),transparent 85%),var(--surface-2); }

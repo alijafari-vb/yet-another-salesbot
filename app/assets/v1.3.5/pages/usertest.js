@@ -4,40 +4,69 @@ import { hapticImpact, hapticNotify } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { renderServiceOutputs } from './service.js?v=0.0.81';
 import { downloadBlob, base64ToBlob } from '../download.js?v=0.0.52';
+import { mountTrialLocationSearch } from '../trial-read-context.js?v=1';
 
-export async function usertest(view) {
-    view.innerHTML = `<a href="#/" class="page-back">${icon('chevronRight')} بازگشت به خانه</a><article class="ut-page"><header class="ut-hero"><div><span class="ut-eyebrow">قبل از خرید، امتحان کن</span><h1>اشتراک آزمایشی تو.</h1><p>موقعیت دلخواهت را انتخاب کن و اشتراک آزمایشیت را بگیر.</p></div><span class="ut-hero-visual">${icon('gift')}<i>${icon('check')}</i></span></header><div id="ut-host">${skeletonList(3)}</div></article>`;
+export function usertest(view) {
+    if (!view.isConnected) return;
+    view.innerHTML = `
+        <a href="#/" class="page-back">${icon('chevronRight')} بازگشت به خانه</a>
+        <article class="ut-page">
+            <header class="ut-hero">
+                <div><span class="ut-eyebrow">قبل از خرید، امتحان کن</span><h1 id="ut-read-title" tabindex="-1">اشتراک آزمایشی تو.</h1><p>موقعیت دلخواهت را انتخاب کن و اشتراک آزمایشیت را بگیر.</p></div>
+                <span class="ut-hero-visual">${icon('gift')}<i>${icon('check')}</i></span>
+            </header>
+            <p id="ut-read-status" class="ut-read-status" role="status" aria-atomic="true"></p>
+            <div id="ut-host" aria-busy="true"></div>
+        </article>`;
 
     const $host = view.querySelector('#ut-host');
+    const $status = view.querySelector('#ut-read-status');
+    const $title = view.querySelector('#ut-read-title');
+    let loading = false;
+    let requestSeq = 0;
 
-    let info = null;
-    try {
-        const res = await call('test_account_info');
-        info = res?.obj || {};
-    } catch (err) {
-        $host.innerHTML = errorBlock(err);
-        $host.querySelector('[data-ut-retry]')?.addEventListener('click', () => usertest(view));
-        return;
+    async function load() {
+        if (loading || !view.isConnected) return;
+        const seq = ++requestSeq;
+        const current = () => seq === requestSeq && view.isConnected;
+        loading = true;
+        $status.textContent = 'در حال بررسی دسترسی به اشتراک آزمایشی…';
+        $host.setAttribute('aria-busy', 'true');
+        $host.innerHTML = `<div aria-hidden="true">${skeletonList(3)}</div>`;
+
+        try {
+            const res = await call('test_account_info');
+            if (!current()) return;
+            const info = res?.obj || {};
+            if (!info.available) {
+                $host.innerHTML = `<div class="ut-unavailable"><div role="status">${emptyState(info.reason === 'limit_reached' ? 'سهمیهٔ اشتراک آزمایشی تمام شده است' : 'اشتراک آزمایشی فعلاً در دسترس نیست', info.reason_message ? String(info.reason_message) : unavailableText(info.reason))}</div><a href="#/buy" class="btn btn-primary btn-block">${icon('box')} مشاهدهٔ پلن‌های خرید</a></div>`;
+                return;
+            }
+            const panels = (Array.isArray(info.panels) ? info.panels : []).filter((p) => p && p.available !== false);
+            if (panels.length <= 1) renderCreateForm($host, panels[0] ?? null, info);
+            else renderPanelList($host, panels, info);
+        } catch {
+            if (!current()) return;
+            $host.innerHTML = `<div class="empty ut-read-error">
+                ${icon('alert', 'class="ico ico-xxl ico-warn"')}
+                <div role="alert"><h2>اطلاعات اشتراک آزمایشی دریافت نشد</h2><p class="muted">برای بررسی دسترسی دوباره تلاش کن.</p></div>
+                <button type="button" class="btn btn-primary" data-ut-retry>تلاش دوباره</button>
+            </div>`;
+            $host.querySelector('[data-ut-retry]').addEventListener('click', () => {
+                $title.focus();
+                load();
+            });
+        } finally {
+            if (current()) {
+                loading = false;
+                $status.textContent = '';
+                $host.setAttribute('aria-busy', 'false');
+            }
+        }
     }
 
-    if (!info.available) {
-        $host.innerHTML = `<div class="ut-unavailable">${emptyState(info.reason === 'limit_reached' ? 'سهمیهٔ اشتراک آزمایشی تمام شده است' : 'اشتراک آزمایشی فعلاً در دسترس نیست', info.reason_message ? String(info.reason_message) : unavailableText(info.reason))}<a href="#/buy" class="btn btn-primary btn-block">${icon('box')} مشاهدهٔ پلن‌های خرید</a></div>`;
-        return;
-    }
-
-    const panels = (Array.isArray(info.panels) ? info.panels : []).filter((p) => p && p.available !== false);
-
-    if (panels.length === 0) {
-        renderCreateForm($host, null, info);
-        return;
-    }
-
-    if (panels.length === 1) {
-        renderCreateForm($host, panels[0], info);
-        return;
-    }
-
-    renderPanelList($host, panels, info);
+    load();
+    return () => { ++requestSeq; };
 }
 
 function unavailableText(reason) {
@@ -56,12 +85,27 @@ function quotaLeft(panel, info) {
 }
 
 function renderPanelList($host, panels, info) {
-    $host.innerHTML = `<div class="ut-list-heading"><h2>موقعیت‌های تست</h2><span>برای ادامه یک موقعیت انتخاب کن</span></div><div class="ut-location-list">${panels.map(p => `<button type="button" class="plan ut-location" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}"><span class="ut-location-icon">${icon('globe')}</span><span class="ut-location-copy"><b>${escapeHtml(p.name)}</b><small>سهمیهٔ باقی‌مانده <strong>${escapeHtml(quotaLeft(p, info))}</strong></small></span><span class="ut-location-arrow">${icon('arrowLeft')}</span></button>`).join('')}</div>`;
+    const restoreFocus = $host.contains(document.activeElement);
+    $host.innerHTML = `
+        <div class="ut-list-heading"><h2 id="ut-location-title" tabindex="-1">موقعیت‌های تست</h2><span>برای ادامه یک موقعیت انتخاب کن</span></div>
+        <div class="ut-search journey-panel" role="search" aria-label="جستجوی موقعیت آزمایشی">
+            <label for="ut-location-search">نام موقعیت</label>
+            <div class="ut-search-controls">
+                <input type="search" id="ut-location-search" dir="auto" autocomplete="off" aria-controls="ut-location-list">
+                <button type="button" class="btn btn-ghost" id="ut-location-clear" disabled>پاک کردن جستجو</button>
+            </div>
+            <p id="ut-location-count" role="status" aria-atomic="true" dir="rtl"></p>
+        </div>
+        <div class="ut-location-list" id="ut-location-list">${panels.map(p => `<button type="button" class="plan ut-location" data-id="${escapeHtml(p.id)}" data-name="${escapeHtml(p.name)}"><span class="ut-location-icon">${icon('globe')}</span><span class="ut-location-copy"><b>${escapeHtml(p.name)}</b><small>سهمیهٔ باقی‌مانده <strong>${escapeHtml(quotaLeft(p, info))}</strong></small></span><span class="ut-location-arrow">${icon('arrowLeft')}</span></button>`).join('')}</div>
+        <p id="ut-location-empty" class="ut-location-empty" hidden>موقعیتی با این نام پیدا نشد. عبارت دیگری وارد کن.</p>`;
+    mountTrialLocationSearch($host);
+    if (restoreFocus) $host.querySelector('#ut-location-title').focus();
     $host.querySelectorAll('.plan').forEach((btn) => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (event) => {
             hapticImpact('light');
             const picked = panels.find((p) => String(p.id) === btn.dataset.id) || { id: btn.dataset.id, name: btn.dataset.name };
             renderCreateForm($host, picked, info);
+            if (event.detail === 0) $host.querySelector('#ut-username').focus();
         });
     });
 }
@@ -183,14 +227,4 @@ function renderSuccess($host, obj) {
     if ($downloadBtn) $downloadBtn.addEventListener('click', doDownload);
     if ($copyBtn) $copyBtn.addEventListener('click', doCopy);
     if ($linkVal) $linkVal.addEventListener('click', doCopy);
-}
-
-function errorBlock(err) {
-    return `
-        <div class="empty">
-            ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-            <h3>خطا در دریافت اطلاعات</h3>
-            <p class="muted">${escapeHtml(err.message || '')}</p><button type="button" class="btn btn-primary" data-ut-retry>تلاش دوباره</button>
-        </div>
-    `;
 }
