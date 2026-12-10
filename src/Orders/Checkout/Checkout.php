@@ -306,25 +306,7 @@ final class Checkout
     {
         $final = (int) $ck['final_price'];
         $state = self::walletState($runtimePdo, $ck['id_user']);
-        $walletIfUse = min($state['available'], $final);
-        $externalIfUse = $final - $walletIfUse;
-        $canUse = $walletIfUse > 0 && $externalIfUse > 1;
-        return [
-            'checkout_id' => (string) $ck['checkout_id'],
-            'final_price' => $final,
-            'recorded_balance' => $state['balance'],
-            'available_balance' => $state['available'],
-            'can_use_wallet' => $canUse,
-            'use_wallet' => [
-                'wallet_amount' => $canUse ? $walletIfUse : 0,
-                'external_amount' => $canUse ? $externalIfUse : $final,
-            ],
-            'no_wallet' => [
-                'wallet_amount' => 0,
-                'external_amount' => $final,
-            ],
-            'status' => (string) $ck['status'],
-        ];
+        return CheckoutPreview::fromState($ck, $final, $state);
     }
 
     public static function select($runtimePdo, string $checkoutId, $userId, string $choice): array
