@@ -14,6 +14,19 @@ const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'exp
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+const historyReference = 'fixture-private-reference';
+const historyDescription = 'شرح آزمایشی خصوصی';
+const transactionPages = [
+    [
+        { direction: 'credit', category: 'transfer_in', category_label: 'انتقال موجودی', amount: 12500,
+            created_at: '2026-03-15 12:34:56', description: historyDescription, order_id: historyReference },
+        { direction: 'debit', category: 'purchase', category_label: 'خرید اشتراک', amount: 7500,
+            created_at: '2026-03-15 10:34:56' },
+        { direction: 'debit', category: 'transfer_out', category_label: 'انتقال موجودی', amount: 3200,
+            created_at: '2026-03-14 08:34:56' },
+    ],
+    [{ direction: 'credit', category: 'giftcode', category_label: 'هدیه', amount: 2000, created_at: '2026-03-13 13:34:56' }],
+];
 const appShell = readFileSync(join(assets, '../index.php'), 'utf8');
 const tabBar = appShell.match(/<nav class="tabbar">[\s\S]*?<\/nav>/)?.[0];
 assert.ok(tabBar, 'Expected the Mini App tab bar in the PHP shell');
@@ -86,7 +99,10 @@ const server = createServer(async (request, response) => {
             payload = { items, page: 1, total: items.length, total_pages: 1, can_search_all: admin };
         } else if (action === 'transactions') {
             await new Promise(resolve => setTimeout(resolve, 450));
-            payload = { items: [], total: 0, page: 1 };
+            const page = Number(data.page) || 1;
+            payload = request.headers.referer?.includes('history-page-filter=') && data.days !== '1'
+                ? { items: transactionPages[page - 1] || [], total: 4, page, total_pages: 2 }
+                : { items: [], total: 0, page: 1 };
         } else if (action === 'wallet_transfer_quote') {
             payload = { min_amount: 1000, recipient_username: '@fixture-recipient' };
         } else if (action === 'wallet_transfer_confirm') {
@@ -640,6 +656,132 @@ async function testSettingsSearch(browser, origin) {
     console.log('Settings search passed 6 admin layouts and the non-admin gate, with no requests during filtering or clearing.');
 }
 
+async function testHistoryPageFilter(browser, origin) {
+    for (const width of [320, 425, 1024]) {
+        for (const dir of ['rtl', 'ltr']) {
+            const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
+            await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+            const historyCalls = () => calls.filter(call => call.action === 'transactions');
+            const initialCalls = historyCalls().length;
+            await page.goto(`${origin}/?history-page-filter=${width}#/history`);
+            await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+            const panel = page.getByRole('group', { name: 'فیلتر تراکنش‌های این صفحه' });
+            await panel.waitFor({ timeout: 5000 });
+            const direction = panel.getByRole('combobox', { name: 'جهت تراکنش' });
+            const category = panel.getByRole('combobox', { name: 'دستهٔ تراکنش' });
+            const clear = panel.getByRole('button', { name: 'پاک کردن فیلتر' });
+            const status = panel.getByRole('status');
+            const rows = page.locator('.history-entry');
+            const visibleRows = page.locator('.history-entry:visible .history-entry-copy b');
+            const visibleDates = page.locator('.history-date:visible');
+            const draft = page.locator('#history-custom-days');
+            const total = page.locator('#history-count');
+            const pager = page.locator('#history-pager-info');
+            const labels = () => category.locator('option').allTextContents();
+            const assertFocus = async (control, label) =>
+                assert.equal(await control.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true, label);
+            assert.deepEqual(await labels(), ['همهٔ دسته‌ها', 'انتقال موجودی', 'خرید اشتراک']);
+            assert.equal(await total.textContent(), '۴');
+            assert.equal(await pager.textContent(), '۱ از ۲');
+            assert.equal(await clear.isDisabled(), true);
+
+            await page.locator('#history-custom-toggle').click();
+            await draft.fill('۱۷');
+            await rows.first().locator('summary').click();
+            assert.equal(await rows.first().getAttribute('open'), '');
+            const amounts = await page.locator('.history-entry-amount strong').allTextContents();
+            const dates = await visibleDates.allTextContents();
+            assert.deepEqual(amounts, ['+۱۲٬۵۰۰', '−۷٬۵۰۰', '−۳٬۲۰۰']);
+            assert.equal(dates.length, 2);
+            await page.evaluate(() => document.fonts.ready);
+            await page.waitForLoadState('networkidle');
+            const requests = [];
+            const track = request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`);
+            page.on('request', track);
+
+            await tabTo(page, direction, `history filter ${width}px ${dir}`);
+            await page.keyboard.press('ArrowDown');
+            assert.equal(await direction.inputValue(), 'credit');
+            assert.deepEqual(await visibleRows.allTextContents(), ['انتقال موجودی']);
+            assert.deepEqual(await visibleDates.allTextContents(), [dates[0]]);
+            assert.equal(await rows.first().getAttribute('open'), '');
+            await page.keyboard.press('Tab');
+            await assertFocus(category, 'category follows direction by Tab');
+            await category.selectOption({ label: 'خرید اشتراک' });
+            assert.equal(await visibleRows.count(), 0);
+            assert.equal(await visibleDates.count(), 0);
+            assert.equal(await status.textContent(), 'در این صفحه تراکنش مطابق فیلتر پیدا نشد.');
+            assert.equal(await total.textContent(), '۴');
+            assert.equal(await pager.textContent(), '۱ از ۲');
+            assert.equal(await draft.inputValue(), '۱۷');
+            assert.equal(await page.locator('#history-custom-toggle').getAttribute('aria-expanded'), 'true');
+            await page.keyboard.press('Tab');
+            await assertFocus(clear, 'clear follows category by Tab');
+            await page.keyboard.press('Tab');
+            await assertFocus(page.locator('#history-next'), 'hidden rows are skipped by Tab');
+
+            const screenshots = process.env.MINIAPP_TEST_SCREENSHOTS;
+            await panel.scrollIntoViewIfNeeded();
+            if (screenshots && width === 320 && dir === 'rtl') {
+                await page.screenshot({ path: join(screenshots, 'exp013-320-rtl-no-match.png') });
+            }
+            await clear.press('Enter');
+            await assertFocus(direction, 'reset returns focus to direction');
+            assert.equal(await direction.inputValue(), '');
+            assert.equal(await category.inputValue(), '');
+            assert.equal(await status.textContent(), '');
+            assert.equal(await visibleDates.count(), 2);
+            assert.equal(await visibleRows.count(), 3);
+            assert.equal(await rows.first().getAttribute('open'), '');
+            await rows.first().getByRole('button', { name: 'کپی کد پیگیری' }).press('Enter');
+            assert.equal(await page.evaluate(() => navigator.clipboard.readText()), historyReference);
+
+            await category.selectOption({ label: 'انتقال موجودی' });
+            assert.equal(await visibleDates.count(), 2);
+            assert.equal(await visibleRows.count(), 2);
+            assert.equal(await status.textContent(), '۲ تراکنش منطبق در این صفحه.');
+            await direction.selectOption('debit');
+            assert.deepEqual(await visibleRows.allTextContents(), ['انتقال موجودی']);
+            assert.deepEqual(await visibleDates.allTextContents(), [dates[1]]);
+            assert.deepEqual(await page.locator('.history-entry-amount strong').allTextContents(), amounts);
+            const fits = await panel.evaluate(el => {
+                const bounds = el.getBoundingClientRect();
+                return getComputedStyle(el).direction === document.documentElement.dir
+                    && document.documentElement.scrollWidth <= innerWidth && el.scrollWidth <= el.clientWidth
+                    && bounds.left >= 0 && bounds.right <= innerWidth;
+            });
+            assert.equal(fits, true, `history filter fits ${width}px ${dir}`);
+            if (screenshots) await page.screenshot({ path: join(screenshots, `exp013-${width}-${dir}-matches.png`) });
+            assert.deepEqual(requests, []);
+            page.off('request', track);
+
+            await page.locator('#history-next').click();
+            await visibleRows.filter({ hasText: /^هدیه$/ }).waitFor();
+            assert.deepEqual(await labels(), ['همهٔ دسته‌ها', 'هدیه']);
+            assert.equal(await category.inputValue(), '');
+            assert.equal(await direction.inputValue(), '');
+            assert.equal(await total.textContent(), '۴');
+            assert.equal(await pager.textContent(), '۲ از ۲');
+            assert.equal(await draft.inputValue(), '۱۷');
+            await draft.press('Enter');
+            await visibleRows.first().waitFor();
+            await page.getByText('۱۷ روز', { exact: false }).first().waitFor();
+            assert.equal(await pager.textContent(), '۱ از ۲');
+            await page.locator('[data-history-days="1"]').click();
+            await page.getByRole('heading', { name: 'هنوز تراکنشی ثبت نشده' }).waitFor();
+            assert.equal(await panel.isVisible(), false);
+            assert.deepEqual(historyCalls().slice(initialCalls).map(call => call.data), [
+                { actions: 'transactions', page: '1', limit: '10', days: '30' },
+                { actions: 'transactions', page: '2', limit: '10', days: '30' },
+                { actions: 'transactions', page: '1', limit: '10', days: '17' },
+                { actions: 'transactions', page: '1', limit: '10', days: '1' },
+            ]);
+            await page.close();
+        }
+    }
+    console.log('History current-page filter passed 6 layouts with no requests while filtering, unchanged totals, and preserved date range, paging, disclosure and copy.');
+}
+
 async function sectionTextContrast(page, label) {
     const text = await label.evaluate(el => {
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -932,6 +1074,7 @@ async function testNavigationText(browser, origin) {
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
         await testSettingsSearch(browser, origin);
+        await testHistoryPageFilter(browser, origin);
         await testNavigationText(browser, origin);
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);

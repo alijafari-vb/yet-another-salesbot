@@ -27,12 +27,82 @@ export async function history(view) {
     const limit = 10;
     let totalPages = 1;
     let loading = false;
-    view.innerHTML = `<a href="#/account" class="page-back">${icon('chevronRight')} بازگشت به حساب</a><article class="history-page"><header class="history-hero"><span class="history-hero-icon">${icon('clock')}</span><div><span>گردش کیف پول</span><h1>تاریخچهٔ تراکنش‌ها</h1><p><span id="history-range">جزئیات تغییرات موجودی در ۳۰ روز گذشته</span></p></div></header><section class="history-filters" aria-label="بازهٔ زمانی تراکنش‌ها"><div class="history-filter-options"><button type="button" data-history-days="1" aria-pressed="false">۲۴ ساعت</button><button type="button" data-history-days="3" aria-pressed="false">۳ روز</button><button type="button" data-history-days="30" class="is-selected" aria-pressed="true">۳۰ روز</button><button type="button" id="history-custom-toggle" aria-expanded="false" aria-controls="history-custom-form">${icon('calendar')} دلخواه</button></div><form id="history-custom-form" hidden><label for="history-custom-days">تعداد روز گذشته</label><div><input type="text" inputmode="numeric" id="history-custom-days" autocomplete="off" placeholder="۱ تا ۳۶۵" aria-describedby="history-days-error" /><span>روز</span><button type="submit" id="history-apply-days">نمایش</button></div><p id="history-days-error" role="alert"></p></form></section><div class="history-list-heading"><h2>تراکنش‌های تو <span id="history-count"></span></h2><div class="history-legend"><span>افزایش</span><span>کاهش</span></div></div><div id="history-host" aria-busy="true">${skeletonList(4)}</div><nav class="history-pager hidden" id="history-pager" aria-label="صفحه‌بندی تراکنش‌ها"><button type="button" class="btn btn-ghost" id="history-prev">${icon('chevronRight')} قبلی</button><span id="history-pager-info" aria-live="polite"></span><button type="button" class="btn btn-ghost" id="history-next">بعدی ${icon('chevronLeft')}</button></nav></article>`;
+    const pageGroups = [];
+    const pageFilterHtml = `<fieldset class="history-page-filter" hidden>
+        <legend>فیلتر تراکنش‌های این صفحه</legend>
+        <div class="history-page-filter-controls">
+            <label>جهت تراکنش
+                <select id="history-direction" aria-controls="history-host">
+                    <option value="">همهٔ جهت‌ها</option>
+                    <option value="credit">افزایش موجودی</option>
+                    <option value="debit">کاهش موجودی</option>
+                </select>
+            </label>
+            <label>دستهٔ تراکنش
+                <select id="history-category" aria-controls="history-host"></select>
+            </label>
+            <button type="button" class="btn btn-ghost" id="history-clear-filter" disabled>پاک کردن فیلتر</button>
+        </div>
+        <p class="history-page-filter-status" role="status" aria-atomic="true"></p>
+    </fieldset>`;
+    view.innerHTML = `<a href="#/account" class="page-back">${icon('chevronRight')} بازگشت به حساب</a><article class="history-page"><header class="history-hero"><span class="history-hero-icon">${icon('clock')}</span><div><span>گردش کیف پول</span><h1>تاریخچهٔ تراکنش‌ها</h1><p><span id="history-range">جزئیات تغییرات موجودی در ۳۰ روز گذشته</span></p></div></header><section class="history-filters" aria-label="بازهٔ زمانی تراکنش‌ها"><div class="history-filter-options"><button type="button" data-history-days="1" aria-pressed="false">۲۴ ساعت</button><button type="button" data-history-days="3" aria-pressed="false">۳ روز</button><button type="button" data-history-days="30" class="is-selected" aria-pressed="true">۳۰ روز</button><button type="button" id="history-custom-toggle" aria-expanded="false" aria-controls="history-custom-form">${icon('calendar')} دلخواه</button></div><form id="history-custom-form" hidden><label for="history-custom-days">تعداد روز گذشته</label><div><input type="text" inputmode="numeric" id="history-custom-days" autocomplete="off" placeholder="۱ تا ۳۶۵" aria-describedby="history-days-error" /><span>روز</span><button type="submit" id="history-apply-days">نمایش</button></div><p id="history-days-error" role="alert"></p></form></section>${pageFilterHtml}<div class="history-list-heading"><h2>تراکنش‌های تو <span id="history-count"></span></h2><div class="history-legend"><span>افزایش</span><span>کاهش</span></div></div><div id="history-host" aria-busy="true">${skeletonList(4)}</div><nav class="history-pager hidden" id="history-pager" aria-label="صفحه‌بندی تراکنش‌ها"><button type="button" class="btn btn-ghost" id="history-prev">${icon('chevronRight')} قبلی</button><span id="history-pager-info" aria-live="polite"></span><button type="button" class="btn btn-ghost" id="history-next">بعدی ${icon('chevronLeft')}</button></nav></article>`;
     const host = view.querySelector('#history-host');
     const pager = view.querySelector('#history-pager');
     const info = view.querySelector('#history-pager-info');
     const prev = view.querySelector('#history-prev');
     const next = view.querySelector('#history-next');
+    const pageFilter = view.querySelector('.history-page-filter');
+    const directionFilter = view.querySelector('#history-direction');
+    const categoryFilter = view.querySelector('#history-category');
+    const clearFilter = view.querySelector('#history-clear-filter');
+    const matchStatus = view.querySelector('.history-page-filter-status');
+
+    function loadPageFilters() {
+        const categories = new Set();
+        let group;
+        for (const element of host.children) {
+            if (element.classList.contains('history-date')) {
+                group = { heading: element, rows: [] };
+                pageGroups.push(group);
+                continue;
+            }
+            const label = element.querySelector('.history-entry-copy b').textContent;
+            const direction = element.classList.contains('is-credit') ? 'credit' : 'debit';
+            group.rows.push({ element, label, direction });
+            categories.add(label);
+        }
+        categoryFilter.replaceChildren(new Option('همهٔ دسته‌ها', ''), ...Array.from(categories, label => new Option(label, label)));
+        pageFilter.hidden = false;
+    }
+
+    function applyPageFilter() {
+        const direction = directionFilter.value;
+        const category = categoryFilter.value;
+        let matches = 0;
+        for (const group of pageGroups) {
+            let groupMatches = 0;
+            for (const row of group.rows) {
+                const matchesFilter = (!direction || row.direction === direction) && (!category || row.label === category);
+                if (!matchesFilter && row.element.contains(document.activeElement)) directionFilter.focus();
+                row.element.hidden = !matchesFilter;
+                if (matchesFilter) groupMatches++;
+            }
+            group.heading.hidden = groupMatches === 0;
+            matches += groupMatches;
+        }
+        clearFilter.disabled = !direction && !category;
+        matchStatus.textContent = clearFilter.disabled ? '' : matches > 0
+            ? `${matches.toLocaleString('fa-IR')} تراکنش منطبق در این صفحه.`
+            : 'در این صفحه تراکنش مطابق فیلتر پیدا نشد.';
+    }
+
+    directionFilter.addEventListener('change', applyPageFilter);
+    categoryFilter.addEventListener('change', applyPageFilter);
+    clearFilter.addEventListener('click', () => {
+        directionFilter.value = categoryFilter.value = '';
+        directionFilter.focus();
+        applyPageFilter();
+    });
 
     const filterButtons = [...view.querySelectorAll('[data-history-days]'), view.querySelector('#history-custom-toggle')];
     const customForm = view.querySelector('#history-custom-form');
@@ -88,6 +158,11 @@ export async function history(view) {
         loading = true;
         filterButtons.forEach(button => { button.disabled = true; });
         applyDays.disabled = true;
+        pageFilter.disabled = true;
+        directionFilter.value = categoryFilter.value = '';
+        clearFilter.disabled = true;
+        matchStatus.textContent = '';
+        pageGroups.length = 0;
         host.setAttribute('aria-busy', 'true');
         host.innerHTML = skeletonList(4);
         prev.disabled = next.disabled = true;
@@ -100,6 +175,7 @@ export async function history(view) {
             totalPages = Math.max(1, Number(obj.total_pages) || 1);
             view.querySelector('#history-count').textContent = Number.isFinite(Number(obj.total)) && obj.total !== null ? Number(obj.total).toLocaleString('fa-IR') : '';
             if (!items.length) {
+                pageFilter.hidden = true;
                 host.innerHTML = `<div class="history-empty">${emptyState('هنوز تراکنشی ثبت نشده', `در ${days === 1 ? '۲۴ ساعت' : days.toLocaleString('fa-IR') + ' روز'} گذشته تراکنشی ثبت نشده است.`, 'clock')}</div>`;
                 pager.classList.add('hidden');
                 return;
@@ -111,16 +187,19 @@ export async function history(view) {
                 lastDate = date;
                 return heading + rowHtml(item);
             }).join('');
+            loadPageFilters();
             pager.classList.toggle('hidden', totalPages <= 1);
             info.textContent = `${page.toLocaleString('fa-IR')} از ${totalPages.toLocaleString('fa-IR')}`;
         } catch (err) {
             if (!view.isConnected) return;
+            pageFilter.hidden = true;
             pager.classList.add('hidden');
             host.innerHTML = `<div class="history-empty history-error">${icon('alert')}<h3>تاریخچه دریافت نشد</h3><p>${escapeHtml(err?.message || 'دوباره تلاش کن.')}</p><button type="button" class="btn btn-primary" data-history-retry>تلاش دوباره</button></div>`;
         } finally {
             loading = false;
             filterButtons.forEach(button => { button.disabled = false; });
             applyDays.disabled = false;
+            pageFilter.disabled = false;
             host.setAttribute('aria-busy', 'false');
             prev.disabled = page <= 1;
             next.disabled = page >= totalPages;
