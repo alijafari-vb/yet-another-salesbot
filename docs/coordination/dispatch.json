@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P6 substantial roadmap packages milestone 9",
+  "phase": "P1-P2 approved architecture foundations milestone 10",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5237,7 +5237,7 @@
       "id": "CORE-024",
       "role": "A1",
       "branch": "agent/a1/CORE-024",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5274,7 +5274,7 @@
       "id": "REL-024",
       "role": "A2",
       "branch": "agent/a2/REL-024",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5311,7 +5311,7 @@
       "id": "PLAT-024",
       "role": "A3",
       "branch": "agent/a3/PLAT-024",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5348,7 +5348,7 @@
       "id": "EXP-024",
       "role": "A4",
       "branch": "agent/a4/EXP-024",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5384,7 +5384,175 @@
       "card": "docs/coordination/tasks/EXP-024.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-025",
+      "role": "A1",
+      "branch": "agent/a1/CORE-025",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-001.md",
+        "docs/coordination/handoffs/CORE-024.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Money/Money.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Money/IrrDisplay.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Quotes/QuoteSnapshot.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Quotes/QuoteLine.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-025-money-quote-contract.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-025.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-025.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-025",
+      "role": "A2",
+      "branch": "agent/a2/REL-025",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-001.md",
+        "docs/coordination/handoffs/REL-024.md"
+      ],
+      "changes": [
+        {
+          "path": "contracts/v1/openapi.json",
+          "status": "A"
+        },
+        {
+          "path": "contracts/v1/event-envelope.schema.json",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Events/EventEnvelope.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Events/TransactionalOutbox.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/rel-025-outbox-schema.sql",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-025-event-outbox.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-025.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-025.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-025",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-025",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-001.md",
+        "docs/coordination/handoffs/PLAT-024.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Scope/StoreContext.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/PublicStoreRef.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/PublicStoreMetadata.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/PublicStoreDirectory.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-025-public-store-contract.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-025.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-025.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-025",
+      "role": "A4",
+      "branch": "agent/a4/EXP-025",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-001.md",
+        "docs/coordination/handoffs/EXP-024.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/storefront/public-store-contract.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/storefront/storefront-view.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/css/storefront.css",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/exp-025-storefront.html",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-025-storefront.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-025.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-025.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Milestone 8 admitted. Milestone 9 independent existing-product increments active only after protected SETUP-020 merge; no implicit commercial, tenant or release decision acceptance."
+  "note": "Milestone 9 admitted; owner explicitly accepted the bounded architecture direction after BATCH-021. Milestone 10 first implementation slices active only after protected SETUP-021 merge. Remaining policy and release decisions open."
 }
