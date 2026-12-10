@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Admin\Telegram\AgentCashbackKeyboards;
 use Faoxima\Admin\Web\Pages\ProducteditRequestHelpers;
 use Faoxima\Admin\Web\Pages\ProductPage;
+use Faoxima\Orders\Catalog\CatalogCoverage;
 use Faoxima\Orders\Catalog\Products;
 use Faoxima\Orders\Pricing\ExchangePricing;
 use Faoxima\Services\Subscriptions\ExtraVolumeLimits;
@@ -48,6 +49,13 @@ check(ProductPage::create($pdo, $base + ['purchase_groups' => ['']], 'empty') !=
 check((int) $pdo->query('SELECT COUNT(*) FROM product')->fetchColumn() === 3, 'One record for each plan');
 $plans = $pdo->query('SELECT * FROM product ORDER BY id')->fetchAll();
 check($plans[0]['agent'] === 'all' && $plans[1]['agent'] === 'f,n2' && $plans[2]['agent'] === 'n', 'Storage matches the purchase and renewal lookups');
+$coverage = CatalogCoverage::summarize($plans, [], ['east' => 'rebecca']);
+check($coverage['tiers'] === [
+    'f' => ['offered' => 2, 'override' => 0, 'base' => 2, 'unknown' => 0],
+    'n' => ['offered' => 2, 'override' => 2, 'base' => 0, 'unknown' => 0],
+    'n2' => ['offered' => 2, 'override' => 2, 'base' => 0, 'unknown' => 0],
+] && $coverage['location']['matched'] === 1, 'Coverage follows stored audiences and sources on each tier');
+
 
 $texts = ['users' => ['stateus' => ['backinfo' => 'بازگشت']], 'Admin' => ['month' => ['unlimited' => 'نامحدود']]];
 $query = "SELECT * FROM product WHERE (FIND_IN_SET(:location, Location) > 0 OR Location = '/all')
@@ -76,6 +84,11 @@ check(!$error, 'Editing updates tier prices and audience together');
 $updated = Products::nmProductByCodeForPanel($pdo, $plans[1]['code_product'], 'east', 'n');
 check($updated && (int) ExchangePricing::fxApplyToProduct($updated, [], 'n')['price_product'] === 0, 'Explicit zero is free for a selected group');
 check((int) ExchangePricing::fxApplyToProduct($updated, [], 'n2')['price_product'] === 170000, 'Blank group price inherits the new base');
+$editedCoverage = CatalogCoverage::summarize([$updated], [], ['east' => 'rebecca']);
+check($editedCoverage['tiers']['n']['override'] === 1 && $editedCoverage['tiers']['n2']['base'] === 1
+    && $editedCoverage['tiers']['f']['offered'] === 0 && $editedCoverage['override_review'] === 0,
+    'Edited zero stays an override while the omitted tier price inherits');
+
 check(!Products::nmProductByCodeForPanel($pdo, $updated['code_product'], 'east', 'f'), 'Existing products leave the excluded group immediately on edit');
 [$error] = ProducteditRequestHelpers::fx_product_edit_save($pdo, $updated, (string) $updated['id'], [
     'name_product' => 'subset', 'price_product' => '999', 'role_price' => ['n' => '10'],

@@ -180,3 +180,32 @@
     .product-editor .product-pricing__override { gap: .35rem; }
     .product-editor .product-pricing__override input { min-width: 0; }
 }
+
+.catalog-coverage {
+    scroll-margin-block-start: 4.5rem;
+    margin-block-end: 1rem;
+    padding: clamp(.65rem, 2vw, 1rem);
+    border: 1px solid var(--border-mid);
+    border-inline-start: 3px solid var(--accent-mid);
+    border-radius: .75rem;
+    background: var(--surface-1);
+    color: var(--text-main);
+}
+
+.catalog-coverage__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .85rem; }
+.catalog-coverage h3, .catalog-coverage h4 { margin: 0; color: var(--text-main); }
+.catalog-coverage h3 { font-size: 1rem; }
+.catalog-coverage h4 { font-size: .85rem; }
+.catalog-coverage__page { color: var(--accent-ink); font-size: .82rem; font-weight: 650; }
+.catalog-coverage__scope { margin: .35rem 0 0; color: var(--text-muted); font-size: .78rem; }
+.catalog-coverage__tiers, .catalog-coverage__references { display: grid; gap: .5rem; margin-block-start: .65rem; }
+.catalog-coverage__tiers { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.catalog-coverage__references { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.catalog-coverage__tier, .catalog-coverage__references > div { min-width: 0; padding: .5rem .65rem; border-radius: .5rem; background: var(--surface-2); }
+.catalog-coverage dl { margin: .3rem 0 0; line-height: 1.55; }
+.catalog-coverage__tier dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .15rem .65rem; }
+.catalog-coverage dl > div { display: flex; justify-content: space-between; gap: .55rem; }
+.catalog-coverage dt { padding-block: .1rem; color: var(--text-muted); font-size: .76rem; font-weight: 500; }
+.catalog-coverage dd { margin: 0; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.catalog-coverage dl.catalog-coverage__review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .5rem; margin-block-start: .65rem; }
+.catalog-coverage__review > div { padding: .3rem .65rem; border: 1px solid var(--border-mid); border-radius: .5rem; }

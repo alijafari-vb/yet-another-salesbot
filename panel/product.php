@@ -54,6 +54,9 @@ if (is_string($nameProduct)) {
     header('Location: product.php');
     exit;
 }
+
+$coverage = \Faoxima\Orders\Catalog\CatalogCoverage::summarize($listinvoice, $listcategory, $panelTypeMap);
+$coverageNumber = static fn (int $number): string => \Faoxima\Admin\Web\Support\Pagination::fx_persian_num($number);
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -62,7 +65,7 @@ if (is_string($nameProduct)) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>مدیریت محصولات | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/product-pricing.css?v=1">
+    <link rel="stylesheet" href="css/product-pricing.css?v=2">
     <link rel="stylesheet" href="css/order_modal.css?v=ord1">
     <link rel="stylesheet" href="css/bulk_price.css?v=bp5">
 <script src="js/money-input.js?v=fx1" defer></script>
@@ -116,7 +119,52 @@ if (is_string($nameProduct)) {
             <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('product.php', $prodQ, ['role' => $prodRole], 'نام پلن، شناسه یا دسته‌بندی'); ?>
 
             <div class="card product-catalog">
-                <div class="product-catalog__head"><h2>کاتالوگ محصولات</h2><span class="product-count"><?= \Faoxima\Admin\Web\Support\Pagination::fx_persian_num((int) $pg['total']) ?> محصول</span></div>
+                <div class="product-catalog__head"><h2>کاتالوگ محصولات</h2><span class="product-count">کل نتایج فهرست: <?= $coverageNumber((int) $pg['total']) ?> محصول</span></div>
+                <section class="catalog-coverage" aria-labelledby="catalog-coverage-title">
+                    <div class="catalog-coverage__head">
+                        <h3 id="catalog-coverage-title">پوشش کاتالوگ</h3>
+                        <span class="catalog-coverage__page"><?= $coverageNumber($coverage['shown']) ?> محصول در این صفحه</span>
+                    </div>
+                    <?php if ($coverage['shown'] > 0): ?>
+                        <p class="catalog-coverage__scope">هر محصول می‌تواند در چند گروه عرضه ثبت شده باشد. شمارش برای ردیف‌های همین صفحه است.</p>
+                        <div class="catalog-coverage__tiers">
+                            <?php foreach (\Faoxima\Orders\Pricing\PlanPrices::GROUPS as $role => $label): ?>
+                                <?php $tier = $coverage['tiers'][$role]; ?>
+                                <div class="catalog-coverage__tier" data-coverage-tier="<?= $role ?>">
+                                    <h4><?= $label ?></h4>
+                                    <dl>
+                                        <div><dt>عرضهٔ ثبت‌شده</dt><dd data-metric="offered"><?= $coverageNumber($tier['offered']) ?></dd></div>
+                                        <div><dt>قیمت اختصاصی</dt><dd data-metric="override"><?= $coverageNumber($tier['override']) ?></dd></div>
+                                        <div><dt>قیمت پایه</dt><dd data-metric="base"><?= $coverageNumber($tier['base']) ?></dd></div>
+                                        <div><dt>قیمت نامشخص</dt><dd data-metric="unknown"><?= $coverageNumber($tier['unknown']) ?></dd></div>
+                                    </dl>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                        <div class="catalog-coverage__references">
+                            <?php foreach (['category' => 'دسته‌بندی', 'location' => 'لوکیشن'] as $key => $label): ?>
+                                <?php $reference = $coverage[$key]; ?>
+                                <div data-coverage-reference="<?= $key ?>">
+                                    <h4><?= $label ?></h4>
+                                    <dl>
+                                        <div><dt>ارجاع متمایز در فهرست ثبت‌شده</dt><dd data-metric="matched"><?= $coverageNumber($reference['matched']) ?></dd></div>
+                                        <?php if ($key === 'location'): ?><div><dt>محصول با تنظیم همهٔ پنل‌ها</dt><dd data-metric="all"><?= $coverageNumber($reference['all']) ?></dd></div><?php endif; ?>
+                                        <div><dt>محصول بدون ارجاع</dt><dd data-metric="missing"><?= $coverageNumber($reference['missing']) ?></dd></div>
+                                        <div><dt>محصول با ارجاع خارج از فهرست ثبت‌شده</dt><dd data-metric="unmatched"><?= $coverageNumber($reference['unmatched']) ?></dd></div>
+                                    </dl>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                        <?php if ($coverage['unknown_audience'] > 0 || $coverage['override_review'] > 0): ?>
+                            <dl class="catalog-coverage__review" aria-label="موارد قابل بررسی">
+                                <?php if ($coverage['unknown_audience'] > 0): ?><div><dt>محصول بدون گروه شناخته‌شده</dt><dd data-metric="unknown-audience"><?= $coverageNumber($coverage['unknown_audience']) ?></dd></div><?php endif; ?>
+                                <?php if ($coverage['override_review'] > 0): ?><div><dt>محصول با دادهٔ قیمت اختصاصی نامشخص</dt><dd data-metric="override-review"><?= $coverageNumber($coverage['override_review']) ?></dd></div><?php endif; ?>
+                            </dl>
+                        <?php endif; ?>
+                    <?php else: ?>
+                        <p class="catalog-coverage__scope">برای این صفحه داده‌ای برای خلاصه‌کردن وجود ندارد.</p>
+                    <?php endif; ?>
+                </section>
                 <nav class="product-role-filter" aria-label="محصولات قابل عرضه به گروه خریدار">
                     <?php foreach (['' => 'همهٔ محصولات'] + \Faoxima\Orders\Pricing\PlanPrices::GROUPS as $role => $label):
                         $roleQuery = array_filter(['q' => $prodQ, 'role' => $role], static fn (string $value): bool => $value !== '');

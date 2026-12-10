@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Agents\AgentRequestOverview;
 use Faoxima\Admin\Agents\AgentRequests;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
@@ -51,6 +52,8 @@ $statuses = [
     'accept' => ['پذیرفته‌شده', 'ok'],
     'reject' => ['ردشده', 'fail'],
 ];
+$agentTiers = ['n' => 'نماینده عادی', 'n2' => 'نماینده پیشرفته'];
+$statusOptions = ['all' => ['همهٔ وضعیت‌ها']] + $statuses;
 $status = $_GET['status'] ?? 'waiting';
 $status = is_string($status) && ($status === 'all' || isset($statuses[$status])) ? $status : 'waiting';
 $search = is_string($_GET['q'] ?? null) && strlen($_GET['q']) <= 150 ? ltrim(trim($_GET['q']), '@') : '';
@@ -98,6 +101,11 @@ try {
     http_response_code(503);
 }
 $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$observedAt = time();
+$overview = $listing === null ? null : AgentRequestOverview::summarize($rows, $observedAt);
+$number = static fn (int $value): string => Pagination::fx_persian_num(number_format($value));
+$renderTime = static fn (int $timestamp): string => '<time datetime="' . gmdate('Y-m-d\TH:i:s\Z', $timestamp) . '"><bdi>'
+    . $escape(jdate('Y/m/d H:i', $timestamp)) . '</bdi></time>';
 ?>
 <!doctype html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -107,6 +115,25 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
     <script src="js/theme.js?v=contrast1" defer></script>
+    <style>
+        .ar-overview { display: grid; gap: 14px; }
+        .ar-overview .aw-card__head { margin-block-end: 0; }
+        .ar-overview__totals, .ar-overview__breakdown, .ar-overview__dates {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+        }
+        .ar-overview__totals > div { padding: 10px 12px; border: 1px solid var(--border-mid); border-radius: 9px; background: var(--surface-2); }
+        .ar-overview__totals dd { font-size: 1.35rem; font-weight: 700; }
+        .ar-overview__breakdown h3 { margin-block-end: 7px; }
+        .ar-overview__counts { display: grid; gap: 4px; }
+        .ar-overview__counts > div { display: flex; justify-content: space-between; gap: 8px; padding-block: 4px; border-block-end: 1px solid var(--border-soft); }
+        .ar-overview :is(dt, dd) { min-width: 0; overflow-wrap: anywhere; }
+        .ar-overview dt { color: var(--text-muted); font-size: .83rem; }
+        .ar-overview__counts dd, .ar-overview__dates dd { font-weight: 650; }
+        .ar-overview__dates { padding-block-start: 10px; border-block-start: 1px solid var(--border-mid); }
+        .ar-overview .aw-tabs a { min-block-size: 44px; }
+        .ar-overview .aw-tabs [aria-current] { font-weight: 700; }
+        .ar-request-age { font-weight: 650; }
+    </style>
 </head>
 <body><div id="container">
 <?php require __DIR__ . '/header.php'; ?>
@@ -119,13 +146,54 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
     <form method="get" class="aw-card aw-filter">
         <label>جست‌وجوی متقاضی<input type="search" name="q" maxlength="150" value="<?= $escape($search) ?>" placeholder="شناسهٔ تلگرام یا نام کاربری"></label>
         <label>وضعیت درخواست<select name="status" data-native-select>
-            <?php foreach (['all' => ['همهٔ وضعیت‌ها']] + $statuses as $value => [$label]): ?>
+            <?php foreach ($statusOptions as $value => [$label]): ?>
                 <option value="<?= $value ?>"<?= $status === $value ? ' selected' : '' ?>><?= $label ?></option>
             <?php endforeach; ?>
         </select></label>
         <button type="submit" class="btn btn-outline"><?= Icons::icon('search') ?> اعمال فیلتر</button>
     </form>
     <?php if ($feedback): ?><p role="status" class="aw-notice <?= $feedback[1] ? 'aw-notice--success' : 'aw-notice--error' ?>"><?= $escape($feedback[0]) ?></p><?php endif; ?>
+    <?php if ($overview !== null): ?>
+    <section class="aw-card ar-overview" aria-labelledby="request-overview-title">
+        <header class="aw-card__head"><div>
+            <h2 id="request-overview-title">خلاصهٔ بررسی درخواست‌ها</h2>
+            <p>شمار وضعیت‌ها و رده‌ها مربوط به ردیف‌های همین صفحه است.</p>
+        </div></header>
+        <dl class="ar-overview__totals">
+            <div><dt>کل نتایج فیلترشده</dt><dd><?= $listing['total'] >= count($rows) ? $number($listing['total']) : 'نامشخص' ?></dd></div>
+            <div><dt>ردیف‌های این صفحه</dt><dd><?= $number(count($rows)) ?></dd></div>
+        </dl>
+        <div class="ar-overview__breakdown">
+            <div>
+                <h3>وضعیت درخواست</h3>
+                <dl class="ar-overview__counts">
+                    <?php foreach ($statuses + ['unknown' => ['وضعیت نامشخص']] as $value => [$label]): ?>
+                        <div><dt><?= $label ?></dt><dd><?= $number($overview['states'][$value]) ?></dd></div>
+                    <?php endforeach; ?>
+                </dl>
+            </div>
+            <div>
+                <h3>ردهٔ نمایندگی</h3>
+                <dl class="ar-overview__counts">
+                    <?php foreach ($agentTiers + ['unknown' => 'ردهٔ نامشخص'] as $value => $label): ?>
+                        <div><dt><?= $label ?></dt><dd><?= $number($overview['tiers'][$value]) ?></dd></div>
+                    <?php endforeach; ?>
+                </dl>
+            </div>
+        </div>
+        <dl class="ar-overview__dates">
+            <div><dt>قدیمی‌ترین زمان ثبتِ در انتظار در این صفحه</dt>
+                <dd><?= $overview['oldestWaiting'] === null ? 'زمانی در دسترس نیست' : $renderTime($overview['oldestWaiting']) ?></dd></div>
+            <div><dt>سن نامشخص در این صفحه</dt><dd><?= $number($overview['unknownAge']) ?></dd></div>
+        </dl>
+        <nav class="aw-tabs" aria-label="میان‌بر وضعیت درخواست">
+            <?php foreach ($statusOptions as $value => [$label]):
+                $target = 'agent_requests.php?' . Pagination::fx_qs(['status' => $value], ['q' => $search]); ?>
+                <a href="<?= $escape($target) ?>"<?= $status === $value ? ' aria-current="page"' : '' ?>><?= $label ?></a>
+            <?php endforeach; ?>
+        </nav>
+    </section>
+    <?php endif; ?>
     <?php if ($listing === null): ?>
         <p class="aw-notice aw-notice--error" role="alert">دریافت درخواست‌ها ممکن نشد.</p>
     <?php elseif ($rows === []): ?>
@@ -134,9 +202,9 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
         <div class="panel-directory__grid">
             <?php foreach ($rows as $item):
                 [$label, $state] = $statuses[$item['status']] ?? ['نامشخص', 'unknown'];
-                $type = ['n' => 'نماینده عادی', 'n2' => 'نماینده پیشرفته'][$item['type']] ?? '';
+                $type = $agentTiers[$item['type']] ?? '';
                 $proof = $billing[$item['id'] . ':' . $item['time']] ?? null;
-                $timestamp = preg_match('/^[0-9]{9,10}$/D', (string) $item['time']) ? (int) $item['time'] : 0;
+                $timestamp = AgentRequestOverview::recordedTimestamp($item['time']);
             ?>
                 <article class="aw-card aw-guide-card aw-agent-card">
                     <div class="aw-agent-card__heading">
@@ -144,7 +212,8 @@ $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, 
                         <span class="aw-status" data-state="<?= $state ?>"><?= $label ?></span>
                     </div>
                     <p class="aw-note">شناسهٔ تلگرام <bdi><?= $escape($item['id']) ?></bdi>
-                        <?php if ($timestamp > 0): ?> · <bdi><?= $escape(jdate('Y/m/d H:i', $timestamp)) ?></bdi><?php endif; ?>
+                        <?php if ($timestamp !== null): ?> · زمان ثبت <?= $renderTime($timestamp) ?><?php endif; ?>
+                        <?php if ($timestamp === null || $timestamp > $observedAt): ?> · <span class="ar-request-age">سن نامشخص</span><?php endif; ?>
                         <?php if ($type !== ''): ?> · <?= $type ?><?php endif; ?>
                     </p>
                     <?php if (trim((string) $item['Description']) !== ''): ?>
