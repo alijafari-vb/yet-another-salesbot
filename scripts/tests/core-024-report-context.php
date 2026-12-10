@@ -40,27 +40,50 @@ final class ReportFixturePdo extends PDO
     }
 }
 
-function reportDatabase(bool $unavailable = false): ReportFixturePdo
+function reportUsesCi(): bool
 {
-    $key = $unavailable ? 'CORE024_UNAVAILABLE_DSN' : 'CORE024_DSN';
-    $dsn = getenv($key) ?: '';
-    if (!preg_match('~\Amysql:unix_socket=/[a-zA-Z0-9._/-]+;dbname=core024_[a-z0-9_]+;charset=utf8mb4\z~', $dsn)) {
-        throw new RuntimeException('Use a disposable core024_ database over a local Unix socket.');
+    return getenv('CORE024_DSN') === false && getenv('CORE024_UNAVAILABLE_DSN') === false;
+}
+
+function reportDatabase(bool $unavailable = false, bool $readOnly = true): ReportFixturePdo
+{
+    if (reportUsesCi()) {
+        $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
+        if ($dsn !== 'mysql:host=127.0.0.1;dbname=faoxima_core_024_report_context;charset=utf8mb4') {
+            throw new RuntimeException('Use the dedicated loopback CI database for CORE-024.');
+        }
+        $user = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
+        $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
+    } else {
+        $key = $unavailable ? 'CORE024_UNAVAILABLE_DSN' : 'CORE024_DSN';
+        $dsn = getenv($key) ?: '';
+        if (!preg_match('~\Amysql:unix_socket=/[a-zA-Z0-9._/-]+;dbname=core024_[a-z0-9_]+;charset=utf8mb4\z~', $dsn)) {
+            throw new RuntimeException('Use a disposable core024_ database over a local Unix socket.');
+        }
+        $user = getenv('CORE024_DB_USER') ?: 'root';
+        $password = getenv('CORE024_DB_PASSWORD') ?: '';
     }
-    $pdo = new ReportFixturePdo($dsn, getenv('CORE024_DB_USER') ?: 'root', getenv('CORE024_DB_PASSWORD') ?: '', [
+
+    $pdo = new ReportFixturePdo($dsn, $user, $password, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
     $pdo->exec("SET time_zone = '+03:30'");
+    if ($readOnly) {
+        $pdo->exec('START TRANSACTION READ ONLY');
+    }
     $pdo->queries = [];
     return $pdo;
 }
 
-function reportSeed(bool $unavailable): void
+function reportRequireFresh(ReportFixturePdo $pdo): void
 {
-    $pdo = reportDatabase($unavailable);
-    reportSame($pdo->query('SHOW TABLES')->fetchColumn(), false, 'Fixture requires an empty database');
+    reportSame($pdo->query('SHOW FULL TABLES')->fetchColumn(), false, 'Fixture requires an empty database');
+}
+
+function reportSeedBase(ReportFixturePdo $pdo): void
+{
     $schema = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
     foreach ([
         'admin (id_admin VARCHAR(40), username VARCHAR(80), rule VARCHAR(40), password_hash VARCHAR(255), iplogin TEXT, last_ticket_seen INT)',
@@ -83,9 +106,11 @@ function reportSeed(bool $unavailable): void
         ('102','fixture-support','support','synthetic',NULL,0), ('103','fixture-seller','seller','synthetic',NULL,0)");
     $pdo->exec("INSERT INTO marzban_panel VALUES ('marzban')");
     $pdo->exec("INSERT INTO user VALUES ('2001','1750000000','f'), ('2002','1750000000','n'), ('2003',NULL,'n2')");
-    if ($unavailable) {
-        return; // Intentionally absent cohort history, manual schema and activity table.
-    }
+}
+
+function reportSeedSources(ReportFixturePdo $pdo): void
+{
+    $schema = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
     $pdo->exec(Statistics::rx_stats_sales_history_schema());
     foreach ([
         'admin_manual_subscription (snapshot TEXT)',
@@ -188,11 +213,25 @@ if (PHP_SAPI === 'cli-server') {
 
 $action = $argv[1] ?? '';
 if ($action === '--init') {
-    reportSeed(false);
-    reportSeed(true);
+    if (reportUsesCi()) {
+        throw new RuntimeException('The standalone fixture requires two disposable socket databases.');
+    }
+    $normal = reportDatabase(readOnly: false);
+    $unavailable = reportDatabase(unavailable: true, readOnly: false);
+    if ($normal->query('SELECT DATABASE()')->fetchColumn() === $unavailable->query('SELECT DATABASE()')->fetchColumn()) {
+        throw new RuntimeException('Use distinct databases for the standalone fixture.');
+    }
+    reportRequireFresh($normal);
+    reportRequireFresh($unavailable);
+    reportSeedBase($normal);
+    reportSeedSources($normal);
+    reportSeedBase($unavailable);
     exit;
 }
 if ($action === '--prepare-web') {
+    if (reportUsesCi()) {
+        throw new RuntimeException('The browser fixture requires the two standalone socket databases.');
+    }
     reportPrepare($argv[2]);
     exit;
 }
@@ -277,8 +316,24 @@ mkdir($root, 0700);
 mkdir($root . '/sessions', 0700);
 reportPrepare($root . '/web');
 try {
-    $signatures = [];
-    foreach ($cases as $case => $query) {
+    $signatures = array_fill_keys(array_keys($cases), []);
+    $orderedCases = $cases;
+    $unavailableCases = [];
+    $ciDatabase = null;
+    if (reportUsesCi()) {
+        $ciDatabase = reportDatabase(readOnly: false);
+        reportRequireFresh($ciDatabase);
+        reportSeedBase($ciDatabase);
+        // Assert missing sources against the actual incomplete schema before adding them.
+        $unavailableCases = array_filter($cases, static fn (string $query): bool => str_contains($query, 'fixture=unavailable'));
+        $orderedCases = $unavailableCases + $cases;
+    }
+
+    foreach ($orderedCases as $case => $query) {
+        if ($ciDatabase !== null && !isset($unavailableCases[$case])) {
+            reportSeedSources($ciDatabase);
+            $ciDatabase = null;
+        }
         $result = json_decode(reportInspect($root, $query), true, flags: JSON_THROW_ON_ERROR);
         $doc = reportDocument($result['html']);
         $signatures[$case] = reportSignature($doc, $result['queries'], $case === 'missing-manual') + ['code' => $result['code']];
@@ -304,6 +359,12 @@ try {
         }
         if ($case === 'cohorts') {
             reportSame(str_contains($context->textContent, 'UNSHOWN-FIXTURE'), false, 'Cohort context has no dimension or person');
+        }
+        if ($case === 'missing-cohorts' || $case === 'empty-cohorts') {
+            $notice = $case === 'missing-cohorts' ? 'منابع ثبت‌نام یا تاریخچهٔ خرید' : 'ثبت‌نامی با زمان معتبر پیدا نشد';
+            reportSame(str_contains($doc->query('//main')->item(0)->textContent, $notice), true, "$case shows its own notice");
+            reportSame($doc->query('//dl[@class="aw-cohorts__metrics"]')->length, $case === 'missing-cohorts' ? 0 : 1,
+                "$case distinguishes unavailable evidence from observed zero");
         }
         if ($case === 'missing-manual') {
             $values = array_map(static fn (DOMElement $node): string => trim($node->textContent),
