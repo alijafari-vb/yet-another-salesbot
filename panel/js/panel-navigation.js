@@ -48,9 +48,14 @@
             event.preventDefault();
             setMenu(false, true);
         } else if (event.key === 'Tab') {
-            const controls = Array.from(drawer.querySelectorAll('button, summary, a[href]')).filter(el =>
-                el.checkVisibility ? el.checkVisibility() : el.offsetHeight > 0 && !(el.matches('summary') ? el.parentElement.parentElement : el).closest('details:not([open])')
-            );
+            const controls = Array.from(drawer.querySelectorAll('button, summary, a[href]')).filter(el => {
+                if (el.disabled || (el.hasAttribute('tabindex') && el.tabIndex < 0)
+                    || el.closest('[hidden], [inert]') || !el.getClientRects().length) return false;
+                for (let ancestor = el.parentElement; ancestor !== drawer; ancestor = ancestor.parentElement) {
+                    if (ancestor.matches('details:not([open])') && el !== ancestor.querySelector(':scope > summary')) return false;
+                }
+                return true;
+            });
             const first = controls[0];
             const last = controls[controls.length - 1];
             if (event.shiftKey && document.activeElement === first) {
@@ -74,7 +79,7 @@
     }
 
     const favorites = drawer.querySelector('[data-panel-favorites]');
-    const directoryLinks = new Map(Array.from(drawer.querySelectorAll('.panel-nav-children a'), link => [link.getAttribute('href'), link]));
+    const directoryLinks = new Map(Array.from(drawer.querySelectorAll('.panel-nav-children .sidebar-menu a'), link => [link.getAttribute('href'), link]));
     const favoriteButtons = document.querySelectorAll('[data-favorite]');
     const storageKey = 'faoxima.menu:' + location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1) + favorites.dataset.panelFavorites;
     let saved = new Set();
@@ -120,35 +125,296 @@
     window.addEventListener('storage', event => { if (!event.key || event.key === storageKey) syncFavorites(); });
     window.addEventListener('pageshow', syncFavorites);
 
-    const filter = document.querySelector('[data-tool-filter]');
-    if (!filter) return;
-    const directory = filter.closest('.panel-directory');
-    const cards = Array.from(directory.querySelectorAll('[data-tool-group]'));
-    const status = directory.querySelector('[data-tool-status]');
-    const normalize = value => value.toLowerCase().replace(/ي/g, 'ی').replace(/ك/g, 'ک').replace(/[\u200c\u064b-\u0654]/g, '').trim();
-    const groups = cards.map(card => ({
-        card,
-        rows: Array.from(card.querySelectorAll('[data-tool-text]'), row => ({
-            row, text: normalize(card.dataset.toolGroup + ' ' + row.dataset.toolText)
-        }))
-    }));
-    function applyFilter() {
-        const tokens = normalize(filter.value).split(/\s+/).filter(Boolean);
-        let count = 0;
-        for (const {card, rows} of groups) {
-            let matches = 0;
-            rows.forEach(({row, text}, index) => {
-                const match = tokens.every(token => text.includes(token));
-                row.hidden = tokens.length ? !match : index >= 3;
-                if (match) matches++;
-            });
-            count += matches;
-            card.hidden = !matches;
+    const variants = {
+        ي: 'ی', ى: 'ی', ك: 'ک', آ: 'ا', أ: 'ا', إ: 'ا', ٱ: 'ا', ة: 'ه', ۀ: 'ه',
+    };
+    const panelPath = location.pathname.slice(0, location.pathname.lastIndexOf('/') + 1);
+    let tools = null;
+    try {
+        const index = JSON.parse(document.getElementById('panelToolIndex')?.textContent || 'null');
+        if (Array.isArray(index)) {
+            tools = index.map(item => ({
+                ...item,
+                name: normalize(item.title),
+                aliases: item.aliases.map(normalize),
+                text: normalize([item.group, item.section, item.title, item.description, item.url, ...item.aliases].join(' ')),
+            }));
         }
-        status.textContent = tokens.length ? (count ? count.toLocaleString('fa-IR') + ' ابزار پیدا شد' : 'ابزاری با این عبارت پیدا نشد.') : '';
+    } catch { /* Leave the server-rendered directory usable. */ }
+
+    // Keep query normalization and rank weights in sync with PanelNavigation.
+    function normalize(value) {
+        return value.replace(/[A-Z]/g, char => char.toLowerCase())
+            .replace(/[يىكآأإٱةۀ]/g, char => variants[char])
+            .replace(/[۰-۹٠-٩]/g, char => String('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'.indexOf(char) % 10))
+            .replace(/[\u0640\u064b-\u065f\u0670\u200b-\u200f]/g, '')
+            .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
     }
-    filter.closest('label').hidden = false;
-    filter.addEventListener('input', applyFilter);
-    window.addEventListener('pageshow', applyFilter);
-    applyFilter();
+
+    function rankedTools(query) {
+        if (!query || !tools) return [];
+        const tokens = [...new Set(query.split(' '))];
+        return tools.map((item, position) => {
+            if (!tokens.every(token => item.text.includes(token))) return null;
+            let rank = 0;
+            if (item.name === query) rank = 4;
+            else if (item.aliases.includes(query)) rank = 3;
+            else if (item.name.startsWith(query)) rank = 2;
+            else if (item.name.includes(query)) rank = 1;
+            const score = tokens.reduce((sum, token) => sum + (item.name.includes(token) ? 3 : 1), 0);
+            return {item, rank, score, position};
+        }).filter(Boolean).sort((a, b) => b.rank - a.rank || b.score - a.score || a.position - b.position)
+            .map(match => match.item);
+    }
+
+    const number = new Intl.NumberFormat('fa-IR');
+    const toolCount = count => count ? number.format(count) + ' ابزار پیدا شد.' : 'ابزاری با این عبارت پیدا نشد.';
+
+    function mountHeaderSearch() {
+        const wrap = document.getElementById('hdrSearch');
+        if (!wrap) return;
+        const input = document.getElementById('hdrSearchInput');
+        const clear = document.getElementById('hdrSearchClear');
+        const popup = document.getElementById('hdrSearchPopup');
+        const help = document.getElementById('hdrSearchHelp');
+        const status = document.getElementById('hdrSearchStatus');
+        const quick = document.getElementById('hdrSearchQuick');
+        const results = document.getElementById('hdrSearchResults');
+        const mobileButton = document.getElementById('hdrSearchMob');
+        const small = matchMedia('(max-width: 600px)');
+        const drafts = {tools: '', all: ''};
+        let scope = 'tools';
+        let timer = null;
+        let pending = null;
+
+        function panelLink(url) {
+            if (typeof url !== 'string' || !url.trim()) return null;
+            try {
+                const dest = new URL(url, location.href);
+                if (dest.origin === location.origin && !dest.username && !dest.password && dest.pathname.startsWith(panelPath)
+                    && /^[a-z][a-z0-9_]*\.php$/i.test(dest.pathname.slice(panelPath.length))) return url;
+            } catch { /* Ignore malformed results. */ }
+            return null;
+        }
+
+        function render(groups) {
+            const output = document.createDocumentFragment();
+            let count = 0;
+            for (const group of groups) {
+                if (!Array.isArray(group.items)) continue;
+                const section = document.createElement('section');
+                const label = document.createElement('h2');
+                label.className = 'hdr-search__group-label';
+                label.textContent = group.label;
+                section.append(label);
+                for (const item of group.items) {
+                    const href = panelLink(item.url);
+                    if (!href) continue;
+                    const link = document.createElement('a');
+                    link.className = 'hdr-search__res';
+                    link.href = href;
+                    const title = document.createElement('strong');
+                    title.textContent = item.title;
+                    link.append(title);
+                    if (item.sub) {
+                        const context = document.createElement('small');
+                        context.textContent = item.sub;
+                        link.append(context);
+                    }
+                    if (item.description) {
+                        const description = document.createElement('span');
+                        description.textContent = item.description;
+                        link.append(description);
+                    }
+                    section.append(link);
+                    count++;
+                }
+                if (section.childElementCount > 1) output.append(section);
+            }
+            results.replaceChildren(output);
+            return count;
+        }
+
+        async function searchAll(query) {
+            timer = null;
+            const request = new AbortController();
+            pending = request;
+            try {
+                const response = await fetch('index.php?ajax=search', {
+                    method: 'POST', credentials: 'same-origin', signal: request.signal,
+                    body: new URLSearchParams({q: query, _csrf: input.dataset.searchCsrf}),
+                    headers: {'Accept': 'application/json'},
+                });
+                if (!response.ok) throw new Error('Search request failed');
+                const data = await response.json();
+                if (pending !== request) return;
+                if (!data?.ok) {
+                    status.textContent = 'جست‌وجوی سراسری در دسترس نیست.';
+                    return;
+                }
+                const count = render(Array.isArray(data.groups) ? data.groups : []);
+                status.textContent = count ? number.format(count) + ' نتیجه پیدا شد.' : 'نتیجه‌ای پیدا نشد.';
+            } catch {
+                if (pending === request) status.textContent = 'جست‌وجو انجام نشد. برای تلاش دوباره Enter را بزنید.';
+            } finally {
+                if (pending === request) {
+                    pending = null;
+                    results.setAttribute('aria-busy', 'false');
+                }
+            }
+        }
+
+        function update(immediately = false) {
+            clearTimeout(timer);
+            timer = null;
+            pending?.abort();
+            pending = null;
+            results.replaceChildren();
+            results.setAttribute('aria-busy', 'false');
+            drafts[scope] = input.value;
+            clear.hidden = input.value === '';
+            const query = input.value.trim();
+            const active = query.length >= 2 || /^[0-9۰-۹٠-٩]$/.test(query);
+            quick.hidden = active;
+            status.textContent = '';
+            if (!active) return;
+            if (scope === 'tools') {
+                const matches = rankedTools(normalize(query));
+                render([{label: 'ابزارها و تنظیمات', items: matches.slice(0, 6).map(item => ({...item, sub: item.group + ' · ' + item.section}))}]);
+                status.textContent = !tools ? 'فهرست ابزارها در دسترس نیست.'
+                    : matches.length > 6 ? '۶ مورد از ' + number.format(matches.length) + ' ابزار منطبق' : toolCount(matches.length);
+                return;
+            }
+            results.setAttribute('aria-busy', 'true');
+            status.textContent = 'در حال جست‌وجو…';
+            if (immediately) searchAll(query);
+            else timer = setTimeout(() => searchAll(query), 250);
+        }
+
+        function open() {
+            popup.hidden = false;
+            wrap.classList.add('is-open');
+        }
+        function closeSearch() {
+            popup.hidden = true;
+            wrap.classList.remove('is-open', 'is-mobile-open');
+            mobileButton.setAttribute('aria-expanded', 'false');
+        }
+        mobileButton.addEventListener('click', () => {
+            if (wrap.classList.contains('is-mobile-open')) {
+                closeSearch();
+                return;
+            }
+            wrap.classList.add('is-mobile-open');
+            mobileButton.setAttribute('aria-expanded', 'true');
+            open();
+            input.focus({preventScroll: true});
+        });
+        small.addEventListener('change', () => {
+            const hadFocus = wrap.contains(document.activeElement);
+            closeSearch();
+            if (small.matches && hadFocus) mobileButton.focus();
+        });
+        input.addEventListener('focus', open);
+        input.addEventListener('click', open);
+        input.addEventListener('input', event => { if (!event.isComposing) { open(); update(); } });
+        clear.addEventListener('click', () => {
+            input.value = '';
+            input.focus();
+            update();
+        });
+        wrap.addEventListener('change', event => {
+            if (event.target.name !== 'panel-search-scope') return;
+            scope = event.target.value;
+            input.value = drafts[scope];
+            input.placeholder = scope === 'tools' ? 'نام ابزار یا تنظیمات…' : 'عبارت جست‌وجوی سراسری…';
+            help.textContent = scope === 'tools' ? 'جست‌وجوی نام و کاربرد ابزارهای در دسترس' : 'عبارت جست‌وجو برای یافتن نتایج مجاز به سرور فرستاده می‌شود.';
+            update();
+        });
+        wrap.addEventListener('focusout', event => {
+            if (!wrap.contains(event.relatedTarget) && event.relatedTarget !== mobileButton) closeSearch();
+        });
+        document.addEventListener('pointerdown', event => {
+            if (!wrap.contains(event.target) && !mobileButton.contains(event.target)) closeSearch();
+        });
+        wrap.addEventListener('keydown', event => {
+            if (event.isComposing) return;
+            if (event.key === 'Escape' && !popup.hidden) {
+                event.preventDefault();
+                (small.matches ? mobileButton : input).focus({preventScroll: true});
+                closeSearch();
+                return;
+            }
+            const links = Array.from((quick.hidden ? results : quick).querySelectorAll('a[href]'));
+            const index = links.indexOf(event.target);
+            if (event.target === input && event.key === 'Enter' && !quick.hidden) return;
+            if (event.target === input && event.key === 'Enter') {
+                event.preventDefault();
+                open();
+                if (links.length) links[0].click();
+                else if (scope === 'all' && !pending) update(true);
+            } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && links.length && (event.target === input || index >= 0)) {
+                event.preventDefault();
+                open();
+                const next = event.key === 'ArrowDown' ? index + 1 : (index < 0 ? links.length - 1 : index - 1);
+                (links[next] || input).focus();
+            }
+        });
+    }
+
+    function mountDirectorySearch() {
+        const filter = document.querySelector('[data-tool-filter]');
+        if (!filter || !tools) return;
+        const directory = filter.closest('.panel-directory');
+        const search = filter.closest('[data-tool-search]');
+        const status = search.querySelector('[data-tool-status]');
+        const reset = search.querySelector('[data-tool-reset]');
+        const overview = Boolean(directory.querySelector('[data-tool-overview]'));
+        const groups = Array.from(directory.querySelectorAll('[data-tool-group]'), card => ({
+            card, rows: Array.from(card.querySelectorAll('[data-tool-url]')),
+        }));
+        function applyFilter() {
+            const query = normalize(filter.value);
+            const ranks = new Map(rankedTools(query).map((item, position) => [item.url, position]));
+            directory.classList.toggle('is-filtered', Boolean(query));
+            const focused = document.activeElement;
+            let count = 0;
+            for (const {card, rows} of groups) {
+                let matches = 0;
+                const order = query ? [...rows].sort((a, b) => (ranks.get(a.dataset.toolUrl) ?? Infinity) - (ranks.get(b.dataset.toolUrl) ?? Infinity)) : rows;
+                const list = card.querySelector('ul');
+                order.forEach((row, position) => {
+                    row.hidden = query ? !ranks.has(row.dataset.toolUrl) : overview && position >= 3;
+                    if (!row.hidden) matches++;
+                    if (list.children[position] !== row) list.insertBefore(row, list.children[position]);
+                });
+                count += matches;
+                card.hidden = query !== '' && !matches;
+            }
+            if (directory.contains(focused) && focused !== filter) {
+                (focused.closest('[hidden]') ? filter : focused).focus({preventScroll: true});
+            }
+            reset.hidden = filter.value === '';
+            status.textContent = query ? toolCount(count) : '';
+        }
+        function clearFilter() {
+            filter.value = '';
+            filter.focus();
+            applyFilter();
+        }
+        search.hidden = false;
+        filter.addEventListener('input', event => { if (!event.isComposing) applyFilter(); });
+        filter.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !event.isComposing && filter.value) {
+                event.preventDefault();
+                clearFilter();
+            }
+        });
+        reset.addEventListener('click', clearFilter);
+        window.addEventListener('pageshow', applyFilter);
+        applyFilter();
+    }
+
+    mountHeaderSearch();
+    mountDirectorySearch();
 })();

@@ -65,24 +65,31 @@ if ($key === 'finance' && $area !== null) {
         <?php if ($area !== null || $invalid): ?><a href="workspace.php" class="text-link"><?= Icons::icon('arrow-right') ?> همهٔ ابزارها</a><?php endif; ?>
         <div class="panel-directory__toolbar">
             <h1><?= Icons::icon($area[1] ?? 'grid') ?> <?= $escape($title) ?></h1>
-            <?php if (!$invalid && $area === null): ?>
-                <label class="panel-tool-filter" hidden>
-                    <?= Icons::icon('filter') ?>
-                    <input type="search" data-tool-filter aria-label="فیلتر ابزارها" placeholder="فیلتر بر اساس نام یا کاربرد ابزار" autocomplete="off">
-                </label>
-            <?php endif; ?>
         </div>
+        <?php if (!$invalid): ?>
+            <div class="panel-tool-search" role="search" aria-label="فیلتر فهرست ابزارها" data-tool-search hidden>
+                <label for="directory-search"><?= $area === null ? 'فیلتر ابزارها و تنظیمات' : 'فیلتر ابزارهای این بخش' ?></label>
+                <div class="panel-tool-search__controls">
+                    <div class="panel-tool-filter">
+                        <?= Icons::icon('filter') ?>
+                        <input type="search" id="directory-search" data-tool-filter placeholder="نام یا کاربرد ابزار…" autocomplete="off"
+                            aria-controls="panel-tool-results">
+                    </div>
+                    <button class="panel-tool-reset" type="button" data-tool-reset hidden>پاک کردن فیلتر</button>
+                </div>
+                <p data-tool-status role="status" aria-atomic="true"></p>
+            </div>
+        <?php endif; ?>
     </header>
     <?php if ($invalid): ?>
         <p class="card" role="status">این بخش در دسترس نیست.</p>
     <?php elseif ($area === null): ?>
-        <p data-tool-status role="status" aria-live="polite"></p>
-        <div class="panel-directory__grid">
+        <div class="panel-directory__grid" id="panel-tool-results" data-tool-overview>
             <?php foreach ($areas as $areaKey => [$name, $icon, $sections]):
                 $url = 'workspace.php?area=' . rawurlencode($areaKey);
                 $items = array_merge(...array_values($sections));
             ?>
-                <section class="card panel-tool-group" data-tool-group="<?= $escape($name) ?>">
+                <section class="card panel-tool-group" data-tool-group>
                     <h2><a href="<?= $escape($url) ?>" class="panel-tool-title">
                         <span class="panel-directory__icon"><?= Icons::icon($icon) ?></span>
                         <?= $escape($name) ?>
@@ -90,8 +97,8 @@ if ($key === 'finance' && $area !== null) {
                     </a></h2>
                     <ul>
                         <?php foreach ($items as $index => [$toolUrl, $label, , $description]): ?>
-                            <li class="panel-tool-row" data-tool-text="<?= $escape($label . ' ' . $description) ?>"<?= $index >= 3 ? ' hidden' : '' ?>>
-                                <a href="<?= $escape($toolUrl) ?>"><?= $escape($label) ?></a>
+                            <li class="panel-tool-row" data-tool-url="<?= $escape($toolUrl) ?>"<?= $index >= 3 ? ' hidden' : '' ?>>
+                                <a href="<?= $escape($toolUrl) ?>"><strong><?= $escape($label) ?></strong><small><?= $escape($description) ?></small></a>
                                 <?= $favoriteButton($toolUrl, $label) ?>
                             </li>
                         <?php endforeach; ?>
@@ -103,13 +110,13 @@ if ($key === 'finance' && $area !== null) {
             <?php endforeach; ?>
         </div>
     <?php else: ?>
-        <div class="panel-directory__sections">
+        <div class="panel-directory__sections" id="panel-tool-results">
             <?php foreach ($area[2] as $sectionTitle => $items): ?>
-                <section class="card panel-directory__section">
+                <section class="card panel-directory__section" data-tool-group>
                     <h2><?= $escape($sectionTitle) ?></h2>
                     <ul>
                         <?php foreach ($items as [$url, $label, $icon, $description]): ?>
-                            <li class="panel-tool-row"><a href="<?= $escape($url) ?>">
+                            <li class="panel-tool-row" data-tool-url="<?= $escape($url) ?>"><a href="<?= $escape($url) ?>">
                                 <span class="panel-directory__icon"><?= Icons::icon($icon) ?></span>
                                 <span><strong><?= $escape($label) ?></strong>
                                     <?php if (!empty($queueCounts[$url])): ?><span class="aw-status" data-state="pending"><?= Pagination::fx_persian_num($queueCounts[$url]) ?> در انتظار</span><?php endif; ?>
