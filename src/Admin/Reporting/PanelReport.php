@@ -14,9 +14,11 @@ use Throwable;
 
 final class PanelReport
 {
+    public const AGGREGATE_ONLY = 'گزارش ثبت‌نام تا خرید فقط به‌صورت خلاصه نمایش داده می‌شود.';
+
     public const TABS = [
         'sales' => 'فروش اشتراک', 'manual_sales' => 'فروش دستی', 'payments' => 'پرداخت‌ها', 'wallet' => 'کیف پول',
-        'users' => 'عضویت کاربران', 'activity' => 'رویدادها',
+        'users' => 'عضویت کاربران', 'activity' => 'رویدادها', 'cohorts' => 'ثبت‌نام تا خرید',
     ];
     public const PRESETS = ['7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', '90' => '۹۰ روز اخیر', 'custom' => 'بازهٔ دلخواه'];
     public const MANUAL_VIEWS = ['booked' => 'فروش ثبت‌شده', 'collected' => 'وصولی خالص', 'unpaid' => 'ماندهٔ پرداخت‌نشده'];
@@ -39,8 +41,8 @@ final class PanelReport
             throw new InvalidArgumentException('یک بازهٔ معتبر تا امروز و حداکثر ۳۶۶ روز انتخاب کنید.');
         }
 
-        $dimension = $input['dimension'] ?? '';
-        $kind = $input['kind'] ?? '';
+        $dimension = $tab === 'cohorts' ? '' : ($input['dimension'] ?? '');
+        $kind = $tab === 'cohorts' ? '' : ($input['kind'] ?? '');
         if (!is_string($dimension) || mb_strlen($dimension) > 250 || !is_string($kind) || mb_strlen($kind) > 200) {
             throw new InvalidArgumentException('مقدار فیلتر معتبر نیست.');
         }
@@ -82,6 +84,12 @@ final class PanelReport
 
     public static function load(PDO $pdo, array $filter, ?int $recordPage = null, string $recordScope = ''): array
     {
+        if ($filter['tab'] === 'cohorts') {
+            if ($recordPage !== null) {
+                throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+            }
+            return ['cohorts' => CustomerCohortReport::load($pdo, $filter['from'], $filter['to'])];
+        }
         [$source, $labels, $amountLabel, $dimensionLabel] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');
         $region = 'event_at >= ? AND event_at < ?';
         $range = [$filter['start'], $filter['end']];
@@ -164,6 +172,9 @@ final class PanelReport
 
     public static function downloadRecords(PDO $pdo, array $filter, string $scope): never
     {
+        if ($filter['tab'] === 'cohorts') {
+            throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+        }
         [$source] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');
         [$query, $params] = self::recordQuery($source, $filter, $scope);
         $buffered = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
@@ -234,6 +245,9 @@ final class PanelReport
 
     public static function downloadCsv(array $filter, array $report): never
     {
+        if ($filter['tab'] === 'cohorts') {
+            throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+        }
         $filename = 'faoxima-' . $filter['tab'] . '-' . $filter['from']->format('Y-m-d') . '.csv';
         $output = fopen('php://output', 'wb');
         header('Content-Type: text/csv; charset=utf-8');

@@ -18,11 +18,20 @@ function orderSame(mixed $expected, mixed $actual, string $case): void
 
 final class OrderFixturePdo extends PDO
 {
+    public array $queries = [];
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
+        $this->queries[] = $query;
         $query = preg_replace('/CONVERT\(([^()]+) USING utf8mb4\) COLLATE utf8mb4_unicode_ci/', 'CAST($1 AS TEXT) COLLATE NOCASE', $query);
         $query = str_replace(['LEFT(', 'BINARY username', 'BINARY id_invoice'], ['FIXTURE_LEFT(', 'username', 'id_invoice'], $query);
         return parent::prepare($query, $options);
+    }
+
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        $this->queries[] = $query;
+        return parent::query($query, $fetchMode, ...$fetchModeArgs);
     }
 }
 
@@ -36,6 +45,8 @@ function orderFixtureDatabase(): PDO
     $pdo->sqliteCreateFunction('FIXTURE_LEFT', static fn (string $value, int $count): string => substr($value, 0, $count), 2);
     $pdo->sqliteCreateFunction('SHA2', static fn (string $value, int $bits): string => hash("sha$bits", $value), 2);
     $pdo->sqliteCreateFunction('UNIX_TIMESTAMP', static fn (?string $value): int|false => strtotime($value ?? ''), 1);
+    $pdo->sqliteCreateFunction('FROM_UNIXTIME', static fn (int $value): int => $value, 1);
+    $pdo->sqliteCreateFunction('STR_TO_DATE', static fn (?string $value, string $format): int|false => strtotime($value ?? ''), 2);
     $pdo->exec(<<<'SQL'
         CREATE TABLE admin (
             id_admin TEXT, username TEXT, rule TEXT, password_hash TEXT, iplogin TEXT, last_ticket_seen INTEGER
@@ -59,7 +70,8 @@ function orderFixtureDatabase(): PDO
             ('order-active', '303', 'existing', 'active', 'پلن ماهانه', '', '0', '1750000060', 'تهران', '20', 'GB', '30', '{}'),
             ('order-pending', '303', 'waiting', 'pending', 'پلن نمونه', '', NULL, '1750000080', 'تهران', '20', 'GB', '30', '{}'),
             ('order-unknown', '303', 'نام <b>نمونه</b>', '<b>custom-state</b>', 'پلن نمونه', '', NULL, '1750000070', 'تهران', '20', 'GB', '30', '{}'),
-            ('order-unpaid', '303', 'unpaid', 'unpaid', 'پلن نمونه', '', '2500', '1750000010', 'تهران', '20', 'GB', '30', '{}');
+            ('order-unpaid', '303', 'unpaid', 'unpaid', 'پلن نمونه', '', '2500', '1750000010', 'تهران', '20', 'GB', '30', '{}'),
+            ('10', '909', 'second-page', 'paid', 'پلن نمونه', '', '3000', '1750000000', 'شیراز', '20', 'GB', '30', '{}');
         CREATE TABLE service_other (id INTEGER, id_user TEXT, username TEXT, type TEXT, status TEXT, price TEXT, time TEXT, value TEXT);
         INSERT INTO service_other VALUES
             (41, '404', 'renewal-41', 'extend_user', 'paid', '9000.5', '1750000050', '{}'),
@@ -130,7 +142,7 @@ function orderPrepareWeb(string $root): void
     file_put_contents($root . '/.core015-fixture', '');
 }
 
-function orderWebPage(string $root, string $page): void
+function orderWebPage(string $root, string $page): array
 {
     if (!is_file($root . '/.core015-fixture') || !in_array($page, ['invoice.php', 'service.php'], true)) {
         throw new RuntimeException('The web fixture serves only its prepared administration pages.');
@@ -138,6 +150,12 @@ function orderWebPage(string $root, string $page): void
     class_alias(OrderFixtureAdGate::class, Faoxima\Admin\Web\Support\AdRedirect::class);
     $_SERVER['SCRIPT_NAME'] = '/panel/' . $page;
     require $root . '/panel/' . $page;
+    return $pdo->queries;
+}
+
+// Other fixture regressions can import these helpers without running the CLI or web entry points.
+if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+    return;
 }
 
 if (PHP_SAPI === 'cli-server') {
@@ -168,23 +186,33 @@ if (($argv[1] ?? '') === '--prepare-web') {
     orderPrepareWeb($argv[2]);
     exit(0);
 }
-if (($argv[1] ?? '') === '--page') {
+if (in_array($argv[1] ?? '', ['--page', '--inspect-page'], true)) {
     $_SERVER['REQUEST_METHOD'] = 'GET';
     $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
     parse_str($argv[5] ?? '', $_GET);
     session_save_path($argv[2]);
     orderFixtureSession($argv[4]);
-    orderWebPage($argv[2], $argv[3]);
+    if (($_GET['lookup'] ?? '') === 'fixture-private' && $argv[4] === 'admin') {
+        $_SESSION['invoice_service_lookups']['fixture-private'] = ['term' => 'order:41', 'until' => time() + 60];
+    }
+    if ($argv[1] === '--inspect-page') {
+        ob_start();
+    }
+    $queries = orderWebPage($argv[2], $argv[3]);
+    if ($argv[1] === '--inspect-page') {
+        $html = ob_get_clean();
+        echo json_encode(['html' => $html, 'queries' => $queries], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    }
     session_destroy();
     exit(0);
 }
 
-function orderCapture(): array
+function orderCapture(?array $views = null): array
 {
     $root = sys_get_temp_dir() . '/core015-' . bin2hex(random_bytes(6));
     orderPrepareWeb($root);
     try {
-        $output = [
+        $output = $views !== null ? [] : [
             'telegram-purchase' => orderTelegram('oadm_d:i:41:buy:t:d:1'),
             'telegram-renewal' => orderTelegram('oadm_d:o:41:renew:t:d:1'),
             'telegram-extras' => orderTelegram('oadm:extra:t:d:1'),
@@ -192,14 +220,15 @@ function orderCapture(): array
             'telegram-unknown' => orderTelegram('oadm_d:i:order-unknown:buy:t:d:1'),
             'telegram-open' => orderTelegram('oadm:open:t:d:1'),
         ];
-        foreach ([
+        foreach ($views ?? [
             'purchases' => ['invoice.php', 'admin', ''],
             'operations' => ['service.php', 'admin', ''],
             'renewals' => ['service.php', 'admin', 'status=extend_user'],
             'open' => ['service.php', 'admin', 'state=open'],
             'staff' => ['service.php', 'staff', ''],
         ] as $key => $args) {
-            $process = proc_open([PHP_BINARY, __FILE__, '--page', $root, ...$args], [1 => ['pipe', 'w']], $pipes);
+            $mode = $views === null ? '--page' : '--inspect-page';
+            $process = proc_open([PHP_BINARY, __FILE__, $mode, $root, ...$args], [1 => ['pipe', 'w']], $pipes);
             if (!is_resource($process)) {
                 throw new RuntimeException('Unable to render a fixture page.');
             }

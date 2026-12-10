@@ -167,8 +167,9 @@
             font-weight: 650;
         }
         .offer h3 { font-size: 1.16rem; }
-        .offer-description { margin: 0; color: var(--muted); }
-        .offer dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 0; padding-block-start: 12px; border-block-start: 1px solid var(--border); }
+        .offer h3, .offer-description, .plan-dialog h2, .plan-dialog p, .plan-dialog dd { overflow-wrap: anywhere; }
+        .offer-description, .catalog-empty { margin: 0; color: var(--muted); }
+        .offer dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 4px 0 0; padding-block-start: 12px; border-block-start: 1px solid var(--border); }
         .offer dt { color: var(--muted); font-size: .85rem; }
         .offer dd { margin: 3px 0 0; font-weight: 680; overflow-wrap: anywhere; }
         .offer-action { justify-self: start; color: var(--on-tint); background: var(--tint); }
@@ -223,7 +224,11 @@
                 <div class="choices" role="group" aria-label="Storefront example">
                     <button type="button" data-preview="amber" lang="fa" dir="rtl" aria-pressed="false">کهربا</button>
                     <button type="button" data-preview="jade" aria-pressed="false">Jade</button>
-                    <button type="button" data-preview="neutral" aria-label="Unavailable preview" aria-pressed="false">Unavailable</button>
+                </div>
+                <div class="choices" role="group" aria-label="Availability examples">
+                    <button type="button" data-preview="draft" aria-label="Draft preview" aria-pressed="false">Draft</button>
+                    <button type="button" data-preview="unknown" aria-label="Unknown preview" aria-pressed="false">Unknown</button>
+                    <button type="button" data-preview="unavailable" aria-label="Unavailable preview" aria-pressed="false">Unavailable</button>
                 </div>
                 <div class="choices" role="group" aria-label="Theme preview">
                     <button type="button" data-mode="light" aria-pressed="false">Light</button>
@@ -240,6 +245,7 @@
             </div>
             <section id="catalog" class="catalog" aria-labelledby="catalog-title" hidden>
                 <h2 id="catalog-title"></h2>
+                <p id="catalog-empty" class="catalog-empty" hidden></p>
                 <ul id="offer-grid" class="offer-grid" role="list"></ul>
             </section>
         </main>
@@ -269,46 +275,21 @@
             </article>
         </li>
     </template>
+    <script id="storefront-data" type="application/json">{}</script>
     <script>
         'use strict';
 
-        // Fixed examples of the proposed PLAT-009 projection and separate display strings.
-        const examples = {
-            amber: {
-                store: {
-                    schema_version: 1, store_id: 'store-fixture-amber', brand_revision: 'brand-fixture-a2',
-                    locale: 'fa', direction: 'rtl', name: 'فروشگاه کهربا', short_label: 'کهربا',
-                    theme: { mode: 'dark', accent: '#d49b58' }, logo: { kind: 'initials', mark: 'ک' }, support: null,
-                },
-                catalog: {
-                    title: 'طرح‌های نمونه', intro: 'سه طرح نمایشی با جزئیات ساختگی برای نمونهٔ فارسی.',
-                    term: 'دورهٔ نمونه', allowance: 'سهمیهٔ نمونه',
-                    loading: 'در حال بارگذاری فروشگاه', loadingDetail: 'طرح‌های نمونه در حال آماده‌شدن‌اند.',
-                    details: 'جزئیات طرح', close: 'بازگشت به طرح‌ها', note: 'این طرح فقط برای پیش‌نمایش است.',
-                    offers: [
-                        { name: 'آغاز کهربا', label: 'سبک', description: 'برای یک مسیر کوتاه در نمونهٔ فروشگاه.', term: 'دورهٔ آفتاب', allowance: 'یک پیمانه' },
-                        { name: 'گام کهربا', label: 'منظم', description: 'برای نمایش یک انتخاب با جزئیات بیشتر.', term: 'دورهٔ سپیده', allowance: 'دو پیمانه' },
-                        { name: 'گسترهٔ کهربا', label: 'گسترده', description: 'برای نمایش طرحی با نام و سهمیهٔ متفاوت.', term: 'دورهٔ افق', allowance: 'سه پیمانه' },
-                    ],
-                },
+        const examples = JSON.parse(document.querySelector('#storefront-data').textContent);
+        const labels = {
+            fa: {
+                term: 'دورهٔ نمونه', allowance: 'سهمیهٔ نمونه', empty: 'در این نمونه طرحی وجود ندارد.',
+                loading: 'در حال بارگذاری فروشگاه', loadingDetail: 'طرح‌های نمونه در حال آماده‌شدن‌اند.',
+                details: 'جزئیات طرح', close: 'بازگشت به طرح‌ها', note: 'این طرح فقط برای پیش‌نمایش است.',
             },
-            jade: {
-                store: {
-                    schema_version: 1, store_id: 'store-fixture-jade', brand_revision: 'brand-fixture-b1',
-                    locale: 'en', direction: 'ltr', name: 'Jade Store', short_label: 'Jade',
-                    theme: { mode: 'light', accent: '#397456' }, logo: { kind: 'initials', mark: 'J' }, support: null,
-                },
-                catalog: {
-                    title: 'Sample plans', intro: 'Three invented plans for the English storefront example.',
-                    term: 'Sample term', allowance: 'Sample allowance',
-                    loading: 'Loading storefront', loadingDetail: 'Preparing the sample plans.',
-                    details: 'Plan details', close: 'Back to plans', note: 'This plan is available for preview only.',
-                    offers: [
-                        { name: 'Jade Starter', label: 'Light use', description: 'A small bundle for a short visit.', term: 'Fern interval', allowance: 'One bundle' },
-                        { name: 'Jade Trail', label: 'Regular use', description: 'A balanced option for an extended visit.', term: 'Grove interval', allowance: 'Two bundles' },
-                        { name: 'Jade Canopy', label: 'Extended use', description: 'A larger bundle with a different example term.', term: 'Canopy interval', allowance: 'Three bundles' },
-                    ],
-                },
+            en: {
+                term: 'Sample term', allowance: 'Sample allowance', empty: 'There are no plans in this example.',
+                loading: 'Loading storefront', loadingDetail: 'Preparing the sample plans.',
+                details: 'Plan details', close: 'Back to plans', note: 'This plan is available for preview only.',
             },
         };
         const root = document.documentElement;
@@ -319,6 +300,7 @@
         const mark = document.querySelector('#store-mark');
         const catalog = document.querySelector('#catalog');
         const catalogTitle = document.querySelector('#catalog-title');
+        const catalogEmpty = document.querySelector('#catalog-empty');
         const grid = document.querySelector('#offer-grid');
         const template = document.querySelector('#offer-template');
         const details = document.querySelector('#plan-details');
@@ -383,12 +365,15 @@
             mark.hidden = true;
             catalog.hidden = true;
             catalogTitle.textContent = '';
+            catalogEmpty.textContent = '';
+            catalogEmpty.hidden = true;
             grid.replaceChildren();
             hero.setAttribute('aria-busy', String(busy));
             announcement.textContent = title;
         }
 
         function renderStore(key, store, sampleCatalog) {
+            const copy = labels[store.locale];
             root.dataset.brand = key;
             root.style.setProperty('--brand-accent', store.theme.accent);
             main.dataset.storeId = store.store_id;
@@ -398,32 +383,37 @@
             mark.textContent = store.logo.mark;
             mark.hidden = false;
             catalogTitle.textContent = sampleCatalog.title;
-            grid.replaceChildren(...sampleCatalog.offers.map((offer, index) => renderOffer(offer, sampleCatalog, index)));
+            catalogEmpty.hidden = sampleCatalog.offers.length > 0;
+            catalogEmpty.textContent = catalogEmpty.hidden ? '' : copy.empty;
+            grid.replaceChildren(...sampleCatalog.offers.map((offer, index) => renderOffer(offer, copy, index)));
             catalog.hidden = false;
             hero.setAttribute('aria-busy', 'false');
             announcement.textContent = store.name;
         }
 
         function showPreview(key) {
-            const { store, catalog: sampleCatalog } = examples[key] ?? {};
+            const example = Object.hasOwn(examples, key) ? examples[key] : null;
+            const store = example?.store;
+            const copy = store?.schema_version === 1 ? labels[store.locale] : null;
             clearTimeout(pendingLoad);
             detailTrigger = null;
             if (details.open) details.close();
-            root.lang = store?.locale ?? 'en';
-            root.dir = store?.direction ?? 'ltr';
-            setTheme(store?.theme.mode ?? 'light');
+            for (const element of details.querySelectorAll('h2, p, dt, dd, .offer-tag, button')) element.textContent = '';
+            root.lang = copy ? store.locale : 'en';
+            root.dir = copy ? store.direction : 'ltr';
+            setTheme(copy ? store.theme.mode : 'light');
             for (const button of brandButtons) {
                 button.setAttribute('aria-pressed', String(button.dataset.preview === key));
             }
 
-            if (!store) {
+            if (!copy) {
                 renderMessage('Storefront unavailable', 'No storefront information is available for this example.', false);
                 return;
             }
 
-            renderMessage(sampleCatalog.loading, sampleCatalog.loadingDetail, true);
+            renderMessage(copy.loading, copy.loadingDetail, true);
             // The delay gives reviewers a local loading state without a transport request.
-            pendingLoad = setTimeout(() => renderStore(key, store, sampleCatalog), 220);
+            pendingLoad = setTimeout(() => renderStore(key, store, example.catalog), 220);
         }
 
         closeDetails.addEventListener('click', () => details.close());
@@ -433,7 +423,16 @@
         });
         for (const button of brandButtons) button.addEventListener('click', () => showPreview(button.dataset.preview));
         for (const button of themeButtons) button.addEventListener('click', () => setTheme(button.dataset.mode));
-        showPreview('amber');
+        if (examples.amber) {
+            for (const button of brandButtons) {
+                const store = examples[button.dataset.preview]?.store;
+                if (store) button.textContent = store.short_label ?? store.name;
+            }
+            showPreview('amber');
+        } else {
+            for (const button of [...brandButtons, ...themeButtons]) button.disabled = true;
+            renderMessage('Preview data is missing', 'Generate the offline file with the storefront fixture runner.', false);
+        }
     </script>
 </body>
 </html>
