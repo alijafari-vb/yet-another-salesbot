@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P6 substantial roadmap packages milestone 8",
+  "phase": "P1-P6 substantial roadmap packages milestone 9",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5085,7 +5085,7 @@
       "id": "CORE-023",
       "role": "A1",
       "branch": "agent/a1/CORE-023",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5122,7 +5122,7 @@
       "id": "REL-023",
       "role": "A2",
       "branch": "agent/a2/REL-023",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5159,7 +5159,7 @@
       "id": "PLAT-023",
       "role": "A3",
       "branch": "agent/a3/PLAT-023",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5196,7 +5196,7 @@
       "id": "EXP-023",
       "role": "A4",
       "branch": "agent/a4/EXP-023",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5232,7 +5232,159 @@
       "card": "docs/coordination/tasks/EXP-023.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-024",
+      "role": "A1",
+      "branch": "agent/a1/CORE-024",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-016.md",
+        "docs/coordination/handoffs/CORE-023.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ReportViewContext.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/reports.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-024-report-context.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-024-report-context.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-024.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-024.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-024",
+      "role": "A2",
+      "branch": "agent/a2/REL-024",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-016.md",
+        "docs/coordination/handoffs/REL-023.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Web/Pages/ProviderDirectoryView.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/providers.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-024-provider-directory.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-024-provider-directory.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-024.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-024.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-024",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-024",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-016.md",
+        "docs/coordination/handoffs/PLAT-023.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Web/Pages/GuideDirectoryView.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/guides.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-024-guide-directory.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-024-guide-directory.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-024.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-024.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-024",
+      "role": "A4",
+      "branch": "agent/a4/EXP-024",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-016.md",
+        "docs/coordination/handoffs/EXP-023.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/trial-read-context.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/usertest.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-024-trial-read-context.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-024.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-024.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Milestone 7 admitted. Milestone 8 independent existing-product increments active only after protected SETUP-019 merge; no implicit commercial, tenant or release decision acceptance."
+  "note": "Milestone 8 admitted. Milestone 9 independent existing-product increments active only after protected SETUP-020 merge; no implicit commercial, tenant or release decision acceptance."
 }
