@@ -7,10 +7,10 @@ const REACTION_EMOJI = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const mediaData = new WeakMap();
 
 function statusMeta(status, open) {
-    if (!open || status === 'close') return { text: 'بسته', cls: 'tk-status-closed', ic: 'check' };
-    if (status === 'Unseen' || status === 'Customerresponse') return { text: 'در انتظار پاسخ', cls: 'tk-status-waiting', ic: 'clock' };
-    if (status === 'Answered') return { text: 'پاسخ داده شد', cls: 'tk-status-answered', ic: 'check' };
-    return { text: 'باز', cls: 'tk-status-waiting', ic: 'info' };
+    if (!open || status === 'close') return { key: 'closed', text: 'بسته', cls: 'tk-status-closed', ic: 'check' };
+    if (status === 'Unseen' || status === 'Customerresponse') return { key: 'waiting', text: 'در انتظار پاسخ', cls: 'tk-status-waiting', ic: 'clock' };
+    if (status === 'Answered') return { key: 'answered', text: 'پاسخ داده شد', cls: 'tk-status-answered', ic: 'check' };
+    return { key: 'open', text: 'باز', cls: 'tk-status-waiting', ic: 'info' };
 }
 
 function fmtJalaliParts(raw) {
@@ -172,8 +172,7 @@ function wireAddFile(wrapId, btnId) {
     updateAddButton();
 }
 
-function ticketRowHtml(t) {
-    const meta = statusMeta(t.status, t.open);
+function ticketRowHtml(t, meta) {
     const title = t.subject && t.subject !== '' ? t.subject : t.department;
     const { date, time } = fmtJalaliParts(t.last_time);
     return `
@@ -190,24 +189,31 @@ function ticketRowHtml(t) {
     `;
 }
 
-export async function tickets(view) {
+export function tickets(view) {
+    if (!view.isConnected) return;
     let page = 1;
     const limit = 4;
-    let totalPages = 1;
+    let totalPages = 0;
+    let requestSeq = 0;
+    let loading = false;
+    let rows = [];
+    let filter;
 
     view.innerHTML = `
-        <article class="support-page">
+        <article class="support-page ticket-list-page">
             <div class="support-content">
-                <header class="support-hero"><span>${icon('shield')}</span><div><small>ارتباط با پشتیبانی</small><h1>کنارت هستیم.</h1><p>سؤال یا مشکلت را از همین‌جا پیگیری کن.</p></div></header><div class="tk-list-heading"><h2>گفتگوهای تو</h2><a href="#/tickets/new" class="btn btn-primary">${icon('plus')} تیکت جدید</a></div>
-                <div id="tk-list" class="list mt-sm">${skeletonList(4)}</div>
+                <header class="support-hero"><span>${icon('shield')}</span><div><small>ارتباط با پشتیبانی</small><h1>کنارت هستیم.</h1><p>سؤال یا مشکلت را از همین‌جا پیگیری کن.</p></div></header>
+                <div class="tk-list-heading"><h2 id="tk-list-title" tabindex="-1">گفتگوهای تو</h2><a href="#/tickets/new" class="btn btn-primary">${icon('plus')} تیکت جدید</a></div>
+                <section id="tk-page-filter" class="tk-page-filter journey-panel" aria-label="وضعیت تیکت‌های این صفحه" hidden></section>
+                <p id="tk-list-status" class="tk-list-status" role="status" aria-atomic="true" dir="rtl"></p>
+                <div id="tk-list" class="list" aria-busy="true"></div>
+                <div id="tk-filter-empty" class="empty" hidden></div>
 
-                <div class="pager hidden" id="tk-pager">
-                    <button class="btn btn-ghost" id="tk-prev">${icon('chevronRight', 'class="ico ico-leading"')}قبلی</button>
-                    <span class="pager-info" id="tk-pager-info"></span>
-                    <button class="btn btn-ghost" id="tk-next">بعدی${icon('chevronLeft', 'class="ico ico-trailing"')}</button>
-                </div>
-
-
+                <nav class="pager" id="tk-pager" aria-label="صفحه‌بندی تیکت‌ها" hidden>
+                    <button type="button" class="btn btn-ghost" id="tk-prev">${icon('chevronRight', 'class="ico ico-leading"')}قبلی</button>
+                    <span class="pager-info" id="tk-pager-info" dir="rtl"></span>
+                    <button type="button" class="btn btn-ghost" id="tk-next">بعدی${icon('chevronLeft', 'class="ico ico-trailing"')}</button>
+                </nav>
             </div>
         </article>
     `;
@@ -217,50 +223,88 @@ export async function tickets(view) {
     const $info = view.querySelector('#tk-pager-info');
     const $prev = view.querySelector('#tk-prev');
     const $next = view.querySelector('#tk-next');
+    const $title = view.querySelector('#tk-list-title');
+    const $status = view.querySelector('#tk-list-status');
 
-    async function load() {
+    function showCount(shown, total) {
+        $status.textContent = `${fmtNumber(shown)} از ${fmtNumber(total)} تیکت در این صفحه`;
+    }
+
+    function syncPager(showTotal) {
+        if (page === 1 && totalPages <= 1 && $pager.contains(document.activeElement)) $title.focus();
+        $pager.hidden = page === 1 && totalPages <= 1;
+        $info.textContent = showTotal && page <= totalPages
+            ? `صفحهٔ ${fmtNumber(page)} از ${fmtNumber(totalPages)}` : `صفحهٔ ${fmtNumber(page)}`;
+        $prev.setAttribute('aria-disabled', String(loading || page <= 1));
+        $next.setAttribute('aria-disabled', String(loading || page >= totalPages));
+    }
+
+    async function load(nextPage) {
+        if (loading || !view.isConnected) return;
+        const seq = ++requestSeq;
+        const current = () => seq === requestSeq && view.isConnected;
+        page = nextPage;
+        loading = true;
+        rows = [];
+        filter?.setRows(rows);
+        $status.textContent = 'در حال دریافت تیکت‌ها…';
+        $list.setAttribute('aria-busy', 'true');
         $list.innerHTML = skeletonList(4);
-        $pager.classList.add('hidden');
-
+        syncPager(false);
         try {
             const res = await call('tickets', { params: { page: String(page), limit: String(limit) } });
-            const items = res?.obj?.items || [];
+            if (!current()) return;
+            const items = Array.isArray(res?.obj?.items) ? res.obj.items : [];
             totalPages = Number(res?.obj?.total_pages) || 0;
-
+            loading = false;
             if (items.length === 0) {
                 $list.innerHTML = `
                     <div class="empty">
                         ${icon('info', 'class="ico ico-xxl ico-muted"')}
-                        <h3>تیکتی ندارید</h3>
-                        <p class="muted">برای ارتباط با پشتیبانی یک تیکت جدید بسازید.</p>
+                        <h3>${page === 1 ? 'تیکتی ندارید' : 'این صفحه تیکتی ندارد'}</h3>
+                        <p class="muted">${page === 1 ? 'برای ارتباط با پشتیبانی یک تیکت جدید بسازید.' : 'صفحهٔ قبلی را باز کنید.'}</p>
                     </div>
                 `;
-                return;
+            } else {
+                const meta = items.map(item => statusMeta(item.status, item.open));
+                $list.innerHTML = items.map((item, index) => ticketRowHtml(item, meta[index])).join('');
+                rows = Array.from($list.children, (element, index) => ({ element, status: meta[index].key }));
             }
-
-            $list.innerHTML = items.map(ticketRowHtml).join('');
-
-            if (totalPages > 1) {
-                $pager.classList.remove('hidden');
-                $info.textContent = `صفحه ${page} از ${totalPages}`;
-                $prev.disabled = page <= 1;
-                $next.disabled = page >= totalPages;
-            }
-        } catch (err) {
+            if (filter && rows.length) filter.setRows(rows);
+            else showCount(rows.length, rows.length);
+            syncPager(true);
+        } catch {
+            if (!current()) return;
+            loading = false;
+            $status.textContent = 'دریافت تیکت‌ها انجام نشد';
             $list.innerHTML = `
                 <div class="empty">
                     ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                     <h3>خطا در دریافت تیکت‌ها</h3>
-                    <p class="muted">${escapeHtml(err.message || '')}</p>
+                    <button type="button" class="btn btn-ghost" id="tk-retry">تلاش مجدد</button>
                 </div>
             `;
+            $list.querySelector('#tk-retry').addEventListener('click', () => {
+                $title.focus();
+                load(page);
+            });
+            syncPager(false);
+        } finally {
+            if (current()) $list.setAttribute('aria-busy', 'false');
         }
     }
 
-    $prev.addEventListener('click', () => { if (page > 1) { page--; load(); } });
-    $next.addEventListener('click', () => { if (page < totalPages) { page++; load(); } });
+    $prev.addEventListener('click', () => { if (page > 1) load(page - 1); });
+    $next.addEventListener('click', () => { if (page < totalPages) load(page + 1); });
 
-    await load();
+    import('../ticket-list-context.js?v=1').then(({ mountTicketListContext }) => {
+        if (!view.isConnected) return;
+        const statuses = ['Unseen', 'Answered', '', 'close'].map(status => statusMeta(status, true));
+        filter = mountTicketListContext(view, statuses, showCount);
+        filter.setRows(rows);
+    }).catch(error => console.warn('[tickets] page filter unavailable', error));
+    load(1);
+    return () => { ++requestSeq; };
 }
 
 export async function ticketNew(view, encodedOrder = '') {

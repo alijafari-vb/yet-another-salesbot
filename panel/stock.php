@@ -99,6 +99,7 @@ if (\Faoxima\Admin\Web\Pages\StockSearchResults::handle(
 }
 
 unset($adminWebPage);
+$showShelfDiscovery = !$selectedShelf && !$tableMissing && $shelves !== [];
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -363,6 +364,27 @@ unset($adminWebPage);
             }
         }
         .fx-page-stock .stock-grid { gap: 18px; align-items: start; }
+        <?php if ($showShelfDiscovery): ?>
+        .shelf-directory [hidden] { display: none !important; }
+        .shelf-discovery { margin-block-end: 1rem; padding: 1rem; border: 1px solid var(--border-mid); border-radius: 1rem; background: var(--surface-1); }
+        .shelf-discovery h2 { margin: 0; color: var(--text-main); font-size: 1rem; }
+        .shelf-discovery p { margin: .35rem 0 0; color: var(--text-muted); font-size: .82rem; }
+        .shelf-discovery__controls { display: grid; grid-template-columns: minmax(12rem, 2fr) repeat(3, minmax(8rem, 1fr)); gap: .55rem; margin-block-start: .65rem; }
+        .shelf-discovery__controls label { display: grid; gap: .3rem; min-width: 0; color: var(--text-main); font-size: .8rem; }
+        .shelf-discovery__controls .form-control { width: 100%; min-width: 0; min-height: 40px; }
+        .shelf-discovery__controls :focus-visible, .shelf-discovery__foot button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+        .shelf-discovery__foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-block-start: .6rem; }
+        .shelf-discovery__foot p { margin: 0; }
+        .shelf-discovery__foot .btn { flex: 0 0 auto; min-height: 34px; }
+        .shelf-card__stats .shelf-evidence-missing { color: var(--text-muted); }
+        @media (max-width: 800px) {
+            .shelf-discovery__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 430px) {
+            .shelf-discovery__controls label:first-child { grid-column: 1 / -1; }
+            .shelf-discovery { padding: .8rem; }
+        }
+        <?php endif; ?>
         .fx-page-stock .shelf-card {
             background: radial-gradient(ellipse at 0% 0%, var(--accent-soft), transparent 65%), var(--surface-1);
             border-radius: 20px;
@@ -874,27 +896,64 @@ unset($adminWebPage);
                             <button class="btn btn-primary empty-state__action" onclick="openModal('modal-add-shelf')">افزودن اولین انبار</button>
                         </div>
                     <?php elseif (!$tableMissing): ?>
-                        <div class="stock-grid">
+                        <div class="shelf-directory" id="shelf-directory">
+                            <section class="shelf-discovery" aria-labelledby="shelf-discovery-title">
+                                <h2 id="shelf-discovery-title">یافتن انبار</h2>
+                                <p>موجودی فعال از ثبت‌های انبار خوانده می‌شود و قابلیت فروش نیازمند بررسی جداگانه است.</p>
+                                <div id="shelf-discovery-controls" hidden>
+                                    <div class="shelf-discovery__controls">
+                                        <label>جست‌وجو
+                                            <input id="shelf-search" type="search" class="form-control" placeholder="نام انبار، محصول یا پنل مبدأ" autocomplete="off">
+                                        </label>
+                                        <label>وضعیت انبار
+                                            <select id="shelf-status" class="form-control" data-native-select>
+                                                <option value="all">همهٔ وضعیت‌ها</option><option value="active">فعال</option><option value="inactive">غیرفعال</option>
+                                            </select>
+                                        </label>
+                                        <label>موجودی ثبت‌شده
+                                            <select id="shelf-stock" class="form-control" data-native-select>
+                                                <option value="all">همه</option><option value="positive">دارای کانفیگ فعال</option><option value="zero">صفر کانفیگ فعال</option><option value="unknown">آمار ثبت‌نشده</option>
+                                            </select>
+                                        </label>
+                                        <label>ترتیب
+                                            <select id="shelf-order" class="form-control" data-native-select>
+                                                <option value="default">ترتیب پیش‌فرض</option><option value="stock">موجودی فعال، بیشترین ابتدا</option>
+                                            </select>
+                                        </label>
+                                    </div>
+                                    <div class="shelf-discovery__foot">
+                                        <p id="shelf-result-count" role="status"></p>
+                                        <button type="button" class="btn btn-outline btn-sm" id="shelf-reset">پاک‌کردن و بازنشانی</button>
+                                    </div>
+                                </div>
+                            </section>
+                            <div class="card empty-state" id="shelf-no-results" hidden>
+                                <div class="empty-state__text">هیچ انباری با این جست‌وجو و فیلترها پیدا نشد.</div>
+                            </div>
+                            <div class="stock-grid" id="shelf-grid">
                             <?php foreach ($shelves as $sh):
-                                $sid       = (int)$sh['id'];
-                                $isActive  = ($sh['status'] === 'active');
-                                $sourceTxt = $panelNameOf[(string)$sh['source_codepanel']] ?? ($sh['source_codepanel'] === 'auto' ? 'خودکار' : (string)$sh['source_codepanel']);
+                                $sid = (int)$sh['id'];
+                                $shelfView = \Faoxima\Admin\Web\Pages\StockShelfView::describe($sh, $panelNameOf, $shelfCounts[$sid] ?? null);
                                 $cnt = $shelfCounts[$sid] ?? ['total' => 0, 'active' => 0, 'reserved' => 0, 'delivered' => 0, 'disabled' => 0];
                             ?>
-                                <div class="shelf-card">
+                                <div class="shelf-card" data-shelf-active="<?= $shelfView['isActive'] ? '1' : '0' ?>" data-shelf-count="<?= $shelfView['activeCount'] ?>">
                                     <div class="shelf-card__head">
-                                        <div class="shelf-card__title"><span class="shelf-card__symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('package', 'svg-icon'); ?></span><?php echo htmlspecialchars($sh['name'], ENT_QUOTES, 'UTF-8'); ?></div>
-                                        <?php if ($isActive): ?><span class="badge badge-active">فعال</span>
+                                        <div class="shelf-card__title"><span class="shelf-card__symbol"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('package', 'svg-icon'); ?></span><span data-shelf-searchable><?php echo htmlspecialchars($sh['name'], ENT_QUOTES, 'UTF-8'); ?></span></div>
+                                        <?php if ($shelfView['isActive']): ?><span class="badge badge-active">فعال</span>
                                         <?php else: ?><span class="badge badge-block">غیرفعال</span><?php endif; ?>
                                     </div>
                                     <div class="shelf-card__body">
-                                        <div><span class="shelf-card__key">محصول:</span> <b><?php echo htmlspecialchars($sh['product_name'] ?? '—', ENT_QUOTES); ?></b></div>
-                                        <div><span class="shelf-card__key">پنل مبدأ:</span><span><?php echo htmlspecialchars($sourceTxt, ENT_QUOTES); ?></span></div>
+                                        <div><span class="shelf-card__key">محصول:</span> <b data-shelf-searchable><?php echo htmlspecialchars($sh['product_name'] ?? '—', ENT_QUOTES); ?></b></div>
+                                        <div><span class="shelf-card__key">پنل مبدأ:</span><span data-shelf-searchable><?php echo htmlspecialchars($shelfView['source'], ENT_QUOTES); ?></span></div>
                                         <div><span class="shelf-card__key">حجم / مدت:</span><span><?php echo ((float)$sh['volume_gb'] === 0.0) ? 'نامحدود' : (float)$sh['volume_gb'] . ' گیگ'; ?> / <?php echo (int)$sh['service_days']; ?> روز</span></div>
                                         <div><span class="shelf-card__key">قیمت:</span><span class="shelf-card__price"><?php echo number_format((int)$sh['price']); ?> <small class="currency-unit">تومان</small></span></div>
 
                                         <div class="stat-row shelf-card__stats">
-                                            <div class="stat-chip stat-chip--success"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('circle-check', 'svg-icon svg-sm'); ?> موجود <strong><?php echo $cnt['active']; ?></strong></div>
+                                            <?php if ($shelfView['activeCount'] === null): ?>
+                                                <div class="stat-chip shelf-evidence-missing">آمار موجودی ثبت نشده</div>
+                                            <?php else: ?>
+                                                <div class="stat-chip<?= $shelfView['activeCount'] > 0 ? ' stat-chip--success' : '' ?>">فعالِ ثبت‌شده <strong><?= $shelfView['activeCount'] ?></strong></div>
+                                            <?php endif; ?>
                                             <?php if ($cnt['delivered'] > 0): ?><div class="stat-chip stat-chip--accent"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('package', 'svg-icon svg-sm'); ?> تحویل <strong><?php echo $cnt['delivered']; ?></strong></div><?php endif; ?>
                                             <?php if ($cnt['reserved'] > 0): ?><div class="stat-chip stat-chip--warning"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('lock', 'svg-icon svg-sm'); ?> رزرو <strong><?php echo $cnt['reserved']; ?></strong></div><?php endif; ?>
                                         </div>
@@ -916,6 +975,7 @@ unset($adminWebPage);
                                     </div>
                                 </div>
                             <?php endforeach; ?>
+                            </div>
                         </div>
                     <?php endif; ?>
 
@@ -1342,6 +1402,76 @@ unset($adminWebPage);
             update();
         })();
     </script>
+    <?php if ($showShelfDiscovery): ?>
+    <script>
+        (() => {
+            const grid = document.getElementById('shelf-grid');
+            const search = document.getElementById('shelf-search');
+            const status = document.getElementById('shelf-status');
+            const stock = document.getElementById('shelf-stock');
+            const order = document.getElementById('shelf-order');
+            const tally = document.getElementById('shelf-result-count');
+            const empty = document.getElementById('shelf-no-results');
+            const normalize = value => value.normalize('NFKC').toLowerCase()
+                .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/\u200c/g, ' ').trim();
+
+            const shelves = Array.from(grid.children, (element, index) => {
+                const count = element.dataset.shelfCount;
+                return {
+                    element, index,
+                    active: element.dataset.shelfActive === '1',
+                    count: count === '' ? null : Number(count),
+                    text: normalize(Array.from(element.querySelectorAll('[data-shelf-searchable]'), node => node.textContent).join(' ')),
+                };
+            });
+            let byStock;
+            const number = new Intl.NumberFormat('fa-IR');
+            const total = number.format(shelves.length);
+            let appliedOrder = 'default';
+
+            function render() {
+                if (order.value !== appliedOrder) {
+                    const fragment = document.createDocumentFragment();
+                    if (order.value === 'stock') {
+                        byStock ??= [...shelves].sort((a, b) => (b.count ?? -1) - (a.count ?? -1) || a.index - b.index);
+                    }
+                    (order.value === 'stock' ? byStock : shelves).forEach(shelf => fragment.append(shelf.element));
+                    grid.append(fragment);
+                    appliedOrder = order.value;
+                }
+
+                const tokens = normalize(search.value).split(/\s+/).filter(Boolean);
+                let shown = 0;
+                for (const shelf of shelves) {
+                    const statusMatch = status.value === 'all' || (status.value === 'active') === shelf.active;
+                    const stockMatch = stock.value === 'all' ||
+                        (stock.value === 'positive' && shelf.count !== null && shelf.count > 0) ||
+                        (stock.value === 'zero' && shelf.count === 0) ||
+                        (stock.value === 'unknown' && shelf.count === null);
+                    const visible = statusMatch && stockMatch && tokens.every(token => shelf.text.includes(token));
+                    if (shelf.element.hidden === visible) shelf.element.hidden = !visible;
+                    if (visible) ++shown;
+                }
+                empty.hidden = shown !== 0;
+                const text = `${number.format(shown)} از ${total} انبار نمایش داده می‌شود.`;
+                if (tally.textContent !== text) tally.textContent = text;
+            }
+
+            search.addEventListener('input', render);
+            [status, stock, order].forEach(field => field.addEventListener('change', render));
+            document.getElementById('shelf-reset').addEventListener('click', () => {
+                search.value = '';
+                status.value = stock.value = 'all';
+                order.value = 'default';
+                render();
+                search.focus();
+            });
+
+            render();
+            document.getElementById('shelf-discovery-controls').hidden = false;
+        })();
+    </script>
+    <?php endif; ?>
     <script src="js/datatable.js?v=flat12" defer></script>
     <script>
         document.addEventListener("DOMContentLoaded", function() {
