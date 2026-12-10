@@ -101,13 +101,21 @@ const server = createServer(async (request, response) => {
         } else if (action === 'pending_payments') {
             payload = { pending: [{ order_id: 'tracking-order', status: 'manual_review', amount: 10000, method_label: 'درگاه آزمایشی' }] };
         } else if (action === 'payment_status') {
-            if (data.order_id === 'failed-gateway-order') {
+            if (data.order_id === 'focus-pending') {
+                payload = { payment_status: 'pending', order_id: data.order_id, method: 'plisio' };
+            } else if (data.order_id === 'focus-outcome') {
+                payload = { payment_status: 'reject', order_id: data.order_id, method: 'plisio' };
+            } else if (data.order_id === 'failed-gateway-order') {
                 const statusChecks = calls.filter(call => call.action === 'payment_status' && call.data.order_id === data.order_id).length;
                 payload = { payment_status: statusChecks === 1 ? 'pending' : 'reject', order_id: data.order_id,
                     method: 'plisio', reason: paymentFailureReason };
             } else {
                 payload = { payment_status: 'manual_review', operation_status: 'manual_review', order_id: data.order_id, method: 'plisio' };
             }
+        } else if (action === 'payment_methods') {
+            payload = { methods: [{ id: 'carttocart', label: 'کارت‌به‌کارت آزمایشی' }], limits: { min: 1000, max: 100000 } };
+        } else if (action === 'payment_init' && data.method === 'carttocart') {
+            payload = { kind: 'carttocart', amount: data.amount, card_number_last4: '0000', order_id: 'focus-card' };
         } else if (action === 'countries') {
             payload = [{ id: 'rb', name: 'ربکا', is_username: true, is_username_required: true, is_custom: true }];
         } else if (action === 'custom_price') {
@@ -130,7 +138,9 @@ const server = createServer(async (request, response) => {
             payload = { kind: 'request_sent', message: 'درخواست بازگشت وجه ثبت شد' };
         }
         if (action === 'purchase') {
-            payload = { order_id: 'new-order', service: { ...subscription, panel_type: 'rebecca',
+            payload = data.custom_username === 'focus-fixture'
+                ? { requires_payment: true, username: data.custom_username, amount_due: 45000, balance: 5000, price: 50000 }
+                : { order_id: 'new-order', service: { ...subscription, panel_type: 'rebecca',
                 product_name: '40 گیگ nn', plan_label: 'پیش‌فرض (پلن اقتصادی)', total_traffic_gb: 20, subscription_url: secret } };
             response.setHeader('Content-Type', 'application/json');
             response.end(JSON.stringify({ status: true, ...payload }));
@@ -331,6 +341,119 @@ async function testUiFoundation(browser, origin) {
     console.log(`UI foundation passed at 320/425/1024px with dark, light and custom branding. Minimum focus contrast ${least.ratio.toFixed(2)}:1.`);
 }
 
+async function tabTo(page, control, label) {
+    await control.waitFor();
+    if (await control.evaluate(el => el === document.activeElement)) await page.keyboard.press('Shift+Tab');
+    for (let step = 0; step < 24; step++) {
+        await page.keyboard.press('Tab');
+        if (await control.evaluate(el => el === document.activeElement && el.matches(':focus-visible'))) return;
+    }
+    assert.fail(`${label}: control was unreachable by Tab`);
+}
+
+async function paymentFocusContrast(page, control, dir, offset, label) {
+    const metrics = await control.evaluate(el => {
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        const width = parseFloat(style.outlineWidth);
+        const offset = parseFloat(style.outlineOffset);
+        const reach = width + offset;
+        const surface = el.closest('.direct-checkout, .payment-outcome, .payment-flow, .payment-detail, .recharge-page, .buy-shell');
+        const bounds = surface.getBoundingClientRect();
+        const surfaceStyle = getComputedStyle(surface);
+        const fitsSurface = surfaceStyle.overflowX === 'visible'
+            ? surface.scrollWidth <= Math.ceil(bounds.width)
+            // Payment outcomes clip a decorative pseudo-element beyond their border.
+            : rect.left - reach >= bounds.left && rect.right + reach <= bounds.right;
+        return {
+            geometry: [width, style.outlineStyle, offset], color: style.outlineColor, direction: style.direction,
+            visible: rect.left - reach >= 0 && rect.right + reach <= innerWidth
+                && rect.top - reach >= 0 && rect.bottom + reach <= innerHeight,
+            fits: document.documentElement.scrollWidth <= innerWidth && bounds.left >= 0 && bounds.right <= innerWidth
+                && fitsSurface && (surfaceStyle.overflowY === 'visible' || (rect.top - reach >= bounds.top && rect.bottom + reach <= bounds.bottom)),
+            clip: { x: Math.floor((rect.left + rect.right) / 2), y: Math.floor(rect.top - reach) - 1, width: 1, height: width + 4 },
+        };
+    });
+    assert.deepEqual(metrics.geometry, [2, 'solid', offset], label);
+    assert.equal(metrics.direction, dir, label);
+    assert.ok(metrics.visible && metrics.fits, `${label}: outline or layout overflow`);
+    // Sample the painted outline and both adjacent edges. The payment cards use gradients and alpha.
+    const capture = await page.screenshot({ clip: metrics.clip, animations: 'disabled', scale: 'css' });
+    const pixels = await page.evaluate(async png => {
+        const snapshot = new Image();
+        snapshot.src = 'data:image/png;base64,' + png;
+        await snapshot.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = snapshot.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(snapshot, 0, 0);
+        const rgba = ctx.getImageData(0, 0, 1, canvas.height).data;
+        return Array.from({ length: canvas.height }, (_, row) => `rgb(${rgba.slice(row * 4, row * 4 + 3).join(', ')})`);
+    }, capture.toString('base64'));
+    assert.ok(pixels.slice(1, -1).includes(metrics.color), `${label}: outline did not paint (${pixels.join(' / ')})`);
+    return Math.min(contrastRatio(metrics.color, pixels[0]), contrastRatio(metrics.color, pixels.at(-1)));
+}
+
+async function testPaymentFocus(browser, origin) {
+    let minContrast = Infinity;
+    for (const width of [320, 425, 1024]) {
+        const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
+        const url = `${origin}/?payment-focus=${width}#`;
+        const check = async (stage, selector, offset = 3) => {
+            const control = page.locator(selector);
+            await control.waitFor();
+            await page.evaluate(() => document.fonts.ready);
+            for (const dir of ['rtl', 'ltr']) {
+                await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+                await tabTo(page, control, `${stage} ${width}px ${dir}`);
+                for (const [mode, accent] of [['dark', '#171717'], ['light', '#f6f7fa']]) {
+                    await page.evaluate(async ({ mode, accent }) => {
+                        const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+                        theme.applyMode(mode);
+                        theme.applyColor(accent);
+                    }, { mode, accent });
+                    const label = `${stage} ${width}px ${dir} ${mode}`;
+                    const ratio = await paymentFocusContrast(page, control, dir, offset, label);
+                    assert.ok(ratio >= 3, `${label}: painted focus contrast ${ratio.toFixed(2)}:1`);
+                    minContrast = Math.min(minContrast, ratio);
+                    const dirPath = process.env.MINIAPP_TEST_SCREENSHOTS;
+                    if (dirPath && (width === 425 ? dir === 'ltr' && mode === 'dark' : dir === 'rtl' && mode === 'light')) {
+                        await page.screenshot({ path: join(dirPath, `exp008-${stage}-${width}-${dir}-${mode}.png`), animations: 'disabled' });
+                    }
+                }
+            }
+        };
+
+        await page.goto(`${url}/buy`);
+        await page.locator('[data-id="offer"]').click();
+        await check('buy', '.buy-shell #do-purchase', 4);
+        await page.locator('#custom-username').fill('focus-fixture');
+        page.once('dialog', dialog => dialog.accept());
+        await page.locator('#do-purchase').click();
+        await check('direct', '.direct-checkout-details summary');
+
+        await page.goto(`${url}/recharge`);
+        await check('recharge', '#pay-list [data-method="carttocart"]');
+        await page.locator('#pay-list [data-method="carttocart"]').click();
+        await page.locator('#pay-amount').fill('50000');
+        await page.locator('#pay-submit').click();
+        await check('detail', '.payment-detail #receipt-pick');
+
+        await page.goto(`${url}/watch/focus-pending`);
+        await check('gateway', '.payment-flow #watch-cancel');
+        await page.goto(`${url}/watch/focus-outcome`);
+        await check('outcome', '.payment-outcome a[href="#/recharge"]');
+
+        assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
+            .map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/css/')).sort()),
+        ['/css/app.css', '/css/foundation-tokens.css']);
+        await page.close();
+    }
+    console.log(`Checkout and payment focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
+}
+
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -504,6 +627,7 @@ async function testUiFoundation(browser, origin) {
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
+        await testPaymentFocus(browser, origin);
     } finally {
         await browser.close();
         await new Promise(resolve => server.close(resolve));

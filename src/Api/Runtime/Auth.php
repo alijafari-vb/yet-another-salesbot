@@ -11,26 +11,23 @@ use RuntimeException;
 
 final class Auth
 {
+    private const INVALID_SIGNED_FIELDS = 'Telegram signed fields are malformed or ambiguous';
 
 
     public static function validateInitData($rawData, string $botToken): array
     {
         if (is_string($rawData)) {
-            $rawData = trim($rawData);
-            if ($rawData === '') {
+            if (trim($rawData) === '') {
                 throw new InvalidArgumentException('Telegram init data is missing or invalid');
             }
-            // Telegram spec: parse the raw initData as a query string. No
-            // html_entity_decode — it can corrupt URL-encoded values whose
-            // bytes happen to resemble HTML5 named entities.
-            parse_str($rawData, $initData);
+            $initData = self::parseSignedQuery($rawData);
         } elseif (is_array($rawData)) {
             $initData = $rawData;
         } else {
             throw new InvalidArgumentException('Telegram init data is missing or invalid');
         }
 
-        if (!is_array($initData) || $initData === []) {
+        if ($initData === []) {
             throw new InvalidArgumentException('Telegram init data payload is empty');
         }
         if (!isset($initData['hash'])) {
@@ -85,13 +82,12 @@ final class Auth
         if (!is_string($rawData)) {
             throw new InvalidArgumentException('Contact data is missing or invalid');
         }
-        $rawData = trim($rawData);
-        if ($rawData === '') {
+        if (trim($rawData) === '') {
             throw new InvalidArgumentException('Contact data is missing or invalid');
         }
 
-        parse_str($rawData, $data);
-        if (!is_array($data) || !isset($data['hash'])) {
+        $data = self::parseSignedQuery($rawData, allowContactForm: true);
+        if (!isset($data['hash'])) {
             throw new InvalidArgumentException('Contact data is missing required signature');
         }
 
@@ -179,11 +175,61 @@ final class Auth
         return $age >= -30 && $age <= $ttl;
     }
 
+    private static function parseSignedQuery(string $query, bool $allowContactForm = false): array
+    {
+        if (preg_match('/[\x00-\x20\x7f]|%(?![0-9A-Fa-f]{2})/', $query) !== 0) {
+            throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+        }
+
+        $fields = [];
+        foreach (explode('&', $query) as $pair) {
+            $parts = explode('=', $pair, 2);
+            if (count($parts) !== 2) {
+                throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+            }
+            $key = urldecode($parts[0]);
+            $value = urldecode($parts[1]);
+            if (!self::isSignedFieldValue($value)) {
+                throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+            }
+
+            // Legacy contact forms sign one flat contact object, in wire order.
+            if ($allowContactForm && preg_match('/\Acontact\[([^\[\]]+)\]\z/', $key, $matches) === 1) {
+                $member = $matches[1];
+                if (!self::isSignedFieldName($member) || (isset($fields['contact'])
+                    && (!is_array($fields['contact']) || array_key_exists($member, $fields['contact'])))) {
+                    throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+                }
+                $fields['contact'][$member] = $value;
+                continue;
+            }
+            if (!self::isSignedFieldName($key) || array_key_exists($key, $fields)) {
+                throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+            }
+            $fields[$key] = $value;
+        }
+        return $fields;
+    }
+
+    private static function isSignedFieldName(string $name): bool
+    {
+        return $name !== '' && preg_match('/[.\[\]=\p{Z}\p{Cc}]/u', $name) === 0;
+    }
+
+    private static function isSignedFieldValue(string $value): bool
+    {
+        return preg_match('/[\x00\r\n]/u', $value) === 0;
+    }
+
     private static function signaturePayload(array $fields, string $emptyMessage): string
     {
         $parts = [];
         foreach ($fields as $key => $value) {
-            $parts[] = $key . '=' . self::normalize($value);
+            $value = self::normalize($value);
+            if (!self::isSignedFieldName((string) $key) || !self::isSignedFieldValue($value)) {
+                throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
+            }
+            $parts[] = $key . '=' . $value;
         }
         if ($parts === []) {
             throw new InvalidArgumentException($emptyMessage);
@@ -207,8 +253,8 @@ final class Auth
         foreach ($headerKeys as $hk) {
             foreach ($headers as $name => $value) {
                 if (strcasecmp($name, $hk) === 0) {
-                    $value = trim((string)$value);
-                    if ($value !== '') {
+                    $value = (string) $value;
+                    if (trim($value) !== '') {
                         $candidates[] = $value;
                     }
                 }
@@ -216,9 +262,9 @@ final class Auth
         }
 
         $rawInput = file_get_contents('php://input');
-        $rawInput = $rawInput === false ? '' : trim($rawInput);
+        $rawInput = $rawInput === false ? '' : $rawInput;
         $jsonBody = null;
-        if ($rawInput !== '') {
+        if (trim($rawInput) !== '') {
             $jsonBody = json_decode($rawInput, true);
             if (json_last_error() !== JSON_ERROR_NONE) {
                 $jsonBody = null;
@@ -238,16 +284,13 @@ final class Auth
             $candidateSources[] = $jsonBody['initData'] ?? null;
             $candidateSources[] = $jsonBody['init_data'] ?? null;
             $candidateSources[] = $jsonBody['initDataUnsafe'] ?? null;
-        } elseif ($rawInput !== '') {
+        } elseif (trim($rawInput) !== '') {
             $candidateSources[] = $rawInput;
         }
 
         foreach ($candidateSources as $value) {
             if ($value === null) continue;
-            if (is_string($value)) {
-                $value = trim($value);
-                if ($value === '') continue;
-            }
+            if (is_string($value) && trim($value) === '') continue;
             $candidates[] = $value;
         }
 
@@ -336,9 +379,14 @@ final class Auth
     private static function normalize($value): string
     {
         if (is_bool($value)) return $value ? 'true' : 'false';
-        if (is_array($value)) return json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($value === null) return '';
-        return (string)$value;
+        if ($value === null || is_scalar($value)) return (string) $value;
+        if (is_array($value)) {
+            $json = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if (is_string($json)) {
+                return $json;
+            }
+        }
+        throw new RuntimeException(self::INVALID_SIGNED_FIELDS);
     }
 }
 
