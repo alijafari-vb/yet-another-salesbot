@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { chromium } = require('playwright');
 const { testCatalogCompare } = require('./exp-017-catalog-compare.cjs');
 const { testCatalogDiscovery } = require('./exp-018-catalog-discovery.cjs');
+const { testSubscriptionContext } = require('./exp-019-subscription-context.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -39,6 +40,10 @@ function launchData(id, startParam = '') {
 const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
 const verifyCalls = [];
 const experienceFailures = new Set();
+const subscriptionFailures = new Set();
+const repeatedOrders = ['fixture-order-first', 'fixture-order-second'].map(id_invoice => ({
+    ...subscription, id_invoice, username: 'fixture-same', display_username: 'نام یکسان',
+}));
 const catalogPlans = [
     { id: 'offer', name: 'پلن نمونه', traffic_gb: 20, time_days: 60, price: 50000, fx_quote: 'fixture-first',
         ip_limit_guard_active: true, ip_limit: 9, symbolic_limit_enabled: true, symbolic_limit_users: 2 },
@@ -153,6 +158,35 @@ const server = createServer(async (request, response) => {
         let payload = {};
         if (action === 'user_info' && scenario.has('experience-package')) {
             payload = { is_admin: admin, balance: 45000, count_order: 2, count_payment: 3, group_type: 'کاربر', time_join: '۱۴۰۵/۰۱/۱۲' };
+        } else if (action === 'invoices' && scenario.has('subscription-context')) {
+            const page = Number(data.page) || 1;
+            if (data.scope === 'all' && !admin) {
+                response.writeHead(403, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false }));
+                return;
+            }
+            if (data.q?.endsWith('/retry-fixture') && !subscriptionFailures.has(data.q)) {
+                subscriptionFailures.add(data.q);
+                response.writeHead(503, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false, msg: `Synthetic upstream error ${data.q}` }));
+                return;
+            }
+            if (data.scope === 'all') {
+                payload = { items: [foreign, { username: 'fixture-panel-only', panel_only: true, panel_user_id: 43 }],
+                    page: 1, total: 2, total_pages: 1, can_search_all: true };
+            } else {
+                const firstPage = [subscription, expired, ...Array.from({ length: 8 }, (_, i) => ({
+                    ...subscription, username: `fixture-subscriber-${i}`, id_invoice: `fixture-list-${i}`,
+                }))];
+                const filtered = Boolean(data.q) || data.status_filter !== 'all';
+                const items = data.q === 'fixture-no-match' ? []
+                    : data.q === 'fixture-same' ? repeatedOrders
+                    : data.q ? [subscription]
+                    : data.status_filter === 'expired' ? [expired]
+                    : page === 2 ? repeatedOrders : firstPage;
+                payload = { items, page, total: filtered ? items.length : 12, total_pages: filtered ? Number(items.length > 0) : 2,
+                    can_search_all: admin, cached_usage: true };
+            }
         } else if (action === 'invoices') {
             const items = scenario.has('experience-empty') || (scenario.has('experience-package') && data.q === 'no-matches') ? []
                 : data.scope === 'all' && admin ? [foreign]
@@ -1404,6 +1438,10 @@ async function captureExperience(browser, origin, folder) {
             await testCatalogDiscovery(browser, origin, calls, process.env.EXP018_DISCOVERY_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP019_CONTEXT_ONLY) {
+            await testSubscriptionContext(browser, origin, calls, process.env.EXP019_CONTEXT_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1584,6 +1622,7 @@ async function captureExperience(browser, origin, folder) {
         await testExperiencePackage(browser, origin);
         await testCatalogCompare(browser, origin, calls);
         await testCatalogDiscovery(browser, origin, calls);
+        await testSubscriptionContext(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();

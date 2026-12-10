@@ -41,6 +41,8 @@ if (\Faoxima\Admin\Web\Pages\CancelserviceRequest::handle(
 }
 
 unset($adminWebPage);
+$reviewView = \Faoxima\Admin\Web\Pages\FinancialRequestReviewView::summarize($rows);
+$reviewFilters = \Faoxima\Admin\Web\Pages\FinancialRequestReviewView::shortcutFilters($reqFilterParams);
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -50,6 +52,25 @@ unset($adminWebPage);
     <title>درخواست‌های مالی | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
 <script src="js/theme.js?v=contrast1" defer></script>
+    <style>
+        .request-review { margin-block: 0 1rem; padding: 1rem; border: 1px solid var(--border-mid); border-radius: var(--radius-lg); background: var(--surface-1); scroll-margin-block-start: 4.5rem; }
+        .request-review h2 { margin: 0; color: var(--text-main); font-size: 1rem; }
+        .request-review p { margin: .25rem 0 0; color: var(--text-muted); font-size: .8rem; }
+        .request-review__counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: .45rem; margin: .65rem 0 0; }
+        .request-review__counts > div { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; padding: .5rem .65rem; border-radius: .55rem; background: var(--surface-2); }
+        .request-review__counts dt { color: var(--text-muted); font-size: .78rem; font-weight: 500; }
+        .request-review__counts dd { margin: 0; color: var(--text-main); font-weight: 700; font-variant-numeric: tabular-nums; }
+        .request-review__filters { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; margin-block-start: .7rem; }
+        .request-review__filters > span { margin-inline-end: .25rem; color: var(--text-muted); font-size: .8rem; }
+        .request-review__filters .btn { min-height: 36px; }
+        .request-review__filters :focus-visible, .request-review__link:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+        #requestsTable .request-review__destination { display: block; width: fit-content; max-width: 100%; margin-block-start: .2rem; color: var(--text-muted); font-size: .75rem; white-space: normal; }
+        #requestsTable .request-review__link { overflow-wrap: anywhere; }
+        @media (max-width: 460px) {
+            .request-review { padding: .7rem; }
+            .request-review__filters > span { flex-basis: 100%; }
+        }
+    </style>
 </head>
 <body>
 
@@ -83,6 +104,25 @@ unset($adminWebPage);
                 <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($df['active'] ? $df['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
                 <?php if ($reqFilterActive): ?><a href="cancelService.php" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
             </div>
+
+            <section class="request-review" aria-labelledby="request-review-title">
+                <h2 id="request-review-title">مسیرهای بررسی در این صفحه</h2>
+                <?php if ($rows !== []): ?>
+                    <dl class="request-review__counts">
+                        <?php foreach ($reviewView['counts'] as $key => $group): ?>
+                            <div><dt><?= $group['label'] ?></dt><dd data-review-count="<?= $key ?>"><?= \Faoxima\Admin\Web\Support\Pagination::fx_persian_num($group['count']) ?></dd></div>
+                        <?php endforeach; ?>
+                    </dl>
+                <?php else: ?>
+                    <p>درخواستی در این صفحه برای بررسی وجود ندارد.</p>
+                <?php endif; ?>
+                <nav class="request-review__filters" aria-label="فیلترهای سریع درخواست مالی">
+                    <span>فیلتر کل فهرست</span>
+                    <?php foreach ($reviewFilters as $type => $link): ?>
+                        <a class="btn btn-sm <?= $reqType === $type ? 'btn-primary' : 'btn-outline' ?>" href="<?= htmlspecialchars($link['href'], ENT_QUOTES, 'UTF-8') ?>"<?= $reqType === $type ? ' aria-current="page"' : '' ?>><?= $link['label'] ?></a>
+                    <?php endforeach; ?>
+                </nav>
+            </section>
 
             <details class="wrapper fx-page-list fx-filter-drawer fx-page-requests">
                 <summary class="fx-filter-drawer__summary">
@@ -122,7 +162,8 @@ unset($adminWebPage);
                             </tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($rows as $row): ?>
+                        <?php foreach ($rows as $index => $row): ?>
+                            <?php $destination = $reviewView['destinations'][$index]; ?>
                             <tr data-detail-row data-detail-title="<?php echo htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8'); ?>">
                                 <td>
                                     <label class="fx-check-row">
@@ -133,20 +174,15 @@ unset($adminWebPage);
                                     <?php endif; ?>
                                     </label>
                                 </td>
-                                <td data-label="شناسه" style="direction:ltr; text-align:right;" data-summary="1"><?php if (!empty($row['order'])):
-                                    $dest = match (true) {
-                                        $row['kind'] === 'forapp' => 'forapp.php?order=',
-                                        $row['manual_receipt'] => 'receipts.php?order=',
-                                        default => 'payment.php?q=',
-                                    }; ?>
-                                    <a class="text-link" href="<?= $dest . rawurlencode($row['order']) ?>"><bdi><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi>
-                                        <small><?= $dest === 'payment.php?q=' ? 'گردش پرداخت' : 'بررسی مدرک' ?></small></a>
-                                <?php elseif (!empty($row['review'])): ?><a class="text-link" href="refund_review.php?id=<?= $row['review'] ?>"><bdi><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi> بررسی استرداد</a>
-                                <?php elseif (!empty($row['national_order'])): ?>
-                                    <a class="text-link" href="refund_review.php?national=<?= rawurlencode($row['national_order']) ?>"><bdi><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi> بررسی استرداد</a>
-                                <?php else: ?><bdi class="invoice-reference"><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi>
-                                    <?php if ($row['stKey'] === 'wait'): ?><small>بررسی در ربات مدیر</small><?php endif; ?>
-                                <?php endif; ?></td>
+                                <td data-label="شناسه" style="direction:ltr; text-align:right;" data-summary="1">
+                                    <?php if ($destination['href'] !== null): ?>
+                                        <a class="text-link request-review__link" href="<?= htmlspecialchars($destination['href'], ENT_QUOTES, 'UTF-8') ?>"><bdi><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi>
+                                            <small class="request-review__destination" dir="rtl"><?= $destination['label'] ?></small></a>
+                                    <?php else: ?>
+                                        <bdi class="invoice-reference"><?= htmlspecialchars($row['idlabel'], ENT_QUOTES, 'UTF-8') ?></bdi>
+                                        <small class="request-review__destination" dir="rtl"><?= $destination['label'] ?></small>
+                                    <?php endif; ?>
+                                </td>
                                 <td data-label="نوع درخواست" data-filter-value="<?php echo htmlspecialchars($row['type'], ENT_QUOTES, 'UTF-8'); ?>" data-summary="1"><?php echo htmlspecialchars($row['type'], ENT_QUOTES, 'UTF-8'); ?></td>
                                 <td data-label="منبع" data-filter-value="<?php echo htmlspecialchars($row['source'], ENT_QUOTES, 'UTF-8'); ?>"><span class="badge badge-info"><?php echo htmlspecialchars($row['source'], ENT_QUOTES, 'UTF-8'); ?></span></td>
                                 <td data-label="شناسهٔ تلگرام کاربر">
