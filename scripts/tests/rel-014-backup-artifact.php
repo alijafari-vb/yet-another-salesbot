@@ -45,18 +45,23 @@ function fixtureArchiveDigest(string $path): array
     return ['size' => filesize($path), 'sha256' => hash_file('sha256', $path)];
 }
 
-function benchmarkArtifact(string $work, string $sql): void
+function writeArtifactFixturePayload(string $payload, int $chunks): void
 {
-    $payload = "$work/benchmark.bin";
     $out = fopen($payload, 'xb');
-    checkArtifact(is_resource($out), 'Open benchmark payload');
+    checkArtifact(is_resource($out), 'Open synthetic fixture payload');
     try {
-        for ($i = 0; $i < 128; $i++) {
-            checkArtifact(fwrite($out, random_bytes(65536)) === 65536, 'Write benchmark payload');
+        for ($i = 0; $i < $chunks; $i++) {
+            checkArtifact(fwrite($out, random_bytes(65536)) === 65536, 'Write synthetic fixture payload');
         }
     } finally {
         fclose($out);
     }
+}
+
+function benchmarkArtifact(string $work, string $sql): void
+{
+    $payload = "$work/benchmark.bin";
+    writeArtifactFixturePayload($payload, 128);
     $manifest = fixtureArtifact($work, 'benchmark', $sql, $payload);
     $path = "$work/benchmark.zip";
     $compare = [
@@ -86,6 +91,10 @@ function benchmarkArtifact(string $work, string $sql): void
 
 if (PHP_SAPI !== 'cli') {
     exit(2);
+}
+// REL-015 uses the same artifact producer without running this script's assertions.
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+    return;
 }
 $mode = $argv[1] ?? '';
 if ($argc > 2 || !in_array($mode, ['', '--signed', '--benchmark'], true)) {
