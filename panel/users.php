@@ -1,5 +1,7 @@
 <?php
 
+use Faoxima\Admin\Users\UserDirectoryView;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'users.php';
 
@@ -13,7 +15,8 @@ if (!@include_once __DIR__ . '/lib/ad_boot.php') { http_response_code(503); head
 require_once __DIR__ . '/lib/search_filter.php';
 require_once __DIR__ . '/lib/csrf.php';
 
-if (\Faoxima\Admin\Web\Pages\UsersRequest::handle(
+try {
+    $usersLoaded = \Faoxima\Admin\Web\Pages\UsersRequest::handle(
         listusers: $listusers,
         pdo: $pdo ?? null,
         pg: $pg,
@@ -28,12 +31,33 @@ if (\Faoxima\Admin\Web\Pages\UsersRequest::handle(
         userFilter: $userFilter,
         role: $role,
         userQ: $userQ
-    ) !== true) {
+    );
+} catch (PDOException $error) {
+    error_log('[web users directory] ' . $error::class);
+    http_response_code(500);
+    unset($adminWebPage);
+    ?>
+    <!doctype html>
+    <html lang="fa" dir="rtl">
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>خطا در دریافت فهرست کاربران</title>
+    <main>
+        <h1>دریافت فهرست کاربران ممکن نشد</h1>
+        <p>برای بارگیری دوبارهٔ همین نما تلاش کنید.</p>
+        <a href="">تلاش دوباره</a>
+    </main>
+    </html>
+    <?php
+    return;
+}
+if ($usersLoaded !== true) {
     unset($adminWebPage);
     return;
 }
 
 unset($adminWebPage);
+$directoryNav = UserDirectoryView::navigation($role, $userFilter, $userQ);
+$escapeDirectory = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -42,10 +66,27 @@ unset($adminWebPage);
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>مدیریت کاربران | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-<link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-<script src="js/theme.js?v=contrast1" defer>
-
-</script>
+    <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
+    <script src="js/theme.js?v=contrast1" defer></script>
+    <style>
+        .users-global-title { margin: 0; font-size: 1.08rem; }
+        .users-filter-context { display: grid; gap: 12px; min-width: 0; }
+        .users-filter-context :is(h2,h3,p) { margin: 0; }
+        .users-filter-context h2 { font-size: 1.08rem; }
+        .users-filter-context h3 { margin-block-end: 6px; font-size: .94rem; }
+        .users-filter-context .aw-tabs a { min-block-size: 44px; }
+        .users-filter-context :is(a, button):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+        .users-applied-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0; margin: 0; list-style: none; }
+        .users-applied-filters li {
+            display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%;
+            padding: 0 8px; border: 1px solid var(--border-mid); border-radius: 9px; background: var(--surface-2);
+        }
+        .users-applied-filters li > span { min-width: 0; overflow-wrap: anywhere; }
+        .users-applied-filters a { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--accent-ink); }
+        .users-filter-reset { justify-self: start; min-block-size: 44px; }
+        .users-filter-choices { display: grid; gap: 12px 20px; min-width: 0; }
+        @media (min-width: 1120px) { .users-filter-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    </style>
 </head>
 <body>
 
@@ -65,7 +106,8 @@ unset($adminWebPage);
                 </div>
             </div>
 
-            <div class="stats-grid users-totals">
+            <h2 class="users-global-title" id="users-global-title">آمار کل کاربران</h2>
+            <div class="stats-grid users-totals" role="group" aria-labelledby="users-global-title">
                 <a class="stat-card" <?php echo $userCardLink(''); ?>>
                     <div class="stat-card__top">
                         <div class="stat-card__info">
@@ -117,15 +159,39 @@ unset($adminWebPage);
 
             <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('users.php', $userQ, ['role' => $role, 'ufilter' => $userFilter !== '' ? $userFilter : null], 'جستجو در شناسه، نام کاربری، شماره تلفن یا نام سفارشی…'); ?>
 
-            <nav class="aw-tabs" aria-label="سطح کاربری">
-                <?php foreach (['' => 'همهٔ سطح‌ها'] + \Faoxima\Admin\Users\UserDirectory::ROLES as $key => $label):
-                    $url = 'users.php?' . http_build_query(array_filter(['q' => $userQ, 'ufilter' => $userFilter, 'role' => $key], static fn ($v) => $v !== ''));
-                ?>
-                    <a href="<?= htmlspecialchars($url, ENT_QUOTES, 'UTF-8') ?>"<?= $key === $role ? ' aria-current="page"' : '' ?>><?= $label ?></a>
-                <?php endforeach; ?>
-            </nav>
+            <section class="aw-card users-filter-context" aria-labelledby="users-context-title">
+                <h2 id="users-context-title">فیلترهای فهرست</h2>
+                <?php if ($directoryNav['active'] !== []): ?>
+                    <ul class="users-applied-filters" role="list" aria-label="فیلترهای فعال">
+                        <?php foreach ($directoryNav['active'] as $item): ?>
+                            <li>
+                                <span><?= $escapeDirectory($item['name']) ?> <strong><bdi><?= $escapeDirectory($item['value']) ?></bdi></strong></span>
+                                <a href="<?= $escapeDirectory($item['remove']) ?>" aria-label="حذف فیلتر <?= $escapeDirectory($item['name']) ?>">حذف</a>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <a class="btn btn-outline users-filter-reset" href="<?= $directoryNav['reset'] ?>">بازنشانی همهٔ فیلترها</a>
+                <?php else: ?>
+                    <p class="aw-note">فیلتر فعالی وجود ندارد.</p>
+                <?php endif; ?>
+                <div class="users-filter-choices">
+                    <?php foreach (['roles' => 'سطح کاربری', 'views' => 'نمای حساب'] as $group => $name): ?>
+                        <div>
+                            <h3 id="users-filter-<?= $group ?>"><?= $name ?></h3>
+                            <nav class="aw-tabs" aria-labelledby="users-filter-<?= $group ?>">
+                                <?php foreach ($directoryNav[$group] as $choice): ?>
+                                    <a href="<?= $escapeDirectory($choice['url']) ?>"<?= $choice['current'] ? ' aria-current="page"' : '' ?>><?= $escapeDirectory($choice['label']) ?></a>
+                                <?php endforeach; ?>
+                            </nav>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </section>
             <div class="card users-results">
-                <div class="users-results__head"><div><h2>فهرست کاربران</h2><p>اطلاعات حساب، موجودی و وضعیت دسترسی کاربران</p></div><span class="users-result-count"><?php echo strtr(number_format((int)$pg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> کاربر در نتایج</span></div>
+                <div class="users-results__head"><div><h2>فهرست کاربران</h2><p>اطلاعات حساب، موجودی و وضعیت دسترسی کاربران</p></div><span class="users-result-count"><?= \Faoxima\Admin\Web\Support\Pagination::fx_persian_num(number_format((int)$pg['total'])) ?> کاربر در نتایج</span></div>
+                <?php if ($listusers === []): ?>
+                    <p class="aw-notice">کاربری برای نمایش در این نما وجود ندارد.</p>
+                <?php endif; ?>
                 <div class="table-wrap">
                     <table id="usersTable" class="display app-table app-table--summary" style="width:100%">
                         <thead>
