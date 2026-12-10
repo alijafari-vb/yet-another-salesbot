@@ -7,6 +7,8 @@ const copy = {
         details: 'Plan details', currency: 'IRR', empty: 'There are no sample plans for this store.',
         missing: 'The sample plans are unavailable.', unavailable: 'Store unavailable',
         unavailableHelp: 'This storefront cannot be displayed right now.',
+        loading: 'Loading storefront', loadHelp: 'Getting the store and its sample plans.',
+        readError: 'The storefront could not be loaded', errorHelp: 'Try loading this store again.', retry: 'Try again',
     },
     fa: {
         mock: 'کاتالوگ نمونه', title: 'طرح‌ها در یک نگاه', catalog: 'طرح‌ها', offer: 'طرح نمونه',
@@ -14,6 +16,8 @@ const copy = {
         details: 'جزئیات طرح', currency: 'ریال', empty: 'برای این فروشگاه طرح نمونه‌ای وجود ندارد.',
         missing: 'طرح‌های نمونه در دسترس نیستند.', unavailable: 'فروشگاه در دسترس نیست',
         unavailableHelp: 'در حال حاضر امکان نمایش این فروشگاه وجود ندارد.',
+        loading: 'در حال بارگیری فروشگاه', loadHelp: 'اطلاعات فروشگاه و طرح‌های نمونه در حال دریافت‌اند.',
+        readError: 'اطلاعات فروشگاه دریافت نشد', errorHelp: 'برای دریافت اطلاعات همین فروشگاه دوباره تلاش کن.', retry: 'تلاش دوباره',
     },
 };
 
@@ -80,17 +84,50 @@ function catalog(doc, store, offers) {
     return section;
 }
 
-/** Render the current snapshot synchronously. A later adapter must discard superseded callbacks before calling this. */
+function makeFrame(doc, language, theme, state) {
+    const frame = element(doc, 'div', 'sf-root');
+    frame.lang = language;
+    frame.dir = language === 'fa' ? 'rtl' : 'ltr';
+    frame.dataset.theme = theme;
+    frame.dataset.state = state;
+    return frame;
+}
+
+function replaceFrame(root, frame, body, title) {
+    const restoreFocus = root.contains(root.ownerDocument.activeElement);
+    frame.append(body);
+    root.replaceChildren(frame);
+    if (restoreFocus) title.focus();
+}
+
+export function renderStorefrontReadState(root, locale, retry) {
+    const doc = root.ownerDocument;
+    const labels = copy[locale];
+    const frame = makeFrame(doc, locale, 'light', retry ? 'read-error' : 'loading');
+    const body = element(doc, 'div', 'sf-shell');
+    const status = element(doc, 'section', 'sf-message sf-read-state');
+    const title = heading(doc, retry ? labels.readError : labels.loading);
+    status.append(title, element(doc, 'p', '', retry ? labels.errorHelp : labels.loadHelp));
+
+    if (retry) {
+        const button = element(doc, 'button', 'sf-retry', labels.retry);
+        button.type = 'button';
+        button.addEventListener('click', retry);
+        status.append(button);
+    } else {
+        frame.setAttribute('aria-busy', 'true');
+    }
+    body.append(status);
+    replaceFrame(root, frame, body, title);
+}
+
+/** Render the current snapshot synchronously. The reader owns asynchronous request ordering. */
 export function renderStorefront(root, { expectedReference, metadata, offers, locale } = {}) {
     const doc = root.ownerDocument;
     const store = readPublicStore(metadata, expectedReference);
     const language = store?.locale ?? (locale === 'fa' ? 'fa' : 'en');
     const labels = copy[language];
-    const frame = element(doc, 'div', 'sf-root');
-    frame.lang = language;
-    frame.dir = language === 'fa' ? 'rtl' : 'ltr';
-    frame.dataset.theme = store?.theme.mode ?? 'light';
-    frame.dataset.state = store ? 'available' : 'unavailable';
+    const frame = makeFrame(doc, language, store?.theme.mode ?? 'light', store ? 'available' : 'unavailable');
 
     const body = element(doc, 'div', 'sf-shell');
     let title;
@@ -119,8 +156,5 @@ export function renderStorefront(root, { expectedReference, metadata, offers, lo
         body.append(status);
     }
 
-    const restoreFocus = root.contains(doc.activeElement);
-    frame.append(body);
-    root.replaceChildren(frame);
-    if (restoreFocus) title.focus();
+    replaceFrame(root, frame, body, title);
 }
