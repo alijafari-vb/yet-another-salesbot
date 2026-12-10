@@ -268,34 +268,20 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
     #hdrBellWrap .profile-menu { right: auto; left: 8px; }
 }
 .hdr-search__mobtoggle { display: none; border-radius: var(--radius-md); }
-.hdr-search input {
+.hdr-search input[type="search"] {
     border-radius: var(--radius-md);
     padding: 0 14px;
     box-shadow: var(--shadow-1);
 }
-[data-theme="dark"] .hdr-search input,
-:root:not([data-theme="light"]) .hdr-search input {
+[data-theme="dark"] .hdr-search input[type="search"],
+:root:not([data-theme="light"]) .hdr-search input[type="search"] {
     box-shadow: none;
 }
 @media (max-width: 600px) {
     .app-header { padding: 0 12px; gap: 8px; }
     .app-header__left { gap: 8px; }
 }
-.hdr-search__quick a, .hdr-search__res {
-    display: flex; align-items: center; gap: 10px;
-    padding: 8px 10px; border-radius: var(--radius-sm);
-    color: var(--text-main); font-size: 13px; text-decoration: none;
-}
-.hdr-search__quick a:hover, .hdr-search__res:hover { background: var(--accent-soft); color: var(--accent); }
-.hdr-search__res .svg-icon { width: 16px; height: 16px; flex-shrink: 0; }
-.hdr-search__res-body { display: flex; flex-direction: column; min-width: 0; }
-.hdr-search__res-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hdr-search__res-sub { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hdr-search__group-label { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; color: var(--text-dim); }
-.hdr-search__empty { padding: 16px 10px; text-align: center; color: var(--text-muted); font-size: 12.5px; }
 .hdr-search__dd { max-height: min(70vh, 420px); overflow-y: auto; visibility: hidden; }
-.hdr-search.has-query .hdr-search__quick { display: none; }
-.hdr-search:not(.has-query) .hdr-search__results { display: none; }
 .hdr-search.is-open .hdr-search__dd { visibility: visible; opacity: 1; transform: translateY(0); pointer-events: auto; }
 @media (max-width: 600px) {
     .hdr-search__mobtoggle { display: inline-flex; }
@@ -312,7 +298,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 .hdr-context__copy { display: none; }
 .hdr-account-name { display: none; }
 .app-header .hdr-search > .svg-icon { right: auto; left: auto; inset-inline-start: 14px; }
-.app-header .hdr-search input { padding-inline-start: 42px; padding-inline-end: 14px; }
+.app-header .hdr-search input[type="search"] { padding-inline-start: 42px; padding-inline-end: 14px; }
 @media (min-width: 993px) {
     :root { --header-h: 68px; }
     .app-header {
@@ -328,7 +314,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
     .hdr-context__title { color: var(--text-main); font-size: 14px; font-weight: 700; line-height: 1.5; }
     .hdr-context__subtitle { color: var(--text-dim); font-size: 11px; line-height: 1.5; white-space: nowrap; }
     .app-header .hdr-search { width: 100%; max-width: none; margin: 0; min-width: 0; }
-    .app-header .hdr-search input { height: 42px; background: var(--surface-2); font-size: 12.5px; }
+    .app-header .hdr-search input[type="search"] { height: 42px; background: var(--surface-2); font-size: 12.5px; }
     .app-header .hdr-search__dd { top: calc(100% + 10px); }
     .app-header .app-header__left { justify-self: end; gap: 16px; min-width: 0; }
     .app-header .btn-icon { width: 40px; height: 40px; flex-shrink: 0; background: var(--surface-2); border: 1px solid var(--border-soft); }
@@ -357,19 +343,31 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
             </div>
         </div>
 
-        <button class="btn-icon hdr-search__mobtoggle" id="hdrSearchMob" type="button" aria-label="جستجو" aria-controls="hdrSearch" aria-expanded="false">
+        <button class="btn-icon hdr-search__mobtoggle" id="hdrSearchMob" type="button" aria-label="جست‌وجو در پنل" aria-controls="hdrSearch" aria-expanded="false">
             <?php echo \Faoxima\Admin\Web\Support\Icons::icon('search', 'svg-icon'); ?>
         </button>
 
-        <div class="hdr-search" id="hdrSearch">
+        <div class="hdr-search" id="hdrSearch" role="search" aria-label="جست‌وجو در پنل">
             <?php echo \Faoxima\Admin\Web\Support\Icons::icon('search', 'svg-icon'); ?>
-            <input type="search" id="hdrSearchInput" placeholder="جستجو در پنل…" aria-label="جستجو" autocomplete="off" spellcheck="false"
+            <input type="search" id="hdrSearchInput" placeholder="نام ابزار یا تنظیمات…" aria-label="عبارت جست‌وجو" aria-controls="hdrSearchPopup"
+                aria-describedby="hdrSearchHelp" autocomplete="off" spellcheck="false"
                 data-search-csrf="<?= htmlspecialchars(\Faoxima\Admin\Web\Support\Csrf::fx_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-            <div class="hdr-search__dd">
-                <div class="hdr-search__quick">
+            <button type="button" class="hdr-search__clear" id="hdrSearchClear" aria-label="پاک کردن عبارت" hidden><?= Icons::icon('xmark', 'svg-icon') ?></button>
+            <div class="hdr-search__dd" id="hdrSearchPopup" hidden>
+                <fieldset class="hdr-search__scope">
+                    <legend>محدودهٔ جست‌وجو</legend>
+                    <label><input type="radio" name="panel-search-scope" value="tools" checked><span>ابزارها و تنظیمات</span></label>
+                    <label><input type="radio" name="panel-search-scope" value="all"><span>جست‌وجوی سراسری</span></label>
+                </fieldset>
+                <p id="hdrSearchHelp" class="hdr-search__help">جست‌وجوی نام و کاربرد ابزارهای در دسترس</p>
+                <p id="hdrSearchStatus" class="hdr-search__status" role="status" aria-atomic="true"></p>
+                <div class="hdr-search__quick" id="hdrSearchQuick">
                     <?php foreach ($__shortcuts as [$__link, $__label, $__icon]): ?>
                         <a href="<?= $__link ?>"><?= \Faoxima\Admin\Web\Support\Icons::icon($__icon, 'svg-icon') ?><span><?= $__label ?></span></a>
                     <?php endforeach; ?>
+                    <?php if (isset($__areas['settings'])): ?>
+                        <a href="workspace.php?area=settings"><?= Icons::icon('gear', 'svg-icon') ?><span>تنظیمات در دسترس</span></a>
+                    <?php endif; ?>
                     <a href="workspace.php"><?= \Faoxima\Admin\Web\Support\Icons::icon('grid', 'svg-icon') ?><span>همهٔ ابزارها</span></a>
                 </div>
                 <div class="hdr-search__results" id="hdrSearchResults"></div>
@@ -473,10 +471,13 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
                         <?= Icons::icon('chevron-down', 'svg-icon panel-nav-chevron') ?>
                     </summary>
                     <div class="panel-nav-children">
+                        <a class="panel-nav-area" href="workspace.php?area=<?= $__key ?>"<?= $__current === 'workspace.php' && $__area === $__key ? ' aria-current="page"' : '' ?>>
+                            فهرست ابزارهای این بخش <?= Icons::icon('chevron-left', 'svg-icon panel-directory__arrow') ?>
+                        </a>
                         <?php foreach ($__sections as $__section => $__items):
                             $__urls = array_column($__items, 0);
                             $__fold = !array_diff($__urls, $__secondaryTools);
-                            $__inside = in_array($__current, array_map('strtolower', $__urls), true);
+                            $__inside = (bool) array_filter($__urls, static fn (string $url): bool => PanelNavigation::selected($__current, $url));
                         ?>
                             <?php if ($__fold): ?><details class="panel-nav-extra"<?= $__inside ? ' open' : '' ?>><summary><?= $__section ?></summary>
                             <?php elseif (count($__sections) > 1): ?><p class="panel-nav-caption"><?= $__section ?></p><?php endif; ?>
@@ -509,8 +510,9 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 <div class="sidebar-overlay"></div>
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
-<link rel="stylesheet" href="css/panel-directory.css?v=5">
-<script src="js/panel-navigation.js?v=3" defer></script>
+<link rel="stylesheet" href="css/panel-directory.css?v=6">
+<script type="application/json" id="panelToolIndex"><?= json_encode(PanelNavigation::searchIndex($__areas), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
+<script src="js/panel-navigation.js?v=4" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
 <div id="fxAdModalHost" data-endpoint="ad_api.php" hidden></div>
 <script src="js/ads.js?v=ad1" defer></script>
@@ -567,128 +569,6 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
             if (!w.contains(ev.target)) w.classList.remove('open');
         });
     });
-
-    var wrap = document.getElementById('hdrSearch');
-    var input = document.getElementById('hdrSearchInput');
-    var results = document.getElementById('hdrSearchResults');
-    var mob = document.getElementById('hdrSearchMob');
-    if (wrap && input && results) {
-        var timer = null;
-
-        function render(groups) {
-            results.innerHTML = '';
-            var any = false;
-            (groups || []).forEach(function (g) {
-                if (!g.items || !g.items.length) return;
-                any = true;
-                var lbl = document.createElement('div');
-                lbl.className = 'hdr-search__group-label';
-                lbl.textContent = g.label;
-                results.appendChild(lbl);
-                g.items.forEach(function (it) {
-                    var a = document.createElement('a');
-                    a.className = 'hdr-search__res';
-                    a.href = it.url;
-                    var ic = document.createElement('span');
-                    ic.className = 'hdr-search__res-ic';
-                    ic.innerHTML = g.icon || '';
-                    var body = document.createElement('span');
-                    body.className = 'hdr-search__res-body';
-                    var t = document.createElement('span');
-                    t.className = 'hdr-search__res-title';
-                    t.textContent = it.title || '';
-                    var s = document.createElement('span');
-                    s.className = 'hdr-search__res-sub';
-                    s.textContent = it.sub || '';
-                    body.appendChild(t);
-                    body.appendChild(s);
-                    a.appendChild(ic);
-                    a.appendChild(body);
-                    results.appendChild(a);
-                });
-            });
-            if (!any) {
-                var e = document.createElement('div');
-                e.className = 'hdr-search__empty';
-                e.textContent = 'نتیجه‌ای یافت نشد';
-                results.appendChild(e);
-            }
-        }
-
-        function showMsg(msg) {
-            results.innerHTML = '';
-            var e = document.createElement('div');
-            e.className = 'hdr-search__empty';
-            e.textContent = msg;
-            results.appendChild(e);
-        }
-
-        function doSearch(q) {
-            fetch('index.php?ajax=search', {
-                method: 'POST', credentials: 'same-origin',
-                body: new URLSearchParams({q: q, _csrf: input.dataset.searchCsrf}),
-                headers: { 'Accept': 'application/json' }
-            })
-                .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-                .then(function (j) {
-                    if (input.value.trim() !== q) return;
-                    if (!j || !j.ok) { showMsg('خطای دسترسی به جستجو'); return; }
-                    render(j.groups);
-                })
-                .catch(function (err) {
-                    if (input.value.trim() !== q) return;
-                    showMsg('خطا در جستجو');
-                    try { console.error('search error:', err); } catch (e) {}
-                });
-        }
-
-        input.addEventListener('input', function () {
-            var q = input.value.trim();
-            wrap.classList.add('is-open');
-            if (timer) clearTimeout(timer);
-            if (q.length < 2 && !/^[0-9۰-۹٠-٩]$/.test(q)) { wrap.classList.remove('has-query'); results.innerHTML = ''; return; }
-            wrap.classList.add('has-query');
-            timer = setTimeout(function () { doSearch(q); }, 250);
-        });
-        function openSearch() {
-            wrap.classList.add('is-open');
-        }
-
-        function closeSearch() {
-            wrap.classList.remove('is-open', 'is-mobile-open');
-            if (mob) mob.setAttribute('aria-expanded', 'false');
-        }
-
-        input.addEventListener('focus', openSearch);
-        input.addEventListener('click', openSearch);
-        wrap.addEventListener('focusout', function (ev) {
-            if (!wrap.contains(ev.relatedTarget) && ev.relatedTarget !== mob) closeSearch();
-        });
-
-        document.addEventListener('mousedown', function (ev) {
-            if (!wrap.contains(ev.target) && !(mob && mob.contains(ev.target))) closeSearch();
-        });
-        wrap.addEventListener('keydown', function (ev) {
-            if (ev.key !== 'Escape' || !wrap.classList.contains('is-open')) return;
-            ev.preventDefault();
-            var mobileOpen = mob && wrap.classList.contains('is-mobile-open');
-            (mobileOpen ? mob : input).focus({preventScroll: true});
-            closeSearch();
-        });
-
-        if (mob) {
-            mob.addEventListener('click', function () {
-                if (wrap.classList.contains('is-mobile-open')) {
-                    closeSearch();
-                    return;
-                }
-                wrap.classList.add('is-mobile-open');
-                mob.setAttribute('aria-expanded', 'true');
-                input.focus({preventScroll: true});
-                openSearch();
-            });
-        }
-    }
 })();
 </script>
 

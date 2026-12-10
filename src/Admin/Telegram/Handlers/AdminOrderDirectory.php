@@ -9,6 +9,7 @@ use DateTimeZone;
 use Faoxima\Admin\Keyboard\AdminBackButton;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Core\Database\Db;
+use Faoxima\Orders\Presentation\OrderDisplay;
 use Faoxima\Payments\Receipts\Cancellation;
 use Faoxima\Payments\Receipts\ManualReview;
 use Faoxima\Services\Subscriptions\ServiceSearch;
@@ -166,13 +167,12 @@ final class AdminOrderDirectory
                 $entry = '~' . substr(hash('sha256', $entry), 0, 24);
             }
             $target = "oadm_d:{$row['source']}:$entry:$filter:$sort:$direction:$page";
-            [$icon] = self::kind($row['kind']);
-            [$statusIcon] = self::status($row['source'], $row['state']);
+            $display = OrderDisplay::telegram($row['source'], $row['kind'], $row['state'], $row['amount']);
             $name = trim((string) $row['label']) ?: (string) $row['entry'];
             $table[] = [
-                ManagementDirectory::cell("$icon $name", $target),
-                ManagementDirectory::cell(self::amount($row['amount']), $target),
-                ManagementDirectory::cell($statusIcon, $target),
+                ManagementDirectory::cell($display['kind_marker'] . " $name", $target),
+                ManagementDirectory::cell($display['amount_label'], $target),
+                ManagementDirectory::cell($display['state_marker'], $target),
                 ManagementDirectory::cell(self::date($row['created'], false), $target),
             ];
         }
@@ -187,7 +187,7 @@ final class AdminOrderDirectory
         if ($total > 0) {
             $caption .= "\nمبلغ به تومان · برای جزئیات روی ردیف بزنید.";
             if ($filter !== 'receipts') {
-                $caption .= "\n✅ انجام‌شده · ⏳ باز · ⚠️ بررسی · ❌ بسته";
+                $caption .= "\n✅ انجام‌شده · 💳 پرداخت ثبت شده · ⏳ باز · ⚠️ بررسی · ❌ بسته · ▫️ نامشخص";
             }
         }
         Steps::step('home', $chat, $pdo);
@@ -221,17 +221,16 @@ final class AdminOrderDirectory
         $caption = 'این سفارش در دسترس نیست.';
         if (count($rows) === 1) {
             $record = $rows[0];
-            [$icon, $type] = self::kind($record['kind']);
-            [$statusIcon, $state] = self::status($source, $record['state']);
+            $display = OrderDisplay::telegram($source, $record['kind'], $record['state'], $record['amount']);
             $esc = static fn($value): string => htmlspecialchars((string) ($value ?? '—'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            $caption = "$icon <b>$type</b>\n\n"
+            $caption = "{$display['kind_marker']} <b>{$display['kind_label']}</b>\n\n"
                 . '🧾 ' . ($source === 'r' ? 'کد پرداخت' : 'کد سفارش') . ' <code>' . $esc($record['code']) . "</code>\n"
                 . "👤 شناسهٔ تلگرام <code>" . $esc($record['owner']) . "</code>\n";
             if ($source !== 'r') {
                 $caption .= '📦 نام اشتراک <code>' . $esc($record['label']) . "</code>\n";
             }
-            $caption .= "💰 مبلغ " . self::amount($record['amount']) . " تومان\n"
-                . "$statusIcon وضعیت " . $esc($state) . "\n"
+            $caption .= "💰 مبلغ " . $display['amount_label'] . " تومان\n"
+                . "{$display['state_marker']} وضعیت " . $esc($display['state_label']) . "\n"
                 . "🕒 زمان " . self::date($record['created'], true);
             $invoiceId = null;
             if ($source === 'i') {
@@ -351,42 +350,6 @@ final class AdminOrderDirectory
     public static function returnCallback(string $callback): ?string
     {
         return preg_match('/:(oadm:' . self::SELECTION . '|oadm_d:' . self::ITEM . ':' . self::SELECTION . ')$/D', $callback, $match) ? $match[1] : null;
-    }
-
-    private static function kind(string $kind): array
-    {
-        return match ($kind) {
-            'extend_user', 'wallet_renewal' => ['🔄', 'تمدید اشتراک'],
-            'extra_user' => ['💾', 'خرید حجم اضافه'],
-            'extra_time_user' => ['📅', 'خرید زمان اضافه'],
-            'receipt' => ['💳', 'پرداخت'],
-            default => ['🆕', 'خرید اشتراک'],
-        };
-    }
-
-    private static function status(string $source, ?string $state): array
-    {
-        $state = strtolower((string) $state);
-        return match ($state) {
-            'paid', 'done', 'completed' => ['✅', 'انجام‌شده'],
-            'active', 'sendedwarn', 'on_hold', 'send_on_hold', 'end_of_time', 'end_of_volume', 'limited', 'disabled', 'disabledn', 'disablebyadmin'
-                => ['✅', 'سرویس ایجاد شده'],
-            'waiting', 'review', 'manual_review' => ['⚠️', 'در انتظار بررسی'],
-            'unpaid' => ['⏳', 'در انتظار پرداخت'],
-            'wallet_pending', 'pending', 'processing', 'applying' => ['⏳', 'در حال پردازش'],
-            'refunded' => ['↩️', 'بازپرداخت‌شده'],
-            'reject', 'rejected' => ['❌', 'ردشده'],
-            'cancelled', 'canceled' => ['❌', 'لغوشده'],
-            'removebyadmin', 'removebyuser' => ['❌', 'اشتراک حذف شده'],
-            'expire', 'expired' => $source === 'i' ? ['✅', 'سرویس ایجاد شده'] : ['❌', 'مهلت پایان یافته'],
-            'unsuccessful', 'failed', 'refundable' => ['❌', 'ناموفق'],
-            default => ['▫️', $state === '' ? 'نامشخص' : $state],
-        };
-    }
-
-    private static function amount($value): string
-    {
-        return is_numeric($value) ? number_format((float) $value) : '—';
     }
 
     private static function date($raw, bool $full): string

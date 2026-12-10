@@ -1,5 +1,8 @@
 <?php
 
+use Faoxima\Admin\Web\Support\PanelAccess;
+use Faoxima\Orders\Presentation\OrderDisplay;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'service.php';
 
@@ -76,7 +79,10 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                 <p class="alert alert-info" role="status"><?= $serviceEscape($_SESSION['service_reconciliation']) ?></p>
                 <?php unset($_SESSION['service_reconciliation']); ?>
             <?php endif; ?>
-            <nav aria-label="صندوق عملیات" class="fx-ops-tabs">
+            <nav aria-label="خرید و عملیات اشتراک" class="fx-ops-tabs">
+                <?php if (PanelAccess::allows($__header_admin, 'invoice.php', 'GET', $__owner)): ?>
+                    <a href="invoice.php">سفارش‌های خرید</a>
+                <?php endif; ?>
                 <a href="service.php" <?= !$openOnly ? 'aria-current="page"' : '' ?>>همهٔ عملیات</a>
                 <a href="service.php?state=open" <?= $openOnly ? 'aria-current="page"' : '' ?>>عملیات معلق</a>
                 <a href="payment.php">تراکنش‌ها</a>
@@ -134,43 +140,22 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                         <?php foreach ($listservices as $list):
                             $time = $list['time'];
                             if (is_numeric($time)) $time = jdate('Y/m/d | H:i', $time);
-                            $typeText = 'نامشخص'; $badgeClass = 'badge-gray';
-                            switch ($list['type']) {
-                                case 'extend_user':           $typeText='تمدید اشتراک';       $badgeClass='badge-success'; break;
-                                case 'extend_user_by_admin':  $typeText='تمدید توسط ادمین';   $badgeClass='badge-info';    break;
-                                case 'extra_user':            $typeText='حجم اضافه';         $badgeClass='badge-purple';  break;
-                                case 'extra_time_user':       $typeText='زمان اضافه';        $badgeClass='badge-purple';  break;
-                                case 'transfertouser':        $typeText='انتقال اشتراک';      $badgeClass='badge-warning'; break;
-                                case 'extends_not_user':      $typeText='تمدید (خارج از لیست)'; $badgeClass='badge-gray'; break;
-                                case 'change_location':       $typeText='تغییر موقعیت';      $badgeClass='badge-cyan';    break;
-                                case 'admin_subscription_status': $typeText='تغییر وضعیت توسط مدیر'; $badgeClass='badge-info'; break;
-                                default:                      $typeText=htmlspecialchars($list['type'], ENT_QUOTES, 'UTF-8');
-                            }
-                            $price = ($list['price'] == 0) ? 'رایگان' : number_format($list['price']);
+                            $display = OrderDisplay::webOperation($list['type'], $list['status'], $list['price']);
                         ?>
                             <tr data-detail-row data-detail-title="عملیات #<?php echo $list['id']; ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><?php if (!in_array($list['type'], ['admin_subscription_status', 'change_location', 'transfertouser'], true) && !in_array($list['status'], ['pending', 'review', 'processing'], true)): ?><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب عملیات <?= (int) $list['id'] ?>" value="<?php echo $list['id']; ?>"></label><?php endif; ?></td><?php endif; ?>
                                 <td data-label="شناسه" data-summary="1"><bdi class="invoice-reference">#<?= $list['type'] === 'change_location' ? \Faoxima\Services\Subscriptions\SubscriptionRelocation::tracking((int) $list['id']) : ($list['type'] === 'transfertouser' ? 'FXT-' . (int) $list['id'] : (int) $list['id']) ?></bdi></td>
                                 <td data-label="شناسهٔ تلگرام کاربر">
-                                    <a href="user.php?id=<?php echo $list['id_user']; ?>" class="text-link">
-                                        <?php echo $list['id_user']; ?>
+                                    <a href="user.php?id=<?= rawurlencode((string) $list['id_user']) ?>" class="text-link">
+                                        <?= $serviceEscape($list['id_user']) ?>
                                     </a>
                                 </td>
                                 <td data-label="نام اشتراک" style="direction:ltr; text-align:right;" data-summary="1"><bdi class="invoice-config"><?php echo htmlspecialchars($list['username'], ENT_QUOTES, 'UTF-8'); ?></bdi></td>
                                 <td data-label="زمان ثبت عملیات" style="direction:ltr; text-align:right;"><span class="invoice-date"><?php echo htmlspecialchars((string)$time, ENT_QUOTES, 'UTF-8'); ?></span></td>
-                                <td data-label="قیمت (تومان)"><span class="invoice-amount"><bdi><?php echo $price; ?></bdi><?php if ((float)$list['price'] !== 0.0): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
-                                <td data-label="نوع عملیات" data-summary="1"><span class="badge <?php echo $badgeClass; ?>"><?php echo $typeText; ?></span></td>
+                                <td data-label="قیمت (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?= $display['amount_label'] ?></bdi><?php if ($display['show_currency']): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
+                                <td data-label="نوع عملیات" data-summary="1"><span class="badge <?= $display['kind_marker'] ?>"><?= $serviceEscape($display['kind_label']) ?></span></td>
                                 <td data-label="وضعیت">
-                                    <?php
-                                    $flowState = match ($list['status']) {
-                                        'pending', 'processing' => ['waiting', 'در حال پردازش'],
-                                        'review' => ['review', 'نیاز به بررسی'],
-                                        'done' => ['success', 'تکمیل شد'],
-                                        'failed' => ['failed', 'ناموفق یا برگشت داده‌شده'],
-                                        default => ['', $list['status'] ?: 'ثبت نشده'],
-                                    };
-                                    ?>
-                                    <span class="fx-ops-badge" data-result="<?= $flowState[0] ?>"><?= $serviceEscape($flowState[1]) ?></span>
+                                    <span class="fx-ops-badge" data-result="<?= $display['state_marker'] ?>"><?= $serviceEscape($display['state_label']) ?></span>
                                     <?php if (in_array($list['type'], ['change_location', 'transfertouser'], true)):
                                         $move = json_decode((string) $list['value'], true);
                                         if (!empty($move['invoice_id'])): ?>

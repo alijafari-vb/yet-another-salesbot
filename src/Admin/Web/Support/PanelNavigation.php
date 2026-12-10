@@ -90,6 +90,30 @@ final class PanelNavigation
         'bulk_price.php' => 'product.php', 'order.php' => 'invoice.php', 'text.php' => 'textbot.php',
     ];
 
+    private const ALIASES = [
+        'tickets.php' => ['درخواست پشتیبانی'],
+        'engagement.php' => ['عضویت اجباری', 'دپارتمان پشتیبانی'],
+        'broadcast.php' => ['اعلان عمومی', 'ارسال گروهی'],
+        'invoice.php' => ['سفارش', 'فاکتور خرید'],
+        'product.php' => ['تعرفه', 'کاتالوگ'],
+        'discounts.php' => ['کد تخفیف', 'کد هدیه'],
+        'receipts.php' => ['بررسی رسید', 'تأیید رسید'],
+        'finance.php' => ['درگاه', 'درگاه پرداخت', 'کارت به کارت'],
+        'service_health.php' => ['وضعیت پنل', 'پایش اتصال'],
+        'maintenance.php' => ['بکاپ', 'backup', 'زمان‌بندی'],
+        'logviewer.php' => ['لاگ', 'log'],
+        'providers.php' => ['اتصال پنل', 'موقعیت فروش', 'ربکا'],
+        'operators.php' => ['گذرواژه', 'رمز عبور'],
+        'settings.php' => ['تنظیمات مینی اپ', 'mini app', 'احراز هویت'],
+        'shopsettings.php' => ['تنظیمات فروشگاه', 'قابلیت خرید'],
+        'guides.php' => ['آموزش دانلود', 'راهنمای نصب'],
+        'filenaming.php' => ['نام فایل', 'الگوی فایل'],
+        'textbot.php' => ['متن پیام', 'پیام خوشامد'],
+        'layout.php' => ['کیبورد', 'منوی ربات', 'دکمه‌های بات'],
+        'appearance.php' => ['تم', 'حالت تاریک', 'رنگ پنل', 'تم پنل'],
+        'banner.php' => ['تصویر بنر', 'بنر خرید'],
+    ];
+
     public static function areas(array $admin, int|string|null $owner): array
     {
         $visible = [];
@@ -134,6 +158,23 @@ final class PanelNavigation
         return array_replace(array_intersect_key(array_flip($links), $items), $items);
     }
 
+    // Both web discovery surfaces receive this index from the already filtered areas.
+    public static function searchIndex(array $areas): array
+    {
+        $index = [];
+        foreach ($areas as [$group, , $sections]) {
+            foreach ($sections as $section => $items) {
+                foreach ($items as [$url, $title, , $description]) {
+                    $index[] = [
+                        'url' => $url, 'title' => $title, 'group' => $group, 'section' => $section,
+                        'description' => $description, 'aliases' => self::ALIASES[$url] ?? [],
+                    ];
+                }
+            }
+        }
+        return $index;
+    }
+
     public static function search(array $admin, int|string|null $owner, string $query): array
     {
         $query = self::searchText($query);
@@ -142,29 +183,42 @@ final class PanelNavigation
         }
         $tokens = array_unique(explode(' ', $query));
         $matches = [];
-        foreach (self::groups($admin, $owner) as [$group, , $items]) {
-            foreach ($items as [$url, $title, , $description]) {
-                $name = self::searchText($title);
-                $haystack = self::searchText("$group $title $description $url");
-                $score = 0;
-                foreach ($tokens as $token) {
-                    if (!str_contains($haystack, $token)) {
-                        continue 2;
-                    }
-                    $score += str_contains($name, $token) ? 2 : 1;
+        foreach (self::searchIndex(self::areas($admin, $owner)) as $position => $item) {
+            $label = self::searchText($item['title']);
+            $text = self::searchText(implode(' ', [$item['group'], $item['section'], $item['title'],
+                $item['description'], $item['url'], ...$item['aliases']]));
+            $score = 0;
+            foreach ($tokens as $token) {
+                if (!str_contains($text, $token)) {
+                    continue 2;
                 }
-                $matches[] = ['title' => $title, 'sub' => $group, 'url' => $url,
-                    'score' => $score + ($name === $query ? 20 : (str_contains($name, $query) ? 6 : 0))];
+                $score += str_contains($label, $token) ? 3 : 1;
             }
+            $rank = match (true) {
+                $label === $query => 4,
+                in_array($query, array_map(self::searchText(...), $item['aliases']), true) => 3,
+                str_starts_with($label, $query) => 2,
+                str_contains($label, $query) => 1,
+                default => 0,
+            };
+            $matches[] = ['title' => $item['title'], 'sub' => $item['group'], 'url' => $item['url'],
+                'rank' => $rank, 'score' => $score, 'position' => $position];
         }
-        usort($matches, static fn (array $a, array $b): int => $b['score'] <=> $a['score']);
-        return array_map(static fn (array $item): array => array_diff_key($item, ['score' => true]), array_slice($matches, 0, 6));
+        usort($matches, static fn (array $a, array $b): int =>
+            ($b['rank'] <=> $a['rank']) ?: ($b['score'] <=> $a['score']) ?: ($a['position'] <=> $b['position']));
+        return array_map(static fn (array $item): array => array_intersect_key($item, ['title' => true, 'sub' => true, 'url' => true]),
+            array_slice($matches, 0, 6));
     }
 
     private static function searchText(string $value): string
     {
-        $value = strtr(strtolower($value), ['ي' => 'ی', 'ك' => 'ک', '‌' => '', 'ٔ' => '']);
-        return trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        $value = strtr(strtolower($value), [
+            'ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک', 'آ' => 'ا', 'أ' => 'ا', 'إ' => 'ا', 'ٱ' => 'ا', 'ة' => 'ه', 'ۀ' => 'ه',
+            '۰' => '0', '۱' => '1', '۲' => '2', '۳' => '3', '۴' => '4', '۵' => '5', '۶' => '6', '۷' => '7', '۸' => '8', '۹' => '9',
+            '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4', '٥' => '5', '٦' => '6', '٧' => '7', '٨' => '8', '٩' => '9',
+        ]);
+        $value = preg_replace('/[\x{0640}\x{064B}-\x{065F}\x{0670}\x{200B}-\x{200F}]/u', '', $value) ?? '';
+        return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', $value) ?? '');
     }
 
     public static function selected(string $page, string $link): bool
