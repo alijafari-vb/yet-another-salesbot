@@ -11,18 +11,22 @@ const brands = [
         plan: 'آغاز کهربا', selected: 'گام کهربا', loading: 'در حال بارگذاری فروشگاه', close: 'بازگشت به طرح‌ها', term: 'دورهٔ سپیده' },
     { key: 'jade', button: 'Jade', name: 'Jade Store', lang: 'en', dir: 'ltr', initialTheme: 'light',
         plan: 'Jade Starter', selected: 'Jade Trail', loading: 'Loading storefront', close: 'Back to plans', term: 'Grove interval' },
+    { key: 'amber-updated', button: 'کهربای تازه', name: 'فروشگاه کهربای تازه', lang: 'fa', dir: 'rtl', initialTheme: 'dark',
+        plan: 'آغاز کهربا', selected: 'سپیدهٔ کهربا', loading: 'در حال بارگذاری فروشگاه', close: 'بازگشت به طرح‌ها', term: 'دورهٔ نو' },
 ];
 const screenshots = process.env.PLAT013_SCREENSHOTS;
 
 async function buildPreview() {
     const php = process.env.PHP_BIN || 'php';
-    const json = execFileSync(php, [join(__dirname, 'plat-016-storefront-snapshot.php'), '--emit-preview'], { encoding: 'utf8' }).trim();
+    const json = execFileSync(php, [join(__dirname, 'plat-017-store-directory.php'), '--emit-preview'], { encoding: 'utf8' }).trim();
     const models = JSON.parse(json);
-    assert.deepEqual(Object.keys(models), ['amber', 'jade', 'draft', 'unavailable']);
-    assert.equal(models.draft, null);
-    assert.equal(models.unavailable, null);
+    assert.deepEqual(Object.keys(models), ['amber', 'jade', 'amber-updated', 'draft', 'unknown', 'unavailable', 'stale']);
+    for (const key of ['draft', 'unknown', 'unavailable', 'stale']) assert.equal(models[key], null);
+    assert.equal(models['amber-updated'].store.store_id, models.amber.store.store_id);
+    assert.notEqual(models['amber-updated'].store.brand_revision, models.amber.store.brand_revision);
+    assert.notEqual(models['amber-updated'].catalog.offers[1].name, models.amber.catalog.offers[1].name);
     assert.ok(!json.includes('<'), 'the emitter must encode HTML delimiters before embedding');
-    for (const { store, catalog } of [models.amber, models.jade]) {
+    for (const { store, catalog } of [models.amber, models.jade, models['amber-updated']]) {
         assert.deepEqual(Object.keys(store), ['schema_version', 'store_id', 'brand_revision', 'locale', 'direction', 'name',
             'short_label', 'theme', 'logo', 'support']);
         assert.deepEqual(Object.keys(store.logo), ['kind', 'mark']);
@@ -106,13 +110,13 @@ async function checkContrast(page) {
 
 async function run() {
     const { html, models } = await buildPreview();
-    const output = process.env.PLAT016_HTML;
+    const output = process.env.PLAT017_HTML || process.env.PLAT016_HTML;
     if (output) {
         await mkdir(dirname(output), { recursive: true });
         await writeFile(output, html);
     }
     if (process.argv.includes('--render-only')) {
-        if (!output) throw new Error('Set PLAT016_HTML to the generated HTML path.');
+        if (!output) throw new Error('Set PLAT017_HTML to the generated HTML path.');
         return;
     }
     const { chromium } = require('playwright');
@@ -160,6 +164,13 @@ async function run() {
 
                 for (const brand of brands) {
                     const projection = models[brand.key];
+                    if (brand.key === 'amber-updated') {
+                        await firstButton.click();
+                        await page.clock.runFor(250);
+                        assert.equal(await page.locator('main').getAttribute('data-store-id'), projection.store.store_id);
+                        assert.equal(await page.locator('main').getAttribute('data-brand-revision'), models.amber.store.brand_revision);
+                        assert.equal(await page.getByRole('article', { name: brands[0].selected, exact: true }).count(), 1);
+                    }
                     const button = page.getByRole('button', { name: brand.button, exact: true });
                     await button.click();
                     await page.getByRole('heading', { level: 1, name: brand.loading, exact: true }).waitFor();
@@ -181,11 +192,14 @@ async function run() {
                     assert.equal(await page.getByRole('article').first().getAttribute('aria-labelledby'), 'offer-0-title');
                     assert.equal(await page.getByRole('heading', { level: 3, name: brand.plan, exact: true }).count(), 1);
                     assert.equal(await page.getByRole('list').getByRole('listitem').count(), 3);
-                    assert.equal(await page.locator('main').getAttribute('data-store-id'), `store-fixture-${brand.key}`);
+                    assert.equal(await page.locator('main').getAttribute('data-store-id'), projection.store.store_id);
                     assert.equal(await page.locator('main').getAttribute('data-brand-revision'), projection.store.brand_revision);
                     assert.equal(await page.locator('html').evaluate(node => node.style.getPropertyValue('--brand-accent')), projection.store.theme.accent);
-                    const other = brands.find(profile => profile.key !== brand.key);
+                    const other = brands.find(profile => models[profile.key].store.store_id !== projection.store.store_id);
                     assert.equal(await page.getByRole('heading', { name: other.plan, exact: true }).count(), 0);
+                    if (brand.key === 'amber-updated') {
+                        assert.equal(await page.getByRole('article', { name: brands[0].selected, exact: true }).count(), 0);
+                    }
                     assert.equal(await page.locator('.hero').getAttribute('aria-busy'), 'false');
                     for (const theme of ['light', 'dark']) {
                         const themeButton = page.getByRole('button', { name: theme === 'light' ? 'Light' : 'Dark', exact: true });
@@ -220,10 +234,12 @@ async function run() {
                         assert.ok(await openDetails.evaluate(element => document.activeElement === element), 'return restores plan focus');
                     }
 
-                    for (const reason of ['Draft', 'Unknown', 'Unavailable']) {
+                    for (const reason of ['Draft', 'Unknown', 'Unavailable', 'Stale']) {
                         const neutral = page.getByRole('button', { name: `${reason} preview`, exact: true });
-                        // Cancel a different store's pending candidate before it can restore content.
-                        await page.getByRole('button', { name: other.button, exact: true }).click();
+                        // Cancel a pending store or an earlier generation of the same store.
+                        const pending = reason === 'Stale' && brand.key === 'amber-updated'
+                            ? firstButton : page.getByRole('button', { name: other.button, exact: true });
+                        await pending.click();
                         assert.equal(await page.locator('.hero').getAttribute('aria-busy'), 'true');
                         await neutral.focus();
                         await page.keyboard.press('Space');
@@ -255,7 +271,7 @@ async function run() {
     } finally {
         await browser.close();
     }
-    console.log(`PLAT-016 passed 12 PHP-to-browser catalog journeys and 18 neutral transitions at 3 widths. Minimum sampled text contrast ${minContrast.toFixed(2)}:1.`);
+    console.log(`PLAT-017 passed 18 directory-to-browser catalog journeys and 36 neutral transitions at 3 widths. Minimum sampled text contrast ${minContrast.toFixed(2)}:1.`);
 }
 
 run().catch(error => {
