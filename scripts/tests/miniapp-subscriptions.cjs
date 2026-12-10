@@ -7,6 +7,7 @@ const { testCatalogCompare } = require('./exp-017-catalog-compare.cjs');
 const { testCatalogDiscovery } = require('./exp-018-catalog-discovery.cjs');
 const { testSubscriptionContext } = require('./exp-019-subscription-context.cjs');
 const { testTicketListContext } = require('./exp-022-ticket-list-context.cjs');
+const { testHistoryReadContext } = require('./exp-023-history-read-context.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -43,6 +44,8 @@ const verifyCalls = [];
 const experienceFailures = new Set();
 const subscriptionFailures = new Set();
 const ticketFailures = new Set();
+const historyReadFailures = new Set();
+let historyFixtureShrank = false;
 let ticketFixtureShrank = false;
 const ticketPages = [[
     { tracking: 'fixture-first', subject: 'موضوع یکسان', status: 'Unseen', open: true },
@@ -205,6 +208,25 @@ const server = createServer(async (request, response) => {
                 : scenario.get('experience-package') === 'capture' && Number(data.limit) === 10 ? [subscription, expired]
                 : data.status_filter === 'expired' ? [expired] : [subscription];
             payload = { items, page: 1, total: items.length, total_pages: 1, can_search_all: admin };
+        } else if (action === 'transactions' && scenario.has('history-context')) {
+            const mode = scenario.get('history-context');
+            const requestedPage = Number(data.page) || 1;
+            if (mode === 'retry' && requestedPage === 2 && data.days === '17' && !historyReadFailures.has(mode)) {
+                historyReadFailures.add(mode);
+                response.writeHead(503, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false, msg: 'synthetic-private-upstream-wallet-error' }));
+                return;
+            }
+            if (mode === 'shrink' && requestedPage === 2) historyFixtureShrank = true;
+            const clamped = mode === 'clamp' && requestedPage === 2;
+            const page = clamped ? 1 : requestedPage;
+            const empty = data.days === '1' || (mode === 'shrink' && page > 1);
+            const items = (empty ? [] : transactionPages[page - 1] || []).map((item, index) => ({
+                id: 100 - ((page - 1) * 10 + index), balance_after: page === 1 && index === 0 ? 237005 : null, ...item,
+            }));
+            const shrank = mode === 'shrink' && historyFixtureShrank;
+            payload = { items, page, total: data.days === '3' ? '' : data.days === '1' ? 0 : (clamped || shrank ? 3 : 4),
+                total_pages: data.days === '1' ? 0 : (clamped || shrank ? 1 : 2), limit: 10, days: Number(data.days) };
         } else if (action === 'transactions') {
             await new Promise(resolve => setTimeout(resolve, 450));
             const page = Number(data.page) || 1;
@@ -1477,6 +1499,10 @@ async function captureExperience(browser, origin, folder) {
             await testTicketListContext(browser, origin, calls, process.env.EXP022_TICKETS_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP023_HISTORY_ONLY) {
+            await testHistoryReadContext(browser, origin, calls, process.env.EXP023_HISTORY_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1659,6 +1685,7 @@ async function captureExperience(browser, origin, folder) {
         await testCatalogDiscovery(browser, origin, calls);
         await testSubscriptionContext(browser, origin, calls);
         await testTicketListContext(browser, origin, calls);
+        await testHistoryReadContext(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
