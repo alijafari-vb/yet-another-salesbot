@@ -2,11 +2,13 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Admin\Web\Support\Pagination;
+use Faoxima\Orders\Presentation\OrderOverview;
 use PDO;
 
 /**
  * Handler stage. Inherited by value: $pdo.
- * Inherited or exported by reference: $df, $invDateKeep, $invDeleteBlocked, $invDeleteNote, $invExtraKeep, $invFilterActive, $invFilterCriteria, $invFilterParams, $invQ, $invStatus, $invStatusActive, $invStatusOptions, $listinvoice, $pg, $query, $result, $v.
+ * Inherited or exported by reference: $df, $invDateKeep, $invDeleteBlocked, $invDeleteNote, $invExtraKeep, $invFilterActive, $invFilterCriteria, $invFilterParams, $invQ, $invStatus, $invStatusActive, $invStatusOptions, $listinvoice, $pg, $query, $result, $v, $overview.
  * Returns true to continue the request pipeline, anything else stops it.
  */
 final class InvoiceRequest
@@ -30,7 +32,8 @@ final class InvoiceRequest
         &$pg,
         &$query,
         &$result,
-        &$v
+        &$v,
+        &$overview = null
     ) {
         $result = \Faoxima\Admin\Web\Support\Csrf::fx_admin_require_access($pdo);
         \Faoxima\Admin\Web\Support\Csrf::fx_csrf_guard();
@@ -175,6 +178,17 @@ final class InvoiceRequest
         $query->bindValue(':offset', $pg['offset'], PDO::PARAM_INT);
         $query->execute();
         $listinvoice = $query->fetchAll();
+        $overview = OrderOverview::purchases($listinvoice, $pg['total'], $invStatusOptions);
+        $overview['links'] = [];
+        // A private lookup stays in its existing flow without new links carrying its context.
+        if (!$sensitive) {
+            foreach (['unpaid', 'pending'] as $status) {
+                $overview['links'][] = [
+                    'label' => $invStatusOptions[$status],
+                    'href' => 'invoice.php?' . Pagination::fx_qs($invFilterParams, ['status' => $status]),
+                ];
+            }
+        }
 
         return true;
     }

@@ -2,9 +2,13 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Admin\Web\Support\Pagination;
+use Faoxima\Orders\Presentation\OrderOverview;
+use Faoxima\Services\Subscriptions\ServiceSearch;
+
 /**
  * Handler stage. Inherited by value: $pdo.
- * Inherited or exported by reference: $df, $listservices, $pg, $svcDateKeep, $svcFilterActive, $svcFilterCriteria, $svcFilterParams, $svcQ, $svcStatus, $svcStatusActive, $svcTypeOptions.
+ * Inherited or exported by reference: $df, $listservices, $pg, $svcDateKeep, $svcFilterActive, $svcFilterCriteria, $svcFilterParams, $svcQ, $svcStatus, $svcStatusActive, $svcTypeOptions, $overview.
  * Returns true to continue the request pipeline, anything else stops it.
  */
 final class ServiceRequest
@@ -21,7 +25,8 @@ final class ServiceRequest
         &$svcQ,
         &$svcStatus,
         &$svcStatusActive,
-        &$svcTypeOptions
+        &$svcTypeOptions,
+        &$overview = null
     ) {
         \Faoxima\Admin\Web\Support\Csrf::fx_admin_require_access($pdo);
         $openOnly = ($_GET['state'] ?? '') === 'open';
@@ -87,6 +92,15 @@ final class ServiceRequest
         }
 
         [$pg, $listservices] = \Faoxima\Admin\Web\Pages\ServiceRequestHelpers::fx_service_history_page($pdo, $whereSql, $whereParams);
+        $overview = OrderOverview::operations($listservices, $pg['total']);
+        $overview['links'] = [];
+        if (!ServiceSearch::isPrivate($svcQ)) {
+            $query = Pagination::fx_qs($svcFilterParams, ['state' => $openOnly ? null : 'open']);
+            $overview['links'][] = [
+                'label' => $openOnly ? 'همهٔ وضعیت‌های عملیات' : 'عملیات معلق',
+                'href' => 'service.php' . ($query === '' ? '' : '?' . $query),
+            ];
+        }
 
         return true;
     }
