@@ -214,23 +214,40 @@ final class BackupRuntime
         if ($deadline === null) {
             $deadline = microtime(true) + 240;
         }
+        if (microtime(true) >= $deadline) {
+            self::logMessage('ERROR', 'Backup dump deadline already expired');
+            return false;
+        }
         $handle = @fopen($filePath, 'w');
         if ($handle === false) {
             self::logMessage('ERROR', 'Unable to open dump file for writing');
             return false;
         }
         $complete = false;
+        $ownsSnapshot = false;
         try {
             $header = sprintf("-- Database: `%s`\n-- Generated at: %s\n\nSET FOREIGN_KEY_CHECKS=0;\n\n", $databaseName, date('c'));
             self::writeDumpChunk($handle, $header);
+
+            // START TRANSACTION would implicitly commit an existing transaction.
+            if ($pdo->inTransaction()) {
+                throw new RuntimeException('Backup dump requires a connection without an active transaction');
+            }
+            self::checkDumpDeadline($deadline);
+            // Change the next transaction only, keeping the connection's session defaults.
+            if ($pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ') === false) {
+                throw new RuntimeException('Unable to set backup snapshot isolation');
+            }
+            $ownsSnapshot = true;
+            if ($pdo->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY') === false || !$pdo->inTransaction()) {
+                throw new RuntimeException('Unable to start backup snapshot');
+            }
+
+            self::checkDumpDeadline($deadline);
             $tablesStmt = $pdo->query('SHOW TABLES');
-            $tableCount = 0;
             while ($tableRow = $tablesStmt->fetch(PDO::FETCH_NUM)) {
-                if (microtime(true) >= $deadline) {
-                    throw new RuntimeException('backup_deadline_exceeded');
-                }
+                self::checkDumpDeadline($deadline);
                 $tableName = $tableRow[0];
-                $tableCount++;
                 $createStmt = $pdo->query("SHOW CREATE TABLE `{$tableName}`");
                 $createData = $createStmt->fetch(PDO::FETCH_ASSOC);
                 if (!isset($createData['Create Table'])) {
@@ -238,11 +255,12 @@ final class BackupRuntime
                 }
                 self::writeDumpChunk($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
                 self::writeDumpChunk($handle, $createData['Create Table'] . ";\n\n");
+                self::checkDumpDeadline($deadline);
                 $dataStmt = $pdo->query("SELECT * FROM `{$tableName}`");
                 $rowCount = 0;
                 while ($row = $dataStmt->fetch(PDO::FETCH_ASSOC)) {
-                    if (($rowCount % 100) === 0 && microtime(true) >= $deadline) {
-                        throw new RuntimeException('backup_deadline_exceeded');
+                    if (($rowCount % 100) === 0) {
+                        self::checkDumpDeadline($deadline);
                     }
                     $rowCount++;
                     $columns = [];
@@ -265,22 +283,48 @@ final class BackupRuntime
                 }
                 self::writeDumpChunk($handle, "\n");
             }
+            self::checkDumpDeadline($deadline);
+            if (!$pdo->inTransaction()) {
+                throw new RuntimeException('Backup snapshot ended before the dump was complete');
+            }
             self::writeDumpChunk($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
             if (!@fflush($handle) || !@fclose($handle)) {
                 throw new RuntimeException('Backup dump could not be flushed and closed');
             }
+            self::checkDumpDeadline($deadline);
             $complete = true;
-            return true;
         } catch (Throwable $throwable) {
             self::logMessage('ERROR', 'Backup dump failed', ['exception_class' => $throwable::class]);
-            return false;
         } finally {
+            unset($dataStmt, $createStmt, $tablesStmt);
+            if ($ownsSnapshot) {
+                try {
+                    if ($pdo->inTransaction() && !$pdo->rollBack()) {
+                        throw new RuntimeException('Unable to end backup snapshot');
+                    }
+                } catch (Throwable $throwable) {
+                    $complete = false;
+                    self::logMessage('ERROR', 'Backup snapshot cleanup failed', ['exception_class' => $throwable::class]);
+                }
+            }
             if (is_resource($handle)) {
                 @fclose($handle);
+            }
+            if ($complete && microtime(true) >= $deadline) {
+                $complete = false;
+                self::logMessage('ERROR', 'Backup dump deadline expired during snapshot cleanup');
             }
             if (!$complete) {
                 @unlink($filePath);
             }
+        }
+        return $complete;
+    }
+
+    private static function checkDumpDeadline(float $deadline): void
+    {
+        if (microtime(true) >= $deadline) {
+            throw new RuntimeException('backup_deadline_exceeded');
         }
     }
 
