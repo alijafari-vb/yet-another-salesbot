@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0-P1 product reliability and settings search queue 7",
+  "phase": "P0-P1 independent implementation and executable evidence queue 8",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -3705,7 +3705,7 @@
       "id": "REL-012",
       "role": "A2",
       "branch": "agent/a2/REL-012",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3736,7 +3736,7 @@
       "id": "EXP-012",
       "role": "A4",
       "branch": "agent/a4/EXP-012",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3766,7 +3766,128 @@
       "card": "docs/coordination/tasks/EXP-012.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-013",
+      "role": "A1",
+      "branch": "agent/a1/CORE-013",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-007.md",
+        "docs/coordination/handoffs/CORE-011.md",
+        "docs/coordination/decisions/CORE-009.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Subscriptions/RawPlanTerms.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-013-raw-plan-terms.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-013.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-013.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-013",
+      "role": "A2",
+      "branch": "agent/a2/REL-013",
+      "state": "ready",
+      "kind": "runtime_evidence",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-007.md",
+        "docs/coordination/handoffs/REL-012.md",
+        "docs/coordination/handoffs/REL-009.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-013-cli-backup-restore.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-013.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-013.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-013",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-013",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-007.md",
+        "docs/coordination/decisions/PLAT-009.md",
+        "docs/coordination/decisions/PLAT-011.md",
+        "docs/coordination/handoffs/PLAT-006.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/fixtures/plat-013-storefront-preview.html",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-013-storefront-preview.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-013.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-013.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-013",
+      "role": "A4",
+      "branch": "agent/a4/EXP-013",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-007.md",
+        "docs/coordination/handoffs/EXP-012.md",
+        "docs/coordination/handoffs/EXP-011.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/pages/history.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-013.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-013.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Wave 6 admitted. Queue 7 authorizes two independent product increments only after protected SETUP-010 merge. A1 and A3 read-only peer review, no new writes pending owner decisions. CORE-008 and REL-008 remain blocked. No deployment."
+  "note": "Wave 7 admitted. Queue 8 contains four independent exact scopes only after protected SETUP-011 merge. CORE-008 and REL-008 remain blocked. No deployment or commercial/architecture acceptance."
 }
