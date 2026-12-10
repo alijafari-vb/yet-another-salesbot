@@ -33,19 +33,14 @@ const ACTION_HINTS = {
     report_problem: 'پیگیری مشکل اتصال', note: 'یک نام یا یادداشت شخصی',
     update_info: 'دریافت آخرین وضعیت اشتراک', subscription: 'مشاهده و کپی لینک اشتراک', config: 'نمایش تنظیمات اتصال',
 };
-const SENSITIVE_ACTIONS = new Set(['change_location', 'report_problem', 'transfer', 'refund', 'subscription', 'update_info']);
+const CONNECTION_ACTIONS = ['config', 'subscription', 'update_info'];
+const EXTRA_ACTIONS = new Set(['changelink', 'change_location', 'report_problem', 'transfer', 'refund']);
 
 function managementActionGroups(visibleActions) {
-    const primary = visibleActions.filter(a => a.id !== 'renew' && a.id !== 'toggle_status' && !SENSITIVE_ACTIONS.has(a.id));
-    const extra = visibleActions.filter(a => SENSITIVE_ACTIONS.has(a.id));
-
-    if (primary.length % 2 !== 0 && extra.length > 0) {
-        const index = Math.floor(Math.random() * extra.length);
-        primary.push(extra.splice(index, 1)[0]);
-    }
-
-    primary.push(...visibleActions.filter(a => a.id === 'toggle_status'));
-    return { primary, extra };
+    const connection = CONNECTION_ACTIONS.flatMap(id => visibleActions.filter(action => action.id === id));
+    const primary = visibleActions.filter(action =>
+        action.id !== 'renew' && !CONNECTION_ACTIONS.includes(action.id) && !EXTRA_ACTIONS.has(action.id));
+    return { connection, primary, extra: visibleActions.filter(action => EXTRA_ACTIONS.has(action.id)) };
 }
 
 function managementButton(a) {
@@ -806,12 +801,13 @@ export async function service(view, encodedUsername, encodedOrderId) {
 
     view.innerHTML = `
         <a href="#/services" class="page-back sd-back">
-            ${icon('chevronLeft', 'class="ico"')}
+            ${icon('chevronRight', 'class="ico"')}
             <span>اشتراک‌های من</span>
         </a>
 
-        <article class="service-detail-page">
-            <div class="sd-body" id="service-body">
+        <article class="service-detail-page" aria-label="جزئیات اشتراک">
+            <p id="service-status" class="journey-status" role="status"></p>
+            <div class="sd-body" id="service-body" aria-busy="true">
                 ${skeletonList(4)}
             </div>
         </article>
@@ -819,25 +815,39 @@ export async function service(view, encodedUsername, encodedOrderId) {
 
 
     let info = null;
+    const $body = view.querySelector('#service-body');
+    const status = view.querySelector('#service-status');
     async function loadAndRender(fresh = false) {
-        const $body = view.querySelector('#service-body');
+        const restoreFocus = $body.contains(document.activeElement);
+        status.textContent = 'در حال دریافت جزئیات اشتراک…';
+        $body.setAttribute('aria-busy', 'true');
         $body.innerHTML = skeletonList(4);
         try {
             const res = await call('service', { params: { username, order_id: info?.order_id || orderId, ...(fresh === true ? { fresh: '1' } : {}) } });
+            if (!$body.isConnected) return;
             info = res?.obj;
         } catch (err) {
+            if (!$body.isConnected) return;
             const _msg = String(err.message || '');
             const _isNational = _msg.indexOf('نت ملی') !== -1;
+            status.textContent = 'اطلاعات اشتراک دریافت نشد.';
             $body.innerHTML = `
-                <div class="empty">
+                <div class="empty journey-feedback">
                     ${icon(_isNational ? 'box' : 'alert', 'class="ico ico-xxl ' + (_isNational ? 'ico-muted' : 'ico-warn') + '"')}
                     <h3>${_isNational ? 'وضعیت نت ملی روشن است' : 'دریافت اطلاعات با خطا روبرو شد'}</h3>
                     <p class="muted">${escapeHtml(_msg)}</p>
+                    <button class="btn btn-ghost" type="button">تلاش مجدد</button>
                 </div>
             `;
+            const retry = $body.querySelector('button');
+            retry.addEventListener('click', () => loadAndRender(fresh));
+            if (restoreFocus && document.activeElement === document.body) retry.focus();
             return;
+        } finally {
+            $body.setAttribute('aria-busy', 'false');
         }
         if (!info) {
+            status.textContent = '';
             $body.innerHTML = `
                 <div class="empty">
                     ${icon('info', 'class="ico ico-xxl ico-muted"')}
@@ -846,7 +856,9 @@ export async function service(view, encodedUsername, encodedOrderId) {
             `;
             return;
         }
+        status.textContent = '';
         renderBody($body, info, username, loadAndRender);
+        if (restoreFocus && document.activeElement === document.body) $body.querySelector('h1').focus();
     }
 
     await loadAndRender();
@@ -887,7 +899,7 @@ function renderBody($body, info, username, reload) {
 
 
     const visibleActions = ALL_ACTIONS.filter(a => !disabled.has(a.id) && (!!info.order_id || !info.ambiguous_username));
-    const { primary: primaryActions, extra: extraActions } = managementActionGroups(visibleActions);
+    const { connection: connectionActions, primary: primaryActions, extra: extraActions } = managementActionGroups(visibleActions);
 
     const date = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
     const trend = info.traffic_forecast;
@@ -902,7 +914,7 @@ function renderBody($body, info, username, reload) {
                 ${escapeHtml(statusText)}
             </span>
             </div>
-            <h1><bdi>${escapeHtml(info.display_username || info.username || username)}</bdi></h1>
+            <h1 class="journey-title" tabindex="-1"><bdi>${escapeHtml(info.display_username || info.username || username)}</bdi></h1>
             ${info.panel_user_id ? `<div class="sd-identifier"><span>شناسهٔ اشتراک</span><bdi>${escapeHtml(info.panel_user_id)}</bdi></div>` : ''}
             <p class="muted">نام پلن · ${escapeHtml(info.plan_label || info.product_name || '—')}</p>
         </section>
@@ -914,7 +926,6 @@ function renderBody($body, info, username, reload) {
                 <li>کانفیگ را در برنامهٔ اتصال دستگاه وارد کنید و یک‌بار وصل شوید.</li>
                 <li>برای دیدن وضعیت جدید، «به‌روزرسانی اطلاعات» را بزنید.</li></ol>
         </details>` : ''}
-        ${info.order_id ? `<a class="btn btn-outline mt-sm" href="#/tickets/new/${encodeURIComponent(info.order_id)}">${icon('shield')} تیکت برای این اشتراک</a>` : ''}
         ${info.has_queued_renewal ? `
         <div class="queued-renewal-notice">
             <span class="dot"></span>
@@ -941,6 +952,19 @@ function renderBody($body, info, username, reload) {
         </section>
         `)}
 
+        ${visibleActions.length > 0 ? `
+        <section class="sd-management" aria-labelledby="service-management-title">
+            <div class="sd-management-heading"><h2 class="sd-section-title" id="service-management-title">مدیریت اشتراک</h2></div>
+            <div id="action-grid" class="sd-action-groups">
+                ${connectionActions.length ? `<div class="sd-action-grid sd-connection-actions">${connectionActions.map(managementButton).join('')}</div>` : ''}
+                ${visibleActions.filter(a => a.id === 'renew').map(managementButton).join('')}
+                ${primaryActions.length > 0 ? `<div class="sd-action-grid">${primaryActions.map(managementButton).join('')}</div>` : ''}
+                ${extraActions.length > 0 ? `<details class="sd-sensitive"><summary>${icon('settings')} تنظیمات بیشتر ${icon('chevronDown')}</summary><p>موقعیت، پشتیبانی و درخواست‌های سرویس</p><div class="sd-action-grid">${extraActions.map(managementButton).join('')}</div></details>` : ''}
+            </div>
+        </section>` : ''}
+
+        <div id="action-panel-host" tabindex="-1"></div>
+        <section class="sd-panel sd-config" id="service-config-host" aria-label="دریافت اتصال" tabindex="-1"></section>
         <section class="sd-panel sd-details" aria-label="اطلاعات اتصال">
             <h2 class="sd-section-title">اطلاعات اتصال</h2>
             <div class="kv">
@@ -994,19 +1018,7 @@ function renderBody($body, info, username, reload) {
             </div>` : ''}
         </section>
 
-        <section class="sd-panel sd-config" id="service-config-host" aria-label="دریافت اتصال"></section>
-
-        ${visibleActions.length > 0 ? `
-        <section class="sd-management">
-            <div class="sd-management-heading"><h2 class="sd-section-title">مدیریت اشتراک</h2><span>دسترسی سریع به تنظیمات</span></div>
-            <div id="action-grid" class="sd-action-groups">
-                ${visibleActions.filter(a => a.id === 'renew').map(managementButton).join('')}
-                ${primaryActions.length > 0 ? `<div class="sd-action-grid">${primaryActions.map(managementButton).join('')}</div>` : ''}
-                ${extraActions.length > 0 ? `<details class="sd-sensitive"><summary>${icon('settings')} تنظیمات بیشتر ${icon('chevronDown')}</summary><p>موقعیت، پشتیبانی و درخواست‌های سرویس</p><div class="sd-action-grid">${extraActions.map(managementButton).join('')}</div></details>` : ''}
-            </div>
-        </section>` : ''}
-
-        <div id="action-panel-host"></div>
+        ${info.order_id ? `<a class="btn btn-outline mt-sm" href="#/tickets/new/${encodeURIComponent(info.order_id)}">${icon('shield')} تیکت برای این اشتراک</a>` : ''}
     `;
     const $cfgHost = $body.querySelector('#service-config-host');
     const outputs = Array.isArray(info.service_output) ? info.service_output : [];
@@ -1039,27 +1051,41 @@ function renderBody($body, info, username, reload) {
     });
 
     const $grid = $body.querySelector('#action-grid');
+    const $panel = $body.querySelector('#action-panel-host');
+    let activeAction = null;
+    const noteDraft = { text: String(info.note || '') };
     if ($grid) {
         $grid.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-action]');
             if (!btn || btn.disabled) return;
             const actionId = btn.dataset.action;
             hapticImpact('light');
-            handleAction(actionId, info, username, $body, reload, btn);
-            if (!['config', 'subscription', 'update_info'].includes(actionId)) {
-                $body.querySelector('#action-panel-host')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+            $panel.removeAttribute('role');
+            $panel.removeAttribute('aria-label');
+            activeAction = null;
+            handleAction(actionId, info, username, $body, reload, btn, noteDraft);
+            if (actionId === 'config' || actionId === 'subscription') {
+                $cfgHost.focus({ preventScroll: true });
+            } else if (actionId !== 'update_info') {
+                activeAction = btn;
+                $panel.setAttribute('role', 'region');
+                $panel.setAttribute('aria-label', btn.querySelector('b').textContent);
+                $panel.focus();
             }
         });
     }
-    $body.querySelector('#action-panel-host')?.addEventListener('click', e => {
+    $panel.addEventListener('click', e => {
         if (!e.target.closest('[data-panel-close]')) return;
-        $body.querySelector('#action-panel-host').innerHTML = '';
+        activeAction?.focus();
+        $panel.innerHTML = '';
+        $panel.removeAttribute('role');
+        $panel.removeAttribute('aria-label');
         $body.querySelectorAll('.sd-action.is-active').forEach(btn => btn.classList.remove('is-active'));
     });
 }
 
 
-function handleAction(actionId, info, username, $body, reload, btn) {
+function handleAction(actionId, info, username, $body, reload, btn, noteDraft) {
     const $panel = $body.querySelector('#action-panel-host');
     if (!$panel) return;
 
@@ -1082,7 +1108,7 @@ function handleAction(actionId, info, username, $body, reload, btn) {
             reload(true);
             return;
         case 'note':
-            renderNotePanel($panel, info, username, reload);
+            renderNotePanel($panel, info, username, reload, noteDraft);
             return;
         case 'toggle_status':
             renderToggleStatusPanel($panel, info, username, reload);
@@ -1223,7 +1249,9 @@ function closeOpenConfigDetail(btn) {
 function scrollToConfig($body) {
     const $cfg = $body.querySelector('#service-config-host');
     if ($cfg) {
-        $cfg.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        $cfg.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' });
+        if (reducedMotion) return;
         $cfg.classList.add('is-flash');
         setTimeout(() => $cfg.classList.remove('is-flash'), 1200);
     }
@@ -1352,15 +1380,15 @@ async function showConfigSection($body, info, username) {
 }
 
 
-function renderNotePanel($panel, info, username, reload) {
+function renderNotePanel($panel, info, username, reload, draft) {
     $panel.innerHTML = `
-        <div class="card-section">
-            <p class="section-title">${icon('note')} یادداشت اشتراک</p>
-            <p class="muted" style="font-size:13px">می‌توانید یک یادداشت کوتاه برای این اشتراک ذخیره کنید (حداکثر ۲۰۰ کاراکتر).</p>
+        <div class="card-section sd-form">
+            ${actionPanelHeading('یادداشت اشتراک', 'note')}
             <div class="form-row mt-sm">
+                <label for="note-input">متن یادداشت (حداکثر ۲۰۰ کاراکتر)</label>
                 <input id="note-input" type="text" maxlength="200"
                        placeholder="مثلاً: گوشی همسر"
-                       value="${escapeHtml(info.note || '')}" />
+                       value="${escapeHtml(draft.text)}" />
             </div>
             <div class="row-spread mt-md" style="gap:8px">
                 <button id="note-save" type="button" class="btn btn-primary" style="flex:1">
@@ -1378,12 +1406,16 @@ function renderNotePanel($panel, info, username, reload) {
     const $input = $panel.querySelector('#note-input');
     const $save = $panel.querySelector('#note-save');
     const $clear = $panel.querySelector('#note-clear');
+    const $close = $panel.querySelector('[data-panel-close]');
     const $label = $save.querySelector('.note-save-label');
+    $input.addEventListener('input', () => { draft.text = $input.value; });
 
     async function submit(text) {
+        draft.text = $input.value;
         const old = $label.textContent;
         $save.disabled = true;
         $clear.disabled = true;
+        $close.disabled = true;
         $label.textContent = 'در حال ذخیره…';
         try {
             const res = await call('service_simple_action', {
@@ -1400,6 +1432,7 @@ function renderNotePanel($panel, info, username, reload) {
         } finally {
             $save.disabled = false;
             $clear.disabled = false;
+            $close.disabled = false;
             $label.textContent = old;
         }
     }

@@ -2,6 +2,9 @@
 
 namespace Faoxima\Telegram\Keyboard;
 
+use Faoxima\Orders\Catalog\OfferPresentation;
+use Faoxima\Orders\Pricing\CatalogDisplayPrice;
+use Faoxima\Services\Subscriptions\RawPlanTerms;
 use PDO;
 
 final class CatalogKeyboard
@@ -60,21 +63,17 @@ final class CatalogKeyboard
             }
 
 
-            $result = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($result, $fxPanelRow, $agentFilter ?? 'f');
-            if(intval($pricediscount) != 0){
-                $resultper = ($result['price_product'] * $pricediscount) / 100;
-                $result['price_product'] = $result['price_product'] -$resultper;
-            }
-            $result['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($result['price_product'], $fxPanelRow, 'product');
+            $amount = CatalogDisplayPrice::forTelegram($result, $fxPanelRow, $agentFilter, $pricediscount);
             $callbackToken = trim((string)($result['code_product'] ?? ''));
             $callbackData = "{$datakeyboard}{$callbackToken}{$valuetow}";
             if ($callbackToken === '' || strlen($callbackData) > 64) {
                 $callbackToken = 'pid:' . (string)($result['id'] ?? '');
                 $callbackData = "{$datakeyboard}{$callbackToken}{$valuetow}";
             }
-            [$volume, $duration] = \Faoxima\Services\Subscriptions\PlanLabel::terms($result);
+            $terms = OfferPresentation::telegramTerms(RawPlanTerms::fromRow($result), $statusshowprice == "onshowprice");
             if ($statusshowprice == "onshowprice") {
-                $price = number_format((float)$result['price_product']) . ' تومان';
+                [$volume, $duration] = $terms;
+                $price = number_format((float) $amount) . ' تومان';
                 $product['inline_keyboard'][] = [
                     ['text' => $volume, 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
                     ['text' => $duration, 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':duration'],
@@ -82,7 +81,7 @@ final class CatalogKeyboard
                 ];
             } else {
                 $product['inline_keyboard'][] = [
-                    ['text' => \Faoxima\Services\Subscriptions\PlanLabel::offer($result), 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
+                    ['text' => $terms[0], 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
                 ];
             }
         }

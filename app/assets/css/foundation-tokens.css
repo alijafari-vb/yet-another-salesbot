@@ -3,6 +3,7 @@
     --ui-canvas: var(--bg);
     --ui-surface: var(--surface);
     --ui-surface-raised: var(--surface-2);
+    --ui-border: var(--border);
     --ui-text: var(--text);
     --ui-text-muted: var(--text-muted);
     --ui-accent: var(--accent, var(--gold));
@@ -18,6 +19,9 @@
 
     --ui-space-sm: 8px;
     --ui-space-md: 16px;
+    --ui-space-lg: 24px;
+    --ui-control-min-block: 44px;
+    --ui-page-title-size: clamp(20px, 4vw, 28px);
     --ui-radius-control: var(--r-sm);
     --ui-radius-panel: var(--r-lg);
 }

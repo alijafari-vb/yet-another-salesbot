@@ -304,6 +304,20 @@ namespace {
         }
 
         $GLOBALS['rel002Fault'] = [];
+        $artifactWork = $sandbox . '/artifact-work.zip';
+        $artifactFinal = $sandbox . '/artifact-final.zip';
+        createFixtureArchive($artifactWork, ['backup.sql' => $sqlText]);
+        $artifactEntries = ['backup.sql' => ['size' => strlen($sqlText), 'sha256' => hash('sha256', $sqlText)]];
+        $GLOBALS['rel002Fault'] = ['forceCopy' => $artifactWork, 'copyResult' => true];
+        expectBackupFailure(static fn () => BackupRuntime::persistArtifact($artifactWork, $artifactFinal, $artifactEntries), 'could not be reopened');
+        checkBackup(!file_exists($artifactFinal) && !file_exists($artifactFinal . '.part'), 'An interrupted artifact staging copy must not publish');
+        checkBackup(is_file($artifactWork), 'An interrupted artifact copy must leave its source intact');
+        $GLOBALS['rel002Fault'] = ['forceCopy' => $artifactWork];
+        $artifactManifest = BackupRuntime::persistArtifact($artifactWork, $artifactFinal, $artifactEntries);
+        BackupRuntime::verifyArtifact($artifactFinal, $artifactManifest);
+        checkBackup(!file_exists($artifactFinal . '.part'), 'An artifact copy publishes without leaving a staging file');
+        $GLOBALS['rel002Fault'] = [];
+
         $readonly = $sandbox . '/readonly.zip';
         createFixtureArchive($readonly, ['backup.sql' => $sqlText]);
         $zip = new ZipArchive();
@@ -334,7 +348,7 @@ namespace {
         $partialDump = $sandbox . '/partial.sql';
         checkBackup(!BackupRuntime::createSqlDump($db, 'synthetic', $partialDump) && !file_exists($partialDump), 'A partial dump write fails and removes its file');
         checkBackup(!str_contains((string) file_get_contents($logFilePath), $sandbox), 'Backup warnings must omit local source paths');
-        echo "REL-002 backup integrity passed (" . count($cases) . " build cases, ZIP entry failures, queued delivery and dump short write).\n";
+        echo "REL-002 backup integrity passed (" . count($cases) . " build cases, artifact staging, ZIP entry failures, queued delivery and dump short write).\n";
     } finally {
         restore_error_handler();
         unset($GLOBALS['rel002Fault'], $GLOBALS['rel002Sends']);
