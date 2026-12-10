@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 commercial integration and cohort analysis milestone 14 (A3 paused)",
+  "phase": "P1-P2 operational order evidence, scalability and support milestone 15 (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5946,7 +5946,7 @@
       "id": "CORE-029",
       "role": "A1",
       "branch": "agent/a1/CORE-029",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5985,7 +5985,7 @@
       "id": "REL-029",
       "role": "A2",
       "branch": "agent/a2/REL-029",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6020,7 +6020,7 @@
       "id": "EXP-029",
       "role": "A4",
       "branch": "agent/a4/EXP-029",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6057,7 +6057,127 @@
       "card": "docs/coordination/tasks/EXP-029.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-031",
+      "role": "A1",
+      "branch": "agent/a1/CORE-031",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-006.md",
+        "docs/coordination/handoffs/CORE-029.md",
+        "docs/coordination/handoffs/CORE-016.md",
+        "docs/coordination/handoffs/CORE-015.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Presentation/OrderEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/invoice.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/service.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Telegram/Handlers/AdminOrderDirectory.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-031-order-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-031.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-031.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-031",
+      "role": "A2",
+      "branch": "agent/a2/REL-031",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-006.md",
+        "docs/coordination/handoffs/EXP-029.md",
+        "docs/coordination/handoffs/REL-029.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/CustomerCohortReport.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-016-customer-cohorts.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-031-cohort-scale.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-031.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-031.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-031",
+      "role": "A4",
+      "branch": "agent/a4/EXP-031",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-006.md",
+        "docs/coordination/handoffs/EXP-028.md",
+        "docs/coordination/handoffs/EXP-022.md",
+        "docs/coordination/handoffs/EXP-014.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/ticket-thread-view.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/tickets.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-031-ticket-thread.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-031.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-031.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Milestone 13 admitted via BATCH-025; milestone 14 ready after protected SETUP-025 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
+  "note": "Milestone 14 admitted via BATCH-026; milestone 15 ready after protected SETUP-026 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
 }
