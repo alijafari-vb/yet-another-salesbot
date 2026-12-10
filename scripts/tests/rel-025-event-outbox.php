@@ -73,6 +73,10 @@ function outboxMatches(mixed $value, array $schema, array $document): bool
     if (isset($schema['pattern'])) {
         // JSON Schema's ECMAScript Unicode escapes use a different spelling in PCRE.
         $pattern = preg_replace_callback('/\\\\u([0-9A-Fa-f]{4})/', static fn ($hex) => '\\x{' . $hex[1] . '}', $schema['pattern']);
+        // ECMAScript's word characters are ASCII for the published patterns; PCRE /u uses Unicode.
+        $word = '[A-Za-z0-9_]';
+        $asciiBoundary = '(?:(?<=' . $word . ')(?!' . $word . ')|(?<!' . $word . ')(?=' . $word . '))';
+        $pattern = str_replace('\\b', $asciiBoundary, $pattern);
         if (preg_match('~' . $pattern . '~u', $value) !== 1) {
             return false;
         }
@@ -156,6 +160,31 @@ function outboxSchemaCases(array $api, array $schema): array
         [array_replace($unavailable, ['store' => $store]), false],
         [$unavailable + ['reason' => 'fixture'], false],
     ];
+    foreach (['name' => 256, 'short_label' => 128, 'logo.mark' => 32] as $field => $limit) {
+        $atLimit = str_repeat('آ', intdiv($limit, 2));
+        $textCases = [
+            ['ناحیهTEL:123', false],
+            ['ATel:123', true],
+            ['1tEl:123', true],
+            ['_TEL:123', true],
+            ['(mAiLtO:demo)', false],
+            ['httpſ:demo', true],
+            ['فروشگاه نمونه', true],
+            ['Demo & Co.', true],
+            ['<b>Demo</b>', false],
+            ['HTTPS://fixture.invalid', false],
+            ['//fixture.invalid', false],
+            ["Demo\u{0085}", false],
+            [" \u{2003}", false],
+            [substr($atLimit, 2) . 'x', true],
+            [$atLimit, true],
+            [$atLimit . 'x', false],
+        ];
+        foreach ($textCases as [$text, $expected]) {
+            $changes = $field === 'logo.mark' ? ['logo' => ['kind' => 'initials', 'mark' => $text]] : [$field => $text];
+            $cases['StorePublicEnvelope'][] = [$changeStore($changes), $expected];
+        }
+    }
     $scope = ScopeRef::storeScoped('fixture-tenant', 'internal-fixture-store');
     $snapshot = (new StorePublicSnapshot($scope, $store))->project($scope);
     unset($snapshot['schema_version']);
