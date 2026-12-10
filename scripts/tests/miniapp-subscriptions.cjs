@@ -14,6 +14,9 @@ const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'exp
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+const appShell = readFileSync(join(assets, '../index.php'), 'utf8');
+const tabBar = appShell.match(/<nav class="tabbar">[\s\S]*?<\/nav>/)?.[0];
+assert.ok(tabBar, 'Expected the Mini App tab bar in the PHP shell');
 const legacyKeys = ['faoxima.initData', 'faoxima.initDataUnsafe'];
 function launchData(id, startParam = '') {
     return new URLSearchParams({ user: JSON.stringify({ id }), start_param: startParam, hash: 'synthetic-proof' }).toString();
@@ -58,10 +61,13 @@ const server = createServer(async (request, response) => {
         return;
     }
     if (url.pathname === '/') {
+        const showTabBar = url.searchParams.has('navigation-focus');
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <link rel="stylesheet" href="/css/app.css"><div class="app-shell"><main id="view"></main></div><div id="toast-host"></div>
+            <link rel="stylesheet" href="/css/app.css"><div class="app-shell"${showTabBar ? ' id="app"' : ''}>
+            <main id="view"${showTabBar ? ' class="view"' : ''}></main>${showTabBar ? tabBar : ''}</div><div id="toast-host"></div>
             <script type="module">import {start} from '/v1.3.5/router.js';
+            ${showTabBar ? 'window.__APP_CONFIG__ = { qrEnabled: false };' : ''}
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
             sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
         return;
@@ -116,8 +122,15 @@ const server = createServer(async (request, response) => {
             }
         } else if (action === 'payment_methods') {
             payload = { methods: [{ id: 'carttocart', label: 'کارت‌به‌کارت آزمایشی' }], limits: { min: 1000, max: 100000 } };
+            if (request.headers.referer?.includes('navigation-focus=')) {
+                payload.methods.push({ id: 'crypto_offline', kind: 'crypto_offline', label: 'ارز آزمایشی' });
+            }
         } else if (action === 'payment_init' && data.method === 'carttocart') {
             payload = { kind: 'carttocart', amount: data.amount, card_number_last4: '0000', order_id: 'focus-card' };
+        } else if (action === 'crypto_currencies') {
+            payload = { currencies: [{ code: 'fixture-coin', name: 'ارز آزمایشی', network: 'Fixture' }] };
+        } else if (action === 'crypto_invoice_init') {
+            payload = { order_id: 'fixture-crypto-invoice', network: 'Fixture', wallet_to: 'fixture-wallet', crypto_amount: '1' };
         } else if (action === 'countries') {
             payload = [{ id: 'rb', name: 'ربکا', is_username: true, is_username_required: true, is_custom: true }];
         } else if (action === 'custom_price') {
@@ -504,6 +517,124 @@ async function testAccountFocus(browser, origin) {
     console.log(`Account, support, history, and settings focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
 }
 
+async function sectionTextContrast(page, label) {
+    const text = await label.evaluate(el => {
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        const range = document.createRange();
+        const node = Array.from(el.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        range.selectNodeContents(node);
+        const rect = range.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        const bounds = el.getBoundingClientRect();
+        return {
+            color: style.color, direction: style.direction,
+            large: parseFloat(style.fontSize) >= (Number(style.fontWeight) >= 700 ? 18.67 : 24),
+            fits: document.documentElement.scrollWidth <= innerWidth && rect.left >= 0 && rect.right <= innerWidth
+                && rect.top >= 0 && rect.bottom <= innerHeight && rect.width <= Math.ceil(bounds.width),
+            clip: { x: Math.floor(rect.left), y: Math.floor(rect.top), width: Math.ceil(rect.width), height: Math.ceil(rect.height) },
+        };
+    });
+    await label.evaluate(el => { el.dataset.contrastSample = ''; });
+    let capture;
+    try {
+        capture = await page.screenshot({
+            animations: 'disabled', scale: 'css', clip: text.clip,
+            style: '[data-contrast-sample] { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }',
+        });
+    } finally {
+        await label.evaluate(el => { delete el.dataset.contrastSample; });
+    }
+    const palette = await page.evaluate(async png => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const data = ctx.getImageData(0, 0, image.width, image.height).data;
+        const colors = new Set();
+        for (let i = 0; i < data.length; i += 4) colors.add(`rgb(${data[i]}, ${data[i + 1]}, ${data[i + 2]})`);
+        return [...colors];
+    }, capture.toString('base64'));
+    return { ...text, ratio: Math.min(...palette.map(background => contrastRatio(text.color, background))) };
+}
+
+async function testNavigationText(browser, origin) {
+    const results = [];
+    for (const width of [320, 425, 1024]) {
+        const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
+        const url = `${origin}/?navigation-focus=${width}#`;
+        const check = async (stage, selector, dir) => {
+            const label = page.locator(selector);
+            await label.waitFor();
+            await page.evaluate(() => document.fonts.ready);
+            for (const [mode, accent] of [['dark', '#171717'], ['light', '#f6f7fa'], ['dark', '#888888'], ['light', '#888888']]) {
+                await page.evaluate(async ({ mode, accent }) => {
+                    const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+                    theme.applyMode(mode);
+                    theme.applyColor(accent);
+                }, { mode, accent });
+                const metrics = await sectionTextContrast(page, label);
+                const description = `${stage} ${width}px ${dir} ${mode} ${accent}`;
+                assert.equal(metrics.direction, dir, description);
+                assert.ok(metrics.fits, `${description}: text overflow`);
+                results.push({ stage, description, ratio: metrics.ratio, minimum: metrics.large ? 3 : 4.5 });
+                const screenshotDir = process.env.MINIAPP_TEST_SCREENSHOTS;
+                if (screenshotDir && (width === 425 ? dir === 'ltr' && accent === '#888888' && mode === 'dark'
+                    : dir === 'rtl' && accent === '#f6f7fa')) {
+                    await page.screenshot({ path: join(screenshotDir, `exp011-${stage}-${width}-${dir}-${mode}.png`), animations: 'disabled' });
+                }
+            }
+        };
+
+        for (const dir of ['rtl', 'ltr']) {
+            await page.goto(`${url}/`);
+            await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+            const home = page.locator('.tab[data-route="/"]');
+            const buy = page.locator('.tab-cta[data-route="/buy"]');
+            await page.locator('.tab.is-active[aria-current="page"][data-route="/"]').waitFor();
+            await tabTo(page, home, `home tab ${width}px ${dir}`);
+            await check('home-tab', '.tab.is-active[aria-current="page"][data-route="/"] > span', dir);
+            await check('home-heading', '.section-header-row > .section-title', dir);
+            const firstAtRight = await page.locator('.tabbar').evaluate(nav => {
+                const first = nav.firstElementChild.getBoundingClientRect();
+                const last = nav.lastElementChild.getBoundingClientRect();
+                return first.left > last.left;
+            });
+            assert.equal(firstAtRight, dir === 'rtl');
+
+            await tabTo(page, buy, `buy tab ${width}px ${dir}`);
+            await page.keyboard.press('Enter');
+            await page.locator('[data-id="offer"]').waitFor();
+            assert.equal(await home.getAttribute('aria-current'), null);
+            assert.equal(await buy.getAttribute('aria-current'), 'page');
+            assert.equal(await buy.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true);
+            await check('buy-tab', '.tab-cta.is-active[aria-current="page"] > span', dir);
+            assert.equal(await page.locator('.tabbar [aria-current="page"]').count(), 1);
+
+            await page.goto(`${url}/recharge`);
+            await page.locator('#pay-list [data-method="carttocart"]').click();
+            await check('recharge-heading', '#pay-form-host .section-title', dir);
+            await page.locator('#pay-list [data-method="crypto_offline"]').click();
+            await page.locator('#crypto-amount').fill('50000');
+            await page.locator('#crypto-start').click();
+            await page.locator('[data-code="fixture-coin"]').click();
+            await check('crypto-heading', '.crypto-page .section-title', dir);
+        }
+        assert.deepEqual(await page.evaluate(() => performance.getEntriesByType('resource')
+            .map(entry => new URL(entry.name).pathname).filter(path => path.startsWith('/css/')).sort()),
+        ['/css/app.css', '/css/foundation-tokens.css']);
+        await page.close();
+    }
+    const failures = results.filter(({ ratio, minimum }) => ratio < minimum);
+    const minima = ['home-tab', 'home-heading', 'buy-tab', 'recharge-heading', 'crypto-heading'].map(stage =>
+        `${stage} ${Math.min(...results.filter(result => result.stage === stage).map(result => result.ratio)).toFixed(2)}:1`);
+    console.log(`Rendered navigation and heading text across ${results.length} cases: ${minima.join(', ')}.`);
+    assert.deepEqual(failures.map(({ description, ratio }) => `${description}: ${ratio.toFixed(2)}:1`), []);
+}
+
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -677,6 +808,7 @@ async function testAccountFocus(browser, origin) {
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
+        await testNavigationText(browser, origin);
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);
     } finally {
