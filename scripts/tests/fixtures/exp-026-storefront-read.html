@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Storefront read fixture</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="../../../app/assets/css/storefront.css">
+    <style>
+        body { margin: 0; background: #e7edf1; }
+        nav { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .8rem 1.25rem;
+            background: #fff; color: #172635; font: .85rem system-ui, sans-serif; border-block-end: 1px solid #b6c1ca; }
+        nav button { color: #172635; background: #fff; border: 1px solid #526977; border-radius: .5rem;
+            min-block-size: 44px; padding-inline: .8rem; font: inherit; cursor: pointer; }
+        nav button:focus-visible { outline: 2px solid #172635; outline-offset: 3px; }
+        main { min-block-size: calc(100vh - 70px); display: grid; }
+    </style>
+</head>
+<body>
+    <nav aria-label="Synthetic storefront reads">
+        <strong>Storefront read fixture</strong>
+        <button type="button" data-store="juniper">Juniper</button>
+        <button type="button" data-store="sepidar" lang="fa">سپیدار</button>
+        <button type="button" data-store="unknown">Unavailable</button>
+    </nav>
+    <main id="storefront"></main>
+    <script type="module">
+        import { createStorefrontReadController } from '../../../app/assets/v1.3.5/storefront/storefront-read-controller.js';
+
+        function brand(ref, revision, locale, direction, name, label, mode, accent, mark) {
+            return { schema_version: 1, state: 'available', store: {
+                store_id: ref, brand_revision: revision, locale, direction, name, short_label: label,
+                theme: { mode, accent }, logo: { kind: 'initials', mark }, support: null,
+            } };
+        }
+        function offer(name, description, details, amount_minor) {
+            return { name, description, details, price: { amount_minor, currency: 'IRR', currency_spec_version: 1 } };
+        }
+        function snapshot(metadata, items) {
+            const { store_id, brand_revision } = metadata.store;
+            return { metadata, offers: { store_id, brand_revision, items } };
+        }
+        const snapshots = {
+            juniper: snapshot(brand('juniper-demo', 'r1', 'en', 'ltr', 'Juniper Studio', 'A small digital workshop', 'light', '#20776e', 'JS'), [
+                offer('Field Notes', 'A compact collection for getting started.', 'Six sample layouts and a reference sheet.', '1250000'),
+                offer('Studio Library', 'A broader set for ongoing projects.', 'Twenty-four sample layouts and a guide.', '3200000'),
+                offer('Archive Edition', 'An example with a deliberately large display amount.', 'This fixture verifies exact digits beyond JavaScript’s safe integer limit.', '9007199254740993'),
+            ]),
+            sepidar: snapshot(brand('sepidar-demo', 'r4', 'fa', 'rtl', 'فروشگاه سپیدار', 'کارگاه کوچک محصولات دیجیتال', 'dark', '#46a79b', 'س'), [
+                offer('دفتر شروع', 'مجموعه‌ای کوچک برای شروع کار.', 'در این نمونه شش چیدمان و یک برگهٔ راهنما وجود دارد.', '1750000'),
+                offer('کتابخانهٔ کارگاه', 'مجموعه‌ای گسترده‌تر برای پروژه‌های جاری.', 'در این نمونه ۲۴ چیدمان و راهنمای ویرایش وجود دارد.', '4100000'),
+                offer('نسخهٔ بایگانی', 'نمونه‌ای برای نمایش مبلغ‌های بزرگ.', 'این نمونه رقم‌ها را بدون از دست دادن دقت نمایش می‌دهد.', '9223372036854775807'),
+            ]),
+            unknown: { metadata: { schema_version: 1, state: 'unavailable', store: null } },
+        };
+        const root = document.getElementById('storefront');
+        const requests = [];
+        let syncError = false;
+        const controller = createStorefrontReadController(root, (reference, { signal }) => {
+            const call = { reference, signal };
+            requests.push(call);
+            if (syncError) throw new Error('fixture-private-read-failure');
+            // Deliberately settle even after an abort to verify that the controller drops old results.
+            return new Promise((resolve, reject) => Object.assign(call, { resolve, reject }));
+        });
+        for (const button of document.querySelectorAll('[data-store]')) {
+            button.addEventListener('click', () => {
+                const key = button.dataset.store;
+                const store = snapshots[key].metadata.store;
+                void controller.open(store?.store_id ?? 'unknown-demo', { locale: store?.locale });
+            });
+        }
+        window.storefrontReadFixture = {
+            root, controller, requests, snapshots,
+            setSyncError(value) { syncError = value; },
+            resolve(index, key) { requests[index].resolve(snapshots[key]); },
+            reject(index) { requests[index].reject(new Error('fixture-private-read-failure')); },
+        };
+    </script>
+</body>
+</html>
