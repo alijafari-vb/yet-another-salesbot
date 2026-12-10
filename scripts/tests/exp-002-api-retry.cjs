@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { copyFile, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -23,6 +23,7 @@ let directory;
 let api;
 let state;
 let appState;
+let download;
 let onTokenSet;
 let denyStorage;
 
@@ -48,6 +49,8 @@ function assertApiError(action, expected) {
 
 before(async () => {
     directory = await mkdtemp(join(tmpdir(), 'yasb-exp-002-'));
+    const downloadDirectory = join(directory, 'download');
+    await mkdir(downloadDirectory);
     await Promise.all([
         copyFile(join(source, 'api.js'), join(directory, 'api.js')),
         copyFile(join(source, 'state.js'), join(directory, 'state.js')),
@@ -58,6 +61,7 @@ before(async () => {
             'export const getInitData = () => "";',
             'export const diagnostics = () => ({});',
         ].join('\n')),
+        ...['download.js', 'telegram.js', 'utils.js'].map(file => copyFile(join(source, file), join(downloadDirectory, file))),
     ]);
     global.window = { __handleForceJoinGate: error => gates.push(error) };
     global.location = { origin: fixtureOrigin };
@@ -86,6 +90,7 @@ before(async () => {
         import(pathToFileURL(join(directory, 'state.js'))),
         import(appStateUrl),
     ]);
+    download = await import(pathToFileURL(join(downloadDirectory, 'download.js')));
     global.fetch = async (target, options) => {
         const url = new URL(target, 'https://fixture.invalid');
         const endpoint = url.searchParams.get('actions') ?? url.pathname.split('/').pop();
@@ -626,4 +631,184 @@ test('a terminal 401 only clears its own session and drops a body completed afte
     });
     assert.deepEqual(trace(), [['purchase', 'POST', `Bearer ${initialSession}`]]);
     assert.equal(state.getToken(), 'replacement-session');
+});
+
+function downloadFixture(t, { platform = 'android', nativeAvailable = true, nativeThrows = false,
+    browserBlocked = false, anchorBlocked = false } = {}) {
+    const activity = { native: [], browser: [], navigation: [], clicks: [], revoked: [], toasts: [], copied: [] };
+    const attached = new Set();
+    const localUrl = `blob:${fixtureOrigin}/owned-fixture`;
+    const browserLocation = { origin: fixtureOrigin };
+    Object.defineProperty(browserLocation, 'href', {
+        set(value) {
+            if (browserBlocked) throw Error('Fixture navigation blocked');
+            activity.navigation.push(value);
+        },
+    });
+    const webApp = {
+        platform, isVersionAtLeast: () => nativeAvailable,
+        downloadFile(options, callback) {
+            activity.native.push({ options, callback });
+            if (nativeThrows) throw Error('Fixture native outcome unknown');
+        },
+    };
+    t.mock.property(global, 'window', {
+        Telegram: { WebApp: webApp }, location: browserLocation,
+        open(url) {
+            activity.browser.push(url);
+            return browserBlocked ? null : {};
+        },
+    });
+    const document = {
+        createElement(tag) {
+            return {
+                tag, style: {}, remove() { attached.delete(this); },
+                click() {
+                    if (anchorBlocked) throw Error('Fixture anchor blocked');
+                    activity.clicks.push([this.href, this.download]);
+                },
+                select() { activity.copied.push(this.value); },
+            };
+        },
+        getElementById() {
+            return { appendChild(element) { activity.toasts.push([element.className, element.textContent]); } };
+        },
+        body: {
+            appendChild(element) { attached.add(element); },
+            removeChild(element) { attached.delete(element); },
+        },
+        execCommand(command) { return command === 'copy'; },
+    };
+    Object.defineProperty(global, 'document', { configurable: true, value: document });
+    t.after(() => { delete global.document; });
+    const createUrl = t.mock.method(URL, 'createObjectURL', () => localUrl);
+    t.mock.method(URL, 'revokeObjectURL', url => activity.revoked.push(url));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    return { activity, attached, localUrl, createUrl, webApp };
+}
+
+test('download URL validation rejects unsupported and ambiguous forms before any handoff', async t => {
+    const { activity } = downloadFixture(t);
+    for (const input of [
+        'javascript:void(0)', 'data:text/plain,fixture', 'file:///fixture.conf', 'mailto:fixture@example.invalid',
+        '//example.invalid/file', 'https:example.invalid/file', 'https://', 'https://user@example.invalid/file',
+        'https://example.invalid\\file', 'https://example.invalid/fi\nle', 'blob:null/fixture',
+        'blob:https://elsewhere.invalid/fixture',
+    ]) {
+        const result = download.downloadFromUrl(input, 'fixture.conf');
+        activity.native.at(-1)?.callback(true);
+        assert.equal(await result, false, JSON.stringify(input));
+    }
+    assert.deepEqual([activity.native, activity.browser, activity.navigation, activity.clicks], [[], [], [], []]);
+    assert.ok(activity.toasts.every(([kind]) => kind === 'toast is-error'));
+});
+
+test('native SDK acceptance hands off exactly once', async t => {
+    const { activity } = downloadFixture(t);
+    const url = `${fixtureOrigin}/file.conf?file=1`;
+    const result = download.downloadFromUrl(url, 'fixture.conf');
+    assert.deepEqual(activity.native[0].options, { url, file_name: 'fixture.conf' });
+    activity.native[0].callback(true);
+    assert.equal(await result, true);
+    assert.equal(activity.native.length, 1);
+    assert.deepEqual([activity.browser, activity.navigation, activity.clicks], [[], [], []]);
+    assert.equal(activity.toasts[0][0], 'toast is-success');
+});
+
+test('native decline leaves the browser idle and permits an explicit retry', async t => {
+    const { activity } = downloadFixture(t);
+    const url = `${fixtureOrigin}/file.conf`;
+    const first = download.downloadFromUrl(url, 'fixture.conf');
+    activity.native[0].callback(false);
+    assert.equal(await first, false);
+    assert.deepEqual([activity.browser, activity.navigation, activity.clicks, activity.toasts], [[], [], [], []]);
+    const retry = download.downloadFromUrl(url, 'fixture.conf');
+    activity.native[1].callback(true);
+    assert.equal(await retry, true);
+    assert.equal(activity.native.length, 2);
+});
+
+test('ambiguous native timeout discards late callbacks and offers retry without opening a second path', async t => {
+    const { activity } = downloadFixture(t);
+    const result = download.downloadFromUrl(`${fixtureOrigin}/file.conf`, 'fixture.conf');
+    t.mock.timers.tick(15000);
+    assert.equal(await result, false);
+    activity.native[0].callback(true);
+    assert.deepEqual([activity.browser, activity.navigation, activity.clicks], [[], [], []]);
+    assert.equal(activity.toasts.length, 1);
+    assert.match(activity.toasts[0][1], /دوباره/);
+});
+
+test('an exception during native handoff reports failure without opening a browser', async t => {
+    const { activity } = downloadFixture(t, { nativeThrows: true });
+    assert.equal(await download.downloadFromUrl(`${fixtureOrigin}/file.conf`, 'fixture.conf'), false);
+    assert.equal(activity.native.length, 1);
+    assert.deepEqual([activity.browser, activity.navigation, activity.clicks], [[], [], []]);
+    assert.equal(activity.toasts[0][0], 'toast is-error');
+});
+
+test('unsupported Telegram versions use the browser handoff once', async t => {
+    const { activity, webApp } = downloadFixture(t, { nativeAvailable: false });
+    // Older versions still expose downloadFile, which throws before dispatch.
+    const native = t.mock.method(webApp, 'downloadFile', () => { throw Error('WebAppMethodUnsupported'); });
+    const url = `${fixtureOrigin}/file.conf`;
+    assert.equal(await download.downloadFromUrl(url, 'fixture.conf'), true);
+    assert.deepEqual(activity.browser, [url]);
+    assert.equal(native.mock.calls.length, 0);
+    assert.deepEqual(activity.navigation, []);
+    assert.equal(activity.toasts[0][0], 'toast is-success');
+});
+
+test('a legacy HTTP file uses only the browser path, even inside Telegram', async t => {
+    const { activity } = downloadFixture(t);
+    const url = 'http://example.invalid/file.conf?format=legacy';
+    const result = download.downloadFromUrl(url, 'fixture.conf');
+    if (activity.native.length) activity.native[0].callback(true);
+    assert.equal(await result, true);
+    assert.deepEqual(activity.browser, [url]);
+    assert.deepEqual([activity.native, activity.navigation, activity.clicks], [[], [], []]);
+});
+
+test('a failed browser opener produces no success toast', async t => {
+    const { activity } = downloadFixture(t, { platform: 'web', browserBlocked: true });
+    const url = `${fixtureOrigin}/file.conf`;
+    assert.equal(await download.downloadFromUrl(url, 'fixture.conf'), false);
+    assert.deepEqual(activity.browser, [url]);
+    assert.deepEqual(activity.toasts.map(([kind]) => kind), ['toast is-error']);
+});
+
+test('same-origin Blob URLs use one browser anchor and keep caller ownership', async t => {
+    const { activity, attached } = downloadFixture(t);
+    const url = `blob:${fixtureOrigin}/caller-fixture`;
+    const result = download.downloadFromUrl(url, 'fixture.conf');
+    if (activity.native.length) activity.native[0].callback(true);
+    assert.equal(await result, true);
+    assert.deepEqual(activity.clicks, [[url, 'fixture.conf']]);
+    assert.deepEqual([activity.native, activity.browser, activity.revoked], [[], [], []]);
+    assert.equal(attached.size, 0);
+});
+
+test('a generated Blob goes straight to one browser anchor and revokes its object URL', async t => {
+    const { activity, attached, localUrl, createUrl } = downloadFixture(t);
+    const blob = new Blob(['fixture content']);
+    const result = download.downloadBlob(blob, 'fixture.conf');
+    if (activity.native.length) activity.native[0].callback(true);
+    assert.equal(await result, true);
+    assert.equal(createUrl.mock.calls.length, 1);
+    assert.deepEqual(activity.clicks, [[localUrl, 'fixture.conf']]);
+    assert.deepEqual([activity.native, activity.browser, activity.revoked], [[], [], []]);
+    assert.equal(attached.size, 0);
+    t.mock.timers.tick(4000);
+    assert.deepEqual(activity.revoked, [localUrl]);
+});
+
+test('a failed local anchor is removed and revoked before the clipboard fallback', async t => {
+    const { activity, attached, localUrl, createUrl } = downloadFixture(t, { platform: 'web', anchorBlocked: true });
+    const text = 'fixture content';
+    assert.equal(await download.downloadBlob(new Blob([text]), 'fixture.conf', { fallbackText: text }), false);
+    assert.equal(createUrl.mock.calls.length, 1);
+    assert.deepEqual(activity.revoked, [localUrl]);
+    assert.deepEqual(activity.copied, [text]);
+    assert.equal(attached.size, 0);
+    assert.match(activity.toasts[0][1], /متن فایل کپی شد/);
 });
