@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>نمونهٔ خلاصهٔ سفارش</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+    <div class="app-shell"><main class="buy-shell"><div id="buy-step-host" class="buy-content" data-step="confirm"></div></main></div>
+    <script type="module">
+        import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '/v1.3.5/purchase-review.js?v=1';
+        import { applyMode } from '/v1.3.5/theme.js?v=0.0.52';
+        const host = document.getElementById('buy-step-host');
+        const summary = {
+            name: 'طرح نمونه <b>Horizon</b>', location: 'موقعیت آزمایشی', traffic: '۲۰ گیگ', duration: '۶۰ روز',
+            users: '۲ کاربر', devices: null, estimate: '50,000 تومان', connections: null, tariff: null,
+        };
+        function mount(data = summary) {
+            host.innerHTML = purchaseReviewHtml(data) + purchaseReviewActionHtml();
+            return mountPurchaseReview(host, 'ready');
+        }
+        applyMode('light');
+        window.purchaseReviewFixture = { mount, review: mount() };
+    </script>
+</body>
+</html>

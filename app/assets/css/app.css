@@ -4094,6 +4094,7 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell #prod-host .plan-price{ padding-inline-start:12px; border-inline-start:1px solid var(--border-strong); }
 .buy-shell #prod-host .plan-price .amt{ font-size:16px; font-weight:700; }
 .buy-shell .page-back{ display:inline-flex; align-items:center; gap:7px; min-height:36px; margin:0 0 16px; padding:7px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface); color:var(--text-muted); font-size:11px; }
+.buy-shell [data-step="confirm"] > .page-back{ min-block-size:var(--ui-control-min-block); }
 .buy-mode-switch{ display:flex; gap:5px; padding:5px; border:1px solid var(--border); border-radius:14px; background:var(--surface); }
 .buy-mode-switch .chip{ display:flex; align-items:center; justify-content:center; gap:7px; flex:1; min-height:40px; border:0; border-radius:10px; background:transparent; color:var(--text-muted); }
 .buy-mode-switch .chip.is-active{ background:var(--accent-soft-2); color:var(--accent-bright); }
@@ -4102,9 +4103,34 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell .buy-order-card .kv-label{ display:inline-flex; align-items:center; gap:7px; min-width:0; font-size:12px; color:var(--text-muted); }
 .buy-shell .buy-order-card .kv-label .ico{ width:16px; height:16px; flex-shrink:0; color:var(--accent-bright); }
 .buy-shell .buy-order-card .kv-value{ min-width:0; word-break:normal; overflow-wrap:anywhere; font-size:13px; }
-.buy-shell .buy-order-card .kv:last-child{ flex-wrap:wrap; }
-.buy-shell .buy-order-card .kv:last-child{ margin:9px -5px -5px; padding:16px 12px; border:1px solid var(--border-strong); border-radius:13px; background:var(--accent-soft); }
-.buy-shell #buy-price{ color:var(--accent-bright); font-size:19px; font-weight:700; }
+.purchase-review-intro{ margin-block-end:var(--ui-space-md); }
+.purchase-review{ padding:clamp(14px,3vw,24px); }
+.purchase-review-heading{ padding-block-end:12px; border-block-end:1px solid var(--ui-border); }
+.purchase-review-heading h2{ margin:0; color:var(--ui-text); font-size:clamp(17px,2.4vw,21px); }
+.purchase-review-heading p{ margin:5px 0 0; color:var(--ui-text-muted); font-size:13px; overflow-wrap:anywhere; }
+.purchase-review-body{ display:grid; gap:12px; margin-block-start:5px; }
+.purchase-review-terms{ min-inline-size:0; margin:0; }
+.purchase-review-terms .kv[hidden]{ display:none; }
+.purchase-review-terms dd{ margin:0; text-align:end; }
+.purchase-review-estimate{
+    display:grid; align-content:center; gap:3px; min-inline-size:0; padding:14px;
+    border:1px solid var(--ui-border); border-radius:var(--ui-radius-control);
+    background:var(--accent-soft); color:var(--ui-text);
+}
+.purchase-review-estimate > span{ font-size:12px; }
+.purchase-review-estimate strong{ font-size:clamp(19px,3.8vw,26px); line-height:1.55; overflow-wrap:anywhere; }
+.purchase-review-action p{ margin:8px 0 0; color:var(--ui-text-muted); font-size:12px; text-align:center; }
+.purchase-review-action:is([data-phase="quote-error"],[data-phase="purchase-error"],[data-phase="price-changed"]) p{
+    padding:8px 10px; border-inline-start:3px solid var(--ui-status-warning);
+    border-radius:6px; background:var(--ui-surface-raised); color:var(--ui-text); text-align:start;
+}
+.purchase-review-action button[aria-disabled="true"]{ cursor:wait; }
+.purchase-review :focus-visible, .direct-checkout-heading h3:focus-visible{
+    outline:var(--ui-focus-width,2px) solid var(--ui-focus-color,var(--text)); outline-offset:var(--ui-focus-offset,3px);
+}
+@media (min-width:560px){
+    .purchase-review-body{ grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:center; gap:clamp(14px,4vw,24px); }
+}
 .buy-shell .form-row{ margin-top:18px; }
 .buy-shell .form-row > label{ display:block; margin-bottom:9px; font-size:12px; }
 .buy-shell input:not([type="range"]):not([type="checkbox"]){ min-width:0; min-height:48px; border-radius:12px; background:var(--surface); }
@@ -4610,7 +4636,7 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .direct-checkout .pay-card .pay-arrow{ width:16px; height:16px; margin-inline-start:auto; color:var(--accent-bright); }
 .direct-checkout .pay-card.is-selected{ border-color:var(--accent); background:var(--accent-soft); }
 .direct-checkout #pay-form-host:not(:empty), .direct-checkout #pay-result-host:not(:empty){ margin-top:17px; }
-.buy-content:has(.direct-checkout) > #do-purchase, .buy-content:has(.direct-checkout) > #do-purchase + p{ display:none; }
+.buy-content:has(.direct-checkout) > .purchase-review-action{ display:none; }
 .direct-checkout button:focus-visible, .direct-checkout summary:focus-visible{
     outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
     outline-offset:var(--ui-focus-offset, 3px);
