@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P0-P1 independent contract and evidence queue 5",
+  "phase": "P0-P1 independent evidence and compatibility queue 6",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -3496,7 +3496,7 @@
       "id": "CORE-009",
       "role": "A1",
       "branch": "agent/a1/CORE-009",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3519,7 +3519,7 @@
       "id": "REL-009",
       "role": "A2",
       "branch": "agent/a2/REL-009",
-      "state": "ready",
+      "state": "retired",
       "kind": "runtime_evidence",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3545,7 +3545,7 @@
       "id": "PLAT-009",
       "role": "A3",
       "branch": "agent/a3/PLAT-009",
-      "state": "ready",
+      "state": "retired",
       "kind": "adr_proposal_only",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3568,7 +3568,7 @@
       "id": "EXP-009",
       "role": "A4",
       "branch": "agent/a4/EXP-009",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -3593,7 +3593,114 @@
       "card": "docs/coordination/tasks/EXP-009.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-011",
+      "role": "A1",
+      "branch": "agent/a1/CORE-011",
+      "state": "ready",
+      "kind": "runtime_evidence",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-005.md",
+        "docs/coordination/decisions/CORE-009.md",
+        "docs/coordination/handoffs/CORE-006.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/core-011-plan-label.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-011.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-011.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-011",
+      "role": "A2",
+      "branch": "agent/a2/REL-011",
+      "state": "ready",
+      "kind": "runtime_evidence",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-005.md",
+        "docs/coordination/handoffs/REL-009.md",
+        "docs/coordination/handoffs/REL-002.md",
+        "docs/coordination/decisions/REL-001.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-011-backup-consistency.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-011.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-011.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-011",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-011",
+      "state": "ready",
+      "kind": "adr_proposal_only",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-005.md",
+        "docs/coordination/decisions/PLAT-009.md",
+        "docs/coordination/decisions/PLAT-001.md",
+        "docs/coordination/handoffs/PLAT-006.md"
+      ],
+      "changes": [
+        {
+          "path": "docs/coordination/decisions/PLAT-011.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-011.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-011",
+      "role": "A4",
+      "branch": "agent/a4/EXP-011",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-005.md",
+        "docs/coordination/handoffs/EXP-009.md",
+        "docs/coordination/handoffs/EXP-008.md",
+        "docs/coordination/decisions/EXP-001.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-011.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-011.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "26 delivered stabilization/foundation tasks. CORE-008 and REL-008 blocked, excluded from ready queue; no release approval. Four independent tasks only after SETUP-008 merge; proposals not architecture acceptance. Registry stays planning DAG."
+  "note": "Wave 5 admitted. Queue 6 authorizes only the four exact scoped tasks after protected SETUP-009 merge; CORE-008 and REL-008 stay blocked. ADRs are proposals, not accepted architecture or release authorization."
 }

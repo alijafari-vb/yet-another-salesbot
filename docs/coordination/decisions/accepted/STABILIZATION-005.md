@@ -1,0 +1,5 @@
+# STABILIZATION-005 — independent queue 6
+
+Baseline e93c839ebf014a1e591cbd3b57e8f68c85551d59. Wave 5 four deliveries admitted via #59 and #58; all five checks passed; 30 scoped deliveries total (not full roadmap completion). #60 closed unmerged after correctly rejected single-member batch; single-task admission requires current-base CI. Preserve CORE-008 and REL-008 as blocked; no retries, reassignment, bypass or deployment. Owner decisions on commercial policy and storefront architecture remain open.
+
+Following owner request to continue project coordination, four independent scopes are proposed for authorization only after protected SETUP-009 merge: CORE-011 legacy display fixture evidence, REL-011 disposable snapshot consistency evidence, PLAT-011 public storefront lifecycle proposal, EXP-011 narrowly targeted visible text contrast. No production data, money policy, migrations, runtime/provider changes or architecture adoption. Existing scope and four regression checks remain mandatory. Issue #50 is the coordination inbox; owner resumes separate sessions. No automatic dispatch.
