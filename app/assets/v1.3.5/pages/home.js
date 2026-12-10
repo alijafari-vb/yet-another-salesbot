@@ -83,13 +83,13 @@ export async function home(view) {
 
         <div id="home-pending-host"></div>
 
-        <div class="action-grid home-action-grid mt-md" role="navigation" aria-label="دسترسی به خدمات">
+        <h1 class="journey-title home-journey-title">خرید و مدیریت اشتراک</h1>
+        <nav class="action-grid home-action-grid" aria-label="دسترسی به خدمات">
             <a href="#/buy" class="action-tile home-shortcut-buy">
                 ${icon('cart', 'class="ico ico-xl action-icon is-green"')}
                 <span class="home-shortcut-copy">
-                    <span class="home-shortcut-eyebrow">یک اتصال تازه</span>
                     <span class="home-shortcut-title">خرید اشتراک</span>
-                    <span class="home-shortcut-description">پلن مناسب خودت را انتخاب کن</span>
+                    <span class="home-shortcut-description">مشاهدهٔ پلن‌ها و قیمت‌ها</span>
                 </span>
                 <span class="home-shortcut-go" aria-hidden="true">${icon('arrowLeft')}</span>
             </a>
@@ -115,17 +115,18 @@ export async function home(view) {
                     <span class="home-shortcut-description">اطلاعات حساب</span>
                 </span>
             </a>
-        </div>
+        </nav>
 
         <div id="home-usertest-host"></div>
 
-        <div class="section-header-row mt-md">
-            <p class="section-title">${icon('box')} اشتراک‌های اخیر</p>
-            <a href="#/services" class="section-link">مشاهده همه</a>
-        </div>
-        <div id="home-services-list" class="list mt-sm">
-            ${skeletonList(2)}
-        </div>
+        <section class="home-recent journey-panel" aria-labelledby="home-recent-title">
+            <header class="section-header-row">
+                <h2 class="section-title" id="home-recent-title" tabindex="-1">${icon('box')} اشتراک‌های اخیر</h2>
+                <a href="#/services" class="section-link">همهٔ اشتراک‌ها</a>
+            </header>
+            <p id="home-recent-status" class="journey-status" role="status"></p>
+            <div id="home-services-list" class="list mt-sm" aria-busy="true">${skeletonList(2)}</div>
+        </section>
     `;
 
     mountProfilePhoto(view);
@@ -215,9 +216,15 @@ async function loadUsertestBanner(view) {
 
 async function loadRecentSubscriptions(view) {
     const host = view.querySelector('#home-services-list');
-    if (!host) return;
+    if (!host?.isConnected) return;
+    const status = view.querySelector('#home-recent-status');
+    status.textContent = 'در حال دریافت اشتراک‌های اخیر…';
+    host.setAttribute('aria-busy', 'true');
+    host.innerHTML = skeletonList(2);
     try {
         const res = await call('invoices', { params: { page: '1', limit: '3' } });
+        if (!host.isConnected) return;
+        status.textContent = '';
         const items = res?.obj?.items || [];
         if (!items.length) {
             host.innerHTML = `
@@ -234,7 +241,15 @@ async function loadRecentSubscriptions(view) {
         }
         host.innerHTML = items.map(renderServiceItem).join('');
     } catch (_) {
-        host.innerHTML = '';
+        if (!host.isConnected) return;
+        status.textContent = 'اشتراک‌های اخیر دریافت نشد.';
+        host.innerHTML = '<button type="button" class="btn btn-ghost">تلاش مجدد</button>';
+        host.firstElementChild.addEventListener('click', () => {
+            view.querySelector('#home-recent-title').focus();
+            loadRecentSubscriptions(view);
+        });
+    } finally {
+        host.setAttribute('aria-busy', 'false');
     }
 }
 

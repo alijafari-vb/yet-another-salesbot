@@ -338,6 +338,16 @@ final class BackupRuntime
     /** @return array{size: int, sha256: string} */
     public static function addFileToZip(ZipArchive $zip, string $path, string $entry): array
     {
+        $expected = self::digestFile($path);
+        if (!@$zip->addFile($path, $entry)) {
+            throw new RuntimeException('Backup archive could not add a file');
+        }
+        return $expected;
+    }
+
+    /** @return array{size: int, sha256: string} */
+    private static function digestFile(string $path): array
+    {
         clearstatcache(true, $path);
         $source = @lstat($path);
         if ($source === false || ($source['mode'] & 0170000) !== 0100000 || @realpath($path) !== $path) {
@@ -360,15 +370,10 @@ final class BackupRuntime
             if ($bytes !== $source['size'] || !feof($stream)) {
                 throw new RuntimeException('Backup source read was incomplete');
             }
-            $expected = ['size' => $bytes, 'sha256' => hash_final($hash)];
+            return ['size' => $bytes, 'sha256' => hash_final($hash)];
         } finally {
             fclose($stream);
         }
-
-        if (!@$zip->addFile($path, $entry)) {
-            throw new RuntimeException('Backup archive could not add a file');
-        }
-        return $expected;
     }
 
     /** @return array<string, array{size: int, sha256: string}|null> */
@@ -412,6 +417,32 @@ final class BackupRuntime
 
     public static function persistArchive(string $zipFile, string $destination, array $entries): void
     {
+        self::publishArchive($zipFile, $destination, $entries, false);
+    }
+
+    /** Publish within an owned directory and return the detached manifest for the verified ZIP. */
+    public static function persistArtifact(string $zipFile, string $destination, array $entries): BackupArtifactManifest
+    {
+        return self::publishArchive($zipFile, $destination, $entries, true);
+    }
+
+    /** Verify a stable file in an owned directory against an independently supplied manifest. */
+    public static function verifyArtifact(string $path, BackupArtifactManifest $manifest): void
+    {
+        $actual = self::digestFile($path);
+        if ($actual['size'] !== $manifest->archive['size'] || !hash_equals($manifest->archive['sha256'], $actual['sha256'])) {
+            throw new RuntimeException('Backup artifact does not match the manifest archive digest');
+        }
+        self::verifyArchive($path, $manifest->entries);
+    }
+
+    private static function publishArchive(
+        string $zipFile,
+        string $destination,
+        array $entries,
+        bool $withManifest
+    ): ?BackupArtifactManifest
+    {
         $staged = $destination . '.part';
         if (@lstat($destination) !== false || @lstat($staged) !== false) {
             throw new RuntimeException('Backup archive destination is occupied');
@@ -420,10 +451,12 @@ final class BackupRuntime
             if (!@rename($zipFile, $staged) && !@copy($zipFile, $staged)) {
                 throw new RuntimeException('Backup archive could not be staged');
             }
-            self::verifyArchive($staged, $entries);
+            $manifest = $withManifest ? new BackupArtifactManifest(self::digestFile($staged), $entries) : null;
+            self::verifyArchive($staged, $manifest?->entries ?? $entries);
             if (@lstat($destination) !== false || !@rename($staged, $destination)) {
                 throw new RuntimeException('Backup archive could not be published');
             }
+            return $manifest;
         } finally {
             if (is_file($staged) && !@unlink($staged)) {
                 self::logMessage('ERROR', 'Backup archive staging file could not be removed');
