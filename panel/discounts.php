@@ -78,6 +78,59 @@ if (\Faoxima\Admin\Web\Pages\DiscountSearchResults::handle(
 }
 
 unset($adminWebPage);
+
+$codeViewNow = time();
+$discountView = \Faoxima\Admin\Web\Pages\DiscountCodeView::summarize($list, false, $codeViewNow);
+$giftView = \Faoxima\Admin\Web\Pages\DiscountCodeView::summarize($giftList, true, $codeViewNow);
+$discountReset = \Faoxima\Admin\Web\Pages\DiscountCodeView::resetHref('q2', $giftQ, 'p2', $pg2['page'], $giftDateKeep, 'discount-codes');
+$giftReset = \Faoxima\Admin\Web\Pages\DiscountCodeView::resetHref('q1', $discQ, 'p1', $pg1['page'], $discDateKeep, 'gift-codes');
+$codeNumber = \Faoxima\Admin\Web\Support\Pagination::fx_persian_num(...);
+$renderCodeSummary = static function (array $view) use ($codeNumber): void {
+    if ($view['records'] === []) return;
+    ?>
+    <div class="code-lifecycle-summary">
+        <p>در همین صفحه · یک کد می‌تواند در چند شمارش قرار بگیرد.</p>
+        <dl aria-label="خلاصهٔ وضعیت ثبت‌شدهٔ همین صفحه">
+            <?php foreach (['expired' => 'انقضای گذشته یا ثبت‌شده', 'exhausted' => 'سقف پرشده', 'unknown' => 'دادهٔ نامشخص'] as $key => $label): ?>
+                <div><dt><?= $label ?></dt><dd data-code-count="<?= $key ?>"><?= $codeNumber($view[$key]) ?></dd></div>
+            <?php endforeach; ?>
+        </dl>
+    </div>
+    <?php
+};
+$renderCodeRecord = static function (array $record) use ($codeNumber): void {
+    $timestamp = $record['expiry'];
+    $dateLabel = $isoDate = '';
+    if ($timestamp !== null) {
+        $date = (new DateTimeImmutable('@' . $timestamp))->setTimezone(new DateTimeZone('Asia/Tehran'));
+        [$year, $month, $day] = gregorian_to_jalali((int) $date->format('Y'), (int) $date->format('n'), (int) $date->format('j'));
+        $dateLabel = $codeNumber(sprintf('%04d/%02d/%02d · %s', $year, $month, $day, $date->format('H:i:s')));
+        $isoDate = $date->format(DATE_ATOM);
+    }
+    ?>
+    <dl class="code-lifecycle" data-expiry-state="<?= $record['expiryState'] ?>">
+        <div>
+            <dt>انقضا</dt>
+            <dd>
+                <?php if ($timestamp !== null): ?>
+                    <time datetime="<?= $isoDate ?>"><bdi><?= $dateLabel ?></bdi></time>
+                    <?php if ($record['expiryState'] === 'elapsed'): ?><small class="code-lifecycle__flag">انقضا گذشته</small><?php endif; ?>
+                <?php else: ?>
+                    <?= $record['expiryState'] === 'none' ? 'بدون انقضا' : 'نامشخص' ?>
+                <?php endif; ?>
+                <?php if ($record['storedExpired'] && $record['expiryState'] !== 'elapsed'): ?><small class="code-lifecycle__flag">وضعیت ثبت‌شده: منقضی</small><?php endif; ?>
+            </dd>
+        </div>
+        <div><dt>سقف کل</dt><dd><?php if ($record['cap'] === '0'): ?>بدون سقف<?php elseif ($record['cap'] === null): ?>نامشخص<?php else: ?><bdi><?= $codeNumber($record['cap']) ?></bdi><?php endif; ?></dd></div>
+        <div>
+            <dt>استفادهٔ ثبت‌شده</dt>
+            <dd><?php if ($record['used'] === null): ?>نامشخص<?php else: ?><bdi><?= $codeNumber($record['used']) ?></bdi><?php endif; ?>
+                <?php if ($record['exhausted']): ?><small class="code-lifecycle__flag">سقف پرشده</small><?php endif; ?>
+            </dd>
+        </div>
+    </dl>
+    <?php
+};
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -90,6 +143,28 @@ unset($adminWebPage);
     <script src="js/theme.js?v=contrast1" defer>
 
 </script>
+    <style>
+        #discount-codes, #gift-codes { scroll-margin-block-start: 4.5rem; }
+        .code-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+        .code-list-actions .btn { min-height: 36px; }
+        .code-list-actions .btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+        .code-lifecycle-summary { margin-block-end: .8rem; padding: .55rem .7rem; border: 1px solid var(--border-mid); border-radius: .65rem; background: var(--surface-1); }
+        .code-lifecycle-summary p { margin: 0 0 .4rem; color: var(--text-muted); font-size: .78rem; }
+        .code-lifecycle-summary dl { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; }
+        .code-lifecycle-summary dl > div { display: flex; gap: .65rem; align-items: baseline; padding: .24rem .55rem; border-radius: .4rem; background: var(--surface-2); }
+        .code-lifecycle-summary dt { color: var(--text-main); font-size: .78rem; font-weight: 500; }
+        .code-lifecycle-summary dd, .code-lifecycle dd { margin: 0; font-variant-numeric: tabular-nums; }
+        .code-lifecycle-summary dd { color: var(--text-main); font-weight: 650; }
+        .code-lifecycle { display: grid; gap: .24rem; min-width: 0; margin: 0; text-align: start; font-size: .77rem; }
+        .code-lifecycle > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); gap: .4rem; align-items: baseline; }
+        .code-lifecycle dt { color: var(--text-muted); font-weight: 500; }
+        .code-lifecycle dd { min-width: 0; color: var(--text-main); overflow-wrap: anywhere; }
+        .code-lifecycle__flag { display: block; }
+        @media (max-width: 768px) {
+            #discountsTable td.code-lifecycle-cell, #giftsTable td.code-lifecycle-cell { align-items: flex-start; }
+            .code-lifecycle-cell .code-lifecycle { flex: 1 1 100%; }
+        }
+    </style>
 </head>
 <body class="fx-discounts">
 
@@ -141,8 +216,13 @@ unset($adminWebPage);
             <?php $fxFd = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_parts('discounts.php', array_merge(['q1' => $discQ !== '' ? $discQ : null, 'q2' => $giftQ !== '' ? $giftQ : null, 'p2' => $pg2['page'] > 1 ? $pg2['page'] : null], $discDateKeep, $giftDateKeep), $discFilterActive ? (int)$pg1['total'] : 0, $discFilterCriteria, '1'); ?>
             <?php echo \Faoxima\Admin\Web\Support\DateFilter::fx_date_filter_ui('discounts.php', '1', array_merge(['p2' => $pg2['page'] > 1 ? $pg2['page'] : null, 'q1' => $discQ !== '' ? $discQ : null, 'q2' => $giftQ !== '' ? $giftQ : null], $giftDateKeep), 'انقضا', $fxFd['button'], $fxFd['form'], true); ?>
 
-            <div class="card invoice-results">
-                <div class="invoice-results__head"><div><h2>کدهای تخفیف</h2><p>مدیریت تخفیف خرید، تمدید و سایر خدمات</p></div><span class="invoice-page-count"><?php echo strtr(number_format((int)$pg1['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> کد<?php echo $discQ !== '' ? ' مطابق جستجو' : ''; ?></span></div>
+            <div class="card invoice-results" id="discount-codes">
+                <div class="invoice-results__head"><div><h2>کدهای تخفیف</h2><p>مدیریت تخفیف خرید، تمدید و سایر خدمات</p></div><div class="code-list-actions"><span class="invoice-page-count"><?php echo strtr(number_format((int)$pg1['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> کد<?php echo $discQ !== '' ? ' مطابق جستجو' : ''; ?></span>
+                    <?php if ($discFilterActive || $pg1['page'] > 1): ?>
+                        <a class="btn btn-outline btn-sm" data-code-reset="discount" href="<?= htmlspecialchars($discountReset, ENT_QUOTES, 'UTF-8') ?>">بازنشانی فهرست تخفیف</a>
+                    <?php endif; ?>
+                </div></div>
+                <?php $renderCodeSummary($discountView); ?>
                 <div id="bulk-scope-1">
                 <div class="table-wrap">
                     <table id="discountsTable" class="display app-table app-table--summary" style="width:100%">
@@ -152,8 +232,7 @@ unset($adminWebPage);
                                 <th>کد</th>
                                 <th>نوع</th>
                                 <th>مقدار</th>
-                                <th>سقف کل</th>
-                                <th>تعداد استفاده</th>
+                                <th>انقضا و مصرف</th>
                                 <th>گروه هدف</th>
                                 <th>محدودیت</th>
                                 <th>عملیات</th>
@@ -161,10 +240,10 @@ unset($adminWebPage);
                         </thead>
                         <tbody>
                         <?php if (empty($list)): ?>
-                            <tr><td colspan="9" style="text-align:center; padding:30px 0; color:var(--text-muted);">
+                            <tr><td colspan="8" style="text-align:center; padding:30px 0; color:var(--text-muted);">
                                 هنوز کدی ثبت نشده است.
                             </td></tr>
-                        <?php else: foreach ($list as $d):
+                        <?php else: foreach ($list as $index => $d):
                             $kind = $d['value_type'] ?? '';
                             if (!in_array($kind, ['percent','amount','free'], true)) {
                                 $kind = in_array(($d['type'] ?? ''), ['percent','amount','free'], true) ? $d['type'] : 'percent';
@@ -178,9 +257,6 @@ unset($adminWebPage);
                             if ($kind === 'percent') $valDisplay .= '%';
                             elseif ($kind === 'amount') $valDisplay = number_format((int)$d['price']) . ' <small>تومان</small>';
                             elseif ($kind === 'free') $valDisplay = 'رایگان';
-                            $limit = (int)$d['limitDiscount'];
-                            $used  = (int)$d['usedDiscount'];
-                            $remaining = $limit > 0 ? max(0, $limit - $used) : -1;
                             $targetUser = trim((string)($d['target_user'] ?? ''));
                             $editAgent = in_array(($d['agent'] ?? ''), ['f','n','n2'], true) ? $d['agent'] : 'allusers';
                             $editExpTs = (int)($d['time'] ?? 0);
@@ -208,11 +284,7 @@ unset($adminWebPage);
                                     ?>
                                 </td>
                                 <td data-label="مقدار" data-summary="1"><?php echo $valDisplay; ?></td>
-                                <td data-label="سقف کل"><?php echo $limit > 0 ? $limit : '<span class="text-muted">نامحدود</span>'; ?></td>
-                                <td data-label="تعداد استفاده">
-                                    <b style="color:<?php echo ($remaining === 0) ? 'var(--color-danger)' : 'var(--color-success)'; ?>;"><?php echo $used; ?></b>
-                                    <?php if ($limit > 0): ?>/ <?php echo $limit; ?><?php endif; ?>
-                                </td>
+                                <td data-label="انقضا و مصرف" data-summary="1" class="code-lifecycle-cell"><?php $renderCodeRecord($discountView['records'][$index]); ?></td>
                                 <td data-label="گروه هدف"><span class="badge <?php echo $agentBadge; ?>"><?php echo $agentLabel; ?></span></td>
                                 <td data-label="محدودیت">
                                     <?php if ($d['usefirst'] == '1'): ?>
@@ -288,8 +360,13 @@ unset($adminWebPage);
             <?php $fxFd2 = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_parts('discounts.php', array_merge(['q1' => $discQ !== '' ? $discQ : null, 'q2' => $giftQ !== '' ? $giftQ : null, 'p1' => $pg1['page'] > 1 ? $pg1['page'] : null], $discDateKeep, $giftDateKeep), $giftFilterActive ? (int)$pg2['total'] : 0, $giftFilterCriteria, '2'); ?>
             <?php echo \Faoxima\Admin\Web\Support\DateFilter::fx_date_filter_ui('discounts.php', '2', array_merge(['p1' => $pg1['page'] > 1 ? $pg1['page'] : null, 'q2' => $giftQ !== '' ? $giftQ : null, 'q1' => $discQ !== '' ? $discQ : null], $discDateKeep), 'انقضا', $fxFd2['button'], $fxFd2['form'], true); ?>
 
-            <div class="card invoice-results" style="margin-top:18px">
-                <div class="invoice-results__head"><div><h2>کدهای هدیه</h2><p>مدیریت اعتبار هدیه و شارژ کیف پول کاربران</p></div><span class="invoice-page-count"><?php echo strtr(number_format((int)$pg2['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> کد<?php echo $giftQ !== '' ? ' مطابق جستجو' : ''; ?></span></div>
+            <div class="card invoice-results" style="margin-top:18px" id="gift-codes">
+                <div class="invoice-results__head"><div><h2>کدهای هدیه</h2><p>مدیریت اعتبار هدیه و شارژ کیف پول کاربران</p></div><div class="code-list-actions"><span class="invoice-page-count"><?php echo strtr(number_format((int)$pg2['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> کد<?php echo $giftQ !== '' ? ' مطابق جستجو' : ''; ?></span>
+                    <?php if ($giftFilterActive || $pg2['page'] > 1): ?>
+                        <a class="btn btn-outline btn-sm" data-code-reset="gift" href="<?= htmlspecialchars($giftReset, ENT_QUOTES, 'UTF-8') ?>">بازنشانی فهرست هدیه</a>
+                    <?php endif; ?>
+                </div></div>
+                <?php $renderCodeSummary($giftView); ?>
                 <div id="bulk-scope-2">
                 <div class="table-wrap">
                     <table id="giftsTable" class="display app-table app-table--summary" style="width:100%">
@@ -298,8 +375,7 @@ unset($adminWebPage);
                                 <th><input type="checkbox" id="check-all-2" aria-label="انتخاب همهٔ کدهای هدیه" onclick="faoximaToggleAll(this, 'bulk-scope-2')"></th>
                                 <th>کد</th>
                                 <th>مبلغ</th>
-                                <th>سقف کل</th>
-                                <th>تعداد استفاده</th>
+                                <th>انقضا و مصرف</th>
                                 <th>اختصاصی</th>
                                 <th>عملیات</th>
                             </tr>
@@ -307,9 +383,7 @@ unset($adminWebPage);
                         <tbody>
                         <?php if (empty($giftList)): ?>
                             <tr><td colspan="6" style="text-align:center; padding:30px 0; color:var(--text-muted);">هنوز کد هدیه‌ای ثبت نشده است.</td></tr>
-                        <?php else: foreach ($giftList as $g):
-                            $glimit = (int)($g['limituse'] ?? 0);
-                            $gused  = (int)($g['limitused'] ?? 0);
+                        <?php else: foreach ($giftList as $index => $g):
                             $gtarget = trim((string)($g['target_user'] ?? ''));
                             $gEditExpTs = (int)($g['expire_at'] ?? 0);
                             $gEditExpDays = ($gEditExpTs > time()) ? (int)ceil(($gEditExpTs - time()) / 86400) : 0;
@@ -318,8 +392,7 @@ unset($adminWebPage);
                                 <td><label class="fx-check-row"><input type="checkbox" name="ids[]" value="<?php echo (int)$g['id']; ?>"></label></td>
                                 <td data-label="کد" data-summary="1"><code style="direction:ltr; background:var(--accent-soft); color:var(--accent); padding:4px 8px; border-radius:var(--radius-xs); font-weight:700;"><?php echo htmlspecialchars((string)$g['code'], ENT_QUOTES); ?></code></td>
                                 <td data-label="مبلغ" data-summary="1"><?php echo number_format((int)($g['price'] ?? 0)); ?> <small>تومان</small></td>
-                                <td data-label="سقف کل"><?php echo $glimit > 0 ? $glimit : '<span class="text-muted">نامحدود</span>'; ?></td>
-                                <td data-label="تعداد استفاده"><?php echo $gused; ?><?php if ($glimit > 0): ?> / <?php echo $glimit; ?><?php endif; ?></td>
+                                <td data-label="انقضا و مصرف" data-summary="1" class="code-lifecycle-cell"><?php $renderCodeRecord($giftView['records'][$index]); ?></td>
                                 <td data-label="اختصاصی" data-summary="1"><?php echo $gtarget !== '' ? '<span class="badge badge-warning">کاربر ' . htmlspecialchars($gtarget, ENT_QUOTES) . '</span>' : '<span class="text-muted">عمومی</span>'; ?></td>
                                 <td data-label="عملیات" class="cell-actions">
                                     <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
