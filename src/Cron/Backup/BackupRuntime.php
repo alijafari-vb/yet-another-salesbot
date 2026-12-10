@@ -310,6 +310,10 @@ final class BackupRuntime
             if (is_resource($handle)) {
                 @fclose($handle);
             }
+            if ($complete && microtime(true) >= $deadline) {
+                $complete = false;
+                self::logMessage('ERROR', 'Backup dump deadline expired during snapshot cleanup');
+            }
             if (!$complete) {
                 @unlink($filePath);
             }

@@ -27,6 +27,16 @@ final class Rel011DumpReader extends PDO
     public array $reads = [];
     public ?Closure $beforeTableRead = null;
     public ?Throwable $hookFailure = null;
+    public ?float $timeAfterRollback = null;
+
+    public function rollBack(): bool
+    {
+        $rolledBack = parent::rollBack();
+        if ($rolledBack && $this->timeAfterRollback !== null) {
+            $GLOBALS['rel012Now'] = $this->timeAfterRollback;
+        }
+        return $rolledBack;
+    }
 
     public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
     {
@@ -311,6 +321,23 @@ try {
     requireRel011(!file_exists($deadlinePath), 'Already expired deadline left a dump file');
     assertIdleRel012($reader, $session);
     echo "deadline before and during dump left no snapshot or partial file\n";
+
+    $stage = 'deadline during successful snapshot rollback';
+    $files[] = $lateRollbackPath = "$work/late-rollback.sql";
+    $GLOBALS['rel012Now'] = 99.0;
+    $reader->timeAfterRollback = 101.0;
+    try {
+        $dumped = BackupRuntime::createSqlDump($reader, $source, $lateRollbackPath, 100.0);
+        requireRel011(microtime(true) === 101.0, 'Fixture did not cross the deadline during a successful server rollback');
+    } finally {
+        $reader->timeAfterRollback = null;
+        unset($GLOBALS['rel012Now']);
+    }
+    assertIdleRel012($reader, $session);
+    $fileRemained = file_exists($lateRollbackPath);
+    requireRel011(!$dumped && !$fileRemained, sprintf('Late rollback: dump returned %s, file %s',
+        $dumped ? 'true' : 'false', $fileRemained ? 'present' : 'absent'));
+    echo "deadline during successful rollback rejected the SQL dump\n";
 } catch (PDOException $error) {
     $failure = sprintf('%s failed (SQLSTATE %s, driver %s)', $stage, $error->errorInfo[0] ?? $error->getCode(), $error->errorInfo[1] ?? 'unknown');
 } catch (Throwable $error) {
