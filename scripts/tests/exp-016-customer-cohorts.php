@@ -97,7 +97,9 @@ function seedCohorts(PDO $pdo, DateTimeImmutable $asOf, int $futureDelay = 1): a
         ('102','fixture-support','support','synthetic',NULL,0,0)");
     $pdo->exec("CREATE TABLE marzban_panel (type VARCHAR(50)) $charset");
     $pdo->exec("INSERT INTO marzban_panel VALUES ('rebecca')");
-    $pdo->exec("CREATE TABLE support_message (id INT PRIMARY KEY, id_user VARCHAR(200), status VARCHAR(30)) $charset");
+    $pdo->exec("CREATE TABLE support_message (id INT PRIMARY KEY, id_user VARCHAR(200), status VARCHAR(30), Tracking VARCHAR(30)) $charset");
+    $pdo->exec("INSERT INTO support_message VALUES (1,'fixture-ticket-user','Unseen','fixture-ticket-1'),
+        (2,'fixture-ticket-user','Customerresponse','fixture-ticket-2')");
 
     $old = $asOf->modify('-50 days')->setTime(8, 0);
     $zero = $old->modify('+1 day');
@@ -145,6 +147,7 @@ function seedCohorts(PDO $pdo, DateTimeImmutable $asOf, int $futureDelay = 1): a
     $invoice('recent', 'recent-purchase', $recent->modify('+1 hour')->getTimestamp());
     $invoice('future', 'future-sale', $asOf->getTimestamp() + $futureDelay);
     $invoice('future-registration', 'future-user', $asOf->modify('+1 hour')->getTimestamp());
+    $invoice('header-only', 'header-only', $asOf->modify('-2 minutes')->getTimestamp());
     return [
         'from' => $old->format('Y-m-d'), 'to' => $asOf->format('Y-m-d'),
         'old' => $old->format('Y-m-d'), 'zero' => $zero->format('Y-m-d'), 'recent' => $recent->format('Y-m-d'),

@@ -51,6 +51,24 @@ async function choosePeriod(page, from, to) {
     ]);
 }
 
+async function sharedHeader(page) {
+    return page.locator('#container').evaluate(container => {
+        const bell = container.querySelector('#hdrBellWrap');
+        const notifications = container.querySelector('#hdrNotifWrap');
+        const badge = notifications.querySelector('.hdr-bell__badge');
+        const label = selector => notifications.querySelector(selector)?.textContent.trim();
+        return {
+            badge: badge && !badge.hidden ? badge.textContent.trim() : null,
+            orders: label('a[href="invoice.php"] span'),
+            tickets: label('a[href="tickets.php?status=unanswered"] span'),
+            latestOrder: bell.dataset.notifLatest,
+            unseenTickets: bell.dataset.ticketsUnseen,
+            customerBadge: container.querySelector('.panel-nav-group .menu-badge')?.textContent.trim(),
+            providerTools: Array.from(container.querySelectorAll('.panel-nav-extra a'), link => link.getAttribute('href')),
+        };
+    });
+}
+
 async function discovery(browser, origin, beforeOrigin) {
     for (const [width, direction, theme] of [
         [390, 'rtl', 'dark'], [1280, 'rtl', 'light'], [320, 'ltr', 'light'], [1024, 'ltr', 'dark'],
@@ -58,13 +76,27 @@ async function discovery(browser, origin, beforeOrigin) {
         const {page, context, external} = await openPage(browser, origin, width, direction, theme);
         try {
             const errors = [];
+            const background = [];
             page.on('pageerror', error => errors.push(error.message));
+            page.on('request', request => {
+                if (['xhr', 'fetch'].includes(request.resourceType()) || request.url().includes('/ad_api.php')) {
+                    background.push([request.method(), request.url()]);
+                }
+            });
             const dates = await (await page.request.get('/fixture-dates.json')).json();
             await page.goto('/panel/fixture-login.php');
             await page.waitForLoadState('networkidle');
+            const paymentsHeader = await sharedHeader(page);
+            assert.match(paymentsHeader.badge ?? '', /^[1-9]\d*$/);
+            assert.match(paymentsHeader.orders ?? '', /^[1-9]\d* سفارش/);
+            assert.equal(paymentsHeader.tickets, '2 تیکت بی‌پاسخ');
+            assert.equal(paymentsHeader.unseenTickets, '1');
+            assert.equal(paymentsHeader.customerBadge, '2');
+            assert.match(paymentsHeader.latestOrder, /^[1-9]\d*$/);
+            assert.ok(paymentsHeader.providerTools.includes('inbound.php'));
+            const paymentsBackground = background.splice(0);
+            assert.deepEqual(paymentsBackground, [['GET', origin + '/panel/ad_api.php?action=modal']]);
             const tab = page.getByRole('navigation', {name: 'نوع گزارش'}).getByRole('link', {name: 'ثبت‌نام تا خرید'});
-            const requests = [];
-            page.on('request', request => requests.push(request));
             await tab.press('Enter');
             const region = page.getByRole('region', {name: 'ثبت‌نام تا خرید'});
             await region.getByRole('table').waitFor();
@@ -73,9 +105,8 @@ async function discovery(browser, origin, beforeOrigin) {
             assert.deepEqual(await page.locator('html').evaluate(el => [el.dir, el.dataset.theme]), [direction, theme]);
             assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۳', '۱', '۳۳٫۳٪']);
             assert.match(await region.getByRole('status').innerText(), /هنوز کامل نشده/);
-            assert.equal(requests.filter(request =>
-                ['xhr', 'fetch'].includes(request.resourceType()) || request.url().includes('/ad_api.php')).length, 0,
-            'The cohort report adds no background or external lookup');
+            assert.deepEqual(await sharedHeader(page), paymentsHeader, 'Live notifications and provider navigation match the payments tab');
+            assert.deepEqual(background, paymentsBackground, 'Only the existing shared header request runs in the background');
 
             await choosePeriod(page, dates.from, dates.to);
             assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۱۷', '۵', '۲۹٫۴٪']);
@@ -168,7 +199,7 @@ async function run() {
     try {
         await discovery(browser, origin, before ? fixtureOrigin(before) : null);
         if (missing) await unavailable(browser, fixtureOrigin(missing));
-        console.log('Cohort browser journeys passed: four layouts, custom and mature cohorts, zero counts, denied exports, roles, legacy CSV'
+        console.log('Cohort browser journeys passed: four layouts, shared header parity, custom and mature cohorts, zero counts, denied exports, roles, legacy CSV'
             + (missing ? ', and unavailable history.' : '.'));
     } finally {
         await browser.close();

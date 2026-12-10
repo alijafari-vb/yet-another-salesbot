@@ -97,21 +97,10 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <link rel="stylesheet" href="css/admin-workspace.css?v=cohorts1">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
-    <?php if ($isCohort): ?>
-        <script>window.__fxAdModalState = 'none';</script>
-    <?php endif; ?>
 </head>
 <body>
 <div id="container">
-    <?php if ($isCohort):
-        // Keep the shared session-backed navigation without its database schema bootstrap or ad lookup.
-        (static function ($adminnumber): void {
-            $pdo = null;
-            require __DIR__ . '/header.php';
-        })($adminnumber ?? null);
-    else:
-        require __DIR__ . '/header.php';
-    endif; ?>
+    <?php require __DIR__ . '/header.php'; ?>
     <main id="main-content"><div class="wrapper aw">
         <header class="aw-hero">
             <div class="aw-hero__identity"><span class="aw-hero__mark"><?= Icons::icon('chart-bar') ?></span>
