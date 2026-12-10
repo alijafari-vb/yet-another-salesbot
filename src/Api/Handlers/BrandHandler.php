@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
+use Faoxima\Core\Storefront\LegacyBrandPresentation;
 use Throwable;
 
 final class BrandHandler extends \Faoxima\Api\Handlers\BaseHandler
@@ -11,7 +12,6 @@ final class BrandHandler extends \Faoxima\Api\Handlers\BaseHandler
 
     public $mode = 'info';
 
-    private const DEFAULT_NAME = 'faoxima';
     public function handle(): void
     {
         switch ($this->mode) {
@@ -40,71 +40,10 @@ final class BrandHandler extends \Faoxima\Api\Handlers\BaseHandler
 
     public static function buildBrandPayload(): array
     {
-        $name = trim(self::readSetting('brand_name'));
-        $mark = trim(self::readSetting('brand_mark'));
-        $title = trim(self::readSetting('brand_title'));
-        $logo = trim(self::readSetting('brand_logo'));
-        $state = self::readSetting('brand_logo_state', 'default');
-        $accent = strtolower(trim(self::readSetting('brand_accent')));
-        $mode = strtolower(trim(self::readSetting('brand_mode', 'dark')));
-
-        if ($name === '') $name = self::DEFAULT_NAME;
-        if ($mark === '') $mark = 'M';
-        if (!preg_match('/^#[0-9a-fA-F]{6}$/', $accent)) $accent = '#7c5cff';
-        if ($mode !== 'dark' && $mode !== 'light') $mode = 'dark';
-        if (!in_array($state, ['default', 'custom', 'initials'], true)) $state = 'default';
-
-        $forceDark = !in_array(strtolower(trim(self::readSetting('brand_force_dark', '1'))), ['0', 'off', 'false', 'no'], true);
-        if ($forceDark) $mode = 'dark';
-
-        $logoUrl = '';
-        if ($logo !== '') {
-            $candidate = dirname(__DIR__, 3) . '/app/assets/branding/' . basename($logo);
-            if (is_file($candidate)) {
-                $logoUrl = self::imageDataUri($candidate);
-            }
-        }
-
-        // A custom logo file always wins the state, regardless of what was persisted.
-        if ($logoUrl !== '') {
-            $state = 'custom';
-        } elseif ($state === 'custom') {
-            // Custom logo file is missing/deleted but state says custom: fall back to initials, never default.
-            $state = 'initials';
-        }
-
-        $isDefaultLogo = ($state === 'default');
-        if ($isDefaultLogo) {
-            $logoUrl = self::imageDataUri(dirname(__DIR__, 3) . '/app/assets/branding/default_logo.jpg');
-            if ($logoUrl === '') {
-                $state = 'initials';
-                $isDefaultLogo = false;
-            }
-        }
-
-        return [
-            'name'             => $name,
-            'mark'             => $mark,
-            'title'            => $title,
-            'logo_url'         => $logoUrl,
-            'avatar_state'     => $state,
-            'is_default_logo'  => $isDefaultLogo,
-            'has_custom_logo'  => ($state === 'custom'),
-            'accent'           => $accent,
-            'mode'             => $mode,
-        ];
-    }
-
-
-    private static function imageDataUri(string $path): string
-    {
-        if (!is_file($path) || !is_readable($path)) return '';
-        $bytes = @file_get_contents($path);
-        if (!is_string($bytes) || $bytes === '') return '';
-        $info = @getimagesize($path);
-        $mime = is_array($info) ? (string)($info['mime'] ?? '') : '';
-        if (!in_array($mime, ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], true)) return '';
-        return 'data:' . $mime . ';base64,' . base64_encode($bytes);
+        $settings = LegacyBrandPresentation::readCommonSettings(self::readSetting(...));
+        $settings['brand_mode'] = self::readSetting('brand_mode', 'dark');
+        $settings['brand_force_dark'] = self::readSetting('brand_force_dark', '1');
+        return LegacyBrandPresentation::forApi($settings, dirname(__DIR__, 3) . '/app/assets/branding');
     }
 
 

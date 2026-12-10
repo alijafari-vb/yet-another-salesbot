@@ -54,6 +54,12 @@
             --tint: #dbeee2;
             --on-tint: #194d37;
         }
+        :root[data-theme="dark"][data-brand="jade"] {
+            --canvas: #101d1c;
+            --surface: #192b29;
+            --tint: #234743;
+            --on-tint: #ccf2e8;
+        }
         *, *::before, *::after { box-sizing: border-box; }
         [hidden] { display: none !important; }
         body { margin: 0; background: var(--canvas); color: var(--text); line-height: 1.65; }
@@ -111,6 +117,11 @@
             border-radius: 50%;
             background: repeating-radial-gradient(circle, transparent 0 17px, var(--border) 18px 19px, transparent 20px 34px);
         }
+        [data-brand="jade"] .hero::after {
+            border-radius: 0;
+            transform: rotate(30deg);
+            background: repeating-linear-gradient(90deg, transparent 0 17px, var(--border) 18px 19px, transparent 20px 34px);
+        }
         .mark {
             display: grid;
             place-items: center;
@@ -137,7 +148,7 @@
         }
         .offer {
             display: grid;
-            grid-template-rows: auto auto 1fr auto;
+            grid-template-rows: auto auto 1fr auto auto;
             align-items: start;
             gap: 12px;
             block-size: 100%;
@@ -160,6 +171,33 @@
         .offer dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 0; padding-block-start: 12px; border-block-start: 1px solid var(--border); }
         .offer dt { color: var(--muted); font-size: .85rem; }
         .offer dd { margin: 3px 0 0; font-weight: 680; overflow-wrap: anywhere; }
+        .offer-action { justify-self: start; color: var(--on-tint); background: var(--tint); }
+        .offer-action:hover { border-color: var(--text); }
+        .plan-dialog {
+            width: min(460px, calc(100% - 32px));
+            max-block-size: calc(100% - 32px);
+            padding: clamp(18px, 5vw, 32px);
+            border: 1px solid var(--border);
+            border-radius: 22px;
+            color: var(--text);
+            background: var(--surface);
+        }
+        .plan-dialog::backdrop { background: rgb(10 19 16 / 63%); }
+        .plan-dialog h2 { margin-block-start: 14px; }
+        .plan-dialog p { color: var(--muted); }
+        .plan-dialog dl {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin: 0;
+            padding: 14px;
+            border-radius: 12px;
+            background: var(--tint);
+            color: var(--on-tint);
+        }
+        .plan-dialog dd { margin-inline-start: 0; font-weight: 700; }
+        .plan-dialog button { margin-block-start: 14px; }
+        .hero[aria-busy="true"] .intro { min-block-size: 3.3em; }
         .visually-hidden {
             position: absolute;
             clip-path: inset(50%);
@@ -206,6 +244,17 @@
             </section>
         </main>
     </div>
+    <dialog id="plan-details" class="plan-dialog" aria-labelledby="detail-title" aria-describedby="detail-description">
+        <span id="detail-label" class="offer-tag"></span>
+        <h2 id="detail-title"></h2>
+        <p id="detail-description"></p>
+        <dl>
+            <div><dt></dt><dd></dd></div>
+            <div><dt></dt><dd></dd></div>
+        </dl>
+        <p id="detail-note"></p>
+        <button id="detail-close" type="button" autofocus></button>
+    </dialog>
     <template id="offer-template">
         <li>
             <article class="offer">
@@ -216,6 +265,7 @@
                     <div><dt></dt><dd></dd></div>
                     <div><dt></dt><dd></dd></div>
                 </dl>
+                <button class="offer-action" type="button"></button>
             </article>
         </li>
     </template>
@@ -233,6 +283,8 @@
                 catalog: {
                     title: 'طرح‌های نمونه', intro: 'سه طرح نمایشی با جزئیات ساختگی برای نمونهٔ فارسی.',
                     term: 'دورهٔ نمونه', allowance: 'سهمیهٔ نمونه',
+                    loading: 'در حال بارگذاری فروشگاه', loadingDetail: 'طرح‌های نمونه در حال آماده‌شدن‌اند.',
+                    details: 'جزئیات طرح', close: 'بازگشت به طرح‌ها', note: 'این طرح فقط برای پیش‌نمایش است.',
                     offers: [
                         { name: 'آغاز کهربا', label: 'سبک', description: 'برای یک مسیر کوتاه در نمونهٔ فروشگاه.', term: 'دورهٔ آفتاب', allowance: 'یک پیمانه' },
                         { name: 'گام کهربا', label: 'منظم', description: 'برای نمایش یک انتخاب با جزئیات بیشتر.', term: 'دورهٔ سپیده', allowance: 'دو پیمانه' },
@@ -249,6 +301,8 @@
                 catalog: {
                     title: 'Sample plans', intro: 'Three invented plans for the English storefront example.',
                     term: 'Sample term', allowance: 'Sample allowance',
+                    loading: 'Loading storefront', loadingDetail: 'Preparing the sample plans.',
+                    details: 'Plan details', close: 'Back to plans', note: 'This plan is available for preview only.',
                     offers: [
                         { name: 'Jade Starter', label: 'Light use', description: 'A small bundle for a short visit.', term: 'Fern interval', allowance: 'One bundle' },
                         { name: 'Jade Trail', label: 'Regular use', description: 'A balanced option for an extended visit.', term: 'Grove interval', allowance: 'Two bundles' },
@@ -259,6 +313,7 @@
         };
         const root = document.documentElement;
         const main = document.querySelector('main');
+        const hero = main.querySelector('.hero');
         const heading = document.querySelector('#store-name');
         const intro = document.querySelector('#store-intro');
         const mark = document.querySelector('#store-mark');
@@ -266,9 +321,13 @@
         const catalogTitle = document.querySelector('#catalog-title');
         const grid = document.querySelector('#offer-grid');
         const template = document.querySelector('#offer-template');
+        const details = document.querySelector('#plan-details');
+        const closeDetails = document.querySelector('#detail-close');
         const announcement = document.querySelector('#preview-announcement');
         const brandButtons = [...document.querySelectorAll('[data-preview]')];
         const themeButtons = [...document.querySelectorAll('[data-mode]')];
+        let pendingLoad = null;
+        let detailTrigger = null;
 
         function setTheme(mode) {
             root.dataset.theme = mode;
@@ -277,57 +336,101 @@
             }
         }
 
+        function renderTerms(node, offer, labels) {
+            const terms = node.querySelectorAll('dt');
+            const values = node.querySelectorAll('dd');
+            terms[0].textContent = labels.term;
+            terms[1].textContent = labels.allowance;
+            values[0].textContent = offer.term;
+            values[1].textContent = offer.allowance;
+        }
+
+        function openPlan(trigger, offer, labels) {
+            detailTrigger = trigger;
+            document.querySelector('#detail-title').textContent = offer.name;
+            document.querySelector('#detail-label').textContent = offer.label;
+            document.querySelector('#detail-description').textContent = offer.description;
+            document.querySelector('#detail-note').textContent = labels.note;
+            closeDetails.textContent = labels.close;
+            renderTerms(details, offer, labels);
+            details.showModal();
+        }
+
         function renderOffer(offer, labels, index) {
             const node = template.content.cloneNode(true);
             const title = node.querySelector('h3');
-            const terms = node.querySelectorAll('dt');
-            const values = node.querySelectorAll('dd');
             title.id = `offer-${index}-title`;
             title.textContent = offer.name;
             node.querySelector('article').setAttribute('aria-labelledby', title.id);
             node.querySelector('.offer-tag').textContent = offer.label;
             node.querySelector('.offer-description').textContent = offer.description;
-            terms[0].textContent = labels.term;
-            terms[1].textContent = labels.allowance;
-            values[0].textContent = offer.term;
-            values[1].textContent = offer.allowance;
+            renderTerms(node, offer, labels);
+            const button = node.querySelector('.offer-action');
+            button.textContent = labels.details;
+            button.setAttribute('aria-label', `${labels.details} · ${offer.name}`);
+            button.addEventListener('click', () => openPlan(button, offer, labels));
             return node;
+        }
+
+        function renderMessage(title, text, busy) {
+            root.dataset.brand = 'neutral';
+            root.style.removeProperty('--brand-accent');
+            delete main.dataset.storeId;
+            delete main.dataset.brandRevision;
+            heading.textContent = title;
+            intro.textContent = text;
+            mark.textContent = '';
+            mark.hidden = true;
+            catalog.hidden = true;
+            catalogTitle.textContent = '';
+            grid.replaceChildren();
+            hero.setAttribute('aria-busy', String(busy));
+            announcement.textContent = title;
+        }
+
+        function renderStore(key, store, sampleCatalog) {
+            root.dataset.brand = key;
+            root.style.setProperty('--brand-accent', store.theme.accent);
+            main.dataset.storeId = store.store_id;
+            main.dataset.brandRevision = store.brand_revision;
+            heading.textContent = store.name;
+            intro.textContent = sampleCatalog.intro;
+            mark.textContent = store.logo.mark;
+            mark.hidden = false;
+            catalogTitle.textContent = sampleCatalog.title;
+            grid.replaceChildren(...sampleCatalog.offers.map((offer, index) => renderOffer(offer, sampleCatalog, index)));
+            catalog.hidden = false;
+            hero.setAttribute('aria-busy', 'false');
+            announcement.textContent = store.name;
         }
 
         function showPreview(key) {
             const { store, catalog: sampleCatalog } = examples[key] ?? {};
+            clearTimeout(pendingLoad);
+            detailTrigger = null;
+            if (details.open) details.close();
             root.lang = store?.locale ?? 'en';
             root.dir = store?.direction ?? 'ltr';
-            root.dataset.brand = key;
-            root.style.setProperty('--brand-accent', store?.theme.accent ?? '#50665a');
             setTheme(store?.theme.mode ?? 'light');
             for (const button of brandButtons) {
                 button.setAttribute('aria-pressed', String(button.dataset.preview === key));
             }
 
-            catalog.hidden = !store;
-            if (store) {
-                main.dataset.storeId = store.store_id;
-                main.dataset.brandRevision = store.brand_revision;
-                heading.textContent = store.name;
-                intro.textContent = sampleCatalog.intro;
-                mark.textContent = store.logo.mark;
-                mark.hidden = false;
-                catalogTitle.textContent = sampleCatalog.title;
-                grid.replaceChildren(...sampleCatalog.offers.map((offer, index) => renderOffer(offer, sampleCatalog, index)));
-            } else {
-                delete main.dataset.storeId;
-                delete main.dataset.brandRevision;
-                heading.textContent = 'Storefront unavailable';
-                intro.textContent = 'No storefront information is available for this example.';
-                mark.textContent = '';
-                mark.hidden = true;
-                catalogTitle.textContent = '';
-                grid.replaceChildren();
+            if (!store) {
+                renderMessage('Storefront unavailable', 'No storefront information is available for this example.', false);
+                return;
             }
-            announcement.textContent = heading.textContent;
+
+            renderMessage(sampleCatalog.loading, sampleCatalog.loadingDetail, true);
+            // The delay gives reviewers a local loading state without a transport request.
+            pendingLoad = setTimeout(() => renderStore(key, store, sampleCatalog), 220);
         }
 
+        closeDetails.addEventListener('click', () => details.close());
+        details.addEventListener('close', () => {
+            if (detailTrigger?.isConnected) detailTrigger.focus();
+            detailTrigger = null;
+        });
         for (const button of brandButtons) button.addEventListener('click', () => showPreview(button.dataset.preview));
         for (const button of themeButtons) button.addEventListener('click', () => setTheme(button.dataset.mode));
         showPreview('amber');

@@ -33,88 +33,32 @@ $apiUrl = $apiPath;
 $brandAppVersion = trim((string)@file_get_contents(__DIR__ . '/version')) ?: '1.3.5';
 
 
-const FX_DEFAULT_BRAND_NAME = 'faoxima';
-$brandName = FX_DEFAULT_BRAND_NAME;
-$brandMark = 'M';
-$brandTitle = '';
-$brandLogoUrl = '';
-$brandLogoState = 'default';
-$brandAccent = '';
-$brandMode = 'dark';
-
-
+$brandSettings = [];
 
 if (is_file(__DIR__ . '/../config.php') && is_file(__DIR__ . '/../function.php')) {
     @require_once __DIR__ . '/../config.php';
     @require_once __DIR__ . '/../function.php';
     if (isset($GLOBALS['pdo']) && $GLOBALS['pdo'] instanceof PDO && \Faoxima\Core\Database\Db::runtimeReady()) {
         try {
-            $nameRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_name', 'select');
-            $markRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_mark', 'select');
-            $titleRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_title', 'select');
-            $logoRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_logo', 'select');
-            $logoStateRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_logo_state', 'select');
-            $accentRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'brand_accent', 'select');
+            $brandSettings = \Faoxima\Core\Storefront\LegacyBrandPresentation::readCommonSettings(
+                static function (string $key): mixed {
+                    $row = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', $key, 'select');
+                    return is_array($row) ? ($row['value'] ?? null) : null;
+                },
+            );
             $qrDisabledRow = \Faoxima\Core\Database\Db::select('shopSetting', '*', 'Namevalue', 'qr_disabled', 'select');
-            if (is_array($accentRow) && isset($accentRow['value']) && preg_match('/^#[0-9a-fA-F]{6}$/', (string)$accentRow['value'])) {
-                $brandAccent = strtolower((string)$accentRow['value']);
-            }
-            if (is_array($nameRow) && isset($nameRow['value']) && $nameRow['value'] !== '') {
-                $brandName = (string)$nameRow['value'];
-            }
-            if (is_array($markRow) && isset($markRow['value']) && $markRow['value'] !== '') {
-                $brandMark = (string)$markRow['value'];
-            }
-            if (is_array($titleRow) && isset($titleRow['value']) && $titleRow['value'] !== '') {
-                $brandTitle = (string)$titleRow['value'];
-            }
-            if (is_array($logoRow) && isset($logoRow['value']) && $logoRow['value'] !== '') {
-                $logoBasename = basename((string)$logoRow['value']);
-                $logoPath = __DIR__ . '/assets/branding/' . $logoBasename;
-                if (is_file($logoPath)) {
-                    $logoInfo = @getimagesize($logoPath);
-                    $logoMime = is_array($logoInfo) ? (string)($logoInfo['mime'] ?? '') : '';
-                    $logoBytes = @file_get_contents($logoPath);
-                    if (in_array($logoMime, ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], true) && is_string($logoBytes) && $logoBytes !== '') {
-                        $brandLogoUrl = 'data:' . $logoMime . ';base64,' . base64_encode($logoBytes);
-                    }
-                }
-            }
-            if (is_array($logoStateRow) && isset($logoStateRow['value'])) {
-                $brandLogoState = (string)$logoStateRow['value'];
-            }
             if (is_array($qrDisabledRow) && ((string)($qrDisabledRow['value'] ?? '0')) === '1') {
                 $qrEnabled = false;
             }
         } catch (\Throwable $rxBrandLoadError) {
-
+            $brandSettings = [];
         }
     }
 }
 
-
-if (!in_array($brandLogoState, ['default', 'custom', 'initials'], true)) $brandLogoState = 'default';
-
-// A custom logo file always wins the state; if it's missing, fall back to initials
-// (never default) once the user has left the DEFAULT state.
-if ($brandLogoUrl !== '') {
-    $brandLogoState = 'custom';
-} elseif ($brandLogoState === 'custom') {
-    $brandLogoState = 'initials';
-}
-
-$brandIsDefaultLogo = ($brandLogoState === 'default');
-if ($brandIsDefaultLogo) {
-    $defaultLogoPath = __DIR__ . '/assets/branding/default_logo.jpg';
-    $defaultLogoBytes = @file_get_contents($defaultLogoPath);
-    if (is_string($defaultLogoBytes) && $defaultLogoBytes !== '') {
-        $brandLogoUrl = 'data:image/jpeg;base64,' . base64_encode($defaultLogoBytes);
-    } else {
-        $brandLogoUrl = '';
-        $brandLogoState = 'initials';
-        $brandIsDefaultLogo = false;
-    }
-}
+$brand = \Faoxima\Core\Storefront\LegacyBrandPresentation::forShell($brandSettings, __DIR__ . '/assets/branding');
+$brandAccent = $brand['accent'];
+$brandMode = $brand['mode'];
 
 $version = $brandAppVersion;
 $qrEnabled = $qrEnabled ?? true;
@@ -131,16 +75,7 @@ $config = [
     'version'     => $version,
     'qrEnabled'   => $qrEnabled,
     'forceDark'   => ($brandMode === 'dark'),
-    'brand'       => [
-        'name'            => $brandName,
-        'mark'            => $brandMark,
-        'title'           => $brandTitle,
-        'logo_url'        => $brandLogoUrl,
-        'avatar_state'    => $brandLogoState,
-        'is_default_logo' => $brandIsDefaultLogo,
-        'accent'          => $brandAccent,
-        'mode'            => $brandMode,
-    ],
+    'brand'       => $brand,
 ];
 
 $sdkLocal    = htmlspecialchars($assetPrefix . 'js/telegram-web-app.js?v=' . \Faoxima\Api\Runtime\AppShell::fx_asset_v(__DIR__ . '/js/telegram-web-app.js', $versionSafe, $hardR), ENT_QUOTES);
