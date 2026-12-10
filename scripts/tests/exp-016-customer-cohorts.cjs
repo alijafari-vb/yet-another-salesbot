@@ -69,6 +69,23 @@ async function sharedHeader(page) {
     });
 }
 
+function matureWindow(scope, days) {
+    return scope.locator(`[data-cohort-window="${days}"] .aw-cohorts__window`);
+}
+
+async function checkMature(scope, days, state, rate = null, counts = null) {
+    const window = matureWindow(scope, days);
+    assert.equal(await window.getAttribute('data-window-state'), state);
+    if (rate === null) {
+        assert.equal(await window.locator('.aw-cohorts__bar').count(), 0);
+        assert.match(await window.innerText(), state === 'empty' ? /بدون ثبت‌نام/ : /پنجره هنوز.*کامل نشده/);
+        return;
+    }
+    assert.equal(await window.locator('.aw-cohorts__share > bdi').textContent(), rate);
+    assert.equal(await window.locator('.aw-cohorts__share > span').textContent(), counts);
+    assert.equal(await window.locator('.aw-cohorts__bar').getAttribute('aria-hidden'), 'true');
+}
+
 async function discovery(browser, origin, beforeOrigin) {
     for (const [width, direction, theme] of [
         [390, 'rtl', 'dark'], [1280, 'rtl', 'light'], [320, 'ltr', 'light'], [1024, 'ltr', 'dark'],
@@ -103,32 +120,53 @@ async function discovery(browser, origin, beforeOrigin) {
             await page.waitForLoadState('networkidle');
             assert.equal(await tab.getAttribute('aria-current'), 'page');
             assert.deepEqual(await page.locator('html').evaluate(el => [el.dir, el.dataset.theme]), [direction, theme]);
-            assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۳', '۱', '۳۳٫۳٪']);
-            assert.match(await region.getByRole('status').innerText(), /هنوز کامل نشده/);
             assert.deepEqual(await sharedHeader(page), paymentsHeader, 'Live notifications and provider navigation match the payments tab');
             assert.deepEqual(background, paymentsBackground, 'Only the existing shared header request runs in the background');
 
+            await choosePeriod(page, dates.recent, dates.to);
+            assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۳', '۱', '۳۳٫۳٪']);
+            assert.match(await region.getByRole('status').innerText(), /هنوز کامل نشده/);
+            const comparison = region.getByRole('region', {name: 'نرخ خرید پس از تکمیل پنجره'});
+            await checkMature(comparison, 7, 'pending');
+            await checkMature(comparison, 30, 'pending');
+
             await choosePeriod(page, dates.from, dates.to);
-            assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۱۷', '۵', '۲۹٫۴٪']);
+            assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۲۳', '۱۰', '۴۳٫۵٪']);
+            await checkMature(comparison, 7, 'observed', '۲۶٫۳٪', '۵ از ۱۹ نفر');
+            await checkMature(comparison, 30, 'observed', '۴۱٫۲٪', '۷ از ۱۷ نفر');
+            assert.match(await matureWindow(comparison, 7).innerText(), /۴ نفر هنوز/);
+            assert.match(await matureWindow(comparison, 30).innerText(), /۶ نفر هنوز/);
             assert.match(await region.locator('caption').innerText(), /ماهانهٔ میلادی/);
             assert.equal(page.url().includes('dimension='), false);
             assert.equal(await page.locator('main a[href*="download="], main a[href*="view=records"]').count(), 0);
             assert.doesNotMatch(await page.locator('main').innerHTML(), /fixture-order-|fixture-legacy|fixture-existing/);
             assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
-            if (width === 390 || width === 1280) await capture(page, 'exp016-after-cohorts-' + width + '-' + theme);
+            if (width === 390 || width === 1280) await capture(page, 'exp029-cohorts-' + width + '-' + theme);
 
             await choosePeriod(page, dates.old, dates.zero);
             const rows = region.getByRole('rowgroup').last().getByRole('row');
             assert.equal(await rows.count(), 2);
-            assert.match(await rows.first().innerText(), /۳۳٫۳٪/);
+            assert.match(await rows.first().innerText(), /۴۶٫۷٪/);
             assert.match(await rows.last().innerText(), /۰٫۰٪/);
+            await checkMature(rows.first(), 7, 'observed', '۲۶٫۷٪', '۴ از ۱۵ نفر');
+            await checkMature(rows.first(), 30, 'observed', '۴۶٫۷٪', '۷ از ۱۵ نفر');
+            await checkMature(rows.last(), 7, 'observed', '۰٫۰٪', '۰ از ۱ نفر');
+            await checkMature(rows.last(), 30, 'observed', '۰٫۰٪', '۰ از ۱ نفر');
             assert.equal(await region.getByRole('status').count(), 0);
-            if (width === 390) await capture(page, 'exp016-after-mature-390-dark');
+            if (width === 390) {
+                await capture(page, 'exp029-mature-390-dark');
+                const jalali = await rows.first().getByRole('rowheader').locator('bdi').textContent();
+                await choosePeriod(page, jalali, jalali);
+                assert.equal(await rows.count(), 1);
+                await checkMature(comparison, 7, 'observed', '۲۶٫۷٪', '۴ از ۱۵ نفر');
+            }
             if (width === 390 || width === 1280) {
                 await choosePeriod(page, dates.empty, dates.empty);
                 assert.deepEqual(await region.locator('dl dd').allTextContents(), ['۰', '۰', '—']);
                 assert.match(await region.getByRole('status').innerText(), /ثبت‌نامی با زمان معتبر پیدا نشد/);
-                if (width === 390) await capture(page, 'exp016-after-empty-390-dark');
+                await checkMature(comparison, 7, 'empty');
+                await checkMature(comparison, 30, 'empty');
+                if (width === 390) await capture(page, 'exp029-empty-390-dark');
             }
             assert.deepEqual(external, []);
             assert.deepEqual(errors, []);
@@ -137,6 +175,7 @@ async function discovery(browser, origin, beforeOrigin) {
         }
     }
 
+    let payments;
     for (const [site, phase] of [[origin, 'after'], ...(beforeOrigin ? [[beforeOrigin, 'before']] : [])]) {
         const {page, context} = await openPage(browser, site, 1280, 'rtl', 'light');
         try {
@@ -144,11 +183,23 @@ async function discovery(browser, origin, beforeOrigin) {
             await page.goto(legacyRoute);
             await page.locator('.aw-metrics').waitFor();
             assert.match(await page.locator('.aw-metrics').innerText(), /۴۵,۰۰۰|۴۵٬۰۰۰/);
-            if (phase === 'before') assert.equal(await page.getByRole('link', {name: 'ثبت‌نام تا خرید', exact: true}).count(), 0);
+            const precedingCohorts = process.env.FAOXIMA_COHORT_BEFORE_HAS_COHORTS === '1';
+            if (phase === 'before') assert.equal(await page.getByRole('link', {name: 'ثبت‌نام تا خرید', exact: true}).count(), precedingCohorts ? 1 : 0);
             const csv = await page.request.get(legacyRoute + '&download=csv');
             assert.match(csv.headers()['content-type'], /^text\/csv/);
-            assert.match(await csv.text(), /45000/);
+            const csvBytes = await csv.text();
+            assert.match(csvBytes, /45000/);
+            const snapshot = {metrics: await page.locator('.aw-metrics').innerText(), csv: csvBytes};
+            if (phase === 'before') assert.deepEqual(snapshot, payments, 'Payments metrics and CSV remain byte-identical');
+            else payments = snapshot;
             await capture(page, 'exp016-' + phase + '-legacy-payments-1280-light');
+            if (phase === 'before' && precedingCohorts) {
+                const dates = await (await page.request.get('/fixture-dates.json')).json();
+                await page.goto(cohortRoute + '&period=custom&from=' + dates.from + '&to=' + dates.to);
+                assert.deepEqual(await page.locator('.aw-cohorts__metrics dd').allTextContents(), ['۲۳', '۱۰', '۴۳٫۵٪']);
+                assert.equal(await page.locator('.aw-cohorts__comparison').count(), 0);
+                await capture(page, 'exp029-before-cohorts-1280-light');
+            }
         } finally {
             await context.close();
         }
@@ -159,9 +210,11 @@ async function discovery(browser, origin, beforeOrigin) {
         const anonymous = await page.request.get(cohortRoute, {maxRedirects: 0});
         assert.equal(anonymous.status(), 303);
         assert.match(anonymous.headers().location, /^login\.php/);
-        await page.goto('/panel/fixture-login.php?role=support');
-        assert.equal((await page.goto(cohortRoute)).status(), 403);
-        assert.equal(await page.getByRole('region', {name: 'ثبت‌نام تا خرید'}).count(), 0);
+        for (const role of ['support', 'seller']) {
+            await page.goto('/panel/fixture-login.php?role=' + role);
+            assert.equal((await page.goto(cohortRoute)).status(), 403);
+            assert.equal(await page.getByRole('region', {name: 'ثبت‌نام تا خرید'}).count(), 0);
+        }
         await page.goto('/panel/fixture-login.php');
         for (const extra of ['download=csv', 'download=records', 'view=records&scope=members']) {
             const denied = await page.goto(cohortRoute + '&' + extra);
@@ -184,7 +237,7 @@ async function unavailable(browser, origin) {
         await page.goto('/panel/fixture-login.php');
         await page.goto(cohortRoute);
         assert.match(await page.locator('main').getByRole('status').innerText(), /منابع ثبت‌نام یا تاریخچهٔ خرید/);
-        assert.equal(await page.locator('main table, .aw-cohorts__metrics').count(), 0);
+        assert.equal(await page.locator('main table, .aw-cohorts__metrics, .aw-cohorts__comparison').count(), 0);
         await capture(page, 'exp016-after-unavailable-390-dark');
     } finally {
         await context.close();
@@ -199,7 +252,7 @@ async function run() {
     try {
         await discovery(browser, origin, before ? fixtureOrigin(before) : null);
         if (missing) await unavailable(browser, fixtureOrigin(missing));
-        console.log('Cohort browser journeys passed: four layouts, shared header parity, custom and mature cohorts, zero counts, denied exports, roles, legacy CSV'
+        console.log('Cohort browser journeys passed: four layouts, shared header parity, Gregorian/Jalali dates, distinct mature windows, zero and pending counts, denied exports and roles, byte-identical legacy payments'
             + (missing ? ', and unavailable history.' : '.'));
     } finally {
         await browser.close();
