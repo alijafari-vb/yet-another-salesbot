@@ -1,8 +1,8 @@
 <?php
 
+use Faoxima\Admin\Web\Pages\ServiceQueueView;
 use Faoxima\Admin\Web\Support\Pagination;
 use Faoxima\Admin\Web\Support\PanelAccess;
-use Faoxima\Orders\Presentation\OrderDisplay;
 
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'service.php';
@@ -41,6 +41,7 @@ if (\Faoxima\Admin\Web\Pages\ServiceRequest::handle(
 unset($adminWebPage);
 $openOnly = ($_GET['state'] ?? '') === 'open';
 $stateFilter = $openOnly ? ['state' => 'open'] : [];
+$queue = ServiceQueueView::present($listservices, $svcFilterParams, $openOnly);
 $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 ?>
 <!DOCTYPE html>
@@ -51,9 +52,29 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
     <title>عملیات اشتراک | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/activity.css?v=contrast1">
-<script src="js/theme.js?v=contrast1" defer>
-
-</script>
+    <script src="js/theme.js?v=contrast1" defer></script>
+    <style>
+        .fx-service-queue { padding: clamp(14px, 2.4vw, 22px); margin-block-end: 16px; }
+        .fx-service-queue h2 { font-size: 1.05rem; margin: 0; }
+        .fx-service-queue h3 { font-size: .88rem; margin: 0 0 8px; }
+        .fx-service-queue p { color: var(--text-muted); margin: 4px 0 0; overflow-wrap: anywhere; }
+        .fx-service-queue .fx-ops-tabs { margin-block: 12px; }
+        .fx-service-queue .fx-ops-tabs a { min-height: 44px; }
+        .fx-service-queue .fx-ops-tabs a[aria-current="page"] { color: var(--accent-ink); }
+        .fx-service-queue a:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+        .fx-service-queue__context, .fx-service-queue__counts { display: grid; gap: 8px; margin: 12px 0 0; }
+        .fx-service-queue__context { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+        .fx-service-queue__counts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+        .fx-service-queue__context > div, .fx-service-queue__counts > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--border-mid); border-radius: var(--radius-md); background: var(--surface-1); }
+        .fx-service-queue .invoice-overview__main { margin-block: 4px 0; min-width: 0; }
+        .fx-service-queue .invoice-overview__main strong { font-size: 1.35rem; }
+        .fx-service-queue__context dt { color: var(--text-muted); font-size: .8rem; }
+        .fx-service-queue dd { margin: 3px 0 0; color: var(--text-main); font-weight: 700; overflow-wrap: anywhere; }
+        .fx-service-queue__counts dd { font-size: 1.1rem; }
+        .fx-service-queue__counts :is(.badge, .fx-ops-badge) { white-space: normal; overflow-wrap: anywhere; }
+        .fx-service-queue__breakdown { margin-block-start: 16px; }
+        .fx-service-queue .invoice-reset { display: inline-flex; align-items: center; min-height: 44px; margin-block-start: 10px; }
+    </style>
 </head>
 <body>
 
@@ -85,8 +106,6 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                 <?php if (PanelAccess::allows($__header_admin, 'invoice.php', 'GET', $__owner)): ?>
                     <a href="invoice.php">سفارش‌های خرید</a>
                 <?php endif; ?>
-                <a href="service.php" <?= !$openOnly ? 'aria-current="page"' : '' ?>>همهٔ عملیات</a>
-                <a href="service.php?state=open" <?= $openOnly ? 'aria-current="page"' : '' ?>>عملیات معلق</a>
                 <a href="payment.php">تراکنش‌ها</a>
                 <a href="receipts.php">رسیدها</a>
                 <a href="cancelService.php">بازگشت وجه</a>
@@ -97,34 +116,73 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
             <form id="reconcileMove" method="post" action="service.php?state=open">
                 <?= \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field() ?>
             </form>
-            <div class="invoice-overview">
-                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('arrow-right-arrow-left', 'svg-icon'); ?></span><div><span>کل نتایج این فهرست</span><strong><?php echo Pagination::fx_persian_num(number_format($overview['total'])); ?><small>خدمت</small></strong></div></div>
-                <div class="invoice-overview__detail"><span>نوع عملیات انتخاب‌شده</span><b><?php echo htmlspecialchars($svcStatusActive ? $svcTypeOptions[$svcStatus] : 'همهٔ عملیات', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($df['active'] ? $df['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <?php if ($svcFilterActive): ?><a href="service.php" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
-            </div>
-
-            <section id="order-overview" class="card" aria-labelledby="order-overview-title" style="padding:16px; margin-block-end:16px">
-                <h2 id="order-overview-title" style="font-size:1rem; margin:0">وضعیت‌های این صفحه</h2>
-                <p style="color:var(--text-muted); margin:4px 0 12px">
-                    <?= Pagination::fx_persian_num(number_format($overview['shown'])) ?> ردیف در این صفحه · شمارش وضعیت‌ها فقط برای همین صفحه است.
-                </p>
-                <?php if ($overview['shown'] > 0): ?>
-                    <dl style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:8px; margin:0">
-                        <?php foreach ($overview['groups'] as $key => $group): ?>
-                            <div data-overview-group="<?= $key ?>" style="background:var(--surface-1); border:1px solid var(--border-mid); border-radius:var(--radius-md); padding:8px">
-                                <dt><span class="fx-ops-badge" data-result="<?= $group['tone'] ?>"><?= $group['label'] ?></span></dt>
-                                <dd style="font-size:1.2rem; font-weight:700; margin:4px 0 0"><?= Pagination::fx_persian_num($group['count']) ?></dd>
-                            </div>
-                        <?php endforeach; ?>
-                    </dl>
+            <section id="service-queue" class="card fx-service-queue" aria-labelledby="service-queue-title">
+                <h2 id="service-queue-title">نمای عملیات اشتراک</h2>
+                <nav aria-label="دامنهٔ عملیات" class="fx-ops-tabs">
+                    <a href="<?= $serviceEscape($queue['all_href']) ?>" <?= !$openOnly ? 'aria-current="page"' : '' ?>>همهٔ عملیات</a>
+                    <a href="<?= $serviceEscape($queue['open_href']) ?>" <?= $openOnly ? 'aria-current="page"' : '' ?>>عملیات معلق</a>
+                </nav>
+                <?php if ($openOnly): ?>
+                    <p>نمای معلق شامل عملیات ثبت‌شده در انتظار پردازش، در حال پردازش و نیازمند بررسی است.</p>
                 <?php endif; ?>
-                <?php if ($overview['links'] !== []): ?>
-                    <nav class="fx-ops-tabs" aria-label="فیلترهای سریع کل فهرست" style="margin-block-end:0; align-items:center">
-                        <span style="color:var(--text-muted); font-size:.8rem">فیلتر کل فهرست</span>
-                        <?php foreach ($overview['links'] as $link): ?>
-                            <a href="<?= htmlspecialchars($link['href'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"><?= htmlspecialchars($link['label'], ENT_QUOTES, 'UTF-8') ?></a>
-                        <?php endforeach; ?>
+                <div class="invoice-overview__main"><div>
+                    <span>کل نتایج این نما</span>
+                    <strong id="service-queue-total"><?= Pagination::fx_persian_num(number_format($overview['total'])) ?></strong>
+                </div></div>
+                <dl class="fx-service-queue__context">
+                    <div><dt>نوع عملیات</dt><dd><?= $serviceEscape($svcStatusActive ? $svcTypeOptions[$svcStatus] : 'همهٔ انواع') ?></dd></div>
+                    <div><dt>بازهٔ زمانی</dt><dd>
+                        <?php if (isset($queue['date']['dfrom'])): ?>
+                            <bdi><?= $serviceEscape($queue['date']['dfrom']) ?></bdi> تا <bdi><?= $serviceEscape($queue['date']['dto']) ?></bdi>
+                        <?php else: ?>
+                            <?= $serviceEscape($df['active'] ? $df['label'] : 'تمام تاریخ‌ها') ?>
+                        <?php endif; ?>
+                    </dd></div>
+                    <?php if ($svcQ !== ''): ?>
+                        <div><dt>عبارت جستجو</dt><dd>
+                            <?php if ($queue['search_omitted']): ?>
+                                هنگام تغییر نما پاک می‌شود.
+                            <?php else: ?>
+                                <bdi><?= $serviceEscape($queue['search']) ?></bdi>
+                            <?php endif; ?>
+                        </dd></div>
+                    <?php endif; ?>
+                </dl>
+                <?php if ($svcFilterActive): ?><a href="<?= $serviceEscape($queue['reset_href']) ?>" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
+            </section>
+
+            <section id="order-overview" class="card fx-service-queue" aria-labelledby="order-overview-title">
+                <h2 id="order-overview-title">نوع و وضعیت ثبت‌شده در این صفحه</h2>
+                <?php if ($overview['shown'] > 0): ?>
+                    <p><?= Pagination::fx_persian_num(number_format($overview['shown'])) ?> ردیف در این صفحه. تأیید وضعیت فعلی اشتراک به بررسی جداگانه نیاز دارد.</p>
+                    <div class="fx-service-queue__breakdown">
+                        <h3 id="service-queue-states">وضعیت ثبت‌شده</h3>
+                        <dl class="fx-service-queue__counts" aria-labelledby="service-queue-states">
+                            <?php foreach ($overview['groups'] as $key => $group): ?>
+                                <div data-overview-group="<?= $key ?>">
+                                    <dt><span class="fx-ops-badge" data-result="<?= $group['tone'] ?>"><?= $group['label'] ?></span></dt>
+                                    <dd><?= Pagination::fx_persian_num($group['count']) ?></dd>
+                                </div>
+                            <?php endforeach; ?>
+                        </dl>
+                    </div>
+                    <div class="fx-service-queue__breakdown">
+                        <h3 id="service-queue-types">نوع عملیات</h3>
+                        <dl class="fx-service-queue__counts" aria-labelledby="service-queue-types">
+                            <?php foreach ($queue['types'] as $type): ?>
+                                <div>
+                                    <dt><span class="badge <?= $type['marker'] ?>"><?= $serviceEscape($type['label']) ?></span></dt>
+                                    <dd><?= Pagination::fx_persian_num($type['count']) ?></dd>
+                                </div>
+                            <?php endforeach; ?>
+                        </dl>
+                    </div>
+                <?php else: ?>
+                    <p>۰ ردیف در این صفحه. هیچ عملیاتی با این نما و فیلترها پیدا نشد.</p>
+                <?php endif; ?>
+                <?php if ($overview['links'] !== [] && !$queue['search_omitted']): ?>
+                    <nav class="fx-ops-tabs" aria-label="فیلترهای سریع کل فهرست">
+                        <a href="<?= $serviceEscape($openOnly ? $queue['all_href'] : $queue['open_href']) ?>"><?= $serviceEscape($overview['links'][0]['label']) ?></a>
                     </nav>
                 <?php endif; ?>
             </section>
@@ -160,14 +218,14 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                                 <th>زمان ثبت عملیات</th>
                                 <th>قیمت (تومان)</th>
                                 <th>نوع عملیات</th>
-                                <th>وضعیت</th>
+                                <th>وضعیت ثبت‌شده</th>
                             </tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($listservices as $list):
+                        <?php foreach ($listservices as $index => $list):
                             $time = $list['time'];
                             if (is_numeric($time)) $time = jdate('Y/m/d | H:i', $time);
-                            $display = OrderDisplay::webOperation($list['type'], $list['status'], $list['price']);
+                            $display = $queue['displays'][$index];
                         ?>
                             <tr data-detail-row data-detail-title="عملیات #<?php echo $list['id']; ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><?php if (!in_array($list['type'], ['admin_subscription_status', 'change_location', 'transfertouser'], true) && !in_array($list['status'], ['pending', 'review', 'processing'], true)): ?><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب عملیات <?= (int) $list['id'] ?>" value="<?php echo $list['id']; ?>"></label><?php endif; ?></td><?php endif; ?>
@@ -181,7 +239,7 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                                 <td data-label="زمان ثبت عملیات" style="direction:ltr; text-align:right;"><span class="invoice-date"><?php echo htmlspecialchars((string)$time, ENT_QUOTES, 'UTF-8'); ?></span></td>
                                 <td data-label="قیمت (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?= $display['amount_label'] ?></bdi><?php if ($display['show_currency']): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
                                 <td data-label="نوع عملیات" data-summary="1"><span class="badge <?= $display['kind_marker'] ?>"><?= $serviceEscape($display['kind_label']) ?></span></td>
-                                <td data-label="وضعیت">
+                                <td data-label="وضعیت ثبت‌شده">
                                     <span class="fx-ops-badge" data-result="<?= $display['state_marker'] ?>"><?= $serviceEscape($display['state_label']) ?></span>
                                     <?php if (in_array($list['type'], ['change_location', 'transfertouser'], true)):
                                         $move = json_decode((string) $list['value'], true);
