@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "batch_id": "BATCH-011",
+  "base": "d4b01c7de0da112c39c4fadd9db9cf6024a304fc",
+  "members": [
+    {
+      "task_id": "PLAT-011",
+      "pr": 62,
+      "review_base": "d4b01c7de0da112c39c4fadd9db9cf6024a304fc",
+      "head": "37aa7575aa7e7ffc54c977fc24bf92ca889abc1a"
+    },
+    {
+      "task_id": "EXP-011",
+      "pr": 63,
+      "review_base": "d4b01c7de0da112c39c4fadd9db9cf6024a304fc",
+      "head": "566e4f55df770ffc888d65fe7d3b5b563df32e94"
+    },
+    {
+      "task_id": "REL-011",
+      "pr": 64,
+      "review_base": "d4b01c7de0da112c39c4fadd9db9cf6024a304fc",
+      "head": "44d3eed45d39ca935eba1232e3c38a62acd9ea0e"
+    }
+  ]
+}
