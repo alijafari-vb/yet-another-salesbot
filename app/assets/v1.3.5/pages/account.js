@@ -26,55 +26,65 @@ function renderPendingBanner(pendingList) {
 export async function account(view) {
     view.innerHTML = `
         <article class="account-page" aria-label="حساب کاربری">
-            <div id="account-body" class="account-content">
+            <header class="account-page-heading journey-heading">
+                <h1 class="journey-title" id="account-title" tabindex="-1">حساب کاربری</h1>
+                <a href="#/tickets" class="account-help" aria-label="پشتیبانی" title="پشتیبانی">${icon('shield')}</a>
+            </header>
+            <p id="account-status" class="journey-status" role="status">در حال دریافت اطلاعات حساب…</p>
+            <div id="account-body" class="account-content" aria-busy="true">
                 ${skeletonList(4)}
             </div>
         </article>
     `;
 
     const $body = view.querySelector('#account-body');
+    const status = view.querySelector('#account-status');
 
-    let info = null;
-    let pendingList = [];
-    try {
-        const [infoRes, pendingRes] = await Promise.all([
-            call('user_info'),
-            call('pending_payments').catch(() => null),
-        ]);
-        info = infoRes?.obj;
-        if (info) setUser(info);
-        pendingList = pendingRes?.obj?.pending || [];
-    } catch (err) {
-        $body.innerHTML = `
-            <div class="empty">
+    async function load() {
+        status.textContent = 'در حال دریافت اطلاعات حساب…';
+        $body.setAttribute('aria-busy', 'true');
+        $body.innerHTML = skeletonList(4);
+        try {
+            const [infoRes, pendingRes] = await Promise.all([
+                call('user_info'),
+                call('pending_payments').catch(() => null),
+            ]);
+            if (!$body.isConnected) return;
+            const info = infoRes?.obj;
+            if (!info) {
+                status.textContent = 'اطلاعات حساب یافت نشد.';
+                $body.innerHTML = '';
+                return;
+            }
+            setUser(info);
+            status.textContent = '';
+            renderAccount($body, info, pendingRes?.obj?.pending || [], pendingRes === null);
+        } catch (err) {
+            if (!$body.isConnected) return;
+            status.textContent = 'اطلاعات حساب دریافت نشد.';
+            $body.innerHTML = `<div class="empty journey-feedback">
                 ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-                <h3>خطا در دریافت اطلاعات</h3>
-                <p class="muted">${escapeHtml(err.message || '')}</p>
-            </div>
-        `;
-        return;
+                <p>${escapeHtml(err.message || '')}</p>
+                <button type="button" class="btn btn-ghost">تلاش مجدد</button>
+            </div>`;
+            $body.querySelector('button').addEventListener('click', () => {
+                view.querySelector('#account-title').focus();
+                load();
+            });
+        } finally {
+            $body.setAttribute('aria-busy', 'false');
+        }
     }
+    await load();
+}
 
-    if (!info) {
-        $body.innerHTML = `
-            <div class="empty">
-                ${icon('info', 'class="ico ico-xxl ico-muted"')}
-                <h3>اطلاعاتی یافت نشد</h3>
-            </div>
-        `;
-        return;
-    }
-
+function renderAccount($body, info, pendingList, pendingUnavailable) {
     const user = getInitDataUnsafe()?.user || {};
     const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'کاربر';
     const phone = String(info.phone || '').trim();
     const hasPhone = phone !== '' && !/ارسال نشده|not.?set|none|null|^—$|^0$/i.test(phone);
 
     $body.innerHTML = `
-        <div class="account-page-heading">
-            <div><p class="account-eyebrow">فضای شخصی شما</p><h1>حساب کاربری</h1></div>
-            <a href="#/tickets" class="account-help" aria-label="پشتیبانی" title="پشتیبانی">${icon('shield')}</a>
-        </div>
         <section class="account-profile" aria-label="پروفایل">
             <div class="account-profile-copy">
                 <h2 dir="auto">${escapeHtml(name)}</h2>
@@ -108,6 +118,13 @@ export async function account(view) {
             </div>
         </section>
 
+        ${pendingList.length || pendingUnavailable ? `
+            <section class="account-pending-section journey-panel" aria-labelledby="account-pending-title">
+                <h2 id="account-pending-title">پیگیری پرداخت‌ها</h2>
+                ${pendingUnavailable ? '<p class="journey-status">وضعیت پرداخت‌های در جریان در دسترس نیست.</p>' : renderPendingBanner(pendingList)}
+            </section>
+        ` : ''}
+
         <div class="account-metrics" aria-label="آمار حساب">
             <a href="#/services" class="account-metric account-metric-services">
                 <span class="account-metric-icon">${icon('box')}</span>
@@ -134,8 +151,6 @@ export async function account(view) {
                 <b class="account-detail-value${hasPhone ? '' : ' is-missing'}">${hasPhone ? `<bdi>${escapeHtml(phone)}</bdi>` : 'ثبت نشده'}</b>
             </div>
         </section>
-
-        ${renderPendingBanner(pendingList)}
 
         <nav class="account-shortcuts" aria-label="خدمات حساب">
             <a href="#/buy" class="account-shortcut account-shortcut-buy">

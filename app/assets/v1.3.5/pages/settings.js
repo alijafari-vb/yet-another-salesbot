@@ -89,47 +89,58 @@ export async function settings(view) {
     loadSavedTheme();
 
     view.innerHTML = `
-        <a href="#/" class="page-back">
-            ${icon('chevronLeft', 'class="ico"')}
-            <span>بازگشت</span>
+        <a href="#/" class="page-back settings-back">
+            ${icon('chevronRight', 'class="ico"')}
+            <span>بازگشت به خانه</span>
         </a>
 
         <article class="settings-page">
-            <div id="settings-body">
-                <div class="empty">
-                    ${icon('settings', 'class="ico ico-xxl ico-accent"')}
-                    <h3>تنظیمات</h3>
-                    <p class="muted">در حال بارگذاری…</p>
-                </div>
-            </div>
+            <header class="settings-hero journey-heading">
+                <span aria-hidden="true">${icon('settings')}</span>
+                <h1 id="settings-title" class="journey-title" tabindex="-1">تنظیمات مینی‌اپ</h1>
+            </header>
+            <p id="settings-status" class="journey-status" role="status"></p>
+            <div id="settings-body" aria-busy="true"></div>
         </article>
     `;
 
-    let obj = {};
-    try {
-        const res = await call('brand_info');
-        obj = res?.obj || {};
-    } catch (_) {  }
-
     const body = view.querySelector('#settings-body');
-    if (!body) return;
+    const status = view.querySelector('#settings-status');
 
-    if (!obj.is_admin) {
-        body.innerHTML = `
-            <div class="empty">
-                ${icon('settings', 'class="ico ico-xxl"')}
-                <h3>این بخش مخصوص ادمین است</h3>
-                <p class="muted">ظاهرِ مینی‌اپ توسط ادمین تنظیم می‌شود.</p>
-                <a href="#/" class="btn btn-primary mt-md">
-                    ${icon('chevronLeft', 'class="ico ico-leading"')}
-                    <span>بازگشت به خانه</span>
-                </a>
-            </div>
-        `;
-        return;
+    async function load() {
+        status.textContent = 'در حال دریافت تنظیمات…';
+        body.setAttribute('aria-busy', 'true');
+        body.innerHTML = '';
+        try {
+            const res = await call('brand_info');
+            if (!body.isConnected) return;
+            status.textContent = '';
+            const brand = res?.obj || {};
+            if (!brand.is_admin) {
+                body.innerHTML = `
+                    <div class="empty journey-feedback">
+                        ${icon('settings', 'class="ico ico-xxl"')}
+                        <h2>این بخش مخصوص ادمین است</h2>
+                        <p>ظاهر مینی‌اپ را مدیر تنظیم می‌کند.</p>
+                        <a href="#/" class="btn btn-primary mt-md">بازگشت به خانه</a>
+                    </div>
+                `;
+                return;
+            }
+            renderAdminPanel(body, brand);
+        } catch (_) {
+            if (!body.isConnected) return;
+            status.textContent = 'تنظیمات دریافت نشد.';
+            body.innerHTML = '<div class="empty journey-feedback"><button type="button" class="btn btn-ghost">تلاش مجدد</button></div>';
+            body.querySelector('button').addEventListener('click', () => {
+                view.querySelector('#settings-title').focus();
+                load();
+            });
+        } finally {
+            body.setAttribute('aria-busy', 'false');
+        }
     }
-
-    renderAdminPanel(body, obj);
+    await load();
 }
 
 function normalizeSettingsSearch(value) {
@@ -174,10 +185,16 @@ function wireSettingsSearch(host) {
 
     input.addEventListener('input', filter);
     input.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.isComposing || !input.value) return;
-        event.preventDefault();
-        event.stopPropagation();
-        reset();
+        if (event.isComposing || !input.value) return;
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            reset();
+        } else if (event.key === 'Enter' && normalizeSettingsSearch(input.value)) {
+            event.preventDefault();
+            const first = categories.find(({ element }) => !element.hidden);
+            first?.element.querySelector('summary, h2')?.focus();
+        }
     });
     clear.addEventListener('click', reset);
     filter();
@@ -196,17 +213,17 @@ function renderAdminPanel(host, brand) {
     `).join('');
 
     host.innerHTML = `
-        <header class="settings-hero"><span>${icon('settings')}</span><div><small>مدیریت ظاهر مینی‌اپ</small><h1>رنگ و نشان، به سلیقهٔ تو.</h1><p>تغییرات این صفحه برای همهٔ کاربران ذخیره می‌شود.</p></div></header>
-        <div class="settings-search" role="search" aria-label="تنظیمات مینی‌اپ">
+        <div class="settings-search journey-panel" role="search" aria-label="تنظیمات مینی‌اپ">
             <label for="settings-search-input">جست‌وجو در تنظیمات</label>
             <div class="settings-search-controls">
-                <input id="settings-search-input" type="search" placeholder="مثلاً رنگ یا لوگو" autocomplete="off" spellcheck="false" maxlength="100" aria-controls="settings-categories" />
+                <input id="settings-search-input" type="search" placeholder="مثلاً رنگ یا لوگو" autocomplete="off" spellcheck="false" maxlength="100" aria-controls="settings-categories" aria-describedby="settings-search-help" />
                 <button id="settings-search-clear" type="button" class="btn btn-ghost" aria-label="پاک کردن جست‌وجو" disabled>پاک کردن</button>
             </div>
+            <p id="settings-search-help" class="journey-status">جست‌وجو در عنوان و برچسب‌های این صفحه. کلید Enter به اولین نتیجه می‌رود.</p>
             <p id="settings-search-status" class="settings-search-status" role="status" aria-atomic="true"></p>
         </div>
         <div id="settings-categories">
-        <section class="settings-color-card" data-settings-category><div class="settings-section-heading"><div><h2 data-settings-label>رنگ اصلی</h2><p>یک رنگ انتخاب کن و نتیجه را همین‌جا ببین.</p></div><span class="settings-scope">سراسری</span></div>
+        <section class="settings-color-card" data-settings-category><div class="settings-section-heading"><div><h2 data-settings-label tabindex="-1">رنگ اصلی</h2><p>رنگ ذخیره‌شده برای همهٔ کاربران اعمال می‌شود.</p></div></div>
         <div class="settings-preview" aria-label="پیش‌نمایش رنگ"><div class="settings-preview-top"><span>${icon('wallet')}</span><div><b>پیش‌نمایش ظاهر</b><small>رنگ دکمه‌ها، آیکون‌ها و حاشیه‌ها</small></div><span class="settings-preview-pill">نمونه</span></div><div class="settings-preview-bottom"><span class="settings-preview-bar"></span><span class="settings-preview-button">${icon('check')} ادامه</span></div></div>
         <div class="theme-grid" id="accent-grid">${tiles}</div>
         <div class="settings-custom-color"><label for="accent-hex" data-settings-label>رنگ دلخواه <span>کد HEX</span></label><div><input id="accent-native" type="color" value="${escapeAttr(curHex)}" aria-label="انتخاب رنگ دلخواه" /><input id="accent-hex" type="text" maxlength="7" placeholder="#7c5cff" value="${escapeAttr(curHex)}" class="input-mono" dir="ltr" spellcheck="false" aria-describedby="accent-status" /></div></div>

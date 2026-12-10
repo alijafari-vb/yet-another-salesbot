@@ -19,55 +19,57 @@ export async function services(view) {
     view.innerHTML = `
         <article class="services-page">
             <div class="services-content">
-                <div class="services-heading">
-                    <div><p class="services-eyebrow">اتصال‌های شما، یک‌جا</p><h1>اشتراک‌های من</h1></div>
+                <header class="services-heading journey-heading">
+                    <h1 class="journey-title">اشتراک‌های من</h1>
                     <a href="#/buy" class="services-add">${icon('plus')}<span>اشتراک جدید</span></a>
-                </div>
+                </header>
 
-                <label class="search-field services-search">
-                    ${icon('search', 'class="ico search-field-ico"')}
-                    <input id="services-search" type="search" aria-label="جستجوی اشتراک" placeholder="جستجو در اشتراک‌ها" maxlength="2048" dir="auto" spellcheck="false" inputmode="search" autocomplete="off" />
-                    <button type="button" class="search-field-clear hidden" id="services-search-clear" aria-label="پاک کردن جستجو">
-                        ${icon('close', 'class="ico"')}
-                    </button>
-                </label>
+                <div class="services-controls journey-panel" role="search" aria-label="جستجو و فیلتر اشتراک‌ها">
+                    <div class="search-field services-search">
+                        ${icon('search', 'class="ico search-field-ico"')}
+                        <input id="services-search" type="search" aria-label="جستجوی اشتراک" placeholder="جستجو در اشتراک‌ها" maxlength="2048" dir="auto" spellcheck="false" inputmode="search" autocomplete="off" />
+                        <button type="button" class="search-field-clear hidden" id="services-search-clear" aria-label="پاک کردن جستجو">
+                            ${icon('close', 'class="ico"')}
+                        </button>
+                    </div>
 
-                <div class="subscription-tools">
-                    <details><summary>روش‌های جستجو</summary><p>نام اشتراک، شناسهٔ عددی یا لینک کامل را وارد کنید.</p></details>
-                    <label id="subscriptions-scope" hidden><input type="checkbox" id="subscriptions-all" /> جستجو در همهٔ اشتراک‌ها</label>
-                    <p id="subscriptions-cached" class="muted" hidden>وضعیت، حجم و زمان بر اساس آخرین استعلام ثبت‌شده نمایش داده می‌شوند.</p>
-                    <div id="subscriptions-sort" class="subscription-sort">
-                        <label for="subscriptions-sort-field">مرتب‌سازی</label>
-                        <select id="subscriptions-sort-field">
-                            <option value="recent">جدیدترین</option><option value="username">نام</option>
-                            <option value="panel_user_id">شناسه</option><option value="remaining_bytes">حجم مانده</option>
-                            <option value="days_remaining">روز مانده</option><option value="expires_at">انقضا</option>
-                        </select>
-                        <button type="button" class="btn btn-ghost" id="subscriptions-direction" aria-label="مرتب‌سازی صعودی" aria-pressed="false" disabled>↓</button>
+                    <div class="subscription-tools">
+                        <details><summary>روش‌های جستجو</summary><p>نام اشتراک، شناسهٔ عددی یا لینک کامل را وارد کنید.</p></details>
+                        <label id="subscriptions-scope" hidden><input type="checkbox" id="subscriptions-all" /> جستجو در همهٔ اشتراک‌ها</label>
+                        <p id="subscriptions-cached" class="muted" hidden>وضعیت، حجم و زمان بر اساس آخرین استعلام ثبت‌شده نمایش داده می‌شوند.</p>
+                        <div id="subscriptions-sort" class="subscription-sort">
+                            <label for="subscriptions-sort-field">مرتب‌سازی</label>
+                            <select id="subscriptions-sort-field">
+                                <option value="recent">جدیدترین</option><option value="username">نام</option>
+                                <option value="panel_user_id">شناسه</option><option value="remaining_bytes">حجم مانده</option>
+                                <option value="days_remaining">روز مانده</option><option value="expires_at">انقضا</option>
+                            </select>
+                            <button type="button" class="btn btn-ghost" id="subscriptions-direction" aria-label="مرتب‌سازی صعودی" aria-pressed="false" disabled>↓</button>
+                        </div>
+                    </div>
+                    <div class="services-filter-bar" id="services-filter-bar">
+                        <span class="services-filter-label">وضعیت</span>
+                        <div class="services-filters" role="group" aria-label="فیلتر وضعیت اشتراک‌ها">
+                            <button type="button" data-service-filter="all" aria-pressed="true">همه</button>
+                            <button type="button" data-service-filter="active" aria-pressed="false">فعال</button>
+                            <button type="button" data-service-filter="attention" aria-pressed="false">نیاز به بررسی</button>
+                            <button type="button" data-service-filter="on_hold" aria-pressed="false">در انتظار اتصال</button>
+                            <button type="button" data-service-filter="expired" aria-pressed="false">منقضی</button>
+                            <button type="button" data-service-filter="limited" aria-pressed="false">حجم تمام</button>
+                            <button type="button" data-service-filter="disabled" aria-pressed="false">غیرفعال</button>
+                        </div>
                     </div>
                 </div>
-                <div class="services-filter-bar" id="services-filter-bar">
-                    <span class="services-filter-label">وضعیت</span>
-                    <div class="services-filters" role="group" aria-label="فیلتر وضعیت اشتراک‌ها">
-                        <button type="button" data-service-filter="all" aria-pressed="true">همه</button>
-                        <button type="button" data-service-filter="active" aria-pressed="false">فعال</button>
-                        <button type="button" data-service-filter="attention" aria-pressed="false">نیاز به بررسی</button>
-                        <button type="button" data-service-filter="on_hold" aria-pressed="false">در انتظار اتصال</button>
-                        <button type="button" data-service-filter="expired" aria-pressed="false">منقضی</button>
-                        <button type="button" data-service-filter="limited" aria-pressed="false">حجم تمام</button>
-                        <button type="button" data-service-filter="disabled" aria-pressed="false">غیرفعال</button>
-                    </div>
-                </div>
-                <div class="services-results-head"><span id="services-results-label">در حال دریافت اشتراک‌ها…</span><span id="services-count" class="hidden"></span></div>
+                <div class="services-results-head"><span id="services-results-label" role="status" aria-atomic="true">در حال دریافت اشتراک‌ها…</span><span id="services-count" class="hidden"></span></div>
                 <div id="services-list" class="services-list" aria-busy="true">
                     ${skeletonList(4)}
                 </div>
 
-                <div class="pager services-pager hidden" id="services-pager">
+                <nav class="pager services-pager hidden" id="services-pager" aria-label="صفحه‌بندی اشتراک‌ها">
                     <button class="btn btn-ghost" id="services-prev">${icon('chevronRight', 'class="ico ico-leading"')}قبلی</button>
                     <span class="pager-info" id="services-pager-info"></span>
                     <button class="btn btn-ghost" id="services-next">بعدی${icon('chevronLeft', 'class="ico ico-trailing"')}</button>
-                </div>
+                </nav>
             </div>
         </article>
     `;
@@ -103,6 +105,7 @@ export async function services(view) {
     function updateDirection() {
         const ascending = direction === 'asc';
         $direction.textContent = ascending ? '↑' : '↓';
+        $direction.setAttribute('title', ascending ? 'ترتیب صعودی' : 'ترتیب نزولی');
         $direction.setAttribute('aria-pressed', String(ascending));
         $direction.disabled = sort === 'recent';
     }
@@ -131,7 +134,10 @@ export async function services(view) {
                 <p>${filtered ? 'وضعیت دیگری را انتخاب کنید.' : query ? 'شناسه را بررسی کنید یا جست‌وجو را پاک کنید.' : 'پس از خرید، اشتراک شما در این فهرست نمایش داده می‌شود.'}</p>
                 ${filtered ? '<button type="button" class="btn btn-ghost" id="services-reset-filter">نمایش همه</button>' : query ? '<button type="button" class="btn btn-ghost" id="services-reset-search">پاک کردن جست‌وجو</button>' : `<a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اولین اشتراک</a>`}
             </div>`;
-            $list.querySelector('#services-reset-filter')?.addEventListener('click', () => setFilter('all'));
+            $list.querySelector('#services-reset-filter')?.addEventListener('click', () => {
+                $search.focus();
+                setFilter('all');
+            });
             $list.querySelector('#services-reset-search')?.addEventListener('click', () => $searchClear.click());
         } else {
             $list.innerHTML = items.map(renderItem).join('');
@@ -145,7 +151,9 @@ export async function services(view) {
         $filters.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.serviceFilter === value)));
         load();
     }
-    $filters.forEach(btn => btn.addEventListener('click', () => setFilter(btn.dataset.serviceFilter)));
+    $filters.forEach(btn => btn.addEventListener('click', () => {
+        if (btn.getAttribute('aria-disabled') !== 'true') setFilter(btn.dataset.serviceFilter);
+    }));
 
     async function load() {
         const seq = ++requestSeq;
@@ -154,14 +162,14 @@ export async function services(view) {
             $count.classList.add('hidden');
             $pager.classList.add('hidden');
             $list.setAttribute('aria-busy', 'false');
-            $filters.forEach(btn => { btn.disabled = true; });
+            $filters.forEach(btn => btn.setAttribute('aria-disabled', 'true'));
             $resultsLabel.textContent = 'جستجوی همهٔ اشتراک‌ها';
             $list.innerHTML = '<p class="muted">عبارت جستجو را وارد کنید.</p>';
             return;
         }
         $list.innerHTML = skeletonList(4);
         $list.setAttribute('aria-busy', 'true');
-        $filters.forEach(btn => { btn.disabled = true; });
+        $filters.forEach(btn => btn.setAttribute('aria-disabled', 'true'));
         $resultsLabel.textContent = 'در حال دریافت اشتراک‌ها…';
         $pager.classList.add('hidden');
 
@@ -204,11 +212,14 @@ export async function services(view) {
                     <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
                 </div>
             `;
-            $list.querySelector('#services-retry')?.addEventListener('click', load);
+            $list.querySelector('#services-retry')?.addEventListener('click', () => {
+                $search.focus();
+                load();
+            });
         } finally {
             if (!disposed && seq === requestSeq) {
                 $list.setAttribute('aria-busy', 'false');
-                $filters.forEach(btn => { btn.disabled = searchAll; });
+                $filters.forEach(btn => btn.setAttribute('aria-disabled', String(searchAll)));
             }
         }
     }
@@ -275,10 +286,14 @@ export async function services(view) {
         searchTimer = setTimeout(applySearch, 400);
     });
     $search.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
         if (e.key === 'Enter') {
             e.preventDefault();
             clearTimeout(searchTimer);
             applySearch();
+        } else if (e.key === 'Escape' && $search.value) {
+            e.preventDefault();
+            $searchClear.click();
         }
     });
     $searchClear.addEventListener('click', () => {

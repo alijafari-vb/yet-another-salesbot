@@ -36,6 +36,7 @@ function launchData(id, startParam = '') {
 }
 const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
 const verifyCalls = [];
+const experienceFailures = new Set();
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/telegram-auth-fixture') {
@@ -74,7 +75,7 @@ const server = createServer(async (request, response) => {
         return;
     }
     if (url.pathname === '/') {
-        const showTabBar = url.searchParams.has('navigation-focus');
+        const showTabBar = url.searchParams.has('navigation-focus') || url.searchParams.has('experience-package');
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
             <link rel="stylesheet" href="/css/app.css"><div class="app-shell"${showTabBar ? ' id="app"' : ''}>
@@ -92,9 +93,22 @@ const server = createServer(async (request, response) => {
         for await (const chunk of request) raw += chunk;
         const data = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
         calls.push({ action, method: request.method, search: url.search, data });
+        const scenario = new URL(request.headers.referer || url.href).searchParams;
+        const requestedFailure = scenario.get('experience-failure');
+        const failureKey = `${scenario.get('experience-package')}:${requestedFailure}`;
+        if (requestedFailure && requestedFailure === action && !experienceFailures.has(failureKey)) {
+            experienceFailures.add(failureKey);
+            response.writeHead(503, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ status: false, msg: 'خطای آزمایشی دریافت اطلاعات' }));
+            return;
+        }
         let payload = {};
-        if (action === 'invoices') {
-            const items = data.scope === 'all' && admin ? [foreign]
+        if (action === 'user_info' && scenario.has('experience-package')) {
+            payload = { is_admin: admin, balance: 45000, count_order: 2, count_payment: 3, group_type: 'کاربر', time_join: '۱۴۰۵/۰۱/۱۲' };
+        } else if (action === 'invoices') {
+            const items = scenario.has('experience-empty') || (scenario.has('experience-package') && data.q === 'no-matches') ? []
+                : data.scope === 'all' && admin ? [foreign]
+                : scenario.get('experience-package') === 'capture' && Number(data.limit) === 10 ? [subscription, expired]
                 : data.status_filter === 'expired' ? [expired] : [subscription];
             payload = { items, page: 1, total: items.length, total_pages: 1, can_search_all: admin };
         } else if (action === 'transactions') {
@@ -120,6 +134,7 @@ const server = createServer(async (request, response) => {
             payload = { ...subscription, display_username: name, status: 'active', product_name: 'Stored plan',
                 panel_type: 'rebecca', total_traffic_gb: 1, remaining_traffic_gb: 0.5, order_id: 'my-order',
                 ambiguous_username: true, warning_days: 3, warning_gb: 2 };
+            if (scenario.has('experience-restricted')) payload.disabled_actions = ['config', 'subscription', 'refund'];
         } else if (action === 'service_simple_action' && data.action === 'toggle_status') {
             payload = { kind: 'done', message: 'اشتراک غیرفعال شد', status: data.desired_status };
         } else if (action === 'pending_payments') {
@@ -150,6 +165,7 @@ const server = createServer(async (request, response) => {
         } else if (action === 'countries') {
             payload = [{ id: 'rb', name: 'ربکا', is_username: true, is_username_required: true, is_custom: true }];
         } else if (action === 'custom_price') {
+            if (scenario.has('experience-race') && data.traffic_gb === '0') await new Promise(resolve => setTimeout(resolve, 600));
             payload = { price: Number(data.traffic_gb) * 10000, price_per_gb: 10000, traffic_min: 1, traffic_max: 20,
                 time_min: 7, time_max: 30, duration_pricing: false, ip_limit: 2 };
         } else if (action === 'categories' || action === 'time_ranges') {
@@ -900,6 +916,197 @@ async function testNavigationText(browser, origin) {
     assert.deepEqual(failures.map(({ description, ratio }) => `${description}: ${ratio.toFixed(2)}:1`), []);
 }
 
+async function testExperiencePackage(browser, origin) {
+    const active = locator => locator.evaluate(el => el === document.activeElement && el.matches(':focus-visible'));
+    for (const [width, dir, mode] of [[320, 'rtl', 'dark'], [425, 'ltr', 'light'], [1024, 'rtl', 'light'], [1024, 'ltr', 'dark']]) {
+        const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: 'reduce', colorScheme: mode });
+        const errors = [];
+        page.on('pageerror', err => errors.push(err.message));
+        const tab = route => page.locator(`.tabbar [data-route="${route}"]`);
+        const start = calls.length;
+        await page.goto(`${origin}/?experience-package=${width}-${dir}&admin#/`);
+        await page.evaluate(async ({ dir, mode }) => {
+            document.documentElement.dir = dir;
+            const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+            theme.applyMode(mode);
+        }, { dir, mode });
+        const fits = async selector => {
+            const region = page.locator(selector);
+            await region.waitFor();
+            assert.equal(await region.evaluate(el => {
+                const { left, right } = el.getBoundingClientRect();
+                return left >= 0 && right <= innerWidth && el.scrollWidth <= el.clientWidth + 1
+                    && document.documentElement.scrollWidth <= innerWidth;
+            }), true, `${selector} ${width}px ${dir} ${mode}`);
+        };
+        await page.locator('#home-services-list .list-item').waitFor();
+        await fits('.home-action-grid');
+        await page.locator('.home-shortcut-buy').press('Enter');
+        const offer = page.locator('#prod-host [data-id="offer"]');
+        await offer.waitFor();
+        await fits('.buy-shell');
+        assert.equal(await page.locator('[data-mode="catalog"]').getAttribute('aria-pressed'), 'true');
+        await offer.press('Enter');
+        assert.equal(await active(page.getByRole('heading', { name: 'بررسی سفارش' })), true);
+        await page.locator('#custom-username').fill('journey-fixture');
+        page.once('dialog', dialog => dialog.accept());
+        await page.locator('#do-purchase').press('Enter');
+        await page.locator('#ss-connection').waitFor();
+        assert.equal(await page.locator('#ss-connection').inputValue(), secret);
+        const purchases = calls.slice(start).filter(call => call.action === 'purchase');
+        assert.equal(purchases.length, 1);
+        assert.equal(purchases[0].data.custom_username, 'journey-fixture');
+
+        await tab('/services').press('Enter');
+        const card = page.locator('#services-list .service-preview');
+        await card.waitFor();
+        await fits('.services-controls');
+        const sinceSearch = calls.length;
+        const search = page.getByRole('searchbox', { name: 'جستجوی اشتراک' });
+        await search.fill('no-matches');
+        await search.press('Enter');
+        await page.getByRole('heading', { name: 'نتیجه‌ای پیدا نشد' }).waitFor();
+        await search.press('Escape');
+        await card.waitFor();
+        assert.equal(await active(search), true);
+        const searchCalls = calls.slice(sinceSearch).filter(call => call.action === 'invoices');
+        assert.deepEqual(searchCalls.map(call => call.method), ['POST', 'GET']);
+        assert.equal(searchCalls[0].data.scope, 'mine');
+        assert.equal(searchCalls[0].data.q, 'no-matches');
+        assert.equal(new URLSearchParams(searchCalls[0].search).has('q'), false);
+
+        const expiredFilter = page.getByRole('button', { name: 'منقضی', exact: true });
+        await expiredFilter.press('Enter');
+        await card.getByText('expired-fixture').waitFor();
+        assert.equal(await active(expiredFilter), true);
+        await page.getByRole('button', { name: 'همه', exact: true }).press('Enter');
+        await card.getByText(name).waitFor();
+        await card.press('Enter');
+        const connection = page.locator('.sd-connection-actions [data-action]');
+        await connection.first().waitFor();
+        assert.deepEqual(await connection.evaluateAll(buttons => buttons.map(button => button.dataset.action)), ['config', 'subscription', 'update_info']);
+        await fits('.sd-management');
+        assert.equal(await page.locator('.sd-sensitive [data-action="refund"]').isVisible(), false);
+        const sincePanel = calls.length;
+        const note = page.locator('[data-action="note"]');
+        await note.press('Enter');
+        const panel = page.getByRole('region', { name: 'تغییر یادداشت' });
+        assert.equal(await active(panel), true);
+        await panel.getByLabel(/متن یادداشت/).fill('پیش‌نویس اشتراک');
+        await panel.getByRole('button', { name: 'بستن فرم' }).press('Enter');
+        assert.equal(await active(note), true);
+        await note.press('Enter');
+        assert.equal(await panel.getByLabel(/متن یادداشت/).inputValue(), 'پیش‌نویس اشتراک');
+        await panel.getByRole('button', { name: 'بستن فرم' }).press('Enter');
+        assert.deepEqual(calls.slice(sincePanel), []);
+        const detail = calls.slice(start).filter(call => call.action === 'service');
+        assert.deepEqual(detail.map(call => call.data.order_id), ['my-order']);
+
+        await tab('/account').press('Enter');
+        await page.locator('.account-pending-section').waitFor();
+        await fits('.account-page');
+        assert.equal(await page.locator('.wallet-hero-amount').innerText(), '45,000 تومان');
+        await page.locator('.account-pending').press('Enter');
+        await page.getByRole('heading', { name: 'نیازمند بررسی' }).waitFor();
+        assert.equal(calls.slice(start).find(call => call.action === 'payment_status').data.order_id, 'tracking-order');
+
+        await tab('/').press('Enter');
+        await page.locator('#admin-settings-btn').press('Enter');
+        const filter = page.getByRole('searchbox', { name: 'جست‌وجو در تنظیمات' });
+        await filter.waitFor();
+        await fits('.settings-search');
+        await page.locator('#accent-hex').fill('#528064');
+        const brand = page.locator('.settings-accordion:has(#admin-brand-host)');
+        await brand.locator('summary').press('Enter');
+        await page.locator('#brand-title-input').fill('نسخهٔ تست');
+        await brand.locator('summary').press('Enter');
+        assert.equal(await brand.getAttribute('open'), null);
+        await page.locator('#notif-manage-list .muted').waitFor({ state: 'attached' });
+        await page.waitForLoadState('networkidle');
+        const sinceSettings = calls.length;
+        await filter.fill('لوگو');
+        await filter.press('Enter');
+        assert.equal(await active(brand.locator('summary')), true);
+        assert.equal(await brand.getAttribute('open'), null);
+        await brand.locator('summary').press('Enter');
+        assert.equal(await page.locator('#brand-title-input').inputValue(), 'نسخهٔ تست');
+        await filter.press('Escape');
+        assert.equal(await page.locator('#accent-hex').inputValue(), '#528064');
+        assert.deepEqual(calls.slice(sinceSettings), []);
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    for (const { route, action, retryArea, ready } of [
+        { route: '/', action: 'invoices', retryArea: '#home-services-list', ready: '.home-recent .list-item' },
+        { route: '/services', action: 'invoices', retryArea: '#services-list', ready: '.service-preview' },
+        { route: '/buy', action: 'services', retryArea: '#prod-host', ready: '#prod-host [data-id="offer"]' },
+        { route: `/services/${name}/my-order`, action: 'service', retryArea: '#service-body', ready: '.sd-management' },
+        { route: '/account', action: 'user_info', retryArea: '#account-body', ready: '.account-wallet' },
+        { route: '/settings', action: 'brand_info', retryArea: '#settings-body', ready: '#settings-search-input' },
+    ]) {
+        const start = calls.length;
+        await page.goto(`${origin}/?admin&experience-package=${encodeURIComponent(route)}&experience-failure=${action}#${route}`);
+        await page.locator(retryArea).getByRole('button', { name: 'تلاش مجدد' }).press('Enter');
+        await page.locator(ready).first().waitFor();
+        assert.deepEqual(calls.slice(start).filter(call => call.action === action).map(call => call.method), ['GET', 'GET']);
+    }
+    await page.goto(`${origin}/?experience-package=empty&experience-empty#/services`);
+    await page.getByRole('heading', { name: 'اولین اشتراک را بسازید' }).waitFor();
+    await page.goto(`${origin}/?experience-package=gate#/settings`);
+    await page.getByRole('heading', { name: 'این بخش مخصوص ادمین است' }).waitFor();
+    assert.equal(await page.locator('#settings-search-input').count(), 0);
+
+    await page.goto(`${origin}/?experience-package=restricted&experience-restricted#/services/${name}/my-order`);
+    await page.locator('[data-action="update_info"]').waitFor();
+    assert.equal(await page.locator('[data-action="config"], [data-action="subscription"], [data-action="refund"]').count(), 0);
+
+    await page.goto(`${origin}/?experience-package=race&experience-race#/buy`);
+    await page.locator('#prod-host [data-id="offer"]').waitFor();
+    const pending = page.waitForResponse(response => {
+        const query = new URL(response.url()).searchParams;
+        return query.get('actions') === 'custom_price' && query.get('traffic_gb') === '0';
+    });
+    await page.locator('[data-mode="custom"]').press('Enter');
+    await page.locator('[data-mode="catalog"]').press('Enter');
+    await (await pending).finished();
+    await page.waitForLoadState('networkidle');
+    await page.locator('#prod-host[aria-busy="false"] [data-id="offer"]').waitFor();
+    assert.equal(await page.locator('#t-range').count(), 0);
+    await page.close();
+    console.log('Mini App package passed 4 journeys, 6 read recoveries, a catalog race, permission gates and the empty subscription state.');
+}
+
+async function captureExperience(browser, origin, folder) {
+    const destinations = [
+        ['home', '/', '#home-services-list .list-item'],
+        ['catalog', '/buy', '#prod-host [data-id="offer"]'],
+        ['subscriptions', '/services', '#services-list .service-preview'],
+        ['subscription', `/services/${name}/my-order`, '#service-body .sd-management'],
+        ['account', '/account', '.account-wallet'],
+        ['settings', '/settings', '#settings-search-input'],
+    ];
+    for (const [width, height, dir, mode] of [[390, 844, 'rtl', 'dark'], [1280, 960, 'ltr', 'light']]) {
+        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce', colorScheme: mode });
+        for (const [label, route, ready] of destinations) {
+            const start = calls.length;
+            await page.goto(`${origin}/?experience-package=capture&admin#${route}`);
+            await page.locator(ready).first().waitFor();
+            await page.evaluate(async ({ dir, mode }) => {
+                document.documentElement.dir = dir;
+                const theme = await import('/v1.3.5/theme.js?v=0.0.52');
+                theme.applyMode(mode);
+                await document.fonts.ready;
+            }, { dir, mode });
+            await page.waitForLoadState('networkidle');
+            await page.screenshot({ path: join(folder, `exp014-${label}-${width}-${dir}-${mode}.png`), animations: 'disabled', fullPage: true });
+            console.log(`Experience ${label} ${width}px: ${calls.slice(start).length} API calls (${calls.slice(start).map(({ action }) => action).join(', ')}).`);
+        }
+        await page.close();
+    }
+}
+
 (async () => {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -1078,6 +1285,8 @@ async function testNavigationText(browser, origin) {
         await testNavigationText(browser, origin);
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);
+        await testExperiencePackage(browser, origin);
+        if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
         await new Promise(resolve => server.close(resolve));

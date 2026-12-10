@@ -92,11 +92,11 @@ const STEPS = [
 
 const FA_NUMS = ['۱', '۲', '۳', '۴', '۵'];
 const STEP_DETAILS = [
-    { title: 'از اینجا، متصل شو.', text: 'موقعیت دلخواهت را انتخاب کن؛ بعد پلن را متناسب با نیازت بساز.', ico: 'globe' },
-    { title: 'انتخابی برای تو.', text: 'دسته‌بندی دلخواهت را پیدا کن یا همهٔ پلن‌ها را ببین.', ico: 'fileText' },
-    { title: 'مدت اشتراک تو.', text: 'مدت اشتراک را انتخاب کن تا پلن‌های متناسب را ببینی.', ico: 'calendar' },
-    { title: 'پلن مناسب تو.', text: 'حجم، مدت و قیمت هر پلن را ببین و پلن مناسب خودت را انتخاب کن.', ico: 'box' },
-    { title: 'یک قدم تا اتصال.', text: 'جزئیات انتخابت را بررسی کن و خرید را تکمیل کن.', ico: 'checkCircle' },
+    { title: 'انتخاب موقعیت', text: 'پلن‌های هر موقعیت در مرحلهٔ بعد نمایش داده می‌شوند.', ico: 'globe' },
+    { title: 'انتخاب دسته‌بندی', text: 'یک دسته را انتخاب کنید یا همهٔ پلن‌ها را ببینید.', ico: 'fileText' },
+    { title: 'انتخاب مدت اشتراک', text: 'با انتخاب مدت، پلن‌های همان بازه نمایش داده می‌شوند.', ico: 'calendar' },
+    { title: 'انتخاب پلن', text: 'حجم، مدت و قیمت را پیش از انتخاب بررسی کنید.', ico: 'box' },
+    { title: 'بررسی سفارش', text: 'جزئیات اشتراک و مبلغ پرداخت را بررسی کنید.', ico: 'checkCircle' },
 ];
 
 export async function buy(view) {
@@ -105,6 +105,7 @@ export async function buy(view) {
     let step = computeStep(draft);
 
     function render() {
+        const restoreFocus = view.contains(document.activeElement);
         const detail = STEP_DETAILS[step];
         const firstStep = draft.panelAutoSelected && draft.panel ? 1 : 0;
         view.innerHTML = `
@@ -122,8 +123,8 @@ export async function buy(view) {
                         return `<li class="${state}" ${current}><span class="buy-step-dot">${dot}</span><span>${escapeHtml(item.label)}</span></li>`;
                     }).join('')}
                 </ol>
-                <section class="buy-hero">
-                    <div class="buy-hero-copy"><span class="buy-hero-kicker">${step === 4 ? 'بررسی و تأیید سفارش' : 'انتخاب ' + escapeHtml(STEPS[step].label)}</span><h1>${detail.title}</h1><p>${detail.text}</p></div>
+                <section class="buy-hero journey-panel">
+                    <div class="buy-hero-copy"><h1 id="buy-step-title" class="journey-title" tabindex="-1">${detail.title}</h1><p>${detail.text}</p></div>
                     <div class="buy-orbit" aria-hidden="true"><span class="buy-orbit-ring"></span><span class="buy-orbit-core">${icon(detail.ico)}</span><span class="buy-orbit-spark">${icon('check')}</span></div>
                 </section>
                 ${draft.panel ? `<div class="buy-selection" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}${draft.product ? `<span>${icon('box')} ${escapeHtml(fmtGb(draft.product.traffic_gb))}</span>` : ''}</div>` : ''}
@@ -132,6 +133,7 @@ export async function buy(view) {
         `;
 
         const host = view.querySelector('#buy-step-host');
+        if (restoreFocus) view.querySelector('#buy-step-title').focus();
 
         if (step === 0) renderPanelStep(host);
         else if (step === 1) renderCategoryStep(host);
@@ -197,14 +199,14 @@ export async function buy(view) {
 
     async function renderPanelStep(host) {
         host.innerHTML = `
-            <div class="buy-list-heading"><h2>موقعیت‌های موجود</h2><span>برای ادامه، یک موقعیت انتخاب کن</span></div>
-            <div id="panel-list" class="list mt-md">${skeletonList(4)}</div>
+            <div class="buy-list-heading"><h2>موقعیت‌های موجود</h2></div>
+            <div id="panel-list" class="list mt-md" aria-busy="true">${skeletonList(4)}</div>
         `;
+        const $list = host.querySelector('#panel-list');
         try {
             const res = await call('countries');
             const list = Array.isArray(res?.obj) ? res.obj : [];
             if (!host.isConnected) return;
-            const $list = host.querySelector('#panel-list');
             if (!list.length) {
                 $list.innerHTML = emptyState('پنلی موجود نیست', 'در حال حاضر هیچ موقعیتی برای خرید فعال نیست.');
                 return;
@@ -238,23 +240,25 @@ export async function buy(view) {
                 });
             });
         } catch (err) {
-            const list = host.querySelector('#panel-list');
-            if (list && host.isConnected) list.innerHTML = errorBlock(err);
+            showReadError($list, err, () => renderPanelStep(host));
+        } finally {
+            $list.setAttribute('aria-busy', 'false');
         }
     }
 
     async function renderCategoryStep(host) {
         host.innerHTML = `
             ${backRow('بازگشت')}
-            <div class="buy-list-heading"><h2>دسته‌بندی پلن‌ها</h2><span>متناسب با استفادهٔ تو</span></div>
-            <div id="cat-list" class="list mt-md">${skeletonList(3)}</div>
+            <div class="buy-list-heading"><h2>دسته‌بندی پلن‌ها</h2></div>
+            <div id="cat-list" class="list mt-md" aria-busy="true">${skeletonList(3)}</div>
         `;
         wireBackBtn(host);
+        const $list = host.querySelector('#cat-list');
 
         try {
             const res = await call('categories', { params: { country_id: draft.panel.id } });
             const list = Array.isArray(res?.obj) ? res.obj : [];
-            const $list = host.querySelector('#cat-list');
+            if (!host.isConnected) return;
 
 
             if (!list.length) {
@@ -281,22 +285,25 @@ export async function buy(view) {
                 });
             });
         } catch (err) {
-            host.querySelector('#cat-list').innerHTML = errorBlock(err);
+            showReadError($list, err, () => renderCategoryStep(host));
+        } finally {
+            $list.setAttribute('aria-busy', 'false');
         }
     }
 
     async function renderTimeStep(host) {
         host.innerHTML = `
             ${backRow('بازگشت')}
-            <div class="buy-list-heading"><h2>مدت اشتراک</h2><span>زمان مناسب را انتخاب کن</span></div>
-            <div id="time-list" class="list mt-md">${skeletonList(3)}</div>
+            <div class="buy-list-heading"><h2>بازه‌های موجود</h2></div>
+            <div id="time-list" class="list mt-md" aria-busy="true">${skeletonList(3)}</div>
         `;
         wireBackBtn(host);
+        const $list = host.querySelector('#time-list');
 
         try {
             const res = await call('time_ranges', { params: { country_id: draft.panel.id } });
             const list = Array.isArray(res?.obj) ? res.obj : [];
-            const $list = host.querySelector('#time-list');
+            if (!host.isConnected) return;
 
             if (!list.length) {
                 draft.timeDay = '';
@@ -321,18 +328,20 @@ export async function buy(view) {
                 });
             });
         } catch (err) {
-            host.querySelector('#time-list').innerHTML = errorBlock(err);
+            showReadError($list, err, () => renderTimeStep(host));
+        } finally {
+            $list.setAttribute('aria-busy', 'false');
         }
     }
 
     async function renderProductStep(host) {
         host.innerHTML = `
             ${backRow('بازگشت')}
-            <div class="buy-list-heading"><h2>پلن‌های قابل انتخاب</h2><span>انتخاب کن و ادامه بده</span></div>
+            <div class="buy-list-heading"><h2>پلن‌های قابل انتخاب</h2></div>
             ${draft.panel.is_custom ? `
-                <div class="buy-mode-switch mt-md mb-md">
-                    <button class="chip is-active" data-mode="catalog">${icon('fileText')} کاتالوگ</button>
-                    <button class="chip" data-mode="custom">${icon('box')} حجم سفارشی</button>
+                <div class="buy-mode-switch journey-panel mt-md mb-md" role="group" aria-label="نوع پلن">
+                    <button type="button" class="chip is-active" data-mode="catalog" aria-pressed="true" aria-controls="prod-host">${icon('fileText')} کاتالوگ</button>
+                    <button type="button" class="chip" data-mode="custom" aria-pressed="false" aria-controls="prod-host">${icon('box')} حجم سفارشی</button>
                 </div>
             ` : ''}
             <div id="prod-host"></div>
@@ -341,14 +350,17 @@ export async function buy(view) {
 
         const $prodHost = host.querySelector('#prod-host');
 
-        let mode = 'catalog';
+        let modeRequest = 0;
+        const modeButtons = host.querySelectorAll('[data-mode]');
         if (draft.panel.is_custom) {
-            host.querySelectorAll('[data-mode]').forEach((btn) => {
+            modeButtons.forEach((btn) => {
                 btn.addEventListener('click', () => {
-                    host.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('is-active'));
-                    btn.classList.add('is-active');
-                    mode = btn.dataset.mode;
-                    if (mode === 'catalog') renderCatalog($prodHost);
+                    if (btn.getAttribute('aria-pressed') === 'true') return;
+                    modeButtons.forEach((button) => {
+                        button.classList.toggle('is-active', button === btn);
+                        button.setAttribute('aria-pressed', String(button === btn));
+                    });
+                    if (btn.dataset.mode === 'catalog') renderCatalog($prodHost);
                     else renderCustom($prodHost);
                 });
             });
@@ -357,12 +369,15 @@ export async function buy(view) {
         renderCatalog($prodHost);
 
         async function renderCatalog(target) {
-            target.innerHTML = `<div class="list mt-sm">${skeletonList(4)}</div>`;
+            const request = ++modeRequest;
+            target.setAttribute('aria-busy', 'true');
+            target.innerHTML = `<p class="journey-status">در حال دریافت پلن‌ها…</p><div class="list mt-sm">${skeletonList(4)}</div>`;
             try {
                 const params = { country_id: draft.panel.id };
                 if (draft.categoryId) params.category_id = draft.categoryId;
                 if (draft.timeDay)    params.time_range_day = draft.timeDay;
                 const res = await call('services', { params });
+                if (!target.isConnected || request !== modeRequest) return;
                 const list = Array.isArray(res?.obj) ? res.obj : [];
                 if (!list.length) {
                     target.innerHTML = emptyState('پلنی یافت نشد', 'با این تنظیمات هیچ پلنی موجود نیست.');
@@ -411,16 +426,21 @@ export async function buy(view) {
                     });
                 });
             } catch (err) {
-                target.innerHTML = errorBlock(err);
+                if (request === modeRequest) showReadError(target, err, () => renderCatalog(target));
+            } finally {
+                if (request === modeRequest) target.setAttribute('aria-busy', 'false');
             }
         }
 
         async function renderCustom(target) {
-            target.innerHTML = `<div class="card" style="padding:14px">${skeletonList(2)}</div>`;
+            const request = ++modeRequest;
+            target.setAttribute('aria-busy', 'true');
+            target.innerHTML = `<p class="journey-status">در حال دریافت گزینه‌های حجم سفارشی…</p><div class="card" style="padding:14px">${skeletonList(2)}</div>`;
             try {
                 const res = await call('custom_price', {
                     params: { country_id: draft.panel.id, traffic_gb: '0', time_days: '0' },
                 });
+                if (!target.isConnected || request !== modeRequest) return;
                 const obj = res?.obj || {};
                 const tMin = Number(obj.traffic_min || 0);
                 const tMax = Number(obj.traffic_max || tMin || 1);
@@ -443,12 +463,12 @@ export async function buy(view) {
                 target.innerHTML = `
                     <div class="card" style="padding:16px">
                         <div class="range-row">
-                            <label>حجم (گیگابایت) <span class="v" id="t-val">${fmtNumber(trafficVal)}</span></label>
+                            <div class="range-label"><label for="t-range">حجم (گیگابایت)</label><span class="v" id="t-val">${fmtNumber(trafficVal)}</span></div>
                             <input id="t-range" class="range-input" type="range" min="${tMin}" max="${tMax}" step="1" value="${trafficVal}" />
                             <div class="muted" style="font-size:11px">حداقل ${fmtGb(tMin)}، حداکثر ${fmtGb(tMax)}</div>
                         </div>
                         <div class="range-row mt-md">
-                            <label>مدت زمان (روز) <span class="v" id="d-val">${fmtNumber(timeVal)}</span></label>
+                            <div class="range-label">${obj.duration_pricing ? '<span>مدت زمان (روز)</span>' : '<label for="d-range">مدت زمان (روز)</label>'}<span class="v" id="d-val">${fmtNumber(timeVal)}</span></div>
                             ${obj.duration_pricing ? durationCardsHtml(obj.duration_tariffs, timeVal) : `<input id="d-range" class="range-input" type="range" min="${dMin}" max="${dMax}" step="1" value="${timeVal}" />`}
                             <div class="muted mono" style="font-size:11px">حداقل: ${fmtNumber(dMin)} روز · حداکثر: ${fmtNumber(dMax)} روز</div>
                         </div>
@@ -520,7 +540,9 @@ export async function buy(view) {
                     persistAndNext();
                 });
             } catch (err) {
-                target.innerHTML = errorBlock(err);
+                if (request === modeRequest) showReadError(target, err, () => renderCustom(target));
+            } finally {
+                if (request === modeRequest) target.setAttribute('aria-busy', 'false');
             }
         }
     }
@@ -894,7 +916,7 @@ export async function buy(view) {
     function backRow(label = 'بازگشت') {
         return `
             <button class="page-back" id="back-btn" type="button">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                ${icon('chevronRight')}
                 ${escapeHtml(label)}
             </button>
         `;
@@ -904,14 +926,20 @@ export async function buy(view) {
         if (b) b.addEventListener('click', back);
     }
 
-    function errorBlock(err) {
-        return `
-            <div class="empty">
+    function showReadError(target, err, retry) {
+        if (!target.isConnected) return;
+        target.innerHTML = `
+            <div class="empty journey-feedback">
                 ${icon('alert')}
-                <h3>خطا در دریافت اطلاعات</h3>
-                <p class="muted">${escapeHtml(err.message || '')}</p>
+                <div role="alert"><h3>خطا در دریافت اطلاعات</h3>
+                <p>${escapeHtml(err.message || '')}</p></div>
+                <button type="button" class="btn btn-ghost">تلاش مجدد</button>
             </div>
         `;
+        target.querySelector('button').addEventListener('click', () => {
+            view.querySelector('#buy-step-title').focus();
+            retry();
+        });
     }
 
     render();
