@@ -1,0 +1,305 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Cron\Backup\BackupRuntime;
+
+require dirname(__DIR__, 2) . '/src/bootstrap.php';
+
+function releaseEvidenceAssert(bool $condition, string $test): void
+{
+    if (!$condition) {
+        throw new RuntimeException($test);
+    }
+}
+
+function releaseEvidenceWrite(string $path, string $bytes): void
+{
+    releaseEvidenceAssert(file_put_contents($path, $bytes) === strlen($bytes), 'Write owned fixture');
+}
+
+function releaseEvidenceCli(string $work, string $script, array $args, array $ini = []): array
+{
+    $stdout = tmpfile();
+    $stderr = tmpfile();
+    releaseEvidenceAssert(is_resource($stdout) && is_resource($stderr), 'Open fixture process streams');
+    $env = getenv();
+    unset($env['FAOXIMA_TEST_DSN'], $env['FAOXIMA_TEST_DB_USER'], $env['FAOXIMA_TEST_DB_PASSWORD']);
+    $start = hrtime(true);
+    $process = proc_open([PHP_BINARY, ...$ini, dirname(__DIR__) . '/' . $script, ...$args],
+        [0 => ['file', '/dev/null', 'r'], 1 => $stdout, 2 => $stderr], $pipes, $work, $env);
+    releaseEvidenceAssert(is_resource($process), 'Run actual offline CLI');
+    $running = true;
+    try {
+        do {
+            $status = proc_get_status($process);
+            $running = $status['running'];
+            if (!$running) {
+                rewind($stdout);
+                rewind($stderr);
+                return [$status['exitcode'], stream_get_contents($stdout, 2_097_153), stream_get_contents($stderr, 16_385),
+                    (hrtime(true) - $start) / 1e6];
+            }
+            usleep(1000);
+        } while (hrtime(true) - $start < 40_000_000_000);
+        throw new RuntimeException('Fixture CLI exceeded its deadline');
+    } finally {
+        if ($running) {
+            proc_terminate($process, 9);
+        }
+        proc_close($process);
+        fclose($stderr);
+        fclose($stdout);
+    }
+}
+
+function releaseEvidenceArgs(array $options): array
+{
+    $args = [];
+    foreach ($options as $name => $value) {
+        array_push($args, '--' . $name, $value);
+    }
+    return $args;
+}
+
+function releaseEvidenceReport(string $work, array $options, int $exitExpected, string $code, array $ini = []): array
+{
+    [$exit, $json, $stderr] = releaseEvidenceCli($work, 'release-readiness.php', releaseEvidenceArgs($options), $ini);
+    $report = json_decode($json, true, 12, JSON_THROW_ON_ERROR);
+    releaseEvidenceAssert($exit === $exitExpected && $stderr === '' && ($report['code'] ?? null) === $code
+        && $report['report_version'] === 1 && $report['status'] === [0 => 'manual_review_required', 1 => 'needs_evidence', 2 => 'input_error'][$exitExpected],
+        "Expected $exitExpected/$code, got $exit/" . ($report['code'] ?? 'unknown'));
+    releaseEvidenceAssert(strlen($json) <= 4096 && !str_contains($json, $work) && !str_contains($json, 'OpaqueTenantLabel')
+        && !str_contains($json, 'HiddenEntry') && !str_contains($json, 'SOURCE_FIXTURE_TEXT')
+        && !str_contains($json, 'restore_fixture_only') && !str_contains($json, 'fixture-binary.dat'), 'Bounded report omits labels, paths, files and contents');
+    foreach (['restore_execution' => 'not_attempted', 'schema_runtime' => 'unknown', 'rollback' => 'unknown',
+        'owner_approval' => 'not_recorded', 'backup_release_linkage' => 'unknown'] as $gate => $status) {
+        releaseEvidenceAssert($report['gates'][$gate]['status'] === $status && $report['gates'][$gate]['next'] !== '', "Manual gate $gate is independent of evidence");
+    }
+    return [$report, $json];
+}
+
+function releaseEvidenceFixture(string $work, int $extraBytes, string $stem): array
+{
+    $archive = "$stem.zip";
+    $staging = "$work/$stem.tmp";
+    $sql = 'SELECT * FROM restore_fixture_only;';
+    $data = $extraBytes === 0 ? "\x00\xFF\n" : str_repeat('Q', $extraBytes);
+    $zip = new ZipArchive();
+    releaseEvidenceAssert($zip->open($staging, ZipArchive::CREATE | ZipArchive::EXCL) === true
+        && $zip->addFromString('backup.sql', $sql) && $zip->addFromString('fixture-binary.dat', $data)
+        && $zip->setCompressionName('fixture-binary.dat', ZipArchive::CM_STORE) && $zip->close(), 'Finalize synthetic ZIP');
+    $manifest = BackupRuntime::persistArtifact($staging, "$work/$archive", [
+        'backup.sql' => ['size' => strlen($sql), 'sha256' => hash('sha256', $sql)],
+        'fixture-binary.dat' => ['size' => strlen($data), 'sha256' => hash('sha256', $data)],
+    ]);
+    $keys = sodium_crypto_sign_keypair();
+    $manifestBytes = $manifest->toJson();
+    releaseEvidenceWrite("$work/$stem.json", $manifestBytes);
+    releaseEvidenceWrite("$work/$stem.sig", sodium_crypto_sign_detached($manifestBytes, sodium_crypto_sign_secretkey($keys)));
+    releaseEvidenceWrite("$work/$stem.pub", sodium_crypto_sign_publickey($keys));
+    return ['archive' => $archive, 'manifest' => "$stem.json", 'signature' => "$stem.sig", 'public-key' => "$stem.pub",
+        'expect-archive' => hash_file('sha256', "$work/$archive")];
+}
+
+function releaseEvidenceInventory(string $work, string $name, string $prefix, int $count): string
+{
+    // Canonical synthetic manifests at the count limit without a directory full of empty files.
+    $files = [];
+    for ($index = 0; $index < $count; $index++) {
+        $files[sprintf('src/%s%05d.php', $prefix, $index)] = ['size' => 3, 'sha256' => hash('sha256', 'abc')];
+    }
+    $bytes = json_encode(['format' => 'yasb-release-inventory', 'schema_version' => 1, 'release' => 'OpaqueTenantLabel', 'files' => $files],
+        JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n";
+    releaseEvidenceWrite("$work/$name", $bytes);
+    return hash('sha256', $bytes);
+}
+
+function releaseEvidenceBench(string $work): void
+{
+    $source = ['baseline' => 'bench-base.json', 'candidate' => 'bench-next.json',
+        'expect-baseline' => releaseEvidenceInventory($work, 'bench-base.json', 'One', 512),
+        'expect-candidate' => releaseEvidenceInventory($work, 'bench-next.json', 'Two', 512)];
+    $backup = releaseEvidenceFixture($work, 16_777_216, 'benchmark');
+    $samples = [[], []];
+    for ($round = 0; $round < 8; $round++) {
+        for ($offset = 0; $offset < 2; $offset++) {
+            $mode = ($round + $offset) % 2;
+            if ($mode === 0) {
+                [$sourceExit, $sourceJson, $sourceError, $sourceMs] = releaseEvidenceCli($work, 'release-compare.php', [
+                    'compare', '--baseline', $source['baseline'], '--candidate', $source['candidate'], '--json',
+                ]);
+                [$backupExit, $backupJson, $backupError, $backupMs] = releaseEvidenceCli($work, 'backup-restore-readiness.php', releaseEvidenceArgs($backup));
+                $comparison = json_decode($sourceJson, true, 12, JSON_THROW_ON_ERROR);
+                $restore = json_decode($backupJson, true, 12, JSON_THROW_ON_ERROR);
+                releaseEvidenceAssert($sourceExit === 1 && $backupExit === 0 && $sourceError === '' && $backupError === ''
+                    && $comparison['baseline']['inventory_sha256'] === $source['expect-baseline']
+                    && $comparison['candidate']['inventory_sha256'] === $source['expect-candidate']
+                    && $restore['archive_identity']['status'] === 'matched', 'Separate benchmark verifies the same evidence');
+                $ms = $sourceMs + $backupMs;
+            } else {
+                [$exit, $json, $error, $ms] = releaseEvidenceCli($work, 'release-readiness.php', releaseEvidenceArgs($source + $backup));
+                $report = json_decode($json, true, 12, JSON_THROW_ON_ERROR);
+                releaseEvidenceAssert($exit === 0 && $error === '' && $report['gates']['archive_identity']['status'] === 'matched'
+                    && $report['source']['comparison']['counts'] === ['added' => 512, 'removed' => 512, 'changed' => 0, 'unchanged' => 0],
+                    'Unified benchmark verifies the same evidence');
+            }
+            if ($round > 0) {
+                $samples[$mode][] = $ms;
+            }
+        }
+    }
+    sort($samples[0]);
+    sort($samples[1]);
+    printf("512 files per inventory, ZIP %d bytes: separate %.3f ms vs unified %.3f ms (warm medians).\n",
+        filesize("$work/{$backup['archive']}"), $samples[0][3], $samples[1][3]);
+}
+
+if (PHP_SAPI !== 'cli' || $argc > 2 || !in_array($argv[1] ?? '', ['', '--benchmark'], true)) {
+    exit(2);
+}
+$started = hrtime(true);
+$work = sys_get_temp_dir() . '/rel-028-' . bin2hex(random_bytes(6));
+releaseEvidenceAssert(mkdir($work, 0700), 'Create private fixture directory');
+try {
+    releaseEvidenceAssert(mkdir("$work/tree/src", 0700, true), 'Create the synthetic release tree');
+    releaseEvidenceWrite("$work/tree/src/HiddenEntry.php", '<?php /* SOURCE_FIXTURE_TEXT */');
+    releaseEvidenceWrite("$work/tree/src/Retired.php", '<?php /* retired */');
+    releaseEvidenceWrite("$work/tree/src/Stable.php", '<?php /* stable */');
+    $inventoryArgs = ['inventory', '--root', 'tree', '--version', 'OpaqueTenantLabel'];
+    [$exit, $baselineBytes, $error] = releaseEvidenceCli($work, 'release-compare.php', $inventoryArgs);
+    releaseEvidenceAssert($exit === 0 && $error === '', 'Generate canonical baseline through existing entrypoint');
+    releaseEvidenceWrite("$work/baseline.json", $baselineBytes);
+    unlink("$work/tree/src/Retired.php");
+    releaseEvidenceWrite("$work/tree/src/HiddenEntry.php", '<?php /* SOURCE_FIXTURE_TEXT updated */');
+    releaseEvidenceWrite("$work/tree/src/Added.php", '<?php /* addition */');
+    [$exit, $candidateBytes, $error] = releaseEvidenceCli($work, 'release-compare.php', $inventoryArgs);
+    releaseEvidenceAssert($exit === 0 && $error === '', 'Generate canonical candidate through existing entrypoint');
+    releaseEvidenceWrite("$work/candidate.json", $candidateBytes);
+    $source = ['baseline' => 'baseline.json', 'candidate' => 'candidate.json',
+        'expect-baseline' => hash('sha256', $baselineBytes), 'expect-candidate' => hash('sha256', $candidateBytes)];
+    $backup = releaseEvidenceFixture($work, 0, 'backup; fixture');
+    $all = $source + $backup;
+    $inputs = array_intersect_key($all, array_flip(['baseline', 'candidate', 'archive', 'manifest', 'signature', 'public-key']));
+    $inputDigests = [];
+    foreach ($inputs as $input) {
+        $inputDigests[$input] = hash_file('sha256', "$work/$input");
+        releaseEvidenceAssert(chmod("$work/$input", 0400), 'CLI can verify read-only artifacts');
+    }
+    [$success, $json] = releaseEvidenceReport($work, $all, 0, 'offline_evidence_verified');
+    [, $again] = releaseEvidenceReport($work, array_reverse($all, true), 0, 'offline_evidence_verified');
+    releaseEvidenceAssert($json === $again, 'Fresh output is byte-identical across option order and execution');
+    releaseEvidenceAssert($success['source']['comparison'] === ['status' => 'differences', 'release_label_changed' => false,
+        'same_label_different_sources' => true, 'counts' => ['added' => 1, 'removed' => 1, 'changed' => 1, 'unchanged' => 1]], 'All four comparison groups match the fixture');
+    foreach (['baseline', 'candidate'] as $side) {
+        releaseEvidenceAssert($success['source'][$side]['inventory'] === 'canonical' && $success['source'][$side]['identity'] === 'matched'
+            && $success['source'][$side]['expected_sha256'] === $source['expect-' . $side]
+            && $success['source'][$side]['observed_sha256'] === $source['expect-' . $side], 'Bind each inventory digest independently');
+    }
+    [$exit, $restoreJson, $error] = releaseEvidenceCli($work, 'backup-restore-readiness.php', releaseEvidenceArgs($backup));
+    $restore = json_decode($restoreJson, true, 12, JSON_THROW_ON_ERROR);
+    releaseEvidenceAssert($exit === 0 && $error === '' && $success['backup'] === array_intersect_key($restore, $success['backup'])
+        && $success['gates']['archive_identity']['status'] === 'matched' && $success['gates']['signature']['status'] === 'verified_against_supplied_key'
+        && $success['backup']['sql_entry']['status'] === 'verified_entry', 'Fresh REL-027 evidence and successful gates match the existing CLI');
+    [$exit, $legacyJson, $error] = releaseEvidenceCli($work, 'release-review.php', [
+        ...releaseEvidenceArgs($source + array_diff_key($backup, ['expect-archive' => true])), '--json',
+    ]);
+    $legacy = json_decode($legacyJson, true, 12, JSON_THROW_ON_ERROR);
+    releaseEvidenceAssert($exit === 0 && $error === '' && array_intersect_key($legacy['source']['comparison'], $success['source']['comparison'])
+        === $success['source']['comparison'], 'Comparison summary preserves REL-017 output');
+
+    [$same] = releaseEvidenceReport($work, array_replace($all, ['candidate' => 'baseline.json', 'expect-candidate' => $source['expect-baseline']]), 0, 'offline_evidence_verified');
+    releaseEvidenceAssert($same['source']['comparison']['status'] === 'identical' && $same['source']['comparison']['counts']['unchanged'] === 3, 'Identical source still reports manual gates');
+    $labelOnly = str_replace('OpaqueTenantLabel', 'OpaqueTenantLabelNext', $baselineBytes);
+    releaseEvidenceWrite("$work/label-only.json", $labelOnly);
+    [$newLabel] = releaseEvidenceReport($work, array_replace($all, ['candidate' => 'label-only.json',
+        'expect-candidate' => hash('sha256', $labelOnly)]), 0, 'offline_evidence_verified');
+    releaseEvidenceAssert($newLabel['source']['comparison']['status'] === 'differences'
+        && $newLabel['source']['comparison']['release_label_changed'] && $newLabel['source']['comparison']['counts']['unchanged'] === 3,
+        'Label change is reported independently of source changes');
+    [$empty] = releaseEvidenceReport($work, [], 1, 'source_evidence_incomplete');
+    releaseEvidenceAssert($empty['source']['baseline']['inventory'] === 'missing' && $empty['source']['candidate']['identity'] === 'missing'
+        && $empty['gates']['backup_integrity']['status'] === 'unknown' && $empty['gates']['archive_identity']['status'] === 'missing', 'Missing differs from unexamined evidence');
+    [$sourceMissing] = releaseEvidenceReport($work, array_diff_key($all, ['expect-candidate' => true]), 1, 'source_evidence_incomplete');
+    releaseEvidenceAssert($sourceMissing['source']['candidate']['identity'] === 'missing' && $sourceMissing['source']['comparison'] === null
+        && $sourceMissing['gates']['archive_identity']['status'] === 'matched', 'Missing candidate digest does not mask valid backup evidence');
+    foreach (['baseline', 'candidate'] as $side) {
+        [$mismatch] = releaseEvidenceReport($work, array_replace($all, ['expect-' . $side => str_repeat('0', 64)]), 1, 'source_evidence_incomplete');
+        releaseEvidenceAssert($mismatch['source'][$side]['identity'] === 'mismatch' && $mismatch['source']['comparison'] === null
+            && $mismatch['backup'] === $success['backup'], 'Bad source identity withholds comparison and preserves the fresh backup result');
+    }
+    [$unsigned] = releaseEvidenceReport($work, array_diff_key($all, ['signature' => true, 'public-key' => true]), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($unsigned['gates']['archive_identity']['status'] === 'matched' && $unsigned['gates']['signature']['status'] === 'unchecked'
+        && $unsigned['backup']['code'] === 'signature_evidence_missing', 'Unsigned ZIP can match identity but cannot satisfy signature gate');
+    [$missingKey] = releaseEvidenceReport($work, array_diff_key($all, ['public-key' => true]), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($missingKey['backup']['artifacts']['public_key'] === 'missing' && $missingKey['gates']['signature']['status'] === 'unchecked', 'There is no implicit key');
+    [$missingZip] = releaseEvidenceReport($work, array_replace($all, ['archive' => 'absent.zip']), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($missingZip['backup']['artifacts']['archive'] === 'missing' && $missingZip['gates']['archive_identity']['status'] === 'unknown', 'Missing ZIP never binds expected identity');
+    [$missingArchiveDigest] = releaseEvidenceReport($work, array_diff_key($all, ['expect-archive' => true]), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($missingArchiveDigest['gates']['archive_identity']['status'] === 'missing'
+        && $missingArchiveDigest['gates']['signature']['status'] === 'verified_against_supplied_key', 'Signature cannot substitute for explicit ZIP identity');
+    [$zipMismatch] = releaseEvidenceReport($work, array_replace($all, ['expect-archive' => str_repeat('f', 64)]), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($zipMismatch['backup']['code'] === 'expected_archive_mismatch' && $zipMismatch['gates']['archive_identity']['status'] === 'mismatch'
+        && $zipMismatch['gates']['signature']['status'] === 'verified_against_supplied_key', 'Archive mismatch stays distinct from a valid signature');
+
+    releaseEvidenceWrite("$work/fake.sig", str_repeat("\x00", 64));
+    [$badSignature] = releaseEvidenceReport($work, array_replace($all, ['signature' => 'fake.sig']), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($badSignature['backup']['code'] === 'invalid_signature' && $badSignature['gates']['signature']['status'] === 'unverified', 'Reject invalid signature');
+    $archiveBytes = file_get_contents("$work/{$backup['archive']}");
+    releaseEvidenceWrite("$work/rechecked.zip", $archiveBytes);
+    releaseEvidenceReport($work, array_replace($all, ['archive' => 'rechecked.zip']), 0, 'offline_evidence_verified');
+    $archiveBytes[50] = $archiveBytes[50] ^ "\x01";
+    releaseEvidenceWrite("$work/rechecked.zip", $archiveBytes);
+    [$corrupt] = releaseEvidenceReport($work, array_replace($all, ['archive' => 'rechecked.zip']), 1, 'backup_evidence_incomplete');
+    releaseEvidenceAssert($corrupt['backup']['code'] === 'archive_mismatch' && $corrupt['gates']['backup_integrity']['status'] === 'unverified'
+        && $corrupt['backup']['sql_entry']['status'] === 'unknown', 'Re-verify fresh bytes even for the same path and expected digest');
+    [$noVerifier] = releaseEvidenceReport($work, $all, 1, 'backup_evidence_incomplete', ['-d', 'disable_functions=proc_open']);
+    releaseEvidenceAssert($noVerifier['backup']['code'] === 'verifier_unavailable_or_incomplete' && $noVerifier['gates']['backup_integrity']['status'] === 'unknown'
+        && $noVerifier['source']['status'] === 'compared', 'Unavailable verifier keeps computing independent source evidence');
+
+    releaseEvidenceWrite("$work/previous.json", $restoreJson);
+    releaseEvidenceReport($work, ['backup-evidence' => 'previous.json'], 2, 'invalid_options');
+    releaseEvidenceReport($work, ['owner-approval' => 'approved'], 2, 'invalid_options');
+    [$exit, $errorJson, $stderr] = releaseEvidenceCli($work, 'release-readiness.php', ['--baseline', 'baseline.json', '--baseline', 'candidate.json']);
+    releaseEvidenceAssert($exit === 2 && $stderr === '' && json_decode($errorJson, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_options', 'Reject repeated option');
+    foreach (['baseline', 'candidate', 'archive'] as $side) {
+        [$badDigest] = releaseEvidenceReport($work, array_replace($all, ['expect-' . $side => 'bad-value-DO-NOT-ECHO']), 2, 'invalid_expected_sha256');
+        releaseEvidenceAssert($badDigest['source']['baseline']['inventory'] === 'unexamined' && $badDigest['backup']['archive'] === null
+            && !str_contains(json_encode($badDigest, JSON_THROW_ON_ERROR), 'DO-NOT-ECHO'), 'Reject malformed digest before doing file I/O or echoing it');
+    }
+    releaseEvidenceWrite("$work/noncanonical.json", rtrim($baselineBytes));
+    [$badInventory] = releaseEvidenceReport($work, array_replace($all, ['baseline' => 'noncanonical.json']), 2, 'source_input_rejected');
+    releaseEvidenceAssert($badInventory['source']['baseline']['inventory'] === 'rejected' && $badInventory['source']['comparison'] === null
+        && $badInventory['backup'] === $success['backup'], 'Canonical source guard preserves separate backup evidence');
+    releaseEvidenceAssert(symlink("$work/baseline.json", "$work/link.json"), 'Create disposable input symlink');
+    releaseEvidenceReport($work, array_replace($all, ['baseline' => 'link.json']), 2, 'source_input_rejected');
+    releaseEvidenceReport($work, array_replace($all, ['baseline' => 'file://' . $work . '/baseline.json']), 2, 'source_input_rejected');
+    releaseEvidenceWrite("$work/too-big.json", str_repeat('x', 2_097_153));
+    releaseEvidenceReport($work, array_replace($all, ['baseline' => 'too-big.json']), 2, 'source_input_rejected');
+
+    $large = ['baseline' => 'max-base.json', 'candidate' => 'max-next.json',
+        'expect-baseline' => releaseEvidenceInventory($work, 'max-base.json', 'One', 4096),
+        'expect-candidate' => releaseEvidenceInventory($work, 'max-next.json', 'Two', 4096)];
+    [$maximum, $maximumJson] = releaseEvidenceReport($work, $large + $backup, 0, 'offline_evidence_verified');
+    releaseEvidenceAssert($maximum['source']['comparison']['counts'] === ['added' => 4096, 'removed' => 4096, 'changed' => 0, 'unchanged' => 0]
+        && !str_contains($maximumJson, 'src/One00000.php'), '8,192 path delta stays fully counted without listing paths');
+    releaseEvidenceReport($work, ['baseline' => 'over-count.json', 'expect-baseline' => releaseEvidenceInventory($work, 'over-count.json', 'One', 4097)]
+        + $large + $backup, 2, 'source_input_rejected');
+    foreach ($inputDigests as $file => $digest) {
+        releaseEvidenceAssert(hash_file('sha256', "$work/$file") === $digest && (fileperms("$work/$file") & 0777) === 0400, 'Inputs and permissions remain unchanged');
+    }
+    [$help, $usage, $error] = releaseEvidenceCli($work, 'release-readiness.php', ['--help']);
+    releaseEvidenceAssert($help === 0 && $error === '' && str_contains($usage, '--expect-archive'), 'Document supported options');
+    printf("REL-028 PHP %s: offline evidence and manual gates passed, 8,192-path comparison JSON %d bytes (%.3f s).\n",
+        PHP_VERSION, strlen($maximumJson), (hrtime(true) - $started) / 1e9);
+    if (($argv[1] ?? '') === '--benchmark') {
+        releaseEvidenceBench($work);
+    }
+} finally {
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($work, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($files as $file) {
+        $removed = $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+        releaseEvidenceAssert($removed, 'Clean owned fixture entry');
+    }
+    releaseEvidenceAssert(rmdir($work), 'Clean private fixture directory');
+}

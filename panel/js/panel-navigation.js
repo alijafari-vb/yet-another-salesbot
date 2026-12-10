@@ -142,6 +142,17 @@
         }
     } catch { /* Leave the server-rendered directory usable. */ }
 
+    let settings = [];
+    try {
+        const index = JSON.parse(document.getElementById('panelSettingsFieldIndex')?.textContent || '[]');
+        if (Array.isArray(index)) {
+            settings = index.filter(item => typeof item?.title === 'string' && typeof item.section === 'string'
+                && typeof item.url === 'string'
+                && /^(?:settings|finance)\.php\?section=[a-z]+#settings-(?:field|section)-[a-z][a-z0-9-]*$/.test(item.url))
+                .map(item => ({...item, name: normalize(item.title)}));
+        }
+    } catch { /* The tool index and native editors remain available. */ }
+
     // Keep query normalization and rank weights in sync with PanelNavigation.
     function normalize(value) {
         return value.replace(/[A-Z]/g, char => char.toLowerCase())
@@ -167,6 +178,34 @@
             .map(match => match.item);
     }
 
+    function rankedSettings(query) {
+        if (!query) return [];
+        const words = query.split(' ');
+        const compact = query.replaceAll(' ', '');
+        return settings.map(item => {
+            if (item.name === query) return {item, rank: 3};
+            if (item.name.startsWith(query)) return {item, rank: 2};
+            if (words.every(word => item.name.includes(word)) || item.name.replaceAll(' ', '').includes(compact)) return {item, rank: 1};
+            return null;
+        }).filter(Boolean).sort((a, b) => b.rank - a.rank).map(match => match.item);
+    }
+
+    function focusSettingsDestination() {
+        if (!location.hash || !settings.some(item => new URL(item.url, location.href).href === location.href)) return;
+        const main = document.querySelector('#main-content .aw-editor');
+        if (!main) return;
+        const fragment = document.getElementById(location.hash.slice(1));
+        const target = fragment?.hasAttribute('data-settings-anchor') && main.contains(fragment)
+            ? fragment : main.querySelector('h2[data-settings-anchor]');
+        if (!target) return;
+        for (let details = target.closest('details'); details && main.contains(details); details = details.parentElement.closest('details')) {
+            details.open = true;
+        }
+        const control = target.querySelector('input:not([type="hidden"]):not([type="password"]):enabled, select:enabled') || target;
+        control.focus({preventScroll: true});
+        control.scrollIntoView({block: 'center', inline: 'nearest'});
+    }
+
     const number = new Intl.NumberFormat('fa-IR');
     const toolCount = count => count ? number.format(count) + ' ابزار پیدا شد.' : 'ابزاری با این عبارت پیدا نشد.';
 
@@ -177,6 +216,8 @@
         const clear = document.getElementById('hdrSearchClear');
         const popup = document.getElementById('hdrSearchPopup');
         const help = document.getElementById('hdrSearchHelp');
+        const localHelp = help.textContent;
+        const localPlaceholder = input.placeholder;
         const status = document.getElementById('hdrSearchStatus');
         const quick = document.getElementById('hdrSearchQuick');
         const results = document.getElementById('hdrSearchResults');
@@ -213,6 +254,7 @@
                     const link = document.createElement('a');
                     link.className = 'hdr-search__res';
                     link.href = href;
+                    if (group.settings) link.classList.add('hdr-search__res--setting');
                     const title = document.createElement('strong');
                     title.textContent = item.title;
                     link.append(title);
@@ -279,10 +321,18 @@
             status.textContent = '';
             if (!active) return;
             if (scope === 'tools') {
-                const matches = rankedTools(normalize(query));
-                render([{label: 'ابزارها و تنظیمات', items: matches.slice(0, 6).map(item => ({...item, sub: item.group + ' · ' + item.section}))}]);
-                status.textContent = !tools ? 'فهرست ابزارها در دسترس نیست.'
+                const normalized = normalize(query);
+                const matches = rankedTools(normalized);
+                const fields = rankedSettings(normalized);
+                render([
+                    {label: 'ابزارها و تنظیمات', items: matches.slice(0, 6).map(item => ({...item, sub: item.group + ' · ' + item.section}))},
+                    {label: 'فیلدها و بخش‌های تنظیمات', settings: true, items: fields.slice(0, 6).map(item => ({...item, sub: item.section}))},
+                ]);
+                const toolStatus = !tools ? 'فهرست ابزارها در دسترس نیست.'
                     : matches.length > 6 ? '۶ مورد از ' + number.format(matches.length) + ' ابزار منطبق' : toolCount(matches.length);
+                const fieldStatus = fields.length > 6 ? '۶ مورد از ' + number.format(fields.length) + ' مقصد تنظیمات'
+                    : fields.length ? number.format(fields.length) + ' مقصد تنظیمات پیدا شد.' : '';
+                status.textContent = tools && !matches.length && fields.length ? fieldStatus : [toolStatus, fieldStatus].filter(Boolean).join(' · ');
                 return;
             }
             results.setAttribute('aria-busy', 'true');
@@ -327,9 +377,14 @@
             if (event.target.name !== 'panel-search-scope') return;
             scope = event.target.value;
             input.value = drafts[scope];
-            input.placeholder = scope === 'tools' ? 'نام ابزار یا تنظیمات…' : 'عبارت جست‌وجوی سراسری…';
-            help.textContent = scope === 'tools' ? 'جست‌وجوی نام و کاربرد ابزارهای در دسترس' : 'عبارت جست‌وجو برای یافتن نتایج مجاز به سرور فرستاده می‌شود.';
+            input.placeholder = scope === 'tools' ? localPlaceholder : 'عبارت جست‌وجوی سراسری…';
+            help.textContent = scope === 'tools' ? localHelp : 'عبارت جست‌وجو برای یافتن نتایج مجاز به سرور فرستاده می‌شود.';
             update();
+        });
+        results.addEventListener('click', event => {
+            if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            const link = event.target.closest('.hdr-search__res--setting');
+            if (link?.href === location.href) requestAnimationFrame(focusSettingsDestination);
         });
         wrap.addEventListener('focusout', event => {
             if (!wrap.contains(event.relatedTarget) && event.relatedTarget !== mobileButton) closeSearch();
@@ -361,6 +416,9 @@
             }
         });
     }
+
+    if (location.hash) requestAnimationFrame(focusSettingsDestination);
+    window.addEventListener('hashchange', focusSettingsDestination);
 
     function mountDirectorySearch() {
         const filter = document.querySelector('[data-tool-filter]');

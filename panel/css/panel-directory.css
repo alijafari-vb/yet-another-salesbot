@@ -248,6 +248,13 @@ html[dir="ltr"] .app-sidebar .sidebar-menu a.active::before { inset-inline: -14p
 .hdr-search__res strong { color: var(--text-main); }
 .hdr-search__res :is(span, small) { color: var(--text-muted); font-size: .8rem; }
 .hdr-search__group-label { margin: 6px 0 0; padding: 7px 10px; border-block-end: 1px solid var(--border-soft); color: var(--text-muted); font-size: .78rem; }
+.hdr-search .hdr-search__res--setting { border-inline-start: 2px solid var(--border-mid); }
+
+.aw-settings-anchor { min-inline-size: 0; }
+.aw-settings-anchor--group { grid-column: 1 / -1; }
+.aw-editor [data-settings-anchor] { scroll-margin-block: calc(var(--header-h) + 1rem); }
+.aw-editor [data-settings-anchor]:target { outline: 2px solid var(--accent-ink); outline-offset: 3px; border-radius: 6px; }
+.aw-settings-anchor :focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 
 .panel-tool-search {
     display: grid;

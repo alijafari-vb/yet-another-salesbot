@@ -8,6 +8,7 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { gzipSync } = require('node:zlib');
 const { chromium } = require('playwright');
+const { testSettingsDiscovery } = require('./exp-028-settings-discovery.cjs');
 
 async function runExternalFixture() {
     const { FAOXIMA_TEST_PANEL_URL: baseURL, FAOXIMA_TEST_PANEL_STATE: storageState } = process.env;
@@ -70,13 +71,33 @@ async function runExternalFixture() {
 }
 
 const fixtureConfig = String.raw`<?php
-$pdo = new PDO('sqlite::memory:');
+final class NavigationFixturePdo extends PDO {
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false {
+        // Adapt the production settings reader's column introspection to the disposable SQLite fixture.
+        if ($query === 'SHOW COLUMNS FROM setting') $query = "SELECT name FROM pragma_table_info('setting')";
+        return $fetchMode === null ? parent::query($query) : parent::query($query, $fetchMode, ...$fetchModeArgs);
+    }
+}
+$pdo = new NavigationFixturePdo('sqlite::memory:');
 $pdo->exec("CREATE TABLE admin (id_admin TEXT, username TEXT, rule TEXT, password_hash TEXT, iplogin TEXT, last_ticket_seen INTEGER)");
 $pdo->exec("INSERT INTO admin VALUES ('101','fixture-owner','administrator','synthetic',NULL,0),
-    ('102','fixture-support','support','synthetic',NULL,0)");
+    ('102','fixture-support','support','synthetic',NULL,0), ('103','fixture-seller','seller','synthetic',NULL,0),
+    ('104','fixture-administrator','administrator','synthetic',NULL,0)");
 $pdo->exec("CREATE TABLE marzban_panel (type TEXT); INSERT INTO marzban_panel VALUES ('rebecca')");
 $pdo->exec("CREATE TABLE invoice (time_sell INTEGER, status TEXT, name_product TEXT)");
 $pdo->exec("CREATE TABLE support_message (id INTEGER, id_user TEXT, status TEXT)");
+$pdo->exec("CREATE TABLE setting (Bot_Status TEXT, antispam_msg_count INTEGER, antispam_seconds INTEGER,
+    antispam_mute_seconds INTEGER, id_support TEXT, forced_miniapp_mode TEXT, receipt_topic_reporting TEXT, Channel_Report TEXT);
+    INSERT INTO setting VALUES ('botstatuson', 42, 63, 120, 'fixture-private-contact', '1', '0', '-100123456789');
+    CREATE TABLE PaySetting (NamePay TEXT, ValuePay TEXT);
+    INSERT INTO PaySetting VALUES ('minbalancezarinpal', '12000'), ('minbalance', '{\"f\":1000,\"n\":2000,\"n2\":3000}'),
+        ('zarinpalstatus', 'onzarinpal'), ('api_plisio', 'fixture-private-token'), ('helpcart', '537'),
+        ('Cartstatus', 'oncard'), ('autoconfirmcart', 'onauto'), ('digistatus', 'offdigi'), ('minbalancedigitaltron', '75000'),
+        ('chashbackzarinpal', '5');
+    CREATE TABLE card_number (id INTEGER, cardnumber TEXT, namecard TEXT, is_active INTEGER, created_at TEXT);
+    CREATE TABLE card_whitelist (card_id INTEGER);
+    CREATE TABLE crypto_wallets (id INTEGER, currency TEXT, network TEXT, label TEXT, wallet_address TEXT, wallet_memo TEXT,
+        enabled INTEGER, verification_mode TEXT);");
 $adminnumber = '101';
 `;
 
@@ -97,12 +118,15 @@ require __DIR__ . '/src/bootstrap.php';
 Csrf::fx_session_start();
 require __DIR__ . '/config.php';
 if ($page === 'fixture_login.php') {
-    $name = ($_GET['role'] ?? '') === 'support' ? 'fixture-support' : 'fixture-owner';
+    $role = $_GET['role'] ?? 'owner';
+    $name = in_array($role, ['owner', 'support', 'seller', 'administrator'], true) ? 'fixture-' . $role : 'fixture-owner';
     PanelAccess::authenticate(WebAccess::findByUsername($pdo, $name));
+    $_SESSION['__faoxima_schema_ok'] = true;
     header('Location: workspace.php', true, 303);
     return;
 }
 require __DIR__ . '/panel/lib/ad_boot.php';
+if (in_array($page, ['settings.php', 'finance.php'], true)) { require __DIR__ . $path; return; }
 if ($page === 'ad_api.php') {
     header('Content-Type: application/json');
     echo '{"ok":true}';
@@ -150,7 +174,7 @@ async function localFixture(source) {
         await Promise.all([
             ...['src', 'version'].map(path => symlink(join(source, path), join(root, path))),
             ...['css', 'js', 'logo', 'fonts', 'lib'].map(path => symlink(join(source, 'panel', path), join(root, 'panel', path))),
-            ...['workspace.php', 'header.php'].map(file => copyFile(join(source, 'panel', file), join(root, 'panel', file))),
+            ...['workspace.php', 'header.php', 'settings.php', 'finance.php'].map(file => copyFile(join(source, 'panel', file), join(root, 'panel', file))),
             writeFile(join(root, 'config.php'), fixtureConfig),
             writeFile(join(root, 'router.php'), fixtureRouter),
         ]);
@@ -248,7 +272,7 @@ async function testDiscovery(browser, baseURL) {
         const input = header.locator('#hdrSearchInput');
         const local = header.getByRole('radio', {name: 'ابزارها و تنظیمات'});
         const remote = header.getByRole('radio', {name: 'جست‌وجوی سراسری'});
-        const links = header.locator('#hdrSearchResults a');
+        const links = header.locator('#hdrSearchResults a:not(.hdr-search__res--setting)');
         const status = header.getByRole('status');
         const filter = page.locator('#directory-search');
         const results = page.locator('#panel-tool-results');
@@ -275,7 +299,7 @@ async function testDiscovery(browser, baseURL) {
         assert.equal(await local.isChecked(), true);
         await input.fill('كِيبـورد');
         assert.equal(await links.count(), admin ? 1 : 0);
-        assert.equal(await status.textContent(), admin ? '۱ ابزار پیدا شد.' : 'ابزاری با این عبارت پیدا نشد.');
+        assert.equal((await status.textContent()).split(' · ')[0], admin ? '۱ ابزار پیدا شد.' : 'ابزاری با این عبارت پیدا نشد.');
         if (admin) {
             assert.equal(await links.first().getAttribute('href'), 'layout.php');
             assert.match(await links.first().innerText(), /چیدمان حساب/);
@@ -405,7 +429,10 @@ async function runLocalFixture() {
     let browser;
     try {
         browser = await chromium.launch({executablePath: process.env.CHROMIUM_BIN || undefined});
-        if (!before) await testDiscovery(browser, fixture.baseURL);
+        if (!before) {
+            if (!process.env.FAOXIMA_SETTINGS_ONLY) await testDiscovery(browser, fixture.baseURL);
+            await testSettingsDiscovery((...args) => fixturePage(browser, fixture.baseURL, ...args));
+        }
         if (before || process.env.FAOXIMA_NAV_SCREENSHOTS) {
             await captureComparison(browser, fixture.baseURL, process.env.FAOXIMA_NAV_SCREENSHOTS, before ? 'before' : 'after');
         }
