@@ -74,6 +74,23 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
         return (string) $number === $value ? $number : null;
     }
 
+    private static function downloadIndex(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value >= 0 ? $value : null;
+        }
+        if (!is_string($value) || !ctype_digit($value)) {
+            return null;
+        }
+
+        $digits = ltrim($value, '0');
+        $max = (string) PHP_INT_MAX;
+        if (strlen($digits) > strlen($max) || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+            return null;
+        }
+        return (int) $digits;
+    }
+
     public function handle(): void
     {
         $this->requireMethod('GET');
@@ -98,15 +115,33 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('username is required');
         }
 
-        $index = (int)(\Faoxima\Api\Runtime\Input::nullableString($this->data, 'i') ?? '0');
-        if ($index < 0) {
-            $index = 0;
+        $hasIndex = array_key_exists('i', $this->data);
+        $index = $hasIndex ? self::downloadIndex($this->data['i']) : 0;
+        if ($index === null) {
+            \Faoxima\Api\Runtime\Response::badRequest('Invalid download index');
+            return;
         }
 
-        $svcHandler = new \Faoxima\Api\Handlers\ServiceHandler($this->user, $this->data);
-        $invoice = $this->subscriptionInvoice($username);
+        $downloadType = array_key_exists('download_type', $this->data) ? $this->data['download_type'] : '';
+        if (!in_array($downloadType, ['', 'file', 'config'], true)) {
+            \Faoxima\Api\Runtime\Response::badRequest('Invalid download type');
+            return;
+        }
 
-        $requestedType = \Faoxima\Api\Handlers\ServiceHandler::normalizeClientType(\Faoxima\Api\Runtime\Input::nullableString($this->data, 'client_type') ?? 'links');
+        $clientType = array_key_exists('client_type', $this->data) ? $this->data['client_type'] : '';
+        if (!is_string($clientType)) {
+            \Faoxima\Api\Runtime\Response::badRequest('Invalid client type');
+            return;
+        }
+        $clientType = strtolower(trim($clientType));
+        $requestedType = ServiceHandler::normalizeClientType($clientType);
+        if ($clientType !== '' && $requestedType !== $clientType) {
+            \Faoxima\Api\Runtime\Response::badRequest('Invalid client type');
+            return;
+        }
+
+        $invoice = $this->subscriptionInvoice($username);
+        $svcHandler = new ServiceHandler($this->user, $this->data);
         $payload = $svcHandler->buildPayloadFromInvoice($invoice, $requestedType);
         if ($payload === null) {
             \Faoxima\Api\Runtime\Response::fail(502, 'Service data unavailable');
@@ -115,10 +150,6 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
         $content = null;
         $filename = null;
         $customFilename = false;
-        $downloadType = \Faoxima\Api\Runtime\Input::nullableString($this->data, 'download_type') ?? '';
-        if (!in_array($downloadType, ['', 'file', 'config'], true)) {
-            \Faoxima\Api\Runtime\Response::badRequest('Invalid download type');
-        }
 
         if ($requestedType !== 'links') {
             $documents = \Faoxima\Api\Handlers\ServiceHandler::clientDocumentsFromPayload($payload, $requestedType);
@@ -129,7 +160,8 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
             $this->sendDownload($document, \Faoxima\Api\Handlers\ServiceHandler::clientDocumentFilename($requestedType, $index, count($documents)), (string)($payload['file_prefix'] ?? ''), false);
         }
 
-        $fileIndex = 0;
+        $legacyDefault = $downloadType === '' && !$hasIndex;
+        $fileCount = 0;
         foreach ((array)($payload['service_output'] ?? []) as $entry) {
             if ($downloadType === 'config') {
                 break;
@@ -137,12 +169,16 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
             if (strtolower((string)($entry['type'] ?? '')) !== 'file') {
                 continue;
             }
-            if ($downloadType === 'file' && $fileIndex++ !== $index) {
+            $position = $fileCount++;
+            if (!$legacyDefault && $position !== $index) {
                 continue;
             }
             $value = (string)($entry['value'] ?? '');
             if ($value === '') {
-                continue;
+                if ($legacyDefault) {
+                    continue;
+                }
+                break;
             }
             $content = $this->materialize($value);
             $filename = (string)($entry['filename'] ?? 'config.conf');
@@ -150,7 +186,9 @@ final class ConfigFileHandler extends \Faoxima\Api\Handlers\BaseHandler
             break;
         }
 
-        if ($content === null && $downloadType !== 'file') {
+        // Explicit config requests skip the file list. An automatic indexed
+        // selection only uses config links if the file list is empty.
+        if ($content === null && $downloadType !== 'file' && ($legacyDefault || $fileCount === 0)) {
             $links = [];
             $linkFilenames = [];
             foreach ((array)($payload['service_output'] ?? []) as $entry) {
