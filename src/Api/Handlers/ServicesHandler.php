@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
-use Faoxima\Orders\Catalog\OfferPresentation;
-use Faoxima\Orders\Pricing\CatalogDisplayPrice;
-use Faoxima\Services\Subscriptions\RawPlanTerms;
+use Faoxima\Orders\Catalog\CatalogReadView;
 
 final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
 {
@@ -73,22 +71,21 @@ final class ServicesHandler extends \Faoxima\Api\Handlers\BaseHandler
                 continue;
             }
 
-            $pricing = CatalogDisplayPrice::forMiniApp($row, $panel, $userAgent, $discount);
-            $terms = OfferPresentation::miniAppTerms(RawPlanTerms::fromRow($row));
+            $view = CatalogReadView::forMiniApp($row, $panel, $userAgent, $discount);
 
             $list[] = [
                 'id'             => $row['code_product'],
                 'name'           => $row['name_product'],
                 'description'    => $row['note'] ?? '',
-                'price'          => $pricing['price'],
-                'base_price'     => $pricing['base_price'],
+                'price'          => $view['price'],
+                'base_price'     => $view['base_price'],
                 'fx_enabled'     => $fxEnabled,
                 'fx_quote'       => $fxQuote,
-                'traffic_gb'     => $terms['traffic_gb'],
-                'time_days'      => $terms['time_days'],
+                'traffic_gb'     => $view['traffic_gb'],
+                'time_days'      => $view['time_days'],
                 'category_id'    => $categoryRow['id'] ?? null,
                 'country_id'     => $panel['code_panel'],
-                'time_range_id'  => $terms['time_days'],
+                'time_range_id'  => $view['time_days'],
                 'ip_limit'       => (int)($row['ip_limit'] ?? 0),
                 'ip_limit_guard_active' => (($panel['ip_limit_guard'] ?? '') === 'onipguard'),
                 'symbolic_limit_enabled' => (\Faoxima\Telegram\Support\Texts::faoxima_symbolic_limit_label($row) !== null),
