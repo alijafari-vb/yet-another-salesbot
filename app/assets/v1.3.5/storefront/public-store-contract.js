@@ -16,6 +16,11 @@ function text(value, maxBytes) {
         && /\P{Z}/u.test(value) && encoder.encode(value).length <= maxBytes;
 }
 
+function brandText(value, maxBytes) {
+    // Keep the ASCII word boundary used by the OpenAPI ECMAScript pattern.
+    return text(value, maxBytes) && !/[<>]|\/\/|\b(?:https?|ftp|file|mailto|data|javascript|tel|tg|vbscript):/i.test(value);
+}
+
 export function readPublicStore(envelope, expectedReference) {
     if (!exactKeys(envelope, ['schema_version', 'state', 'store']) || envelope.schema_version !== 1
         || envelope.state !== 'available' || !token(expectedReference)) return null;
@@ -24,12 +29,12 @@ export function readPublicStore(envelope, expectedReference) {
     if (!exactKeys(store, ['store_id', 'brand_revision', 'locale', 'direction', 'name', 'short_label', 'theme', 'logo', 'support'])
         || store.store_id !== expectedReference || !token(store.brand_revision)
         || !directions.has(store.locale) || directions.get(store.locale) !== store.direction
-        || !text(store.name, 256) || (store.short_label !== null && !text(store.short_label, 128)) || store.support !== null) return null;
+        || !brandText(store.name, 256) || (store.short_label !== null && !brandText(store.short_label, 128)) || store.support !== null) return null;
 
     const { theme, logo } = store;
     if (!exactKeys(theme, ['mode', 'accent']) || !['light', 'dark'].includes(theme.mode)
         || typeof theme.accent !== 'string' || theme.accent.length !== 7 || !/^#[a-f0-9]{6}$/i.test(theme.accent)
-        || !exactKeys(logo, ['kind', 'mark']) || logo.kind !== 'initials' || !text(logo.mark, 32)) return null;
+        || !exactKeys(logo, ['kind', 'mark']) || logo.kind !== 'initials' || !brandText(logo.mark, 32)) return null;
 
     return store;
 }

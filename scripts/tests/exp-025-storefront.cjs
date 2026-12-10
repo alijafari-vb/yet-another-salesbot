@@ -142,10 +142,10 @@ async function checkStoreSwitch(page) {
     assert.equal(await page.locator('[data-store="unavailable"]').getAttribute('aria-pressed'), 'true');
 }
 
-async function checkContracts(page, approvedEnvelopes) {
-    return page.evaluate(async ([envelope, unavailable]) => {
+async function checkContracts(page, approvedEnvelopes, sharedCases) {
+    return page.evaluate(async ({ approvedEnvelopes: [envelope, unavailable], sharedCases }) => {
         const { snapshots, render } = window.storefrontFixture;
-        const { readPublicStore } = await import(`${location.origin}/app/assets/v1.3.5/storefront/public-store-contract.js`);
+        const { readPublicStore, readDisplayOffers } = await import(`${location.origin}/app/assets/v1.3.5/storefront/public-store-contract.js`);
         const root = document.querySelector('#storefront');
         const source = snapshots.juniper;
         const require = (condition, name) => { if (!condition) throw new Error(name); };
@@ -166,6 +166,17 @@ async function checkContracts(page, approvedEnvelopes) {
             input => { input.metadata.store.theme.accent = '#123456\n'; }, input => { input.metadata.store.name = '\u2002\u00a0'; },
             input => { input.metadata.store.name = 'س'.repeat(129); }, input => { input.metadata.store.name = '\ud800'; },
             input => { input.metadata.store.short_label = '\u0000Text'; }, input => { delete input.metadata.store.short_label; },
+            input => { input.metadata.store.short_label = 'آ'.repeat(65); },
+            input => { input.metadata.store.logo.mark = 'ی'.repeat(17); },
+            input => { input.metadata.store.name = '<b>fixture</b>'; },
+            input => { input.metadata.store.name = 'Open HTTPS://fixture.invalid'; },
+            input => { input.metadata.store.short_label = '//fixture.invalid'; },
+            input => { input.metadata.store.logo.mark = 'tel:123'; },
+            input => { input.metadata.store.short_label = 'راهنما: tel:123'; },
+            input => { input.metadata.store.logo.mark = 'ناحیهTEL:123'; },
+            ...['http', 'https', 'ftp', 'file', 'mailto', 'data', 'javascript', 'tel', 'tg', 'vbscript'].map(scheme => (
+                input => { input.metadata.store.name = `Fixture (${scheme.toUpperCase()}:example)`; }
+            )),
         ];
         for (const [i, mutate] of badMetadata.entries()) {
             render(source);
@@ -175,9 +186,20 @@ async function checkContracts(page, approvedEnvelopes) {
             require(root.querySelector('.sf-root').dataset.state === 'unavailable', `reject metadata ${i}`);
             require(root.querySelector('h1').textContent === 'Store unavailable', `neutral message ${i}`);
             require(!root.querySelector('.sf-hero, .sf-card, .sf-mark'), `clear stale metadata ${i}`);
+            require(!root.querySelector('.sf-root').style.getPropertyValue('--sf-accent'), `clear stale accent ${i}`);
         }
         render({ expectedReference: 'unknown', metadata: { schema_version: 1, state: 'unavailable', store: null }, locale: 'fa' });
         require(root.querySelector('h1').textContent === 'فروشگاه در دسترس نیست', 'independent fallback locale');
+
+        const fa = structuredClone(snapshots.sepidar);
+        fa.metadata.store.name = 'آ'.repeat(128);
+        fa.metadata.store.short_label = 'آ'.repeat(64);
+        fa.metadata.store.logo.mark = 'ی'.repeat(16);
+        render(fa);
+        require(root.querySelector('h1').textContent === fa.metadata.store.name, 'Persian name at the UTF-8 byte limit');
+        require(root.querySelector('.sf-short-label').textContent === fa.metadata.store.short_label, 'Persian label at the UTF-8 byte limit');
+        require(root.querySelector('.sf-mark').textContent === fa.metadata.store.logo.mark, 'Persian mark at the UTF-8 byte limit');
+        require(root.querySelectorAll('.sf-card').length === 3, 'valid boundary brand retains its bound catalog');
 
         const invalidAmounts = [9007199254740993, null, '', '-0', '00', '01', '+1', '1.0', '1e2', '۱', '1\n', ' 1',
             '9223372036854775808', '-9223372036854775808', '90071992547409930000'];
@@ -209,7 +231,7 @@ async function checkContracts(page, approvedEnvelopes) {
         require(root.querySelector('.sf-message').textContent === 'There are no sample plans for this store.', 'valid empty batch');
 
         const exact = structuredClone(source);
-        exact.metadata.store.name = '<img src=x onerror=alert(1)>';
+        exact.metadata.store.name = 'Hotel: Atlas & Co. / Studio';
         exact.metadata.store.short_label = null;
         exact.metadata.store.brand_revision = exact.offers.brand_revision = 'R'.repeat(128);
         exact.offers.items[0].name = '<svg onload=alert(1)>';
@@ -217,7 +239,7 @@ async function checkContracts(page, approvedEnvelopes) {
         exact.offers.items[1].price.amount_minor = '0';
         exact.offers.items[2].price.amount_minor = '9223372036854775807';
         render(exact);
-        require(root.querySelector('h1').textContent === exact.metadata.store.name, 'brand markup rendered as text');
+        require(root.querySelector('h1').textContent === exact.metadata.store.name, 'English brand punctuation is preserved');
         require(root.querySelector('h3').textContent === exact.offers.items[0].name, 'offer markup rendered as text');
         require(!root.querySelector('img, svg, script, .sf-short-label'), 'no HTML or null short label');
         const output = [...root.querySelectorAll('.sf-amount')].map(node => node.textContent);
@@ -230,8 +252,21 @@ async function checkContracts(page, approvedEnvelopes) {
         require(root.querySelector('h1').textContent === exact.metadata.store.name, 'mounts render independently');
         require(mount.querySelector('h1').textContent === 'فروشگاه سپیدار', 'second mount');
         mount.remove();
+
+        if (sharedCases) {
+            for (const [i, [metadata, valid]] of sharedCases.StorePublicEnvelope.entries()) {
+                const store = readPublicStore(metadata, metadata.store?.store_id ?? 'opaque-demo');
+                require(Boolean(store) === (valid && metadata.state === 'available'), `shared StorePublic case ${i + 1}`);
+            }
+            const batch = structuredClone(source.offers);
+            batch.items = [batch.items[0]];
+            for (const [i, [money, valid]] of sharedCases.Money.entries()) {
+                batch.items[0].price = money;
+                require(Boolean(readDisplayOffers(batch, source.metadata.store)) === valid, `shared Money case ${i + 1}`);
+            }
+        }
         return { rejectedMetadata: badMetadata.length, rejectedCatalogs: badOffers.length };
-    }, approvedEnvelopes);
+    }, { approvedEnvelopes, sharedCases });
 }
 
 async function measure(page) {
@@ -261,6 +296,8 @@ async function run() {
     const approval = decision.match(/envelope exactly (\{[^\n]+?\}) or neutral (\{[^\n]+?\})\./);
     assert.ok(approval, 'accepted metadata example is present');
     const approvedEnvelopes = approval.slice(1).map(example => JSON.parse(example));
+    const sharedCases = process.env.EXP025_SHARED_CASES
+        ? JSON.parse(await readFile(process.env.EXP025_SHARED_CASES, 'utf8')) : null;
     const raw = assets.reduce((total, path) => total + files.get(path).length, 0);
     const gzip = assets.reduce((total, path) => total + gzipSync(files.get(path), { level: 9 }).length, 0);
     assert.ok(gzip <= 8192, `standalone component gzip budget exceeded: ${gzip}`);
@@ -291,7 +328,7 @@ async function run() {
         page.on('websocket', socket => errors.push(socket.url()));
         await page.goto(`${origin}${fixture}`);
         await page.getByRole('heading', { level: 1, name: 'Juniper Studio' }).waitFor();
-        const counts = await checkContracts(page, approvedEnvelopes);
+        const counts = await checkContracts(page, approvedEnvelopes, sharedCases);
         const contrast = await checkLayouts(page);
         await checkStoreSwitch(page);
         const render = await measure(page);
@@ -302,6 +339,7 @@ async function run() {
         assert.deepEqual(storage.origins, []);
         assert.equal(await page.evaluate(() => sessionStorage.length), 0);
         console.log(`EXP-025 passed 16 layouts, keyboard and stale state, ${counts.rejectedMetadata} rejected metadata and ${counts.rejectedCatalogs} rejected catalog inputs.`);
+        if (sharedCases) console.log(`EXP-025 shared REL-025 fixtures passed: ${sharedCases.StorePublicEnvelope.length} StorePublic and ${sharedCases.Money.length} Money.`);
         console.log(`EXP-025 ${raw} raw / ${gzip} gzip component bytes, 4 static requests, 0 runtime data requests. Minimum text ${contrast.minText.toFixed(2)}:1, focus ${contrast.minFocus.toFixed(2)}:1.`);
         console.log(`EXP-025 24 cards, 25 samples at 390px, render with forced layout: median ${render.median.toFixed(2)} ms, p95 ${render.p95.toFixed(2)} ms.`);
     } finally {
