@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P6 substantial roadmap packages milestone 4",
+  "phase": "P1-P6 substantial roadmap packages milestone 5",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -4440,7 +4440,7 @@
       "id": "CORE-017",
       "role": "A1",
       "branch": "agent/a1/CORE-017",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4481,7 +4481,7 @@
       "id": "REL-017",
       "role": "A2",
       "branch": "agent/a2/REL-017",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4516,7 +4516,7 @@
       "id": "PLAT-017",
       "role": "A3",
       "branch": "agent/a3/PLAT-017",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4564,7 +4564,7 @@
       "id": "EXP-017",
       "role": "A4",
       "branch": "agent/a4/EXP-017",
-      "state": "ready",
+      "state": "retired",
       "kind": "stabilization",
       "priority": 1,
       "depends_on_artifacts": [
@@ -4602,7 +4602,177 @@
       "card": "docs/coordination/tasks/EXP-017.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-018",
+      "role": "A1",
+      "branch": "agent/a1/CORE-018",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-012.md",
+        "docs/coordination/handoffs/CORE-014.md",
+        "docs/coordination/handoffs/CORE-017.md",
+        "docs/coordination/decisions/CORE-009.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Catalog/CatalogCoverage.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/product.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/product-pricing.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/product-audiences.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-018-catalog-coverage.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-018.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-018.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-018",
+      "role": "A2",
+      "branch": "agent/a2/REL-018",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-012.md",
+        "docs/coordination/handoffs/REL-017.md",
+        "docs/coordination/decisions/REL-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Monitoring/PanelHealthOverview.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/service_health.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/activity.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-018-panel-health-overview.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-018-panel-health-overview.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-018.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-018.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-018",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-018",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-012.md",
+        "docs/coordination/handoffs/PLAT-017.md",
+        "docs/coordination/decisions/PLAT-001.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Agents/AgentRequestOverview.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/agent_requests.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-018-agent-request-overview.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-018-agent-request-overview.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-018.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-018.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-018",
+      "role": "A4",
+      "branch": "agent/a4/EXP-018",
+      "state": "ready",
+      "kind": "stabilization",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/STABILIZATION-012.md",
+        "docs/coordination/handoffs/EXP-017.md",
+        "docs/coordination/handoffs/EXP-014.md",
+        "docs/coordination/handoffs/CORE-014.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/catalog-discovery.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/buy.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/catalog-compare.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-018-catalog-discovery.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-018.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-018.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Milestone 3 admitted. Milestone 4 independent product and contract increments active only after protected SETUP-015 merge; no implicit commercial, tenant or release decision acceptance."
+  "note": "Milestone 4 admitted. Milestone 5 independent existing-product increments active only after protected SETUP-016 merge; no implicit commercial, tenant or release decision acceptance."
 }
