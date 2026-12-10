@@ -517,6 +517,129 @@ async function testAccountFocus(browser, origin) {
     console.log(`Account, support, history, and settings focus passed in RTL/LTR at 320/425/1024px. Minimum painted contrast ${minContrast.toFixed(2)}:1.`);
 }
 
+async function testSettingsSearch(browser, origin) {
+    const buyer = await browser.newPage();
+    const buyerCalls = calls.length;
+    await buyer.goto(`${origin}/?settings-search=buyer#/settings`);
+    await buyer.getByRole('heading', { name: 'این بخش مخصوص ادمین است' }).waitFor();
+    assert.equal(await buyer.getByRole('searchbox').count(), 0);
+    assert.equal(await buyer.locator('#accent-hex, #notif-message, #brand-title-input').count(), 0);
+    assert.deepEqual(calls.slice(buyerCalls).map(call => call.action), ['brand_info']);
+    await buyer.close();
+
+    for (const width of [320, 425, 1024]) {
+        for (const dir of ['rtl', 'ltr']) {
+            const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: 'reduce' });
+            await page.goto(`${origin}/?admin=1&settings-search=${width}#/settings`);
+            await page.evaluate(dir => { document.documentElement.dir = dir; }, dir);
+            const search = page.getByRole('searchbox', { name: 'جست‌وجو در تنظیمات' });
+            await search.waitFor({ timeout: 5000 });
+            const clear = page.getByRole('button', { name: 'پاک کردن جست‌وجو' });
+            const searchStatus = page.locator('.settings-search [role="status"]');
+            const color = page.locator('.settings-color-card');
+            const notifications = page.locator('.settings-accordion:has(#admin-notification-host)');
+            const brand = page.locator('.settings-accordion:has(#admin-brand-host)');
+            const expectCategories = async (...visible) => {
+                for (const category of [color, notifications, brand]) {
+                    assert.equal(await category.isVisible(), visible.includes(category));
+                }
+            };
+            const expectFocus = async (control, name) =>
+                assert.equal(await control.evaluate(el => el === document.activeElement && el.matches(':focus-visible')), true, name);
+
+            await notifications.locator('summary').click();
+            await brand.locator('summary').click();
+            await page.locator('#accent-hex').fill('#528064');
+            await page.locator('#notif-message').fill('پیش‌نویس آزمایشی');
+            await page.locator('#notif-duration-seg [data-duration="custom"]').click();
+            await page.locator('#notif-custom-minutes').fill('75');
+            await page.locator('#brand-title-input').fill('نسخهٔ تست');
+            await brand.locator('summary').click();
+            await page.locator('#notif-manage-list .muted').waitFor();
+            await page.evaluate(() => document.fonts.ready);
+            await page.waitForLoadState('networkidle');
+            const requests = [];
+            page.on('request', request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+            const callsBefore = calls.length;
+
+            await tabTo(page, search, `settings search ${width}px ${dir}`);
+            await expectCategories(color, notifications, brand);
+            assert.equal(await clear.isDisabled(), true);
+            assert.equal(await searchStatus.textContent(), '');
+
+            await search.fill('  رَنگِ   اصلي  ');
+            await expectCategories(color);
+            assert.equal(await searchStatus.textContent(), '۱ دسته پیدا شد.');
+            await expectFocus(search, 'typing keeps focus in the search field');
+            assert.equal(await page.locator('#accent-hex').inputValue(), '#528064');
+            await page.keyboard.press('Tab');
+            await expectFocus(clear, 'clear is next in the tab order');
+
+            await search.fill('كُد hex');
+            await expectCategories(color);
+            await search.fill('پيام هاي  عمومي');
+            await expectCategories(notifications);
+            assert.equal(await notifications.getAttribute('open'), '');
+            assert.equal(await page.locator('#notif-message').inputValue(), 'پیش‌نویس آزمایشی');
+            assert.equal(await page.locator('#notif-custom-minutes').inputValue(), '75');
+            await page.keyboard.press('Tab');
+            await expectFocus(clear, 'clear remains in the tab order');
+            await page.keyboard.press('Tab');
+            await expectFocus(notifications.locator('summary'), 'hidden categories are skipped by Tab');
+
+            await search.fill('لوگو');
+            await expectCategories(brand);
+            assert.equal(await brand.getAttribute('open'), null);
+            const fits = await search.evaluate(el => {
+                const controls = el.parentElement;
+                const rect = controls.getBoundingClientRect();
+                return getComputedStyle(controls).direction === document.documentElement.dir
+                    && document.documentElement.scrollWidth <= innerWidth && rect.left >= 0
+                    && rect.right <= innerWidth && controls.scrollWidth <= controls.clientWidth;
+            });
+            assert.equal(fits, true, `search layout ${width}px ${dir}`);
+            const screenshots = process.env.MINIAPP_TEST_SCREENSHOTS;
+            if (screenshots) await page.screenshot({ path: join(screenshots, `exp012-${width}-${dir}-matches.png`) });
+
+            await search.fill('پیش‌نویس آزمایشی');
+            await expectCategories();
+            assert.equal(await searchStatus.textContent(), 'دسته‌ای با این جست‌وجو پیدا نشد.');
+            if (screenshots && width === 320 && dir === 'rtl') {
+                await page.screenshot({ path: join(screenshots, 'exp012-320-rtl-empty.png') });
+            }
+            await page.keyboard.press('Escape');
+            assert.equal(await search.inputValue(), '');
+            await expectFocus(search, 'Escape clears the query and retains focus');
+            await expectCategories(color, notifications, brand);
+
+            await search.fill('   ');
+            await expectCategories(color, notifications, brand);
+            assert.equal(await searchStatus.textContent(), '');
+            await search.fill('ا');
+            await expectCategories(color, notifications, brand);
+            assert.equal(await searchStatus.textContent(), '۳ دسته پیدا شد.');
+            await search.fill('نام    نشان ميني اپ');
+            await expectCategories(brand);
+            await page.keyboard.press('Tab');
+            await expectFocus(clear, 'clear is reachable with the keyboard');
+            await page.keyboard.press('Enter');
+            await expectFocus(search, 'clear button restores search focus');
+            assert.equal(await search.inputValue(), '');
+            await expectCategories(color, notifications, brand);
+            assert.equal(await clear.isDisabled(), true);
+            assert.equal(await notifications.getAttribute('open'), '');
+            assert.equal(await brand.getAttribute('open'), null);
+            assert.equal(await page.locator('#brand-title-input').inputValue(), 'نسخهٔ تست');
+            assert.equal(await page.locator('#accent-hex').inputValue(), '#528064');
+            assert.equal(await page.locator('#notif-message').inputValue(), 'پیش‌نویس آزمایشی');
+            assert.equal(calls.length, callsBefore);
+            assert.deepEqual(requests, []);
+            await page.close();
+        }
+    }
+    console.log('Settings search passed 6 admin layouts and the non-admin gate, with no requests during filtering or clearing.');
+}
+
 async function sectionTextContrast(page, label) {
     const text = await label.evaluate(el => {
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -808,6 +931,7 @@ async function testNavigationText(browser, origin) {
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
         await testUiFoundation(browser, origin);
+        await testSettingsSearch(browser, origin);
         await testNavigationText(browser, origin);
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);

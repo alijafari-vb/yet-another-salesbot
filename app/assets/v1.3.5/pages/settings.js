@@ -132,6 +132,57 @@ export async function settings(view) {
     renderAdminPanel(body, obj);
 }
 
+function normalizeSettingsSearch(value) {
+    return value.normalize('NFKC').toLowerCase()
+        .replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[آأإٱ]/g, 'ا')
+        .replace(/[\u0640\u064b-\u065f\u0670\u200c-\u200f]/g, '')
+        .replace(/[\p{P}\s]+/gu, ' ').trim();
+}
+
+function wireSettingsSearch(host) {
+    const input = host.querySelector('#settings-search-input');
+    const clear = host.querySelector('#settings-search-clear');
+    const status = host.querySelector('#settings-search-status');
+    const categories = Array.from(host.querySelectorAll('[data-settings-category]'), element => ({
+        element,
+        label: normalizeSettingsSearch(Array.from(element.querySelectorAll('[data-settings-label]'),
+            label => label.textContent).join(' ')),
+    }));
+
+    function filter() {
+        const query = normalizeSettingsSearch(input.value);
+        const terms = query ? query.split(' ') : [];
+        let matches = 0;
+        for (const { element, label } of categories) {
+            const visible = terms.every(term => label.includes(term));
+            if (!visible && element.contains(document.activeElement)) input.focus();
+            element.hidden = !visible;
+            if (visible) matches++;
+        }
+        clear.disabled = input.value === '';
+        const message = !query ? '' : matches
+            ? `${matches.toLocaleString('fa-IR')} دسته پیدا شد.`
+            : 'دسته‌ای با این جست‌وجو پیدا نشد.';
+        if (status.textContent !== message) status.textContent = message;
+    }
+
+    function reset() {
+        input.value = '';
+        input.focus();
+        filter();
+    }
+
+    input.addEventListener('input', filter);
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.isComposing || !input.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        reset();
+    });
+    clear.addEventListener('click', reset);
+    filter();
+}
+
 function renderAdminPanel(host, brand) {
     const accent = globalAccent();
     const curHex = normalizeHex(accent) || THEMES.find(t => t.key === accent)?.color || normalizeHex(brand.accent) || THEMES.find(t => t.key === brand.accent)?.color || THEMES.find(t => t.key === 'purple').color;
@@ -146,13 +197,23 @@ function renderAdminPanel(host, brand) {
 
     host.innerHTML = `
         <header class="settings-hero"><span>${icon('settings')}</span><div><small>مدیریت ظاهر مینی‌اپ</small><h1>رنگ و نشان، به سلیقهٔ تو.</h1><p>تغییرات این صفحه برای همهٔ کاربران ذخیره می‌شود.</p></div></header>
-        <section class="settings-color-card"><div class="settings-section-heading"><div><h2>رنگ اصلی</h2><p>یک رنگ انتخاب کن و نتیجه را همین‌جا ببین.</p></div><span class="settings-scope">سراسری</span></div>
+        <div class="settings-search" role="search" aria-label="تنظیمات مینی‌اپ">
+            <label for="settings-search-input">جست‌وجو در تنظیمات</label>
+            <div class="settings-search-controls">
+                <input id="settings-search-input" type="search" placeholder="مثلاً رنگ یا لوگو" autocomplete="off" spellcheck="false" maxlength="100" aria-controls="settings-categories" />
+                <button id="settings-search-clear" type="button" class="btn btn-ghost" aria-label="پاک کردن جست‌وجو" disabled>پاک کردن</button>
+            </div>
+            <p id="settings-search-status" class="settings-search-status" role="status" aria-atomic="true"></p>
+        </div>
+        <div id="settings-categories">
+        <section class="settings-color-card" data-settings-category><div class="settings-section-heading"><div><h2 data-settings-label>رنگ اصلی</h2><p>یک رنگ انتخاب کن و نتیجه را همین‌جا ببین.</p></div><span class="settings-scope">سراسری</span></div>
         <div class="settings-preview" aria-label="پیش‌نمایش رنگ"><div class="settings-preview-top"><span>${icon('wallet')}</span><div><b>پیش‌نمایش ظاهر</b><small>رنگ دکمه‌ها، آیکون‌ها و حاشیه‌ها</small></div><span class="settings-preview-pill">نمونه</span></div><div class="settings-preview-bottom"><span class="settings-preview-bar"></span><span class="settings-preview-button">${icon('check')} ادامه</span></div></div>
         <div class="theme-grid" id="accent-grid">${tiles}</div>
-        <div class="settings-custom-color"><label for="accent-hex">رنگ دلخواه <span>کد HEX</span></label><div><input id="accent-native" type="color" value="${escapeAttr(curHex)}" aria-label="انتخاب رنگ دلخواه" /><input id="accent-hex" type="text" maxlength="7" placeholder="#7c5cff" value="${escapeAttr(curHex)}" class="input-mono" dir="ltr" spellcheck="false" aria-describedby="accent-status" /></div></div>
+        <div class="settings-custom-color"><label for="accent-hex" data-settings-label>رنگ دلخواه <span>کد HEX</span></label><div><input id="accent-native" type="color" value="${escapeAttr(curHex)}" aria-label="انتخاب رنگ دلخواه" /><input id="accent-hex" type="text" maxlength="7" placeholder="#7c5cff" value="${escapeAttr(curHex)}" class="input-mono" dir="ltr" spellcheck="false" aria-describedby="accent-status" /></div></div>
         <div class="settings-save-row"><span id="accent-status" role="status">رنگ فعلی مینی‌اپ</span><button id="accent-save" type="button" class="btn btn-primary">${icon('check')}<span class="accent-save-label">ذخیره رنگ</span></button></div></section>
-        <details class="settings-accordion"><summary><span>${icon('bell')}</span><div><b>اعلان به کاربران</b><small>ارسال و مدیریت پیام‌های عمومی</small></div>${icon('chevronDown')}</summary><div id="admin-notification-host" class="settings-accordion-body"></div></details>
-        <details class="settings-accordion"><summary><span>${icon('user')}</span><div><b>نام و نشان مینی‌اپ</b><small>عنوان، حروف نشان و تصویر لوگو</small></div>${icon('chevronDown')}</summary><div id="admin-brand-host" class="settings-accordion-body"></div></details>
+        <details class="settings-accordion" data-settings-category><summary><span>${icon('bell')}</span><div><b data-settings-label>اعلان به کاربران</b><small data-settings-label>ارسال و مدیریت پیام‌های عمومی</small></div>${icon('chevronDown')}</summary><div id="admin-notification-host" class="settings-accordion-body"></div></details>
+        <details class="settings-accordion" data-settings-category><summary><span>${icon('user')}</span><div><b data-settings-label>نام و نشان مینی‌اپ</b><small data-settings-label>عنوان، حروف نشان و تصویر لوگو</small></div>${icon('chevronDown')}</summary><div id="admin-brand-host" class="settings-accordion-body"></div></details>
+        </div>
     `;
 
     const grid = host.querySelector('#accent-grid');
@@ -225,6 +286,7 @@ function renderAdminPanel(host, brand) {
         }
     });
 
+    wireSettingsSearch(host);
     renderNotificationSection(host.querySelector('#admin-notification-host'));
     renderBrandFields(host.querySelector('#admin-brand-host'), brand);
 }
