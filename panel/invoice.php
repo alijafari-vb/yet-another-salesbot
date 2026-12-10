@@ -1,5 +1,6 @@
 <?php
 
+use Faoxima\Admin\Web\Support\Pagination;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Orders\Presentation\OrderDisplay;
 
@@ -39,7 +40,8 @@ if (\Faoxima\Admin\Web\Pages\InvoiceRequest::handle(
         pg: $pg,
         query: $query,
         result: $result,
-        v: $v
+        v: $v,
+        overview: $overview
     ) !== true) {
     unset($adminWebPage);
     return;
@@ -90,11 +92,36 @@ unset($adminWebPage);
             </nav>
 
             <div class="invoice-overview">
-                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('cart-check-round', 'svg-icon'); ?></span><div><span><?php echo $invFilterActive ? 'سفارش‌های مطابق فیلتر' : 'کل سفارش‌های ثبت‌شده'; ?></span><strong><?php echo strtr(number_format((int)$pg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?><small>سفارش</small></strong></div></div>
+                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('cart-check-round', 'svg-icon'); ?></span><div><span>کل نتایج این فهرست</span><strong><?php echo Pagination::fx_persian_num(number_format($overview['total'])); ?><small>سفارش</small></strong></div></div>
                 <div class="invoice-overview__detail"><span>وضعیت انتخاب‌شده</span><b><?php echo htmlspecialchars($invStatusActive ? $invStatusOptions[$invStatus] : 'همهٔ وضعیت‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
                 <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($df['active'] ? $df['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
                 <?php if ($invFilterActive): ?><a href="invoice.php" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
             </div>
+
+            <section id="order-overview" class="card" aria-labelledby="order-overview-title" style="padding:16px; margin-block-end:16px">
+                <h2 id="order-overview-title" style="font-size:1rem; margin:0">وضعیت‌های این صفحه</h2>
+                <p style="color:var(--text-muted); margin:4px 0 12px">
+                    <?= Pagination::fx_persian_num(number_format($overview['shown'])) ?> ردیف در این صفحه · شمارش وضعیت‌ها فقط برای همین صفحه است.
+                </p>
+                <?php if ($overview['shown'] > 0): ?>
+                    <dl style="display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:8px; margin:0">
+                        <?php foreach ($overview['groups'] as $key => $group): ?>
+                            <div data-overview-group="<?= $key ?>" style="background:var(--surface-1); border:1px solid var(--border-mid); border-radius:var(--radius-md); padding:8px">
+                                <dt><span class="fx-ops-badge" data-result="<?= $group['tone'] ?>"><?= $group['label'] ?></span></dt>
+                                <dd style="font-size:1.2rem; font-weight:700; margin:4px 0 0"><?= Pagination::fx_persian_num($group['count']) ?></dd>
+                            </div>
+                        <?php endforeach; ?>
+                    </dl>
+                <?php endif; ?>
+                <?php if ($overview['links'] !== []): ?>
+                    <nav class="fx-ops-tabs" aria-label="فیلترهای سریع کل فهرست" style="margin-block-end:0; align-items:center">
+                        <span style="color:var(--text-muted); font-size:.8rem">فیلتر کل فهرست</span>
+                        <?php foreach ($overview['links'] as $link): ?>
+                            <a href="<?= htmlspecialchars($link['href'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"><?= htmlspecialchars($link['label'], ENT_QUOTES, 'UTF-8') ?></a>
+                        <?php endforeach; ?>
+                    </nav>
+                <?php endif; ?>
+            </section>
 
             <details class="wrapper fx-page-list fx-filter-drawer fx-page-invoices">
                 <summary class="fx-filter-drawer__summary">

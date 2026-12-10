@@ -1,9 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { mkdir, readFile } = require('node:fs/promises');
-const { join } = require('node:path');
-const { chromium } = require('playwright');
+const { execFileSync } = require('node:child_process');
+const { mkdir, readFile, writeFile } = require('node:fs/promises');
+const { dirname, join } = require('node:path');
 
 const fixture = join(__dirname, 'fixtures', 'plat-013-storefront-preview.html');
 const brands = [
@@ -13,6 +13,30 @@ const brands = [
         plan: 'Jade Starter', selected: 'Jade Trail', loading: 'Loading storefront', close: 'Back to plans', term: 'Grove interval' },
 ];
 const screenshots = process.env.PLAT013_SCREENSHOTS;
+
+async function buildPreview() {
+    const php = process.env.PHP_BIN || 'php';
+    const json = execFileSync(php, [join(__dirname, 'plat-016-storefront-snapshot.php'), '--emit-preview'], { encoding: 'utf8' }).trim();
+    const models = JSON.parse(json);
+    assert.deepEqual(Object.keys(models), ['amber', 'jade', 'draft', 'unavailable']);
+    assert.equal(models.draft, null);
+    assert.equal(models.unavailable, null);
+    assert.ok(!json.includes('<'), 'the emitter must encode HTML delimiters before embedding');
+    for (const { store, catalog } of [models.amber, models.jade]) {
+        assert.deepEqual(Object.keys(store), ['schema_version', 'store_id', 'brand_revision', 'locale', 'direction', 'name',
+            'short_label', 'theme', 'logo', 'support']);
+        assert.deepEqual(Object.keys(store.logo), ['kind', 'mark']);
+        assert.deepEqual(Object.keys(store.theme), ['mode', 'accent']);
+        assert.equal(store.support, null);
+        assert.deepEqual(Object.keys(catalog), ['title', 'intro', 'offers']);
+        for (const offer of catalog.offers) assert.deepEqual(Object.keys(offer), ['name', 'label', 'description', 'term', 'allowance']);
+    }
+
+    const template = await readFile(fixture, 'utf8');
+    const slot = '<script id="storefront-data" type="application/json">{}</script>';
+    assert.equal(template.split(slot).length, 2, 'expected exactly one PHP projection slot');
+    return { html: template.replace(slot, () => slot.replace('{}', () => json)), models };
+}
 
 async function checkLayout(page, width, direction) {
     const layout = await page.evaluate(() => {
@@ -81,7 +105,17 @@ async function checkContrast(page) {
 }
 
 async function run() {
-    const html = await readFile(fixture, 'utf8');
+    const { html, models } = await buildPreview();
+    const output = process.env.PLAT016_HTML;
+    if (output) {
+        await mkdir(dirname(output), { recursive: true });
+        await writeFile(output, html);
+    }
+    if (process.argv.includes('--render-only')) {
+        if (!output) throw new Error('Set PLAT016_HTML to the generated HTML path.');
+        return;
+    }
+    const { chromium } = require('playwright');
     if (screenshots) await mkdir(screenshots, { recursive: true });
     const launchOptions = process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {};
     const browser = await chromium.launch(launchOptions);
@@ -125,6 +159,7 @@ async function run() {
                 assert.equal(await page.getByRole('button', { name: 'Jade', exact: true }).getAttribute('aria-pressed'), 'true');
 
                 for (const brand of brands) {
+                    const projection = models[brand.key];
                     const button = page.getByRole('button', { name: brand.button, exact: true });
                     await button.click();
                     await page.getByRole('heading', { level: 1, name: brand.loading, exact: true }).waitFor();
@@ -141,10 +176,14 @@ async function run() {
                     assert.equal(await page.locator('html').getAttribute('data-theme'), brand.initialTheme);
                     assert.equal(await page.getByRole('heading', { level: 1, name: brand.name, exact: true }).count(), 1);
                     assert.equal(await page.getByRole('article').count(), 3);
+                    assert.equal(await page.locator('#store-intro').textContent(), projection.catalog.intro);
+                    assert.deepEqual(await page.locator('article h3').allTextContents(), projection.catalog.offers.map(offer => offer.name));
                     assert.equal(await page.getByRole('article').first().getAttribute('aria-labelledby'), 'offer-0-title');
                     assert.equal(await page.getByRole('heading', { level: 3, name: brand.plan, exact: true }).count(), 1);
                     assert.equal(await page.getByRole('list').getByRole('listitem').count(), 3);
                     assert.equal(await page.locator('main').getAttribute('data-store-id'), `store-fixture-${brand.key}`);
+                    assert.equal(await page.locator('main').getAttribute('data-brand-revision'), projection.store.brand_revision);
+                    assert.equal(await page.locator('html').evaluate(node => node.style.getPropertyValue('--brand-accent')), projection.store.theme.accent);
                     const other = brands.find(profile => profile.key !== brand.key);
                     assert.equal(await page.getByRole('heading', { name: other.plan, exact: true }).count(), 0);
                     assert.equal(await page.locator('.hero').getAttribute('aria-busy'), 'false');
@@ -181,29 +220,34 @@ async function run() {
                         assert.ok(await openDetails.evaluate(element => document.activeElement === element), 'return restores plan focus');
                     }
 
-                    const unavailable = page.getByRole('button', { name: 'Unavailable preview', exact: true });
-                    await page.getByRole('button', { name: other.button, exact: true }).click();
-                    assert.equal(await page.locator('.hero').getAttribute('aria-busy'), 'true');
-                    await unavailable.focus();
-                    await page.keyboard.press('Space');
-                    await page.clock.runFor(250);
-                    assert.equal(await unavailable.getAttribute('aria-pressed'), 'true');
-                    assert.ok(await unavailable.evaluate(element => document.activeElement === element), 'switching keeps control focus');
-                    assert.equal(await page.getByRole('heading', { level: 1, name: 'Storefront unavailable', exact: true }).count(), 1);
-                    assert.equal(await page.locator('main article').count(), 0);
-                    assert.equal(await page.locator('#store-mark').textContent(), '');
-                    assert.equal(await page.locator('main').getAttribute('data-store-id'), null);
-                    assert.equal(await page.locator('main').getAttribute('data-brand-revision'), null);
-                    assert.equal(await page.locator('html').getAttribute('data-brand'), 'neutral');
-                    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-                    await checkLayout(page, width, 'ltr');
-                    minContrast = Math.min(minContrast, await checkContrast(page));
+                    for (const reason of ['Draft', 'Unknown', 'Unavailable']) {
+                        const neutral = page.getByRole('button', { name: `${reason} preview`, exact: true });
+                        // Cancel a different store's pending candidate before it can restore content.
+                        await page.getByRole('button', { name: other.button, exact: true }).click();
+                        assert.equal(await page.locator('.hero').getAttribute('aria-busy'), 'true');
+                        await neutral.focus();
+                        await page.keyboard.press('Space');
+                        await page.clock.runFor(250);
+                        assert.equal(await neutral.getAttribute('aria-pressed'), 'true');
+                        assert.ok(await neutral.evaluate(element => document.activeElement === element), 'switching keeps control focus');
+                        assert.equal(await page.getByRole('heading', { level: 1, name: 'Storefront unavailable', exact: true }).count(), 1);
+                        assert.equal(await page.locator('#store-intro').textContent(), 'No storefront information is available for this example.');
+                        assert.equal(await page.locator('main article').count(), 0);
+                        assert.equal(await page.locator('#store-mark').textContent(), '');
+                        assert.equal((await page.locator('#plan-details').textContent()).trim(), '');
+                        assert.equal(await page.locator('main').getAttribute('data-store-id'), null);
+                        assert.equal(await page.locator('main').getAttribute('data-brand-revision'), null);
+                        assert.equal(await page.locator('html').getAttribute('data-brand'), 'neutral');
+                        assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+                        await checkLayout(page, width, 'ltr');
+                        minContrast = Math.min(minContrast, await checkContrast(page));
+                        if (screenshots && brand.key === 'jade') {
+                            await page.screenshot({ path: join(screenshots, `${reason.toLowerCase()}-${width}.png`), fullPage: true });
+                        }
+                    }
                 }
                 assert.deepEqual(errors, [], 'no browser or CSP errors');
                 assert.deepEqual(requests, [], 'an offline fixture issues no resource requests');
-                if (screenshots) {
-                    await page.screenshot({ path: join(screenshots, `unavailable-${width}.png`), fullPage: true });
-                }
             } finally {
                 await context.close();
             }
@@ -211,7 +255,7 @@ async function run() {
     } finally {
         await browser.close();
     }
-    console.log(`PLAT-014 passed 12 catalog-to-details journeys and loading/unavailable transitions at 3 widths. Minimum sampled text contrast ${minContrast.toFixed(2)}:1.`);
+    console.log(`PLAT-016 passed 12 PHP-to-browser catalog journeys and 18 neutral transitions at 3 widths. Minimum sampled text contrast ${minContrast.toFixed(2)}:1.`);
 }
 
 run().catch(error => {

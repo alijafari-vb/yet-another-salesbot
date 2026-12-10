@@ -262,6 +262,14 @@ check((int) $unpaid['all']['quantity'] === 1 && (int) $unpaid['all']['net'] === 
 $all = PanelReport::load($pdo, PanelReport::filters($paymentDay));
 check((int) $all['all']['net'] === 65000, 'Administrative wallet credit is excluded from external receipts');
 rejects(static fn () => PanelReport::filters(['period' => 'custom', 'from' => '۱۴۰۴/۱۲/۳۱', 'to' => '۱۴۰۴/۱۲/۳۱']), 'Invalid Jalali dates are rejected');
+$cohort = PanelReport::filters(['tab' => 'cohorts', 'kind' => 'staff', 'dimension' => 'example']);
+check($cohort['tab'] === 'cohorts' && $cohort['kind'] === '' && $cohort['dimension'] === '',
+    'Cohorts reuse report dates without accepting personal segmentation dimensions');
+check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts'],
+    'All legacy tabs are preserved');
+rejects(static fn () => PanelReport::load($pdo, $cohort, 1, 'members'), 'Cohorts do not provide underlying records');
+rejects(static fn () => PanelReport::downloadRecords($pdo, $cohort, 'members'), 'Cohorts cannot export underlying records');
+rejects(static fn () => PanelReport::downloadCsv($cohort, []), 'Cohorts have no CSV export');
 
 $pdo->exec('CREATE TABLE help (id INT AUTO_INCREMENT PRIMARY KEY, name_os VARCHAR(149), category VARCHAR(149),
     Description_os TEXT, Media_os VARCHAR(1000), type_Media_os VARCHAR(20), app_title VARCHAR(200), app_link TEXT) ENGINE=InnoDB');
