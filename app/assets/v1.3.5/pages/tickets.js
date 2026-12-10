@@ -423,12 +423,14 @@ export async function ticketDetail(view, encodedTracking) {
     let replyTarget = null;
     let picker = null;
     let pickerAnchor = null;
+    let pickerScrollOffsets = null;
     let dismissLightbox = null;
     const isActive = () => active && view.isConnected;
 
     function closePicker(restoreFocus = false) {
         picker?.remove();
         picker = null;
+        pickerScrollOffsets = null;
         if (pickerAnchor) {
             pickerAnchor.setAttribute('aria-expanded', 'false');
             if (restoreFocus && pickerAnchor.isConnected) pickerAnchor.focus({ preventScroll: true });
@@ -438,6 +440,16 @@ export async function ticketDetail(view, encodedTracking) {
 
     function closePickerOnMove() {
         closePicker(picker?.contains(document.activeElement));
+    }
+
+    function closePickerOnScroll(event) {
+        if (!pickerScrollOffsets) return;
+        const scroller = event.target === document ? document.scrollingElement : event.target;
+        const openingOffset = pickerScrollOffsets.get(scroller);
+        // The trigger may already be visible when its focus scroll notification arrives.
+        if (!openingOffset || scroller.scrollTop !== openingOffset.top || scroller.scrollLeft !== openingOffset.left) {
+            closePickerOnMove();
+        }
     }
 
     function showReadState(state) {
@@ -586,6 +598,10 @@ export async function ticketDetail(view, encodedTracking) {
             const top = bounds.top - picker.offsetHeight - 6;
             picker.style.top = `${top < 8 ? bounds.bottom + 6 : top}px`;
             picker.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - picker.offsetWidth - 8))}px`;
+            pickerScrollOffsets = new Map();
+            for (let ancestor = actBtn.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                pickerScrollOffsets.set(ancestor, { top: ancestor.scrollTop, left: ancestor.scrollLeft });
+            }
             picker.querySelector('button').focus({ preventScroll: true });
             picker.addEventListener('keydown', ev => {
                 if (ev.key === 'Escape') {
@@ -668,7 +684,7 @@ export async function ticketDetail(view, encodedTracking) {
     }
 
     const pollTimer = setInterval(refreshReceipts, 4000);
-    window.addEventListener('scroll', closePickerOnMove, true);
+    window.addEventListener('scroll', closePickerOnScroll, true);
     window.addEventListener('resize', closePickerOnMove);
     void load();
     return () => {
@@ -676,7 +692,7 @@ export async function ticketDetail(view, encodedTracking) {
         clearInterval(pollTimer);
         closePicker();
         dismissLightbox?.(false);
-        window.removeEventListener('scroll', closePickerOnMove, true);
+        window.removeEventListener('scroll', closePickerOnScroll, true);
         window.removeEventListener('resize', closePickerOnMove);
         cleanup();
     };

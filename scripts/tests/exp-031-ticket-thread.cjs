@@ -138,6 +138,53 @@ async function chooseFile(page, name) {
     await page.getByText(name, { exact: true }).waitFor();
 }
 
+async function keyboardReactionScroll(browser, origin) {
+    await fixture(browser, origin, ({ query }) => {
+        const data = thread(query.t);
+        const [customer, support] = data.messages;
+        data.messages = [{ ...support, body: 'پاسخ اول' },
+            ...Array.from({ length: 10 }, (_, index) => ({ ...customer, id: index + 10 }))];
+        return ok(data);
+    }, async ({ page, trace, open }) => {
+        await open(openId);
+        const react = action(page, 2, 'react');
+        const messages = page.locator('#tk-msgs');
+        const firstOption = page.locator('.tk-reaction-opt').first();
+        await react.waitFor({ state: 'attached' });
+        const offscreen = await react.evaluate(el => {
+            const thread = document.getElementById('tk-msgs');
+            thread.scrollTop = thread.scrollHeight;
+            el.focus({ preventScroll: true });
+            const start = thread.scrollTop;
+            // Reveal the offscreen trigger inside the real Enter gesture. Chromium reports
+            // the scroll asynchronously, after the click can already have opened the picker.
+            el.addEventListener('keydown', () => {
+                el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+            }, { once: true });
+            thread.addEventListener('scroll', event => {
+                if (event.isTrusted && thread.scrollTop < start) thread.dataset.activationScroll = 'delivered';
+            });
+            return el.getBoundingClientRect().bottom < thread.getBoundingClientRect().top;
+        });
+        assert.ok(offscreen, 'Keyboard activation starts with the trigger outside the message viewport');
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => document.getElementById('tk-msgs').dataset.activationScroll === 'delivered');
+        assert.equal(await react.getAttribute('aria-expanded'), 'true', 'The delayed reveal notification must leave the picker open');
+        assert.ok(await firstOption.evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Escape');
+        assert.equal(await react.getAttribute('aria-expanded'), 'false');
+        assert.ok(await react.evaluate(el => el === document.activeElement));
+
+        await page.keyboard.press('Enter');
+        assert.equal(await react.getAttribute('aria-expanded'), 'true');
+        await messages.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await firstOption.waitFor({ state: 'detached' });
+        assert.equal(await react.getAttribute('aria-expanded'), 'false');
+        assert.ok(await react.evaluate(el => el === document.activeElement));
+        assert.deepEqual(trace, [read(openId)]);
+    }, { width: 320, height: 650 });
+}
+
 async function actionParity(browser, origin, baseline) {
     let closed = false;
     let failed = false;
@@ -420,6 +467,7 @@ async function testTicketThread(browser, origin, baseline = false) {
         await staleReads(browser, origin);
         return;
     }
+    if (!baseline) await keyboardReactionScroll(browser, origin);
     const wire = await actionParity(browser, origin, baseline);
     const measurements = await layouts(browser, origin, baseline);
     await fixture(browser, origin, entry => {
