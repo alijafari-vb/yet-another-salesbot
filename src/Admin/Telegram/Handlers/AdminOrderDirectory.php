@@ -10,6 +10,7 @@ use Faoxima\Admin\Keyboard\AdminBackButton;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Core\Database\Db;
 use Faoxima\Orders\Presentation\OrderDisplay;
+use Faoxima\Orders\Presentation\OrderEvidence;
 use Faoxima\Payments\Receipts\Cancellation;
 use Faoxima\Payments\Receipts\ManualReview;
 use Faoxima\Services\Subscriptions\ServiceSearch;
@@ -232,6 +233,8 @@ final class AdminOrderDirectory
             $caption .= "💰 مبلغ " . $display['amount_label'] . " تومان\n"
                 . "{$display['state_marker']} وضعیت " . $esc($display['state_label']) . "\n"
                 . "🕒 زمان " . self::date($record['created'], true);
+            $evidence = OrderEvidence::fromRecord($source, $record['kind'], $record['state']);
+            $caption .= "\nℹ️ شواهد: " . $esc($evidence['note']);
             $invoiceId = null;
             if ($source === 'i') {
                 $caption .= "\n\n🏷 طرح " . $esc($record['name_product']) . "\n🖥 پنل " . $esc($record['Service_location'])

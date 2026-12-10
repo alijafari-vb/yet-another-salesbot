@@ -1,5 +1,6 @@
 <?php
 
+use Faoxima\Orders\Presentation\OrderEvidence;
 use Faoxima\Admin\Web\Pages\ServiceQueueView;
 use Faoxima\Admin\Web\Support\Pagination;
 use Faoxima\Admin\Web\Support\PanelAccess;
@@ -226,6 +227,7 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                             $time = $list['time'];
                             if (is_numeric($time)) $time = jdate('Y/m/d | H:i', $time);
                             $display = $queue['displays'][$index];
+                            $evidence = OrderEvidence::fromRecord('o', $list['type'], $list['status']);
                         ?>
                             <tr data-detail-row data-detail-title="عملیات #<?php echo $list['id']; ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><?php if (!in_array($list['type'], ['admin_subscription_status', 'change_location', 'transfertouser'], true) && !in_array($list['status'], ['pending', 'review', 'processing'], true)): ?><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب عملیات <?= (int) $list['id'] ?>" value="<?php echo $list['id']; ?>"></label><?php endif; ?></td><?php endif; ?>
@@ -240,7 +242,7 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
                                 <td data-label="قیمت (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?= $display['amount_label'] ?></bdi><?php if ($display['show_currency']): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
                                 <td data-label="نوع عملیات" data-summary="1"><span class="badge <?= $display['kind_marker'] ?>"><?= $serviceEscape($display['kind_label']) ?></span></td>
                                 <td data-label="وضعیت ثبت‌شده">
-                                    <span class="fx-ops-badge" data-result="<?= $display['state_marker'] ?>"><?= $serviceEscape($display['state_label']) ?></span>
+                                    <span class="fx-ops-badge" data-result="<?= $display['state_marker'] ?>"><?= $serviceEscape($display['state_label']) ?></span><br><small class="text-muted" data-order-evidence="<?= $evidence['state'] ?>"><?= $serviceEscape($evidence['note']) ?></small>
                                     <?php if (in_array($list['type'], ['change_location', 'transfertouser'], true)):
                                         $move = json_decode((string) $list['value'], true);
                                         if (!empty($move['invoice_id'])): ?>
