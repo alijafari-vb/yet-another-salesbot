@@ -8,6 +8,7 @@ const { testCatalogDiscovery } = require('./exp-018-catalog-discovery.cjs');
 const { testSubscriptionContext } = require('./exp-019-subscription-context.cjs');
 const { testTicketListContext } = require('./exp-022-ticket-list-context.cjs');
 const { testHistoryReadContext } = require('./exp-023-history-read-context.cjs');
+const { testTrialReadContext } = require('./exp-024-trial-read-context.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -45,6 +46,15 @@ const experienceFailures = new Set();
 const subscriptionFailures = new Set();
 const ticketFailures = new Set();
 const historyReadFailures = new Set();
+const trialFailures = new Set();
+const trialPanels = [
+    { id: 'ir-first', name: 'تهران ویژه', available: true, limit_left: 1 },
+    { id: 'ir+second', name: 'تهران ویژه', available: true, limit_left: null },
+    { id: 'kr-24', name: 'کِرمان‌ ۲۴', available: true, limit_left: 0 },
+    { id: 'frankfurt', name: 'فرانکفورت' },
+    { id: 'skip-fixture', name: 'موقعیت خارج از دسترس', available: false, limit_left: 9 },
+    null,
+];
 let historyFixtureShrank = false;
 let ticketFixtureShrank = false;
 const ticketPages = [[
@@ -261,6 +271,25 @@ const server = createServer(async (request, response) => {
         } else if (action === 'ticket_thread' && scenario.has('ticket-context')) {
             const ticket = ticketPages.flat().find(ticket => ticket.tracking === data.t);
             payload = ticket && { department: 'پشتیبانی آزمایشی', ...ticket, messages: [] };
+        } else if (action === 'test_account_info' && scenario.has('trial-context')) {
+            const mode = scenario.get('trial-context');
+            if (mode === 'retry' && !trialFailures.has(mode)) {
+                trialFailures.add(mode);
+                response.writeHead(503, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false, msg: 'synthetic-private-upstream-trial-error' }));
+                return;
+            }
+            if (mode === 'unavailable' || mode === 'spent' || mode === 'phone') {
+                payload = { available: false, panels: trialPanels, limit_left: 0,
+                    reason: mode === 'spent' ? 'limit_reached' : mode === 'phone' ? 'verify_phone' : 'audience_restricted',
+                    reason_message: mode === 'unavailable' ? 'شرط آزمایشی <strong>عضویت</strong>' : '' };
+            } else {
+                const panels = mode === 'one' ? [trialPanels[4], trialPanels[1], null]
+                    : mode === 'fallback' ? [trialPanels[4], null] : trialPanels;
+                payload = { available: true, panels, limit_left: 6 };
+            }
+        } else if (action === 'test_account_create' && scenario.has('trial-context')) {
+            payload = { service: { username: 'synthetic-trial-only' } };
         } else if (action === 'ticket_departments') {
             payload = { items: [{ id: 1, name: 'پشتیبانی' }] };
         } else if (action === 'brand_info' && admin) {
@@ -1503,6 +1532,10 @@ async function captureExperience(browser, origin, folder) {
             await testHistoryReadContext(browser, origin, calls, process.env.EXP023_HISTORY_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP024_TRIAL_ONLY) {
+            await testTrialReadContext(browser, origin, calls, process.env.EXP024_TRIAL_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1686,6 +1719,7 @@ async function captureExperience(browser, origin, folder) {
         await testSubscriptionContext(browser, origin, calls);
         await testTicketListContext(browser, origin, calls);
         await testHistoryReadContext(browser, origin, calls);
+        await testTrialReadContext(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
