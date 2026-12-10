@@ -1,0 +1,5 @@
+# STABILIZATION-007 — independent implementation and executable evidence queue 8
+
+Baseline 4d0e56c6b44ae429058bf21fd3b303c26e3d47d0. Wave 7 both increments admitted (#68 and #69); all required checks passed. REL-012 covers tested InnoDB DML and cooperative deadlines, not CLI/mixed engines/DDL/load/final image. EXP-012 covers local admin settings search, not full B07. CORE-008 and REL-008 remain blocked; no retries, reassignment, bypass or deployment.
+
+Following owner request to continue, authorize four disjoint exact scopes only after protected SETUP-011 merge: CORE-013 raw term provenance helper without runtime consumers or unit/rounding policy; REL-013 native CLI backup/restore synthetic evidence; PLAT-013 offline storefront preview using synthetic data, not an accepted architecture or deployed route; EXP-013 local filter of the current loaded history page. No new financial policy, authentication, public resolver, payment behavior, schema, production data or deployment. Existing five required checks and A5 review remain mandatory; peer review independent of own task. Issue #50 mandatory; owner resumes sessions.
