@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Handlers;
 
 use CURLFile;
+use Faoxima\Orders\Pricing\PurchasePriceStages;
 use InvalidArgumentException;
 use ManagePanel;
 use PDOException;
@@ -126,7 +127,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
         if (\Faoxima\Orders\Pricing\CustomDuration::fx_custom_quote_context($panel, $fxKinds) !== null && !\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteTokenValid(\Faoxima\Api\Runtime\Input::string($this->data, 'fx_quote'), $panel, $fxKinds)) {
             $fxDisplayPrice = empty($customService)
-                ? \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount($product['price_product'], (int)($this->user['pricediscount'] ?? 0)), $panel, $fxKinds)
+                ? \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(PurchasePriceStages::quoteCheckAmount($product['price_product'], (int)($this->user['pricediscount'] ?? 0)), $panel, $fxKinds)
                 : $panel['_custom_quote_total'];
             $changed = \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiObj($fxDisplayPrice, \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, $fxKinds));
             if (!empty($customService)) {
@@ -143,9 +144,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
 
         $discount = (int)($this->user['pricediscount'] ?? 0);
         if ($discount !== 0) {
-            $discount = min(100, max(0, $discount));
-            $delta = ($product['price_product'] * $discount) / 100;
-            $product['price_product'] = $product['price_product'] - $delta;
+            $product['price_product'] = PurchasePriceStages::miniAppPersonalAmount($product['price_product'], $discount);
         }
 
         $discountCode = \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code');

@@ -2,6 +2,7 @@
 
 namespace Faoxima\Telegram\Handlers;
 
+use Faoxima\Orders\Pricing\PurchasePriceStages;
 use InvalidArgumentException;
 use PDO;
 use Throwable;
@@ -173,7 +174,7 @@ final class ConfirmPurchase
                 }
             } else {
                 $priceproduct = $info_product['price_product'];
-                $fxBuyCheckAmount = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount($priceproduct, $user['pricediscount']), $marzban_list_get, $fxBuyKinds);
+                $fxBuyCheckAmount = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(PurchasePriceStages::quoteCheckAmount($priceproduct, $user['pricediscount']), $marzban_list_get, $fxBuyKinds);
                 $fxBuyQuoteKey = \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteContextKey('buy', (string) $user['Processing_value_one']);
                 if (!\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteCheck($from_id, $fxBuyQuoteKey, $fxBuyCheckAmount, $marzban_list_get, $fxBuyKinds)) {
                     \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteStore($from_id, $fxBuyQuoteKey, $fxBuyCheckAmount, $marzban_list_get, $fxBuyKinds);
@@ -207,7 +208,7 @@ final class ConfirmPurchase
                 }
             }
             if (intval($user['pricediscount']) != 0) {
-                $result = ($priceproduct * $user['pricediscount']) / 100;
+                $result = PurchasePriceStages::personalDiscountDelta($priceproduct, $user['pricediscount']);
                 $priceproduct = $priceproduct - $result;
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
             }

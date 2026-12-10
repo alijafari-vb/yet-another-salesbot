@@ -11,8 +11,8 @@ use PDOException;
 
 final class CustomerCohortReport
 {
+    public const SHORT_OBSERVATION_DAYS = 7;
     public const OBSERVATION_DAYS = 30;
-    private const OBSERVATION_SECONDS = self::OBSERVATION_DAYS * 86400;
     // The existing application connection interprets legacy wall-clock values at +03:30.
     private const LEGACY_OFFSET_SECONDS = 12600;
 
@@ -28,12 +28,17 @@ final class CustomerCohortReport
         $observedUntil ??= time();
         $monthly = $from->diff($to)->days > 45;
         $rows = [];
+        $empty = ['registered' => 0, 'withEvidence' => 0, 'fullyObserved' => 0, 'mature' => [
+            self::SHORT_OBSERVATION_DAYS => ['registered' => 0, 'withEvidence' => 0],
+            self::OBSERVATION_DAYS => ['registered' => 0, 'withEvidence' => 0],
+        ]];
+        $totals = $empty;
         $boundaryTests = [];
         $boundaries = [];
         for ($start = $from; $start <= $to; $start = $end->modify('+1 day')) {
             $end = $monthly ? min($start->modify('last day of this month'), $to) : $start;
             $index = count($rows);
-            $rows[] = ['from' => $start, 'to' => $end, 'registered' => 0, 'withEvidence' => 0, 'fullyObserved' => 0];
+            $rows[] = ['from' => $start, 'to' => $end] + $empty;
             $boundaryTests[] = "WHEN r.registered_at < ? THEN $index";
             $boundaries[] = $end->modify('+1 day')->getTimestamp();
         }
@@ -49,41 +54,51 @@ final class CustomerCohortReport
             $invoiceTime = self::eventTime('i.time_sell');
             $registration = self::eventTime('u.register');
             $invoiceEligible = Statistics::rx_stats_historical_sale_predicate('i');
-            $window = self::OBSERVATION_SECONDS;
+            $shortDays = self::SHORT_OBSERVATION_DAYS;
+            $longDays = self::OBSERVATION_DAYS;
+            $shortWindow = $shortDays * 86400;
+            $longWindow = $longDays * 86400;
             $bucket = implode(' ', $boundaryTests);
-            $sql = "SELECT CASE $bucket END AS bucket_key,
-                    COUNT(*) AS registered,
-                    SUM(r.registered_at + $window <= ?) AS fully_observed,
-                    SUM(CASE WHEN EXISTS (
+            $evidence = static fn (string $until): string => "(EXISTS (
                         SELECT 1 FROM invoice_sales_history h
                         WHERE h.id_user = r.id AND BINARY h.id_user = BINARY r.id
                             AND h.name_product <> 'سرویس تست'
                             AND $historyTime >= r.registered_at
-                            AND $historyTime < LEAST(r.registered_at + $window, CAST(? AS SIGNED))"
+                            AND $historyTime < $until"
                             . $excludeManual('h') . "
                     ) OR EXISTS (
                         SELECT 1 FROM invoice i
                         WHERE i.id_user = r.id AND BINARY i.id_user = BINARY r.id
                             AND $invoiceEligible
                             AND $invoiceTime >= r.registered_at
-                            AND $invoiceTime < LEAST(r.registered_at + $window, CAST(? AS SIGNED))
+                            AND $invoiceTime < $until
                             AND NOT EXISTS (SELECT 1 FROM invoice_sales_history snapshot
                                 WHERE snapshot.id_invoice = i.id_invoice)"
-                            . $excludeManual('i') . "
-                    ) THEN 1 ELSE 0 END) AS with_evidence
+                            . $excludeManual('i') . '))';
+            $knownEvidence = $evidence("LEAST(r.registered_at + $longWindow, clock.observed_until)");
+            $shortEvidence = $evidence("r.registered_at + $shortWindow");
+            // Group by maturity so the legacy evidence count also supplies the mature 30-day numerator.
+            $sql = "SELECT CASE $bucket END AS bucket_key,
+                    CASE WHEN r.registered_at + $longWindow <= clock.observed_until THEN $longDays
+                        WHEN r.registered_at + $shortWindow <= clock.observed_until THEN $shortDays
+                        ELSE 0 END AS maturity,
+                    COUNT(*) AS registered,
+                    SUM(CASE WHEN $knownEvidence THEN 1 ELSE 0 END) AS with_evidence,
+                    SUM(CASE WHEN r.registered_at + $shortWindow <= clock.observed_until AND $shortEvidence
+                        THEN 1 ELSE 0 END) AS short_evidence
                 FROM (SELECT u.id, $registration AS registered_at FROM user u) r
+                CROSS JOIN (SELECT CAST(? AS SIGNED) AS observed_until) clock
                 WHERE r.id <> '' AND r.registered_at >= ? AND r.registered_at < ?
-                GROUP BY bucket_key";
+                GROUP BY bucket_key, maturity";
             $statement = $pdo->prepare($sql);
             $statement->execute([
-                ...$boundaries, $observedUntil, $observedUntil, $observedUntil,
+                ...$boundaries, $observedUntil,
                 $from->getTimestamp(), min($observedUntil, $boundaries[array_key_last($boundaries)]),
             ]);
             foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $result) {
                 $index = (int) $result['bucket_key'];
-                $rows[$index]['registered'] = (int) $result['registered'];
-                $rows[$index]['withEvidence'] = (int) $result['with_evidence'];
-                $rows[$index]['fullyObserved'] = (int) $result['fully_observed'];
+                self::addCounts($rows[$index], $result);
+                self::addCounts($totals, $result);
             }
         } catch (PDOException $error) {
             if (in_array((string) $error->getCode(), ['42S02', '42S22'], true)) {
@@ -92,12 +107,25 @@ final class CustomerCohortReport
             throw $error;
         }
 
-        $totals = [
-            'registered' => array_sum(array_column($rows, 'registered')),
-            'withEvidence' => array_sum(array_column($rows, 'withEvidence')),
-            'fullyObserved' => array_sum(array_column($rows, 'fullyObserved')),
-        ];
         return compact('rows', 'totals', 'monthly', 'observedUntil');
+    }
+
+    private static function addCounts(array &$bucket, array $result): void
+    {
+        $registered = (int) $result['registered'];
+        $evidence = (int) $result['with_evidence'];
+        $maturity = (int) $result['maturity'];
+        $bucket['registered'] += $registered;
+        $bucket['withEvidence'] += $evidence;
+        if ($maturity >= self::SHORT_OBSERVATION_DAYS) {
+            $bucket['mature'][self::SHORT_OBSERVATION_DAYS]['registered'] += $registered;
+            $bucket['mature'][self::SHORT_OBSERVATION_DAYS]['withEvidence'] += (int) $result['short_evidence'];
+        }
+        if ($maturity === self::OBSERVATION_DAYS) {
+            $bucket['fullyObserved'] += $registered;
+            $bucket['mature'][self::OBSERVATION_DAYS]['registered'] += $registered;
+            $bucket['mature'][self::OBSERVATION_DAYS]['withEvidence'] += $evidence;
+        }
     }
 
     private static function eventTime(string $column): string
