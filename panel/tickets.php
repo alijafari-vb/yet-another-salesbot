@@ -1,5 +1,8 @@
 <?php
 
+use Faoxima\Admin\Web\Pages\TicketInboxView;
+use Faoxima\Admin\Web\Support\Pagination;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'tickets.php';
 
@@ -99,6 +102,7 @@ unset($adminWebPage);
 $ticketReturn = array_filter(array_intersect_key($_GET, array_flip(['q', 'status', 'p', 'dpreset', 'ddays', 'dfrom', 'dto'])), 'is_string');
 $ticketListLink = 'tickets.php' . ($ticketReturn ? '?' . http_build_query($ticketReturn) : '');
 $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialchars('tickets.php?' . http_build_query(['t' => $tracking] + $extra + $ticketReturn), ENT_QUOTES, 'UTF-8');
+$inboxOverview = $viewT === '' ? TicketInboxView::build($tickets, $tkStatusOptions, $tkStatus, $tkQ, $tkDateKeep) : null;
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -208,6 +212,21 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
         .tk-reply-cancel:hover { color:var(--danger,#ef4444); }
 
         .tk-bulk-bar { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin-bottom:12px; }
+        .fx-ticket-inbox .invoice-overview.tk-inbox-overview { display:grid; gap:14px; }
+        .tk-inbox-overview h2, .tk-inbox-overview p, .tk-inbox-overview dl, .tk-inbox-overview dd { margin:0; }
+        .tk-inbox-overview h2 { font-size:1.04rem; }
+        .tk-inbox-overview p, .tk-inbox-overview dt { color:var(--text-muted); font-size:.84rem; }
+        .tk-inbox-overview__head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:start; gap:10px 24px; }
+        .tk-inbox-overview__head > div { min-width:0; }
+        .tk-inbox-overview__totals { display:flex; gap:8px 18px; flex-wrap:wrap; }
+        .tk-inbox-overview__totals dd, .tk-inbox-overview__counts dd { font-weight:700; font-variant-numeric:tabular-nums; }
+        .tk-inbox-overview__counts { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:8px; }
+        .tk-inbox-overview__counts > div { min-width:0; padding:8px 10px; border:1px solid var(--border-mid); border-radius:var(--radius-sm); background:var(--surface-2); }
+        .tk-inbox-overview__counts dd { font-size:1.12rem; }
+        .tk-inbox-overview__nav { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+        .tk-inbox-overview__nav .btn { min-block-size:44px; }
+        .tk-inbox-overview__nav .btn:focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
+        @media (max-width:560px) { .tk-inbox-overview__counts { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
     </style>
 </head>
 <body class="fx-tickets">
@@ -240,24 +259,40 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
 
             <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_flash_html(); ?>
 
-            <div class="invoice-overview">
-                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'); ?></span><div><span><?php echo $tkFilterActive ? 'تیکت‌های مطابق فیلتر' : 'کل تیکت‌های ثبت‌شده'; ?></span><strong><?php echo strtr(number_format((int)$tkPg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?><small>تیکت</small></strong></div></div>
-                <div class="invoice-overview__detail"><span>وضعیت انتخاب‌شده</span><b><?php echo htmlspecialchars($tkStatusActive ? $tkStatusOptions[$tkStatus] : 'همهٔ وضعیت‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($tkDf['active'] ? $tkDf['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <?php if ($tkStatus === 'unanswered'): ?><a href="tickets.php?status=all" class="btn btn-outline btn-sm invoice-reset">همهٔ تیکت‌ها</a>
-                <?php elseif ($tkFilterActive): ?><a href="tickets.php?status=all" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
-            </div>
+            <section class="invoice-overview tk-inbox-overview" aria-labelledby="tk-inbox-overview-title">
+                <header class="tk-inbox-overview__head">
+                    <div>
+                        <h2 id="tk-inbox-overview-title">وضعیت تیکت‌های این صفحه</h2>
+                        <p>نمای پیش‌فرض صندوق، تیکت‌های پاسخ‌نداده است.</p>
+                    </div>
+                    <dl class="tk-inbox-overview__totals">
+                        <div><dt>کل نتایج این نما</dt><dd><?= Pagination::fx_persian_num(number_format((int) $tkPg['total'])) ?> تیکت</dd></div>
+                        <div><dt>بازهٔ نمایش</dt><dd><?= htmlspecialchars($tkDf['active'] ? $tkDf['label'] : 'تمام تاریخ‌ها', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></dd></div>
+                    </dl>
+                </header>
+                <dl class="tk-inbox-overview__counts">
+                    <?php foreach ($tkStatusOptions as $key => $label): ?>
+                        <div><dt><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></dt><dd><?= Pagination::fx_persian_num($inboxOverview['counts'][$key]) ?></dd></div>
+                    <?php endforeach; ?>
+                </dl>
+                <nav class="tk-inbox-overview__nav" aria-label="نمای وضعیت تیکت‌ها">
+                    <?php foreach ($inboxOverview['links'] as $link): ?>
+                        <a class="btn <?= $link['current'] ? 'btn-primary' : 'btn-outline' ?>" href="<?= htmlspecialchars($link['url'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"<?= $link['current'] ? ' aria-current="page"' : '' ?>><?= htmlspecialchars($link['label'], ENT_QUOTES, 'UTF-8') ?></a>
+                    <?php endforeach; ?>
+                    <?php if ($tkQ !== '' || $tkDf['active']): ?>
+                        <a href="tickets.php?status=all" class="btn btn-outline">پاک‌کردن همهٔ فیلترها</a>
+                    <?php endif; ?>
+                </nav>
+            </section>
 
             <details class="wrapper fx-page-list fx-filter-drawer fx-page-tickets fx-ticket-inbox">
                 <summary class="fx-filter-drawer__summary">
                     <span class="fx-filter-drawer__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('filter', 'svg-icon'); ?></span>
-                    <span class="fx-filter-drawer__text"><strong>جستجو و فیلترها</strong><small>جستجو، وضعیت و بازهٔ زمانی</small></span>
+                    <span class="fx-filter-drawer__text"><strong>جستجو و فیلترها</strong><small>جستجو و بازهٔ زمانی</small></span>
                     <span class="fx-filter-drawer__action"><span class="fx-filter-drawer__show">نمایش فیلترها</span><span class="fx-filter-drawer__hide">بستن فیلترها</span></span>
                     <span class="fx-filter-drawer__chevron" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('chevron-down', 'svg-icon'); ?></span>
                 </summary>
             <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('tickets.php', $tkQ, array_merge(['status' => $tkStatus !== '' ? $tkStatus : null], $tkDateKeep), 'جستجو در کد پیگیری، آیدی کاربر یا متن پیام…'); ?>
-
-            <?php echo \Faoxima\Admin\Web\Support\StatusFilter::fx_status_filter_ui('tickets.php', $tkStatusOptions, $tkStatus, array_merge(['q' => $tkQ !== '' ? $tkQ : null], $tkDateKeep)); ?>
 
             <?php $fxFd = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_parts('tickets.php', $tkFilterParams, $__hdr_can_manage_subscriptions && $tkFilterActive ? (int)$tkPg['total'] : 0, $tkFilterCriteria); ?>
             <?php echo \Faoxima\Admin\Web\Support\DateFilter::fx_date_filter_ui('tickets.php', '', ['q' => $tkQ !== '' ? $tkQ : null, 'status' => $tkStatus !== '' ? $tkStatus : null], '', $fxFd['button'], $fxFd['form'], true); ?>

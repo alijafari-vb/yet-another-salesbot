@@ -4820,6 +4820,21 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .support-page .empty > .ico{ width:37px; height:37px; margin-bottom:10px; color:var(--accent-bright); }
 .support-page .empty h3{ margin:7px 0 10px; font-size:17px; }
 .support-page .empty p{ margin:0; font-size:11px; line-height:1.9; }
+.ticket-list-page :is(.tk-page-filter,.tk-ticket-row,#tk-pager,#tk-filter-empty)[hidden]{ display:none; }
+.ticket-list-page #tk-list-status{ margin:0; color:var(--ui-text-muted); font-size:12px; }
+.ticket-list-page #tk-list:empty{ display:none; }
+.ticket-list-page .tk-page-filter{ display:grid; gap:var(--ui-space-sm); }
+.ticket-list-page .tk-page-filter p{ margin:0; color:var(--ui-text-muted); font-size:12px; }
+.tk-page-filter-options{ display:flex; flex-wrap:wrap; gap:6px; }
+.ticket-list-page .tk-page-filter-options .btn{ min-block-size:var(--ui-control-min-block); border-radius:999px; }
+.ticket-list-page .tk-page-filter-options [aria-pressed="true"]{
+    border-color:var(--accent-bright); color:var(--ui-text); background:var(--accent-soft); font-weight:700;
+}
+.ticket-list-page #tk-pager [aria-disabled="true"]{ color:var(--ui-text-muted); opacity:.55; cursor:default; }
+.ticket-list-page .pager-info{ align-self:center; font-size:12px; }
+.ticket-list-page .empty .btn{ inline-size:fit-content; margin:var(--ui-space-sm) auto 0; }
+.ticket-list-page #tk-list-title:focus-visible{ outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset); }
+.ticket-list-page #tk-pager .ico:dir(ltr){ transform:scaleX(-1); }
 .support-form-heading{ display:flex; align-items:center; gap:12px; padding:18px; margin-bottom:17px; border:1px solid var(--border-strong); border-radius:19px; background:radial-gradient(ellipse at top right,var(--accent-soft),transparent 85%),var(--surface-2); }
 .support-form-heading h1{ margin:0 0 6px; font-size:20px; }
 .support-form-heading p{ margin:0; font-size:10px; color:var(--text-muted); line-height:1.9; }
