@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 approved architecture foundations milestone 10",
+  "phase": "P1-P2 approved architecture read integration milestone 11",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5389,7 +5389,7 @@
       "id": "CORE-025",
       "role": "A1",
       "branch": "agent/a1/CORE-025",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5430,7 +5430,7 @@
       "id": "REL-025",
       "role": "A2",
       "branch": "agent/a2/REL-025",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5475,7 +5475,7 @@
       "id": "PLAT-025",
       "role": "A3",
       "branch": "agent/a3/PLAT-025",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5516,7 +5516,7 @@
       "id": "EXP-025",
       "role": "A4",
       "branch": "agent/a4/EXP-025",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5552,7 +5552,163 @@
       "card": "docs/coordination/tasks/EXP-025.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-026",
+      "role": "A1",
+      "branch": "agent/a1/CORE-026",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-002.md",
+        "docs/coordination/handoffs/CORE-025.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Catalog/CatalogReadView.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Api/Handlers/ServicesHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Keyboard/CatalogKeyboard.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Orders/Quotes/QuoteReadView.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-026-catalog-read-view.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-026.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-026.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-026",
+      "role": "A2",
+      "branch": "agent/a2/REL-026",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-002.md",
+        "docs/coordination/handoffs/REL-025.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Events/TransactionalInbox.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/rel-026-inbox-schema.sql",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-026-event-inbox.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-026-contract-parity.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-026.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-026.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-026",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-026",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-002.md",
+        "docs/coordination/handoffs/PLAT-025.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Storefront/LegacyPublicBrandAdapter.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Core/Storefront/StorePublicationBinding.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-026-legacy-public-brand.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-026.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-026.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-026",
+      "role": "A4",
+      "branch": "agent/a4/EXP-026",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-002.md",
+        "docs/coordination/handoffs/EXP-025.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/storefront/storefront-read-controller.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/storefront/storefront-view.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/storefront.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/fixtures/exp-026-storefront-read.html",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-026-storefront-read.cjs",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-026.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-026.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Milestone 9 admitted; owner explicitly accepted the bounded architecture direction after BATCH-021. Milestone 10 first implementation slices active only after protected SETUP-021 merge. Remaining policy and release decisions open."
+  "note": "Milestone 10 admitted; milestone 11 read-side integration and durable shared regression active only after protected SETUP-022 merge. ARCHITECTURE-001 unchanged; remaining policy/release decisions open."
 }
