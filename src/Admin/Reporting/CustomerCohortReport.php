@@ -63,20 +63,20 @@ final class CustomerCohortReport
                         SELECT 1 FROM invoice_sales_history h
                         WHERE h.id_user = r.id AND BINARY h.id_user = BINARY r.id
                             AND h.name_product <> 'سرویس تست'
-                            AND $historyTime >= r.registered_at
-                            AND $historyTime < $until"
+                            AND $historyTime BETWEEN r.registered_at AND ($until)"
                             . $excludeManual('h') . "
                     ) OR EXISTS (
                         SELECT 1 FROM invoice i
                         WHERE i.id_user = r.id AND BINARY i.id_user = BINARY r.id
                             AND $invoiceEligible
-                            AND $invoiceTime >= r.registered_at
-                            AND $invoiceTime < $until
+                            AND $invoiceTime BETWEEN r.registered_at AND ($until)
                             AND NOT EXISTS (SELECT 1 FROM invoice_sales_history snapshot
                                 WHERE snapshot.id_invoice = i.id_invoice)"
                             . $excludeManual('i') . '))';
-            $knownEvidence = $evidence("LEAST(r.registered_at + $longWindow, clock.observed_until)");
-            $shortEvidence = $evidence("r.registered_at + $shortWindow");
+            // All admitted timestamps are whole seconds. An inclusive upper bound avoids parsing each sale twice.
+            $knownEvidence = $evidence("LEAST(r.registered_at + $longWindow - 1, clock.observed_through)");
+            $shortEvidence = $evidence("r.registered_at + $shortWindow - 1");
+            // DECIMAL can represent the second before the minimum signed observation cutoff.
             // Group by maturity so the legacy evidence count also supplies the mature 30-day numerator.
             $sql = "SELECT CASE $bucket END AS bucket_key,
                     CASE WHEN r.registered_at + $longWindow <= clock.observed_until THEN $longDays
@@ -87,12 +87,12 @@ final class CustomerCohortReport
                     SUM(CASE WHEN r.registered_at + $shortWindow <= clock.observed_until AND $shortEvidence
                         THEN 1 ELSE 0 END) AS short_evidence
                 FROM (SELECT u.id, $registration AS registered_at FROM user u) r
-                CROSS JOIN (SELECT CAST(? AS SIGNED) AS observed_until) clock
-                WHERE r.id <> '' AND r.registered_at >= ? AND r.registered_at < ?
+                CROSS JOIN (SELECT CAST(? AS SIGNED) AS observed_until, CAST(? AS DECIMAL(20, 0)) - 1 AS observed_through) clock
+                WHERE r.id <> '' AND r.registered_at BETWEEN CAST(? AS SIGNED) AND (CAST(? AS DECIMAL(20, 0)) - 1)
                 GROUP BY bucket_key, maturity";
             $statement = $pdo->prepare($sql);
             $statement->execute([
-                ...$boundaries, $observedUntil,
+                ...$boundaries, $observedUntil, $observedUntil,
                 $from->getTimestamp(), min($observedUntil, $boundaries[array_key_last($boundaries)]),
             ]);
             foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $result) {
