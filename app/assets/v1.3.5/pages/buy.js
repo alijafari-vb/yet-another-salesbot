@@ -7,6 +7,7 @@ import { hapticImpact, hapticNotify, showConfirm, getInitDataUnsafe } from '../t
 import { getBuyDraft, setBuyDraft, clearBuyDraft } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
 import { showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=1';
 import {
     fmtNum, renderMethodCard, handleInitResult, resolveWalletChoice, walletBreakdownHtml, inlinePaymentSummaryHtml,
 } from '../payment-ui.js?v=0.0.76';
@@ -31,6 +32,11 @@ const allowedUsers = (plan) => fmtSymbolicLimit(plan)
     || (plan.ip_limit_guard_active ? fmtIpLimit(plan.ip_limit) : null);
 const deviceLimit = (plan) => plan.hwid_limit_supported && Number(plan.hwid_limit) > 0
     ? `${plan.hwid_limit} دستگاه` : null;
+const reviewQuote = (plan) => ({
+    estimate: fmtPrice(plan.price),
+    connections: plan.custom && plan.ip_limit > 0 ? planNumber.format(plan.ip_limit) : null,
+    tariff: plan.duration_pricing ? `${planNumber.format(plan.price_per_gb)} تومان` : null,
+});
 
 
 let _successModulePromise = null;
@@ -98,7 +104,7 @@ const STEP_DETAILS = [
     { title: 'انتخاب دسته‌بندی', text: 'یک دسته را انتخاب کنید یا همهٔ پلن‌ها را ببینید.', ico: 'fileText' },
     { title: 'انتخاب مدت اشتراک', text: 'با انتخاب مدت، پلن‌های همان بازه نمایش داده می‌شوند.', ico: 'calendar' },
     { title: 'انتخاب پلن', text: 'حجم، مدت و قیمت را پیش از انتخاب بررسی کنید.', ico: 'box' },
-    { title: 'بررسی سفارش', text: 'جزئیات اشتراک و مبلغ پرداخت را بررسی کنید.', ico: 'checkCircle' },
+    { title: 'بررسی سفارش' },
 ];
 
 export async function buy(view) {
@@ -109,6 +115,7 @@ export async function buy(view) {
     function render() {
         const restoreFocus = view.contains(document.activeElement);
         const detail = STEP_DETAILS[step];
+        const title = `<h1 id="buy-step-title" class="journey-title" tabindex="-1">${detail.title}</h1>`;
         const firstStep = draft.panelAutoSelected && draft.panel ? 1 : 0;
         view.innerHTML = `
             <article class="buy-shell" aria-label="خرید اشتراک">
@@ -125,11 +132,11 @@ export async function buy(view) {
                         return `<li class="${state}" ${current}><span class="buy-step-dot">${dot}</span><span>${escapeHtml(item.label)}</span></li>`;
                     }).join('')}
                 </ol>
-                <section class="buy-hero journey-panel">
-                    <div class="buy-hero-copy"><h1 id="buy-step-title" class="journey-title" tabindex="-1">${detail.title}</h1><p>${detail.text}</p></div>
+                ${step === 4 ? `<header class="purchase-review-intro">${title}</header>` : `<section class="buy-hero journey-panel">
+                    <div class="buy-hero-copy">${title}<p>${detail.text}</p></div>
                     <div class="buy-orbit" aria-hidden="true"><span class="buy-orbit-ring"></span><span class="buy-orbit-core">${icon(detail.ico)}</span><span class="buy-orbit-spark">${icon('check')}</span></div>
-                </section>
-                ${draft.panel ? `<div class="buy-selection" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}${draft.product ? `<span>${icon('box')} ${escapeHtml(fmtGb(draft.product.traffic_gb))}</span>` : ''}</div>` : ''}
+                </section>`}
+                ${draft.panel && step < 4 ? `<div class="buy-selection" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}</div>` : ''}
                 <div id="buy-step-host" class="buy-content" data-step="${STEPS[step].key}"></div>
             </article>
         `;
@@ -578,10 +585,9 @@ export async function buy(view) {
         }
     }
 
-    async function renderConfirmStep(host) {
+    function renderConfirmStep(host, initialPhase = 'ready') {
         const p = draft.product || {};
-        const users = allowedUsers(p);
-        const devices = deviceLimit(p);
+        const restoreFocus = host.contains(document.activeElement);
         const showUsername = !!draft.panel?.is_username;
         const usernameRequired = !!draft.panel?.is_username_required;
         const usernameRandom = !!draft.panel?.is_username_random;
@@ -589,18 +595,11 @@ export async function buy(view) {
 
         host.innerHTML = `
             ${backRow('بازگشت')}
-            <div class="buy-list-heading"><h2>خلاصهٔ سفارش</h2><span>جزئیات اشتراک انتخابی تو</span></div>
-
-            <div class="card buy-order-card" style="padding:16px">
-                <div class="kv"><span class="kv-label">${icon('pin')} موقعیت</span><span class="kv-value">${escapeHtml(draft.panel.name)}</span></div>
-                <div class="kv"><span class="kv-label">${icon('box')} حجم</span><span class="kv-value">${escapeHtml(fmtGb(p.traffic_gb))}</span></div>
-                <div class="kv"><span class="kv-label">${icon('calendar')} مدت زمان</span><span class="kv-value">${escapeHtml(fmtDays(p.time_days))}</span></div>
-                ${users ? `<div class="kv"><span class="kv-label">${icon('users')} تعداد کاربر مجاز</span><span class="kv-value">${escapeHtml(users)}</span></div>` : ''}
-                ${(p.custom && Number(p.ip_limit) > 0) ? `<div class="kv"><span class="kv-label">${icon('users')} سقف IP هم‌زمان</span><span class="kv-value">${planNumber.format(p.ip_limit)}</span></div>` : ''}
-                ${devices ? `<div class="kv"><span class="kv-label">${icon('mobileDevice')} محدودیت دستگاه</span><span class="kv-value">${escapeHtml(devices)}</span></div>` : ''}
-                ${p.duration_pricing ? `<div class="kv"><span class="kv-label">تعرفه هر گیگابایت</span><span class="kv-value" id="buy-tariff">${planNumber.format(p.price_per_gb)} تومان</span></div>` : ''}
-                <div class="kv"><span class="kv-label">${icon('wallet')} مبلغ قابل پرداخت</span><span class="kv-value gold" id="buy-price">${escapeHtml(fmtPrice(p.price))}</span></div>
-            </div>
+            ${purchaseReviewHtml({
+                name: catalogPlanName(p.name) || planTitle(p.traffic_gb, p.time_days),
+                location: draft.panel.name, traffic: fmtGb(p.traffic_gb), duration: fmtDays(p.time_days),
+                users: allowedUsers(p), devices: deviceLimit(p), ...reviewQuote(p),
+            })}
 
             ${showUsername ? `
                 <div class="form-row mt-md">
@@ -624,18 +623,12 @@ export async function buy(view) {
                 <input id="buy-discount" type="text" autocomplete="off" placeholder="در صورت داشتن کد تخفیف وارد کنید" maxlength="60" />
             </div>
 
-            <button class="btn btn-primary btn-block mt-md" id="do-purchase">
-                <span>پرداخت و ساخت اشتراک</span>
-                <span class="arrow">${icon('select', 'class="ico"')}</span>
-            </button>
-            <p class="muted mono mt-sm" style="font-size:11px;text-align:center">با کلیک روی دکمه بالا، مبلغ از کیف پول شما کسر خواهد شد.</p>
-
-            <!-- Host containers used by the inline payment branch when
-                 the wallet balance is short of the service price. They
-                 stay empty until the server returns requires_payment=true. -->
+            ${purchaseReviewActionHtml()}
             <div id="inline-pay-host" class="mt-md"></div>
         `;
         wireBackBtn(host);
+        const review = mountPurchaseReview(host, initialPhase);
+        if (restoreFocus) host.querySelector('#purchase-review-title').focus();
 
         host.querySelector('#gen-random-username')?.addEventListener('click', () => {
             const $input = host.querySelector('#custom-username');
@@ -650,8 +643,9 @@ export async function buy(view) {
             }
         });
 
-        const $btn = host.querySelector('#do-purchase');
+        const $btn = review.button;
         $btn.addEventListener('click', async () => {
+            if (!$btn.isConnected || $btn.getAttribute('aria-disabled') === 'true') return;
             const customUsername = host.querySelector('#custom-username')?.value?.trim() || '';
             const customNote = host.querySelector('#custom-note')?.value?.trim() || '';
             const discountCode = host.querySelector('#buy-discount')?.value?.trim() || '';
@@ -668,38 +662,36 @@ export async function buy(view) {
             }
 
             if (p.custom) {
-                $btn.disabled = true;
+                review.setPhase('quoting');
                 try {
                     const quoted = await call('custom_price', { params: {
                         country_id: draft.panel.id, traffic_gb: String(draft.customService.traffic_gb),
                         time_days: String(draft.customService.time_days), discount_code: discountCode,
                     } });
+                    if (!$btn.isConnected) return;
                     p.price = Number(quoted.obj.price);
                     p.fx_quote = quoted.obj.fx_quote || '';
                     p.price_per_gb = quoted.obj.price_per_gb;
                     p.duration_pricing = quoted.obj.duration_pricing;
                     p.ip_limit = Number(quoted.obj.ip_limit) || 0;
-                    const shownPrice = host.querySelector('#buy-price');
-                    if (shownPrice) shownPrice.textContent = fmtPrice(p.price);
-                    const shownTariff = host.querySelector('#buy-tariff');
-                    if (shownTariff) {
-                        shownTariff.textContent = `${planNumber.format(p.price_per_gb)} تومان`;
-                        shownTariff.parentElement.hidden = !p.duration_pricing;
-                    }
+                    review.updateQuote(reviewQuote(p));
                 } catch (err) {
+                    if (!$btn.isConnected) return;
+                    review.setPhase('quote-error');
                     toast(err.message || 'خطا در محاسبه قیمت', 'error');
                     return;
-                } finally {
-                    $btn.disabled = false;
                 }
             }
 
+            review.setPhase('confirming');
             const connectionLimit = p.custom && p.ip_limit > 0 ? `\nسقف IP هم‌زمان: ${planNumber.format(p.ip_limit)}` : '';
-            const ok = await showConfirm(`آیا از خرید «${planTitle(p.traffic_gb, p.time_days)}» با مبلغ ${fmtPrice(p.price)} مطمئن هستید؟${p.duration_pricing ? `\nتعرفهٔ هر گیگ ${planNumber.format(p.price_per_gb)} تومان` : ''}${connectionLimit}`);
-            if (!ok) return;
-
-            $btn.disabled = true;
-            $btn.innerHTML = `<span class="spinner"></span><span>در حال پردازش...</span>`;
+            const ok = await showConfirm(`آیا از خرید «${planTitle(p.traffic_gb, p.time_days)}» با مبلغ ${fmtPrice(p.price)} مطمئن هستید؟${p.duration_pricing ? `\nتعرفهٔ هر گیگ ${planNumber.format(p.price_per_gb)} تومان` : ''}${connectionLimit}`).catch(() => false);
+            if (!$btn.isConnected) return;
+            if (!ok) {
+                review.setPhase('ready');
+                return;
+            }
+            review.setPhase('submitting');
 
             try {
                 const body = {
@@ -734,15 +726,11 @@ export async function buy(view) {
                     const ready = await resolveWalletChoice($ckHost, res, call);
                     if (!ready) {
                         if ($ckHost) $ckHost.innerHTML = '';
-                        $btn.disabled = false;
-                        $btn.innerHTML = `<span>پرداخت و ساخت اشتراک</span><span class="arrow">${icon('select', 'class="ico"')}</span>`;
+                        review.setPhase('ready');
                         return;
                     }
+                    review.setPhase('payment');
                     renderInlinePayment(host, ready);
-
-
-                    $btn.disabled = true;
-                    $btn.innerHTML = `<span>در انتظار پرداخت کسری</span>`;
                     return;
                 }
 
@@ -780,7 +768,7 @@ export async function buy(view) {
                     if (data.obj.duration_pricing != null) p.duration_pricing = data.obj.duration_pricing;
                     setBuyDraft(draft);
                     toast(`${msg} مبلغ جدید: ${fmtPrice(p.price)}`, 'warn', 7000);
-                    renderConfirmStep(host);
+                    renderConfirmStep(host, 'price-changed');
                     return;
                 }
 
@@ -792,13 +780,11 @@ export async function buy(view) {
                     const readyErr = await resolveWalletChoice($ckHostErr, payload, call);
                     if (!readyErr) {
                         if ($ckHostErr) $ckHostErr.innerHTML = '';
-                        $btn.disabled = false;
-                        $btn.innerHTML = `<span>پرداخت و ساخت اشتراک</span><span class="arrow">${icon('select', 'class="ico"')}</span>`;
+                        review.setPhase('ready');
                         return;
                     }
+                    review.setPhase('payment');
                     renderInlinePayment(host, readyErr);
-                    $btn.disabled = true;
-                    $btn.innerHTML = `<span>در انتظار پرداخت کسری</span>`;
                     return;
                 }
 
@@ -811,14 +797,12 @@ export async function buy(view) {
 
                     toast('موجودی شما کافی نیست — یک روش پرداخت انتخاب کنید', 'warn', 5000);
                     setTimeout(() => { window.location.hash = '#/recharge'; }, 800);
-                    $btn.disabled = false;
-                    $btn.innerHTML = `<span>پرداخت و ساخت اشتراک</span><span class="arrow">${icon('select', 'class="ico"')}</span>`;
+                    review.setPhase('payment-needed');
                     return;
                 }
 
                 toast(err.message || 'خطا در ساخت اشتراک', 'error', 5000);
-                $btn.disabled = false;
-                $btn.innerHTML = `<span>پرداخت و ساخت اشتراک</span><span class="arrow">${icon('select', 'class="ico"')}</span>`;
+                review.setPhase('purchase-error');
             }
         });
     }
@@ -827,6 +811,9 @@ export async function buy(view) {
     async function renderInlinePayment(host, pay) {
         const $inline = host.querySelector('#inline-pay-host');
         if (!$inline) return;
+        const focused = document.activeElement;
+        const walletSubmitBlurred = focused === document.body && $inline.querySelector('[data-ck="confirm"]:disabled');
+        const restoreFocus = focused === host.querySelector('#do-purchase') || $inline.contains(focused) || walletSubmitBlurred;
 
         const amountDue = Number(pay.amount_due || 0);
         const username = String(pay.username || '');
@@ -844,6 +831,11 @@ export async function buy(view) {
                 <div id="pay-result-host"></div>
             </div>
         `;
+        if (restoreFocus) {
+            const heading = $inline.querySelector('.direct-checkout-heading h3');
+            heading.tabIndex = -1;
+            heading.focus();
+        }
 
 
         let methods = [];
