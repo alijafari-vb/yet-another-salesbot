@@ -26,6 +26,7 @@ const planTitle = (volume, days) => {
 };
 
 const catalogPlanName = (name) => String(name ?? '').trim().replace(/^پیش[\s\u200c-]*فرض(?:\s+|$)/u, '');
+const catalogPrice = (value) => value == null || value === '' ? '—' : fmtPrice(value);
 const allowedUsers = (plan) => fmtSymbolicLimit(plan)
     || (plan.ip_limit_guard_active ? fmtIpLimit(plan.ip_limit) : null);
 const deviceLimit = (plan) => plan.hwid_limit_supported && Number(plan.hwid_limit) > 0
@@ -385,7 +386,8 @@ export async function buy(view) {
                     return;
                 }
                 target.innerHTML = `
-                    <div class="list mt-sm buy-catalog">
+                    <div class="catalog-discovery-slot"></div>
+                    <div class="list mt-sm buy-catalog" id="buy-catalog-results">
                         ${list.map((p) => {
                             const name = catalogPlanName(p.name);
                             const users = allowedUsers(p);
@@ -402,14 +404,20 @@ export async function buy(view) {
                                     </div>
                                 </div>
                                 <div class="plan-price">
-                                    <span class="amt">${escapeHtml(fmtPrice(p.price))}</span>
+                                    <span class="amt">${escapeHtml(catalogPrice(p.price))}</span>
                                 </div>
                             </button>
                           </div>
                         `; }).join('')}
                     </div>
                 `;
-                target.querySelectorAll('.plan').forEach((btn) => {
+                const catalog = target.querySelector('.buy-catalog');
+                const rows = Array.from(catalog.children, (element, index) => ({
+                    element,
+                    button: element.firstElementChild,
+                    plan: list[index],
+                }));
+                rows.forEach(({ button: btn }) => {
                     btn.addEventListener('click', () => {
                         hapticImpact('medium');
                         draft.product = {
@@ -431,21 +439,23 @@ export async function buy(view) {
                         persistAndNext();
                     });
                 });
-                const catalog = target.querySelector('.buy-catalog');
-                import('../catalog-compare.js?v=1').then(({ mountCatalogCompare }) => {
+                const comparison = import('../catalog-compare.js?v=2')
+                    .catch(error => console.warn('[buy] catalog comparison unavailable', error));
+                const discovery = import('../catalog-discovery.js?v=1')
+                    .catch(error => console.warn('[buy] catalog discovery unavailable', error));
+                Promise.all([comparison, discovery]).then(([compare, discover]) => {
                     if (!catalog.isConnected || request !== modeRequest) return;
-                    mountCatalogCompare(catalog, (index) => {
-                        const plan = list[index];
-                        return {
-                            name: catalogPlanName(plan.name) || planTitle(plan.traffic_gb, plan.time_days),
-                            price: plan.price == null || plan.price === '' ? '—' : fmtPrice(plan.price),
-                            traffic: fmtGb(plan.traffic_gb),
-                            duration: fmtDays(plan.time_days),
-                            users: allowedUsers(plan),
-                            devices: deviceLimit(plan),
-                        };
-                    });
-                }).catch((error) => console.warn('[buy] catalog comparison unavailable', error));
+                    const refreshComparison = compare?.mountCatalogCompare(catalog, rows, plan => ({
+                        name: catalogPlanName(plan.name) || planTitle(plan.traffic_gb, plan.time_days),
+                        price: catalogPrice(plan.price),
+                        traffic: fmtGb(plan.traffic_gb),
+                        duration: fmtDays(plan.time_days),
+                        users: allowedUsers(plan),
+                        devices: deviceLimit(plan),
+                    }));
+                    discover?.mountCatalogDiscovery(target.querySelector('.catalog-discovery-slot'), catalog, rows,
+                        () => refreshComparison?.());
+                }).catch(error => console.warn('[buy] catalog controls unavailable', error));
             } catch (err) {
                 if (request === modeRequest) showReadError(target, err, () => renderCatalog(target));
             } finally {
