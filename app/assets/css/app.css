@@ -2154,8 +2154,13 @@ body{
 [data-theme="light"] .plan-price .amt{ color:var(--accent-ink); }
 .plan-price .unit{ color:var(--text-dim); }
 
-.section-title{ color:var(--accent-bright); }
-[data-theme="light"] .section-title{ color:var(--accent-ink); }
+.section-title{ color:var(--ui-text, var(--text)); }
+:where(.section-title) > .ico:not(:where(.ico-accent, .ico-muted, .ico-danger, .ico-warn, .ico-success)){
+  color:var(--accent-bright);
+}
+:where([data-theme="light"] .section-title) > .ico:not(:where(.ico-accent, .ico-muted, .ico-danger, .ico-warn, .ico-success)){
+  color:var(--accent-ink);
+}
 .section-headline{ letter-spacing:-0.2px; }
 
 .buy-progress-seg{ background:var(--border-strong, var(--border)); }
@@ -2287,7 +2292,15 @@ body{
 .btn-accent > .ico-leading, .btn-ghost > .ico-leading{ width:36px; height:36px; padding:8px; box-sizing:border-box; margin-inline-end:12px; border-radius:11px; color:#f3f6ff; background:var(--accent); border:1px solid var(--border-strong); box-shadow:none; }
 .tab{ border-radius:16px; }
 .tab.is-active{ background:var(--accent); color:var(--on-accent); box-shadow:none; }
-.tab.is-active span{ color:var(--on-accent); }
+/* Back the label with a theme surface while the active pill keeps its brand color. */
+.tab.is-active > span{
+  color:var(--ui-text, var(--text));
+  background:var(--ui-surface, var(--surface));
+  box-shadow:0 0 0 2px var(--ui-surface, var(--surface));
+  border-radius:3px;
+  text-decoration:underline;
+  text-underline-offset:2px;
+}
 .tab.is-active::before{ display:none; }
 .plan, .pay-card, .list-item, .theme-tile, .action-tile{ border:1px solid var(--border); border-radius:16px; box-shadow:none; }
 .form-row input, .form-row textarea, .input-mono{ border:1px solid var(--border); border-radius:14px; }
@@ -4420,7 +4433,7 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .crypto-heading-icon .ico{ width:25px; height:25px; }
 .crypto-heading h1{ margin:6px 0 0; font-size:20px; line-height:1.7; }
 .crypto-body{ min-width:0; padding:20px; }
-.crypto-page .section-title{ display:flex; align-items:center; gap:7px; margin:0 0 12px; font-size:12px; text-align:start; color:var(--accent-bright); }
+.crypto-page .section-title{ display:flex; align-items:center; gap:7px; margin:0 0 12px; font-size:12px; text-align:start; }
 .crypto-page .section-title .ico{ width:18px; height:18px; }
 .crypto-body > p.muted{ line-height:1.9; font-size:11px !important; }
 .crypto-page .list{ gap:10px; }
