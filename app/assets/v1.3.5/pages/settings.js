@@ -4,6 +4,7 @@ import { call } from '../api.js?v=0.0.53';
 import { getToken } from '../state.js';
 import { toast } from '../utils.js?v=0.0.52';
 import { applyBrand } from '../brand.js?v=0.0.52';
+import { mountBrandPreview, normalizeHex } from '../brand-preview.js';
 import { applyColor, applyMode, getUserMode, THEMES as ACCENT_THEMES } from '../theme.js?v=0.0.52';
 
 const THEME_NAMES = {
@@ -11,11 +12,6 @@ const THEME_NAMES = {
     yellow: 'زرد', green: 'سبز', orange: 'نارنجی',
 };
 const THEMES = ACCENT_THEMES.map((t) => ({ ...t, name: THEME_NAMES[t.key] || t.key }));
-
-function normalizeHex(s) {
-    const m = /^#?([0-9a-fA-F]{6})$/.exec(String(s == null ? '' : s).trim());
-    return m ? ('#' + m[1].toLowerCase()) : null;
-}
 
 function globalMode() {
     try {
@@ -198,11 +194,14 @@ function wireSettingsSearch(host) {
     });
     clear.addEventListener('click', reset);
     filter();
+    return reset;
 }
 
 function renderAdminPanel(host, brand) {
     const accent = globalAccent();
-    const curHex = normalizeHex(accent) || THEMES.find(t => t.key === accent)?.color || normalizeHex(brand.accent) || THEMES.find(t => t.key === brand.accent)?.color || THEMES.find(t => t.key === 'purple').color;
+    const curHex = normalizeHex(brand.accent) || THEMES.find(t => t.key === brand.accent)?.color
+        || normalizeHex(accent) || THEMES.find(t => t.key === accent)?.color || THEMES.find(t => t.key === 'purple').color;
+    brand = { ...brand, mark: brand.mark ?? '', title: brand.title ?? '', accent: curHex };
 
     const tiles = THEMES.map((t) => `
         <button class="theme-tile ${normalizeHex(t.color) === normalizeHex(curHex) ? 'is-active' : ''}" data-accent="${t.color}" type="button" aria-label="${escapeAttr(t.name)}" aria-pressed="${normalizeHex(t.color) === normalizeHex(curHex)}">
@@ -224,10 +223,10 @@ function renderAdminPanel(host, brand) {
         </div>
         <div id="settings-categories">
         <section class="settings-color-card" data-settings-category><div class="settings-section-heading"><div><h2 data-settings-label tabindex="-1">رنگ اصلی</h2><p>رنگ ذخیره‌شده برای همهٔ کاربران اعمال می‌شود.</p></div></div>
-        <div class="settings-preview" aria-label="پیش‌نمایش رنگ"><div class="settings-preview-top"><span>${icon('wallet')}</span><div><b>پیش‌نمایش ظاهر</b><small>رنگ دکمه‌ها، آیکون‌ها و حاشیه‌ها</small></div><span class="settings-preview-pill">نمونه</span></div><div class="settings-preview-bottom"><span class="settings-preview-bar"></span><span class="settings-preview-button">${icon('check')} ادامه</span></div></div>
         <div class="theme-grid" id="accent-grid">${tiles}</div>
         <div class="settings-custom-color"><label for="accent-hex" data-settings-label>رنگ دلخواه <span>کد HEX</span></label><div><input id="accent-native" type="color" value="${escapeAttr(curHex)}" aria-label="انتخاب رنگ دلخواه" /><input id="accent-hex" type="text" maxlength="7" placeholder="#7c5cff" value="${escapeAttr(curHex)}" class="input-mono" dir="ltr" spellcheck="false" aria-describedby="accent-status" /></div></div>
-        <div class="settings-save-row"><span id="accent-status" role="status">رنگ فعلی مینی‌اپ</span><button id="accent-save" type="button" class="btn btn-primary">${icon('check')}<span class="accent-save-label">ذخیره رنگ</span></button></div></section>
+        <div class="settings-save-row"><span id="accent-status" role="status">رنگ ذخیره‌شده</span><button id="accent-save" type="button" class="btn btn-primary">${icon('check')}<span class="accent-save-label">ذخیره رنگ</span></button></div>
+        <button id="open-brand-preview" type="button" class="btn btn-ghost mt-sm">دیدن پیش‌نمایش برند</button></section>
         <details class="settings-accordion" data-settings-category><summary><span>${icon('bell')}</span><div><b data-settings-label>اعلان به کاربران</b><small data-settings-label>ارسال و مدیریت پیام‌های عمومی</small></div>${icon('chevronDown')}</summary><div id="admin-notification-host" class="settings-accordion-body"></div></details>
         <details class="settings-accordion" data-settings-category><summary><span>${icon('user')}</span><div><b data-settings-label>نام و نشان مینی‌اپ</b><small data-settings-label>عنوان، حروف نشان و تصویر لوگو</small></div>${icon('chevronDown')}</summary><div id="admin-brand-host" class="settings-accordion-body"></div></details>
         </div>
@@ -238,38 +237,64 @@ function renderAdminPanel(host, brand) {
     const $native = host.querySelector('#accent-native');
     const $save = host.querySelector('#accent-save');
     const $saveLabel = $save.querySelector('.accent-save-label');
-    let savedHex = curHex;
     const $status = host.querySelector('#accent-status');
 
+    const brandHost = host.querySelector('#admin-brand-host');
+    const brandSection = brandHost.closest('details');
+    const fields = renderBrandFields(brandHost, brand, renderPreview);
+    const preview = mountBrandPreview(brandHost.querySelector('.brand-preview-panel'), {
+        mode: brand.mode || globalMode(),
+        onReset: () => {
+            fields.mark.value = brand.mark;
+            fields.title.value = brand.title;
+            chooseAccent(brand.accent);
+        },
+    });
+
+    function renderPreview() {
+        const draftColor = normalizeHex($hex.value);
+        const mark = fields.mark.value;
+        const title = fields.title.value;
+        const dirty = mark !== brand.mark || title !== brand.title || draftColor !== brand.accent;
+        preview.render({ ...brand, mark, title, accent: draftColor || brand.accent }, dirty);
+    }
+
     function setPending(hex) {
-        const norm = normalizeHex(hex);
-        if (!norm) return;
-        $status.textContent = norm === savedHex ? 'رنگ فعلی مینی‌اپ' : 'پیش‌نمایش؛ هنوز ذخیره نشده';
-        $hex.removeAttribute('aria-invalid');
-        applyColor(norm);
-        $hex.value = norm;
-        try { $native.value = norm; } catch (_) {  }
-        grid.querySelectorAll('[data-accent]').forEach((b) => {
-            const match = normalizeHex(b.dataset.accent) === norm;
-            b.classList.toggle('is-active', match);
-            b.setAttribute('aria-pressed', String(match));
-            const c = b.querySelector('svg'); if (c) c.remove();
-            if (match) b.insertAdjacentHTML('beforeend', icon('check', 'class="ico ico-accent"'));
-        });
+        const color = normalizeHex(hex);
+        $status.textContent = color === brand.accent ? 'رنگ ذخیره‌شده'
+            : color ? 'رنگ پیش‌نویس هنوز ذخیره نشده' : 'تا ورود رنگ معتبر، رنگ ذخیره‌شده در پیش‌نمایش دیده می‌شود';
+        if (color) $hex.removeAttribute('aria-invalid');
+        else $hex.setAttribute('aria-invalid', 'true');
+        if (color) $native.value = color;
+        for (const tile of grid.querySelectorAll('[data-accent]')) {
+            const active = tile.dataset.accent.toLowerCase() === color;
+            if (tile.classList.contains('is-active') === active) continue;
+            tile.classList.toggle('is-active', active);
+            tile.setAttribute('aria-pressed', String(active));
+            if (active) tile.insertAdjacentHTML('beforeend', icon('check', 'class="ico ico-accent"'));
+            else tile.querySelector('svg')?.remove();
+        }
+        renderPreview();
+    }
+
+    function chooseAccent(color) {
+        $hex.value = color;
+        setPending(color);
     }
 
     grid.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-accent]');
         if (!btn) return;
         hapticImpact('light');
-        setPending(btn.dataset.accent);
+        chooseAccent(btn.dataset.accent);
     });
-    $native.addEventListener('input', () => setPending($native.value));
-    $hex.addEventListener('input', () => { const n = normalizeHex($hex.value); if (n) setPending(n); });
+    $native.addEventListener('input', () => chooseAccent($native.value));
+    $hex.addEventListener('input', () => setPending($hex.value));
 
     $save.addEventListener('click', async () => {
         if ($save.disabled) return;
-        const norm = normalizeHex($hex.value);
+        const entered = $hex.value;
+        const norm = normalizeHex(entered);
         if (!norm) { $hex.setAttribute('aria-invalid', 'true'); $status.textContent = 'کد رنگ شش‌رقمی معتبر وارد کن؛ مثلاً #7c5cff'; $hex.focus(); return; }
         const old = $saveLabel.textContent;
         $save.disabled = true;
@@ -278,9 +303,14 @@ function renderAdminPanel(host, brand) {
             const res = await call('brand_save', { method: 'POST', body: { accent: norm }, timeoutMs: 15000 });
             const o = res?.obj || {};
             const saved = normalizeHex(o.accent) || norm;
-            savedHex = saved;
-            setPending(saved);
-            $status.textContent = 'برای همهٔ کاربران ذخیره شد';
+            brand.accent = saved;
+            applyColor(saved);
+            if ($hex.value === entered) {
+                chooseAccent(saved);
+                $status.textContent = 'برای همهٔ کاربران ذخیره شد';
+            } else {
+                setPending($hex.value);
+            }
             try {
                 const raw = localStorage.getItem('faoxima.brand');
                 const cache = raw ? JSON.parse(raw) : {};
@@ -303,9 +333,14 @@ function renderAdminPanel(host, brand) {
         }
     });
 
-    wireSettingsSearch(host);
+    const clearSearch = wireSettingsSearch(host);
+    host.querySelector('#open-brand-preview').addEventListener('click', () => {
+        if (brandSection.hidden) clearSearch();
+        brandSection.open = true;
+        preview.focus();
+    });
     renderNotificationSection(host.querySelector('#admin-notification-host'));
-    renderBrandFields(host.querySelector('#admin-brand-host'), brand);
+    renderPreview();
 }
 
 function fmtRemainingHours(expiresAt) {
@@ -501,65 +536,58 @@ async function renderNotificationSection(host) {
     });
 }
 
-function renderBrandFields(host, brand) {
-    if (!host) return;
+function renderBrandFields(host, brand, onChange) {
     host.innerHTML = `
-        <p class="section-title">${icon('settings')} برند مینی‌اپ</p>
-        <p class="muted" style="font-size:13px">نشانِ نوار بالای مینی‌اپ. تصویر آپلودی به‌صورت خودکار به اندازه‌ی مناسب درآورده می‌شود.</p>
-
-        <div class="row-spread mt-md" style="gap:10px;align-items:center">
-            <div id="brand-logo-preview" style="width:64px;height:64px;border-radius:14px;background:var(--accent);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--on-accent);font-weight:700;flex-shrink:0">
-                ${brand.avatar_state === 'custom'
-                    ? `<img src="${escapeAttr(brand.logo_url)}" alt="logo" style="width:100%;height:100%;object-fit:cover" />`
-                    : `<span id="brand-mark-preview-text">${escapeHtml(brand.mark || 'M')}</span>`}
+        <div class="brand-editor-layout">
+            <div class="brand-editor-fields">
+                <div class="form-row">
+                    <label class="muted" for="brand-mark-input">حروف نشان (۱ تا ۲ کاراکتر)</label>
+                    <input id="brand-mark-input" type="text" maxlength="2" placeholder="M" dir="auto" />
+                </div>
+                <div class="form-row">
+                    <label class="muted" for="brand-title-input">عنوان برند در کنار نشان (۱ تا ۱۰ کاراکتر)</label>
+                    <input id="brand-title-input" type="text" maxlength="10" placeholder="مثلاً Faoxima" dir="auto" />
+                </div>
+                <button id="brand-save-btn" type="button" class="btn btn-primary btn-block mt-sm">
+                    ${icon('check', 'class="ico ico-leading"')}
+                    <span class="brand-save-label">ذخیره نشان</span>
+                </button>
             </div>
-            <div class="form-row" style="flex:1;margin:0">
-                <label class="muted" style="font-size:12px" for="brand-mark-input">حروف نشان (۱ تا ۲ کاراکتر)</label>
-                <input id="brand-mark-input" type="text" maxlength="2" placeholder="M" value="${escapeAttr(brand.mark || '')}" />
+            <section class="brand-preview-panel" aria-labelledby="brand-preview-title"></section>
+        </div>
+        <div class="brand-editor-logo">
+            <h3>لوگو (اختیاری)</h3>
+            <p class="muted">انتخاب تصویر یا حذف لوگو فوراً تغییر را ذخیره می‌کند.</p>
+            <div class="brand-editor-logo-actions">
+                <input id="brand-logo-file" type="file" accept="image/*" hidden />
+                <button id="brand-logo-pick" type="button" class="btn btn-ghost">
+                    ${icon('download', 'class="ico ico-leading"')}
+                    <span>انتخاب تصویر</span>
+                </button>
+                <button id="brand-logo-clear" type="button" class="btn btn-ghost" hidden>
+                    ${icon('close', 'class="ico ico-leading"')}
+                    <span>حذف لوگو</span>
+                </button>
             </div>
+            <p class="muted mt-sm">PNG/JPG/WebP — حداکثر ۴ مگابایت. اندازهٔ نهایی ۲۵۶×۲۵۶ پیکسل.</p>
         </div>
-        <div class="form-row mt-sm">
-            <label class="muted" style="font-size:12px" for="brand-title-input">عنوان برند در کنار نشان (۱ تا ۱۰ کاراکتر)</label>
-            <input id="brand-title-input" type="text" maxlength="10" placeholder="مثلاً Faoxima" value="${escapeAttr(brand.title || '')}" />
-        </div>
-        <button id="brand-save-btn" type="button" class="btn btn-primary btn-block mt-sm">
-            ${icon('check', 'class="ico ico-leading"')}
-            <span class="brand-save-label">ذخیره نشان</span>
-        </button>
-
-        <p class="section-title mt-md">لوگو (اختیاری)</p>
-        <div class="row-spread" style="gap:10px;align-items:center">
-            <input id="brand-logo-file" type="file" accept="image/*" style="display:none" />
-            <button id="brand-logo-pick" type="button" class="btn btn-ghost btn-block">
-                ${icon('download', 'class="ico ico-leading"')}
-                <span>انتخاب تصویر</span>
-            </button>
-            ${brand.avatar_state === 'custom' || brand.avatar_state === 'default' ? `
-            <button id="brand-logo-clear" type="button" class="btn btn-ghost btn-block">
-                ${icon('close', 'class="ico ico-leading"')}
-                <span>حذف لوگو</span>
-            </button>` : ''}
-        </div>
-        <p class="muted mono mt-sm" style="font-size:11px">PNG/JPG/WebP — حداکثر ۴ مگابایت. اندازه نهایی ۲۵۶×۲۵۶ پیکسل.</p>
     `;
 
     const $mark = host.querySelector('#brand-mark-input');
     const $title = host.querySelector('#brand-title-input');
-    const $preview = host.querySelector('#brand-logo-preview');
     const $save = host.querySelector('#brand-save-btn');
     const $saveLabel = $save.querySelector('.brand-save-label');
-
-    function updateMarkPreview(value) {
-        if (brand.avatar_state === 'custom') return;
-        $preview.innerHTML = `<span id="brand-mark-preview-text">${escapeHtml(value || 'M')}</span>`;
-    }
-
-    $mark.addEventListener('input', () => updateMarkPreview($mark.value.trim()));
+    $mark.value = brand.mark;
+    $title.value = brand.title;
+    $mark.addEventListener('input', onChange);
+    $title.addEventListener('input', onChange);
 
     $save.addEventListener('click', async () => {
         if ($save.disabled) return;
-        const mark = ($mark.value || '').trim();
-        const title = ($title.value || '').trim();
+        const enteredMark = $mark.value;
+        const enteredTitle = $title.value;
+        const mark = enteredMark.trim();
+        const title = enteredTitle.trim();
         if (title.length < 1 || title.length > 10) {
             toast('عنوان برند باید بین ۱ تا ۱۰ کاراکتر باشد', 'error', 3000);
             return;
@@ -570,10 +598,12 @@ function renderBrandFields(host, brand) {
         try {
             const res = await call('brand_save', { method: 'POST', body: { mark, title }, timeoutMs: 15000 });
             const obj = res?.obj || {};
-            brand.mark = obj.mark || mark;
-            brand.title = obj.title || title;
-            applyBrand(obj);
-            updateMarkPreview(brand.mark);
+            brand.mark = obj.mark ?? mark;
+            brand.title = obj.title ?? title;
+            if ($mark.value === enteredMark) $mark.value = brand.mark;
+            if ($title.value === enteredTitle) $title.value = brand.title;
+            applyBrand(brand);
+            onChange();
             hapticNotify('success');
             toast(obj.message || 'نشان ذخیره شد', 'success', 2500);
         } catch (err) {
@@ -587,6 +617,49 @@ function renderBrandFields(host, brand) {
 
     const $file = host.querySelector('#brand-logo-file');
     const $pick = host.querySelector('#brand-logo-pick');
+    const $pickLabel = $pick.querySelector('span');
+    const $clear = host.querySelector('#brand-logo-clear');
+    let writingLogo = false;
+
+    function updateLogoControls() {
+        $clear.hidden = !['custom', 'default'].includes(brand.avatar_state);
+    }
+
+    async function saveLogo(file) {
+        if (writingLogo) return;
+        writingLogo = true;
+        const button = file ? $pick : $clear;
+        const moveFocus = button === document.activeElement;
+        const oldLabel = $pickLabel.textContent;
+        $pick.disabled = $clear.disabled = true;
+        if (file) $pickLabel.textContent = 'در حال آپلود…';
+        try {
+            const form = new FormData();
+            if (file) form.append('logo', file);
+            else form.append('clear', '1');
+            const obj = await uploadBrandLogoForm(form);
+            for (const key of ['avatar_state', 'logo_url', 'is_default_logo', 'has_custom_logo']) {
+                if (Object.hasOwn(obj, key)) brand[key] = obj[key];
+            }
+            applyBrand(brand);
+            updateLogoControls();
+            onChange();
+            if (file) hapticNotify('success');
+            toast(file ? obj.message || 'لوگو ذخیره شد' : 'لوگو حذف شد', 'success', file ? 2500 : 2000);
+        } catch (err) {
+            if (file) hapticNotify('error');
+            toast(err.message || (file ? 'خطا در آپلود لوگو' : 'خطا در حذف لوگو'), 'error', 4000);
+        } finally {
+            writingLogo = false;
+            $pick.disabled = $clear.disabled = false;
+            $pickLabel.textContent = oldLabel;
+            if (moveFocus && host.isConnected && document.activeElement === document.body) {
+                (button.hidden ? $pick : button).focus();
+            }
+        }
+    }
+
+    updateLogoControls();
     $pick.addEventListener('click', () => $file.click());
     $file.addEventListener('change', async () => {
         const f = $file.files && $file.files[0];
@@ -596,47 +669,11 @@ function renderBrandFields(host, brand) {
             $file.value = '';
             return;
         }
-        await uploadLogo(host, f, brand);
+        await saveLogo(f);
         $file.value = '';
     });
-
-    const $clear = host.querySelector('#brand-logo-clear');
-    if ($clear) {
-        $clear.addEventListener('click', async () => {
-            try {
-                const fd = new FormData();
-                fd.append('clear', '1');
-                const obj = await uploadBrandLogoForm(fd);
-                applyBrand(obj);
-                renderBrandFields(host, obj);
-                toast('لوگو حذف شد', 'success', 2000);
-            } catch (err) {
-                toast(err.message || 'خطا در حذف لوگو', 'error', 4000);
-            }
-        });
-    }
-}
-
-async function uploadLogo(host, file, brand) {
-    const $pick = host.querySelector('#brand-logo-pick');
-    const $oldLabel = $pick && $pick.querySelector('span');
-    const old = $oldLabel ? $oldLabel.textContent : '';
-    if ($pick) { $pick.disabled = true; }
-    if ($oldLabel) { $oldLabel.textContent = 'در حال آپلود…'; }
-    try {
-        const fd = new FormData();
-        fd.append('logo', file);
-        const obj = await uploadBrandLogoForm(fd);
-        applyBrand(obj);
-        renderBrandFields(host, obj);
-        hapticNotify('success');
-        toast(obj.message || 'لوگو ذخیره شد', 'success', 2500);
-    } catch (err) {
-        hapticNotify('error');
-        toast(err.message || 'خطا در آپلود لوگو', 'error', 4000);
-        if ($pick) $pick.disabled = false;
-        if ($oldLabel) $oldLabel.textContent = old;
-    }
+    $clear.addEventListener('click', () => saveLogo(null));
+    return { mark: $mark, title: $title };
 }
 
 async function uploadBrandLogoForm(formData) {
