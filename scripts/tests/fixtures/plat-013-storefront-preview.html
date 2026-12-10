@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="light" data-brand="neutral">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>Offline storefront preview</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --canvas: #f3f5f0;
+            --surface: #ffffff;
+            --text: #17231d;
+            --muted: #47574e;
+            --border: #c9d4cb;
+            --active: #e4eee6;
+            --tint: #e4eee6;
+            --on-tint: #254e3b;
+            --ring: #1b6348;
+            --brand-accent: #50665a;
+            font-family: system-ui, Tahoma, sans-serif;
+        }
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --canvas: #111915;
+            --surface: #1d2922;
+            --text: #f4f6ed;
+            --muted: #bdc9bf;
+            --border: #485c50;
+            --active: #344a3d;
+            --tint: #2d4539;
+            --on-tint: #d7f0e2;
+            --ring: #acf0ce;
+        }
+        :root[data-brand="amber"] {
+            --canvas: #f8f2e9;
+            --border: #d7c8b3;
+            --tint: #f7e8d1;
+            --on-tint: #713e18;
+        }
+        :root[data-theme="dark"][data-brand="amber"] {
+            --canvas: #1b1713;
+            --surface: #2a221c;
+            --text: #f7efe5;
+            --muted: #d1c1b1;
+            --border: #5b4b3b;
+            --active: #493529;
+            --tint: #50351e;
+            --on-tint: #ffe2af;
+            --ring: #ffd18b;
+        }
+        :root[data-brand="jade"] {
+            --tint: #dbeee2;
+            --on-tint: #194d37;
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        body { margin: 0; background: var(--canvas); color: var(--text); line-height: 1.65; }
+        .frame { width: min(1120px, 100%); margin-inline: auto; padding: 18px clamp(14px, 4vw, 42px) 48px; }
+        .controls {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 14px 28px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 14px 16px;
+        }
+        .controls strong { font-size: .96rem; }
+        .preview-note { margin: 2px 0 0; color: var(--muted); font-size: .85rem; }
+        .control-groups, .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+        .control-groups { gap: 8px 16px; }
+        button {
+            min-block-size: 44px;
+            padding: 6px 12px;
+            color: var(--text);
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            font: 600 .85rem/1.3 system-ui, Tahoma, sans-serif;
+            cursor: pointer;
+        }
+        button[aria-pressed="true"] { background: var(--active); border-color: var(--text); }
+        button:focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+        .hero {
+            position: relative;
+            isolation: isolate;
+            overflow: hidden;
+            display: grid;
+            align-content: center;
+            min-block-size: 245px;
+            margin-block: 22px 0;
+            padding: clamp(24px, 5vw, 52px);
+            border: 1px solid var(--border);
+            border-block-start: 4px solid var(--brand-accent);
+            border-radius: 26px;
+            background-color: var(--surface);
+        }
+        .hero::after {
+            position: absolute;
+            z-index: -1;
+            content: "";
+            inset-inline-end: -8%;
+            inset-block-start: -58%;
+            inline-size: min(43%, 380px);
+            aspect-ratio: 1;
+            opacity: .46;
+            border-radius: 50%;
+            background: repeating-radial-gradient(circle, transparent 0 17px, var(--border) 18px 19px, transparent 20px 34px);
+        }
+        .mark {
+            display: grid;
+            place-items: center;
+            inline-size: 58px;
+            block-size: 58px;
+            border-radius: 17px;
+            color: var(--on-tint);
+            background: var(--tint);
+            font-size: 1.6rem;
+            font-weight: 750;
+        }
+        h1, h2, h3 { margin: 0; line-height: 1.35; }
+        h1 { margin-block-start: 14px; font-size: clamp(1.9rem, 5vw, 3.3rem); overflow-wrap: anywhere; }
+        .intro { max-inline-size: 42ch; margin-block: 8px 0; color: var(--muted); }
+        .catalog { margin-block-start: 32px; }
+        .catalog h2 { margin-block-end: 14px; font-size: 1.35rem; }
+        .offer-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 237px), 1fr));
+            gap: 14px;
+            padding: 0;
+            margin: 0;
+            list-style: none;
+        }
+        .offer {
+            display: grid;
+            grid-template-rows: auto auto 1fr auto;
+            align-items: start;
+            gap: 12px;
+            block-size: 100%;
+            padding: 20px;
+            border: 1px solid var(--border);
+            border-radius: 17px;
+            background: var(--surface);
+        }
+        .offer-tag {
+            justify-self: start;
+            border-radius: 999px;
+            padding: 3px 10px;
+            color: var(--on-tint);
+            background: var(--tint);
+            font-size: .84rem;
+            font-weight: 650;
+        }
+        .offer h3 { font-size: 1.16rem; }
+        .offer-description { margin: 0; color: var(--muted); }
+        .offer dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 4px 0 0; padding-block-start: 12px; border-block-start: 1px solid var(--border); }
+        .offer dt { color: var(--muted); font-size: .85rem; }
+        .offer dd { margin: 3px 0 0; font-weight: 680; overflow-wrap: anywhere; }
+        .visually-hidden {
+            position: absolute;
+            clip-path: inset(50%);
+            inline-size: 1px;
+            block-size: 1px;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+        @media (max-width: 425px) {
+            .hero::after { opacity: .25; }
+            .hero { border-radius: 20px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="frame">
+        <header class="controls" lang="en" dir="ltr">
+            <div>
+                <strong>Offline storefront preview</strong>
+                <p class="preview-note">Synthetic data. Visual choices are non-binding.</p>
+            </div>
+            <div class="control-groups">
+                <div class="choices" role="group" aria-label="Storefront example">
+                    <button type="button" data-preview="amber" lang="fa" dir="rtl" aria-pressed="false">کهربا</button>
+                    <button type="button" data-preview="jade" aria-pressed="false">Jade</button>
+                    <button type="button" data-preview="neutral" aria-label="Unavailable preview" aria-pressed="false">Unavailable</button>
+                </div>
+                <div class="choices" role="group" aria-label="Theme preview">
+                    <button type="button" data-mode="light" aria-pressed="false">Light</button>
+                    <button type="button" data-mode="dark" aria-pressed="false">Dark</button>
+                </div>
+            </div>
+        </header>
+        <p id="preview-announcement" class="visually-hidden" role="status" aria-atomic="true"></p>
+        <main aria-labelledby="store-name">
+            <div class="hero">
+                <span id="store-mark" class="mark" aria-hidden="true" hidden></span>
+                <h1 id="store-name">Storefront unavailable</h1>
+                <p id="store-intro" class="intro">No storefront information is available for this example.</p>
+            </div>
+            <section id="catalog" class="catalog" aria-labelledby="catalog-title" hidden>
+                <h2 id="catalog-title"></h2>
+                <ul id="offer-grid" class="offer-grid" role="list"></ul>
+            </section>
+        </main>
+    </div>
+    <template id="offer-template">
+        <li>
+            <article class="offer">
+                <span class="offer-tag"></span>
+                <h3></h3>
+                <p class="offer-description"></p>
+                <dl>
+                    <div><dt></dt><dd></dd></div>
+                    <div><dt></dt><dd></dd></div>
+                </dl>
+            </article>
+        </li>
+    </template>
+    <script>
+        'use strict';
+
+        // Fixed examples of the proposed PLAT-009 projection and separate display strings.
+        const examples = {
+            amber: {
+                store: {
+                    schema_version: 1, store_id: 'store-fixture-amber', brand_revision: 'brand-fixture-a2',
+                    locale: 'fa', direction: 'rtl', name: 'فروشگاه کهربا', short_label: 'کهربا',
+                    theme: { mode: 'dark', accent: '#d49b58' }, logo: { kind: 'initials', mark: 'ک' }, support: null,
+                },
+                catalog: {
+                    title: 'طرح‌های نمونه', intro: 'سه طرح نمایشی با جزئیات ساختگی برای نمونهٔ فارسی.',
+                    term: 'دورهٔ نمونه', allowance: 'سهمیهٔ نمونه',
+                    offers: [
+                        { name: 'آغاز کهربا', label: 'سبک', description: 'برای یک مسیر کوتاه در نمونهٔ فروشگاه.', term: 'دورهٔ آفتاب', allowance: 'یک پیمانه' },
+                        { name: 'گام کهربا', label: 'منظم', description: 'برای نمایش یک انتخاب با جزئیات بیشتر.', term: 'دورهٔ سپیده', allowance: 'دو پیمانه' },
+                        { name: 'گسترهٔ کهربا', label: 'گسترده', description: 'برای نمایش طرحی با نام و سهمیهٔ متفاوت.', term: 'دورهٔ افق', allowance: 'سه پیمانه' },
+                    ],
+                },
+            },
+            jade: {
+                store: {
+                    schema_version: 1, store_id: 'store-fixture-jade', brand_revision: 'brand-fixture-b1',
+                    locale: 'en', direction: 'ltr', name: 'Jade Store', short_label: 'Jade',
+                    theme: { mode: 'light', accent: '#397456' }, logo: { kind: 'initials', mark: 'J' }, support: null,
+                },
+                catalog: {
+                    title: 'Sample plans', intro: 'Three invented plans for the English storefront example.',
+                    term: 'Sample term', allowance: 'Sample allowance',
+                    offers: [
+                        { name: 'Jade Starter', label: 'Light use', description: 'A small bundle for a short visit.', term: 'Fern interval', allowance: 'One bundle' },
+                        { name: 'Jade Trail', label: 'Regular use', description: 'A balanced option for an extended visit.', term: 'Grove interval', allowance: 'Two bundles' },
+                        { name: 'Jade Canopy', label: 'Extended use', description: 'A larger bundle with a different example term.', term: 'Canopy interval', allowance: 'Three bundles' },
+                    ],
+                },
+            },
+        };
+        const root = document.documentElement;
+        const main = document.querySelector('main');
+        const heading = document.querySelector('#store-name');
+        const intro = document.querySelector('#store-intro');
+        const mark = document.querySelector('#store-mark');
+        const catalog = document.querySelector('#catalog');
+        const catalogTitle = document.querySelector('#catalog-title');
+        const grid = document.querySelector('#offer-grid');
+        const template = document.querySelector('#offer-template');
+        const announcement = document.querySelector('#preview-announcement');
+        const brandButtons = [...document.querySelectorAll('[data-preview]')];
+        const themeButtons = [...document.querySelectorAll('[data-mode]')];
+
+        function setTheme(mode) {
+            root.dataset.theme = mode;
+            for (const button of themeButtons) {
+                button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+            }
+        }
+
+        function renderOffer(offer, labels, index) {
+            const node = template.content.cloneNode(true);
+            const title = node.querySelector('h3');
+            const terms = node.querySelectorAll('dt');
+            const values = node.querySelectorAll('dd');
+            title.id = `offer-${index}-title`;
+            title.textContent = offer.name;
+            node.querySelector('article').setAttribute('aria-labelledby', title.id);
+            node.querySelector('.offer-tag').textContent = offer.label;
+            node.querySelector('.offer-description').textContent = offer.description;
+            terms[0].textContent = labels.term;
+            terms[1].textContent = labels.allowance;
+            values[0].textContent = offer.term;
+            values[1].textContent = offer.allowance;
+            return node;
+        }
+
+        function showPreview(key) {
+            const { store, catalog: sampleCatalog } = examples[key] ?? {};
+            root.lang = store?.locale ?? 'en';
+            root.dir = store?.direction ?? 'ltr';
+            root.dataset.brand = key;
+            root.style.setProperty('--brand-accent', store?.theme.accent ?? '#50665a');
+            setTheme(store?.theme.mode ?? 'light');
+            for (const button of brandButtons) {
+                button.setAttribute('aria-pressed', String(button.dataset.preview === key));
+            }
+
+            catalog.hidden = !store;
+            if (store) {
+                main.dataset.storeId = store.store_id;
+                main.dataset.brandRevision = store.brand_revision;
+                heading.textContent = store.name;
+                intro.textContent = sampleCatalog.intro;
+                mark.textContent = store.logo.mark;
+                mark.hidden = false;
+                catalogTitle.textContent = sampleCatalog.title;
+                grid.replaceChildren(...sampleCatalog.offers.map((offer, index) => renderOffer(offer, sampleCatalog, index)));
+            } else {
+                delete main.dataset.storeId;
+                delete main.dataset.brandRevision;
+                heading.textContent = 'Storefront unavailable';
+                intro.textContent = 'No storefront information is available for this example.';
+                mark.textContent = '';
+                mark.hidden = true;
+                catalogTitle.textContent = '';
+                grid.replaceChildren();
+            }
+            announcement.textContent = heading.textContent;
+        }
+
+        for (const button of brandButtons) button.addEventListener('click', () => showPreview(button.dataset.preview));
+        for (const button of themeButtons) button.addEventListener('click', () => setTheme(button.dataset.mode));
+        showPreview('amber');
+    </script>
+</body>
+</html>
