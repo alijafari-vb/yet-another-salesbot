@@ -2,9 +2,7 @@
 
 namespace Faoxima\Telegram\Keyboard;
 
-use Faoxima\Orders\Catalog\OfferPresentation;
-use Faoxima\Orders\Pricing\CatalogDisplayPrice;
-use Faoxima\Services\Subscriptions\RawPlanTerms;
+use Faoxima\Orders\Catalog\CatalogReadView;
 use PDO;
 
 final class CatalogKeyboard
@@ -63,17 +61,16 @@ final class CatalogKeyboard
             }
 
 
-            $amount = CatalogDisplayPrice::forTelegram($result, $fxPanelRow, $agentFilter, $pricediscount);
+            $view = CatalogReadView::forTelegram($result, $fxPanelRow, $agentFilter, $pricediscount, $statusshowprice == "onshowprice");
             $callbackToken = trim((string)($result['code_product'] ?? ''));
             $callbackData = "{$datakeyboard}{$callbackToken}{$valuetow}";
             if ($callbackToken === '' || strlen($callbackData) > 64) {
                 $callbackToken = 'pid:' . (string)($result['id'] ?? '');
                 $callbackData = "{$datakeyboard}{$callbackToken}{$valuetow}";
             }
-            $terms = OfferPresentation::telegramTerms(RawPlanTerms::fromRow($result), $statusshowprice == "onshowprice");
             if ($statusshowprice == "onshowprice") {
-                [$volume, $duration] = $terms;
-                $price = number_format((float) $amount) . ' تومان';
+                [$volume, $duration] = $view['terms'];
+                $price = number_format((float) $view['amount']) . ' تومان';
                 $product['inline_keyboard'][] = [
                     ['text' => $volume, 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
                     ['text' => $duration, 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':duration'],
@@ -81,7 +78,7 @@ final class CatalogKeyboard
                 ];
             } else {
                 $product['inline_keyboard'][] = [
-                    ['text' => $terms[0], 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
+                    ['text' => $view['terms'][0], 'callback_data' => $callbackData, '_rxcolor' => 'product:' . $result['id'] . ':name'],
                 ];
             }
         }
