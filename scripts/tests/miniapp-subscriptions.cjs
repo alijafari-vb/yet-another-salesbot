@@ -6,6 +6,7 @@ const { chromium } = require('playwright');
 const { testCatalogCompare } = require('./exp-017-catalog-compare.cjs');
 const { testCatalogDiscovery } = require('./exp-018-catalog-discovery.cjs');
 const { testSubscriptionContext } = require('./exp-019-subscription-context.cjs');
+const { testTicketListContext } = require('./exp-022-ticket-list-context.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -41,6 +42,17 @@ const liveProof = launchData(transferUser, 'plisiopaid_tracking-order');
 const verifyCalls = [];
 const experienceFailures = new Set();
 const subscriptionFailures = new Set();
+const ticketFailures = new Set();
+let ticketFixtureShrank = false;
+const ticketPages = [[
+    { tracking: 'fixture-first', subject: 'موضوع یکسان', status: 'Unseen', open: true },
+    { tracking: 'fixture-second+return', subject: 'موضوع یکسان', status: 'Answered', open: true },
+    { tracking: 'fixture-customer-response', subject: 'پیگیری آخر', status: 'Customerresponse', open: true },
+    { tracking: 'fixture-explicit-close', subject: '<strong>گفتگوی بسته</strong>', status: 'close', open: true },
+], [
+    { tracking: 'fixture-open', subject: 'تیکت صفحهٔ دوم', status: 'fixture-unknown-status', open: true },
+    { tracking: 'fixture-not-open', subject: '', status: 'Answered', open: false },
+]];
 const repeatedOrders = ['fixture-order-first', 'fixture-order-second'].map(id_invoice => ({
     ...subscription, id_invoice, username: 'fixture-same', display_username: 'نام یکسان',
 }));
@@ -208,6 +220,25 @@ const server = createServer(async (request, response) => {
                 return;
             }
             payload = { operation_id: data.operation_id, new_balance: 2000 };
+        } else if (action === 'tickets' && scenario.has('ticket-context')) {
+            const mode = scenario.get('ticket-context');
+            const page = Number(data.page) || 1;
+            if (mode === 'retry' && page === 2 && !ticketFailures.has(mode)) {
+                ticketFailures.add(mode);
+                response.writeHead(503, { 'Content-Type': 'application/json' });
+                response.end(JSON.stringify({ status: false, msg: 'synthetic-private-upstream-detail' }));
+                return;
+            }
+            if (mode === 'shrink' && page === 2) ticketFixtureShrank = true;
+            const shrank = mode === 'shrink' && ticketFixtureShrank;
+            const empty = mode === 'empty';
+            const items = (empty || (shrank && page > 1) ? [] : ticketPages[page - 1] || []).map(ticket => ({
+                department: 'پشتیبانی آزمایشی', last_time: '1405/09/20 12:30', count: 1, ...ticket,
+            }));
+            payload = { items, page, total: empty ? 0 : shrank ? 4 : 6, total_pages: empty ? 0 : shrank ? 1 : 2, limit: 4 };
+        } else if (action === 'ticket_thread' && scenario.has('ticket-context')) {
+            const ticket = ticketPages.flat().find(ticket => ticket.tracking === data.t);
+            payload = ticket && { department: 'پشتیبانی آزمایشی', ...ticket, messages: [] };
         } else if (action === 'ticket_departments') {
             payload = { items: [{ id: 1, name: 'پشتیبانی' }] };
         } else if (action === 'brand_info' && admin) {
@@ -1442,6 +1473,10 @@ async function captureExperience(browser, origin, folder) {
             await testSubscriptionContext(browser, origin, calls, process.env.EXP019_CONTEXT_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP022_TICKETS_ONLY) {
+            await testTicketListContext(browser, origin, calls, process.env.EXP022_TICKETS_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1623,6 +1658,7 @@ async function captureExperience(browser, origin, folder) {
         await testCatalogCompare(browser, origin, calls);
         await testCatalogDiscovery(browser, origin, calls);
         await testSubscriptionContext(browser, origin, calls);
+        await testTicketListContext(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
