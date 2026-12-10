@@ -2,6 +2,7 @@
 
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\PanelNavigation;
+use Faoxima\Admin\Web\Support\SettingsFieldIndex;
 
 if (!method_exists(\Faoxima\Admin\Web\Support\AdBoot::class, 'fx_ad_gate')) {
     http_response_code(503);
@@ -24,6 +25,7 @@ $__user = htmlspecialchars((string) ($_SESSION['user'] ?? ''), ENT_QUOTES | ENT_
 $__title = \Faoxima\Admin\Web\Support\PanelNavigation::title($__current);
 if ($__current === 'operators.php' && !\Faoxima\Admin\Web\Support\PanelAccess::allows($__header_admin, 'settings.php', 'GET', $__owner)) $__title = 'حساب من';
 $__areas = \Faoxima\Admin\Web\Support\PanelNavigation::areas($__header_admin, $__owner);
+$__field_index = SettingsFieldIndex::entries($__areas);
 $__secondaryTools = [];
 if (isset($__areas['settings']) && $__hdr_can_manage_subscriptions) {
     try {
@@ -349,7 +351,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
         <div class="hdr-search" id="hdrSearch" role="search" aria-label="جست‌وجو در پنل">
             <?php echo \Faoxima\Admin\Web\Support\Icons::icon('search', 'svg-icon'); ?>
-            <input type="search" id="hdrSearchInput" placeholder="نام ابزار یا تنظیمات…" aria-label="عبارت جست‌وجو" aria-controls="hdrSearchPopup"
+            <input type="search" id="hdrSearchInput" placeholder="<?= $__field_index ? 'نام ابزار یا فیلد تنظیمات…' : 'نام ابزار یا تنظیمات…' ?>" aria-label="عبارت جست‌وجو" aria-controls="hdrSearchPopup"
                 aria-describedby="hdrSearchHelp" autocomplete="off" spellcheck="false"
                 data-search-csrf="<?= htmlspecialchars(\Faoxima\Admin\Web\Support\Csrf::fx_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <button type="button" class="hdr-search__clear" id="hdrSearchClear" aria-label="پاک کردن عبارت" hidden><?= Icons::icon('xmark', 'svg-icon') ?></button>
@@ -359,7 +361,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
                     <label><input type="radio" name="panel-search-scope" value="tools" checked><span>ابزارها و تنظیمات</span></label>
                     <label><input type="radio" name="panel-search-scope" value="all"><span>جست‌وجوی سراسری</span></label>
                 </fieldset>
-                <p id="hdrSearchHelp" class="hdr-search__help">جست‌وجوی نام و کاربرد ابزارهای در دسترس</p>
+                <p id="hdrSearchHelp" class="hdr-search__help"><?= $__field_index ? 'جست‌وجوی ابزارها، بخش‌ها و فیلدهای تنظیمات در دسترس' : 'جست‌وجوی نام و کاربرد ابزارهای در دسترس' ?></p>
                 <p id="hdrSearchStatus" class="hdr-search__status" role="status" aria-atomic="true"></p>
                 <div class="hdr-search__quick" id="hdrSearchQuick">
                     <?php foreach ($__shortcuts as [$__link, $__label, $__icon]): ?>
@@ -510,9 +512,10 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 <div class="sidebar-overlay"></div>
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
-<link rel="stylesheet" href="css/panel-directory.css?v=6">
+<link rel="stylesheet" href="css/panel-directory.css?v=7">
 <script type="application/json" id="panelToolIndex"><?= json_encode(PanelNavigation::searchIndex($__areas), JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) ?></script>
-<script src="js/panel-navigation.js?v=4" defer></script>
+<script type="application/json" id="panelSettingsFieldIndex"><?= json_encode($__field_index, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) ?></script>
+<script src="js/panel-navigation.js?v=5" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
 <div id="fxAdModalHost" data-endpoint="ad_api.php" hidden></div>
 <script src="js/ads.js?v=ad1" defer></script>
