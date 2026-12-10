@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\PanelReport;
+use Faoxima\Admin\Reporting\CustomerCohortReport;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -18,6 +19,10 @@ $data = null;
 $recordScope = is_string($_GET['scope'] ?? null) && in_array($_GET['scope'], ['members', 'outgoing', 'unassigned'], true) ? $_GET['scope'] : '';
 try {
     $filter = PanelReport::filters($_GET);
+    if ($filter['tab'] === 'cohorts' && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records')) {
+        http_response_code(400);
+        throw new InvalidArgumentException(PanelReport::AGGREGATE_ONLY);
+    }
     if (($_GET['download'] ?? '') === 'records') PanelReport::downloadRecords($pdo, $filter, $recordScope);
     $showRecords = ($_GET['view'] ?? '') === 'records' && !isset($_GET['download']);
     $recordPage = filter_var($_GET['p'] ?? 1, FILTER_VALIDATE_INT);
@@ -29,10 +34,13 @@ try {
     $error = $exception->getMessage();
     $filter = PanelReport::filters(array_intersect_key($_GET, ['tab' => true]));
 } catch (Throwable $exception) {
-    error_log('[panel reports] ' . $exception->getMessage());
+    error_log('[panel reports] ' . (($filter['tab'] ?? '') === 'cohorts'
+        ? $exception::class . ' ' . $exception->getCode() : $exception->getMessage()));
     $error = 'دریافت گزارش ممکن نشد. دوباره تلاش کنید.';
     $filter = $filter ?? PanelReport::filters([]);
 }
+$isCohort = $filter['tab'] === 'cohorts';
+$cohorts = $data['cohorts'] ?? null;
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $number = static fn ($value): string => Pagination::fx_persian_num(number_format((float) $value));
 $day = static fn (DateTimeImmutable $value): string => jdate('Y/m/d', $value->getTimestamp());
@@ -46,6 +54,10 @@ $unit = ($data['amountLabel'] ?? '') !== '';
 $rangeLabel = $day($filter['from']) . ' تا ' . $day($filter['to']);
 $periodLinks = ['period' => $filter['period'], 'from' => $filter['from']->format('Y-m-d'), 'to' => $filter['to']->format('Y-m-d')];
 $reportLink = static fn (array $extra): string => 'reports.php?' . http_build_query($extra + $periodLinks);
+$rate = static fn (array $record): ?float => $record['registered'] === 0 ? null
+    : 100 * $record['withEvidence'] / $record['registered'];
+$formatRate = static fn (?float $value): string => $value === null ? '—'
+    : Pagination::fx_persian_num(str_replace('.', '٫', number_format($value, 1))) . '٪';
 $overview = [
     ['تعداد ثبت‌ها', $data['all']['quantity'] ?? 0, 'list', false, ''],
     ['کاربران یکتا', $data['all']['members'] ?? 0, 'users', false, 'members'],
@@ -57,7 +69,7 @@ if ($unit) {
     }
 }
 $trend = [];
-if ($data !== null) {
+if ($data !== null && !$isCohort) {
     $monthly = $filter['from']->diff($filter['to'])->days > 45;
     $interval = new DateInterval($monthly ? 'P1M' : 'P1D');
     $start = $monthly ? $filter['from']->modify('first day of this month') : $filter['from'];
@@ -82,21 +94,32 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=cohorts1">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
+    <?php if ($isCohort): ?>
+        <script>window.__fxAdModalState = 'none';</script>
+    <?php endif; ?>
 </head>
 <body>
 <div id="container">
-    <?php require __DIR__ . '/header.php'; ?>
+    <?php if ($isCohort):
+        // Keep the shared session-backed navigation without its database schema bootstrap or ad lookup.
+        (static function ($adminnumber): void {
+            $pdo = null;
+            require __DIR__ . '/header.php';
+        })($adminnumber ?? null);
+    else:
+        require __DIR__ . '/header.php';
+    endif; ?>
     <main id="main-content"><div class="wrapper aw">
         <header class="aw-hero">
             <div class="aw-hero__identity"><span class="aw-hero__mark"><?= Icons::icon('chart-bar') ?></span>
-                <div><h1>گزارش‌ها و تحلیل</h1><p>عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی</p></div>
+                <div><h1>گزارش‌ها و تحلیل</h1><p><?= $isCohort ? 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام' : 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی' ?></p></div>
             </div>
             <div class="aw-filter__actions">
                 <div class="aw-hero__meta"><?= Icons::icon('clock') ?><bdi><?= $escape($rangeLabel) ?></bdi></div>
-                <?php if ($data !== null): ?>
+                <?php if ($data !== null && !$isCohort): ?>
                     <a class="btn btn-outline" href="<?= $escape($reportLink(['download' => 'csv'] + $activeFilters)) ?>"><?= Icons::icon('download') ?> خروجی CSV</a>
                 <?php endif; ?>
             </div>
@@ -135,7 +158,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
             </label>
             <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
             <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
-            <?php if ($data !== null): ?>
+            <?php if ($data !== null && !$isCohort): ?>
                 <?php if ($filter['tab'] !== 'users'): ?>
                     <label><?= $escape($data['kindLabel']) ?>
                         <select name="kind" data-native-select>
@@ -161,6 +184,74 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
 
         <?php if ($error !== ''): ?>
             <p class="aw-notice aw-notice--error" role="alert"><?= $escape($error) ?></p>
+        <?php elseif ($isCohort): ?>
+            <?php if ($cohorts === null): ?>
+                <p class="aw-notice aw-notice--error" role="status">منابع ثبت‌نام یا تاریخچهٔ خرید برای محاسبهٔ این گزارش در دسترس نیستند.</p>
+            <?php else:
+                $totals = $cohorts['totals'];
+                $incomplete = $totals['registered'] - $totals['fullyObserved'];
+            ?>
+                <section class="aw-card aw-cohorts" aria-labelledby="cohort-title">
+                    <header class="aw-card__head aw-cohorts__head">
+                        <div>
+                            <h2 id="cohort-title">ثبت‌نام تا خرید</h2>
+                            <p>تا <?= $number(CustomerCohortReport::OBSERVATION_DAYS) ?> روز پس از ثبت‌نام</p>
+                        </div>
+                        <p>زمان گزارش (تهران) <bdi><?= $escape(jdate('Y/m/d H:i:s', $cohorts['observedUntil'])) ?></bdi></p>
+                    </header>
+                    <dl class="aw-cohorts__metrics">
+                        <div><dt>ثبت‌نام‌های دارای زمان معتبر</dt><dd><bdi><?= $number($totals['registered']) ?></bdi></dd></div>
+                        <div><dt>کاربران دارای شاهد خرید</dt><dd><bdi><?= $number($totals['withEvidence']) ?></bdi></dd></div>
+                        <div><dt>سهم از ثبت‌نام‌ها تا زمان گزارش</dt><dd><bdi><?= $formatRate($rate($totals)) ?></bdi></dd></div>
+                    </dl>
+                    <?php if ($incomplete > 0): ?>
+                        <p class="aw-cohorts__partial" role="status">پنجرهٔ مشاهده برای <bdi><?= $number($incomplete) ?></bdi> ثبت‌نام هنوز کامل نشده است. سهم این گروه‌ها ممکن است تغییر کند.</p>
+                    <?php endif; ?>
+                    <?php if ($totals['registered'] === 0): ?>
+                        <p class="aw-notice" role="status">در این بازه ثبت‌نامی با زمان معتبر پیدا نشد. سهم خرید قابل محاسبه نیست.</p>
+                    <?php endif; ?>
+                    <p class="aw-note" id="cohort-method">بازهٔ انتخابی، زمان ثبت‌نام را تعیین می‌کند. هر کاربر با حداقل یک شاهد ثبت‌شدهٔ خرید اشتراک در پنجرهٔ مشاهده یک‌بار شمرده می‌شود. ثبت‌های فاقد زمان معتبر کنار گذاشته می‌شوند. شاهد خرید لزوماً نخستین پرداخت کاربر را مشخص نمی‌کند.</p>
+                    <?php if ($totals['registered'] > 0): ?>
+                        <table class="aw-table aw-cohorts__table" role="table" aria-describedby="cohort-method">
+                            <caption>گروه‌های <?= $cohorts['monthly'] ? 'ماهانهٔ میلادی' : 'روزانه' ?> بر اساس تاریخ ثبت‌نام</caption>
+                            <thead role="rowgroup"><tr role="row">
+                                <th scope="col" role="columnheader">دورهٔ ثبت‌نام</th>
+                                <th scope="col" role="columnheader">ثبت‌نام‌ها</th>
+                                <th scope="col" role="columnheader">دارای شاهد خرید و سهم</th>
+                                <th scope="col" role="columnheader">پنجرهٔ مشاهده</th>
+                            </tr></thead>
+                            <tbody role="rowgroup">
+                            <?php foreach ($cohorts['rows'] as $row):
+                                $share = $rate($row);
+                                $full = $row['registered'] === $row['fullyObserved'];
+                            ?>
+                                <tr role="row">
+                                    <th scope="row" role="rowheader"><bdi><?= $escape($day($row['from'])) ?></bdi>
+                                        <?php if ($row['from'] < $row['to']): ?> تا <bdi><?= $escape($day($row['to'])) ?></bdi><?php endif; ?></th>
+                                    <td role="cell"><span class="aw-cohorts__mobile-label" aria-hidden="true">ثبت‌نام‌ها</span><bdi><?= $number($row['registered']) ?></bdi></td>
+                                    <td role="cell">
+                                        <span class="aw-cohorts__mobile-label" aria-hidden="true">دارای شاهد خرید و سهم</span>
+                                        <div class="aw-cohorts__share">
+                                            <span><bdi><?= $number($row['withEvidence']) ?></bdi> نفر</span>
+                                            <bdi><?= $formatRate($share) ?></bdi>
+                                        </div>
+                                        <?php if ($share !== null): ?>
+                                            <span class="aw-cohorts__bar" aria-hidden="true"><i style="--cohort-share:<?= $share ?>%"></i></span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td role="cell"><span class="aw-cohorts__mobile-label" aria-hidden="true">پنجرهٔ مشاهده</span>
+                                        <?php if ($row['registered'] === 0): ?>—
+                                        <?php elseif ($full): ?>کامل
+                                        <?php else: ?><span class="aw-cohorts__observing">ناتمام</span> <bdi><?= $number($row['fullyObserved']) ?></bdi> از <bdi><?= $number($row['registered']) ?></bdi> کامل
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </section>
+            <?php endif; ?>
         <?php elseif ($data !== null): ?>
             <div class="aw-metrics">
                 <?php foreach ($overview as [$label, $value, $icon, $money, $scope]): ?>
