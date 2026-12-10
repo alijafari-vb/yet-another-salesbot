@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 operational read integration milestone 12 (A3 paused)",
+  "phase": "P1-P2 operational foundations and settings discovery milestone 13 (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -5713,7 +5713,7 @@
       "id": "CORE-027",
       "role": "A1",
       "branch": "agent/a1/CORE-027",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5747,7 +5747,7 @@
       "id": "REL-027",
       "role": "A2",
       "branch": "agent/a2/REL-027",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5781,7 +5781,7 @@
       "id": "EXP-027",
       "role": "A4",
       "branch": "agent/a4/EXP-027",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -5822,7 +5822,126 @@
       "card": "docs/coordination/tasks/EXP-027.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-028",
+      "role": "A1",
+      "branch": "agent/a1/CORE-028",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-004.md",
+        "docs/coordination/handoffs/CORE-027.md",
+        "docs/coordination/handoffs/CORE-025.md",
+        "docs/coordination/handoffs/CORE-026.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Quotes/QuoteSnapshotRepository.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/core-028-quote-schema.sql",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-028-quote-repository.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-028.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-028.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-028",
+      "role": "A2",
+      "branch": "agent/a2/REL-028",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-004.md",
+        "docs/coordination/handoffs/REL-027.md",
+        "docs/coordination/handoffs/REL-017.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Core/Release/ReleaseReadiness.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/release-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-028-release-readiness.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-028.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-028.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-028",
+      "role": "A4",
+      "branch": "agent/a4/EXP-028",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-004.md",
+        "docs/coordination/handoffs/EXP-027.md",
+        "docs/coordination/handoffs/EXP-015.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Web/Support/SettingsFieldIndex.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/header.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/js/panel-navigation.js",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/panel-directory.css",
+          "status": "M"
+        },
+        {
+          "path": "panel/lib/settings-sheet.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/admin-navigation.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-028-settings-discovery.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-028.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-028.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Milestone 11 admitted via BATCH-023; milestone 12 ready after SETUP-023 merges. Owner reports A3 session unavailable for approximately 20 hours; no active A3 scope. Three independent tasks; no reassignment of A3 ownership. Existing blocked tasks and remaining decisions unchanged."
+  "note": "Milestone 12 admitted via BATCH-024; milestone 13 ready after protected SETUP-024 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
 }
