@@ -4,10 +4,9 @@ import { icon } from './icons.js?v=0.0.52';
 const LIMIT = 3;
 const number = new Intl.NumberFormat('fa-IR');
 
-export function mountCatalogCompare(catalog, describePlan) {
-    const buttons = Array.from(catalog.querySelectorAll('.buy-catalog-entry > .plan'));
+export function mountCatalogCompare(catalog, rows, describePlan) {
     // Checkout resolves a product code. Do not compare rows that the same code could buy.
-    const codes = buttons.map(button => button.dataset.id.trim().toLowerCase());
+    const codes = rows.map(({ button }) => button.dataset.id.trim().toLowerCase());
     const occurrences = new Map();
     for (const code of codes) occurrences.set(code, (occurrences.get(code) || 0) + 1);
 
@@ -38,7 +37,7 @@ export function mountCatalogCompare(catalog, describePlan) {
     const toggles = new Map();
     const labels = new Map();
 
-    buttons.forEach((button, index) => {
+    rows.forEach(({ button }, index) => {
         const code = codes[index];
         if (!code || occurrences.get(code) !== 1) {
             button.insertAdjacentHTML('afterend', '<span class="catalog-compare-unavailable">مقایسه در دسترس نیست</span>');
@@ -70,12 +69,26 @@ export function mountCatalogCompare(catalog, describePlan) {
         open.textContent = expanded ? 'بستن مقایسه' : 'نمایش مقایسه';
     }
 
+    function updateVisibility() {
+        const count = selected.size;
+        const full = count === LIMIT;
+        let hidden = 0;
+        for (const index of selected) {
+            if (rows[index].element.hidden) hidden++;
+        }
+        const summary = count
+            ? `${number.format(count)} از ${number.format(LIMIT)} پلن انتخاب شده${full ? '؛ برای افزودن پلن دیگر، یکی را حذف کنید.' : '.'}`
+            : (toggles.size ? 'برای مقایسه، تا ۳ پلن را از فهرست انتخاب کنید.' : 'پلنی برای مقایسه در دسترس نیست.');
+        const message = hidden ? `${summary} ${number.format(hidden)} پلن در نتایج جست‌وجو دیده نمی‌شود.` : summary;
+        if (status.textContent !== message) status.textContent = message;
+        for (const label of grid.querySelectorAll('[data-compare-hidden]')) {
+            label.hidden = !rows[Number(label.dataset.compareHidden)].element.hidden;
+        }
+    }
+
     function update() {
         const count = selected.size;
         const full = count === LIMIT;
-        status.textContent = count
-            ? `${number.format(count)} از ${number.format(LIMIT)} پلن انتخاب شده${full ? '؛ برای افزودن پلن دیگر، یکی را حذف کنید.' : '.'}`
-            : (toggles.size ? 'برای مقایسه، تا ۳ پلن را از فهرست انتخاب کنید.' : 'پلنی برای مقایسه در دسترس نیست.');
         open.disabled = !count;
         for (const [index, toggle] of toggles) {
             toggle.setAttribute('aria-pressed', String(selected.has(index)));
@@ -84,10 +97,11 @@ export function mountCatalogCompare(catalog, describePlan) {
         if (!count) setOpen(false);
         if (!results.hidden) renderResults();
         else grid.replaceChildren();
+        updateVisibility();
     }
 
     function renderResults() {
-        const plans = Array.from(selected, index => ({ index, ...describePlan(index) }));
+        const plans = Array.from(selected, index => ({ index, ...describePlan(rows[index].plan) }));
         const showUsers = plans.some(plan => plan.users);
         const showDevices = plans.some(plan => plan.devices);
         const fact = (label, value, css = '') =>
@@ -95,7 +109,10 @@ export function mountCatalogCompare(catalog, describePlan) {
         grid.innerHTML = plans.map(({ index, name, price, traffic, duration, users, devices }) => `
             <article class="catalog-compare-card" aria-labelledby="catalog-compared-${index}">
                 <h5 id="catalog-compared-${index}"><bdi>${escapeHtml(name)}</bdi>
-                    <span>پلن ${number.format(index + 1)}</span>
+                    <span class="catalog-compare-card-meta">
+                        <span>پلن ${number.format(index + 1)}</span>
+                        <span class="catalog-compare-hidden" data-compare-hidden="${index}" hidden>خارج از نتایج جست‌وجو</span>
+                    </span>
                 </h5>
                 <dl>
                     ${fact('قیمت فعلی', price, 'catalog-compare-price')}
@@ -119,6 +136,7 @@ export function mountCatalogCompare(catalog, describePlan) {
         setOpen(expanded);
         if (expanded) {
             renderResults();
+            updateVisibility();
             panel.querySelector('#catalog-compare-details').focus();
         }
     });
@@ -126,7 +144,7 @@ export function mountCatalogCompare(catalog, describePlan) {
         const button = event.target.closest('button');
         if (!button || !catalog.isConnected) return;
         if (button.dataset.choose !== undefined) {
-            buttons[Number(button.dataset.choose)].click();
+            rows[Number(button.dataset.choose)].button.click();
             return;
         }
         const index = Number(button.dataset.remove);
@@ -137,4 +155,5 @@ export function mountCatalogCompare(catalog, describePlan) {
         (remaining[Math.min(position, remaining.length - 1)] || title).focus();
     });
     update();
+    return updateVisibility;
 }

@@ -4,6 +4,7 @@ const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
 const { testCatalogCompare } = require('./exp-017-catalog-compare.cjs');
+const { testCatalogDiscovery } = require('./exp-018-catalog-discovery.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -49,6 +50,16 @@ const catalogPlans = [
     { id: 'duplicate', name: 'کد تکراری اول', traffic_gb: 70, time_days: 60, price: 70000 },
     { id: 'DUPLICATE', name: 'کد تکراری دوم', traffic_gb: 90, time_days: 60, price: 90000 },
     { id: '', name: 'بدون کد', traffic_gb: 12, time_days: 30, price: 12000 },
+];
+const discoveryPlans = [
+    { ...catalogPlans[0], description: 'fixture-hidden-description' },
+    catalogPlans[1],
+    { id: 'unlimited', name: 'اشتراک ویژه‌سرو ۲۴', traffic_gb: 0, time_days: 0, price: 80000 },
+    { id: 'unknown', name: 'شرایط ثبت‌نشده', traffic_gb: null, time_days: null, price: null },
+    { id: 'equal', name: 'آرمان کلاسیک', traffic_gb: 20, time_days: 60, price: 50000 },
+    { ...catalogPlans[4], traffic_gb: 12, time_days: 30, price: 60000 },
+    { ...catalogPlans[5], traffic_gb: 12, time_days: 30, price: 60000 },
+    { id: 'zero', name: 'نمونهٔ رایگان', traffic_gb: 5, time_days: 7, price: 0 },
 ];
 const brandLogo = 'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAwUlEQVR42u2Xuw2AMAxEyS3BLHTMwADUjETNAMxIQRM+MvbFKCDZZYT9cvinpLbvmhqGppIFOMABPtiyzhXAO5Vm/+1X50I50XBJLcGGV0FZ2T/JsSzLJDrp9/Ep7jhM8rmP4tvo++GJpNT97RwLcmnRKCwo2gtW/1xu/s21pmT2J3OskUuLfujjko0r9zRozxKqYXKZpGuuC8dYr4xMZUT9/eCYNlNBJO61yG0khwGSk7jKR2G30P2W4mEe4AB72QZuRF3rJYB2qwAAAABJRU5ErkJggg==';
 const fixtureBrands = new Map();
@@ -125,7 +136,8 @@ const server = createServer(async (request, response) => {
         for await (const chunk of request) raw += chunk;
         const scenario = new URL(request.headers.referer || url.href).searchParams;
         const brandCase = scenario.get('brand-preview');
-        const catalogCase = scenario.get('catalog-compare');
+        const discoveryCase = scenario.get('catalog-discovery');
+        const catalogCase = scenario.get('catalog-compare') || discoveryCase;
         const data = action === 'brand_upload_logo'
             ? { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') }
             : raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
@@ -230,7 +242,12 @@ const server = createServer(async (request, response) => {
             if (catalogCase === 'context') payload = action === 'categories'
                 ? [{ id: 'cat', name: 'دستهٔ منتخب' }] : [{ day: 30, name: 'دورهٔ کوتاه' }];
         } else if (action === 'services') {
-            if (catalogCase) payload = catalogCase === 'empty' ? [] : catalogPlans;
+            if (discoveryCase === 'large') payload = Array.from({ length: 500 }, (_, i) => ({
+                id: `bulk-${i}`, name: `نمونه ${i % 5 === 0 ? 'دارای فیلتر' : 'کاتالوگ'} ${i}`,
+                traffic_gb: i % 23, time_days: 7 + i % 60, price: (499 - i) * 100,
+            }));
+            else if (discoveryCase) payload = discoveryCase === 'empty' ? [] : discoveryPlans;
+            else if (catalogCase) payload = catalogCase === 'empty' ? [] : catalogPlans;
             else payload = [
                 { id: 'offer', name: 'پیش‌فرض تست', traffic_gb: 20, time_days: 60, price: 50000, symbolic_limit_enabled: true, symbolic_limit_users: 2 },
                 { id: 'unlimited', name: 'پلن داخلی', traffic_gb: 0, time_days: 0, price: 80000 },
@@ -1383,6 +1400,10 @@ async function captureExperience(browser, origin, folder) {
             await testCatalogCompare(browser, origin, calls, process.env.EXP017_COMPARE_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP018_DISCOVERY_ONLY) {
+            await testCatalogDiscovery(browser, origin, calls, process.env.EXP018_DISCOVERY_ONLY === 'baseline');
+            return;
+        }
         const page = await browser.newPage({ viewport: { width: 320, height: 750 } });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
@@ -1562,6 +1583,7 @@ async function captureExperience(browser, origin, folder) {
         await testPaymentFocus(browser, origin);
         await testExperiencePackage(browser, origin);
         await testCatalogCompare(browser, origin, calls);
+        await testCatalogDiscovery(browser, origin, calls);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
