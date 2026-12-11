@@ -87,12 +87,13 @@ final class PanelHealth
         if ($quality === null) {
             return "SELECT $key, COUNT(*) AS $count FROM $table WHERE $predicate GROUP BY $key";
         }
-        // One classification per row expression, with at most four intermediate groups per existing queue key.
+        // Quality codes 0 through 3 stand for unknown, invalid, future and known.
+        // Intermediate groups are bounded by those four codes per existing queue key.
         return "SELECT $key, CAST(SUM(entries) AS SIGNED) AS $count,
-                MIN(CASE WHEN quality = 'known' THEN $oldest END) AS oldest,
-                SUM(CASE WHEN quality = 'unknown' THEN entries ELSE 0 END) AS unknown_times,
-                SUM(CASE WHEN quality = 'invalid' THEN entries ELSE 0 END) AS invalid_times,
-                SUM(CASE WHEN quality = 'future' THEN entries ELSE 0 END) AS future_times
+                MIN(CASE WHEN quality = 3 THEN $oldest END) AS oldest,
+                SUM(CASE WHEN quality = 0 THEN entries ELSE 0 END) AS unknown_times,
+                SUM(CASE WHEN quality = 1 THEN entries ELSE 0 END) AS invalid_times,
+                SUM(CASE WHEN quality = 2 THEN entries ELSE 0 END) AS future_times
             FROM (SELECT $key, $quality AS quality, COUNT(*) AS entries, MIN($recorded) AS oldest_recorded
                   FROM $table WHERE $predicate GROUP BY $key, quality) backlog
             GROUP BY $key";
@@ -111,17 +112,19 @@ final class PanelHealth
         // The current bot/API writer emits Gregorian Tehran wall time. Older records and the web writer
         // without an explicit clock have no reliable zone. Never use updated_at as creation evidence.
         // Clamp outside the supported wall-clock range before formatting the four-digit year.
+        // The ASCII shape makes byte length sufficient, and days 01–28 need no month-length check.
         $clock = gmdate('Y/m/d H:i:s', min(max($snapshot, 0), self::LAST_TEHRAN_SECOND) + self::TEHRAN_OFFSET);
-        return "CASE WHEN created_at IS NULL OR OCTET_LENGTH(TRIM(created_at)) = 0
-                    OR (OCTET_LENGTH(TRIM(created_at)) = 1 AND ASCII(TRIM(created_at)) = 48)
-                    OR legacy IS NULL OR legacy <> 0 OR payment_ref LIKE 'web-admin:%' THEN 'unknown'
-            WHEN CHAR_LENGTH(created_at) = 19 AND created_at REGEXP
+        return "CASE WHEN legacy IS NULL OR legacy <> 0 OR payment_ref LIKE 'web-admin:%' THEN 0
+            WHEN OCTET_LENGTH(created_at) = 19 AND created_at REGEXP
                 '^[2-9][0-9]{3}/(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$'
-                THEN CASE WHEN CAST(SUBSTRING(created_at, 9, 2) AS UNSIGNED)
-                    > DAY(LAST_DAY(CONCAT(REPLACE(LEFT(created_at, 7), '/', '-'), '-01'))) THEN 'invalid'
-                    WHEN created_at < '2023/01/01 00:00:00' THEN 'unknown'
-                    WHEN created_at > '$clock' THEN 'future' ELSE 'known' END
-            ELSE 'invalid' END";
+                THEN CASE WHEN SUBSTRING(created_at, 9, 2) > '28'
+                    AND CAST(SUBSTRING(created_at, 9, 2) AS UNSIGNED)
+                        > DAY(LAST_DAY(CONCAT(REPLACE(LEFT(created_at, 7), '/', '-'), '-01'))) THEN 1
+                    WHEN created_at < '2023/01/01 00:00:00' THEN 0
+                    WHEN created_at > '$clock' THEN 2 ELSE 3 END
+            WHEN created_at IS NULL OR OCTET_LENGTH(TRIM(created_at)) = 0
+                OR (OCTET_LENGTH(TRIM(created_at)) = 1 AND ASCII(TRIM(created_at)) = 48) THEN 0
+            ELSE 1 END";
     }
 
     private static function tehranTimestamp(string $column): string
@@ -132,10 +135,10 @@ final class PanelHealth
     private static function orderQuality(int $snapshot): string
     {
         // The admitted pending/unpaid order writers supply time(). Other spellings cannot establish this clock.
-        return "CASE WHEN time_sell IS NULL OR OCTET_LENGTH(TRIM(time_sell)) = 0
-                    OR (OCTET_LENGTH(TRIM(time_sell)) = 1 AND ASCII(TRIM(time_sell)) = 48) THEN 'unknown'
-            WHEN CHAR_LENGTH(time_sell) IN (9, 10) AND ASCII(time_sell) BETWEEN 49 AND 57 AND time_sell NOT REGEXP '[^0-9]'
-                THEN CASE WHEN CAST(time_sell AS SIGNED) > $snapshot THEN 'future' ELSE 'known' END
-            ELSE 'invalid' END";
+        return "CASE WHEN OCTET_LENGTH(time_sell) IN (9, 10) AND ASCII(time_sell) BETWEEN 49 AND 57 AND time_sell NOT REGEXP '[^0-9]'
+                THEN CASE WHEN CAST(time_sell AS SIGNED) > $snapshot THEN 2 ELSE 3 END
+            WHEN time_sell IS NULL OR OCTET_LENGTH(TRIM(time_sell)) = 0
+                OR (OCTET_LENGTH(TRIM(time_sell)) = 1 AND ASCII(TRIM(time_sell)) = 48) THEN 0
+            ELSE 1 END";
     }
 }

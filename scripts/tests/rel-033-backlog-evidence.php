@@ -225,6 +225,24 @@ try {
     $invoice->execute(['pending', 'Delta', '999999999']);
     $view = PanelHealthOverview::present(backlogRead($pdo, $snapshot), $snapshot);
     backlogSame($view['panels'][2]['order_age']['seconds'], $snapshot - 999999999, 'Nine-digit second ranks before ten-digit seconds');
+    foreach ([
+        '2024/02/29 01:02:03', '2025/01/31 00:00:00',
+    ] as $stamp) {
+        $renewal->execute(['d', 'pending', $stamp, 0, null]);
+    }
+    foreach (["2025/02/28 13:30:0é", '2025/02/29 13:30:00', '2025/04/31 13:30:00', '2025/02/28 24:00:00'] as $stamp) {
+        $renewal->execute(['d', 'pending', $stamp, 0, null]);
+    }
+    $invoice->execute(['pending', 'Delta', "12345678é"]);
+    $invoice->execute(['pending', 'Delta', "0\u{200D}"]);
+    $invoice->execute(['pending', 'Delta', ' 0 ']);
+    $view = PanelHealthOverview::present(backlogRead($pdo, $snapshot), $snapshot);
+    $delta = $view['panels'][2];
+    $leap = (new DateTimeImmutable('2024-02-28T21:32:03Z'))->getTimestamp();
+    backlogSame($delta['renewal_age'], backlogExpected('known', $snapshot - $leap, backlogCounts(0, 4, 0)),
+        'A valid leap day is retained, overflow dates and non-ASCII bytes remain invalid');
+    backlogSame($delta['order_age'], backlogExpected('known', $snapshot - 999999999, backlogCounts(1, 2, 0)),
+        'Byte length gates do not admit non-ASCII epochs or conflate malformed and missing markers');
     $pdo->rollBack();
 
     $pdo->exec('INSERT INTO backlog_digits VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)');

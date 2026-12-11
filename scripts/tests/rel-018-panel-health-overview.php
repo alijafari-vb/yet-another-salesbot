@@ -60,7 +60,6 @@ function healthFixtureDatabase(string $scenario): HealthFixturePdo
 {
     $pdo = new HealthFixturePdo('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->sqliteCreateFunction('OCTET_LENGTH', static fn ($value) => $value === null ? null : strlen($value), 1);
-    $pdo->sqliteCreateFunction('CHAR_LENGTH', static fn ($value) => $value === null ? null : mb_strlen($value, 'UTF-8'), 1);
     $pdo->sqliteCreateFunction('LPAD', static fn ($value, $size, $pad) => $value === null ? null : str_pad(substr($value, 0, $size), $size, $pad, STR_PAD_LEFT), 3);
     $pdo->sqliteCreateFunction('ASCII', static fn ($value) => $value === null ? null : (strlen($value) > 0 ? ord($value[0]) : 0), 1);
     $pdo->sqliteCreateFunction('REGEXP', static fn ($pattern, $value) => $value === null ? null : preg_match('~' . $pattern . '~', $value), 2);
