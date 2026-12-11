@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
@@ -10,55 +10,102 @@ const [origin, mode, baseline] = process.argv.slice(2);
 const executable = process.env.CHROMIUM_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(existsSync);
 assert.ok(executable, 'Install Chromium or set CHROMIUM_BIN for the admin browser regression');
 assert.ok(origin && ['normal', 'unavailable'].includes(mode), 'Expected the disposable PHP fixture URL and mode');
+assert.equal(typeof WebSocket, 'function', 'Use Node 22 or later for the native Chromium regression');
 
-// Chrome's debugging pipe keeps the PHP fixture runnable in the database jobs without npm dependencies.
+// Let Chrome choose its own loopback port and publish it when DevTools is ready.
 function chromium() {
     const profile = mkdtempSync(join(tmpdir(), 'faoxima-exp032-chrome-'));
+    const env = { ...process.env, XDG_CONFIG_HOME: join(profile, 'config'), XDG_DATA_HOME: join(profile, 'data') };
     const proc = spawn(executable, ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking',
-        '--no-first-run', '--no-startup-window', '--no-proxy-server', '--disable-background-timer-throttling',
+        '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--disable-background-timer-throttling',
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-        `--user-data-dir=${profile}`, '--remote-debugging-pipe'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+        `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', 'about:blank'],
+    { detached: true, stdio: ['ignore', 'ignore', 'pipe'], env });
     const pending = new Map();
     const listeners = new Set();
     let nextId = 0;
-    let buffer = '';
     let failure;
-    function failed(error) {
-        failure = error;
-        for (const { reject } of pending.values()) reject(error);
+    let stderr = '';
+    let socket;
+    let closing = false;
+
+    function diagnostic(message) {
+        return new Error(`${executable} (${process.version}): ${message}\nChrome stderr: ${stderr.trim() || '(empty)'}`);
     }
-    proc.on('error', failed);
-    proc.on('exit', (code, signal) => failed(new Error(`Chromium exited (${code ?? signal})`)));
-    proc.stdio[4].setEncoding('utf8');
-    proc.stdio[4].on('data', chunk => {
-        buffer += chunk;
-        const messages = buffer.split('\0');
-        buffer = messages.pop();
-        for (const message of messages.map(item => JSON.parse(item))) {
-            if (message.id !== undefined) {
-                const waiter = pending.get(message.id);
-                if (message.error) waiter?.reject(new Error(message.error.message));
-                else waiter?.resolve(message.result);
-            } else {
-                for (const listener of listeners) listener(message);
-            }
-        }
+    function failed(error) {
+        failure ??= error;
+        for (const { reject } of pending.values()) reject(failure);
+    }
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-6000); });
+    proc.on('error', error => failed(diagnostic(`Chrome failed to launch (${error.message})`)));
+    proc.on('exit', (code, signal) => {
+        if (!closing) failed(diagnostic(`Chrome exited (${code ?? signal})`));
     });
-    async function send(method, params = {}, sessionId) {
+
+    async function send(method, params = {}, sessionId, timeout = 12000) {
         if (failure) throw failure;
         const id = ++nextId;
         let timer;
         try {
             return await new Promise((resolve, reject) => {
                 pending.set(id, { resolve, reject });
-                timer = setTimeout(() => reject(new Error(`Chromium timed out at ${method}`)), 12000);
-                proc.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0', error => { if (error) reject(error); });
+                timer = setTimeout(() => reject(diagnostic(`DevTools timed out at ${method}`)), timeout);
+                socket.send(JSON.stringify({ id, method, params, sessionId }));
             });
         } finally {
             pending.delete(id);
             clearTimeout(timer);
         }
     }
+
+    async function start() {
+        const until = Date.now() + 12000;
+        async function waitFor(value, label) {
+            while (Date.now() < until) {
+                if (failure) throw failure;
+                const result = value();
+                if (result) return result;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            throw diagnostic(`Chrome startup timed out waiting for ${label}`);
+        }
+        const endpoint = await waitFor(() => {
+            try {
+                const details = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8');
+                return /^(\d+)\r?\n(\/devtools\/browser\/[a-f0-9-]+)\s*$/i.exec(details);
+            } catch (error) {
+                if (error.code !== 'ENOENT') throw error;
+                return null;
+            }
+        }, 'DevToolsActivePort');
+        const [, port, path] = endpoint;
+        socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
+        socket.addEventListener('error', event => failed(diagnostic(`DevTools WebSocket error (${event.message ?? 'connection failed'})`)));
+        socket.addEventListener('close', event => {
+            if (!closing) failed(diagnostic(`DevTools WebSocket closed (${event.code})`));
+        });
+        socket.addEventListener('message', event => {
+            let message;
+            try { message = JSON.parse(event.data); }
+            catch (error) {
+                failed(diagnostic(`Invalid DevTools message (${error.message})`));
+                return;
+            }
+            if (message.id !== undefined) {
+                const waiter = pending.get(message.id);
+                if (message.error) waiter?.reject(diagnostic(message.error.message));
+                else waiter?.resolve(message.result);
+            } else {
+                for (const listener of listeners) listener(message);
+            }
+        });
+        await waitFor(() => socket.readyState === WebSocket.OPEN, 'DevTools WebSocket');
+        const version = await send('Browser.getVersion', {}, undefined, Math.max(until - Date.now(), 1));
+        assert.ok(version.product, 'Chrome must identify itself before creating the first browser context');
+        console.log(`EXP-032 DevTools ready on ${version.product} with Node ${process.version}.`);
+    }
+
     async function tab() {
         const { browserContextId } = await send('Target.createBrowserContext');
         const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -100,12 +147,44 @@ function chromium() {
             await send('Target.disposeBrowserContext', { browserContextId });
         } };
     }
-    return { tab, close: async () => {
-        try { await send('Browser.close'); } catch (error) { if (!failure) throw error; }
-        if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-            await new Promise(resolve => { proc.once('exit', resolve); proc.kill(); });
+    function exited() {
+        return !proc.pid || proc.exitCode !== null || proc.signalCode !== null;
+    }
+
+    async function waitForExit() {
+        if (exited()) return true;
+        return new Promise(resolve => {
+            function done() {
+                clearTimeout(timer);
+                proc.off('exit', done);
+                resolve(exited());
+            }
+            const timer = setTimeout(done, 1000);
+            proc.once('exit', done);
+        });
+    }
+
+    function stopGroup(signal) {
+        if (!proc.pid) return;
+        try { process.kill(-proc.pid, signal); }
+        catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+
+    return { start, tab, close: async () => {
+        closing = true;
+        try {
+            if (socket?.readyState === WebSocket.OPEN) {
+                try { socket.send(JSON.stringify({ id: ++nextId, method: 'Browser.close' })); } catch (_) { /* use process cleanup */ }
+                await waitForExit();
+            }
+            stopGroup('SIGTERM');
+            await waitForExit();
+            stopGroup('SIGKILL');
+            if (!await waitForExit()) throw diagnostic('Chrome did not exit after SIGKILL');
+        } finally {
+            socket?.close();
+            rmSync(profile, { recursive: true, force: true, maxRetries: 2 });
         }
-        rmSync(profile, { recursive: true, force: true });
     } };
 }
 
@@ -217,9 +296,10 @@ async function legacyParity(page, older, dates) {
 }
 
 async function main() {
-    const dates = await (await fetch(`${origin}/fixture-dates.json`)).json();
+    const dates = await (await fetch(`${origin}/fixture-dates.json`, { signal: AbortSignal.timeout(12000) })).json();
     const browser = chromium();
     try {
+        await browser.start();
         const page = await browser.tab();
         assert.equal((await login(page, origin)).status, 200);
         const initialHeader = await header(page);
