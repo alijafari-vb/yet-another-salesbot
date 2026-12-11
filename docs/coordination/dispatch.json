@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 refund evidence, operational backlog and customer payments milestone 17 (A3 paused)",
+  "phase": "Capability delivery wave 18: accounting evidence, signed backup workflow, customer segmentation and settings discovery (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -6304,7 +6304,7 @@
       "id": "CORE-033",
       "role": "A1",
       "branch": "agent/a1/CORE-033",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6339,7 +6339,7 @@
       "id": "REL-033",
       "role": "A2",
       "branch": "agent/a2/REL-033",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6389,7 +6389,7 @@
       "id": "EXP-033",
       "role": "A4",
       "branch": "agent/a4/EXP-033",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6428,7 +6428,174 @@
       "card": "docs/coordination/tasks/EXP-033.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-034",
+      "role": "A1",
+      "branch": "agent/a1/CORE-034",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-009.md",
+        "docs/coordination/handoffs/CORE-025.md",
+        "docs/coordination/handoffs/CORE-028.md",
+        "docs/coordination/handoffs/CORE-032.md",
+        "docs/coordination/handoffs/CORE-033.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Accounting/JournalEntry.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Accounting/JournalPosting.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Accounting/JournalRepository.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/fixtures/core-034-journal-schema.sql",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-034-journal.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Accounting/RecordedWalletEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/wallet-accounting-review.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-034-wallet-accounting-review.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-034.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-034.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-034",
+      "role": "A2",
+      "branch": "agent/a2/REL-034",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-009.md",
+        "docs/coordination/handoffs/REL-014.md",
+        "docs/coordination/handoffs/REL-015.md",
+        "docs/coordination/handoffs/REL-027.md",
+        "docs/coordination/handoffs/REL-028.md",
+        "docs/coordination/handoffs/REL-009.md",
+        "docs/coordination/handoffs/REL-013.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Backup/BackupArtifactSigner.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/sign-backup-artifact.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-034-signed-backup-flow.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-034.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-034.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-034",
+      "role": "A4",
+      "branch": "agent/a4/EXP-034",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-009.md",
+        "docs/coordination/handoffs/EXP-016.md",
+        "docs/coordination/handoffs/EXP-029.md",
+        "docs/coordination/handoffs/EXP-032.md",
+        "docs/coordination/handoffs/REL-031.md",
+        "docs/coordination/handoffs/EXP-028.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/PurchaseRecencyReport.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/PanelReport.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/ReportViewContext.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/reports.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/admin-workspace.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/admin-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-034-purchase-recency.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-034-purchase-recency.cjs",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Web/Support/SettingsFieldIndex.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/lib/settings-sheet.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/js/panel-navigation.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-028-settings-discovery.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-034.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-034.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Milestone 16 admitted via BATCH-028; milestone 17 ready after protected SETUP-028 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
+  "note": "Milestone 17 admitted via BATCH-029. Revised SETUP-029 prioritizes fewer, larger usable capability packages; strict protected admission remains. Three independent assignments, A3 paused. No new business, production or release authority. Baseline roadmap scoring v1: Issue #50 comment 7622697830."
 }

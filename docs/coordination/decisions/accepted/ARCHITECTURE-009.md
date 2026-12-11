@@ -1,0 +1,15 @@
+# ARCHITECTURE-009 — capability delivery wave 18
+
+Effective after protected SETUP-029 merge. Baseline 5e0259042e789ff05b125eb3a23fd6361dc88713. BATCH-029 admitted after 15 source and five combined checks passed. Owner requested faster capability-oriented delivery following roadmap baseline v1 (Issue #50 comment 7622697830). Architecture-001 through 008 direction and existing constraints remain. A3 paused until owner confirms availability. No new scope or reassignment for A3.
+
+## Delivery priorities
+- CORE-034: C05 balanced journal and usable recorded wallet accounting review
+- REL-034: F04 offline signed backup production of evidence and restore rehearsal
+- EXP-034: D01/D05 purchase recency-frequency report and B07 settings search completion
+
+The initially proposed REL-034 local projection experiment is deferred before activation. Prioritize a usable offline backup signing and verification journey. Journal evidence and offline wallet report are not an adopted accounting policy or live balance authority. Explicit operator key input does not establish a production key custody or release policy. Recency-frequency analytics are descriptive, not customer targeting; settings search excludes sensitive values and preserves permission boundaries. Existing count-only performance overhead accepted for now; revisit if representative operational evidence warrants. No new financial policy, live schema, provider, AI calls, deployment or new marketing actions.
+
+## Capability-based management
+Use the 51-feature registry and fixed provisional weight/stage baseline from Issue #50 comment 7622697830. Each handoff identifies direct feature evidence and remaining gaps. No credit for PR count or unrelated refactors; no arbitrary score inflation. Prefer substantial vertical delivery and combine independent roles once after actual acceptance checks. Avoid redundant reviews/comments and unnecessary new setup cycles; where a policy decision is required, isolate it and propose specific options, continue independent authorized work. Final acceptance/production remains separate.
+
+One evolving PR per role for the whole capability package, with acceptance checklist and short evidence handoff (feature IDs, baseline/candidate behavior, remaining target gaps). Work independently against the pinned admitted base. Do not create interim PRs or wait for routine peer messages. Run focused tests during implementation, full required checks on the final candidate; revise only on concrete correctness, security, material performance or acceptance failures. Preserve PHP 8.2/8.4 and both DB families; deterministic positive/negative/boundary/parity and measured cost, real synthetic browser evidence for UI. Reuse existing code and authorized references with license/provenance; no unauthorized copying. No workflow edits, production data, live schema, deployment, provider calls, force or self-merge. Existing CORE-008/REL-008 blocked: do not retry/circumvent. No cosmetic changes to satisfy exact scope; ask A5 for a specific scope correction if genuinely needed. Do not mark a whole feature complete without its acceptance evidence.
