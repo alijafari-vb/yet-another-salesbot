@@ -11,6 +11,7 @@ const { testTicketListContext } = require('./exp-022-ticket-list-context.cjs');
 const { testHistoryReadContext } = require('./exp-023-history-read-context.cjs');
 const { testTrialReadContext } = require('./exp-024-trial-read-context.cjs');
 const { testPendingPayments } = require('./exp-033-pending-payments.cjs');
+const { testCustomerPwa } = require('./exp-035-pwa.cjs');
 const { testTicketThread } = require('./exp-031-ticket-thread.cjs');
 const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
 
@@ -1515,6 +1516,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP035_PWA_ONLY === '1') {
+            await testCustomerPwa(browser, join(assets, '../..'), launchData(transferUser));
+            return;
+        }
         if (process.env.PLAT015_PREVIEW_ONLY === '1') {
             await testBrandPreview(browser, origin);
             return;
@@ -1725,6 +1730,7 @@ async function captureExperience(browser, origin, folder) {
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
         await testTelegramLaunch(browser, origin);
+        await testCustomerPwa(browser, join(assets, '../..'), launchData(transferUser));
         await testUiFoundation(browser, origin);
         await testSettingsSearch(browser, origin);
         await testBrandPreview(browser, origin);
