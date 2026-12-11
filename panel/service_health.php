@@ -21,15 +21,16 @@ $adminWebPage = 'service_health.php';
 
 $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $when = static fn (mixed $value): string => empty($value) ? '—' : jdate('Y/m/d H:i', (int) $value);
+$snapshot = time();
 $error = false;
 try {
-    $panels = PanelHealth::listing($pdo);
+    $panels = PanelHealth::listing($pdo, $snapshot);
 } catch (Throwable $exception) {
     $panels = [];
     $error = true;
     error_log('[panel health] listing failed: ' . $exception::class);
 }
-$overview = PanelHealthOverview::present($panels, time());
+$overview = PanelHealthOverview::present($panels, $snapshot);
 $networkLabels = ['success' => 'اتصال موفق', 'failed' => 'اتصال ناموفق', 'stale' => 'نمونهٔ نیازمند بررسی', 'waiting' => 'بدون نمونه'];
 $sampleNotes = [
     'missing' => 'هنوز آزمونی ثبت نشده است.',
@@ -38,6 +39,20 @@ $sampleNotes = [
     'clock_skew' => 'زمان نمونه کمی جلوتر از زمان مشاهده است.',
 ];
 $num = static fn (mixed $value): string => Pagination::fx_persian_num(number_format((int) $value));
+$duration = static function (int $seconds) use ($num): string {
+    if ($seconds < 60) {
+        return $num($seconds) . ' ثانیه';
+    }
+    $units = [];
+    foreach ([86400 => 'روز', 3600 => 'ساعت', 60 => 'دقیقه'] as $size => $label) {
+        if ($seconds >= $size) {
+            $units[] = $num(intdiv($seconds, $size)) . ' ' . $label;
+            $seconds %= $size;
+        }
+    }
+    return implode(' و ', $units);
+};
+$timeQuality = ['unknown' => 'نامشخص', 'invalid' => 'نامعتبر', 'future' => 'در آینده'];
 ?>
 <!doctype html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -46,7 +61,7 @@ $num = static fn (mixed $value): string => Pagination::fx_persian_num(number_for
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>سلامت موقعیت‌ها</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/activity.css?v=rel018">
+    <link rel="stylesheet" href="css/activity.css?v=rel033">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body>
@@ -73,6 +88,7 @@ $num = static fn (mixed $value): string => Pagination::fx_persian_num(number_for
                     </div>
                     <p>بازهٔ تازگی نمونه <?= $num(PanelHealth::FRESH_SECONDS / 60) ?> دقیقه است. دسترس‌پذیری سرویس نیاز به بررسی جداگانه دارد.</p>
                 </section>
+                <p class="fx-health-evidence-note">سن صف از زمان ثبت‌شده محاسبه می‌شود. در سفارش، این زمان می‌تواند با آخرین تغییر فاکتور عوض شده باشد.</p>
                 <dl class="fx-health-totals">
                     <?php foreach ($networkLabels as $state => $label): ?>
                         <div data-health-total="<?= $state ?>"><dt><span class="fx-ops-badge" data-result="<?= $state ?>"><?= $label ?></span></dt><dd><?= $num($overview['totals'][$state]) ?></dd></div>
@@ -130,8 +146,31 @@ $num = static fn (mixed $value): string => Pagination::fx_persian_num(number_for
                             <dl>
                                 <div><dt>آخرین آزمون</dt><dd><bdi><?= $escape($when($panel['checked_at'])) ?></bdi></dd></div>
                                 <div><dt>آخرین اتصال موفق</dt><dd><bdi><?= $escape($when($panel['successful_at'])) ?></bdi></dd></div>
-                                <div><dt>سفارش باز</dt><dd><bdi><?= $num($row['orders']) ?></bdi><small>پرداخت‌نشده / در انتظار</small></dd></div>
-                                <div><dt>تمدید باز</dt><dd><bdi><?= $num($row['renewals']) ?></bdi><small>موارد حل‌نشدهٔ صف</small></dd></div>
+                                <?php foreach (['order' => ['سفارش باز', 'پرداخت‌نشده / در انتظار', 'orders'],
+                                    'renewal' => ['تمدید باز', 'موارد حل‌نشدهٔ صف', 'renewals']] as $queue => [$label, $note, $field]):
+                                    $evidence = $row[$queue . '_age']; ?>
+                                    <div class="fx-health-queue" data-queue="<?= $queue ?>">
+                                        <dt><?= $label ?></dt>
+                                        <dd><bdi><?= $num($row[$field]) ?></bdi><small><?= $note ?></small>
+                                            <?php if ($evidence['state'] !== 'empty'): ?>
+                                                <small class="fx-health-age" data-age-state="<?= $evidence['state'] ?>">
+                                                    <?= match ($evidence['state']) {
+                                                        'known' => 'سن قدیمی‌ترین زمان ثبت‌شده ' . $duration($evidence['seconds']),
+                                                        'unknown' => 'سن قابل تعیین نیست',
+                                                        default => 'شواهد زمانی در دسترس نیست',
+                                                    } ?>
+                                                </small>
+                                                <?php if ($evidence['counts'] !== null): ?>
+                                                    <small class="fx-health-time-quality">
+                                                        <?php foreach ($timeQuality as $kind => $quality): ?>
+                                                            <span data-time-quality="<?= $kind ?>"><?= $quality ?> <bdi><?= $num($evidence['counts'][$kind]) ?></bdi></span>
+                                                        <?php endforeach; ?>
+                                                    </small>
+                                                <?php endif; ?>
+                                            <?php endif; ?>
+                                        </dd>
+                                    </div>
+                                <?php endforeach; ?>
                             </dl>
                             <a class="btn btn-outline btn-sm" href="subscriptions.php?panel=<?= rawurlencode($panel['name_panel']) ?>">اشتراک‌های این موقعیت <?= Icons::icon('chevron-left') ?></a>
                         </article>

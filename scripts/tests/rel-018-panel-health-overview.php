@@ -16,10 +16,20 @@ function healthSame(mixed $expected, mixed $actual, string $test): void
     }
 }
 
+final class HealthFixtureMissingColumn extends PDOException
+{
+    public function __construct()
+    {
+        parent::__construct('synthetic missing age evidence');
+        $this->code = '42S22';
+    }
+}
+
 final class HealthFixturePdo extends PDO
 {
     public array $queries = [];
     public bool $listingFailure = false;
+    public bool $renewalAgeUnavailable = false;
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
@@ -33,7 +43,14 @@ final class HealthFixturePdo extends PDO
         if ($this->listingFailure && str_contains($query, 'LEFT JOIN panel_health')) {
             throw new PDOException('synthetic health collection error');
         }
-        // Execute the same joins and predicates on SQLite in memory. Only the MySQL collation syntax differs.
+        if ($this->renewalAgeUnavailable && str_contains($query, 'created_at REGEXP')) {
+            throw new HealthFixtureMissingColumn();
+        }
+        if (str_contains($query, 'FROM information_schema.COLUMNS')) {
+            $query = "SELECT 'invoice', 'time_sell'";
+        }
+        // Execute the same joins and aggregates using SQLite and small adapters for MySQL date functions.
+        $query = str_replace(['LEFT(created_at, 7)', 'TIMESTAMPDIFF(SECOND,'], ["SUBSTR(created_at, 1, 7)", "TIMESTAMPDIFF('SECOND',"], $query);
         $query = preg_replace('/CONVERT\(([^()]+) USING utf8mb4\) COLLATE utf8mb4_unicode_ci/', 'CAST($1 AS TEXT) COLLATE NOCASE', $query);
         return $fetchMode === null ? parent::query($query) : parent::query($query, $fetchMode, ...$fetchModeArgs);
     }
@@ -42,6 +59,17 @@ final class HealthFixturePdo extends PDO
 function healthFixtureDatabase(string $scenario): HealthFixturePdo
 {
     $pdo = new HealthFixturePdo('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->sqliteCreateFunction('OCTET_LENGTH', static fn ($value) => $value === null ? null : strlen($value), 1);
+    $pdo->sqliteCreateFunction('CHAR_LENGTH', static fn ($value) => $value === null ? null : mb_strlen($value, 'UTF-8'), 1);
+    $pdo->sqliteCreateFunction('LPAD', static fn ($value, $size, $pad) => $value === null ? null : str_pad(substr($value, 0, $size), $size, $pad, STR_PAD_LEFT), 3);
+    $pdo->sqliteCreateFunction('ASCII', static fn ($value) => $value === null ? null : (strlen($value) > 0 ? ord($value[0]) : 0), 1);
+    $pdo->sqliteCreateFunction('REGEXP', static fn ($pattern, $value) => $value === null ? null : preg_match('~' . $pattern . '~', $value), 2);
+    $pdo->sqliteCreateFunction('LAST_DAY', static fn ($date) => (new DateTimeImmutable($date, new DateTimeZone('UTC')))->modify('last day of this month')->format('Y-m-d'), 1);
+    $pdo->sqliteCreateFunction('DAY', static fn ($date) => (int) substr($date, 8, 2), 1);
+    $pdo->sqliteCreateFunction('TIMESTAMPDIFF', static function ($unit, $start, $end): int {
+        $zone = new DateTimeZone('UTC');
+        return (new DateTimeImmutable($end, $zone))->getTimestamp() - (new DateTimeImmutable($start, $zone))->getTimestamp();
+    }, 3);
     $pdo->exec(<<<'SQL'
         CREATE TABLE admin (id_admin TEXT, username TEXT, rule TEXT, password_hash TEXT, iplogin TEXT, last_ticket_seen INTEGER);
         INSERT INTO admin VALUES ('101','fixture-admin','administrator','fixture-hash',NULL,0),
@@ -54,10 +82,11 @@ function healthFixtureDatabase(string $scenario): HealthFixturePdo
         INSERT INTO support_message VALUES (7,'fixture-ticket','Unseen');
         CREATE TABLE marzban_panel (code_panel TEXT, name_panel TEXT, type TEXT, status TEXT);
         CREATE TABLE panel_health (panel_code TEXT, checked_at INTEGER, successful_at INTEGER, reachable INTEGER);
-        CREATE TABLE queued_renewal (code_panel TEXT, status TEXT);
-        CREATE TABLE invoice (Status TEXT, Service_location TEXT, time_sell INTEGER, name_product TEXT);
+        CREATE TABLE queued_renewal (code_panel TEXT, status TEXT, created_at TEXT, legacy INTEGER, payment_ref TEXT);
+        CREATE TABLE invoice (Status TEXT, Service_location TEXT, time_sell TEXT, name_product TEXT);
         SQL);
     $pdo->listingFailure = $scenario === 'error';
+    $pdo->renewalAgeUnavailable = $scenario === 'age-unavailable';
     if ($scenario === 'empty') {
         return $pdo;
     }
@@ -79,14 +108,21 @@ function healthFixtureDatabase(string $scenario): HealthFixturePdo
     }
     $invoice = $pdo->prepare('INSERT INTO invoice VALUES (?, ?, ?, ?)');
     foreach ([
-        ['active', 'Atlas <نمونه>'], ['paid', 'Atlas <نمونه>'], ['delivered', 'Atlas <نمونه>'],
-        ['unpaid', 'Bravo'], ['pending', 'Bravo'], ['paid', 'Bravo'],
-        ['pending', 'Cedar'], ['pending', 'Foxtrot'], ['unpaid', 'Foxtrot'],
-    ] as [$status, $name]) {
-        $invoice->execute([$status, $name, $now - 100, 'fixture-plan']);
+        ['active', 'Atlas <نمونه>', $now - 100], ['paid', 'Atlas <نمونه>', $now - 100], ['delivered', 'Atlas <نمونه>', $now - 100],
+        ['unpaid', 'Bravo', $now - 90010], ['pending', 'Bravo', null], ['paid', 'Bravo', $now - 200000],
+        ['pending', 'Cedar', '2025/03/07 12:00:00'], ['pending', 'Foxtrot', $now + 400], ['unpaid', 'Foxtrot', $now - 3605],
+    ] as [$status, $name, $stamp]) {
+        $invoice->execute([$status, $name, $stamp, 'fixture-plan']);
     }
-    $pdo->exec("INSERT INTO queued_renewal VALUES ('b','retry'),('b','completed'),('c','pending'),
-        ('c','reconciling'),('d','pending'),('d','processing'),('d','retry'),('d','reconciling'),('a','completed')");
+    $renewal = $pdo->prepare('INSERT INTO queued_renewal VALUES (?, ?, ?, 0, NULL)');
+    $wall = static fn (int $offset): string => gmdate('Y/m/d H:i:s', $now + 12600 + $offset);
+    foreach ([
+        ['b', 'retry', $wall(-7230)], ['b', 'completed', $wall(-200000)], ['c', 'pending', '2025/02/30 10:00:00'],
+        ['c', 'reconciling', null], ['d', 'pending', $wall(-121)], ['d', 'processing', $wall(300)],
+        ['d', 'retry', '0'], ['d', 'reconciling', 'unsupported'], ['a', 'completed', $wall(-400)],
+    ] as $values) {
+        $renewal->execute($values);
+    }
     // Measure the request separately from test fixture creation.
     $pdo->queries = [];
     return $pdo;
@@ -138,7 +174,7 @@ function healthPrepareWeb(string $root, ?string $beforePage = null, ?string $bef
 
 function healthFixturePage(string $root, string $scenario): void
 {
-    if (!is_file("$root/.rel018-fixture") || !in_array($scenario, ['full', 'empty', 'error'], true)) {
+    if (!is_file("$root/.rel018-fixture") || !in_array($scenario, ['full', 'empty', 'error', 'age-unavailable'], true)) {
         throw new RuntimeException('Use the prepared disposable health fixture.');
     }
     class_alias(HealthFixtureAdGate::class, Faoxima\Admin\Web\Support\AdRedirect::class);
@@ -160,7 +196,7 @@ if (PHP_SAPI === 'cli-server') {
         http_response_code(204);
     } elseif ($path === '/panel/service_health.php') {
         $scenario = $_GET['case'] ?? 'full';
-        healthFixturePage($root, is_string($scenario) && in_array($scenario, ['full', 'empty', 'error'], true) ? $scenario : 'full');
+        healthFixturePage($root, is_string($scenario) && in_array($scenario, ['full', 'empty', 'error', 'age-unavailable'], true) ? $scenario : 'full');
     } elseif ($path === '/panel/ad_api.php' && ($_GET['action'] ?? '') === 'modal') {
         header('Content-Type: application/json');
         echo '{"ok":false}';
@@ -250,6 +286,11 @@ try {
         healthSame('subscriptions.php?panel=' . rawurlencode($name), $xpath->evaluate('string(a/@href)', $node), 'Preserve authorized panel link');
     }
     healthSame($expected, $actual, 'Actual listing preserves order and excludes paid/delivered and completed renewal rows');
+    healthSame(4, $xpath->query('//*[@data-age-state="known"]')->length, 'Known ages appear only in queues with grounded time evidence');
+    healthSame(2, $xpath->query('//*[@data-age-state="unknown"]')->length, 'Queues with unusable times retain their totals');
+    $noAge = healthInspect($root, 'age-unavailable', 'admin');
+    healthSame(200, $noAge['status'], 'Missing age evidence keeps the dashboard available');
+    healthSame(3, substr_count($noAge['html'], 'data-age-state="unavailable"'), 'Only the affected queue loses age evidence');
     healthSame(1, count(array_filter($full['queries'], static fn ($query) => str_contains($query, 'LEFT JOIN panel_health'))), 'One original listing statement');
     healthSame([], array_values(array_filter($full['queries'], static fn ($query) => !str_starts_with(ltrim($query), 'SELECT'))), 'Only read statements issued by the page');
     healthSame(1, $xpath->query('//*[@id="hdrBellWrap" and @data-notif-latest!="0"]')->length, 'Shared header still reads notifications');

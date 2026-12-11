@@ -110,6 +110,19 @@ async function journey(browser, origin, beforeOrigin) {
             const atlas = main.locator('.fx-health-panel').filter({hasText: 'Atlas'});
             assert.match(await atlas.innerText(), /پرداخت‌نشده \/ در انتظار/);
             assert.equal(await atlas.getAttribute('data-orders'), '0');
+            assert.equal(await atlas.locator('[data-age-state]').count(), 0, 'An empty queue has no age');
+            const bravo = main.locator('.fx-health-panel').filter({hasText: 'Bravo'});
+            const bravoOrders = bravo.locator('[data-queue="order"]');
+            const bravoRenewals = bravo.locator('[data-queue="renewal"]');
+            assert.match(await bravoOrders.locator('[data-age-state="known"]').innerText(), /۱ روز/);
+            assert.match(await bravoRenewals.locator('[data-age-state="known"]').innerText(), /۲ ساعت/);
+            assert.equal(await bravoOrders.locator('[data-time-quality="unknown"] bdi').textContent(), '۱');
+            const cedar = main.locator('.fx-health-panel').filter({hasText: 'Cedar'});
+            assert.equal(await cedar.locator('[data-age-state="unknown"]').count(), 2);
+            assert.equal(await cedar.locator('[data-queue="order"] [data-time-quality="invalid"] bdi').textContent(), '۱');
+            const delta = main.locator('.fx-health-panel').filter({hasText: 'Delta'});
+            assert.equal(await delta.locator('[data-queue="renewal"] [data-time-quality="future"] bdi').textContent(), '۱');
+            assert.equal(await delta.locator('[data-queue="order"] [data-time-quality]').count(), 0);
             const panelLink = await atlas.getByRole('link', {name: /اشتراک‌های این موقعیت/}).getAttribute('href');
             assert.equal(new URL(panelLink, origin + route).searchParams.get('panel'), original[0]);
             assert.equal(await main.getByRole('link', {name: 'عملیات معلق'}).getAttribute('href'), 'service.php?state=open');
@@ -164,6 +177,12 @@ async function journey(browser, origin, beforeOrigin) {
             assert.deepEqual(errors, []);
             assert.deepEqual(unexpected, []);
             if (width === 390) {
+                await page.goto(route + '?case=age-unavailable');
+                assert.deepEqual(await pageNames(page), original);
+                assert.deepEqual(await totals(page), totalsExpected);
+                assert.equal(await page.locator('[data-queue="renewal"] [data-age-state="unavailable"]').count(), 3);
+                assert.equal(await page.locator('[data-queue="order"] [data-age-state="known"]').count(), 2);
+                assert.equal(await page.locator('[data-queue="renewal"] [data-time-quality]').count(), 0);
                 for (const [fixture, text] of [['empty', /هنوز موقعیتی ثبت نشده/], ['error', /دادهٔ پایش در دسترس نیست/]]) {
                     await page.goto(route + '?case=' + fixture);
                     assert.match(await main.innerText(), text);
@@ -203,7 +222,7 @@ async function main() {
     const browser = await chromium.launch({executablePath: process.env.CHROMIUM_BIN || undefined});
     try {
         await journey(browser, origin, before);
-        console.log('REL-018 Chromium desktop/mobile, RTL/LTR, light/dark, keyboard filters, request parity and role gate passed.');
+        console.log('REL-018 Chromium desktop/mobile, RTL/LTR, light/dark, independent age evidence, keyboard filters, request parity and role gate passed.');
     } finally {
         await browser.close();
     }
