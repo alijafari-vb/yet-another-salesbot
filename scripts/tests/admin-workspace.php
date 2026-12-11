@@ -265,11 +265,18 @@ rejects(static fn () => PanelReport::filters(['period' => 'custom', 'from' => 'Û
 $cohort = PanelReport::filters(['tab' => 'cohorts', 'kind' => 'staff', 'dimension' => 'example']);
 check($cohort['tab'] === 'cohorts' && $cohort['kind'] === '' && $cohort['dimension'] === '',
     'Cohorts reuse report dates without accepting personal segmentation dimensions');
-check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts'],
+check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases'],
     'All legacy tabs are preserved');
 rejects(static fn () => PanelReport::load($pdo, $cohort, 1, 'members'), 'Cohorts do not provide underlying records');
 rejects(static fn () => PanelReport::downloadRecords($pdo, $cohort, 'members'), 'Cohorts cannot export underlying records');
 rejects(static fn () => PanelReport::downloadCsv($cohort, []), 'Cohorts have no CSV export');
+$repeat = PanelReport::filters(['tab' => 'repeat_purchases', 'kind' => ['forged'], 'dimension' => 'example']);
+check($repeat['tab'] === 'repeat_purchases' && $repeat['kind'] === '' && $repeat['dimension'] === '',
+    'Repeat purchases use period filters only');
+rejects(static fn () => PanelReport::load($pdo, $repeat, 1, 'members'), 'Repeat purchases reject the underlying records view');
+rejects(static fn () => PanelReport::downloadRecords($pdo, $repeat, 'members'), 'Repeat purchases reject records export');
+rejects(static fn () => PanelReport::downloadCsv($repeat, []), 'Repeat purchases reject summary export');
+
 
 $pdo->exec('CREATE TABLE help (id INT AUTO_INCREMENT PRIMARY KEY, name_os VARCHAR(149), category VARCHAR(149),
     Description_os TEXT, Media_os VARCHAR(1000), type_Media_os VARCHAR(20), app_title VARCHAR(200), app_link TEXT) ENGINE=InnoDB');

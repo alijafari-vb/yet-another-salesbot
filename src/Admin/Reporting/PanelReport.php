@@ -16,9 +16,11 @@ final class PanelReport
 {
     public const AGGREGATE_ONLY = 'گزارش ثبت‌نام تا خرید فقط به‌صورت خلاصه نمایش داده می‌شود.';
 
+    public const REPEAT_AGGREGATE_ONLY = 'گزارش خرید تکراری فقط به‌صورت خلاصه نمایش داده می‌شود.';
+
     public const TABS = [
         'sales' => 'فروش اشتراک', 'manual_sales' => 'فروش دستی', 'payments' => 'پرداخت‌ها', 'wallet' => 'کیف پول',
-        'users' => 'عضویت کاربران', 'activity' => 'رویدادها', 'cohorts' => 'ثبت‌نام تا خرید',
+        'users' => 'عضویت کاربران', 'activity' => 'رویدادها', 'cohorts' => 'ثبت‌نام تا خرید', 'repeat_purchases' => 'خرید تکراری',
     ];
     public const PRESETS = ['7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', '90' => '۹۰ روز اخیر', 'custom' => 'بازهٔ دلخواه'];
     public const MANUAL_VIEWS = ['booked' => 'فروش ثبت‌شده', 'collected' => 'وصولی خالص', 'unpaid' => 'ماندهٔ پرداخت‌نشده'];
@@ -41,8 +43,9 @@ final class PanelReport
             throw new InvalidArgumentException('یک بازهٔ معتبر تا امروز و حداکثر ۳۶۶ روز انتخاب کنید.');
         }
 
-        $dimension = $tab === 'cohorts' ? '' : ($input['dimension'] ?? '');
-        $kind = $tab === 'cohorts' ? '' : ($input['kind'] ?? '');
+        $aggregateOnly = self::aggregateOnlyMessage($tab) !== null;
+        $dimension = $aggregateOnly ? '' : ($input['dimension'] ?? '');
+        $kind = $aggregateOnly ? '' : ($input['kind'] ?? '');
         if (!is_string($dimension) || mb_strlen($dimension) > 250 || !is_string($kind) || mb_strlen($kind) > 200) {
             throw new InvalidArgumentException('مقدار فیلتر معتبر نیست.');
         }
@@ -58,6 +61,15 @@ final class PanelReport
             'group_by' => $tab === 'sales' && ($input['group_by'] ?? '') === 'product' ? 'product' : 'panel',
             'manual_view' => $manualView,
         ];
+    }
+
+    public static function aggregateOnlyMessage(string $tab): ?string
+    {
+        return match ($tab) {
+            'cohorts' => self::AGGREGATE_ONLY,
+            'repeat_purchases' => self::REPEAT_AGGREGATE_ONLY,
+            default => null,
+        };
     }
 
     private static function choice(mixed $value, array $choices, string $fallback): string
@@ -84,11 +96,14 @@ final class PanelReport
 
     public static function load(PDO $pdo, array $filter, ?int $recordPage = null, string $recordScope = ''): array
     {
-        if ($filter['tab'] === 'cohorts') {
+        if (($message = self::aggregateOnlyMessage($filter['tab'])) !== null) {
             if ($recordPage !== null) {
-                throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+                throw new InvalidArgumentException($message);
             }
-            return ['cohorts' => CustomerCohortReport::load($pdo, $filter['from'], $filter['to'])];
+            return match ($filter['tab']) {
+                'cohorts' => ['cohorts' => CustomerCohortReport::load($pdo, $filter['from'], $filter['to'])],
+                'repeat_purchases' => ['repeat_purchases' => RepeatPurchaseReport::load($pdo, $filter['from'], $filter['to'])],
+            };
         }
         [$source, $labels, $amountLabel, $dimensionLabel] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');
         $region = 'event_at >= ? AND event_at < ?';
@@ -172,8 +187,8 @@ final class PanelReport
 
     public static function downloadRecords(PDO $pdo, array $filter, string $scope): never
     {
-        if ($filter['tab'] === 'cohorts') {
-            throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+        if (($message = self::aggregateOnlyMessage($filter['tab'])) !== null) {
+            throw new InvalidArgumentException($message);
         }
         [$source] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');
         [$query, $params] = self::recordQuery($source, $filter, $scope);
@@ -245,8 +260,8 @@ final class PanelReport
 
     public static function downloadCsv(array $filter, array $report): never
     {
-        if ($filter['tab'] === 'cohorts') {
-            throw new InvalidArgumentException(self::AGGREGATE_ONLY);
+        if (($message = self::aggregateOnlyMessage($filter['tab'])) !== null) {
+            throw new InvalidArgumentException($message);
         }
         $filename = 'faoxima-' . $filter['tab'] . '-' . $filter['from']->format('Y-m-d') . '.csv';
         $output = fopen('php://output', 'wb');
