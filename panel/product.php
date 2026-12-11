@@ -65,7 +65,7 @@ $coverageNumber = static fn (int $number): string => \Faoxima\Admin\Web\Support\
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>مدیریت محصولات | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/product-pricing.css?v=2">
+    <link rel="stylesheet" href="css/product-pricing.css?v=3">
     <link rel="stylesheet" href="css/order_modal.css?v=ord1">
     <link rel="stylesheet" href="css/bulk_price.css?v=bp5">
 <script src="js/money-input.js?v=fx1" defer></script>
@@ -115,6 +115,62 @@ $coverageNumber = static fn (int $number): string => \Faoxima\Admin\Web\Support\
 
             <?php require __DIR__ . '/lib/catalog_nav.php'; ?>
             <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_bulk_delete_flash_html(); ?>
+
+            <?php if ($__hdr_can_manage_subscriptions): ?>
+                <details class="cost-price-preview" data-cost-price-preview
+                    data-max-toman="<?= \Faoxima\Orders\Pricing\CostPricePreview::MAX_WHOLE_TOMAN ?>"
+                    data-max-markup="<?= \Faoxima\Orders\Pricing\CostPricePreview::MAX_MARKUP_BP ?>"
+                    data-max-margin="<?= \Faoxima\Orders\Pricing\CostPricePreview::MAX_MARGIN_BP ?>">
+                    <summary>محاسبهٔ سناریوی هزینه و قیمت</summary>
+                    <div class="cost-price-preview__body">
+                        <p class="cost-price-preview__intro">هزینه و سربار را خودتان وارد کنید. نتیجه فقط برای مقایسهٔ سناریوهاست و قیمت محصول را تغییر نمی‌دهد.</p>
+                        <p data-cost-unavailable>برای محاسبه، جاوااسکریپت و یک مرورگر به‌روز لازم است.</p>
+                        <fieldset disabled>
+                            <legend>ورودی‌های سناریو</legend>
+                            <p id="cost-preview-money-hint">مبلغ‌ها به تومانِ صحیح و بدون جداکننده هستند. گام گرد کردن را خودتان انتخاب کنید.</p>
+                            <div class="cost-price-preview__fields">
+                                <label for="cost-preview-cost">هزینهٔ مستقیم
+                                    <input id="cost-preview-cost" class="form-control" data-cost-field="cost" type="text"
+                                        inputmode="numeric" autocomplete="off" dir="ltr" aria-describedby="cost-preview-money-hint" required>
+                                </label>
+                                <label for="cost-preview-overhead">سربار
+                                    <input id="cost-preview-overhead" class="form-control" data-cost-field="overhead" type="text"
+                                        inputmode="numeric" autocomplete="off" dir="ltr" aria-describedby="cost-preview-money-hint" required>
+                                </label>
+                                <label for="cost-preview-mode">مبنای محاسبه
+                                    <select id="cost-preview-mode" class="form-control" data-cost-field="mode" data-native-select required>
+                                        <option value="">انتخاب کنید</option>
+                                        <option value="markup">افزودن درصد به هزینه</option>
+                                        <option value="margin">حاشیه از قیمت فروش</option>
+                                    </select>
+                                </label>
+                                <label for="cost-preview-rate">نرخ (واحد پایه)
+                                    <input id="cost-preview-rate" class="form-control" data-cost-field="rate" type="text"
+                                        inputmode="numeric" autocomplete="off" dir="ltr" aria-describedby="cost-preview-rate-hint" required>
+                                </label>
+                                <label for="cost-preview-increment">گام گرد کردن رو به بالا
+                                    <input id="cost-preview-increment" class="form-control" data-cost-field="increment" type="text"
+                                        inputmode="numeric" autocomplete="off" dir="ltr" aria-describedby="cost-preview-money-hint" required>
+                                </label>
+                            </div>
+                            <p id="cost-preview-rate-hint" data-cost-rate-hint>هر ۱۰۰ واحد پایه برابر با ۱٪ است.</p>
+                            <button type="button" class="btn btn-primary" data-cost-confirm>محاسبهٔ پیش‌نمایش</button>
+                        </fieldset>
+                        <p class="cost-price-preview__error" id="cost-preview-error" data-cost-error role="alert"></p>
+                        <p class="cost-price-preview__status" data-cost-status role="status"></p>
+                        <div class="cost-price-preview__summary" data-cost-summary hidden>
+                            <dl>
+                                <div><dt>کل هزینه (تومان)</dt><dd><bdi data-cost-result="total_toman"></bdi></dd></div>
+                                <div><dt>قیمت پیشنهادی (تومان)</dt><dd><bdi data-cost-result="price_toman"></bdi></dd></div>
+                                <div><dt>اختلاف قیمت و هزینه (تومان)</dt><dd><bdi data-cost-result="difference_toman"></bdi></dd></div>
+                                <div><dt>حاشیهٔ ناخالص سناریو</dt><dd><bdi data-cost-result="achieved_margin_bp"></bdi></dd></div>
+                            </dl>
+                            <p>حاشیه تا صدم درصد نمایش داده می‌شود. سود واقعی به هزینه‌های تأییدشده و فروش ثبت‌شده بستگی دارد.</p>
+                        </div>
+                    </div>
+                </details>
+                <script src="js/cost-price-preview.js?v=1" defer></script>
+            <?php endif; ?>
 
             <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('product.php', $prodQ, ['role' => $prodRole], 'نام پلن، شناسه یا دسته‌بندی'); ?>
 

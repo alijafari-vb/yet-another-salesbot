@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Faoxima\Admin\Telegram\AgentCashbackKeyboards;
 use Faoxima\Admin\Web\Pages\ProducteditRequestHelpers;
 use Faoxima\Admin\Web\Pages\ProductPage;
+use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Orders\Catalog\CatalogCoverage;
 use Faoxima\Orders\Catalog\Products;
 use Faoxima\Orders\Pricing\ExchangePricing;
+use Faoxima\Orders\Pricing\CostPricePreview;
 use Faoxima\Services\Subscriptions\ExtraVolumeLimits;
 use Faoxima\Telegram\Keyboard\CatalogKeyboard;
 
@@ -110,4 +112,17 @@ check(ExtraVolumeLimits::error($panel, 'n', 5) === null && ExtraVolumeLimits::er
 check(ProductPage::create($pdo, $base + ['purchase_groups' => ['f']], '') === null, 'Blank product names can still be generated');
 $generated = $pdo->query("SELECT name_product FROM product ORDER BY id DESC LIMIT 1")->fetchColumn();
 check((bool) preg_match('/^پیش‌فرض 20 گیگ 45 روز \[[0-9a-f]{16}\]$/uD', $generated), 'Generated catalog names retain their own storage format');
+
+$beforePreview = $pdo->query('SELECT * FROM product ORDER BY id')->fetchAll();
+$scenario = CostPricePreview::calculate('۱۰۰۰۰', '٢٥٠٠', 'margin', '۲۰۰۰', '۵۰۰');
+check($scenario['total_toman'] === '12500' && $scenario['price_toman'] === '16000'
+    && $scenario['difference_toman'] === '3500' && $scenario['achieved_margin_bp'] === '2188', 'Manual scenario has exact independent inputs');
+check($beforePreview === $pdo->query('SELECT * FROM product ORDER BY id')->fetchAll(),
+    'A scenario preserves every persisted catalog field');
+foreach (['administrator', 'support', 'seller'] as $role) {
+    $actor = ['id_admin' => '999', 'rule' => $role];
+    check(PanelAccess::allows($actor, 'product.php') && PanelAccess::allows($actor, 'subscriptions.php') === ($role === 'administrator')
+        && PanelAccess::allows($actor, 'product.php', 'POST') === ($role === 'administrator'),
+        'The existing product management permission stays distinct from catalog visibility for ' . $role);
+}
 echo "Product creation and edits, role catalogs and extra traffic boundary checks passed.\n";

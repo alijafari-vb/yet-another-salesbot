@@ -118,6 +118,9 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 </script>
 
 <style>
+    [data-pwa] { padding: .5rem 1rem; }
+    [data-pwa] [hidden] { display: none !important; }
+    [data-pwa-install] { min-block-size: 44px; }
 .profile-trigger.brand-pill {
     direction: ltr;
     gap: 8px;
@@ -442,6 +445,11 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
         </div>
     </div>
 </header>
+<aside data-pwa aria-label="نسخهٔ نصب‌پذیر" hidden>
+    <button type="button" class="btn btn-outline" data-pwa-install hidden>نصب پنل مدیریت</button>
+    <p data-pwa-offline role="status" hidden>این دستگاه آفلاین است. برای ادامه دوباره به اینترنت وصل شوید.</p>
+</aside>
+<script src="pwa.js" defer></script>
 
 <aside class="app-sidebar" id="panel-sidebar">
     <div class="panel-nav-mobile-head">

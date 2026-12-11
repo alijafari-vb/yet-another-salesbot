@@ -92,11 +92,18 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="<?php echo $brandMode === 'light' ? '#eef2f8' : '#1b1b1d'; ?>" />
     <style>:root{color-scheme:<?php echo $brandMode; ?>}html,body{background-color:<?php echo $brandMode === 'light' ? '#eef2f8' : '#1b1b1d'; ?>}</style>
+    <style>
+        [data-pwa] { margin-block-end: .5rem; }
+        [data-pwa] [hidden] { display: none !important; }
+        [data-pwa-install] { min-block-size: 44px; }
+    </style>
     <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <title>فاکسیما — Faoxima</title>
     <base href="<?php echo htmlspecialchars($prefix, ENT_QUOTES); ?>" />
+    <link rel="manifest" href="manifest.webmanifest">
+    <script src="pwa.js" defer></script>
 
 
     <script>
@@ -242,6 +249,10 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
 </head>
 <body>
     <div id="app" class="app-shell">
+        <aside data-pwa aria-label="نسخهٔ نصب‌پذیر" hidden>
+            <button type="button" class="btn btn-ghost" data-pwa-install hidden>نصب فاکسیما</button>
+            <p class="muted" data-pwa-offline role="status" hidden>این دستگاه آفلاین است. برای ادامه دوباره به اینترنت وصل شوید.</p>
+        </aside>
         <script>
 (function () {
     window.__hardReload = function () {
@@ -283,14 +294,12 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
             }
         } catch (e) {}
 
-        var tasks = [];
-
         // پاکسازی sessionStorage
         try { sessionStorage.clear(); } catch (e) {}
 
-        // پاکسازی localStorage با حفظ لاگین و تم
+        // پاکسازی localStorage با حفظ تم
         try {
-            var preserveKeys = ['faoxima.theme.accent', 'faoxima.theme.mode', 'faoxima.initData', 'faoxima.initDataUnsafe'];
+            var preserveKeys = ['faoxima.theme.accent', 'faoxima.theme.mode'];
             var keep = {};
             for (var i = 0; i < preserveKeys.length; i++) {
                 try { keep[preserveKeys[i]] = localStorage.getItem(preserveKeys[i]); } catch (e) {}
@@ -303,35 +312,14 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
             }
         } catch (e) {}
 
-        // پاکسازی Cache API
-        if (typeof caches !== 'undefined' && caches && typeof caches.keys === 'function') {
-            tasks.push(
-                caches.keys().then(function (keys) {
-                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
-                }).catch(function () {})
-            );
+        // The worker has no cached responses. Keep other apps' origin-wide state intact.
+        try {
+            var u = new URL(location.href);
+            u.searchParams.set('_r', Date.now().toString(36));
+            location.replace(u.toString());
+        } catch (e) {
+            location.reload(true);
         }
-
-        // unregister Service Worker
-        if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
-            tasks.push(
-                navigator.serviceWorker.getRegistrations().then(function (regs) {
-                    return Promise.all(regs.map(function (r) { return r.unregister(); }));
-                }).catch(function () {})
-            );
-        }
-
-        Promise.all(tasks).catch(function () {}).then(function () {
-            try {
-                // URL تمیز: حذف ?_r قدیمی، اضافه کردن یکی جدید
-                var u = new URL(location.href);
-                u.searchParams.delete('_r');
-                u.searchParams.set('_r', Date.now().toString(36));
-                location.replace(u.toString());
-            } catch (e) {
-                location.reload(true);
-            }
-        });
 
         // پشتیبان: اگر بعد از ۲ ثانیه هنوز reload نشده
         setTimeout(function () {
