@@ -19,13 +19,18 @@ namespace Faoxima\Orders\Pricing {
 namespace Faoxima\Admin\Telegram {
     function telegram(string $action, array $parameters): array
     {
-        if ($action !== 'getChatMember' || $parameters !== ['chat_id' => '@fixture_channel', 'user_id' => '10']) {
+        $mode = $_SERVER['HTTP_X_REL035_MODE'] ?? '';
+        $channel = \REL035_MEMBERSHIP_CHANNELS[$mode] ?? null;
+        if ($channel === null || $action !== 'getChatMember' || $parameters !== ['chat_id' => $channel, 'user_id' => '10']) {
             throw new \RuntimeException('Unexpected fixture Telegram call');
         }
-        return match ($_SERVER['HTTP_X_REL035_MODE'] ?? '') {
+        $GLOBALS['rel035MembershipCalls'] = ($GLOBALS['rel035MembershipCalls'] ?? 0) + 1;
+        return match ($mode) {
             'membership-left' => ['ok' => true, 'result' => ['status' => 'left']],
-            'membership-failed' => ['ok' => false, 'error_code' => 400, 'description' => 'Synthetic lookup failure'],
-            default => throw new \RuntimeException('Telegram is unavailable in this fixture'),
+            'membership-recovered' => ['ok' => true, 'result' => ['status' => 'member']],
+            'membership-failed', 'membership-cached-left' => [
+                'ok' => false, 'error_code' => 400, 'description' => 'Synthetic lookup failure',
+            ],
         };
     }
 }
@@ -40,6 +45,12 @@ namespace {
     const REL035_NOW = 1760000000;
     const REL035_DB = 'faoxima_rel_035_miniapp_read_contract';
     const REL035_PATH = '/api/miniapp.php';
+    const REL035_MEMBERSHIP_CHANNELS = [
+        'membership-left' => '@fixture_left',
+        'membership-cached-left' => '@fixture_left',
+        'membership-failed' => '@fixture_lookup',
+        'membership-recovered' => '@fixture_lookup',
+    ];
 
     require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 
@@ -100,8 +111,8 @@ namespace {
         foreach (['customer' => 10, 'blocked' => 20, 'other' => 30, 'admin' => 40, 'expired' => 10] as $name => $id) {
             $sessions->execute([hash('sha256', rel035Token($name)), $id, time() + ($name === 'expired' ? -60 : 600)]);
         }
-        if (str_starts_with($mode, 'membership-')) {
-            $pdo->exec("INSERT INTO channels VALUES ('@fixture_channel')");
+        if (isset(REL035_MEMBERSHIP_CHANNELS[$mode])) {
+            $pdo->prepare('INSERT INTO channels VALUES (?)')->execute([REL035_MEMBERSHIP_CHANNELS[$mode]]);
         } elseif ($mode === 'phone') {
             $pdo->exec("UPDATE setting SET get_number = 'onAuthenticationphone'");
         } elseif ($mode === 'verify') {
@@ -207,6 +218,11 @@ namespace {
         }
     }
 
+    function rel035HasApcu(): bool
+    {
+        return function_exists('apcu_enabled') && apcu_enabled();
+    }
+
     function rel035Serve(): void
     {
         $secret = getenv('REL035_FIXTURE_GUARD');
@@ -216,7 +232,7 @@ namespace {
         }
         $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
         if ($path === '/ready') {
-            echo 'REL-035';
+            echo rel035HasApcu() ? 'REL-035 APCu=on' : 'REL-035 APCu=off';
             return;
         }
         if ($path !== REL035_PATH) {
@@ -228,11 +244,20 @@ namespace {
         rel035Seed($pdo, $mode);
         Logger::init(sys_get_temp_dir() . '/logs');
 
-        if (in_array($mode, ['probe-actor', 'membership-left'], true)) {
-            register_shutdown_function(static function () use ($pdo, $mode): void {
-                $probe = $mode === 'probe-actor'
-                    ? $pdo->query('SELECT @fx_actor_channel, @fx_actor_kind, @fx_actor_id')->fetch(PDO::FETCH_NUM)
-                    : $pdo->query("SELECT joinchannel FROM user WHERE id = '10'")->fetchColumn();
+        $channel = REL035_MEMBERSHIP_CHANNELS[$mode] ?? null;
+        if ($mode === 'probe-actor' || $channel !== null) {
+            register_shutdown_function(static function () use ($pdo, $mode, $channel): void {
+                if ($channel === null) {
+                    $probe = $pdo->query('SELECT @fx_actor_channel, @fx_actor_kind, @fx_actor_id')->fetch(PDO::FETCH_NUM);
+                } else {
+                    $cacheKey = 'faoxima:joinchannel:10:' . hash('sha256', $channel);
+                    $cached = rel035HasApcu() ? apcu_fetch($cacheKey) : false;
+                    $probe = [
+                        'joinchannel' => $pdo->query("SELECT joinchannel FROM user WHERE id = '10'")->fetchColumn(),
+                        'telegram_calls' => $GLOBALS['rel035MembershipCalls'] ?? 0,
+                        'cached_missing' => is_array($cached) ? $cached : null,
+                    ];
+                }
                 file_put_contents(sys_get_temp_dir() . '/' . $mode . '.json', rel035Json($probe));
             });
         }
@@ -265,7 +290,7 @@ namespace {
         return [(int) ($match[1] ?? 0), $named, $raw];
     }
 
-    function rel035Cases(array $examples): array
+    function rel035Cases(array $examples, bool $apcu): array
     {
         $cases = [];
         $add = static function (string $name, array $query, int $http, string|array $expected, string $mode = '',
@@ -298,7 +323,10 @@ namespace {
         array_splice($adminCatalog['obj'], 1, 0, [$hidden]);
         $add('admin-verify-override', $with('countries'), 200, $adminCatalog, 'verify', 'admin');
         $add('membership-left', $with('countries'), 403, 'membership_required', 'membership-left');
+        $add('membership-cached-left', $with('countries'), $apcu ? 403 : 503,
+            $apcu ? 'membership_required' : 'membership_unavailable', 'membership-cached-left');
         $add('membership-failed', $with('countries'), 503, 'membership_unavailable', 'membership-failed');
+        $add('membership-recovered', $with('countries'), 200, 'countries', 'membership-recovered');
         $add('catalog-failure', $with('countries'), 500, 'server_error', 'catalog-fault');
         foreach (['categories', 'time_ranges', 'services'] as $action) {
             $add($action . '-missing-panel', $with($action), 400, 'missing_country');
@@ -382,6 +410,22 @@ namespace {
         return $observed;
     }
 
+    function rel035CheckMembership(string $directory, bool $apcu): void
+    {
+        $denied = $apcu ? ['@fixture_left'] : null;
+        $expected = [
+            'membership-left' => ['0', 1, $denied],
+            'membership-cached-left' => $apcu ? ['0', 0, $denied] : ['active', 1, null],
+            'membership-failed' => ['active', 1, null],
+            'membership-recovered' => ['active', 1, $apcu ? [] : null],
+        ];
+        foreach ($expected as $mode => $values) {
+            $probe = json_decode(file_get_contents($directory . '/' . $mode . '.json'), true, 8, JSON_THROW_ON_ERROR);
+            rel035Check($probe === array_combine(['joinchannel', 'telegram_calls', 'cached_missing'], $values),
+                "$mode has unexpected membership state, Telegram call count or APCu value");
+        }
+    }
+
     if (PHP_SAPI === 'cli-server') {
         rel035Serve();
         return;
@@ -415,35 +459,38 @@ namespace {
     try {
         rel035Check(is_resource($server), 'Launch synthetic HTTP dispatcher');
         for ($attempt = 0; $attempt < 50; ++$attempt) {
-            if (rel035Http($origin . '/ready', $guard, '', 'GET', null)[2] === 'REL-035') {
+            $ready = rel035Http($origin . '/ready', $guard, '', 'GET', null)[2];
+            if (in_array($ready, ['REL-035 APCu=on', 'REL-035 APCu=off'], true)) {
                 break;
             }
             usleep(20_000);
         }
         rel035Check($attempt < 50, 'Loopback dispatcher did not become ready');
+        $apcu = $ready === 'REL-035 APCu=on';
         $document = json_decode(file_get_contents(dirname(__DIR__, 2) . '/contracts/legacy/miniapp-catalog-account.openapi.json'),
             true, 64, JSON_THROW_ON_ERROR);
         $responses = $document['paths'][REL035_PATH]['get']['responses'];
         $examples = array_map(static fn (array $response): array => $response['content']['application/json']['examples'], $responses);
-        $cases = rel035Cases($examples);
+        $cases = rel035Cases($examples, $apcu);
         $started = hrtime(true);
         $observed = rel035Capture($origin, $guard, $cases);
         $seconds = (hrtime(true) - $started) / 1e9;
         rel035Check(file_get_contents($directory . '/probe-actor.json') === '["miniapp","user","10"]',
             'Real dispatch installs connection-local actor metadata');
-        rel035Check(file_get_contents($directory . '/membership-left.json') === '"0"',
-            'Membership denial writes joinchannel=0 on the synthetic user');
+        rel035CheckMembership($directory, $apcu);
         rel035Check($anchor->query('SHOW FULL TABLES')->fetchColumn() === false, 'Ephemeral requests leave no stored tables');
 
         if (($argv[1] ?? '') === '--export') {
+            // These follow-up probes are checked above. Keep the public contract corpus cache-independent.
+            unset($observed['membership-cached-left'], $observed['membership-recovered']);
             foreach ($observed as &$response) {
                 unset($response['ms']);
             }
             unset($response);
             echo rel035Json($observed) . "\n";
         } else {
-            printf("REL-035 PHP %s / SQL %s: %d dispatcher cases and exact bytes passed (%.3f s).\n",
-                PHP_VERSION, $engine, count($observed), $seconds);
+            printf("REL-035 PHP %s / SQL %s / APCu %s: %d dispatcher cases and exact bytes passed (%.3f s).\n",
+                PHP_VERSION, $engine, $apcu ? 'on' : 'off', count($observed), $seconds);
             if (($argv[1] ?? '') === '--benchmark') {
                 $reads = array_intersect_key($cases, array_fill_keys(['countries', 'categories', 'time_ranges', 'services', 'transactions', 'pending_payments'], true));
                 $samples = array_fill_keys(array_keys($reads), []);
