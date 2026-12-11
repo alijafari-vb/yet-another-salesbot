@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "Capability delivery wave 18: accounting evidence, signed backup workflow, customer segmentation and settings discovery (A3 paused)",
+  "phase": "Capability delivery wave 19: cost-price scenarios, actual API contract, installable PWA shells (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -6433,7 +6433,7 @@
       "id": "CORE-034",
       "role": "A1",
       "branch": "agent/a1/CORE-034",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6489,7 +6489,7 @@
       "id": "REL-034",
       "role": "A2",
       "branch": "agent/a2/REL-034",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6527,7 +6527,7 @@
       "id": "EXP-034",
       "role": "A4",
       "branch": "agent/a4/EXP-034",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6595,7 +6595,180 @@
       "card": "docs/coordination/tasks/EXP-034.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-035",
+      "role": "A1",
+      "branch": "agent/a1/CORE-035",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-010.md",
+        "docs/coordination/handoffs/CORE-018.md",
+        "docs/coordination/handoffs/CORE-025.md",
+        "docs/coordination/handoffs/CORE-032.md",
+        "docs/coordination/handoffs/CORE-034.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Pricing/CostPricePreview.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/product.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/product-pricing.css",
+          "status": "M"
+        },
+        {
+          "path": "panel/js/cost-price-preview.js",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/product-audiences.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-035-cost-price-preview.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-035-cost-price-preview.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-035.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-035.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-035",
+      "role": "A2",
+      "branch": "agent/a2/REL-035",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-010.md",
+        "docs/coordination/handoffs/REL-025.md",
+        "docs/coordination/handoffs/REL-032.md",
+        "docs/coordination/handoffs/CORE-026.md",
+        "docs/coordination/handoffs/EXP-033.md"
+      ],
+      "changes": [
+        {
+          "path": "contracts/legacy/miniapp-catalog-account.openapi.json",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-035-miniapp-read-contract.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-035-miniapp-read-contract.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-035.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-035.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-035",
+      "role": "A4",
+      "branch": "agent/a4/EXP-035",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-010.md",
+        "docs/coordination/handoffs/EXP-006.md",
+        "docs/coordination/handoffs/EXP-025.md",
+        "docs/coordination/handoffs/EXP-026.md",
+        "docs/coordination/handoffs/EXP-033.md",
+        "docs/coordination/handoffs/PLAT-026.md"
+      ],
+      "changes": [
+        {
+          "path": "app/index.php",
+          "status": "M"
+        },
+        {
+          "path": "app/manifest.webmanifest",
+          "status": "A"
+        },
+        {
+          "path": "app/pwa.js",
+          "status": "A"
+        },
+        {
+          "path": "app/sw.js",
+          "status": "A"
+        },
+        {
+          "path": "app/pwa-icon.svg",
+          "status": "A"
+        },
+        {
+          "path": "panel/index.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/login.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/header.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/manifest.webmanifest",
+          "status": "A"
+        },
+        {
+          "path": "panel/pwa.js",
+          "status": "A"
+        },
+        {
+          "path": "panel/sw.js",
+          "status": "A"
+        },
+        {
+          "path": "panel/pwa-icon.svg",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/admin-navigation.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-035-pwa.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-035.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-035.md",
+      "reviewer": "A5",
+      "peer": "A2"
     }
   ],
-  "note": "Milestone 17 admitted via BATCH-029. Revised SETUP-029 prioritizes fewer, larger usable capability packages; strict protected admission remains. Three independent assignments, A3 paused. No new business, production or release authority. Baseline roadmap scoring v1: Issue #50 comment 7622697830."
+  "note": "Wave 18 admitted via BATCH-030; baseline v1 18.22% (Issue #50 comment 7624045042). Three independent assignments, A3 paused. No new financial policy, authentication or production authority. Ready only after protected SETUP-030 merge."
 }
