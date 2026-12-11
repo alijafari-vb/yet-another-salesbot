@@ -209,3 +209,79 @@
 .catalog-coverage dd { margin: 0; font-size: .82rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .catalog-coverage dl.catalog-coverage__review { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .5rem; margin-block-start: .65rem; }
 .catalog-coverage__review > div { padding: .3rem .65rem; border: 1px solid var(--border-mid); border-radius: .5rem; }
+
+.cost-price-preview {
+    margin-block-end: 1rem;
+    scroll-margin-block-start: 4.5rem;
+    border: 1px solid var(--border-mid);
+    border-radius: .75rem;
+    background: var(--surface-1);
+    color: var(--text-main);
+}
+
+.cost-price-preview > summary {
+    min-block-size: 44px;
+    padding: .65rem .9rem;
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.cost-price-preview > summary::marker { color: var(--accent-ink); }
+.cost-price-preview :is(summary, input, select, button):focus-visible {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+}
+
+.cost-price-preview__body { padding: .75rem .9rem 1rem; border-block-start: 1px solid var(--border-mid); }
+.cost-price-preview__body p { margin: 0 0 .65rem; color: var(--text-muted); line-height: 1.65; }
+.cost-price-preview fieldset { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.cost-price-preview legend { margin-block-end: .3rem; padding: 0; color: var(--text-main); font-weight: 700; }
+.cost-price-preview__fields, .cost-price-preview__summary dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: .75rem;
+}
+.cost-price-preview__fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    margin-block-end: .65rem;
+}
+.cost-price-preview__fields label { display: grid; align-content: start; gap: .25rem; min-inline-size: 0; }
+.cost-price-preview__fields .form-control { inline-size: 100%; min-inline-size: 0; min-block-size: 44px; margin: 0; }
+.cost-price-preview__fields input { text-align: end; font-variant-numeric: tabular-nums; }
+.cost-price-preview [aria-invalid="true"] { border-color: var(--color-danger); }
+.cost-price-preview button { min-block-size: 44px; }
+.cost-price-preview p.cost-price-preview__error { margin-block: .6rem 0; color: var(--color-danger); }
+.cost-price-preview p.cost-price-preview__status {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.cost-price-preview p.cost-price-preview__error:empty { margin: 0; }
+.cost-price-preview__summary { margin-block-start: .75rem; }
+.cost-price-preview__summary dl { margin: 0 0 .55rem; }
+.cost-price-preview__summary dl > div {
+    min-inline-size: 0;
+    padding: .65rem .75rem;
+    border: 1px solid var(--border-mid);
+    border-radius: .6rem;
+    background: var(--surface-2);
+}
+.cost-price-preview__summary dl > div:nth-child(2) { border-color: var(--accent-mid); background: var(--accent-soft); }
+.cost-price-preview__summary dt { color: var(--text-muted); font-size: .82rem; }
+.cost-price-preview__summary dd {
+    margin: .2rem 0 0;
+    overflow-wrap: anywhere;
+    font-size: 1.04rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.cost-price-preview__summary p { margin-block-end: 0; }
+
+@media (max-width: 520px) {
+    .cost-price-preview__fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cost-price-preview__fields label:has(select) { grid-column: 1 / -1; }
+    .cost-price-preview button { inline-size: 100%; }
+}
