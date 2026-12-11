@@ -18,9 +18,12 @@ final class PanelReport
 
     public const REPEAT_AGGREGATE_ONLY = 'گزارش خرید تکراری فقط به‌صورت خلاصه نمایش داده می‌شود.';
 
+    public const RECENCY_AGGREGATE_ONLY = 'گزارش تازگی و تعداد خرید فقط به‌صورت خلاصه نمایش داده می‌شود.';
+
     public const TABS = [
         'sales' => 'فروش اشتراک', 'manual_sales' => 'فروش دستی', 'payments' => 'پرداخت‌ها', 'wallet' => 'کیف پول',
         'users' => 'عضویت کاربران', 'activity' => 'رویدادها', 'cohorts' => 'ثبت‌نام تا خرید', 'repeat_purchases' => 'خرید تکراری',
+        'purchase_recency' => 'تازگی و تعداد خرید',
     ];
     public const PRESETS = ['7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', '90' => '۹۰ روز اخیر', 'custom' => 'بازهٔ دلخواه'];
     public const MANUAL_VIEWS = ['booked' => 'فروش ثبت‌شده', 'collected' => 'وصولی خالص', 'unpaid' => 'ماندهٔ پرداخت‌نشده'];
@@ -68,6 +71,7 @@ final class PanelReport
         return match ($tab) {
             'cohorts' => self::AGGREGATE_ONLY,
             'repeat_purchases' => self::REPEAT_AGGREGATE_ONLY,
+            'purchase_recency' => self::RECENCY_AGGREGATE_ONLY,
             default => null,
         };
     }
@@ -103,6 +107,7 @@ final class PanelReport
             return match ($filter['tab']) {
                 'cohorts' => ['cohorts' => CustomerCohortReport::load($pdo, $filter['from'], $filter['to'])],
                 'repeat_purchases' => ['repeat_purchases' => RepeatPurchaseReport::load($pdo, $filter['from'], $filter['to'])],
+                'purchase_recency' => ['purchase_recency' => PurchaseRecencyReport::load($pdo, $filter['from'], $filter['to'])],
             };
         }
         [$source, $labels, $amountLabel, $dimensionLabel] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');

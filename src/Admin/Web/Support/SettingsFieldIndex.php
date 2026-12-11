@@ -50,7 +50,6 @@ final class SettingsFieldIndex
         ]],
         'limits' => ['finance.php', [
             'minbalance' => 'limits-wallet-minimum', 'maxbalance' => 'limits-wallet-maximum',
-            'minbalancezarinpal' => 'limits-zarinpal', 'minbalanceplisio' => 'limits-plisio', 'minbalancenowpayment' => 'limits-nowpayments',
         ]],
         'extras' => ['finance.php', [
             'chashbackzarinpal' => 'extras-zarinpal-cashback', 'chashbackiranpay2' => 'extras-tronado-cashback',
@@ -59,6 +58,45 @@ final class SettingsFieldIndex
         ]],
     ];
 
+    // Both amount bounds are discoverable for these existing, explicitly approved payment methods.
+    private const LIMIT_METHODS = [
+        'zarinpal' => ['zarinpal', 'ZarinPal'], 'plisio' => ['plisio', 'پلیسیو'],
+        'nowpayment' => ['nowpayments', 'ناو پیمنتس'], 'iranpay2' => ['tronado', 'ترونادو'],
+        'tonpay' => ['tonpay', 'تون پی'], 'rialit' => ['rialit', 'Rialit'],
+        'tetraminator' => ['tetraminator', 'تترمیناتور'], 'cubepay' => ['cubepay', 'کیوب پی'],
+        'blupal' => ['blupal', 'BluPal'], 'variza' => ['variza', 'Variza'],
+        'abangateway' => ['abangateway', 'Aban Gateway'], 'atlaspay' => ['atlaspay', 'اطلس پی'],
+        'star' => ['stars', 'Telegram Stars'], 'iranpay' => ['iranpay', 'IranPay'],
+        'perfect' => ['perfectmoney', 'Perfect Money'],
+    ];
+
+    private const ALIASES = [
+        'settings-section-bot' => ['Bot settings'], 'settings-section-app' => ['Mini App'],
+        'settings-section-schedule' => ['Cron', 'زمان بندی'], 'settings-section-cards' => ['Card to card'],
+        'settings-section-payments' => ['Gateways'], 'settings-section-crypto' => ['Crypto', 'ارز دیجیتال'],
+        'settings-section-limits' => ['Payment limits'], 'settings-section-extras' => ['Cashback'],
+        'settings-field-bot-auth-scope' => ['Authentication scope'],
+        'settings-field-bot-antispam' => ['Anti spam', 'ضد اسپم'],
+        'settings-field-app-ticket-entry' => ['Mini App tickets'],
+        'settings-field-schedule-jobs' => ['Scheduled jobs', 'Cron jobs'],
+        'settings-field-payment-stars' => ['Telegram Stars'], 'settings-field-payment-nowpayments' => ['ناو پیمنتس', 'Now Payments'],
+        'settings-field-payment-plisio' => ['پلیسیو'], 'settings-field-payment-tronado' => ['ترونادو'],
+        'settings-field-payment-zarinpal' => ['ZarinPal'], 'settings-field-payment-tonpay' => ['تون پی'],
+        'settings-field-payment-cubepay' => ['کیوب پی'], 'settings-field-payment-atlaspay' => ['اطلس پی'],
+    ];
+
+    private static function fields(string $section): array
+    {
+        $fields = self::SECTIONS[$section][1] ?? [];
+        if ($section === 'limits') {
+            foreach (self::LIMIT_METHODS as $field => [$fragment]) {
+                $fields['minbalance' . $field] = 'limits-' . $fragment;
+                $fields['maxbalance' . $field] = 'limits-' . $fragment . '-maximum';
+            }
+        }
+        return $fields;
+    }
+
     public static function sectionAnchor(string $section): ?string
     {
         return isset(self::SECTIONS[$section]) ? 'settings-section-' . $section : null;
@@ -66,7 +104,7 @@ final class SettingsFieldIndex
 
     public static function fieldAnchor(string $section, string $field, string $type): ?string
     {
-        $fragment = self::SECTIONS[$section][1][$field] ?? null;
+        $fragment = self::fields($section)[$field] ?? null;
         return $fragment !== null && in_array($type, ['select', 'number', 'flags', 'role_money'], true)
             ? 'settings-field-' . $fragment : null;
     }
@@ -88,7 +126,7 @@ final class SettingsFieldIndex
 
         $sections = PanelSettings::sections();
         $entries = [];
-        foreach (self::SECTIONS as $key => [$page, $fields]) {
+        foreach (self::SECTIONS as $key => [$page]) {
             if (!isset($pages[$page], $sections[$key])) {
                 continue;
             }
@@ -97,18 +135,32 @@ final class SettingsFieldIndex
                 continue;
             }
             $url = $page . '?section=' . $key . '#';
-            $entries[] = ['url' => $url . self::sectionAnchor($key), 'title' => $title, 'section' => $pages[$page]];
-            foreach (array_keys($fields) as $field) {
+            $anchor = self::sectionAnchor($key);
+            $entries[] = self::entry($url, $anchor, $title, $pages[$page], self::ALIASES[$anchor] ?? []);
+            foreach (array_keys(self::fields($key)) as $field) {
                 if (!isset($metadata[$field])) {
                     continue;
                 }
                 [$type, $label] = $metadata[$field];
                 $anchor = self::fieldAnchor($key, $field, $type);
                 if ($anchor !== null) {
-                    $entries[] = ['url' => $url . $anchor, 'title' => $label, 'section' => $title];
+                    $aliases = self::ALIASES[$anchor] ?? [];
+                    if ($key === 'limits' && isset(self::LIMIT_METHODS[substr($field, 10)])) {
+                        [, $method] = self::LIMIT_METHODS[substr($field, 10)];
+                        $aliases = str_starts_with($field, 'min')
+                            ? ['حداقل مبلغ ' . $method, 'Minimum ' . $method]
+                            : ['حداکثر مبلغ ' . $method, 'Maximum ' . $method];
+                    }
+                    $entries[] = self::entry($url, $anchor, $label, $title, $aliases);
                 }
             }
         }
         return $entries;
+    }
+
+    private static function entry(string $url, string $anchor, string $title, string $section, array $aliases): array
+    {
+        $entry = ['url' => $url . $anchor, 'title' => $title, 'section' => $section];
+        return $aliases === [] ? $entry : $entry + ['aliases' => $aliases];
     }
 }

@@ -7,6 +7,7 @@ use Faoxima\Admin\Web\Support\SettingsFieldIndex;
 
 [$title, $description, , $fields] = $section;
 $sectionAnchor = SettingsFieldIndex::sectionAnchor($selected);
+if ($sectionAnchor !== null): ?><p class="aw-notice" data-settings-destination-status role="status" hidden></p><?php endif;
 if ($values === []):
     if ($sectionAnchor !== null): ?><h2 id="<?= $escape($sectionAnchor) ?>" tabindex="-1" data-settings-anchor><?= $escape($title) ?></h2><?php endif;
     if ($error === ''): ?><p class="aw-notice">گزینه‌ای برای این بخش در پایگاه داده پیدا نشد.</p><?php endif;
