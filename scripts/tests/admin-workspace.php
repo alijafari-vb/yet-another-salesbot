@@ -314,8 +314,8 @@ rejects(static fn () => PanelReport::filters(['period' => 'custom', 'from' => 'Û
 $cohort = PanelReport::filters(['tab' => 'cohorts', 'kind' => 'staff', 'dimension' => 'example']);
 check($cohort['tab'] === 'cohorts' && $cohort['kind'] === '' && $cohort['dimension'] === '',
     'Cohorts reuse report dates without accepting personal segmentation dimensions');
-check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases', 'purchase_recency'],
-    'All legacy tabs are preserved and purchase recency is linked');
+check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases', 'purchase_recency', 'wallet_accounting'],
+    'All legacy tabs are preserved and wallet accounting is linked');
 rejects(static fn () => PanelReport::load($pdo, $cohort, 1, 'members'), 'Cohorts do not provide underlying records');
 rejects(static fn () => PanelReport::downloadRecords($pdo, $cohort, 'members'), 'Cohorts cannot export underlying records');
 rejects(static fn () => PanelReport::downloadCsv($cohort, []), 'Cohorts have no CSV export');
@@ -333,6 +333,15 @@ rejects(static fn () => PanelReport::load($pdo, $recency, 1, 'members'), 'Purcha
 rejects(static fn () => PanelReport::downloadRecords($pdo, $recency, 'members'), 'Purchase recency rejects records export');
 rejects(static fn () => PanelReport::downloadCsv($recency, []), 'Purchase recency rejects summary export');
 
+$walletAccounting = PanelReport::filters(['tab' => 'wallet_accounting', 'kind' => 'forged', 'dimension' => ['forged']]);
+check($walletAccounting['kind'] === '' && $walletAccounting['dimension'] === ''
+    && \Faoxima\Admin\Reporting\ReportViewContext::activeFilters($walletAccounting) === ['tab' => 'wallet_accounting'],
+    'Wallet accounting accepts only aggregate temporal scope');
+rejects(static fn () => PanelReport::load($pdo, $walletAccounting, 1, 'members'), 'Wallet accounting rejects the underlying records view');
+rejects(static fn () => PanelReport::downloadRecords($pdo, $walletAccounting, ''), 'Wallet accounting rejects records export');
+rejects(static fn () => PanelReport::downloadCsv($walletAccounting, []), 'Wallet accounting rejects summary export');
+check(PanelReport::load($pdo, $walletAccounting)['wallet_accounting']['state'] === 'unavailable',
+    'Missing accounting source is unavailable alongside unchanged payment results');
 
 $pdo->exec('CREATE TABLE help (id INT AUTO_INCREMENT PRIMARY KEY, name_os VARCHAR(149), category VARCHAR(149),
     Description_os TEXT, Media_os VARCHAR(1000), type_Media_os VARCHAR(20), app_title VARCHAR(200), app_link TEXT) ENGINE=InnoDB');
