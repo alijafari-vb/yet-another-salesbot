@@ -1,0 +1,13 @@
+# ARCHITECTURE-011 — capability delivery wave 20
+
+Effective after protected SETUP-031 merge. Baseline 39e7d48e906b07aa7ba5971c44116849f203ed58. Wave 19 BATCH-031 #181 admitted after 15 source and five combined checks passed. Fixed provisional roadmap score 2795/135 = 20.70% (Issue #50 comment 7638456944). Owner confirmed A3 available (Issue #50 comment 7637880848). Architecture-001 through 010 direction and constraints remain.
+
+## Delivery priorities
+- CORE-036: C05 administrator wallet accounting evidence report.
+- REL-036: F11 offline release configuration hygiene and leakage prevention check.
+- PLAT-027: A01/A02/A10 agency bot registry foundation and actual admin inventory.
+- EXP-036: B01/A04 standalone storefront staging preview with real HTTP read.
+
+Wallet reporting is aggregate recorded evidence, not adopted accounting, balance or profit authority. Configuration hygiene is an offline bounded preventive release check on authorized disposable candidates, never a secret extraction or production scan. Agency inventory is an actual administrator read view of legacy registration evidence, not proof of tenant ownership, operational bot health or active membership; new registry remains a scoped fixture with no live migration. Standalone storefront is a local staging preview with real HTTP and explicit synthetic publication, no live/public routing, independent sign-in, pricing or new publication authority. No provider interaction, new financial policy, authentication or deployment. Existing blockers unchanged.
+
+Continue capability-first wave management and fixed progress baseline. One evolving PR per role for the full capability package, with concise acceptance checklist and evidence handoff (feature IDs, baseline/candidate behavior, remaining target gaps). Work independently from pinned admitted base, no interim PRs or routine waits. Run focused tests during implementation and all required checks on final head. Revise on concrete correctness, security, material performance or acceptance failures. Preserve PHP 8.2/8.4 and both DB families; deterministic positive/negative/boundary/parity and measured cost, real synthetic browser evidence for UI. Reuse admitted code and permitted pinned references with license/provenance; no unauthorized copying. No workflow edits, production data, live schema, deployment, provider calls, force or self-merge. Existing CORE-008/REL-008 blocked: do not retry/circumvent. No cosmetic changes to satisfy exact scope; ask A5 for a specific scope correction if genuinely needed. Do not mark an entire roadmap feature complete without its acceptance evidence.
