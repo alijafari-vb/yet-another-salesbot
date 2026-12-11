@@ -9,6 +9,7 @@ const { join, resolve } = require('node:path');
 const { gzipSync } = require('node:zlib');
 const { chromium } = require('playwright');
 const { testSettingsDiscovery } = require('./exp-028-settings-discovery.cjs');
+const { testAdminPwa } = require('./exp-035-pwa.cjs');
 
 async function runExternalFixture() {
     const { FAOXIMA_TEST_PANEL_URL: baseURL, FAOXIMA_TEST_PANEL_STATE: storageState } = process.env;
@@ -106,14 +107,24 @@ use Faoxima\Admin\Security\WebAccess;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Admin\Web\Support\PanelNavigation;
-$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$requestPath = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$path = preg_replace('~^/shop(?=/panel/)~', '', $requestPath);
 if ($path === '/ready') { echo 'ready'; return; }
+if (preg_match('~^/panel/(manifest\.webmanifest|pwa\.js|sw\.js|pwa-icon\.svg)$~D', $path, $entry)) {
+    $file = __DIR__ . $path;
+    if (!is_file($file)) { http_response_code(404); return; }
+    header('Content-Type: ' . match ($entry[1]) {
+        'manifest.webmanifest' => 'application/manifest+json', 'pwa-icon.svg' => 'image/svg+xml', default => 'text/javascript',
+    });
+    readfile($file);
+    return;
+}
 if (preg_match('~^/panel/(css|js|logo|fonts)/[a-zA-Z0-9._/-]+$~D', $path)
     && !in_array('..', explode('/', $path), true) && is_file(__DIR__ . $path)) return false;
 if (!preg_match('~^/panel/[a-zA-Z0-9_]+\.php$~D', $path)) { http_response_code(404); return; }
-$_SERVER['SCRIPT_NAME'] = $path;
+$_SERVER['SCRIPT_NAME'] = $requestPath;
 $page = strtolower(basename($path));
-if ($page === 'workspace.php') { require __DIR__ . $path; return; }
+if (in_array($page, ['workspace.php', 'login.php', 'logout.php'], true)) { require __DIR__ . $path; return; }
 require __DIR__ . '/src/bootstrap.php';
 Csrf::fx_session_start();
 require __DIR__ . '/config.php';
@@ -122,6 +133,11 @@ if ($page === 'fixture_login.php') {
     $name = in_array($role, ['owner', 'support', 'seller', 'administrator'], true) ? 'fixture-' . $role : 'fixture-owner';
     PanelAccess::authenticate(WebAccess::findByUsername($pdo, $name));
     $_SESSION['__faoxima_schema_ok'] = true;
+    header('Location: workspace.php', true, 303);
+    return;
+}
+if ($page === 'fixture_expire.php') {
+    $_SESSION['panel_last_seen'] = 1;
     header('Location: workspace.php', true, 303);
     return;
 }
@@ -171,12 +187,22 @@ async function localFixture(source) {
     try {
         await mkdir(join(root, 'panel'));
         await mkdir(join(root, 'sessions'));
+        await mkdir(join(root, 'shop'));
         await Promise.all([
-            ...['src', 'version'].map(path => symlink(join(source, path), join(root, path))),
+            ...['src', 'version', 'jdf.php'].map(path => symlink(join(source, path), join(root, path))),
+            symlink(join(root, 'panel'), join(root, 'shop', 'panel')),
             ...['css', 'js', 'logo', 'fonts', 'lib'].map(path => symlink(join(source, 'panel', path), join(root, 'panel', path))),
-            ...['workspace.php', 'header.php', 'settings.php', 'finance.php'].map(file => copyFile(join(source, 'panel', file), join(root, 'panel', file))),
+            ...['workspace.php', 'header.php', 'settings.php', 'finance.php', 'login.php', 'logout.php']
+                .map(file => copyFile(join(source, 'panel', file), join(root, 'panel', file))),
+            ...['pwa.js', 'sw.js', 'manifest.webmanifest', 'pwa-icon.svg']
+                .map(file => copyFile(join(source, 'panel', file), join(root, 'panel', file)).catch(error => {
+                    // The pinned pre-PWA fixture is also used to compare old pages.
+                    if (source === resolve(join(__dirname, '../..')) || error.code !== 'ENOENT') throw error;
+                })),
             writeFile(join(root, 'config.php'), fixtureConfig),
             writeFile(join(root, 'router.php'), fixtureRouter),
+            writeFile(join(root, 'function.php'), '<?php // No provider functions in the fixture.'),
+            writeFile(join(root, 'botapi.php'), '<?php // No bot network in the fixture.'),
         ]);
         const probe = createServer().listen(0, '127.0.0.1');
         await once(probe, 'listening');
@@ -429,9 +455,14 @@ async function runLocalFixture() {
     let browser;
     try {
         browser = await chromium.launch({executablePath: process.env.CHROMIUM_BIN || undefined});
+        if (process.env.EXP035_PWA_ONLY === '1') {
+            await testAdminPwa(browser, fixture.baseURL);
+            return;
+        }
         if (!before) {
             if (!process.env.FAOXIMA_SETTINGS_ONLY) await testDiscovery(browser, fixture.baseURL);
             await testSettingsDiscovery((...args) => fixturePage(browser, fixture.baseURL, ...args));
+            if (!process.env.FAOXIMA_SETTINGS_ONLY && !process.env.FAOXIMA_NAV_SOURCE) await testAdminPwa(browser, fixture.baseURL);
         }
         if (before || process.env.FAOXIMA_NAV_SCREENSHOTS) {
             await captureComparison(browser, fixture.baseURL, process.env.FAOXIMA_NAV_SCREENSHOTS, before ? 'before' : 'after');

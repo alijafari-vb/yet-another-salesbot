@@ -65,9 +65,14 @@ unset($adminWebPage);
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>ورود به پنل مدیریت | فاکسیما</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <script src="pwa.js" defer></script>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/ads.css?v=adtheme112">
     <style>
+        [data-pwa] { margin-block: .5rem; }
+        [data-pwa] [hidden] { display: none !important; }
+        [data-pwa-install] { min-block-size: 44px; }
         [data-theme="dark"] .login-page .login-card {
             background: radial-gradient(ellipse at 0% 0%, var(--accent-soft), transparent 65%), var(--surface-1);
         }
@@ -95,6 +100,10 @@ unset($adminWebPage);
         <div class="login-body">
             <h2>پنل مدیریت فاکسیما</h2>
             <p>برای ادامه، اطلاعات حساب خود را وارد کنید.</p>
+            <aside data-pwa aria-label="نسخهٔ نصب‌پذیر" hidden>
+                <button type="button" class="btn btn-outline" data-pwa-install hidden>نصب پنل مدیریت</button>
+                <p data-pwa-offline role="status" hidden>این دستگاه آفلاین است. برای ادامه دوباره به اینترنت وصل شوید.</p>
+            </aside>
 
             <?php if (!empty($texterrr)): ?>
                 <div class="alert alert-error">
