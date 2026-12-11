@@ -143,6 +143,7 @@ $renderTime = static fn (int $timestamp): string => '<time datetime="' . gmdate(
         <a class="btn btn-outline" href="workspace.php?area=customers"><?= Icons::icon('arrow-right') ?> کاربران و پشتیبانی</a>
     </header>
     <p class="aw-note">هزینهٔ ثبت‌شده، وضعیت بررسی و نتیجهٔ هر درخواست را اینجا ببینید.</p>
+    <p><a class="btn btn-outline" href="agent_registry.php">فهرست ثبت بات‌های نمایندگی</a></p>
     <form method="get" class="aw-card aw-filter">
         <label>جست‌وجوی متقاضی<input type="search" name="q" maxlength="150" value="<?= $escape($search) ?>" placeholder="شناسهٔ تلگرام یا نام کاربری"></label>
         <label>وضعیت درخواست<select name="status" data-native-select>

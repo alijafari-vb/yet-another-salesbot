@@ -1753,7 +1753,7 @@ async function captureExperience(browser, origin, folder) {
         await browser.close();
         await new Promise(resolve => server.close(resolve));
     }
-    for (const test of ['exp-025-storefront.cjs', 'exp-026-storefront-read.cjs', 'exp-027-purchase-review.cjs']) {
+    for (const test of ['exp-025-storefront.cjs', 'exp-026-storefront-read.cjs', 'exp-027-purchase-review.cjs', 'exp-036-standalone-storefront.cjs']) {
         execFileSync(process.execPath, [join(__dirname, test)], { stdio: 'inherit' });
     }
 })().catch(error => { console.error(error); server.close(); process.exitCode = 1; });

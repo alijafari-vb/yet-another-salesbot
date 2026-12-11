@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "purpose": "synthetic-storefront-preview",
+  "publications": [
+    {
+      "scope": { "kind": "store", "tenant_id": "fixture-private-tenant-a", "store_id": "fixture-private-local-1" },
+      "reference": "sepidar-stage",
+      "binding_revision": "fixture-private-binding-a3",
+      "state": "active",
+      "metadata": {
+        "store_id": "sepidar-stage",
+        "brand_revision": "sepidar-r4",
+        "locale": "fa",
+        "direction": "rtl",
+        "name": "فروشگاه سپیدار",
+        "short_label": "طرح‌های دسترسی برای کار و استفادهٔ روزمره",
+        "theme": { "mode": "dark", "accent": "#49a89c" },
+        "logo": { "kind": "initials", "mark": "س" },
+        "support": null
+      },
+      "offers": {
+        "scope": { "kind": "store", "tenant_id": "fixture-private-tenant-a", "store_id": "fixture-private-local-1" },
+        "reference": "sepidar-stage",
+        "binding_revision": "fixture-private-binding-a3",
+        "brand_revision": "sepidar-r4",
+        "items": [
+          {
+            "local_id": "fixture-private-plan-1",
+            "name": "دسترسی روزمره",
+            "description": "۳۰ روز دسترسی با ۲۰ گیگابایت ترافیک",
+            "details": "نمونهٔ سرویس یک‌ماهه برای یک دستگاه با حجم ثابت.",
+            "price": { "amount_minor": "1750000", "currency": "IRR", "currency_spec_version": 1 }
+          },
+          {
+            "local_id": "fixture-private-plan-2",
+            "name": "دسترسی کارگاهی",
+            "description": "۶۰ روز دسترسی با ۶۰ گیگابایت ترافیک",
+            "details": "نمونهٔ سرویس دوماهه برای حداکثر دو دستگاه.",
+            "price": { "amount_minor": "4100000", "currency": "IRR", "currency_spec_version": 1 }
+          },
+          {
+            "local_id": "fixture-private-plan-3",
+            "name": "نمونهٔ بایگانی",
+            "description": "آزمون نمایش مبلغ‌های بزرگ",
+            "details": "این مبلغ نمونه، بیشترین مقدار صحیح مجاز در قرارداد پول است.",
+            "price": { "amount_minor": "9223372036854775807", "currency": "IRR", "currency_spec_version": 1 }
+          }
+        ]
+      }
+    },
+    {
+      "scope": { "kind": "store", "tenant_id": "fixture-private-tenant-b", "store_id": "fixture-private-local-1" },
+      "reference": "juniper-stage",
+      "binding_revision": "fixture-private-binding-b2",
+      "state": "active",
+      "metadata": {
+        "store_id": "juniper-stage",
+        "brand_revision": "juniper-r3",
+        "locale": "en",
+        "direction": "ltr",
+        "name": "Juniper Access",
+        "short_label": "Access plans for regular and shared use",
+        "theme": { "mode": "light", "accent": "#39679a" },
+        "logo": { "kind": "initials", "mark": "JA" },
+        "support": null
+      },
+      "offers": {
+        "scope": { "kind": "store", "tenant_id": "fixture-private-tenant-b", "store_id": "fixture-private-local-1" },
+        "reference": "juniper-stage",
+        "binding_revision": "fixture-private-binding-b2",
+        "brand_revision": "juniper-r3",
+        "items": [
+          {
+            "local_id": "fixture-private-plan-1",
+            "name": "Everyday plan",
+            "description": "30 days of access with 15 GB of traffic",
+            "details": "Sample one-month plan for one device with a fixed allowance.",
+            "price": { "amount_minor": "1250000", "currency": "IRR", "currency_spec_version": 1 }
+          },
+          {
+            "local_id": "fixture-private-plan-2",
+            "name": "Shared plan",
+            "description": "60 days of access with 50 GB of traffic",
+            "details": "Sample two-month plan for up to two devices.",
+            "price": { "amount_minor": "3200000", "currency": "IRR", "currency_spec_version": 1 }
+          },
+          {
+            "local_id": "fixture-private-plan-3",
+            "name": "Archive sample",
+            "description": "A display example with a deliberately large amount",
+            "details": "This sample exercises exact digits above JavaScript’s safe integer limit.",
+            "price": { "amount_minor": "9007199254740993", "currency": "IRR", "currency_spec_version": 1 }
+          }
+        ]
+      }
+    },
+    {
+      "scope": { "kind": "store", "tenant_id": "fixture-private-tenant-a", "store_id": "fixture-private-local-2" },
+      "reference": "inactive-stage",
+      "binding_revision": "fixture-private-binding-off",
+      "state": "inactive",
+      "metadata": null,
+      "offers": null
+    }
+  ]
+}
