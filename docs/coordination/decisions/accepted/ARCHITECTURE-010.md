@@ -1,0 +1,12 @@
+# ARCHITECTURE-010 — capability delivery wave 19
+
+Effective after protected SETUP-030 merge. Baseline 08fb0d1324e28391c66c4eeb324807e499e08d45. Wave 18 BATCH-030 #176 admitted after 15 source and five combined checks passed. Fixed provisional roadmap score 2460/135 = 18.22% (Issue #50 comment 7624045042). Architecture-001 through 009 direction and constraints remain. A3 paused until owner confirmation; no scope reassignment.
+
+## Delivery priorities
+- CORE-035: C06 cost-based price scenario calculator in actual product administration.
+- REL-035: F09 actual existing Mini App GET contract and reproducible response conformance.
+- EXP-035: B02 installable customer and admin PWA shells with safe offline navigation.
+
+Cost scenario is manually entered evidence and explicit simulation rounding only; no sale authority, new cost or pricing policy, persistence or live monetary changes. Legacy GET contract describes the existing dispatcher rather than exposing endpoints or changing the canonical v1 contract; verify actual semantics, no blanket side-effect-free assertion. PWA shell supports existing authenticated experiences only, not public sign-in/storefront or push; do not cache private data, change authorization or intercept mutations. No live schema/provider/deployment. Existing blockers unchanged. No claim of production acceptance.
+
+Continue capability-first wave management and fixed progress baseline. One evolving PR per role for the whole capability package, with acceptance checklist and short evidence handoff (feature IDs, baseline/candidate behavior, remaining target gaps). Work independently against the pinned admitted base. No interim PRs or routine peer waits. Run focused tests during implementation and all required checks on the final candidate; revise only on concrete correctness, security, material performance or acceptance failures. Preserve PHP 8.2/8.4 and both DB families; deterministic positive/negative/boundary/parity and measured cost, real synthetic browser evidence for UI. Reuse admitted code and permitted pinned references with license/provenance; no unauthorized copying. No workflow edits, production data, live schema, deployment, provider calls, force or self-merge. Existing CORE-008/REL-008 blocked: do not retry/circumvent. No cosmetic changes to satisfy exact scope; ask A5 for a specific scope correction if genuinely needed. Do not mark a whole feature complete without its acceptance evidence.
