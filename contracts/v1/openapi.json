@@ -252,6 +252,247 @@
             "store": null
           }
         ]
+      },
+      "ScopeRef": {
+        "description": "Internal tenant or store identity. Reference comparison is exact. A trusted caller supplies the expected scope and separately authorizes access.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "tenant_id"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "tenant"
+              },
+              "tenant_id": {
+                "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "tenant_id",
+              "store_id"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "store"
+              },
+              "tenant_id": {
+                "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+              },
+              "store_id": {
+                "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "Reference": {
+            "type": "string",
+            "description": "Nonempty Unicode scalar text without separators (Z) or controls (Cc). No normalization or storage limit is imposed by this contract.",
+            "pattern": "^(?:[^\\u0000-\\u001F\\u007F-\\u009F\\u0020\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])+(?![\\s\\S])"
+          }
+        },
+        "examples": [
+          {
+            "kind": "tenant",
+            "tenant_id": "tenant-demo"
+          },
+          {
+            "kind": "store",
+            "tenant_id": "tenant-demo",
+            "store_id": "store-demo"
+          }
+        ]
+      },
+      "QuoteLine": {
+        "description": "Internal supplied Money and ordered terms. PHP requires distinct term keys. The array schema defines term shape and preserves order.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "terms"
+        ],
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "terms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "key",
+                "value"
+              ],
+              "properties": {
+                "key": {
+                  "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^(?:[^\\uD800-\\uDFFF]|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF])*(?![\\s\\S])"
+                }
+              }
+            }
+          }
+        },
+        "examples": [
+          {
+            "amount": {
+              "amount_minor": "9007199254740993",
+              "currency": "IRR",
+              "currency_spec_version": 1
+            },
+            "terms": [
+              {
+                "key": "duration_quantity",
+                "value": "30"
+              },
+              {
+                "key": "duration_unit",
+                "value": "day"
+              },
+              {
+                "key": "capacity_count",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      "QuoteSnapshot": {
+        "description": "Internal v1 quote evidence. PHP checks the supplied expected store scope, calendar validity, expiry chronology and distinct term keys. The supplied total is independent of line amounts. Issuance, authorization and expiry policy belong to the caller.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "scope",
+          "quote_ref",
+          "offer_ref",
+          "catalog_revision",
+          "issued_at",
+          "expires_at",
+          "total",
+          "lines"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ScopeRef",
+            "properties": {
+              "kind": {
+                "const": "store"
+              }
+            }
+          },
+          "quote_ref": {
+            "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+          },
+          "offer_ref": {
+            "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+          },
+          "catalog_revision": {
+            "$ref": "#/components/schemas/ScopeRef/$defs/Reference"
+          },
+          "issued_at": {
+            "$ref": "#/components/schemas/QuoteSnapshot/$defs/UtcSecond"
+          },
+          "expires_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuoteSnapshot/$defs/UtcSecond"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuoteLine"
+            }
+          }
+        },
+        "$defs": {
+          "UtcSecond": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Canonical UTC spelling at whole-second precision. Calendar checking depends on format support and is always performed by PHP.",
+            "pattern": "^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z(?![\\s\\S])"
+          }
+        },
+        "examples": [
+          {
+            "schema_version": 1,
+            "scope": {
+              "kind": "store",
+              "tenant_id": "tenant-demo",
+              "store_id": "store-demo"
+            },
+            "quote_ref": "quote-demo",
+            "offer_ref": "offer-demo",
+            "catalog_revision": "catalog-r1",
+            "issued_at": "2026-01-15T10:00:00Z",
+            "expires_at": "2026-01-15T10:04:00Z",
+            "total": {
+              "amount_minor": "9007199254740993",
+              "currency": "IRR",
+              "currency_spec_version": 1
+            },
+            "lines": [
+              {
+                "amount": {
+                  "amount_minor": "9007199254740993",
+                  "currency": "IRR",
+                  "currency_spec_version": 1
+                },
+                "terms": [
+                  {
+                    "key": "duration_quantity",
+                    "value": "30"
+                  },
+                  {
+                    "key": "duration_unit",
+                    "value": "day"
+                  },
+                  {
+                    "key": "capacity_count",
+                    "value": null
+                  }
+                ]
+              },
+              {
+                "amount": {
+                  "amount_minor": "-1",
+                  "currency": "IRR",
+                  "currency_spec_version": 1
+                },
+                "terms": []
+              }
+            ]
+          }
+        ]
       }
     }
   }
