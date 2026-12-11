@@ -61,7 +61,8 @@ async function capture(page, name) {
 }
 
 async function fixture(browser, origin, receive, exercise, layout = {}) {
-    const { width = 390, height = 900, dir = 'rtl', theme = 'dark', freeze = true } = layout;
+    const { width = 390, height = 900, dir = 'rtl', theme = 'dark', freeze = true,
+        scenario = 'pending-follow-up', prepare } = layout;
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
     const trace = [];
     const errors = [];
@@ -101,7 +102,8 @@ async function fixture(browser, origin, receive, exercise, layout = {}) {
     });
     const go = hash => page.evaluate(target => { location.hash = target; }, hash);
     try {
-        await page.goto(`${origin}/?experience-package=pending-follow-up${accountRoute}`);
+        await prepare?.(page);
+        await page.goto(`${origin}/?experience-package=${scenario}${accountRoute}`);
         await page.evaluate(async mode => {
             const theme = await import('/v1.3.5/theme.js?v=0.0.52');
             theme.applyMode(mode);
@@ -268,6 +270,98 @@ async function replacedSession(browser, origin) {
     });
 }
 
+async function initialSessionReplacement(browser, origin, held) {
+    const late = gate();
+    const replacement = accountInfo(20000);
+    let moduleRequest;
+    await fixture(browser, origin, ({ query }) => {
+        if (query.actions === info) return ok(accountInfo(45000));
+        return held === 'read' ? late.response : list([first]);
+    }, async ({ page, trace }) => {
+        await waitForCalls(trace, 2);
+        if (held === 'module') await moduleRequest;
+        await page.waitForFunction(actions => actions.every(action => window.accountFixtureBodies.includes(action)),
+            held === 'read' ? [info] : [info, pending], { polling: 20 });
+        await page.evaluate(async ({ replacement, token }) => {
+            const { getUser, setToken, setUser } = await import('/v1.3.5/state.js?v=0.0.52');
+            window.accountFixtureOriginalUser = getUser();
+            setToken(token);
+            setUser(replacement);
+        }, { replacement, token: held === 'read' ? 'replacement-fixture-token' : 'buyer' });
+        late.release(list([first]));
+        await page.locator('#account-body[aria-busy="false"]').waitFor();
+        assert.deepEqual(await globalUser(page), replacement, `late ${held} must preserve the new session's user`);
+        assert.equal(await page.evaluate(() => window.accountFixtureOriginalUser), null, `held ${held} must prevent initial publication`);
+        assert.equal(await wallet(page).count(), 0);
+        assert.equal(await section(page).count(), 0);
+        assert.ok(await page.getByRole('status').getByText(/نشست تغییر کرده است/).isVisible());
+        await page.clock.runFor(60000);
+        assert.deepEqual(trace, [get(info), get(pending)]);
+    }, {
+        async prepare(page) {
+            await page.addInitScript(() => {
+                window.accountFixtureBodies = [];
+                const fetchOriginal = window.fetch;
+                window.fetch = async (...args) => {
+                    const response = await fetchOriginal(...args);
+                    const action = new URL(response.url).searchParams.get('actions');
+                    if (action === 'user_info' || action === 'pending_payments') {
+                        const readBody = response.text.bind(response);
+                        response.text = async () => {
+                            const body = await readBody();
+                            window.accountFixtureBodies.push(action);
+                            return body;
+                        };
+                    }
+                    return response;
+                };
+            });
+            if (held === 'module') {
+                moduleRequest = page.waitForRequest('**/v1.3.5/pending-payment-view.js?*');
+                await page.route('**/v1.3.5/pending-payment-view.js?*', async route => {
+                    await late.response;
+                    await route.continue();
+                });
+            }
+        },
+    });
+}
+
+async function initialAuthentication(browser, origin) {
+    const verifications = [];
+    await fixture(browser, origin, ({ query }) => query.actions === info ? ok(accountInfo(45000)) : list([first]),
+        async ({ page, trace }) => {
+            await waitForCalls(verifications, 2);
+            verifications[0].release();
+            await waitForCalls(trace, 1);
+            assert.deepEqual(trace, [get(info)]);
+            verifications[1].release();
+            await state(page, 'unavailable');
+            assert.equal((await globalUser(page)).balance, 45000);
+            assert.equal(await wallet(page).locator('.wallet-hero-amount').innerText(), '45,000 تومان');
+            await page.clock.runFor(60000);
+            assert.deepEqual(trace, [get(info)]);
+            await retry(page).press('Enter');
+            await state(page, 'ready');
+            assert.equal(await items(page).first().getAttribute('href'), href(trackingId));
+            assert.deepEqual(trace, [get(info), get(pending)]);
+            assert.equal(verifications.length, 2);
+            assert.deepEqual(await Promise.all(verifications.map(verification => verification.status.response)), [200, 200]);
+        }, {
+            scenario: 'pending-authentication',
+            async prepare(page) {
+                await page.route('**/api/verify.php', async route => {
+                    const verification = { ...gate(), status: gate() };
+                    verifications.push(verification);
+                    await verification.response;
+                    const response = await route.fetch();
+                    verification.status.release(response.status());
+                    await route.fulfill({ response });
+                });
+            },
+        });
+}
+
 async function invalidAndEmpty(browser, origin) {
     for (const [response, expected] of [[list([]), 'empty'], [ok({ pending: 'not-an-array' }), 'unavailable'],
         [list([first, { amount: 10 }]), 'unavailable'], [list([...thirty, first]), 'unavailable'],
@@ -364,6 +458,10 @@ async function sizes(baseline) {
 }
 
 async function testPendingPayments(browser, origin, baseline = false) {
+    if (process.env.EXP033_PENDING_SESSION_ONLY) {
+        await initialSessionReplacement(browser, origin, process.env.EXP033_PENDING_SESSION_ONLY);
+        return;
+    }
     if (process.env.EXP033_PENDING_RETRY_ONLY) {
         await retryEvidence(browser, origin);
         return;
@@ -376,6 +474,9 @@ async function testPendingPayments(browser, origin, baseline = false) {
         await retryEvidence(browser, origin);
         await staleRetry(browser, origin);
         await replacedSession(browser, origin);
+        await initialSessionReplacement(browser, origin, 'read');
+        await initialSessionReplacement(browser, origin, 'module');
+        await initialAuthentication(browser, origin);
         cost = await renderCost(browser, origin);
     }
     const files = await sizes(baseline);

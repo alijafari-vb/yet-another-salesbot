@@ -153,6 +153,7 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname === '/') {
         const showTabBar = url.searchParams.has('navigation-focus') || url.searchParams.has('experience-package');
+        const coldAccount = url.searchParams.get('experience-package') === 'pending-authentication';
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
             <link rel="stylesheet" href="/css/app.css"><div class="app-shell"${showTabBar ? ' id="app"' : ''}>
@@ -160,7 +161,9 @@ const server = createServer(async (request, response) => {
             <script type="module">import {start} from '/v1.3.5/router.js';
             ${showTabBar || url.searchParams.has('brand-preview') ? 'window.__APP_CONFIG__ = { qrEnabled: false, apiUrl: "/api" };' : ''}
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
-            sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
+            ${coldAccount ? `window.Telegram.WebApp.initData = ${JSON.stringify(liveProof)};`
+                : "sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer');"}
+            start();</script>`);
         return;
     }
     if (url.pathname === '/api/miniapp.php') {

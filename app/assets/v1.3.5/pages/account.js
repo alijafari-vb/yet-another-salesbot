@@ -4,6 +4,16 @@ import { getSession, isCurrentSession, setUser } from '../state.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { getInitDataUnsafe } from '../telegram.js?v=0.0.52';
 
+async function readAccount(action) {
+    const started = getSession();
+    const response = await call(action);
+    const session = getSession();
+    // These reads do not refresh a rejected token. A cold read can install its own token once.
+    const belongsToRead = started.token ? session.generation === started.generation && session.token === started.token
+        : session.token && session.generation === started.generation + 1;
+    return belongsToRead ? { response, session } : null;
+}
+
 export async function account(view) {
     view.innerHTML = `
         <article class="account-page" aria-label="حساب کاربری">
@@ -20,20 +30,38 @@ export async function account(view) {
 
     const $body = view.querySelector('#account-body');
     const status = view.querySelector('#account-status');
+    const sessionChanged = 'نشست تغییر کرده است. اطلاعات حساب را دوباره دریافت کنید.';
+
+    function showLoadError(message, detail = '') {
+        status.textContent = message;
+        $body.innerHTML = `<div class="empty journey-feedback">
+            ${icon('alert', 'class="ico ico-xxl ico-warn"')}
+            ${detail ? `<p>${escapeHtml(detail)}</p>` : ''}
+            <button type="button" class="btn btn-ghost">تلاش مجدد</button>
+        </div>`;
+        $body.querySelector('button').addEventListener('click', () => {
+            view.querySelector('#account-title').focus();
+            load();
+        });
+    }
 
     async function load() {
         status.textContent = 'در حال دریافت اطلاعات حساب…';
         $body.setAttribute('aria-busy', 'true');
         $body.innerHTML = skeletonList(4);
         try {
-            const requests = Promise.all([
-                call('user_info'),
-                call('pending_payments').catch(() => null),
+            const [infoRead, pendingRead, pendingView] = await Promise.all([
+                readAccount('user_info'),
+                readAccount('pending_payments').catch(() => null),
+                import('../pending-payment-view.js?v=1').catch(() => null),
             ]);
-            const presentation = import('../pending-payment-view.js?v=1').catch(() => null);
-            const [infoRes, pendingRes] = await requests;
             if (!$body.isConnected) return;
-            const info = infoRes?.obj;
+            if (!infoRead || !isCurrentSession(infoRead.session)) {
+                showLoadError(sessionChanged);
+                return;
+            }
+            const { response, session } = infoRead;
+            const info = response?.obj;
             if (!info) {
                 status.textContent = 'اطلاعات حساب یافت نشد.';
                 $body.innerHTML = '';
@@ -42,12 +70,9 @@ export async function account(view) {
             setUser(info);
             status.textContent = '';
             renderAccount($body, info);
-            const session = getSession();
             const section = $body.querySelector('.account-pending-section');
-            $body.setAttribute('aria-busy', 'false');
-            const pendingView = await presentation;
-            if (!section.isConnected) return;
-            if (pendingView && isCurrentSession(session)) {
+            if (pendingView) {
+                const pendingRes = pendingRead && isCurrentSession(pendingRead.session) ? pendingRead.response : null;
                 pendingView.mountPendingPayments(section, pendingRes, async () => {
                     if (!isCurrentSession(session)) return null;
                     const response = await call('pending_payments');
@@ -58,16 +83,8 @@ export async function account(view) {
             }
         } catch (err) {
             if (!$body.isConnected) return;
-            status.textContent = 'اطلاعات حساب دریافت نشد.';
-            $body.innerHTML = `<div class="empty journey-feedback">
-                ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-                <p>${escapeHtml(err.message || '')}</p>
-                <button type="button" class="btn btn-ghost">تلاش مجدد</button>
-            </div>`;
-            $body.querySelector('button').addEventListener('click', () => {
-                view.querySelector('#account-title').focus();
-                load();
-            });
+            if (err?.code === 'SESSION_CHANGED') showLoadError(sessionChanged);
+            else showLoadError('اطلاعات حساب دریافت نشد.', err?.message);
         } finally {
             if ($body.isConnected) $body.setAttribute('aria-busy', 'false');
         }
