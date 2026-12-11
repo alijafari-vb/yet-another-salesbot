@@ -177,7 +177,7 @@ async function existingPriceActions(page, origin) {
     return { snapshot, catalog, create, clone, bulk };
 }
 
-async function checkLayout(control) {
+async function checkLayout(control, direction) {
     const result = await control.evaluate(root => {
         function luminance(raw) {
             return raw.match(/[\d.]+/g).slice(0, 3).map((value, i) => {
@@ -191,6 +191,7 @@ async function checkLayout(control) {
         const box = root.getBoundingClientRect();
         return {
             fits: root.scrollWidth <= root.clientWidth && box.left >= 0 && box.right <= innerWidth,
+            direction: getComputedStyle(root).direction,
             contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
             inputs: [...root.querySelectorAll('input, select, button')].map(el => [
                 el.getBoundingClientRect().height, el.matches('button') ? Boolean(el.textContent.trim()) : el.labels?.length === 1,
@@ -198,6 +199,7 @@ async function checkLayout(control) {
         };
     });
     assert.ok(result.fits);
+    assert.equal(result.direction, direction);
     assert.ok(result.contrast >= 4.5, 'Result label contrast meets AA');
     assert.ok(result.inputs.every(([height, labelled]) => height >= 44 && labelled), JSON.stringify(result.inputs));
     return result.contrast;
@@ -230,12 +232,12 @@ async function journey(browser, mode, allVectors) {
             assert.equal(await section(page).locator('[data-cost-summary]').isVisible(), false, label);
             await field(page, 'increment').press('Enter');
             await checkResult(page, label, want);
-            if (label === 'maximum') await checkLayout(section(page));
+            if (label === 'maximum') await checkLayout(section(page), mode.dir);
         }
         await enterScenario(page, oracle[0][1]);
         await section(page).getByRole('button', { name: 'محاسبهٔ پیش‌نمایش' }).click();
         await checkResult(page, oracle[0][0], oracle[0][2]);
-        const contrast = await checkLayout(section(page));
+        const contrast = await checkLayout(section(page), mode.dir);
         if (screenshots) {
             mkdirSync(screenshots, { recursive: true });
             await page.evaluate(() => document.fonts.ready);

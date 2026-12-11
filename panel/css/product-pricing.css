@@ -219,6 +219,8 @@
     color: var(--text-main);
 }
 
+html[dir="ltr"] .cost-price-preview { direction: ltr; text-align: start; }
+
 .cost-price-preview > summary {
     min-block-size: 44px;
     padding: .65rem .9rem;
@@ -250,7 +252,13 @@
 .cost-price-preview__fields input { text-align: end; font-variant-numeric: tabular-nums; }
 .cost-price-preview [aria-invalid="true"] { border-color: var(--color-danger); }
 .cost-price-preview button { min-block-size: 44px; }
-.cost-price-preview p.cost-price-preview__error { margin-block: .6rem 0; color: var(--color-danger); }
+.cost-price-preview p.cost-price-preview__error:not(:empty) {
+    margin-block: .6rem 0;
+    padding-inline-start: .55rem;
+    border-inline-start: .2rem solid var(--color-danger);
+    color: var(--text-main);
+    font-weight: 650;
+}
 .cost-price-preview p.cost-price-preview__status {
     position: absolute;
     inline-size: 1px;
