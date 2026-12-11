@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 exact financial arithmetic, contracts and customer analytics milestone 16 (A3 paused)",
+  "phase": "P1-P2 refund evidence, operational backlog and customer payments milestone 17 (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -6182,7 +6182,7 @@
       "id": "CORE-032",
       "role": "A1",
       "branch": "agent/a1/CORE-032",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6217,7 +6217,7 @@
       "id": "REL-032",
       "role": "A2",
       "branch": "agent/a2/REL-032",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6249,7 +6249,7 @@
       "id": "EXP-032",
       "role": "A4",
       "branch": "agent/a4/EXP-032",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -6299,7 +6299,136 @@
       "card": "docs/coordination/tasks/EXP-032.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-033",
+      "role": "A1",
+      "branch": "agent/a1/CORE-033",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-008.md",
+        "docs/coordination/handoffs/CORE-005.md",
+        "docs/coordination/handoffs/CORE-031.md",
+        "docs/coordination/handoffs/CORE-032.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Fulfillment/RefundAmountCalculation.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Services/Fulfillment/SubscriptionRefunds.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-033-refund-calculation.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-033.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-033.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-033",
+      "role": "A2",
+      "branch": "agent/a2/REL-033",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-008.md",
+        "docs/coordination/handoffs/REL-018.md",
+        "docs/coordination/handoffs/REL-029.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Monitoring/PanelHealth.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Cron/Monitoring/PanelHealthOverview.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/service_health.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/css/activity.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-018-panel-health-overview.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-018-panel-health-overview.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-033-backlog-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-033.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-033.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-033",
+      "role": "A4",
+      "branch": "agent/a4/EXP-033",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-008.md",
+        "docs/coordination/handoffs/EXP-023.md",
+        "docs/coordination/handoffs/EXP-027.md",
+        "docs/coordination/handoffs/EXP-031.md",
+        "docs/coordination/handoffs/CORE-031.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/pending-payment-view.js",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/account.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-033-pending-payments.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-033.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-033.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Milestone 15 admitted via BATCH-027; milestone 16 ready after protected SETUP-027 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
+  "note": "Milestone 16 admitted via BATCH-028; milestone 17 ready after protected SETUP-028 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
 }
