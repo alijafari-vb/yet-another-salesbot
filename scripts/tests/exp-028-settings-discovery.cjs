@@ -14,6 +14,7 @@ const screenshots = process.env.FAOXIMA_SETTINGS_SCREENSHOTS;
 const messageLimit = 'settings.php?section=bot#settings-field-bot-message-limit';
 const messageWindow = 'settings.php?section=bot#settings-field-bot-message-window';
 const financeLimit = 'finance.php?section=limits#settings-field-limits-zarinpal';
+const financeMaximum = 'finance.php?section=limits#settings-field-limits-zarinpal-maximum';
 const financeSection = 'finance.php?section=limits#settings-section-limits';
 
 async function screenshot(page, name) {
@@ -43,7 +44,10 @@ async function expectFocus(control) {
     const page = control.page();
     const handle = await control.elementHandle();
     try {
-        await page.waitForFunction(node => document.activeElement === node, handle);
+        await page.waitForFunction(node => document.activeElement === node, handle, {timeout: 7500});
+    } catch (error) {
+        const active = await page.evaluate(() => `${document.activeElement?.tagName}#${document.activeElement?.id}`);
+        throw new Error(`Expected focus at ${page.url()}, active: ${active}`, {cause: error});
     } finally {
         await handle.dispose();
     }
@@ -65,12 +69,15 @@ function checkIndex(entries) {
     assert.ok(entries.length > 40);
     const hrefs = new Set(entries.map(entry => entry.url));
     assert.equal(hrefs.size, entries.length);
-    for (const {url, title, section, ...rest} of entries) {
+    for (const {url, title, section, aliases, ...rest} of entries) {
         assert.match(url, /^(settings|finance)\.php\?section=[a-z]+#settings-(field|section)-[a-z][a-z0-9-]*$/);
         assert.ok(title.length && section.length);
+        if (aliases !== undefined) assert.ok(Array.isArray(aliases) && aliases.every(alias => typeof alias === 'string' && alias.length));
         assert.deepEqual(rest, {});
     }
-    for (const href of [messageLimit, messageWindow, financeLimit, financeSection]) assert.ok(hrefs.has(href));
+    for (const href of [messageLimit, messageWindow, financeLimit, financeMaximum, financeSection]) assert.ok(hrefs.has(href));
+    const methods = entries.filter(entry => entry.url.includes('#settings-field-limits-') && !entry.url.includes('limits-wallet-'));
+    assert.equal(methods.length, 30, 'Both bounds of all 15 existing payment methods have a destination');
     assert.doesNotMatch(JSON.stringify(entries), /fixture-private|api_plisio|کلید Plisio|شناسهٔ پذیرنده|شناسهٔ عددی|NamePay|antispam_msg_count|section=(?:keys|topics)/i);
 }
 
@@ -130,9 +137,45 @@ async function checkNativeControls(page) {
     await expectFocus(firstAmount);
     assert.equal(await firstAmount.inputValue(), '1000');
 
+    await page.goto('finance.php?section=crypto#settings-field-crypto-visibility');
+    const disabledMethod = editor(page).locator('#settings-field-crypto-visibility input[type="checkbox"]');
+    await expectFocus(disabledMethod);
+    assert.equal(await disabledMethod.isChecked(), false);
+
     await page.goto('settings.php?section=schedule#settings-field-schedule-volume-warning');
     await expectFocus(editor(page).locator('h2#settings-section-schedule'));
     assert.equal(await editor(page).locator('form.aw-sheet').count(), 0);
+}
+
+async function checkExpandedDestinations(page, entries, requireRendered = false) {
+    const routes = new Map();
+    for (const item of entries) {
+        const [route, fragment] = item.url.split('#');
+        if (!routes.has(route)) routes.set(route, []);
+        routes.get(route).push(fragment);
+    }
+    for (const [route, fragments] of routes) {
+        assert.equal((await page.goto(route)).status(), 200);
+        const checked = await page.evaluate(async ({fragments, requireRendered}) => {
+            const main = document.querySelector('#main-content .aw-editor');
+            const heading = main.querySelector('h2[data-settings-anchor]');
+            const status = main.querySelector('[data-settings-destination-status]');
+            const checks = [];
+            for (const fragment of fragments) {
+                const changed = new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error(`Missing hashchange for ${fragment}`)), 2500);
+                    window.addEventListener('hashchange', () => { clearTimeout(timer); resolve(); }, {once: true});
+                });
+                location.hash = fragment;
+                await changed;
+                const anchor = document.getElementById(fragment);
+                const expected = anchor?.querySelector('input:not([type="hidden"]):not([type="password"]):enabled, select:enabled') || anchor || heading;
+                checks.push([fragment, document.activeElement === expected, status.hidden === Boolean(anchor), !requireRendered || Boolean(anchor)]);
+            }
+            return checks;
+        }, {fragments, requireRendered});
+        assert.deepEqual(checked, fragments.map(fragment => [fragment, true, true, true]), route);
+    }
 }
 
 async function checkDiscovery(page, width, dir, theme) {
@@ -206,6 +249,25 @@ async function checkDiscovery(page, width, dir, theme) {
     await page.waitForURL('**/settings.php?section=app#settings-field-app-premium-emoji');
     await expectFocus(editor(page).locator('h2#settings-section-app'));
     assert.equal(await editor(page).locator('#settings-field-app-premium-emoji').count(), 0);
+    assert.equal(await editor(page).locator('[data-settings-destination-status]').innerText(), 'این گزینه در تنظیمات فعلی در دسترس نیست.');
+
+    await search(page, 'Maximum ZarinPal', financeMaximum);
+    await input(page).press('Enter');
+    await page.waitForURL('**/' + financeMaximum);
+    await expectFocus(editor(page).locator('h2#settings-section-limits'));
+    assert.ok(await editor(page).locator('[data-settings-destination-status]').isVisible());
+
+    await search(page, 'Minimum ZarinPal', financeLimit);
+    await input(page).press('Enter');
+    await page.waitForURL('**/' + financeLimit);
+    await checkJump(page, financeLimit, 'minbalancezarinpal', '12000');
+    assert.equal(await editor(page).locator('[data-settings-destination-status]').isVisible(), false);
+
+    const gateway = await search(page, 'درگاه‌ها زرین پال', 'finance.php?section=payments#settings-field-payment-zarinpal');
+    assert.equal(await gateway.locator('small').textContent(), 'درگاه‌ها');
+    await search(page, 'زرین‌پال');
+    assert.ok(await links(page).count() > 1, 'Ambiguous method names retain related controls with section context');
+
     for (const phrase of ['no-match-028', 'کلید Plisio', 'fixture-private-contact', 'fixture-private-token', 'شناسه عددی گروه گزارش']) {
         await search(page, phrase);
         assert.equal(await links(page).count(), 0);
@@ -216,7 +278,12 @@ async function checkDiscovery(page, width, dir, theme) {
     await page.goto('settings.php?section=bot#settings-field-unknown');
     assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
     assert.equal(await editor(page).locator('details.aw-sheet__group--advanced').evaluate(details => details.open), false);
-    if (width === 1440) await checkNativeControls(page);
+    if (width === 1440) {
+        await checkNativeControls(page);
+        await checkExpandedDestinations(page, entries);
+    } else if (width === 390) {
+        await checkExpandedDestinations(page, entries.filter(entry => entry.url.includes('?section=limits#')));
+    }
     assert.deepEqual(writes, [], 'Deep links neither submit settings forms nor perform search POSTs');
     assert.deepEqual(errors, []);
     return {count: entries.length, raw: Buffer.byteLength(raw), bytes, ...timing};
@@ -260,4 +327,4 @@ async function testSettingsDiscovery(fixturePage) {
     console.log(`EXP-028 25 local filter and layout samples at 390px: median ${evidence.median.toFixed(2)} ms, p95 ${evidence.p95.toFixed(2)} ms. Zero lookup requests.`);
 }
 
-module.exports = {testSettingsDiscovery};
+module.exports = {testSettingsDiscovery, checkExpandedDestinations};

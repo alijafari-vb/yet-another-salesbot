@@ -12,6 +12,7 @@ use Faoxima\Admin\Web\Pages\PanelSettings;
 use Faoxima\Admin\Web\Support\Logviewer;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Admin\Web\Support\PanelNavigation;
+use Faoxima\Admin\Web\Support\SettingsFieldIndex;
 use Faoxima\Payments\Crypto\ManualCrypto;
 use Faoxima\Payments\Gateways\Credentials;
 use Faoxima\Payments\Gateways\Nowpayments\Client as NowPayments;
@@ -115,6 +116,54 @@ $pdo->exec("INSERT INTO topicid VALUES ('buyreport','0')");
 $pdo->exec("CREATE TABLE departman (id INT AUTO_INCREMENT PRIMARY KEY, name_departman VARCHAR(200), idsupport VARCHAR(40)) ENGINE=InnoDB");
 $pdo->exec("INSERT INTO departman (name_departman, idsupport) VALUES ('General','101')");
 $sections = PanelSettings::sections();
+$settingsEntries = SettingsFieldIndex::entries($adminAreas);
+$settingsByUrl = array_column($settingsEntries, null, 'url');
+check(count($settingsEntries) === count($settingsByUrl) && SettingsFieldIndex::entries($staffAreas) === [],
+    'Settings destinations are unique and available only for roles with access');
+$renderSettings = static function (string $selected, array $section, string $sectionUrl): string {
+    $values = [];
+    foreach ($section[3] as $name => [$type, $label, $limits]) {
+        $values[$name] = $type === 'select' ? array_key_first($limits) : '123';
+    }
+    $sessionKey = 'synthetic-settings-index';
+    $sheetNote = $error = '';
+    $fieldGroups = [['Synthetic settings', array_keys($values), true]];
+    $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    ob_start();
+    require dirname(__DIR__, 2) . '/panel/lib/settings-sheet.php';
+    return ob_get_clean();
+};
+$expectedDestinations = 0;
+foreach ($sections as $sectionName => $section) {
+    [$title, , $store, $fields] = $section;
+    $privateSection = in_array($sectionName, ['keys', 'topics'], true);
+    $route = ($store === 'payment' ? 'finance.php' : 'settings.php') . '?section=' . $sectionName;
+    $sectionAnchor = SettingsFieldIndex::sectionAnchor($sectionName);
+    if (!$privateSection) {
+        check($sectionAnchor !== null && isset($settingsByUrl["$route#$sectionAnchor"]), "Missing section destination: $sectionName");
+        $expectedDestinations++;
+        $sheet = $renderSettings($sectionName, $section, $route);
+    } else {
+        check($sectionAnchor === null, "Excluded section indexed: $sectionName");
+    }
+    foreach ($fields as $field => [$type, $label]) {
+        $anchor = SettingsFieldIndex::fieldAnchor($sectionName, $field, $type);
+        $eligible = !$privateSection && in_array($type, ['select', 'number', 'flags', 'role_money'], true)
+            && !str_starts_with($field, 'help');
+        if ($eligible) {
+            $expectedDestinations++;
+            check($anchor !== null && ($settingsByUrl["$route#$anchor"]['title'] ?? null) === $label,
+                "Missing eligible field destination: $sectionName/$field");
+            $rendered = 'id="' . $anchor . '" tabindex="-1" data-settings-anchor';
+            check(substr_count($sheet, $rendered) === 1 && preg_match('~' . preg_quote($rendered, '~')
+                . '[\s\S]*?name="settings\[' . preg_quote($field, '~') . '\]~', $sheet) === 1,
+                "Indexed destination lacks its actual editor control: $sectionName/$field");
+        } else {
+            check($anchor === null, "Excluded field indexed: $sectionName/$field");
+        }
+    }
+}
+check(count($settingsEntries) === $expectedDestinations, 'Only allowlisted section and field metadata enters header search');
 $key = 'fixture-key';
 $topicsBefore = PanelSettings::revision(PanelSettings::values($pdo, $sections['topics']), $key);
 $reportBefore = PanelSettings::revision(PanelSettings::values($pdo, $sections['reporting']), $key);
@@ -265,8 +314,8 @@ rejects(static fn () => PanelReport::filters(['period' => 'custom', 'from' => 'Û
 $cohort = PanelReport::filters(['tab' => 'cohorts', 'kind' => 'staff', 'dimension' => 'example']);
 check($cohort['tab'] === 'cohorts' && $cohort['kind'] === '' && $cohort['dimension'] === '',
     'Cohorts reuse report dates without accepting personal segmentation dimensions');
-check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases'],
-    'All legacy tabs are preserved');
+check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases', 'purchase_recency'],
+    'All legacy tabs are preserved and purchase recency is linked');
 rejects(static fn () => PanelReport::load($pdo, $cohort, 1, 'members'), 'Cohorts do not provide underlying records');
 rejects(static fn () => PanelReport::downloadRecords($pdo, $cohort, 'members'), 'Cohorts cannot export underlying records');
 rejects(static fn () => PanelReport::downloadCsv($cohort, []), 'Cohorts have no CSV export');
@@ -276,6 +325,13 @@ check($repeat['tab'] === 'repeat_purchases' && $repeat['kind'] === '' && $repeat
 rejects(static fn () => PanelReport::load($pdo, $repeat, 1, 'members'), 'Repeat purchases reject the underlying records view');
 rejects(static fn () => PanelReport::downloadRecords($pdo, $repeat, 'members'), 'Repeat purchases reject records export');
 rejects(static fn () => PanelReport::downloadCsv($repeat, []), 'Repeat purchases reject summary export');
+
+$recency = PanelReport::filters(['tab' => 'purchase_recency', 'kind' => ['forged'], 'dimension' => 'example']);
+check($recency['tab'] === 'purchase_recency' && $recency['kind'] === '' && $recency['dimension'] === '',
+    'Purchase recency uses period filters only');
+rejects(static fn () => PanelReport::load($pdo, $recency, 1, 'members'), 'Purchase recency rejects the underlying records view');
+rejects(static fn () => PanelReport::downloadRecords($pdo, $recency, 'members'), 'Purchase recency rejects records export');
+rejects(static fn () => PanelReport::downloadCsv($recency, []), 'Purchase recency rejects summary export');
 
 
 $pdo->exec('CREATE TABLE help (id INT AUTO_INCREMENT PRIMARY KEY, name_os VARCHAR(149), category VARCHAR(149),

@@ -149,7 +149,12 @@
             settings = index.filter(item => typeof item?.title === 'string' && typeof item.section === 'string'
                 && typeof item.url === 'string'
                 && /^(?:settings|finance)\.php\?section=[a-z]+#settings-(?:field|section)-[a-z][a-z0-9-]*$/.test(item.url))
-                .map(item => ({...item, name: normalize(item.title)}));
+                .map(item => ({
+                    ...item,
+                    name: normalize(item.title),
+                    context: normalize(item.section),
+                    aliases: Array.isArray(item.aliases) ? item.aliases.filter(alias => typeof alias === 'string').map(normalize) : [],
+                }));
         }
     } catch { /* The tool index and native editors remain available. */ }
 
@@ -180,24 +185,41 @@
 
     function rankedSettings(query) {
         if (!query) return [];
-        const words = query.split(' ');
+        const words = [...new Set(query.split(' '))];
         const compact = query.replaceAll(' ', '');
         return settings.map(item => {
-            if (item.name === query) return {item, rank: 3};
-            if (item.name.startsWith(query)) return {item, rank: 2};
-            if (words.every(word => item.name.includes(word)) || item.name.replaceAll(' ', '').includes(compact)) return {item, rank: 1};
+            if (item.name === query) return {item, rank: 5};
+            if (item.aliases.includes(query)) return {item, rank: 4};
+            if (item.name.startsWith(query)) return {item, rank: 3};
+            const labels = [item.name, ...item.aliases];
+            if (labels.some(label => words.every(word => label.includes(word)) || label.replaceAll(' ', '').includes(compact))) {
+                return {item, rank: 2};
+            }
+            const matchesLabel = word => labels.some(label => label.includes(word));
+            if (words.some(matchesLabel) && words.every(word => matchesLabel(word) || item.context.includes(word))) {
+                return {item, rank: 1};
+            }
             return null;
-        }).filter(Boolean).sort((a, b) => b.rank - a.rank).map(match => match.item);
+        }).filter(Boolean).sort((a, b) => b.rank - a.rank);
     }
 
     function focusSettingsDestination() {
-        if (!location.hash || !settings.some(item => new URL(item.url, location.href).href === location.href)) return;
         const main = document.querySelector('#main-content .aw-editor');
         if (!main) return;
+        const status = main.querySelector('[data-settings-destination-status]');
+        if (status) {
+            status.hidden = true;
+            status.textContent = '';
+        }
+        if (!location.hash || !settings.some(item => new URL(item.url, location.href).href === location.href)) return;
         const fragment = document.getElementById(location.hash.slice(1));
-        const target = fragment?.hasAttribute('data-settings-anchor') && main.contains(fragment)
-            ? fragment : main.querySelector('h2[data-settings-anchor]');
+        const rendered = fragment?.hasAttribute('data-settings-anchor') && main.contains(fragment);
+        const target = rendered ? fragment : main.querySelector('h2[data-settings-anchor]');
         if (!target) return;
+        if (!rendered && status) {
+            status.hidden = false;
+            status.textContent = 'این گزینه در تنظیمات فعلی در دسترس نیست.';
+        }
         for (let details = target.closest('details'); details && main.contains(details); details = details.parentElement.closest('details')) {
             details.open = true;
         }
@@ -254,7 +276,10 @@
                     const link = document.createElement('a');
                     link.className = 'hdr-search__res';
                     link.href = href;
-                    if (group.settings) link.classList.add('hdr-search__res--setting');
+                    if (group.settings) {
+                        link.classList.add('hdr-search__res--setting');
+                        if (item.exact) link.dataset.settingsExact = '';
+                    }
                     const title = document.createElement('strong');
                     title.textContent = item.title;
                     link.append(title);
@@ -326,7 +351,8 @@
                 const fields = rankedSettings(normalized);
                 render([
                     {label: 'ابزارها و تنظیمات', items: matches.slice(0, 6).map(item => ({...item, sub: item.group + ' · ' + item.section}))},
-                    {label: 'فیلدها و بخش‌های تنظیمات', settings: true, items: fields.slice(0, 6).map(item => ({...item, sub: item.section}))},
+                    {label: 'فیلدها و بخش‌های تنظیمات', settings: true, items: fields.slice(0, 6)
+                        .map(({item, rank}) => ({...item, sub: item.section, exact: rank >= 4}))},
                 ]);
                 const toolStatus = !tools ? 'فهرست ابزارها در دسترس نیست.'
                     : matches.length > 6 ? '۶ مورد از ' + number.format(matches.length) + ' ابزار منطبق' : toolCount(matches.length);
@@ -406,7 +432,9 @@
             if (event.target === input && event.key === 'Enter') {
                 event.preventDefault();
                 open();
-                if (links.length) links[0].click();
+                const exact = scope === 'tools' ? links.filter(link => link.hasAttribute('data-settings-exact')) : [];
+                if (exact.length === 1) exact[0].click();
+                else if (links.length) links[0].click();
                 else if (scope === 'all' && !pending) update(true);
             } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && links.length && (event.target === input || index >= 0)) {
                 event.preventDefault();
@@ -417,7 +445,11 @@
         });
     }
 
-    if (location.hash) requestAnimationFrame(focusSettingsDestination);
+    if (location.hash) {
+        const focusAfterNavigation = () => requestAnimationFrame(focusSettingsDestination);
+        if (document.readyState === 'complete') focusAfterNavigation();
+        else window.addEventListener('load', focusAfterNavigation, {once: true});
+    }
     window.addEventListener('hashchange', focusSettingsDestination);
 
     function mountDirectorySearch() {
