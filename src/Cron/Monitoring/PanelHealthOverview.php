@@ -32,11 +32,33 @@ final class PanelHealthOverview
                 'sale' => ($panel['status'] ?? '') === 'active' ? 'active' : 'inactive',
                 'orders' => (int) ($panel['delivery_waiting'] ?? 0),
                 'renewals' => (int) ($panel['renewals'] ?? 0),
+                'order_age' => self::backlogAge($panel, 'order', 'delivery_waiting', $snapshot),
+                'renewal_age' => self::backlogAge($panel, 'renewal', 'renewals', $snapshot),
                 'priority' => self::PRIORITY[$state],
                 'position' => count($panels),
             ];
             $totals[$state]++;
         }
         return ['snapshot' => $snapshot, 'totals' => $totals, 'panels' => $panels];
+    }
+
+    private static function backlogAge(array $panel, string $prefix, string $count, int $snapshot): array
+    {
+        $available = isset($panel[$prefix . '_unknown_times']);
+        $oldest = $panel[$prefix . '_oldest'] ?? null;
+        return [
+            'state' => match (true) {
+                (int) ($panel[$count] ?? 0) === 0 => 'empty',
+                !$available => 'unavailable',
+                $oldest === null => 'unknown',
+                default => 'known',
+            },
+            'seconds' => $oldest === null ? null : $snapshot - (int) $oldest,
+            'counts' => $available ? [
+                'unknown' => (int) $panel[$prefix . '_unknown_times'],
+                'invalid' => (int) $panel[$prefix . '_invalid_times'],
+                'future' => (int) $panel[$prefix . '_future_times'],
+            ] : null,
+        ];
     }
 }
