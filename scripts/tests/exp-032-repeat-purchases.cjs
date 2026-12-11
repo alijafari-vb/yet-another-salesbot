@@ -17,6 +17,7 @@ function chromium() {
     const profile = mkdtempSync(join(tmpdir(), 'faoxima-exp032-chrome-'));
     const env = { ...process.env, XDG_CONFIG_HOME: join(profile, 'config'), XDG_DATA_HOME: join(profile, 'data') };
     const proc = spawn(executable, ['--headless', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking',
+        '--disable-component-update', '--disable-default-apps', '--disable-extensions', '--password-store=basic',
         '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--disable-background-timer-throttling',
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
         `--user-data-dir=${profile}`, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', 'about:blank'],
@@ -60,7 +61,8 @@ function chromium() {
     }
 
     async function start() {
-        const until = Date.now() + 12000;
+        const startedAt = Date.now();
+        const until = startedAt + 24000;
         async function waitFor(value, label) {
             while (Date.now() < until) {
                 if (failure) throw failure;
@@ -68,7 +70,7 @@ function chromium() {
                 if (result) return result;
                 await new Promise(resolve => setTimeout(resolve, 25));
             }
-            throw diagnostic(`Chrome startup timed out waiting for ${label}`);
+            throw Object.assign(diagnostic(`Chrome startup timed out waiting for ${label}`), { code: 'CHROME_STARTUP_TIMEOUT' });
         }
         const endpoint = await waitFor(() => {
             try {
@@ -103,7 +105,7 @@ function chromium() {
         await waitFor(() => socket.readyState === WebSocket.OPEN, 'DevTools WebSocket');
         const version = await send('Browser.getVersion', {}, undefined, Math.max(until - Date.now(), 1));
         assert.ok(version.product, 'Chrome must identify itself before creating the first browser context');
-        console.log(`EXP-032 DevTools ready on ${version.product} with Node ${process.version}.`);
+        console.log(`EXP-032 DevTools ready on ${version.product} with Node ${process.version} in ${Date.now() - startedAt}ms.`);
     }
 
     async function tab() {
@@ -186,6 +188,20 @@ function chromium() {
             rmSync(profile, { recursive: true, force: true, maxRetries: 2 });
         }
     } };
+}
+
+async function startBrowser() {
+    for (let attempt = 1; ; attempt++) {
+        const browser = chromium();
+        try {
+            await browser.start();
+            return browser;
+        } catch (error) {
+            await browser.close();
+            if (error.code !== 'CHROME_STARTUP_TIMEOUT' || attempt === 2) throw error;
+            console.warn(`EXP-032 restarting Chrome once before running assertions. ${error.message}`);
+        }
+    }
 }
 
 const query = (url, tab, from, to, extra = {}) => `${url}/panel/reports.php?` + new URLSearchParams({ tab, period: 'custom', from, to, ...extra });
@@ -297,9 +313,8 @@ async function legacyParity(page, older, dates) {
 
 async function main() {
     const dates = await (await fetch(`${origin}/fixture-dates.json`, { signal: AbortSignal.timeout(12000) })).json();
-    const browser = chromium();
+    const browser = await startBrowser();
     try {
-        await browser.start();
         const page = await browser.tab();
         assert.equal((await login(page, origin)).status, 200);
         const initialHeader = await header(page);
