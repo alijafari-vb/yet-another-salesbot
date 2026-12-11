@@ -252,3 +252,15 @@
 .aw-repeat__bar i { display: block; inline-size: var(--repeat-share); block-size: 100%; border-radius: inherit; background: var(--accent-ink); }
 .aw-repeat .aw-repeat__quality { border-inline-start: 3px solid var(--accent-mid); }
 .aw-repeat__quality p { margin: 4px 0 0; }
+
+.aw-recency { display: grid; gap: 14px; }
+.aw-recency__head { flex-wrap: wrap; margin-block-end: 0; }
+.aw-recency__head bdi, .aw-recency__matrix tfoot { color: var(--text-main); }
+.aw-recency__summary dd { margin: 4px 0 0; font-size: 1.4rem; font-weight: 700; }
+.aw-recency__matrix caption { text-align: start; font-weight: 700; padding-block-end: .65rem; }
+.aw-recency__matrix :is(th, td) { padding: .6rem clamp(.25rem, 2vw, .75rem); }
+.aw-recency__matrix :is(th, td):not(:first-child) { text-align: center; font-variant-numeric: tabular-nums; }
+.aw-recency__matrix :is(th, td):last-child { white-space: nowrap; }
+.aw-recency__matrix tfoot :is(th, td) { background: var(--surface-2); font-weight: 700; }
+.aw-recency > .aw-note { margin: 0; }
+.aw-recency [data-recency-state="invalid"] { border-inline-start: 3px solid var(--accent-mid); padding-inline-start: .7rem; }

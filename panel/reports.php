@@ -47,10 +47,13 @@ $isCohort = $filter['tab'] === 'cohorts';
 $cohorts = $data['cohorts'] ?? null;
 $isRepeat = $filter['tab'] === 'repeat_purchases';
 $repeat = $data['repeat_purchases'] ?? null;
-$aggregateOnly = $isCohort || $isRepeat;
+$isRecency = $filter['tab'] === 'purchase_recency';
+$recency = $data['purchase_recency'] ?? null;
+$aggregateOnly = $isCohort || $isRepeat || $isRecency;
 $subtitle = match ($filter['tab']) {
     'cohorts' => 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام',
     'repeat_purchases' => 'توزیع تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
+    'purchase_recency' => 'گروه‌های خریداران بر اساس زمان و تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
     default => 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی',
 };
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -104,7 +107,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1') ?>">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isRecency ? 'purchase-recency1' : ($isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1')) ?>">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
     <style>
@@ -371,6 +374,52 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                         </div>
                     <?php endif; ?>
                     <p class="aw-note">تمدید، خدمات اضافه، خرید آزمایشی و فروش دستی در شمارش جایی ندارند. سهم نمایش‌داده‌شده فقط به خریداران و خریدهای ثبت‌شده در همین بازه مربوط است.</p>
+                <?php endif; ?>
+            </section>
+        <?php elseif ($isRecency): ?>
+            <section class="aw-card aw-recency" aria-labelledby="recency-title">
+                <header class="aw-card__head aw-recency__head">
+                    <div><h2 id="recency-title">تازگی و تعداد خرید در بازه</h2>
+                        <p>هر خریدار فقط در یک خانه شمارش می‌شود.</p></div>
+                    <?php if ($recency !== null): ?>
+                        <p>پایان مشاهده (تهران) <bdi data-recency-cutoff><?= $escape(jdate('Y/m/d H:i:s', $recency['until'])) ?></bdi></p>
+                    <?php endif; ?>
+                </header>
+                <?php if ($reportUnavailable): ?>
+                    <p class="aw-notice aw-notice--error" data-recency-state="unavailable" role="status">منابع فاکتور یا تاریخچهٔ خرید برای محاسبهٔ گزارش در دسترس نیستند.</p>
+                <?php elseif ($recency !== null): ?>
+                    <dl class="aw-repeat__summary aw-recency__summary">
+                        <div><dt>کل خریداران قابل شمارش در بازه</dt><dd><bdi data-recency-buyers><?= $number($recency['buyers']) ?></bdi></dd></div>
+                    </dl>
+                    <?php if ($recency['buyers'] === 0): ?>
+                        <p class="aw-notice" data-recency-state="empty" role="status">در این بازه خرید قابل شمارشی ثبت نشده است.</p>
+                    <?php endif; ?>
+                    <p class="aw-note" id="recency-method">فقط خریدهای ثبت‌شدهٔ همین بازه، از آغاز بازه تا پیش از پایان مشاهده، شمرده می‌شوند. فاصله از آخرین خرید قابل شمارش تا پایان مشاهده بر حسب دوره‌های کامل ۲۴ ساعته است.</p>
+                    <table class="aw-table aw-recency__matrix" aria-describedby="recency-method">
+                        <caption>تعداد خریداران یکتا در هر گروه</caption>
+                        <thead><tr><th scope="col">روز از آخرین خرید</th><th scope="col">۱ خرید</th>
+                            <th scope="col">۲ خرید</th><th scope="col">۳ خرید یا بیشتر</th><th scope="col">جمع</th></tr></thead>
+                        <tbody>
+                            <?php foreach ([0 => '۰ تا ۶', 7 => '۷ تا ۲۹', 30 => '۳۰ یا بیشتر'] as $age => $label):
+                                $group = $recency['matrix'][$age]; ?>
+                                <tr><th scope="row"><?= $label ?></th>
+                                    <?php foreach ($group as $frequency => $count): ?>
+                                        <td><bdi data-recency-cell="<?= $age ?>-<?= $frequency ?>"><?= $number($count) ?></bdi></td>
+                                    <?php endforeach; ?>
+                                    <td><bdi data-recency-row="<?= $age ?>"><?= $number(array_sum($group)) ?></bdi></td></tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                        <tfoot><tr><th scope="row">جمع</th>
+                            <?php foreach ($recency['groups'] as $frequency => $count): ?>
+                                <td><bdi data-recency-total="<?= $frequency ?>"><?= $number($count) ?></bdi></td>
+                            <?php endforeach; ?>
+                            <td><bdi><?= $number($recency['buyers']) ?></bdi></td></tr></tfoot>
+                    </table>
+                    <p class="aw-note" data-recency-state="<?= $recency['invalidDated'] || $recency['undated'] ? 'invalid' : 'quality' ?>">
+                        <bdi><?= $number($recency['invalidDated']) ?></bdi> ردیف در بازه شناسهٔ معتبر خریدار یا فاکتور ندارد.
+                        بازهٔ <bdi><?= $number($recency['undated']) ?></bdi> ردیف در کل منابع به‌دلیل تاریخ نامعتبر یا غایب مشخص نیست.
+                    </p>
+                    <p class="aw-note">تمدید، خدمات اضافه، خرید آزمایشی و فروش دستی شمرده نمی‌شوند. این گروه‌بندی فقط رفتار ثبت‌شده در بازه را توصیف می‌کند.</p>
                 <?php endif; ?>
             </section>
         <?php elseif ($data !== null): ?>

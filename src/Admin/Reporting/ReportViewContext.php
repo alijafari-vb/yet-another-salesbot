@@ -35,6 +35,7 @@ final class ReportViewContext
         return match ($filter['tab']) {
             'cohorts' => $data['cohorts'] === null,
             'repeat_purchases' => $data['repeat_purchases'] === null,
+            'purchase_recency' => $data['purchase_recency'] === null,
             // The unavailable manual source has no labels; all available manual sources
             // supply fixed labels even when the selected range contains no records.
             'manual_sales' => $data['kindOptions'] === [],
@@ -48,6 +49,7 @@ final class ReportViewContext
             'sales' => $filter['group_by'] === 'product' ? 'پلن' : 'موقعیت فعلی اشتراک',
             'manual_sales' => 'موقعیت',
             'repeat_purchases' => 'تعداد خرید هر خریدار',
+            'purchase_recency' => 'زمان آخرین خرید و تعداد خرید هر خریدار',
             'cohorts' => !isset($data['cohorts']) ? '—'
                 : ($data['cohorts']['monthly'] ? 'ثبت‌نام ماهانهٔ میلادی' : 'ثبت‌نام روزانه'),
             default => $data['dimensionLabel'] ?? '—',
