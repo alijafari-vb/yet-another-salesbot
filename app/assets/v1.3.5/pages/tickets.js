@@ -29,42 +29,50 @@ function loadMediaInto(view) {
         try {
             const blob = await callBlob('ticket_media', { params: { id, i: idx } });
             const dataUrl = await blobToDataUrl(blob);
+            if (!el.isConnected) return;
             mediaData.set(el, dataUrl);
-            if (type === 'video') {
-                el.innerHTML = `<video src="${dataUrl}" preload="metadata" muted style="width:100%;height:100%;object-fit:cover"></video><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;background:rgba(0,0,0,.32)">▶</span>`;
-            } else {
-                el.innerHTML = `<img src="${dataUrl}" alt="" style="width:100%;height:100%;object-fit:cover" />`;
-            }
+            el.innerHTML = type === 'video'
+                ? `<video src="${dataUrl}" preload="metadata" muted></video><span class="tk-media-play" aria-hidden="true">▶</span>`
+                : `<img src="${dataUrl}" alt="" />`;
         } catch (_) {
-            el.innerHTML = `<span class="muted" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px">⚠️</span>`;
+            if (!el.isConnected) return;
+            el.innerHTML = icon('alert', 'class="ico"');
+            el.setAttribute('aria-label', 'پیوست در دسترس نیست');
+        } finally {
+            el.removeAttribute('aria-busy');
         }
     });
 }
 
-function ensureLightbox() {
-    let lb = document.getElementById('tk-lb');
-    if (lb) return lb;
-    lb = document.createElement('div');
-    lb.id = 'tk-lb';
-    lb.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;align-items:center;justify-content:center;z-index:99999;padding:16px';
-    lb.innerHTML = '<span id="tk-lb-x" style="position:absolute;top:8px;inset-inline-end:14px;color:#fff;font-size:30px;cursor:pointer">&times;</span><div id="tk-lb-body"></div>';
-    document.body.appendChild(lb);
-    lb.addEventListener('click', (e) => {
-        if (e.target === lb || e.target.id === 'tk-lb-x') {
-            lb.style.display = 'none';
-            document.getElementById('tk-lb-body').innerHTML = '';
+function openLightbox(url, type, trigger) {
+    if (!url) return null;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'tk-lb';
+    dialog.setAttribute('aria-label', 'نمایش پیوست');
+    dialog.innerHTML = `<button type="button" class="tk-lightbox-close" aria-label="بستن پیوست">${icon('close', 'class="ico"')}</button>` + (type === 'video'
+        ? `<video src="${url}" controls autoplay playsinline></video>`
+        : `<img src="${url}" alt="" />`);
+    const close = dialog.querySelector('button');
+    function dismiss(restoreFocus = true) {
+        dialog.remove();
+        if (restoreFocus && trigger.isConnected) trigger.focus({ preventScroll: true });
+    }
+    close.addEventListener('click', () => dismiss());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dismiss(); });
+    dialog.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            dismiss();
         }
     });
-    return lb;
-}
-
-function openLightbox(url, type) {
-    if (!url) return;
-    const lb = ensureLightbox();
-    document.getElementById('tk-lb-body').innerHTML = type === 'video'
-        ? `<video src="${url}" controls autoplay playsinline style="max-width:94vw;max-height:88vh;border-radius:10px"></video>`
-        : `<img src="${url}" alt="" style="max-width:94vw;max-height:88vh;border-radius:10px" />`;
-    lb.style.display = 'flex';
+    document.body.appendChild(dialog);
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else {
+        dialog.classList.add('tk-lightbox-fallback');
+        dialog.setAttribute('open', '');
+    }
+    close.focus();
+    return dismiss;
 }
 
 function gatherFiles(root) {
@@ -393,181 +401,131 @@ export async function ticketNew(view, encodedOrder = '') {
 }
 
 export async function ticketDetail(view, encodedTracking) {
+    const { threadMarkup, threadReadState, updateThreadMessage } = await import('../ticket-thread-view.js?v=1');
+    if (!view.isConnected) return;
     const tracking = decodeURIComponent(encodedTracking || '');
     const cleanup = showBackButton(() => { window.location.hash = '#/tickets'; });
-
     view.innerHTML = `
         <a href="#/tickets" class="page-back">${icon('chevronLeft', 'class="ico"')}<span>بازگشت</span></a>
-        <article class="support-page">
-            <div class="support-content" id="tk-body">${skeletonList(4)}</div>
+        <article class="support-page tk-thread-page">
+            <div class="support-content" id="tk-body"></div>
         </article>
     `;
 
     const $body = view.querySelector('#tk-body');
+    let active = true;
     let currentData = null;
+    let messageRows = null;
+    let loadVersion = 0;
+    let threadVersion = 0;
+    let pollSequence = 0;
+    let appliedPoll = 0;
+    let replyTarget = null;
+    let picker = null;
+    let pickerAnchor = null;
+    let pickerScrollOffsets = null;
+    let dismissLightbox = null;
+    const isActive = () => active && view.isConnected;
+
+    function closePicker(restoreFocus = false) {
+        picker?.remove();
+        picker = null;
+        pickerScrollOffsets = null;
+        if (pickerAnchor) {
+            pickerAnchor.setAttribute('aria-expanded', 'false');
+            if (restoreFocus && pickerAnchor.isConnected) pickerAnchor.focus({ preventScroll: true });
+            pickerAnchor = null;
+        }
+    }
+
+    function closePickerOnMove() {
+        closePicker(picker?.contains(document.activeElement));
+    }
+
+    function closePickerOnScroll(event) {
+        if (!pickerScrollOffsets) return;
+        const scroller = event.target === document ? document.scrollingElement : event.target;
+        const openingOffset = pickerScrollOffsets.get(scroller);
+        // The trigger may already be visible when its focus scroll notification arrives.
+        if (!openingOffset || scroller.scrollTop !== openingOffset.top || scroller.scrollLeft !== openingOffset.left) {
+            closePickerOnMove();
+        }
+    }
+
+    function showReadState(state) {
+        const moveFocus = $body.contains(document.activeElement);
+        closePicker();
+        dismissLightbox?.(false);
+        dismissLightbox = null;
+        $body.onclick = null;
+        $body.innerHTML = threadReadState(state);
+        $body.querySelector('#tk-thread-retry')?.addEventListener('click', load);
+        if (moveFocus) focusTitle();
+    }
+
+    function focusTitle() {
+        $body.querySelector('#tk-thread-title')?.focus({ preventScroll: true });
+    }
 
     async function load() {
-        $body.innerHTML = skeletonList(4);
-        let data;
+        if (!isActive()) return;
+        const version = ++loadVersion;
+        threadVersion++;
+        messageRows = null;
+        showReadState('loading');
         try {
             const res = await call('ticket_thread', { params: { t: tracking } });
-            data = res?.obj;
+            if (!isActive() || version !== loadVersion) return;
+            const data = res?.obj;
+            if (!data) {
+                showReadState('unavailable');
+                return;
+            }
+            const moveFocus = $body.contains(document.activeElement);
+            render(data);
+            currentData = data;
+            if (moveFocus) focusTitle();
         } catch (err) {
-            $body.innerHTML = `<div class="empty">${icon('alert', 'class="ico ico-xxl ico-warn"')}<h3>خطا</h3><p class="muted">${escapeHtml(err.message || '')}</p></div>`;
-            return;
+            if (!isActive() || version !== loadVersion) return;
+            messageRows = null;
+            showReadState(err.status === 404 ? 'unavailable' : 'error');
         }
-        if (!data) {
-            $body.innerHTML = `<div class="empty">${icon('info', 'class="ico ico-xxl ico-muted"')}<h3>تیکتی یافت نشد</h3></div>`;
-            return;
-        }
-        currentData = data;
-        render(data);
     }
 
-    // Lightweight background poll so read receipts flip to "seen" live without a full re-render
-    // (a full render() would re-wire click listeners and disrupt scroll/focus/open pickers).
+    // Keep the existing cadence and update only the currently rendered receipts and reactions.
     async function refreshReceipts() {
-        if (!currentData) return;
+        if (!isActive() || !currentData) return;
+        const sequence = ++pollSequence;
+        const version = threadVersion;
+        const rows = messageRows;
+        const data = currentData;
         try {
             const res = await call('ticket_thread', { params: { t: tracking } });
+            if (!isActive() || !rows || version !== threadVersion || sequence <= appliedPoll) return;
             const fresh = res?.obj;
-            if (!fresh || !Array.isArray(fresh.messages)) return;
-            const freshById = {};
-            fresh.messages.forEach((m) => { freshById[String(m.id)] = m; });
-            (currentData.messages || []).forEach((m) => {
-                const f = freshById[String(m.id)];
-                if (!f) return;
-                if (f.seen !== m.seen) {
-                    m.seen = f.seen;
-                    const row = $body.querySelector(`.tk-bubble-row[data-msg-id="${CSS.escape(String(m.id))}"]`);
-                    const receipt = row ? row.querySelector('.tk-receipt') : null;
-                    if (receipt) {
-                        receipt.classList.toggle('is-seen', !!f.seen);
-                        if (f.seen && !receipt.querySelector('.tk-receipt-2')) {
-                            receipt.insertAdjacentHTML('beforeend', icon('check', 'class="ico tk-receipt-2"'));
-                        } else if (!f.seen) {
-                            const second = receipt.querySelector('.tk-receipt-2');
-                            if (second) second.remove();
-                        }
-                    }
-                }
-                const oldR = JSON.stringify(m.reactions || []);
-                const newR = JSON.stringify(f.reactions || []);
-                if (oldR !== newR) {
-                    m.reactions = f.reactions;
-                    const row = $body.querySelector(`.tk-bubble-row[data-msg-id="${CSS.escape(String(m.id))}"]`);
-                    const wrap = row ? row.querySelector('.tk-bubble-wrap') : null;
-                    if (wrap) {
-                        const old = wrap.querySelector('.tk-reactions');
-                        if (old) old.remove();
-                        const list = Array.isArray(f.reactions) ? f.reactions : [];
-                        if (list.length) {
-                            const box = document.createElement('div');
-                            box.className = 'tk-reactions';
-                            box.innerHTML = list.map((r) => `<span class="tk-reaction-chip${r.mine ? ' is-mine' : ''}" data-emoji="${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)}</span>`).join('');
-                            wrap.querySelector('.tk-bubble').insertAdjacentElement('afterend', box);
-                        }
-                    }
-                }
-            });
+            if (!Array.isArray(fresh?.messages)) return;
+            appliedPoll = sequence;
+            const freshById = new Map(fresh.messages.map(message => [String(message.id), message]));
+            for (const message of data.messages || []) {
+                const id = String(message.id);
+                const update = freshById.get(id);
+                if (!update) continue;
+                updateThreadMessage(rows.get(id), message, update);
+            }
         } catch (_) {
-            // silent — polling errors shouldn't interrupt the user
+            // A background read failure should not interrupt the conversation.
         }
     }
-    const pollTimer = setInterval(refreshReceipts, 4000);
-
-    let replyTarget = null;
 
     function render(data) {
         const meta = statusMeta(data.status, data.open);
         const msgs = Array.isArray(data.messages) ? data.messages : [];
-        const bubbles = msgs.map((m) => {
-            const isAdmin = m.sender === 'admin';
-            const who = isAdmin ? 'پشتیبانی' : 'شما';
-            const mediaList = Array.isArray(m.media) ? m.media : [];
-            const mediaHtml = mediaList.length
-                ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">` + mediaList.map((mm, mi) =>
-                    `<div class="tk-thumb" data-media-id="${escapeHtml(String(m.id))}" data-media-idx="${mi}" data-media-type="${escapeHtml(mm.type || 'photo')}" style="width:82px;height:82px;border-radius:10px;overflow:hidden;background:var(--surface-2);border:1px solid var(--border);position:relative;cursor:pointer;flex:0 0 auto"><span class="muted" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">${icon('clock', 'class="ico"')}</span></div>`
-                ).join('') + `</div>`
-                : '';
-            const bodyHtml = m.body && m.body !== '' ? `<div style="word-break:break-word">${escapeHtml(m.body)}</div>` : '';
-
-            const replyTo = m.reply_to;
-            const replyQuoteHtml = replyTo
-                ? `<div class="tk-quote">${escapeHtml((replyTo.body || '').slice(0, 120) || 'پیوست')}</div>`
-                : '';
-
-            const reactions = Array.isArray(m.reactions) ? m.reactions : [];
-            const reactionsHtml = reactions.length
-                ? `<div class="tk-reactions">` + reactions.map((r) =>
-                    `<span class="tk-reaction-chip${r.mine ? ' is-mine' : ''}" data-emoji="${escapeHtml(r.emoji)}">${escapeHtml(r.emoji)}</span>`
-                ).join('') + `</div>`
-                : '';
-
-            const receiptHtml = !isAdmin
-                ? `<span class="tk-receipt ${m.seen ? 'is-seen' : ''}">${icon('check', 'class="ico"')}${m.seen ? icon('check', 'class="ico tk-receipt-2"') : ''}</span>`
-                : '';
-
-            const msgTimeParts = fmtJalaliParts(m.time);
-            const msgTimeLabel = msgTimeParts.time || m.time || '';
-
-            return `
-                <div class="tk-bubble-row ${isAdmin ? 'is-support' : 'is-self'}" data-msg-id="${escapeHtml(String(m.id))}">
-                    <div class="tk-bubble-wrap">
-                        <div class="tk-bubble">
-                            <div class="muted" style="font-size:11px;margin-bottom:4px">${who}</div>
-                            ${replyQuoteHtml}
-                            ${bodyHtml}
-                            ${mediaHtml}
-                            <div class="muted mono" style="font-size:10.5px;margin-top:6px;text-align:end;display:flex;align-items:center;justify-content:flex-end;gap:4px">
-                                <span title="${escapeHtml(m.time || '')}">${escapeHtml(msgTimeLabel)}</span>
-                                ${receiptHtml}
-                            </div>
-                        </div>
-                        ${reactionsHtml}
-                        <div class="tk-msg-actions">
-                            ${isAdmin ? `<button type="button" class="tk-msg-action-btn" data-act="react" title="واکنش" aria-label="واکنش به پیام">🙂</button>` : ''}
-                            <button type="button" class="tk-msg-action-btn" data-act="reply" title="پاسخ" aria-label="پاسخ به پیام">${icon('send', 'class="ico"')}</button>
-                            <button type="button" class="tk-msg-action-btn" data-act="copy" title="کپی" aria-label="کپی پیام">${icon('copy', 'class="ico"')}</button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        const replyBox = data.open
-            ? `<section class="tk-composer"><div class="tk-composer-heading"><h3>پاسخ تو</h3><span>عکس یا ویدیو تا ۵ مورد</span></div><div id="tk-reply-preview" class="tk-reply-preview hidden"></div><label class="tk-sr-only" for="tk-reply">متن پاسخ</label><textarea id="tk-reply" rows="2" maxlength="2000" placeholder="پیامت را بنویس…"></textarea><div id="tk-reply-file-wrap" class="tk-upload-wrap"></div><div class="tk-composer-actions"><button type="button" id="tk-reply-add-file" class="btn btn-ghost">${icon('plus')}<span class="tk-add-file-label">پیوست</span></button><button id="tk-reply-send" type="button" class="btn btn-primary">${icon('send')}<span class="tk-reply-label">ارسال پاسخ</span></button></div><button id="tk-close" type="button" class="tk-close-link">${icon('check')} بستن تیکت</button></section>`
-            : `<div class="tk-closed-note">${icon('checkCircle')}<div><b>این گفتگو بسته شده</b><p>تا زمانی که پشتیبانی آن را باز نکند، امکان ارسال پاسخ نیست.</p></div></div>`;
-
-        $body.innerHTML = `
-            <div class="tk-thread-heading">
-                <div>
-                    <div class="muted mono" style="font-size:12px">#${escapeHtml(data.tracking)}</div>
-                    <h2 style="margin:4px 0 0;font-size:18px;font-weight:700">${escapeHtml(data.subject && data.subject !== '' ? data.subject : data.department)}</h2>
-                    <div class="muted" style="font-size:12px;margin-top:2px">${escapeHtml(data.department)}</div>
-                </div>
-                <span class="badge tk-status ${meta.cls}">${icon(meta.ic, 'class="ico"')} ${escapeHtml(meta.text)}</span>
-            </div>
-            <div class="tk-conversation">
-                <div id="tk-msgs">${bubbles || '<p class="muted center">پیامی نیست</p>'}</div>
-            </div>
-            ${replyBox}
-        `;
-
+        $body.innerHTML = threadMarkup(data, msgs, meta, raw => fmtJalaliParts(raw).time || raw || '');
+        messageRows = new Map(Array.from($body.querySelectorAll('.tk-bubble-row'), row => [row.dataset.msgId, row]));
         loadMediaInto($body);
-        var msgsBox = $body.querySelector('#tk-msgs');
-        if (msgsBox) msgsBox.scrollTop = msgsBox.scrollHeight;
-        if (!$body.dataset.lbWired) {
-            $body.dataset.lbWired = '1';
-            $body.addEventListener('click', function (e) {
-                var th = e.target.closest ? e.target.closest('.tk-thumb') : null;
-                if (!th) return;
-                openLightbox(mediaData.get(th), th.getAttribute('data-media-type'));
-            });
-        }
-
-        const msgById = {};
-        msgs.forEach((m) => { msgById[String(m.id)] = m; });
+        const messages = $body.querySelector('#tk-msgs');
+        if (messages) messages.scrollTop = messages.scrollHeight;
+        const msgById = new Map(msgs.map(msg => [String(msg.id), msg]));
 
         function updateReplyPreview() {
             const $preview = $body.querySelector('#tk-reply-preview');
@@ -590,84 +548,94 @@ export async function ticketDetail(view, encodedTracking) {
                 </div>
             `;
             const $cancel = $preview.querySelector('#tk-reply-cancel');
-            if ($cancel) $cancel.addEventListener('click', () => { replyTarget = null; updateReplyPreview(); });
+            $cancel?.addEventListener('click', () => {
+                replyTarget = null;
+                updateReplyPreview();
+                $body.querySelector('#tk-reply')?.focus();
+            });
         }
         updateReplyPreview();
 
-        function closeReactionPickers() {
-            document.querySelectorAll('.tk-reaction-picker').forEach((el) => el.remove());
-        }
-
-        function positionFloatingPicker(picker, anchorBtn) {
-            const r = anchorBtn.getBoundingClientRect();
-            let top = r.top - 44;
-            if (top < 8) top = r.bottom + 6;
-            picker.style.top = `${top}px`;
-            let left = r.left;
-            const maxLeft = window.innerWidth - picker.offsetWidth - 8;
-            if (left > maxLeft) left = Math.max(8, maxLeft);
-            picker.style.left = `${left}px`;
-        }
-
         $body.onclick = async (e) => {
-            const actBtn = e.target.closest ? e.target.closest('.tk-msg-action-btn') : null;
-            if (actBtn) {
-                const row = actBtn.closest('.tk-bubble-row');
-                const mid = row ? row.getAttribute('data-msg-id') : null;
-                const msg = mid ? msgById[mid] : null;
-                if (!msg) return;
-                const act = actBtn.getAttribute('data-act');
-
-                if (act === 'copy') {
-                    const ok = await copyToClipboard(msg.body || '');
-                    toast(ok ? 'کپی شد' : 'خطا در کپی', ok ? 'success' : 'error', 1800);
-                    return;
-                }
-
-                if (act === 'reply') {
-                    replyTarget = { id: msg.id, body: msg.body, sender: msg.sender };
-                    updateReplyPreview();
-                    const $reply = $body.querySelector('#tk-reply');
-                    if ($reply) $reply.focus();
-                    return;
-                }
-
-                if (act === 'react') {
-                    closeReactionPickers();
-                    const picker = document.createElement('div');
-                    picker.className = 'tk-reaction-picker tk-reaction-picker-floating';
-                    picker.innerHTML = REACTION_EMOJI.map((em) => `<button type="button" class="tk-reaction-opt" data-emoji="${escapeHtml(em)}">${em}</button>`).join('');
-                    document.body.appendChild(picker);
-                    positionFloatingPicker(picker, actBtn);
-                    picker.addEventListener('click', async (ev) => {
-                        const opt = ev.target.closest('.tk-reaction-opt');
-                        if (!opt) return;
-                        const emoji = opt.getAttribute('data-emoji');
-                        const existingMine = (msg.reactions || []).find((r) => r.mine);
-                        const toSend = existingMine && existingMine.emoji === emoji ? '' : emoji;
-                        closeReactionPickers();
-                        try {
-                            const res = await call('ticket_react', { method: 'POST', body: { message_id: String(msg.id), emoji: toSend } });
-                            msg.reactions = res?.obj?.reactions || [];
-                            render(data);
-                        } catch (err) {
-                            toast(err.message || 'خطا در ثبت واکنش', 'error', 2500);
-                        }
-                    });
-                    return;
-                }
+            const thumb = e.target.closest('.tk-thumb');
+            if (thumb) {
+                closePicker();
+                dismissLightbox = openLightbox(mediaData.get(thumb), thumb.dataset.mediaType, thumb);
                 return;
             }
-            if (!e.target.closest('.tk-reaction-picker') && !e.target.closest('.tk-msg-action-btn')) {
-                closeReactionPickers();
+            const actBtn = e.target.closest('.tk-msg-action-btn');
+            if (!actBtn) {
+                closePicker();
+                return;
             }
-        };
+            const msg = msgById.get(actBtn.closest('.tk-bubble-row').dataset.msgId);
+            if (!msg) return;
+            const act = actBtn.dataset.act;
 
-        if (!document.body.dataset.tkPickerScrollWired) {
-            document.body.dataset.tkPickerScrollWired = '1';
-            window.addEventListener('scroll', closeReactionPickers, true);
-            window.addEventListener('resize', closeReactionPickers);
-        }
+            if (act === 'copy') {
+                const ok = await copyToClipboard(msg.body || '');
+                if (isActive()) toast(ok ? 'کپی شد' : 'خطا در کپی', ok ? 'success' : 'error', 1800);
+                return;
+            }
+
+            if (act === 'reply') {
+                replyTarget = { id: msg.id, body: msg.body, sender: msg.sender };
+                updateReplyPreview();
+                $body.querySelector('#tk-reply')?.focus();
+                return;
+            }
+
+            closePicker();
+            pickerAnchor = actBtn;
+            actBtn.setAttribute('aria-expanded', 'true');
+            picker = document.createElement('div');
+            picker.className = 'tk-reaction-picker tk-reaction-picker-floating';
+            picker.setAttribute('role', 'group');
+            picker.setAttribute('aria-label', 'انتخاب واکنش');
+            picker.innerHTML = REACTION_EMOJI.map((emoji) => `<button type="button" class="tk-reaction-opt" data-emoji="${escapeHtml(emoji)}">${escapeHtml(emoji)}</button>`).join('');
+            document.body.appendChild(picker);
+            const bounds = actBtn.getBoundingClientRect();
+            const top = bounds.top - picker.offsetHeight - 6;
+            picker.style.top = `${top < 8 ? bounds.bottom + 6 : top}px`;
+            picker.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - picker.offsetWidth - 8))}px`;
+            pickerScrollOffsets = new Map();
+            for (let ancestor = actBtn.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                pickerScrollOffsets.set(ancestor, { top: ancestor.scrollTop, left: ancestor.scrollLeft });
+            }
+            picker.querySelector('button').focus({ preventScroll: true });
+            picker.addEventListener('keydown', ev => {
+                if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    closePicker(true);
+                }
+            });
+            picker.addEventListener('focusout', ev => {
+                if (ev.relatedTarget && !picker?.contains(ev.relatedTarget)) closePicker();
+            });
+            picker.addEventListener('click', async (ev) => {
+                const opt = ev.target.closest('.tk-reaction-opt');
+                if (!opt) return;
+                const emoji = opt.dataset.emoji;
+                const existingMine = (msg.reactions || []).find(r => r.mine);
+                const toSend = existingMine && existingMine.emoji === emoji ? '' : emoji;
+                closePicker(true);
+                const version = loadVersion;
+                try {
+                    const res = await call('ticket_react', { method: 'POST', body: { message_id: String(msg.id), emoji: toSend } });
+                    if (!isActive() || version !== loadVersion) return;
+                    msg.reactions = res?.obj?.reactions || [];
+                    threadVersion++;
+                    const restoreFocus = document.activeElement === actBtn;
+                    closePicker();
+                    render(data);
+                    if (restoreFocus) {
+                        messageRows.get(String(msg.id))?.querySelector('[data-act="react"]')?.focus({ preventScroll: true });
+                    }
+                } catch (err) {
+                    if (isActive()) toast(err.message || 'خطا در ثبت واکنش', 'error', 2500);
+                }
+            });
+        };
 
         if (data.open) {
             const $reply = $body.querySelector('#tk-reply');
@@ -687,10 +655,12 @@ export async function ticketDetail(view, encodedTracking) {
                     const payload = { t: tracking, text };
                     if (replyTarget) payload.reply_to_id = String(replyTarget.id);
                     const res = await callForm('ticket_reply', payload, files);
+                    if (!isActive()) return;
                     toast(res?.obj?.message || 'ارسال شد', 'success', 2500);
                     replyTarget = null;
                     await load();
                 } catch (err) {
+                    if (!isActive()) return;
                     toast(err.message || 'خطا در ارسال', 'error', 4000);
                     $send.disabled = false;
                     $rlabel.textContent = old;
@@ -701,9 +671,11 @@ export async function ticketDetail(view, encodedTracking) {
                 $close.disabled = true;
                 try {
                     const res = await callForm('ticket_close', { t: tracking }, null);
+                    if (!isActive()) return;
                     toast(res?.obj?.message || 'تیکت بسته شد', 'success', 2500);
                     await load();
                 } catch (err) {
+                    if (!isActive()) return;
                     toast(err.message || 'خطا', 'error', 4000);
                     $close.disabled = false;
                 }
@@ -711,9 +683,17 @@ export async function ticketDetail(view, encodedTracking) {
         }
     }
 
-    await load();
+    const pollTimer = setInterval(refreshReceipts, 4000);
+    window.addEventListener('scroll', closePickerOnScroll, true);
+    window.addEventListener('resize', closePickerOnMove);
+    void load();
     return () => {
+        active = false;
         clearInterval(pollTimer);
+        closePicker();
+        dismissLightbox?.(false);
+        window.removeEventListener('scroll', closePickerOnScroll, true);
+        window.removeEventListener('resize', closePickerOnMove);
         cleanup();
     };
 }

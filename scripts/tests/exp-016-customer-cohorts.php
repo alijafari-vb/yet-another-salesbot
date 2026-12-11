@@ -43,7 +43,8 @@ if (PHP_SAPI === 'cli-server') {
     return;
 }
 
-$source = getenv('FAOXIMA_COHORT_SOURCE') ?: dirname(__DIR__, 2);
+$runFixture = realpath($argv[0] ?? '') === __FILE__;
+$source = ($runFixture ? getenv('FAOXIMA_COHORT_SOURCE') : false) ?: dirname(__DIR__, 2);
 require $source . '/src/bootstrap.php';
 require $source . '/jdf.php';
 restore_exception_handler();
@@ -56,6 +57,12 @@ function cohortCheck(bool $value, string $message): void
 class CohortFixtureConnection extends PDO
 {
     public array $queries = [];
+    public array $bindings = [];
+
+    public function captureBindings(): void
+    {
+        $this->setAttribute(PDO::ATTR_STATEMENT_CLASS, [CohortFixtureStatement::class, [$this]]);
+    }
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
@@ -73,6 +80,19 @@ class CohortFixtureConnection extends PDO
     {
         $this->queries[] = $statement;
         return parent::exec($statement);
+    }
+}
+
+final class CohortFixtureStatement extends PDOStatement
+{
+    protected function __construct(private CohortFixtureConnection $connection)
+    {
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $this->connection->bindings = $params ?? [];
+        return parent::execute($params);
     }
 }
 
@@ -167,10 +187,15 @@ function seedCohorts(PDO $pdo, DateTimeImmutable $asOf, int $futureDelay = 1): a
     ];
 }
 
+if (!$runFixture) {
+    return;
+}
+
 $dsn = getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('An empty synthetic MariaDB/MySQL database is required.');
 $pdo = new CohortFixtureConnection($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
 ]);
+$pdo->captureBindings();
 cohortCheck($pdo->query('SHOW TABLES')->fetchColumn() === false, 'Use an empty disposable cohort database');
 $zone = new DateTimeZone('Asia/Tehran');
 
@@ -304,10 +329,9 @@ if (!$baseline) {
         30 => ['registered' => 2017, 'withEvidence' => 2007]], 'Large mature populations retain separate eligible counts');
 }
 $trace['inRange'] = $legacyReport($loaded);
+$parameters = $pdo->bindings;
 $explain = $pdo->prepare('EXPLAIN ' . $pdo->queries[1]);
-$boundaries = array_map(static fn (array $row): int => $row['to']->modify('+1 day')->getTimestamp(), $loaded['rows']);
-$clock = $baseline ? array_fill(0, 3, $asOf->getTimestamp()) : [$asOf->getTimestamp()];
-$explain->execute([...$boundaries, ...$clock, $day($dates['from'])->getTimestamp(), $asOf->getTimestamp()]);
+$explain->execute($parameters);
 $plan = $explain->fetchAll(PDO::FETCH_ASSOC);
 $keys = array_filter(array_column($plan, 'key'));
 cohortCheck(in_array('idx_invoice_id_user', $keys, true) && in_array('idx_ish_user', $keys, true), 'Purchase probes use the existing customer indexes');

@@ -3,6 +3,7 @@
 use Faoxima\Admin\Web\Support\Pagination;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Orders\Presentation\OrderDisplay;
+use Faoxima\Orders\Presentation\OrderEvidence;
 
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'invoice.php';
@@ -170,6 +171,7 @@ unset($adminWebPage);
                             $time_sell = $list['time_sell'];
                             if (is_numeric($time_sell)) $time_sell = jdate('Y/m/d | H:i', $time_sell);
                             $display = OrderDisplay::webPurchase($list['Status'], $list['price_product'], $invStatusOptions);
+                            $evidence = OrderEvidence::fromRecord('i', 'purchase', $list['Status']);
                         ?>
                             <tr data-detail-row data-detail-title="سفارش <?php echo htmlspecialchars((string)$list['id_invoice'], ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب سفارش <?= htmlspecialchars((string) $list['id_invoice'], ENT_QUOTES, 'UTF-8') ?>" value="<?php echo htmlspecialchars($list['id_invoice'], ENT_QUOTES, 'UTF-8'); ?>"></label></td><?php endif; ?>
@@ -191,7 +193,7 @@ unset($adminWebPage);
                                 <td data-label="نام پلن" data-summary="1"><span class="invoice-product"><?= \Faoxima\Services\Subscriptions\PlanLabel::escapedDisplay($list) ?></span></td>
                                 <td data-label="تاریخ سفارش" style="direction:ltr; text-align:right;"><span class="invoice-date"><?php echo htmlspecialchars((string)$time_sell, ENT_QUOTES, 'UTF-8'); ?></span></td>
                                 <td data-label="مبلغ (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?= $display['amount_label'] ?></bdi><?php if ($display['show_currency']): ?> <small class="currency-unit">تومان</small><?php endif; ?></span></td>
-                                <td data-label="وضعیت" data-summary="1"><span class="badge <?= $display['state_marker'] ?>"><?= htmlspecialchars($display['state_label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></td>
+                                <td data-label="وضعیت" data-summary="1"><span class="badge <?= $display['state_marker'] ?>"><?= htmlspecialchars($display['state_label'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span><br><small class="text-muted" data-order-evidence="<?= $evidence['state'] ?>"><?= htmlspecialchars($evidence['note'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></small></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
