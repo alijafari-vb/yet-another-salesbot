@@ -22,9 +22,10 @@ $showRecords = false;
 $recordScope = is_string($_GET['scope'] ?? null) && in_array($_GET['scope'], ['members', 'outgoing', 'unassigned'], true) ? $_GET['scope'] : '';
 try {
     $filter = $resolvedFilter = PanelReport::filters($_GET);
-    if ($filter['tab'] === 'cohorts' && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records')) {
+    $aggregateMessage = PanelReport::aggregateOnlyMessage($filter['tab']);
+    if ($aggregateMessage !== null && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records')) {
         http_response_code(400);
-        throw new InvalidArgumentException(PanelReport::AGGREGATE_ONLY);
+        throw new InvalidArgumentException($aggregateMessage);
     }
     if (($_GET['download'] ?? '') === 'records') PanelReport::downloadRecords($pdo, $filter, $recordScope);
     $showRecords = ($_GET['view'] ?? '') === 'records' && !isset($_GET['download']);
@@ -37,13 +38,21 @@ try {
     $error = $exception->getMessage();
     $filter = PanelReport::filters(array_intersect_key($_GET, ['tab' => true]));
 } catch (Throwable $exception) {
-    error_log('[panel reports] ' . (($filter['tab'] ?? '') === 'cohorts'
+    error_log('[panel reports] ' . (PanelReport::aggregateOnlyMessage($filter['tab'] ?? '') !== null
         ? $exception::class . ' ' . $exception->getCode() : $exception->getMessage()));
     $error = 'دریافت گزارش ممکن نشد. دوباره تلاش کنید.';
     $filter = $filter ?? PanelReport::filters([]);
 }
 $isCohort = $filter['tab'] === 'cohorts';
 $cohorts = $data['cohorts'] ?? null;
+$isRepeat = $filter['tab'] === 'repeat_purchases';
+$repeat = $data['repeat_purchases'] ?? null;
+$aggregateOnly = $isCohort || $isRepeat;
+$subtitle = match ($filter['tab']) {
+    'cohorts' => 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام',
+    'repeat_purchases' => 'توزیع تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
+    default => 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی',
+};
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $number = static fn ($value): string => Pagination::fx_persian_num(number_format((float) $value));
 $day = static fn (DateTimeImmutable $value): string => jdate('Y/m/d', $value->getTimestamp());
@@ -70,7 +79,7 @@ if ($unit) {
     }
 }
 $trend = [];
-if ($data !== null && !$isCohort) {
+if ($data !== null && !$aggregateOnly) {
     $monthly = $filter['from']->diff($filter['to'])->days > 45;
     $interval = new DateInterval($monthly ? 'P1M' : 'P1D');
     $start = $monthly ? $filter['from']->modify('first day of this month') : $filter['from'];
@@ -95,7 +104,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isCohort ? 'cohorts2' : 'cohorts1' ?>">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1') ?>">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
     <style>
@@ -114,11 +123,11 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <main id="main-content"><div class="wrapper aw">
         <header class="aw-hero">
             <div class="aw-hero__identity"><span class="aw-hero__mark"><?= Icons::icon('chart-bar') ?></span>
-                <div><h1>گزارش‌ها و تحلیل</h1><p><?= $isCohort ? 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام' : 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی' ?></p></div>
+                <div><h1>گزارش‌ها و تحلیل</h1><p><?= $escape($subtitle) ?></p></div>
             </div>
             <div class="aw-filter__actions">
                 <?php if ($rangeLabel !== ''): ?><div class="aw-hero__meta"><?= Icons::icon('clock') ?><bdi><?= $escape($rangeLabel) ?></bdi></div><?php endif; ?>
-                <?php if ($data !== null && !$isCohort): ?>
+                <?php if ($data !== null && !$aggregateOnly): ?>
                     <a class="btn btn-outline" href="<?= $escape($reportLink(['download' => 'csv'] + $activeFilters)) ?>"><?= Icons::icon('download') ?> خروجی CSV</a>
                 <?php endif; ?>
             </div>
@@ -157,7 +166,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
             </label>
             <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
             <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
-            <?php if ($data !== null && !$isCohort): ?>
+            <?php if ($data !== null && !$aggregateOnly): ?>
                 <?php if ($filter['tab'] !== 'users'): ?>
                     <label><?= $escape($data['kindLabel']) ?>
                         <select name="kind" data-native-select>
@@ -199,7 +208,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                     <?php if ($resolvedFilter['tab'] === 'manual_sales'): ?>
                         <div><dt>نمای فروش دستی</dt><dd data-context="manual-view"><?= $escape(PanelReport::MANUAL_VIEWS[$resolvedFilter['manual_view']]) ?></dd></div>
                     <?php endif; ?>
-                    <?php if (!$isCohort): ?>
+                    <?php if (!$aggregateOnly): ?>
                         <div><dt><?= $escape($data['kindLabel'] ?? 'نوع ثبت') ?></dt><dd data-context="kind"><bdi><?= $escape($resolvedFilter['kind'] === '' ? 'همه' : ($data['kindOptions'][$resolvedFilter['kind']] ?? $resolvedFilter['kind'])) ?></bdi></dd></div>
                         <div><dt>مقدار گروه انتخاب‌شده</dt><dd data-context="dimension"><bdi><?= $escape($resolvedFilter['dimension'] === '' ? 'همه' : $resolvedFilter['dimension']) ?></bdi></dd></div>
                     <?php endif; ?>
@@ -322,6 +331,48 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                     <?php endif; ?>
                 </section>
             <?php endif; ?>
+        <?php elseif ($isRepeat): ?>
+            <section class="aw-card aw-repeat" aria-labelledby="repeat-title">
+                <header class="aw-card__head aw-repeat__head">
+                    <div><h2 id="repeat-title">خرید تکراری در بازه</h2>
+                        <p>تعداد فاکتورهای خرید اشتراک به‌ازای هر خریدار در بازهٔ انتخابی.</p></div>
+                    <?php if ($repeat !== null): ?>
+                        <p>شواهد پیش از <bdi><?= $escape(jdate('Y/m/d H:i:s', $repeat['until'])) ?></bdi> (تهران)</p>
+                    <?php endif; ?>
+                </header>
+                <?php if ($reportUnavailable): ?>
+                    <p class="aw-notice aw-notice--error" data-repeat-state="unavailable" role="status">منابع فاکتور یا تاریخچهٔ خرید برای محاسبهٔ گزارش در دسترس نیستند.</p>
+                <?php elseif ($repeat !== null):
+                    $buyers = $repeat['buyers'];
+                    $repeatRate = $buyers === 0 ? null : 100 * $repeat['repeatBuyers'] / $buyers;
+                ?>
+                    <dl class="aw-repeat__summary">
+                        <div><dt>خریداران ثبت‌شده در بازه</dt><dd data-repeat="buyers"><bdi><?= $number($buyers) ?></bdi></dd></div>
+                        <div><dt>سهم خریداران با دو خرید یا بیشتر</dt><dd data-repeat="share"><bdi><?= $formatRate($repeatRate) ?></bdi></dd>
+                            <dd class="aw-repeat__denominator"><bdi><?= $number($repeat['repeatBuyers']) ?></bdi> از <bdi><?= $number($buyers) ?></bdi> خریدار ثبت‌شده</dd></div>
+                    </dl>
+                    <?php if ($buyers === 0): ?>
+                        <p class="aw-notice" data-repeat-state="empty" role="status">در این بازه خرید قابل شمارشی ثبت نشده است.</p>
+                    <?php endif; ?>
+                    <dl class="aw-repeat__groups" aria-label="گروه‌های تعداد خرید">
+                        <?php foreach ([1 => 'یک خرید', 2 => 'دو خرید', 3 => 'سه خرید یا بیشتر'] as $group => $label):
+                            $size = $repeat['groups'][$group];
+                            $percent = $buyers === 0 ? 0 : round(100 * $size / $buyers, 2);
+                        ?>
+                            <div><dt><?= $label ?></dt><dd data-repeat-group="<?= $group ?>"><bdi><?= $number($size) ?></bdi> خریدار</dd>
+                                <dd class="aw-repeat__bar" aria-hidden="true"><i style="--repeat-share:<?= $percent ?>%"></i></dd></div>
+                        <?php endforeach; ?>
+                    </dl>
+                    <?php if ($repeat['undated'] || $repeat['invalidDated']): ?>
+                        <div class="aw-notice aw-repeat__quality" data-repeat-state="invalid" role="status">
+                            <strong>بخشی از شواهد قابل شمارش نیست.</strong>
+                            <?php if ($repeat['invalidDated']): ?><p><bdi><?= $number($repeat['invalidDated']) ?></bdi> ردیف در بازه، شناسهٔ معتبر خریدار یا فاکتور ندارد.</p><?php endif; ?>
+                            <?php if ($repeat['undated']): ?><p>در کل منابع، بازهٔ زمانی <bdi><?= $number($repeat['undated']) ?></bdi> ردیف به‌دلیل تاریخ نامعتبر یا غایب مشخص نیست.</p><?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                    <p class="aw-note">تمدید، خدمات اضافه، خرید آزمایشی و فروش دستی در شمارش جایی ندارند. سهم نمایش‌داده‌شده فقط به خریداران و خریدهای ثبت‌شده در همین بازه مربوط است.</p>
+                <?php endif; ?>
+            </section>
         <?php elseif ($data !== null): ?>
             <div class="aw-metrics">
                 <?php foreach ($overview as [$label, $value, $icon, $money, $scope]): ?>
