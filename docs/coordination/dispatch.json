@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "P1-P2 ledger, local projection and customer segmentation milestone 18 (A3 paused)",
+  "phase": "Capability delivery wave 18: accounting evidence, signed backup workflow, customer segmentation and settings discovery (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -6465,6 +6465,18 @@
           "status": "A"
         },
         {
+          "path": "src/Orders/Accounting/RecordedWalletEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/wallet-accounting-review.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-034-wallet-accounting-review.php",
+          "status": "A"
+        },
+        {
           "path": "docs/coordination/handoffs/CORE-034.md",
           "status": "A"
         }
@@ -6482,26 +6494,24 @@
       "priority": 1,
       "depends_on_artifacts": [
         "docs/coordination/decisions/accepted/ARCHITECTURE-009.md",
-        "docs/coordination/handoffs/REL-025.md",
-        "docs/coordination/handoffs/REL-026.md",
-        "docs/coordination/handoffs/REL-029.md",
-        "docs/coordination/handoffs/REL-032.md"
+        "docs/coordination/handoffs/REL-014.md",
+        "docs/coordination/handoffs/REL-015.md",
+        "docs/coordination/handoffs/REL-027.md",
+        "docs/coordination/handoffs/REL-028.md",
+        "docs/coordination/handoffs/REL-009.md",
+        "docs/coordination/handoffs/REL-013.md"
       ],
       "changes": [
         {
-          "path": "src/Core/Events/LocalProjectionCheckpoint.php",
+          "path": "src/Cron/Backup/BackupArtifactSigner.php",
           "status": "A"
         },
         {
-          "path": "src/Core/Events/LocalProjectionStep.php",
+          "path": "scripts/sign-backup-artifact.php",
           "status": "A"
         },
         {
-          "path": "scripts/tests/fixtures/rel-034-projection-schema.sql",
-          "status": "A"
-        },
-        {
-          "path": "scripts/tests/rel-034-local-projection.php",
+          "path": "scripts/tests/rel-034-signed-backup-flow.php",
           "status": "A"
         },
         {
@@ -6525,7 +6535,8 @@
         "docs/coordination/handoffs/EXP-016.md",
         "docs/coordination/handoffs/EXP-029.md",
         "docs/coordination/handoffs/EXP-032.md",
-        "docs/coordination/handoffs/REL-031.md"
+        "docs/coordination/handoffs/REL-031.md",
+        "docs/coordination/handoffs/EXP-028.md"
       ],
       "changes": [
         {
@@ -6561,6 +6572,22 @@
           "status": "A"
         },
         {
+          "path": "src/Admin/Web/Support/SettingsFieldIndex.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/lib/settings-sheet.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/js/panel-navigation.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-028-settings-discovery.cjs",
+          "status": "M"
+        },
+        {
           "path": "docs/coordination/handoffs/EXP-034.md",
           "status": "A"
         }
@@ -6570,5 +6597,5 @@
       "peer": "A1"
     }
   ],
-  "note": "Milestone 17 admitted via BATCH-029; milestone 18 ready after protected SETUP-029 merge. A3 remains paused pending owner confirmation; no active scope or reassignment. Three independent tasks; existing blocked tasks and remaining decisions unchanged."
+  "note": "Milestone 17 admitted via BATCH-029. Revised SETUP-029 prioritizes fewer, larger usable capability packages; strict protected admission remains. Three independent assignments, A3 paused. No new business, production or release authority. Baseline roadmap scoring v1: Issue #50 comment 7622697830."
 }
