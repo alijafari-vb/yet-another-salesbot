@@ -3712,12 +3712,6 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .account-shortcut-copy b{ font-size:13px; }
 .account-shortcut-copy small{ font-size:10px; color:var(--text-muted); }
 .account-shortcut-arrow{ width:16px; height:16px; flex:none; color:var(--text-muted); }
-.account-pending{ display:flex; align-items:flex-start; gap:10px; padding:16px; border:1px solid color-mix(in srgb, #f59e0b 40%, var(--surface)); border-radius:18px; background:color-mix(in srgb, #f59e0b 8%, var(--surface)); font-size:12px; }
-.account-pending > .ico{ flex:none; width:20px; height:20px; color:#f59e0b; }
-.account-pending > .ico:last-child{ margin-inline-start:auto; align-self:center; }
-.account-pending > div{ min-width:0; overflow-wrap:anywhere; }
-.account-pending b{ color:#f59e0b; }
-.account-pending p{ margin:5px 0 0; color:var(--text-muted); font-size:11px; }
 .account-content a:focus-visible{
     outline:var(--ui-focus-width, 2px) solid var(--ui-focus-color, var(--text));
     outline-offset:var(--ui-focus-offset, 3px);
@@ -5258,7 +5252,6 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
     background:linear-gradient(var(--surface-2),var(--surface-2)) padding-box,radial-gradient(ellipse at top right,var(--account-card-color),var(--border) 78%) border-box;
   }
   .account-metric-icon, .account-shortcut-icon{ background:var(--surface-3); }
-  .account-pending{ border-color:var(--yellow); background:var(--surface-2); }
 }
 .home-header-v2 .home-header-account{ display:grid; place-items:center; box-sizing:border-box; flex:0 0 56px; width:56px; height:56px; order:2; margin-inline-start:auto; border:1px solid var(--border-strong); border-radius:18px; color:var(--accent-bright); background:var(--accent-soft); text-decoration:none; }
 .home-header-v2 .home-header-account svg{ width:28px; height:28px; }
@@ -5416,11 +5409,40 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 #action-panel-host:not(:empty), #service-config-host{ scroll-margin-block-start:var(--ui-space-md); }
 #action-panel-host:empty{ display:none; }
 .account-page > .account-page-heading{ padding-block-start:var(--ui-space-sm); }
-.account-pending-section{ display:grid; gap:var(--ui-space-sm); }
-.account-pending-section h2{ margin:0; font-size:14px; }
-.account-pending-section .account-pending{ background:var(--ui-surface); border-color:var(--ui-border); }
-.account-pending-section .account-pending b{ color:var(--ui-text); }
-.account-pending-section .account-pending > .ico:first-child{ color:var(--ui-status-warning); }
+.account-pending-section{ display:grid; gap:var(--ui-space-sm); min-inline-size:0; }
+.account-pending-section h2{ margin:0; font-size:clamp(15px, 2vw, 18px); }
+.account-pending-section :is(.account-pending-note,.account-pending-status){ margin:0; line-height:1.75; }
+.account-pending-note{ color:var(--ui-text-muted); font-size:.8rem; }
+.account-pending-status{ color:var(--ui-text); font-size:.88rem; font-weight:650; }
+.account-pending-results:empty, .account-pending-retry[hidden]{ display:none; }
+.account-pending-retry{ justify-self:start; min-block-size:var(--ui-control-min-block); }
+.account-pending-retry[aria-disabled="true"]{ cursor:wait; }
+.account-pending-section :is(button,h2):focus-visible{ outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset); }
+.account-pending-groups, .account-pending-list{ margin:0; padding:0; list-style:none; }
+.account-pending-groups{ display:flex; flex-wrap:wrap; gap:6px; margin-block-end:var(--ui-space-sm); }
+.account-pending-groups li{
+    display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:999px;
+    border:1px solid var(--ui-border); background:var(--ui-surface); color:var(--ui-text-muted); font-size:.75rem;
+}
+.account-pending-groups bdi{ color:var(--ui-text); font-weight:700; }
+.account-pending-list{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:var(--ui-space-sm); }
+.account-pending-list > li{ min-inline-size:0; }
+.account-pending{
+    display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px 12px; block-size:100%;
+    min-inline-size:0; min-block-size:var(--ui-control-min-block); padding:var(--ui-space-sm) var(--ui-space-md);
+    border:1px solid var(--ui-border); border-radius:var(--ui-radius-control); background:var(--ui-surface); color:var(--ui-text);
+    overflow-wrap:anywhere; scroll-margin-block-end:calc(var(--tg-safe-area-bottom) + 96px);
+}
+.account-pending:hover{ border-color:var(--border-strong); }
+.account-pending[data-payment-group="waiting"]{ border-inline-start:3px solid var(--ui-status-warning); }
+.account-pending-copy{ display:grid; gap:3px; flex:1 1 11rem; min-inline-size:0; }
+.account-pending-copy b{ font-size:.88rem; }
+.account-pending-reference, .account-pending-meta{ color:var(--ui-text-muted); font-size:.78rem; }
+.account-pending-meta{ display:flex; flex-wrap:wrap; gap:2px 10px; }
+.account-pending-meta bdi{ max-inline-size:100%; }
+.account-pending-action{ display:inline-flex; align-items:center; gap:5px; font-size:.78rem; color:var(--ui-text); }
+.account-pending-action .ico{ inline-size:14px; block-size:14px; flex:none; }
+.account-pending-action .ico:dir(ltr){ transform:scaleX(-1); }
 .settings-hero.journey-heading{ justify-content:flex-start; flex-wrap:nowrap; padding:var(--ui-space-md); }
 .settings-hero .journey-title{ margin:0; font-size:var(--ui-page-title-size); }
 .settings-search.journey-panel{ padding:var(--ui-space-md); }

@@ -1,27 +1,8 @@
 import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, fmtPrice, fmtNumber, skeletonList } from '../utils.js?v=0.0.53';
-import { setUser } from '../state.js?v=0.0.52';
+import { getSession, isCurrentSession, setUser } from '../state.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { getInitDataUnsafe } from '../telegram.js?v=0.0.52';
-
-function renderPendingBanner(pendingList) {
-    const labels = {
-        Unpaid: 'در انتظار پرداخت', waiting: 'در انتظار بررسی رسید', AwaitingHash: 'در انتظار ثبت هش',
-        pending: 'در انتظار نتیجه', expire: 'منقضی شده', processing: 'در حال بررسی',
-        manual_review: 'نیازمند بررسی پشتیبانی',
-    };
-    return (pendingList || []).map(p => `
-        <a href="#/watch/${encodeURIComponent(p.order_id)}" class="account-pending">
-            ${icon('clock')}
-            <div>
-                <b>${escapeHtml(labels[p.status] || 'پیگیری پرداخت')}</b>
-                <p>کد پیگیری <bdi>${escapeHtml(p.order_id)}</bdi></p>
-                <p>${escapeHtml(fmtPrice(p.amount))} · ${escapeHtml(p.method_label || '')}</p>
-            </div>
-            ${icon('arrowLeft')}
-        </a>
-    `).join('');
-}
 
 export async function account(view) {
     view.innerHTML = `
@@ -45,10 +26,12 @@ export async function account(view) {
         $body.setAttribute('aria-busy', 'true');
         $body.innerHTML = skeletonList(4);
         try {
-            const [infoRes, pendingRes] = await Promise.all([
+            const requests = Promise.all([
                 call('user_info'),
                 call('pending_payments').catch(() => null),
             ]);
+            const presentation = import('../pending-payment-view.js?v=1').catch(() => null);
+            const [infoRes, pendingRes] = await requests;
             if (!$body.isConnected) return;
             const info = infoRes?.obj;
             if (!info) {
@@ -58,7 +41,21 @@ export async function account(view) {
             }
             setUser(info);
             status.textContent = '';
-            renderAccount($body, info, pendingRes?.obj?.pending || [], pendingRes === null);
+            renderAccount($body, info);
+            const session = getSession();
+            const section = $body.querySelector('.account-pending-section');
+            $body.setAttribute('aria-busy', 'false');
+            const pendingView = await presentation;
+            if (!section.isConnected) return;
+            if (pendingView && isCurrentSession(session)) {
+                pendingView.mountPendingPayments(section, pendingRes, async () => {
+                    if (!isCurrentSession(session)) return null;
+                    const response = await call('pending_payments');
+                    return isCurrentSession(session) ? response : null;
+                });
+            } else {
+                section.querySelector('[role="status"]').textContent = 'وضعیت پرداخت‌ها در دسترس نیست.';
+            }
         } catch (err) {
             if (!$body.isConnected) return;
             status.textContent = 'اطلاعات حساب دریافت نشد.';
@@ -72,13 +69,13 @@ export async function account(view) {
                 load();
             });
         } finally {
-            $body.setAttribute('aria-busy', 'false');
+            if ($body.isConnected) $body.setAttribute('aria-busy', 'false');
         }
     }
     await load();
 }
 
-function renderAccount($body, info, pendingList, pendingUnavailable) {
+function renderAccount($body, info) {
     const user = getInitDataUnsafe()?.user || {};
     const name = [user.first_name, user.last_name].filter(Boolean).join(' ') || 'کاربر';
     const phone = String(info.phone || '').trim();
@@ -118,12 +115,13 @@ function renderAccount($body, info, pendingList, pendingUnavailable) {
             </div>
         </section>
 
-        ${pendingList.length || pendingUnavailable ? `
-            <section class="account-pending-section journey-panel" aria-labelledby="account-pending-title">
-                <h2 id="account-pending-title">پیگیری پرداخت‌ها</h2>
-                ${pendingUnavailable ? '<p class="journey-status">وضعیت پرداخت‌های در جریان در دسترس نیست.</p>' : renderPendingBanner(pendingList)}
-            </section>
-        ` : ''}
+        <section class="account-pending-section journey-panel" aria-labelledby="account-pending-title">
+            <h2 id="account-pending-title" tabindex="-1">پیگیری پرداخت‌ها</h2>
+            <p class="account-pending-note">این فهرست بر اساس پاسخ فعلی و تا سقف ۳۰ مورد است.</p>
+            <p class="account-pending-status" role="status">در حال آماده‌سازی پیگیری پرداخت‌ها…</p>
+            <div class="account-pending-results" aria-busy="false"></div>
+            <button type="button" class="btn btn-ghost account-pending-retry" hidden>${icon('refresh')} تلاش مجدد دریافت پرداخت‌ها</button>
+        </section>
 
         <div class="account-metrics" aria-label="آمار حساب">
             <a href="#/services" class="account-metric account-metric-services">
