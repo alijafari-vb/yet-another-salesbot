@@ -1,0 +1,1390 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YASB legacy Mini App catalog and account reads",
+    "version": "0.1.0",
+    "description": "Documentation for an existing legacy dispatcher. The canonical v1 component contract is maintained separately. Examples contain only synthetic data."
+  },
+  "paths": {
+    "/api/miniapp.php": {
+      "get": {
+        "operationId": "readMiniAppLegacy",
+        "summary": "Read Mini App catalog and account data",
+        "description": "The supported slice shares one GET path and uses the actions query parameter. Response content uses charset UTF-8. Bearer authentication can consult configured channel membership and update joinchannel for an active user who has left a required channel. Accepted actions also set connection-local activity actor variables. Catalog reads may acquire advisory capacity locks and consult local stock/FX evidence. Scope and output vary by action and user. This contract covers the six listed actions; user_info initializes missing invite codes and is outside this slice.",
+        "security": [
+          {
+            "miniappBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "actions",
+            "in": "query",
+            "required": true,
+            "description": "Choose one of the six documented legacy actions. The dispatcher trims the scalar value.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "countries",
+                "categories",
+                "time_ranges",
+                "services",
+                "transactions",
+                "pending_payments"
+              ]
+            }
+          },
+          {
+            "name": "country_id",
+            "in": "query",
+            "required": false,
+            "description": "Panel code used by categories, time_ranges and services. With id_panel below, at least one must resolve to a nonempty scalar for those actions. country_id takes precedence after trimming.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_panel",
+            "in": "query",
+            "required": false,
+            "description": "Legacy fallback panel code when country_id is absent, blank or unusable.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional services filter. A blank value, array, omitted value or exact string 0 disables filtering. Any other usable scalar is looked up as a category ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "time_range_day",
+            "in": "query",
+            "required": false,
+            "description": "Optional services filter. A nonblank scalar, including 0, is compared to stored Service_time. The legacy column is text.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "Transactions lookback. PHP casts numeric strings to int, including decimal and scientific notation. Omitted, unusable or values below 1 use 30. Values above 365 are capped.",
+            "schema": {
+              "type": "string",
+              "default": "30"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Transactions page. PHP casts numeric strings to int. Omitted, unusable or values below 1 use 1. The selected page is subsequently clamped to max(1, total_pages).",
+            "schema": {
+              "type": "string",
+              "default": "1"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Transactions page size. PHP casts numeric strings to int. Omitted, unusable or values below 10 use 10. Values above 50 are capped.",
+            "schema": {
+              "type": "string",
+              "default": "10"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful legacy envelope. Use x-action-contracts to select the matching schema; empty lists can fit more than one schema.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CountriesResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CategoriesResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TimeRangesResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ServicesResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TransactionsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PendingPaymentsResponse"
+                    }
+                  ]
+                },
+                "examples": {
+                  "countries": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": [
+                        {
+                          "id": "grid",
+                          "name": "Fixture Grid",
+                          "is_custom": true,
+                          "is_username": true,
+                          "is_username_required": true,
+                          "is_username_random": false,
+                          "is_note": true
+                        },
+                        {
+                          "id": "plain",
+                          "name": "Fixture Plain",
+                          "is_custom": false,
+                          "is_username": false,
+                          "is_username_required": false,
+                          "is_username_random": false,
+                          "is_note": true
+                        },
+                        {
+                          "id": null,
+                          "name": "Legacy Fixture",
+                          "is_custom": false,
+                          "is_username": false,
+                          "is_username_required": false,
+                          "is_username_random": false,
+                          "is_note": true
+                        }
+                      ]
+                    }
+                  },
+                  "categories": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": [
+                        {
+                          "id": 17,
+                          "name": "fixture-category"
+                        }
+                      ]
+                    }
+                  },
+                  "time_ranges": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": [
+                        {
+                          "id": 0,
+                          "name": "نامحدود",
+                          "day": 0
+                        },
+                        {
+                          "id": 0,
+                          "name": "60 روز",
+                          "day": 60
+                        }
+                      ]
+                    }
+                  },
+                  "services": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": [
+                        {
+                          "id": "fixture-offer",
+                          "name": "Fixture offer",
+                          "description": "",
+                          "price": 1250.45,
+                          "base_price": 1250.45,
+                          "fx_enabled": false,
+                          "fx_quote": null,
+                          "traffic_gb": 20.5,
+                          "time_days": 60,
+                          "category_id": 17,
+                          "country_id": "grid",
+                          "time_range_id": 60,
+                          "ip_limit": 3,
+                          "ip_limit_guard_active": true,
+                          "symbolic_limit_enabled": true,
+                          "symbolic_limit_users": 2,
+                          "hwid_limit": 4,
+                          "hwid_limit_supported": true
+                        }
+                      ]
+                    }
+                  },
+                  "transactions": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": {
+                        "items": [
+                          {
+                            "id": 2,
+                            "direction": "debit",
+                            "amount": 950,
+                            "balance_after": null,
+                            "category": "fixture_extra",
+                            "category_label": "fixture_extra",
+                            "description": null,
+                            "order_id": null,
+                            "created_at": "2025-10-09 08:51:40"
+                          },
+                          {
+                            "id": 1,
+                            "direction": "credit",
+                            "amount": 1000,
+                            "balance_after": 1000,
+                            "category": "admin_credit",
+                            "category_label": "افزایش موجودی توسط ادمین",
+                            "description": "Synthetic note",
+                            "order_id": "fixture-ledger",
+                            "created_at": "2025-10-09 08:50:00"
+                          }
+                        ],
+                        "total": 2,
+                        "total_pages": 1,
+                        "days": 30,
+                        "page": 1,
+                        "limit": 10
+                      }
+                    }
+                  },
+                  "pending_payments": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": {
+                        "pending": [
+                          {
+                            "order_id": "fixture-tracking",
+                            "method": "variza",
+                            "method_label": "واریزا",
+                            "amount": 2100,
+                            "status": "manual_review",
+                            "created_at": 1760000000,
+                            "tracking_only": true,
+                            "read_only": true
+                          },
+                          {
+                            "order_id": "fixture-tetra",
+                            "method": "tetraminator",
+                            "method_label": "💎 تترامیناتور",
+                            "amount": 3200,
+                            "status": "Unpaid",
+                            "created_at": 1759999880,
+                            "expires_at": 1760003480,
+                            "remaining_sec": 3480,
+                            "currency_code": "USDT",
+                            "read_only": false,
+                            "verify": false,
+                            "rialit": null,
+                            "tetraminator": {
+                              "pay_id": "fixture-pay-reference",
+                              "remote_status": "pending",
+                              "link_available": true,
+                              "link_expires_at": 1760003480,
+                              "awaiting_result": false
+                            },
+                            "cancellable": false,
+                            "cancel_eligible": null,
+                            "resumable": false
+                          },
+                          {
+                            "order_id": "fixture-rialit",
+                            "method": "rialit",
+                            "method_label": "💚 ریالیت",
+                            "amount": 2200,
+                            "status": "Unpaid",
+                            "created_at": 1759999900,
+                            "expires_at": 1760001700,
+                            "remaining_sec": 1700,
+                            "currency_code": null,
+                            "read_only": false,
+                            "verify": false,
+                            "rialit": {
+                              "token": "fixture-gateway-reference",
+                              "remote_status": "pending",
+                              "link_available": true,
+                              "link_expires_at": 1760001700,
+                              "awaiting_result": false,
+                              "payer_amount": 2200,
+                              "payer_fee": 10
+                            },
+                            "tetraminator": null,
+                            "cancellable": false,
+                            "cancel_eligible": null,
+                            "resumable": false
+                          },
+                          {
+                            "order_id": "fixture-cart",
+                            "method": "cart to cart",
+                            "method_label": "کارت‌به‌کارت",
+                            "amount": 1200,
+                            "status": "Unpaid",
+                            "created_at": 1759999940,
+                            "expires_at": 1760001740,
+                            "remaining_sec": 1740,
+                            "currency_code": null,
+                            "read_only": false,
+                            "verify": false,
+                            "rialit": null,
+                            "tetraminator": null,
+                            "cancellable": false,
+                            "cancel_eligible": null,
+                            "resumable": false
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "empty_catalog_list": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": []
+                    }
+                  },
+                  "empty_transactions": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": {
+                        "items": [],
+                        "total": 0,
+                        "total_pages": 0,
+                        "days": 30,
+                        "page": 1,
+                        "limit": 10
+                      }
+                    }
+                  },
+                  "empty_pending": {
+                    "value": {
+                      "status": true,
+                      "msg": "Successful",
+                      "obj": {
+                        "pending": []
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid action or action-specific parameters. The dispatcher checks the action before authentication.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "invalid_action": {
+                    "value": {
+                      "status": false,
+                      "msg": "Action invalid",
+                      "obj": []
+                    }
+                  },
+                  "missing_country": {
+                    "value": {
+                      "status": false,
+                      "msg": "country_id is required",
+                      "obj": []
+                    }
+                  },
+                  "unknown_category": {
+                    "value": {
+                      "status": false,
+                      "msg": "category not found (invalid category_id)",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A well-formed Authorization bearer header and a current session mapped to a user are required.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "authorization_required": {
+                    "value": {
+                      "status": false,
+                      "msg": "Authorization header missing or malformed",
+                      "obj": []
+                    }
+                  },
+                  "invalid_session": {
+                    "value": {
+                      "status": false,
+                      "msg": "Token invalid or expired",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A blocked user, required channel membership or phone verification can stop these actions. Catalog details also reject Jovad panels.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "blocked": {
+                    "value": {
+                      "status": false,
+                      "msg": "user blocked",
+                      "obj": []
+                    }
+                  },
+                  "membership_required": {
+                    "value": {
+                      "status": false,
+                      "msg": "برای ادامه در کانال‌های الزامی عضو شوید.",
+                      "obj": []
+                    }
+                  },
+                  "phone_required": {
+                    "value": {
+                      "status": false,
+                      "msg": "برای ادامه، شمارهٔ موبایل خود را تأیید کنید.",
+                      "obj": []
+                    }
+                  },
+                  "jovad_panel": {
+                    "value": {
+                      "status": false,
+                      "msg": "❌ خرید این پنل از طریق مینی‌اپ امکان‌پذیر نیست. لطفاً از ربات تلگرام استفاده کنید.",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "On categories, time_ranges and services, the selected panel code was not found.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "unknown_panel": {
+                    "value": {
+                      "status": false,
+                      "msg": "panel not found (invalid id_panel)",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "An authenticated request dispatched to one of these actions used a method other than GET. The handler method guard runs after authentication.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "wrong_method": {
+                    "value": {
+                      "status": false,
+                      "msg": "Method invalid; must be GET",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The entry point could not complete its handler. Treat the response as a generic failure.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "server_error": {
+                    "value": {
+                      "status": false,
+                      "msg": "Internal server error",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Channel membership could not be established or the ledger could not be read. Pending-payment query failures can use the separate 200 empty response.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "const": "no-store, max-age=0"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "membership_unavailable": {
+                    "value": {
+                      "status": false,
+                      "msg": "بررسی عضویت کانال ممکن نشد. چند لحظه بعد دوباره تلاش کنید.",
+                      "obj": []
+                    }
+                  },
+                  "transactions_unavailable": {
+                    "value": {
+                      "status": false,
+                      "msg": "دریافت گردش کیف پول ممکن نشد. دوباره تلاش کنید.",
+                      "obj": []
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-action-contracts": {
+          "countries": {
+            "parameters": [],
+            "responseSchema": {
+              "$ref": "#/components/schemas/CountriesResponse"
+            },
+            "description": "Active, role-visible panels in explicit position and id order. Excludes Jovad, panels with a reached capacity, per-user hidden rows and manual-sale panels without active inventory."
+          },
+          "categories": {
+            "parameters": [
+              "country_id",
+              "id_panel"
+            ],
+            "responseSchema": {
+              "$ref": "#/components/schemas/CategoriesResponse"
+            },
+            "description": "Categories require the panel feature and a product matching location and role. Panel lookup uses the code rather than the countries output. Category order is explicit positions first, then id.",
+            "requiresAnyOf": [
+              "country_id",
+              "id_panel"
+            ]
+          },
+          "time_ranges": {
+            "parameters": [
+              "country_id",
+              "id_panel"
+            ],
+            "responseSchema": {
+              "$ref": "#/components/schemas/TimeRangesResponse"
+            },
+            "description": "The panel feature gates this list. Panel lookup uses the code rather than the countries output. Digit-only durations become unique integer days in ascending order.",
+            "requiresAnyOf": [
+              "country_id",
+              "id_panel"
+            ]
+          },
+          "services": {
+            "parameters": [
+              "country_id",
+              "id_panel",
+              "category_id",
+              "time_range_day"
+            ],
+            "responseSchema": {
+              "$ref": "#/components/schemas/ServicesResponse"
+            },
+            "description": "Products are scoped by location or /all, role and applicable local national stock. Position and id determine order. A valid category can match the recorded remark or alternative row tokens. Direct panel lookup uses the code; it does not reapply the countries visibility filters.",
+            "requiresAnyOf": [
+              "country_id",
+              "id_panel"
+            ]
+          },
+          "transactions": {
+            "parameters": [
+              "days",
+              "page",
+              "limit"
+            ],
+            "responseSchema": {
+              "$ref": "#/components/schemas/TransactionsResponse"
+            },
+            "description": "Wallet ledger rows for the current authenticated user, filtered by lookback and ordered by descending id. Count and page are separate reads."
+          },
+          "pending_payments": {
+            "parameters": [],
+            "responseSchema": {
+              "$ref": "#/components/schemas/PendingPaymentsResponse"
+            },
+            "description": "Recorded payments for the current authenticated user. Tracking rows are selected first, then descending id, with at most 30 candidates before per-row filtering. Ordinary entries depend on recorded proof, age and gateway-specific windows. Tracking entries can survive those ordinary filters. A 200 empty response may also follow a query failure; treat it as incomplete evidence."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "miniappBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque lowercase hex",
+        "description": "Current Mini App session credential in Authorization. Account reads derive user scope from this session."
+      }
+    },
+    "schemas": {
+      "Country": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Stored panel code. Use a usable nonblank code to select a panel."
+          },
+          "name": {
+            "type": "string"
+          },
+          "is_custom": {
+            "type": "boolean"
+          },
+          "is_username": {
+            "type": "boolean"
+          },
+          "is_username_required": {
+            "type": "boolean"
+          },
+          "is_username_random": {
+            "type": "boolean"
+          },
+          "is_note": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_custom",
+          "is_username",
+          "is_username_required",
+          "is_username_random",
+          "is_note"
+        ],
+        "additionalProperties": false
+      },
+      "Category": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "Legacy category row identifier. Standard PDO fixtures emit an integer."
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "TimeRange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "const": 0,
+            "description": "The current handler emits 0 for every row. Select by day."
+          },
+          "name": {
+            "type": "string"
+          },
+          "day": {
+            "type": "integer",
+            "description": "0 represents the unlimited duration.",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "day"
+        ],
+        "additionalProperties": false
+      },
+      "CatalogService": {
+        "type": "object",
+        "description": "Legacy catalog projection. The numeric amounts and terms are display evidence. The canonical v1 Money component has a separate contract.",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "price": {
+            "type": "number",
+            "description": "Legacy display amount after role pricing, FX and discount when enabled. May have fractional precision."
+          },
+          "base_price": {
+            "type": "number",
+            "description": "Legacy display base amount for this user role."
+          },
+          "fx_enabled": {
+            "type": "boolean"
+          },
+          "fx_quote": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque FX quote token when available."
+          },
+          "traffic_gb": {
+            "type": "number",
+            "description": "PHP float cast of existing Volume_constraint."
+          },
+          "time_days": {
+            "type": "integer",
+            "description": "PHP integer cast of Service_time."
+          },
+          "category_id": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "description": "Resolved filter ID or null. This does not enumerate the categories of the product."
+          },
+          "country_id": {
+            "type": "string"
+          },
+          "time_range_id": {
+            "type": "integer",
+            "description": "Same legacy value as time_days."
+          },
+          "ip_limit": {
+            "type": "integer"
+          },
+          "ip_limit_guard_active": {
+            "type": "boolean"
+          },
+          "symbolic_limit_enabled": {
+            "type": "boolean"
+          },
+          "symbolic_limit_users": {
+            "type": "integer"
+          },
+          "hwid_limit": {
+            "type": "integer"
+          },
+          "hwid_limit_supported": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "price",
+          "base_price",
+          "fx_enabled",
+          "fx_quote",
+          "traffic_gb",
+          "time_days",
+          "category_id",
+          "country_id",
+          "time_range_id",
+          "ip_limit",
+          "ip_limit_guard_active",
+          "symbolic_limit_enabled",
+          "symbolic_limit_users",
+          "hwid_limit",
+          "hwid_limit_supported"
+        ],
+        "additionalProperties": false
+      },
+      "WalletTransaction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "direction": {
+            "type": "string",
+            "description": "Stored direction, normally credit or debit."
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Recorded numeric legacy value after a PHP integer cast. Its unit and precision come from the writer. It can exceed JavaScript safe integer precision."
+          },
+          "balance_after": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "category_label": {
+            "type": "string",
+            "description": "Localized label for a known category, otherwise the recorded category."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "order_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Stored SQL datetime string. An offset and UTC provenance are not guaranteed."
+          }
+        },
+        "required": [
+          "id",
+          "direction",
+          "amount",
+          "balance_after",
+          "category",
+          "category_label",
+          "description",
+          "order_id",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "TransactionPage": {
+        "type": "object",
+        "description": "Rows and totals apply to the authenticated user and the selected lookback. An empty page has page=1 and total_pages=0. The defensive missing-user branch omits days.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WalletTransaction"
+            },
+            "maxItems": 50
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_pages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "total_pages",
+          "page",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
+      "TrackingPayment": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Opaque recorded order ID."
+          },
+          "method": {
+            "type": "string"
+          },
+          "method_label": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Recorded numeric legacy value after a PHP integer cast. Its unit and precision come from the writer. It can exceed JavaScript safe integer precision."
+          },
+          "status": {
+            "enum": [
+              "processing",
+              "manual_review"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds interpreted from the recorded time. Tracking rows may use the current time if parsing fails."
+          },
+          "tracking_only": {
+            "const": true
+          },
+          "read_only": {
+            "const": true
+          }
+        },
+        "required": [
+          "order_id",
+          "method",
+          "method_label",
+          "amount",
+          "status",
+          "created_at",
+          "tracking_only",
+          "read_only"
+        ],
+        "additionalProperties": false
+      },
+      "RialitEvidence": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Private gateway reference. Handle as sensitive."
+          },
+          "remote_status": {
+            "type": "string"
+          },
+          "link_available": {
+            "type": "boolean"
+          },
+          "link_expires_at": {
+            "type": "integer"
+          },
+          "awaiting_result": {
+            "type": "boolean"
+          },
+          "payer_amount": {
+            "type": "integer",
+            "description": "Recorded numeric legacy value after a PHP integer cast. Its unit and precision come from the writer. It can exceed JavaScript safe integer precision."
+          },
+          "payer_fee": {
+            "type": "integer",
+            "description": "Recorded numeric legacy value after a PHP integer cast. Its unit and precision come from the writer. It can exceed JavaScript safe integer precision."
+          }
+        },
+        "required": [
+          "token",
+          "remote_status",
+          "link_available",
+          "link_expires_at",
+          "awaiting_result",
+          "payer_amount",
+          "payer_fee"
+        ],
+        "additionalProperties": false
+      },
+      "TetraminatorEvidence": {
+        "type": "object",
+        "properties": {
+          "pay_id": {
+            "type": "string",
+            "description": "Private payment reference."
+          },
+          "remote_status": {
+            "type": "string"
+          },
+          "link_available": {
+            "type": "boolean"
+          },
+          "link_expires_at": {
+            "type": "integer"
+          },
+          "awaiting_result": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pay_id",
+          "remote_status",
+          "link_available",
+          "link_expires_at",
+          "awaiting_result"
+        ],
+        "additionalProperties": false
+      },
+      "VisiblePayment": {
+        "type": "object",
+        "description": "Recorded payment presentation. Verify, cancellation and resumption flags describe the current read; the corresponding action checks current state separately.",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Opaque recorded order ID."
+          },
+          "method": {
+            "type": "string"
+          },
+          "method_label": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "Recorded numeric legacy value after a PHP integer cast. Its unit and precision come from the writer. It can exceed JavaScript safe integer precision."
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix seconds interpreted from the recorded time. Tracking rows may use the current time if parsing fails."
+          },
+          "expires_at": {
+            "type": "integer"
+          },
+          "remaining_sec": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
+          "verify": {
+            "type": "boolean"
+          },
+          "rialit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RialitEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tetraminator": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TetraminatorEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancellable": {
+            "type": "boolean"
+          },
+          "cancel_eligible": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "resumable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "order_id",
+          "method",
+          "method_label",
+          "amount",
+          "status",
+          "created_at",
+          "expires_at",
+          "remaining_sec",
+          "currency_code",
+          "read_only",
+          "verify",
+          "rialit",
+          "tetraminator",
+          "cancellable",
+          "cancel_eligible",
+          "resumable"
+        ],
+        "additionalProperties": false
+      },
+      "PendingPayments": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TrackingPayment"
+                },
+                {
+                  "$ref": "#/components/schemas/VisiblePayment"
+                }
+              ]
+            },
+            "maxItems": 30
+          }
+        },
+        "required": [
+          "pending"
+        ],
+        "additionalProperties": false
+      },
+      "CountriesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Country"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "CategoriesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "TimeRangesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimeRange"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "ServicesResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogService"
+            }
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "TransactionsResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "$ref": "#/components/schemas/TransactionPage"
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "PendingPaymentsResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "const": true
+          },
+          "msg": {
+            "const": "Successful"
+          },
+          "obj": {
+            "$ref": "#/components/schemas/PendingPayments"
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "A display message; exact wording may be configured or localized.",
+        "properties": {
+          "status": {
+            "const": false
+          },
+          "msg": {
+            "type": "string"
+          },
+          "obj": {
+            "type": "array",
+            "items": {},
+            "maxItems": 0
+          }
+        },
+        "required": [
+          "status",
+          "msg",
+          "obj"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
