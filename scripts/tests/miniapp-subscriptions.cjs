@@ -10,6 +10,7 @@ const { testSubscriptionContext } = require('./exp-019-subscription-context.cjs'
 const { testTicketListContext } = require('./exp-022-ticket-list-context.cjs');
 const { testHistoryReadContext } = require('./exp-023-history-read-context.cjs');
 const { testTrialReadContext } = require('./exp-024-trial-read-context.cjs');
+const { testTicketThread } = require('./exp-031-ticket-thread.cjs');
 const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
@@ -1526,6 +1527,10 @@ async function captureExperience(browser, origin, folder) {
             await testSubscriptionContext(browser, origin, calls, process.env.EXP019_CONTEXT_ONLY === 'baseline');
             return;
         }
+        if (process.env.EXP031_THREAD_ONLY) {
+            await testTicketThread(browser, origin, process.env.EXP031_THREAD_ONLY === 'baseline');
+            return;
+        }
         if (process.env.EXP022_TICKETS_ONLY) {
             await testTicketListContext(browser, origin, calls, process.env.EXP022_TICKETS_ONLY === 'baseline');
             return;
@@ -1724,6 +1729,7 @@ async function captureExperience(browser, origin, folder) {
         await testCatalogDiscovery(browser, origin, calls);
         await testSubscriptionContext(browser, origin, calls);
         await testTicketListContext(browser, origin, calls);
+        await testTicketThread(browser, origin);
         await testHistoryReadContext(browser, origin, calls);
         await testTrialReadContext(browser, origin, calls);
         await testPurchaseReview(browser, origin);
