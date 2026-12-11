@@ -420,9 +420,7 @@ final class SubscriptionRefunds
         if ($limit <= 0 && $expire <= 0) {
             return null;
         }
-        $traffic = $limit > 0 ? max(0, min(1, ($limit - (int) ($live['used_traffic'] ?? 0)) / $limit)) : 1;
-        $time = $expire <= 0 ? 1 : ($days > 0 ? max(0, min(1, ($expire - $now) / ($days * 86400))) : 0);
-        return (int) floor($price * $traffic * $time);
+        return RefundAmountCalculation::legacyRemaining($price, $limit, $expire, $days, $live['used_traffic'] ?? 0, $now);
     }
 
     public static function reject(PDO $pdo, int $id, ?string $actor = null, ?string $reason = null): bool
