@@ -19,14 +19,29 @@ require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
 Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 
+$filters = ['handle' => '', 'owner' => ''];
+$invalidFilters = false;
+$requestedPage = $_GET['p'] ?? null;
 try {
-    $inventory = AgentBotInventory::page($pdo, $_GET['p'] ?? null);
+    $filters = AgentBotInventory::filters($_GET);
+    $inventory = AgentBotInventory::page($pdo, $requestedPage, $filters);
+} catch (InvalidArgumentException $error) {
+    $inventory = null;
+    $invalidFilters = true;
+    http_response_code(422);
 } catch (Throwable $error) {
     $inventory = null;
     http_response_code(503);
     error_log('[agency bot inventory] ' . $error::class);
 }
 $escape = static fn (?string $value): string => htmlspecialchars($value ?? 'نامشخص', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$filterParams = array_filter($filters, static fn (string $value): bool => $value !== '');
+$retryParams = $filterParams;
+if (is_string($requestedPage) && preg_match('/\A[0-9]{1,10}\z/', $requestedPage) === 1) {
+    $retryParams['p'] = $requestedPage;
+}
+$filteredQuery = Pagination::fx_qs($filterParams);
+$retryQuery = Pagination::fx_qs($retryParams);
 ?>
 <!doctype html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -41,9 +56,13 @@ $escape = static fn (?string $value): string => htmlspecialchars($value ?? 'نا
         .agency-inventory { width:min(100%, 1140px); margin-inline:auto; padding:clamp(14px, 3vw, 36px); display:grid; gap:16px; }
         .agency-inventory .aw-page-title { margin:0; flex-wrap:wrap; gap:12px; }
         .agency-inventory .btn, .agency-inventory .mdt-page { min-block-size:44px; }
-        .agency-inventory a:focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
+        .agency-inventory :is(a, button, input):focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
         .agency-inventory h2 { font-size:1.04rem; margin-block:0 6px; }
         .agency-inventory p { overflow-wrap:anywhere; }
+        .agency-filter { display:grid; gap:10px; }
+        .agency-filter h2, .agency-filter p { margin:0; }
+        .agency-filter .aw-filter { align-items:end; }
+        .agency-filter input[type="search"], .agency-filter input[inputmode="numeric"] { min-height:44px; }
         .agency-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 260px),1fr));
             gap:12px; list-style:none; padding:0; margin:0; }
         .agency-card { display:grid; gap:10px; align-content:start; }
@@ -67,19 +86,39 @@ $escape = static fn (?string $value): string => htmlspecialchars($value ?? 'نا
         <h2 id="agency-evidence">شواهد ثبت در فهرست قدیمی</h2>
         <p class="aw-note">وضعیت فعالیت بات، وب‌هوک و مالکیت فروشگاه در این فهرست نامشخص‌اند. زمان از رکورد قدیمی می‌آید و منطقهٔ زمانی در آن ثبت نشده است.</p>
     </section>
-    <?php if ($inventory === null): ?>
+    <section class="aw-card agency-filter" aria-labelledby="agency-search">
+        <h2 id="agency-search">جست‌وجوی دقیق ثبت‌ها</h2>
+        <form class="aw-filter" action="agent_registry.php" method="get" aria-describedby="agency-search-hint">
+            <label>نام کاربری بات
+                <input type="search" name="handle" dir="ltr" maxlength="33" autocomplete="off" spellcheck="false" value="<?= $escape($filters['handle']) ?>">
+            </label>
+            <label>شناسهٔ کاربر ثبت‌شده
+                <input type="text" name="owner" dir="ltr" maxlength="20" inputmode="numeric" autocomplete="off" value="<?= $escape($filters['owner']) ?>">
+            </label>
+            <div class="aw-filter__actions">
+                <button class="btn btn-primary" type="submit"><?= Icons::icon('search') ?> جست‌وجو</button>
+                <?php if ($filterParams !== [] || $invalidFilters): ?><a href="agent_registry.php" class="btn btn-outline">پاک‌کردن فیلترها</a><?php endif; ?>
+            </div>
+        </form>
+        <p id="agency-search-hint" class="aw-note">نام کامل با یا بدون @ و شناسه با رقم‌های ۰ تا ۹ انگلیسی. با پر کردن هر دو، ثبت باید با هر دو مقدار منطبق باشد.</p>
+    </section>
+    <?php if ($invalidFilters): ?>
+        <p class="aw-notice aw-notice--error" role="alert">فیلتر معتبر نیست. نام بات باید ۵ تا ۳۲ حرف یا رقم انگلیسی یا زیرخط داشته باشد و شناسه باید حداکثر ۲۰ رقم انگلیسی و بدون صفر آغازین باشد.</p>
+    <?php elseif ($inventory === null): ?>
         <section class="aw-card" aria-labelledby="agency-unavailable">
             <h2 id="agency-unavailable">فهرست موقتاً در دسترس نیست</h2>
             <p class="aw-note">خواندن ثبت‌ها کامل نشد. برای دریافت دوبارهٔ فهرست تلاش کنید.</p>
-            <a href="agent_registry.php" class="btn btn-outline">تلاش دوباره</a>
+            <a href="<?= $escape('agent_registry.php' . ($retryQuery === '' ? '' : '?' . $retryQuery)) ?>" class="btn btn-outline">تلاش دوباره</a>
         </section>
     <?php elseif ($inventory['rows'] === []): ?>
-        <p class="aw-card"><?= $inventory['total'] === 0 ? 'هنوز هیچ ثبت باتی در فهرست قدیمی وجود ندارد.' : 'ردیف‌های این صفحه تغییر کرده‌اند.' ?>
-            <?php if ($inventory['total'] !== 0): ?><a href="agent_registry.php" class="btn btn-outline">بازگشت به صفحهٔ اول</a><?php endif; ?>
+        <p class="aw-card"><?php if ($inventory['total'] !== 0): ?>ردیف‌های این صفحه تغییر کرده‌اند.
+            <a href="<?= $escape('agent_registry.php' . ($filteredQuery === '' ? '' : '?' . $filteredQuery)) ?>" class="btn btn-outline">بازگشت به صفحهٔ اول</a>
+            <?php elseif ($filterParams !== []): ?>هیچ ثبتی با فیلترهای واردشده منطبق نیست.
+            <?php else: ?>هنوز هیچ ثبت باتی در فهرست قدیمی وجود ندارد.<?php endif; ?>
         </p>
     <?php else: ?>
         <section aria-labelledby="agency-records">
-            <h2 id="agency-records">ثبت‌های موجود · <?= Pagination::fx_persian_num($inventory['total']) ?></h2>
+            <h2 id="agency-records"><?= $filterParams === [] ? 'ثبت‌های موجود' : 'ثبت‌های منطبق' ?> · <?= Pagination::fx_persian_num($inventory['total']) ?></h2>
             <ul class="agency-cards" role="list">
             <?php foreach ($inventory['rows'] as $entry): ?>
                 <li class="aw-card agency-card">
@@ -98,7 +137,7 @@ $escape = static fn (?string $value): string => htmlspecialchars($value ?? 'نا
         <nav aria-label="صفحه‌بندی ثبت بات‌ها">
             <?= Pagination::fx_pager_html(
                 $inventory['page'], $inventory['pages'], $inventory['total'], count($inventory['rows']),
-                'agent_registry.php', pageSize: AgentBotInventory::PAGE_SIZE,
+                'agent_registry.php', $filterParams, pageSize: AgentBotInventory::PAGE_SIZE,
             ) ?>
         </nav>
     <?php endif; ?>

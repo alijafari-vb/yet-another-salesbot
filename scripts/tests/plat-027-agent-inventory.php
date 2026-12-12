@@ -13,25 +13,31 @@ final class InventoryFixturePdo extends PDO
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
-        $this->statements[] = $query;
-        if (($_GET['fixture'] ?? '') === 'fail-list' && str_starts_with($query, 'SELECT id, id_user,')) {
-            throw new PDOException('Synthetic inventory listing failure.');
-        }
+        $this->recordStatement($query);
         return parent::prepare($query, $options);
     }
 
     public function query(string $query, ?int $fetchMode = null, mixed ...$args): PDOStatement|false
     {
-        $this->statements[] = $query;
-        if ($query === 'SELECT COUNT(*) FROM botsaz') {
-            if (($_GET['fixture'] ?? '') === 'fail-count') {
-                throw new PDOException('Synthetic inventory count failure.');
-            }
-            if (($_GET['fixture'] ?? '') === 'empty') {
-                $query .= ' WHERE id = 0';
-            }
+        $this->recordStatement($query);
+        if ($query === 'SELECT COUNT(*) FROM botsaz' && ($_GET['fixture'] ?? '') === 'empty') {
+            $query .= ' WHERE id = 0';
         }
         return $fetchMode === null ? parent::query($query) : parent::query($query, $fetchMode, ...$args);
+    }
+
+    private function recordStatement(string $query): void
+    {
+        $this->statements[] = $query;
+        $prefix = match ($_GET['fixture'] ?? '') {
+            'fail-count' => 'SELECT COUNT(*) FROM botsaz',
+            'fail-list' => 'SELECT id, id_user,',
+            'fail-duplicates' => 'SELECT CAST(LOWER(CONVERT(username USING ascii)) AS BINARY) FROM botsaz',
+            default => null,
+        };
+        if ($prefix !== null && str_starts_with($query, $prefix)) {
+            throw new PDOException('Synthetic inventory read failure.');
+        }
     }
 }
 
@@ -39,7 +45,7 @@ function inventoryDatabase(bool $traced): PDO
 {
     $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
     $user = getenv('FAOXIMA_TEST_DB_USER');
-    if (!preg_match('/\Amysql:host=127\.0\.0\.1(?:;port=[0-9]{1,5})?;dbname=(?:faoxima_plat_027_agent_inventory|plat027_before|plat027_after);charset=utf8mb4\z/', $dsn)
+    if (!preg_match('/\Amysql:host=127\.0\.0\.1(?:;port=[0-9]{1,5})?;dbname=(?:faoxima_plat_027_agent_inventory|faoxima_plat_028_agent_inventory_discovery|plat02[78]_(?:before|after));charset=utf8mb4\z/', $dsn)
         || $user === false || $user === '') {
         throw new RuntimeException('Use a disposable PLAT-027 database on loopback.');
     }
@@ -114,7 +120,7 @@ function createBots(PDO $pdo): void
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
 }
 
-function seedBots(PDO $pdo, int $count): void
+function seedBots(PDO $pdo, int $count, bool $discovery = false): void
 {
     $special = [
         1 => ['9011', 'sunshinebot', '2025/03/20 12:00:00'],
@@ -125,6 +131,14 @@ function seedBots(PDO $pdo, int $count): void
         24 => ['<bad-owner>', '<bad-handle>', '2025/02/29 12:00:00'],
         25 => ['9001', 'SunshineBot', '2024/02/29 23:59:59'],
     ];
+    if ($discovery) {
+        for ($i = 26; $i <= 47; $i++) {
+            $special[$i] = ['9001', 'OwnerSeriesBot' . $i, '2025/03/20 12:00:00'];
+        }
+        $special[48] = ['12345678901234567890', str_repeat('X', 32), '2025/03/20 12:00:00'];
+        $special[49] = ['6', 'OnlyvalidBot ', '2025/03/20 12:00:00'];
+        $special[50] = ['7', 'onlyvalidbot2', '2025/03/20 12:00:00'];
+    }
     $statement = $pdo->prepare("INSERT INTO botsaz (id,id_user,username,time,bot_token,admin_ids,setting,hide_panel)
         VALUES (?,?,?,?,'synthetic-private-token','synthetic-private-admin','synthetic-private-config','{\"fixture\":\"synthetic-private-visibility\"}')");
     $pdo->beginTransaction();
@@ -134,12 +148,12 @@ function seedBots(PDO $pdo, int $count): void
     $pdo->commit();
 }
 
-function prepareInventoryWeb(PDO $pdo, string $root, string $source): void
+function prepareInventoryWeb(PDO $pdo, string $root, string $source, bool $discovery): void
 {
     if (file_exists($root)) {
         throw new InvalidArgumentException('Choose a new fixture directory.');
     }
-    seedBots($pdo, 25);
+    seedBots($pdo, $discovery ? 50 : 25, $discovery);
     $pdo->exec('CREATE TABLE Requestagent (id VARCHAR(40) PRIMARY KEY, username VARCHAR(80), time VARCHAR(30),
         Description TEXT, status VARCHAR(16), type VARCHAR(16)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
     $pdo->exec("INSERT INTO Requestagent VALUES ('7001','fixture-request','1750000120','توضیح آزمایشی','waiting','n')");
@@ -171,13 +185,18 @@ CONFIG);
     touch($root . '/.plat027-fixture');
 }
 
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+    return;
+}
+
 $source = getenv('PLAT027_SOURCE_ROOT') ?: dirname(__DIR__, 2);
 require $source . '/src/bootstrap.php';
 $pdo = inventoryDatabase(true);
 checkInventory($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'Fixture database must be empty');
 createBots($pdo);
 if (($argv[1] ?? '') === '--prepare-web') {
-    prepareInventoryWeb($pdo, $argv[2] ?? throw new InvalidArgumentException('Fixture directory required.'), $source);
+    prepareInventoryWeb($pdo, $argv[2] ?? throw new InvalidArgumentException('Fixture directory required.'), $source,
+        ($argv[3] ?? '') === '--discovery');
     exit;
 }
 
