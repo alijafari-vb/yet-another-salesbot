@@ -22,10 +22,13 @@ final class PanelReport
 
     public const WALLET_ACCOUNTING_AGGREGATE_ONLY = 'گزارش شواهد کیف پول فقط به‌صورت خلاصه نمایش داده می‌شود.';
 
+    public const RETENTION_AGGREGATE_ONLY = 'گزارش پیگیری خرید تکراری فقط به‌صورت خلاصه نمایش داده می‌شود.';
+
     public const TABS = [
         'sales' => 'فروش اشتراک', 'manual_sales' => 'فروش دستی', 'payments' => 'پرداخت‌ها', 'wallet' => 'کیف پول',
         'users' => 'عضویت کاربران', 'activity' => 'رویدادها', 'cohorts' => 'ثبت‌نام تا خرید', 'repeat_purchases' => 'خرید تکراری',
         'purchase_recency' => 'تازگی و تعداد خرید', 'wallet_accounting' => 'شواهد گردش کیف پول',
+        'purchase_retention' => 'پیگیری خرید تکراری',
     ];
     public const PRESETS = ['7' => '۷ روز اخیر', '30' => '۳۰ روز اخیر', '90' => '۹۰ روز اخیر', 'custom' => 'بازهٔ دلخواه'];
     public const MANUAL_VIEWS = ['booked' => 'فروش ثبت‌شده', 'collected' => 'وصولی خالص', 'unpaid' => 'ماندهٔ پرداخت‌نشده'];
@@ -38,7 +41,7 @@ final class PanelReport
     public static function filters(array $input): array
     {
         $tab = self::choice($input['tab'] ?? null, self::TABS, 'sales');
-        if ($tab === 'wallet_accounting' && array_key_exists('period', $input)
+        if (in_array($tab, ['wallet_accounting', 'purchase_retention'], true) && array_key_exists('period', $input)
             && (!is_string($input['period']) || !isset(self::PRESETS[$input['period']]))) {
             throw new InvalidArgumentException('یک بازهٔ معتبر حداکثر ۳۶۶ روز انتخاب کنید.');
         }
@@ -79,6 +82,7 @@ final class PanelReport
             'repeat_purchases' => self::REPEAT_AGGREGATE_ONLY,
             'purchase_recency' => self::RECENCY_AGGREGATE_ONLY,
             'wallet_accounting' => self::WALLET_ACCOUNTING_AGGREGATE_ONLY,
+            'purchase_retention' => self::RETENTION_AGGREGATE_ONLY,
             default => null,
         };
     }
@@ -116,6 +120,7 @@ final class PanelReport
                 'repeat_purchases' => ['repeat_purchases' => RepeatPurchaseReport::load($pdo, $filter['from'], $filter['to'])],
                 'purchase_recency' => ['purchase_recency' => PurchaseRecencyReport::load($pdo, $filter['from'], $filter['to'])],
                 'wallet_accounting' => ['wallet_accounting' => WalletAccountingReport::load($pdo, $filter['from'], $filter['to'])],
+                'purchase_retention' => ['purchase_retention' => PurchaseRetentionReport::load($pdo, $filter['from'], $filter['to'])],
             };
         }
         [$source, $labels, $amountLabel, $dimensionLabel] = self::source($pdo, $filter['tab'], $filter['manual_view'] ?? 'booked', $filter['group_by'] ?? 'panel');

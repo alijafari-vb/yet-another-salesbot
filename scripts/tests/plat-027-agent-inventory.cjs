@@ -73,11 +73,11 @@ function formMarkup(html) {
         match[0].replace(/(name="_csrf" value=")[a-f0-9]{64}"/g, '$1FIXTURE"'));
 }
 
-async function capture(page, name) {
-    if (!snapshotDir) return;
-    await mkdir(snapshotDir, {recursive: true});
+async function capture(page, name, directory = snapshotDir) {
+    if (!directory) return;
+    await mkdir(directory, {recursive: true});
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({path: join(snapshotDir, name + '.png'), animations: 'disabled'});
+    await page.screenshot({path: join(directory, name + '.png'), animations: 'disabled'});
 }
 
 async function agentRequestsParity(browser, before, after) {
@@ -150,7 +150,9 @@ async function firstPage(page, response) {
     assert.equal(await page.locator('.agency-card').nth(1).getByText('نامشخص', {exact: true}).count(), 3);
     const distinct = page.locator('.agency-card').filter({hasText: '@OnlyvalidBot'});
     assert.equal(await distinct.locator('.agency-warning').count(), 0);
-    assert.equal(await page.locator('main form, .agency-card a').count(), 0);
+    assert.equal(await page.locator('main form').count(), 1);
+    assert.equal(await page.locator('main form').getAttribute('method'), 'get');
+    assert.equal(await page.locator('.agency-card a').count(), 0);
     assert.match(await page.getByText('وضعیت فعالیت بات', {exact: false}).textContent(), /نامشخص/);
 }
 
@@ -234,7 +236,11 @@ async function main() {
     }
 }
 
-main().catch(error => {
-    console.error(error);
-    process.exitCode = 1;
-});
+module.exports = {fixtureOrigin, fixturePage, login, sql, botSql, capture};
+
+if (require.main === module) {
+    main().catch(error => {
+        console.error(error);
+        process.exitCode = 1;
+    });
+}

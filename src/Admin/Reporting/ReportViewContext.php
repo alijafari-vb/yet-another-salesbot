@@ -12,7 +12,7 @@ final class ReportViewContext
     /** Preserve the existing query keys for active evidence and export links. */
     public static function activeFilters(array $filter): array
     {
-        if ($filter['tab'] === 'wallet_accounting') {
+        if (in_array($filter['tab'], ['wallet_accounting', 'purchase_retention'], true)) {
             return ['tab' => $filter['tab']];
         }
         $params = ['tab' => $filter['tab'], 'kind' => $filter['kind'], 'dimension' => $filter['dimension']];
@@ -42,6 +42,7 @@ final class ReportViewContext
             'repeat_purchases' => $data['repeat_purchases'] === null,
             'purchase_recency' => $data['purchase_recency'] === null,
             'wallet_accounting' => ($data['wallet_accounting']['state'] ?? 'unavailable') === 'unavailable',
+            'purchase_retention' => $data['purchase_retention'] === null,
             // The unavailable manual source has no labels; all available manual sources
             // supply fixed labels even when the selected range contains no records.
             'manual_sales' => $data['kindOptions'] === [],
@@ -57,6 +58,7 @@ final class ReportViewContext
             'repeat_purchases' => 'تعداد خرید هر خریدار',
             'purchase_recency' => 'زمان آخرین خرید و تعداد خرید هر خریدار',
             'wallet_accounting' => 'دستهٔ ثبت‌شدهٔ گردش',
+            'purchase_retention' => 'ماه اولین خرید مشاهده‌شده در بازه',
             'cohorts' => !isset($data['cohorts']) ? '—'
                 : ($data['cohorts']['monthly'] ? 'ثبت‌نام ماهانهٔ میلادی' : 'ثبت‌نام روزانه'),
             default => $data['dimensionLabel'] ?? '—',

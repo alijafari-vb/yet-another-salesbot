@@ -314,8 +314,9 @@ rejects(static fn () => PanelReport::filters(['period' => 'custom', 'from' => 'Û
 $cohort = PanelReport::filters(['tab' => 'cohorts', 'kind' => 'staff', 'dimension' => 'example']);
 check($cohort['tab'] === 'cohorts' && $cohort['kind'] === '' && $cohort['dimension'] === '',
     'Cohorts reuse report dates without accepting personal segmentation dimensions');
-check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts', 'repeat_purchases', 'purchase_recency', 'wallet_accounting'],
-    'All legacy tabs are preserved and wallet accounting is linked');
+check(array_keys(PanelReport::TABS) === ['sales', 'manual_sales', 'payments', 'wallet', 'users', 'activity', 'cohorts',
+    'repeat_purchases', 'purchase_recency', 'wallet_accounting', 'purchase_retention'],
+    'All legacy tabs are preserved and retention is linked');
 rejects(static fn () => PanelReport::load($pdo, $cohort, 1, 'members'), 'Cohorts do not provide underlying records');
 rejects(static fn () => PanelReport::downloadRecords($pdo, $cohort, 'members'), 'Cohorts cannot export underlying records');
 rejects(static fn () => PanelReport::downloadCsv($cohort, []), 'Cohorts have no CSV export');
@@ -342,6 +343,15 @@ rejects(static fn () => PanelReport::downloadRecords($pdo, $walletAccounting, ''
 rejects(static fn () => PanelReport::downloadCsv($walletAccounting, []), 'Wallet accounting rejects summary export');
 check(PanelReport::load($pdo, $walletAccounting)['wallet_accounting']['state'] === 'unavailable',
     'Missing accounting source is unavailable alongside unchanged payment results');
+
+$retention = PanelReport::filters(['tab' => 'purchase_retention', 'kind' => 'forged', 'dimension' => ['forged']]);
+check($retention['kind'] === '' && $retention['dimension'] === ''
+    && \Faoxima\Admin\Reporting\ReportViewContext::activeFilters($retention) === ['tab' => 'purchase_retention'],
+    'Purchase retention accepts only aggregate temporal scope');
+rejects(static fn () => PanelReport::filters(['tab' => 'purchase_retention', 'period' => ['forged']]), 'Purchase retention rejects malformed periods');
+rejects(static fn () => PanelReport::load($pdo, $retention, 1, 'members'), 'Purchase retention rejects the underlying records view');
+rejects(static fn () => PanelReport::downloadRecords($pdo, $retention, 'members'), 'Purchase retention rejects records export');
+rejects(static fn () => PanelReport::downloadCsv($retention, []), 'Purchase retention rejects summary export');
 
 $pdo->exec('CREATE TABLE help (id INT AUTO_INCREMENT PRIMARY KEY, name_os VARCHAR(149), category VARCHAR(149),
     Description_os TEXT, Media_os VARCHAR(1000), type_Media_os VARCHAR(20), app_title VARCHAR(200), app_link TEXT) ENGINE=InnoDB');

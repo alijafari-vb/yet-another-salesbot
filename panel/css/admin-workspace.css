@@ -265,6 +265,20 @@
 .aw-recency > .aw-note { margin: 0; }
 .aw-recency [data-recency-state="invalid"] { border-inline-start: 3px solid var(--accent-mid); padding-inline-start: .7rem; }
 
+.aw-retention { display: grid; gap: .85rem; }
+.aw-retention__head { flex-wrap: wrap; margin-block-end: 0; }
+.aw-retention__head time { color: var(--text-main); }
+.aw-retention > .aw-note { margin: 0; }
+.aw-retention__table { table-layout: fixed; }
+.aw-retention__table caption { text-align: start; font-weight: 700; padding-block-end: .65rem; }
+.aw-retention__table :is(th, td) { padding: .6rem clamp(.25rem, 1.5vw, .75rem); }
+.aw-retention__table th:first-child { width: 33%; }
+.aw-retention__table :is(th, td):not(:first-child) { text-align: center; font-variant-numeric: tabular-nums; }
+.aw-retention__table tbody th { color: var(--text-main); background: none; }
+.aw-retention__table tfoot :is(th, td) { background: var(--surface-2); font-weight: 700; }
+.aw-retention__table th bdi { display: inline-block; }
+.aw-retention__rate { display: block; color: var(--text-muted); font-size: .82rem; margin-block-start: .25em; }
+
 .aw-wallet-evidence { display: grid; gap: .9rem; scroll-margin-block-start: calc(var(--header-h, 64px) + 12px); }
 html[dir="ltr"] .aw-wallet-evidence { direction: ltr; text-align: start; }
 .aw-wallet-evidence__head { flex-wrap: wrap; margin-block-end: 0; }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\CustomerCohortReport;
+use Faoxima\Admin\Reporting\PurchaseRetentionReport;
 use Faoxima\Admin\Reporting\ReportViewContext;
 use Faoxima\Admin\Reporting\WalletAccountingReport;
 use Faoxima\Admin\Web\Support\Csrf;
@@ -20,18 +21,18 @@ $error = '';
 $data = null;
 $resolvedFilter = null;
 $showRecords = false;
-$walletRequested = ($_GET['tab'] ?? null) === 'wallet_accounting';
+$strictAggregateTab = in_array($_GET['tab'] ?? null, ['wallet_accounting', 'purchase_retention'], true);
 $recordScope = is_string($_GET['scope'] ?? null) && in_array($_GET['scope'], ['members', 'outgoing', 'unassigned'], true) ? $_GET['scope'] : '';
 try {
-    if ($walletRequested && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+    if ($strictAggregateTab && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
         header('Allow: GET, HEAD');
         http_response_code(405);
-        throw new InvalidArgumentException(PanelReport::WALLET_ACCOUNTING_AGGREGATE_ONLY);
+        throw new InvalidArgumentException(PanelReport::aggregateOnlyMessage($_GET['tab']));
     }
     $filter = $resolvedFilter = PanelReport::filters($_GET);
     $aggregateMessage = PanelReport::aggregateOnlyMessage($filter['tab']);
     if ($aggregateMessage !== null && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records'
-        || ($walletRequested && array_key_exists('view', $_GET)))) {
+        || ($strictAggregateTab && array_key_exists('view', $_GET)))) {
         http_response_code(400);
         throw new InvalidArgumentException($aggregateMessage);
     }
@@ -43,7 +44,7 @@ try {
         PanelReport::downloadCsv($filter, $data);
     }
 } catch (InvalidArgumentException $exception) {
-    if ($walletRequested && http_response_code() < 400) {
+    if ($strictAggregateTab && http_response_code() < 400) {
         http_response_code(400);
     }
     $error = $exception->getMessage();
@@ -62,12 +63,15 @@ $isRecency = $filter['tab'] === 'purchase_recency';
 $recency = $data['purchase_recency'] ?? null;
 $isWalletAccounting = $filter['tab'] === 'wallet_accounting';
 $walletAccounting = $data['wallet_accounting'] ?? null;
+$isRetention = $filter['tab'] === 'purchase_retention';
+$retention = $data['purchase_retention'] ?? null;
 $aggregateOnly = PanelReport::aggregateOnlyMessage($filter['tab']) !== null;
 $subtitle = match ($filter['tab']) {
     'cohorts' => 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام',
     'repeat_purchases' => 'توزیع تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
     'purchase_recency' => 'گروه‌های خریداران بر اساس زمان و تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
     'wallet_accounting' => 'گردش ثبت‌شده و کیفیت شواهد کیف پول در بازهٔ انتخابی',
+    'purchase_retention' => 'تکرار خرید در ۷ و ۳۰ روز پس از اولین خرید مشاهده‌شده در بازه',
     default => 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی',
 };
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -121,7 +125,11 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isWalletAccounting ? 'wallet-accounting1' : ($isRecency ? 'purchase-recency1' : ($isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1'))) ?>">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= match ($filter['tab']) {
+        'purchase_retention' => 'purchase-retention1', 'wallet_accounting' => 'wallet-accounting1',
+        'purchase_recency' => 'purchase-recency1', 'repeat_purchases' => 'repeat1', 'cohorts' => 'cohorts2',
+        default => 'cohorts1',
+    } ?>">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
     <style>
@@ -181,8 +189,8 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(!$isWalletAccounting && is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
-            <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(!$isWalletAccounting && is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
+            <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(!$strictAggregateTab && is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
+            <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(!$strictAggregateTab && is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
             <?php if ($data !== null && !$aggregateOnly): ?>
                 <?php if ($filter['tab'] !== 'users'): ?>
                     <label><?= $escape($data['kindLabel']) ?>
@@ -438,6 +446,71 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                         بازهٔ <bdi><?= $number($recency['undated']) ?></bdi> ردیف در کل منابع به‌دلیل تاریخ نامعتبر یا غایب مشخص نیست.
                     </p>
                     <p class="aw-note">تمدید، خدمات اضافه، خرید آزمایشی و فروش دستی شمرده نمی‌شوند. این گروه‌بندی فقط رفتار ثبت‌شده در بازه را توصیف می‌کند.</p>
+                <?php endif; ?>
+            </section>
+        <?php elseif ($isRetention): ?>
+            <section class="aw-card aw-retention" aria-labelledby="retention-title">
+                <header class="aw-card__head aw-retention__head">
+                    <div><h2 id="retention-title">پیگیری خرید تکراری</h2></div>
+                    <?php if ($retention !== null): ?>
+                        <p>پایان مشاهده (تهران، بدون احتساب)
+                            <time datetime="<?= $escape(gmdate('Y-m-d\TH:i:s\Z', $retention['until'])) ?>" data-retention-cutoff><bdi><?= $escape(jdate('Y/m/d H:i:s', $retention['until'])) ?></bdi></time>
+                        </p>
+                    <?php endif; ?>
+                </header>
+                <?php if ($reportUnavailable): ?>
+                    <p class="aw-notice aw-notice--error" data-retention-state="unavailable" role="status">منابع خرید برای محاسبهٔ گزارش در دسترس نیستند.</p>
+                <?php elseif ($retention['state'] === 'over_limit'): ?>
+                    <p class="aw-notice" data-retention-state="over_limit" role="status">شواهد از ظرفیت این گزارش بیشتر است. بازهٔ کوتاه‌تری برای اولین خرید انتخاب کنید.</p>
+                <?php elseif ($retention['state'] === 'query_budget'): ?>
+                    <p class="aw-notice" data-retention-state="query_budget" role="status">محاسبه در زمان مجاز کامل نشد. دوباره با بازهٔ کوتاه‌تری تلاش کنید.</p>
+                <?php else:
+                    $totals = $retention['totals'];
+                    $pending = $totals['buyers'] - $totals['windows'][30]['observed'];
+                    ?>
+                    <?php if ($pending > 0): ?>
+                        <p class="aw-notice" data-retention-state="pending" role="status">پیگیری ۳۰ روزهٔ <bdi><?= $number($pending) ?></bdi> خریدار هنوز کامل نشده است. با کامل‌شدن هر پنجره، خریدار به مخرج همان ستون اضافه می‌شود.</p>
+                    <?php endif; ?>
+                    <?php if ($retention['invalidDated'] || $retention['undated']): ?>
+                        <p class="aw-notice" data-retention-state="partial" role="status">
+                            بخشی از شواهد قابل شمارش نیست. <bdi><?= $number($retention['invalidDated']) ?></bdi> ردیف در دورهٔ مشاهده شناسهٔ معتبر ندارد.
+                            زمان <bdi><?= $number($retention['undated']) ?></bdi> ردیف در کل منابع قابل تشخیص نیست.
+                        </p>
+                    <?php endif; ?>
+                    <?php if ($totals['buyers'] === 0): ?>
+                        <p class="aw-notice" data-retention-state="<?= $retention['invalidDated'] || $retention['undated'] ? 'no-countable' : 'empty' ?>" role="status">در این بازه خرید قابل شمارشی ثبت نشده است.</p>
+                    <?php endif; ?>
+                    <p class="aw-note" id="retention-method">اولین خرید ثبت‌شدهٔ هر خریدار در بازهٔ انتخابی، مبنای گروه‌بندی است. این خریدار ممکن است پیش از بازه هم خرید کرده باشد. خرید دیگری پس از زمان خرید مبنا و پیش از انتهای پنجره شمرده می‌شود. هر روزِ پیگیری ۲۴ ساعت است و پیگیری می‌تواند بعد از بازهٔ انتخابی ادامه پیدا کند. فروش دستی، سرویس تست و تمدید در محاسبه وارد نمی‌شوند.</p>
+                    <p class="aw-note" id="retention-denominator">هر ستون تعداد خریداران دارای خرید مجدد از میان خریداران با پنجرهٔ کامل و درصد آن را نشان می‌دهد.</p>
+                    <table class="aw-table aw-retention__table" aria-describedby="retention-method retention-denominator">
+                        <caption>گروه‌های ماهانهٔ میلادی با تاریخ شروع و پایان شمسی</caption>
+                        <thead><tr><th scope="col">تاریخ گروه</th><th scope="col">خریداران</th>
+                            <?php foreach (PurchaseRetentionReport::WINDOWS as $days): ?>
+                                <th scope="col"><?= $number($days) ?> روز</th>
+                            <?php endforeach; ?>
+                        </tr></thead>
+                        <?php foreach (['tbody' => $retention['rows'], 'tfoot' => [$totals]] as $section => $rows): ?>
+                            <<?= $section ?>>
+                            <?php foreach ($rows as $row): ?>
+                                <tr<?= $section === 'tfoot' ? ' data-retention-total' : '' ?>>
+                                    <th scope="row"><?php if ($section === 'tfoot'): ?>کل بازه<?php else: ?>
+                                        <bdi><?= $escape($day($row['from'])) ?></bdi>
+                                        <?php if ($row['from'] < $row['to']): ?> تا <bdi><?= $escape($day($row['to'])) ?></bdi><?php endif; ?>
+                                    <?php endif; ?></th>
+                                    <td><bdi><?= $number($row['buyers']) ?></bdi></td>
+                                    <?php foreach ($row['windows'] as $days => $metrics): ?>
+                                        <td data-retention-window="<?= $days ?>">
+                                            <bdi><?= $number($metrics['repeated']) ?></bdi> از <bdi><?= $number($metrics['observed']) ?></bdi>
+                                            <span class="aw-retention__rate"><?php if ($metrics['observed'] === 0): ?>بدون پنجرهٔ کامل<?php else: ?>
+                                                <bdi><?= $formatRate(100 * $metrics['repeated'] / $metrics['observed']) ?></bdi>
+                                            <?php endif; ?></span>
+                                        </td>
+                                    <?php endforeach; ?>
+                                </tr>
+                            <?php endforeach; ?>
+                            </<?= $section ?>>
+                        <?php endforeach; ?>
+                    </table>
                 <?php endif; ?>
             </section>
         <?php elseif ($isWalletAccounting): $walletSummary = $walletAccounting['summary'] ?? null; ?>
