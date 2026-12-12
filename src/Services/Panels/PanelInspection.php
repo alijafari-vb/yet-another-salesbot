@@ -7,7 +7,7 @@ use PDO;
 
 /**
  * Reads: panel rows, live-connection checks and the user/service data lookup across every provider.
- * Part of ManagePanel; the methods keep their original names, signatures and bodies.
+ * Part of ManagePanel, which exposes the existing provider-neutral method names.
  */
 trait PanelInspection
 {
@@ -71,7 +71,7 @@ trait PanelInspection
     }
 
 
-    function DataUser($name_panel, $username, $client_type = 'links', ?string $invoiceId = null)
+    function DataUser($name_panel, $username, $client_type = 'links', ?string $invoiceId = null, bool $includeRebeccaTrafficEvidence = false)
     {
         $Output = array();
         global $pdo, $domainhosts;
@@ -744,6 +744,15 @@ trait PanelInspection
                 'ip_limit' => intval($userData['ip_limit'] ?? 0),
                 'on_hold_expire_duration' => $userData['on_hold_expire_duration'] ?? null,
             );
+            if ($includeRebeccaTrafficEvidence) {
+                $traffic = ['usage_bytes' => $userResponse['usage_bytes'] ?? null];
+                $quota = $userData['data_limit'] ?? null;
+                // Preserve explicit null separately from a missing or ambiguous quota.
+                if (array_key_exists('data_limit', $userData) && ($quota === null || (is_int($quota) && $quota > 0))) {
+                    $traffic['quota_bytes'] = $quota;
+                }
+                $Output['_rebecca_traffic_evidence'] = $traffic;
+            }
         } elseif ($Get_Data_Panel['type'] == "jovadpanel") {
             $Output = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelDataUser($Get_Data_Panel, $username);
         } else {
