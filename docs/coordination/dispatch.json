@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "Capability delivery wave 21: usage scenario, packaging preflight, agency discovery, retention cohorts",
+  "phase": "V1 readiness wave 22: pending-payment correctness, installer rehearsal, subscription detail UX (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -6983,7 +6983,7 @@
       "id": "CORE-037",
       "role": "A1",
       "branch": "agent/a1/CORE-037",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7018,7 +7018,7 @@
       "id": "REL-037",
       "role": "A2",
       "branch": "agent/a2/REL-037",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7055,7 +7055,7 @@
       "id": "PLAT-028",
       "role": "A3",
       "branch": "agent/a3/PLAT-028",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7101,7 +7101,7 @@
       "id": "EXP-037",
       "role": "A4",
       "branch": "agent/a4/EXP-037",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7152,7 +7152,115 @@
       "card": "docs/coordination/tasks/EXP-037.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-038",
+      "role": "A1",
+      "branch": "agent/a1/CORE-038",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-013.md",
+        "docs/coordination/handoffs/CORE-031.md",
+        "docs/coordination/handoffs/EXP-033.md",
+        "docs/coordination/handoffs/REL-035.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Api/Handlers/PendingPaymentsHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "contracts/legacy/miniapp-catalog-account.openapi.json",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-035-miniapp-read-contract.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-035-miniapp-read-contract.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-038.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-038.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-038",
+      "role": "A2",
+      "branch": "agent/a2/REL-038",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-013.md",
+        "docs/coordination/handoffs/CORE-002.md",
+        "docs/coordination/handoffs/REL-014.md",
+        "docs/coordination/handoffs/REL-028.md",
+        "docs/coordination/handoffs/REL-034.md",
+        "docs/coordination/handoffs/REL-037.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-038-install-upgrade-rehearsal.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-038.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-038.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-038",
+      "role": "A4",
+      "branch": "agent/a4/EXP-038",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-013.md",
+        "docs/coordination/handoffs/EXP-005.md",
+        "docs/coordination/handoffs/EXP-014.md",
+        "docs/coordination/handoffs/EXP-019.md",
+        "docs/coordination/handoffs/CORE-005.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/exp-038-service-detail-evidence.cjs",
+          "status": "A"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/service.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-038.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-038.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Wave 20 admitted via BATCH-032; fixed roadmap v1 23.52% (Issue #50 comment 7639513377). Four independent assignments. Existing authorization boundaries and blockers unchanged. Ready only after protected SETUP-032 merge."
+  "note": "Wave 21 admitted via BATCH-033; fixed roadmap v1 24.19% (Issue #50 comment 7640326487). Owner paused A3 until explicit availability confirmation (comment 7640060482). Three independent V1 assignments; no new business, provider, authentication, deployment or public-exposure authority. Ready only after protected SETUP-033 merge."
 }
