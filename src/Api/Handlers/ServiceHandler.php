@@ -129,6 +129,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::fail(200, '🌐 وضعیت نت ملی این پنل روشن است؛ این اشتراک فعلاً نمایش داده نمی‌شود. وقتی نت ملی خاموش شود، اشتراک‌های قبلی دوباره در دسترس قرار می‌گیرند.');
         }
 
+        $isRebecca = ($panel['type'] ?? '') === 'rebecca';
         if (($panel['type'] ?? '') !== 'pasarguard') {
             $clientType = 'links';
         }
@@ -152,11 +153,12 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         $fresh = $remote === null;
         if ($fresh) {
             $managePanel = new ManagePanel();
+            $panelArgs = [$invoice['Service_location'], $invoice['username'], $clientType, (string) $invoice['id_invoice']];
+            if ($isRebecca) {
+                $panelArgs[] = true; // Include Rebecca traffic provenance in the existing panel cache.
+            }
             try {
-                $remote = $managePanel->DataUser(
-                    $invoice['Service_location'], $invoice['username'], $clientType, (string) $invoice['id_invoice'],
-                    includeRebeccaTrafficEvidence: true
-                );
+                $remote = $managePanel->DataUser(...$panelArgs);
             } catch (Throwable $e) {
                 $remote = null;
             }
@@ -169,7 +171,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
-        $includeRebeccaTraffic = $includeTrafficEvidence && ($panel['type'] ?? '') === 'rebecca';
+        $includeRebeccaTraffic = $includeTrafficEvidence && $isRebecca;
         $savedLink = \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($invoice, $panel);
         if (!is_array($remote) || !array_key_exists('data_limit', $remote) || !array_key_exists('used_traffic', $remote)) {
             $remoteStatus = is_array($remote) ? strtolower((string) ($remote['status'] ?? '')) : '';
@@ -209,7 +211,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         $remoteStatus = $remote['status'] = SubscriptionStatus::providerState($remote, time());
         $effectiveClientType = self::normalizeClientType($remote['client_type'] ?? 'links');
         $db = \Faoxima\Api\Runtime\Db::pdo();
-        if (($panel['type'] ?? '') === 'rebecca') {
+        if ($isRebecca) {
             $remote['panel_user_id'] = ServiceSearch::detailPanelUserId($db, $invoice, $remote['panel_user_id'] ?? null);
         }
         if ($fresh) {
