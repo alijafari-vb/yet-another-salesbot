@@ -35,7 +35,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         if (\Faoxima\Api\Runtime\Input::string($this->data, 'fresh') === '1') {
             self::invalidatePanelCache($invoice['Service_location'], $invoice['username'], $invoice['id_invoice']);
         }
-        $payload = $this->buildPayloadFromInvoice($invoice);
+        $payload = $this->buildPayloadFromInvoice($invoice, includeTrafficEvidence: true);
         if ($payload === null) {
             \Faoxima\Api\Runtime\Response::fail(200, 'اطلاعات اشتراک در حال حاضر از پنل در دسترس نیست؛ لطفاً چند لحظه دیگر دوباره تلاش کنید.');
         }
@@ -110,7 +110,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         return $documents;
     }
 
-    public function buildPayloadFromInvoice(array $invoice, string $clientType = 'links'): ?array
+    public function buildPayloadFromInvoice(array $invoice, string $clientType = 'links', bool $includeTrafficEvidence = false): ?array
     {
         $plans = new \Faoxima\Telegram\Support\ServiceProductIdentity(\Faoxima\Api\Runtime\Db::pdo(), (string) $invoice['id_user']);
         $invoice = $plans->displayInvoice($invoice);
@@ -129,6 +129,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::fail(200, '🌐 وضعیت نت ملی این پنل روشن است؛ این اشتراک فعلاً نمایش داده نمی‌شود. وقتی نت ملی خاموش شود، اشتراک‌های قبلی دوباره در دسترس قرار می‌گیرند.');
         }
 
+        $isRebecca = ($panel['type'] ?? '') === 'rebecca';
         if (($panel['type'] ?? '') !== 'pasarguard') {
             $clientType = 'links';
         }
@@ -152,8 +153,12 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         $fresh = $remote === null;
         if ($fresh) {
             $managePanel = new ManagePanel();
+            $panelArgs = [$invoice['Service_location'], $invoice['username'], $clientType, (string) $invoice['id_invoice']];
+            if ($isRebecca) {
+                $panelArgs[] = true; // Include Rebecca traffic provenance in the existing panel cache.
+            }
             try {
-                $remote = $managePanel->DataUser($invoice['Service_location'], $invoice['username'], $clientType, (string) $invoice['id_invoice']);
+                $remote = $managePanel->DataUser(...$panelArgs);
             } catch (Throwable $e) {
                 $remote = null;
             }
@@ -166,6 +171,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
+        $includeRebeccaTraffic = $includeTrafficEvidence && $isRebecca;
         $savedLink = \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($invoice, $panel);
         if (!is_array($remote) || !array_key_exists('data_limit', $remote) || !array_key_exists('used_traffic', $remote)) {
             $remoteStatus = is_array($remote) ? strtolower((string) ($remote['status'] ?? '')) : '';
@@ -188,7 +194,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
                     'client_type' => 'links',
                     'client_documents' => [],
                     'data_stale' => true,
-                ];
+                ] + ($includeRebeccaTraffic ? ['traffic_evidence_v1' => self::rebeccaTrafficEvidence($invoice)] : []);
             }
             \Faoxima\Api\Runtime\Logger::userFacing('Panel returned incomplete user data', [
                 'user_id'  => $this->user['id'],
@@ -199,10 +205,13 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             return null;
         }
 
+        $trafficEvidence = $includeRebeccaTraffic ? ['traffic_evidence_v1' => self::rebeccaTrafficEvidence($invoice, $remote)] : [];
+        // Keep display provenance in the panel cache only. Invoice snapshots retain their existing fields.
+        unset($remote['_rebecca_traffic_evidence']);
         $remoteStatus = $remote['status'] = SubscriptionStatus::providerState($remote, time());
         $effectiveClientType = self::normalizeClientType($remote['client_type'] ?? 'links');
         $db = \Faoxima\Api\Runtime\Db::pdo();
-        if (($panel['type'] ?? '') === 'rebecca') {
+        if ($isRebecca) {
             $remote['panel_user_id'] = ServiceSearch::detailPanelUserId($db, $invoice, $remote['panel_user_id'] ?? null);
         }
         if ($fresh) {
@@ -567,7 +576,38 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             'client_type'              => $effectiveClientType,
             'requested_client_type'    => $clientType,
             'client_documents'         => (($panel['config'] ?? '') === 'onconfig' && \Faoxima\Services\Panels\PanelFeatures::panel_feature_enabled($panel, 'configbtn')) ? $clientDocuments : [],
-        ];
+        ] + $trafficEvidence;
+    }
+
+    private static function rebeccaTrafficEvidence(array $invoice, array $remote = []): array
+    {
+        $unknown = ['state' => 'unknown', 'bytes' => null];
+        $evidence = ['usage' => $unknown, 'quota' => $unknown, 'remaining' => $unknown];
+        $source = $remote['_rebecca_traffic_evidence'] ?? null;
+        if (!is_array($source) || ($remote['username'] ?? null) !== $invoice['username']) {
+            return $evidence;
+        }
+        $observedId = ServiceSearch::numericId($remote['panel_user_id'] ?? null);
+        $recordedId = ServiceSearch::cachedPanelUserId($invoice);
+        if ($observedId !== null && $recordedId !== null && $observedId !== $recordedId) {
+            return $evidence;
+        }
+
+        $usage = $source['usage_bytes'] ?? null;
+        $quota = $source['quota_bytes'] ?? null;
+        $knownUsage = is_int($usage) && $usage > 0;
+        if ($knownUsage) {
+            $evidence['usage'] = ['state' => 'known', 'bytes' => (string) $usage];
+        }
+        if (is_int($quota) && $quota > 0) {
+            $evidence['quota'] = ['state' => 'known', 'bytes' => (string) $quota];
+            if ($knownUsage) {
+                $evidence['remaining'] = ['state' => 'known', 'bytes' => (string) max($quota - $usage, 0)];
+            }
+        } elseif ($quota === null && array_key_exists('quota_bytes', $source)) {
+            $evidence['quota'] = $evidence['remaining'] = ['state' => 'unbounded', 'bytes' => null];
+        }
+        return $evidence;
     }
 
 

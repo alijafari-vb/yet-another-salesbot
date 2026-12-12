@@ -244,7 +244,92 @@ function schemaChanges(array $before, array $after): array
     return $changes;
 }
 
-function rehearsal(PDO $pdo, string $stage, array $db): array
+function expectDuplicate(PDO $pdo, string $sql): void
+{
+    try {
+        $pdo->exec($sql);
+    } catch (PDOException $error) {
+        requireFixture((int) ($error->errorInfo[1] ?? 0) === 1062, 'Expected a duplicate key rejection.');
+        return;
+    }
+    throw new RuntimeException('An exact duplicate was accepted.');
+}
+
+function seedIdentityFixtures(PDO $pdo): array
+{
+    $pdo->exec("INSERT INTO admin_manual_subscription
+        (id, panel_code, panel_name, username, source_invoice, created_at) VALUES
+        ('a000000000000001', 'fixture', 'نمونه', 'one', 'rel039-café', 1),
+        ('A000000000000001', 'fixture', 'نمونه', 'two', 'rel039-CAFÉ', 2)");
+    expectDuplicate($pdo, "INSERT INTO admin_manual_subscription
+        (id, panel_code, panel_name, username, source_invoice, created_at)
+        VALUES ('b000000000000001', 'fixture', 'نمونه', 'three', 'rel039-café', 3)");
+    return $pdo->query('SELECT * FROM admin_manual_subscription ORDER BY BINARY id')->fetchAll();
+}
+
+function checkIdentityFixtures(PDO $pdo, array $original): void
+{
+    requireFixture($original === $pdo->query('SELECT * FROM admin_manual_subscription ORDER BY BINARY id')->fetchAll(),
+        'Migration changed the exact administrative identity rows.');
+    requireFixture($pdo->query("SELECT username FROM admin_manual_subscription WHERE id = 'a000000000000001'")->fetchAll(PDO::FETCH_COLUMN) === ['one']
+        && $pdo->query("SELECT username FROM admin_manual_subscription WHERE source_invoice = 'rel039-CAFÉ'")->fetchAll(PDO::FETCH_COLUMN) === ['two'],
+        'Identity comparison lost its explicit case-sensitive semantics.');
+    expectDuplicate($pdo, "INSERT INTO admin_manual_subscription
+        (id, panel_code, panel_name, username, source_invoice, created_at)
+        VALUES ('b000000000000001', 'fixture', 'نمونه', 'three', 'rel039-café', 3)");
+}
+
+function expectReadinessProblems(array $db, string $category, array $expected): void
+{
+    $diagnostics = [];
+    requireFixture(!rx_table_migrations_verify_ready($db, $diagnostics) && empty($diagnostics['database_error']),
+        "$category should fail the installer readiness check with schema diagnostics.");
+    $actual = $diagnostics[$category] ?? [];
+    requireFixture($actual !== [] && count($actual) === count($expected), "$category has unexpected readiness diagnostics.");
+    foreach ($expected as $index => $message) {
+        requireFixture(str_contains($actual[$index], $message), "$category readiness did not report $message.");
+    }
+}
+
+function checkCardCascade(PDO $pdo): void
+{
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec("INSERT INTO card_number (cardnumber, namecard) VALUES ('rel039-fixture', 'fixture')");
+        $id = (int) $pdo->lastInsertId();
+        $pdo->exec("INSERT INTO card_whitelist (card_id, user_id) VALUES ($id, 'rel039-user')");
+        expectDuplicate($pdo, "INSERT INTO card_whitelist (card_id, user_id) VALUES ($id, 'rel039-user')");
+        $pdo->exec("DELETE FROM card_number WHERE id = $id");
+        requireFixture($pdo->query("SELECT COUNT(*) FROM card_whitelist WHERE card_id = $id")->fetchColumn() === '0',
+            'Deleting a fixture card did not cascade to its whitelist row.');
+    } finally {
+        $pdo->rollBack();
+    }
+}
+
+function withCardCreateDenied(PDO $admin, PDO $pdo, string $grantName, string $principal, callable $probe): void
+{
+    $schema = $pdo->query('SELECT DATABASE()')->fetchColumn();
+    $existingTables = array_keys(schemaSnapshot($pdo)['tables']);
+    $admin->exec("REVOKE CREATE ON `$grantName`.* FROM $principal");
+    $granted = [];
+    try {
+        // Keep CREATE IF NOT EXISTS permitted elsewhere without granting CREATE on the missing card table.
+        foreach ($existingTables as $table) {
+            $identifier = str_replace('`', '``', $table);
+            $admin->exec("GRANT CREATE ON `$schema`.`$identifier` TO $principal");
+            $granted[] = $identifier;
+        }
+        $probe();
+    } finally {
+        foreach ($granted as $identifier) {
+            $admin->exec("REVOKE CREATE ON `$schema`.`$identifier` FROM $principal");
+        }
+        $admin->exec("GRANT CREATE ON `$grantName`.* TO $principal");
+    }
+}
+
+function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCreate): array
 {
     $started = hrtime(true);
     $steps = [];
@@ -254,11 +339,18 @@ function rehearsal(PDO $pdo, string $stage, array $db): array
             "$phase migration did not report success.");
         $steps[$phase] = $result;
     };
+    $failure = static function (string $phase, string $message) use ($stage, $db, &$steps): void {
+        $result = migrate($stage, $db);
+        requireFixture($result['exit'] === 1 && $result['ok'] === false && str_contains($result['message'], $message),
+            "$phase migration did not report $message.");
+        $steps[$phase] = $result;
+    };
     requireFixture(schemaSnapshot($pdo) === ['tables' => [], 'columns' => [], 'indexes' => []], 'Scratch schema must start empty.');
     $success('fresh');
     $fresh = verifySchema($pdo, $db, 'fresh');
 
     seedFixtures($pdo);
+    $identityRows = seedIdentityFixtures($pdo);
     $rows = readFixtureRows($pdo);
     requireFixture(array_map('count', $rows) === ['user' => 2, 'invoice' => 1, 'checkout_order' => 2, 'Payment_report' => 1, 'wallet_ledger' => 2]
         && array_column($rows['user'], 'Balance') === ['170', '0']
@@ -273,24 +365,8 @@ function rehearsal(PDO $pdo, string $stage, array $db): array
     $populated = verifySchema($pdo, $db, 'populated repeat');
     compareRows($rows, readFixtureRows($pdo), 'Populated repeat migration');
     $drift = schemaChanges($fresh, $populated);
-    $knownCollations = [
-        'admin_manual_sale.id' => 'ascii_bin',
-        'admin_manual_sale.subscription_id' => 'ascii_bin',
-        'admin_manual_sale_payment.sale_id' => 'ascii_bin',
-        'admin_manual_sale_price.sale_id' => 'ascii_bin',
-        'admin_manual_subscription.id' => 'ascii_bin',
-        'admin_manual_subscription.identity_hash' => 'ascii_bin',
-        'admin_manual_subscription.link_hash' => 'ascii_bin',
-        'admin_manual_subscription.source_invoice' => 'utf8mb4_bin',
-        'admin_subscription_notes.request_id' => 'ascii_bin',
-    ];
-    requireFixture(!isset($drift['tables']) && !isset($drift['indexes']),
-        'First repeat changed the set or definitions of tables or indexes.');
-    foreach ($drift['columns'] ?? [] as $column => $change) {
-        requireFixture(isset($knownCollations[$column]) && $change['before']['COLLATION_NAME'] === $knownCollations[$column]
-            && $change['after'] === array_replace($change['before'], ['COLLATION_NAME' => 'utf8mb4_unicode_ci']),
-            "First repeat has unexpected schema drift in $column.");
-    }
+    requireFixture($drift === [], 'First populated repeat changed schema definitions: ' . json_encode($drift));
+    checkIdentityFixtures($pdo, $identityRows);
 
     $pdo->exec('ALTER TABLE invoice DROP COLUMN pricing_snapshot');
     $pdo->exec('ALTER TABLE checkout_order DROP INDEX idx_ck_user_res');
@@ -301,7 +377,16 @@ function rehearsal(PDO $pdo, string $stage, array $db): array
         && array_keys($changes['indexes'] ?? []) === ['checkout_order.idx_ck_user_res.1', 'checkout_order.idx_ck_user_res.2',
             'wallet_ledger.uniq_wl_fulfillment_key.1']
         && !isset($changes['tables']), 'Synthetic downgrade must remove exactly the target column and indexes.');
+    $pdo->exec("CREATE TABLE rel039_mixed_text (id INT PRIMARY KEY,
+        legacy VARCHAR(32) CHARACTER SET latin1, native VARCHAR(32) CHARACTER SET utf8mb4)
+        ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $pdo->exec("INSERT INTO rel039_mixed_text VALUES (1, 'café', 'فارسی 🧪')");
     $success('additive');
+    $charsets = $pdo->query("SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'rel039_mixed_text' AND COLUMN_NAME IN ('legacy', 'native') ORDER BY COLUMN_NAME")->fetchAll(PDO::FETCH_COLUMN);
+    requireFixture($charsets === ['utf8mb4', 'utf8mb4'] && $pdo->query('SELECT legacy, native FROM rel039_mixed_text')->fetch() ===
+        ['legacy' => 'café', 'native' => 'فارسی 🧪'], 'Ordinary mixed-charset conversion did not preserve the synthetic text.');
+    $pdo->exec('DROP TABLE rel039_mixed_text');
     $upgraded = verifySchema($pdo, $db, 'additive');
     requireFixture($upgraded === $populated, 'Additive migration did not restore the populated schema definitions.');
     compareRows($rows, readFixtureRows($pdo), 'Additive migration');
@@ -328,13 +413,48 @@ function rehearsal(PDO $pdo, string $stage, array $db): array
     requireFixture(verifySchema($pdo, $db, 'repeat after repair') === $stable, 'Schema definitions drifted after fixture repair.');
     compareRows($rows, readFixtureRows($pdo), 'Repeat after fixture repair');
 
+    $pdo->exec('ALTER TABLE admin_subscription_notes MODIFY request_id CHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL');
+    $legacy = schemaSnapshot($pdo);
+    $failure('identity_drift', 'Identity schema requires explicit remediation: admin_subscription_notes.request_id');
+    expectReadinessProblems($db, 'identity_schema', ['admin_subscription_notes.request_id expected char/32/ascii_bin/NO']);
+    requireFixture(schemaSnapshot($pdo) === $legacy, 'Runner modified a historically drifted schema.');
+    $pdo->exec('ALTER TABLE admin_subscription_notes MODIFY request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL');
+
+    $pdo->exec('DROP TABLE card_whitelist');
+    expectReadinessProblems($db, 'card_whitelist_schema', ['card_whitelist is missing']);
+    $withoutCardCreate(static function () use ($failure, $db): void {
+        $failure('card_create_denied', 'card_whitelist creation failed (database error 1142)');
+        expectReadinessProblems($db, 'card_whitelist_schema', ['card_whitelist is missing']);
+    });
+
+    $pdo->exec("CREATE TABLE card_whitelist (id INT AUTO_INCREMENT PRIMARY KEY, card_id INT NOT NULL,
+        user_id VARCHAR(40) CHARACTER SET latin1 NOT NULL, UNIQUE KEY unique_card_user (user_id, card_id),
+        FOREIGN KEY (card_id) REFERENCES card_number(id) ON DELETE RESTRICT)
+        ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    $malformed = schemaSnapshot($pdo);
+    $cardProblems = ['card_whitelist.user_id', 'card_whitelist.created_at', 'card_whitelist.unique_card_user', 'ON DELETE CASCADE'];
+    expectReadinessProblems($db, 'card_whitelist_schema', $cardProblems);
+    $failure('card_malformed', 'card_whitelist.user_id');
+    requireFixture(schemaSnapshot($pdo) === $malformed, 'Runner changed a malformed card whitelist.');
+    $pdo->exec('DROP TABLE card_whitelist');
+
+    $pdo->exec('CREATE TABLE card_whitelist (id INT PRIMARY KEY) ENGINE=MyISAM');
+    $failure('card_wrong_engine', 'card_whitelist must be an InnoDB base table');
+    expectReadinessProblems($db, 'card_whitelist_schema', ['card_whitelist must be an InnoDB base table']);
+    $pdo->exec('DROP TABLE card_whitelist');
+    $success('card_missing_additive');
+    requireFixture(verifySchema($pdo, $db, 'card missing additive') === $stable, 'Card creation did not restore the expected schema.');
+    checkCardCascade($pdo);
+    checkIdentityFixtures($pdo, $identityRows);
+    compareRows($rows, readFixtureRows($pdo), 'Final rehearsal');
+
     return [
         'stages' => $steps,
         'schema_counts' => ['fresh' => array_map('count', $fresh), 'populated' => array_map('count', $stable)],
         'fresh_to_populated_drift' => $drift,
         'tables' => array_keys($stable['tables']),
         'checked_index_parts' => array_map(static fn (array $index): array => keyParts($stable, $index[0], $index[1]), REL038_INDEXES),
-        'rows_compared' => array_map('count', $rows),
+        'rows_compared' => array_map('count', $rows) + ['admin_manual_subscription' => count($identityRows)],
         'rehearsal_ms' => round((hrtime(true) - $started) / 1e6, 1),
     ];
 }
@@ -390,7 +510,9 @@ function runFixture(string $root): array
         requireFixture(rx_database_connect($db)->query('SELECT DATABASE()')->fetchColumn() === $name,
             'Installer helper connected to a different schema.');
         return ['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn()]
-            + rehearsal($pdo, $stage, $db);
+            + rehearsal($pdo, $stage, $db, static function (callable $probe) use ($admin, $pdo, $grantName, $principal): void {
+                withCardCreateDenied($admin, $pdo, $grantName, $principal, $probe);
+            });
     } finally {
         // Only drop resources after successful creation in this invocation. The named anchor stays empty.
         try {
@@ -417,12 +539,12 @@ try {
     $root = dirname(__DIR__, 2);
     require_once $root . '/installer/includes/helpers.php';
     $result = runFixture($root);
-    echo 'REL-038 ', json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
+    echo 'REL-039 ', json_encode($result, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
 } catch (PDOException $error) {
     // SQL errors may contain account or credential details. Keep hosted logs synthetic.
-    fwrite(STDERR, 'REL-038 database failure (SQLSTATE ' . $error->getCode() . '). Check the disposable fixture setup.' . PHP_EOL);
+    fwrite(STDERR, 'REL-039 database failure (SQLSTATE ' . $error->getCode() . '). Check the disposable fixture setup.' . PHP_EOL);
     exit(1);
 } catch (RuntimeException $error) {
-    fwrite(STDERR, 'REL-038 ' . $error->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'REL-039 ' . $error->getMessage() . PHP_EOL);
     exit(1);
 }

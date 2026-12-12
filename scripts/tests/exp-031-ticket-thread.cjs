@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { EventEmitter, once } = require('node:events');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { gzipSync } = require('node:zlib');
@@ -65,6 +66,7 @@ async function fixture(browser, origin, respond, exercise, layout = {}) {
     const { width = 390, height = 900, dir = 'rtl', theme = 'dark' } = layout;
     const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
     const trace = [];
+    const recorded = new EventEmitter();
     const failures = [];
     const external = [];
     const resources = [];
@@ -107,6 +109,7 @@ async function fixture(browser, origin, respond, exercise, layout = {}) {
             }
             const entry = { method, query, body };
             trace.push(entry);
+            recorded.emit(String(trace.length));
             await route.fulfill(await respond(entry, trace));
         } catch (err) {
             failures.push(err.message);
@@ -121,8 +124,11 @@ async function fixture(browser, origin, respond, exercise, layout = {}) {
         }, theme);
     };
     const go = t => page.evaluate(hash => { location.hash = hash; }, trackingRoute(t));
+    const waitForReads = async count => {
+        if (trace.length < count) await once(recorded, String(count), { signal: AbortSignal.timeout(7500) });
+    };
     try {
-        const result = await exercise({ page, trace, open, go, resources });
+        const result = await exercise({ page, trace, open, go, resources, waitForReads });
         assert.deepEqual(failures, []);
         assert.deepEqual(external, []);
         return result;
@@ -341,6 +347,68 @@ async function readStates(browser, origin) {
     });
 }
 
+async function observeReceiptPolls(page) {
+    const events = new Map();
+    const observed = new EventEmitter();
+    await page.exposeFunction('ticketPollObserved', (event, at) => {
+        events.set(event, at);
+        observed.emit(event, at);
+    });
+    await page.evaluate(() => {
+        const startInterval = window.setInterval;
+        const clearInterval = window.clearInterval;
+        const timers = new Map();
+        let sequence = 0;
+        window.setInterval = (callback, period, ...args) => {
+            if (callback.name !== 'refreshReceipts') return startInterval(callback, period, ...args);
+            const poll = ++sequence;
+            let calls = 0;
+            const timer = startInterval(async (...params) => {
+                const call = ++calls;
+                void window.ticketPollObserved(`run:${poll}:${call}`, Date.now());
+                try {
+                    await callback(...params);
+                } finally {
+                    void window.ticketPollObserved(`settled:${poll}:${call}`, Date.now());
+                }
+            }, period, ...args);
+            timers.set(timer, poll);
+            void window.ticketPollObserved(`scheduled:${poll}`, { at: Date.now(), period });
+            return timer;
+        };
+        window.clearInterval = timer => {
+            clearInterval(timer);
+            if (timers.has(timer)) {
+                void window.ticketPollObserved(`cleared:${timers.get(timer)}`, Date.now());
+                timers.delete(timer);
+            }
+        };
+
+        // The initial load isn't an interval callback. Let the application's response
+        // continuations drain after reading the held body, without moving the fake clock.
+        const readText = Response.prototype.text;
+        Response.prototype.text = async function (...args) {
+            const body = await readText.apply(this, args);
+            const query = new URL(this.url).searchParams;
+            if (query.get('actions') === 'ticket_thread' && query.get('t') === 'Slow') {
+                const { port1, port2 } = new MessageChannel();
+                port1.onmessage = () => {
+                    void window.ticketPollObserved('initial-settled', Date.now());
+                    port1.close();
+                    port2.close();
+                };
+                port2.postMessage(null);
+            }
+            return body;
+        };
+    });
+    return async event => {
+        if (events.has(event)) return events.get(event);
+        const [at] = await once(observed, event, { signal: AbortSignal.timeout(7500) });
+        return at;
+    };
+}
+
 async function staleReads(browser, origin) {
     const slowRoute = gate();
     const oldPoll = gate();
@@ -357,13 +425,7 @@ async function staleReads(browser, origin) {
         case 4: return detachedPoll.response;
         default: return error(503);
         }
-    }, async ({ page, trace, open, go }) => {
-        const settle = async (gate, tracking, response) => {
-            const finished = page.waitForEvent('requestfinished', request => new URL(request.url()).searchParams.get('t') === tracking);
-            gate.release(response);
-            await finished;
-            await page.clock.runFor(1);
-        };
+    }, async ({ page, trace, open, go, waitForReads }) => {
         const observeOldBody = () => page.evaluate(() => {
             window.oldThreadBody = document.getElementById('tk-body');
             window.oldThreadWrites = 0;
@@ -371,40 +433,53 @@ async function staleReads(browser, origin) {
                 .observe(window.oldThreadBody, { attributes: true, childList: true, subtree: true, characterData: true });
         });
         await open('Slow');
-        await waitUntil(() => trace.length === 1);
+        await waitForReads(1);
+        const observe = await observeReceiptPolls(page);
+        const assertBoundary = async (sequence, schedule, number, before) => {
+            assert.equal(schedule.period, 4000);
+            const due = schedule.at + 4000 * number;
+            const now = await page.evaluate(() => Date.now());
+            assert.ok(now < due, 'The fixture must exercise the pre-poll boundary');
+            await page.clock.runFor(due - now - 1);
+            assert.equal(trace.length, before, 'No additional read before the scheduled poll');
+            await page.clock.runFor(1);
+            assert.equal(await observe(`run:${sequence}:${number}`), due, 'Poll starts at its exact scheduled time');
+            await waitForReads(before + 1);
+        };
         await observeOldBody();
         await go(openId);
+        const openSchedule = await observe('scheduled:1');
         await row(page, 1).waitFor();
-        await settle(slowRoute, 'Slow', ok(thread('Slow')));
+        slowRoute.release(ok(thread('Slow')));
+        await observe('initial-settled');
         assert.equal(await page.evaluate(() => window.oldThreadBody.isConnected), false);
         assert.equal(await page.evaluate(() => window.oldThreadWrites), 0, 'Late initial read must leave the detached thread untouched');
         assert.equal(await page.getByRole('heading', { name: subject }).count(), 1);
         const reply = page.getByRole('textbox', { name: 'متن پاسخ' });
         await reply.fill('پیش‌نویس');
-        await page.clock.runFor(3998);
         assert.deepEqual(trace, [read('Slow'), read(openId)]);
-        await page.clock.runFor(1);
-        await waitUntil(() => trace.length === 3);
-        await page.clock.runFor(4000);
-        await waitUntil(() => trace.length === 4);
-        await settle(newPoll, openId, ok(thread(openId, { seen: true, reactions: [{ emoji: '👍', mine: true }] })));
+        await assertBoundary(1, openSchedule, 1, 2);
+        await assertBoundary(1, openSchedule, 2, 3);
+        newPoll.release(ok(thread(openId, { seen: true, reactions: [{ emoji: '👍', mine: true }] })));
+        await observe('settled:1:2');
         await row(page, 1).getByText('دیده‌شده توسط پشتیبانی').waitFor();
-        await settle(oldPoll, openId, ok(thread(openId, { seen: false, reactions: [{ emoji: '😢', mine: true }] })));
+        oldPoll.release(ok(thread(openId, { seen: false, reactions: [{ emoji: '😢', mine: true }] })));
+        await observe('settled:1:1');
         assert.equal(await row(page, 1).locator('.tk-receipt.is-seen').count(), 1);
         assert.equal(await row(page, 2).locator('.tk-reaction-chip').getAttribute('data-emoji'), '👍');
         assert.equal(await reply.inputValue(), 'پیش‌نویس');
         assert.ok(await reply.evaluate(el => el === document.activeElement));
         await observeOldBody();
-        await page.clock.runFor(3998);
-        await waitUntil(() => trace.length === 5);
+        await assertBoundary(1, openSchedule, 3, 4);
         await go(closedId);
+        const closedSchedule = await observe('scheduled:2');
+        assert.ok(await observe('cleared:1') <= closedSchedule.at, 'Navigation clears the previous thread poll');
         await page.locator('.tk-closed-note').waitFor();
-        await settle(detachedPoll, openId, ok(thread(openId, { seen: false, reactions: [] })));
+        detachedPoll.release(ok(thread(openId, { seen: false, reactions: [] })));
+        await observe('settled:1:3');
         assert.equal(await page.evaluate(() => window.oldThreadWrites), 0, 'Late polling result must leave the detached thread untouched');
-        await page.clock.runFor(3999);
-        assert.equal(trace.length, 6);
-        await page.clock.runFor(1);
-        await waitUntil(() => trace.length === 7);
+        await assertBoundary(2, closedSchedule, 1, 6);
+        await observe('settled:2:1');
         assert.deepEqual(trace, [read('Slow'), read(openId), read(openId), read(openId), read(openId), read(closedId), read(closedId)]);
         await capture(page, 'closed-390-rtl-dark');
     });
