@@ -594,7 +594,7 @@
             }
           },
           "503": {
-            "description": "Channel membership could not be established or the ledger could not be read. Pending-payment query failures can use the separate 200 empty response.",
+            "description": "Channel membership could not be established, the wallet ledger could not be read, or the primary pending-payment read failed.",
             "headers": {
               "Cache-Control": {
                 "required": true,
@@ -620,6 +620,13 @@
                     "value": {
                       "status": false,
                       "msg": "دریافت گردش کیف پول ممکن نشد. دوباره تلاش کنید.",
+                      "obj": []
+                    }
+                  },
+                  "pending_payments_unavailable": {
+                    "value": {
+                      "status": false,
+                      "msg": "دریافت فهرست پرداخت‌های در انتظار ممکن نشد. دوباره تلاش کنید.",
                       "obj": []
                     }
                   }
@@ -696,7 +703,7 @@
             "responseSchema": {
               "$ref": "#/components/schemas/PendingPaymentsResponse"
             },
-            "description": "Recorded payments for the current authenticated user. Tracking rows are selected first, then descending id, with at most 30 candidates before per-row filtering. Ordinary entries depend on recorded proof, age and gateway-specific windows. Tracking entries can survive those ordinary filters. A 200 empty response may also follow a query failure; treat it as incomplete evidence."
+            "description": "Recorded payments for the current authenticated user. Tracking rows are selected first, then descending id, with at most 30 candidates before per-row filtering. Ordinary entries depend on recorded proof, age and gateway-specific windows. Tracking entries can survive those ordinary filters. A successful read with no displayable rows returns HTTP 200 with an empty pending list. Failure of the primary read returns HTTP 503."
           }
         }
       }

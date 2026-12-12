@@ -14,6 +14,7 @@ const { testPendingPayments } = require('./exp-033-pending-payments.cjs');
 const { testCustomerPwa } = require('./exp-035-pwa.cjs');
 const { testTicketThread } = require('./exp-031-ticket-thread.cjs');
 const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
+const { testServiceDetailEvidence } = require('./exp-038-service-detail-evidence.cjs');
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -323,8 +324,8 @@ const server = createServer(async (request, response) => {
             payload = brand;
         } else if (action === 'service') {
             payload = { ...subscription, display_username: name, status: 'active', product_name: 'Stored plan',
-                panel_type: 'rebecca', total_traffic_gb: 1, remaining_traffic_gb: 0.5, order_id: 'my-order',
-                ambiguous_username: true, warning_days: 3, warning_gb: 2 };
+                panel_type: 'rebecca', is_stock: false, total_traffic_gb: 1, used_traffic_gb: 0.5, remaining_traffic_gb: 0.5,
+                order_id: data.order_id ?? 'my-order', disabled_actions: [], ambiguous_username: true, warning_days: 3, warning_gb: 2 };
             if (scenario.has('experience-restricted')) payload.disabled_actions = ['config', 'subscription', 'refund'];
         } else if (action === 'service_simple_action' && data.action === 'toggle_status') {
             payload = { kind: 'done', message: 'اشتراک غیرفعال شد', status: data.desired_status };
@@ -1516,6 +1517,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP038_DETAIL_ONLY) {
+            await testServiceDetailEvidence(browser, origin, process.env.EXP038_DETAIL_ONLY);
+            return;
+        }
         if (process.env.EXP035_PWA_ONLY === '1') {
             await testCustomerPwa(browser, join(assets, '../..'), launchData(transferUser));
             return;
@@ -1739,6 +1744,7 @@ async function captureExperience(browser, origin, folder) {
         await testAccountFocus(browser, origin);
         await testPaymentFocus(browser, origin);
         await testExperiencePackage(browser, origin);
+        await testServiceDetailEvidence(browser, origin);
         await testCatalogCompare(browser, origin, calls);
         await testCatalogDiscovery(browser, origin, calls);
         await testSubscriptionContext(browser, origin, calls);
