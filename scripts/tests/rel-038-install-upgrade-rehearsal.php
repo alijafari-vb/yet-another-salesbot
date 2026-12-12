@@ -361,12 +361,16 @@ function runFixture(string $root): array
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_STRINGIFY_FETCHES => true, PDO::ATTR_TIMEOUT => 5];
     $admin = new PDO($dsn, $controller, $password, $options);
     requireFixture($admin->query('SHOW FULL TABLES')->fetchColumn() === false, 'The fixture anchor database must be empty.');
+    // The hosted service sees the Docker bridge peer even though PHP connects to loopback.
+    $peer = $admin->query("SELECT SUBSTRING_INDEX(USER(), '@', -1)")->fetchColumn();
+    requireFixture(is_string($peer) && ($peer === 'localhost' || filter_var($peer, FILTER_VALIDATE_IP) !== false),
+        'Expected a literal fixture database peer address.');
 
     $suffix = bin2hex(random_bytes(8));
     $name = REL038_ANCHOR . '_' . $suffix;
     $account = 'rel038_' . $suffix;
     $secret = bin2hex(random_bytes(24));
-    $principal = "'$account'@'127.0.0.1'";
+    $principal = "'$account'@" . $admin->quote($peer);
     $stage = sys_get_temp_dir() . '/rel038-' . $suffix;
     $db = ['host' => '127.0.0.1', 'name' => $name, 'username' => $account, 'password' => $secret];
     $createdDb = $createdUser = false;
