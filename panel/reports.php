@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\CustomerCohortReport;
 use Faoxima\Admin\Reporting\ReportViewContext;
+use Faoxima\Admin\Reporting\WalletAccountingReport;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -19,11 +20,18 @@ $error = '';
 $data = null;
 $resolvedFilter = null;
 $showRecords = false;
+$walletRequested = ($_GET['tab'] ?? null) === 'wallet_accounting';
 $recordScope = is_string($_GET['scope'] ?? null) && in_array($_GET['scope'], ['members', 'outgoing', 'unassigned'], true) ? $_GET['scope'] : '';
 try {
+    if ($walletRequested && !in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
+        header('Allow: GET, HEAD');
+        http_response_code(405);
+        throw new InvalidArgumentException(PanelReport::WALLET_ACCOUNTING_AGGREGATE_ONLY);
+    }
     $filter = $resolvedFilter = PanelReport::filters($_GET);
     $aggregateMessage = PanelReport::aggregateOnlyMessage($filter['tab']);
-    if ($aggregateMessage !== null && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records')) {
+    if ($aggregateMessage !== null && (isset($_GET['download']) || ($_GET['view'] ?? '') === 'records'
+        || ($walletRequested && array_key_exists('view', $_GET)))) {
         http_response_code(400);
         throw new InvalidArgumentException($aggregateMessage);
     }
@@ -35,6 +43,9 @@ try {
         PanelReport::downloadCsv($filter, $data);
     }
 } catch (InvalidArgumentException $exception) {
+    if ($walletRequested && http_response_code() < 400) {
+        http_response_code(400);
+    }
     $error = $exception->getMessage();
     $filter = PanelReport::filters(array_intersect_key($_GET, ['tab' => true]));
 } catch (Throwable $exception) {
@@ -49,11 +60,14 @@ $isRepeat = $filter['tab'] === 'repeat_purchases';
 $repeat = $data['repeat_purchases'] ?? null;
 $isRecency = $filter['tab'] === 'purchase_recency';
 $recency = $data['purchase_recency'] ?? null;
-$aggregateOnly = $isCohort || $isRepeat || $isRecency;
+$isWalletAccounting = $filter['tab'] === 'wallet_accounting';
+$walletAccounting = $data['wallet_accounting'] ?? null;
+$aggregateOnly = PanelReport::aggregateOnlyMessage($filter['tab']) !== null;
 $subtitle = match ($filter['tab']) {
     'cohorts' => 'مشاهدهٔ خرید ثبت‌شده پس از ثبت‌نام',
     'repeat_purchases' => 'توزیع تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
     'purchase_recency' => 'گروه‌های خریداران بر اساس زمان و تعداد خریدهای ثبت‌شده در بازهٔ انتخابی',
+    'wallet_accounting' => 'گردش ثبت‌شده و کیفیت شواهد کیف پول در بازهٔ انتخابی',
     default => 'عملکرد فروش، پرداخت‌ها و کاربران در بازهٔ انتخابی',
 };
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -107,7 +121,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>گزارش‌ها و تحلیل | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isRecency ? 'purchase-recency1' : ($isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1')) ?>">
+    <link rel="stylesheet" href="css/admin-workspace.css?v=<?= $isWalletAccounting ? 'wallet-accounting1' : ($isRecency ? 'purchase-recency1' : ($isRepeat ? 'repeat1' : ($isCohort ? 'cohorts2' : 'cohorts1'))) ?>">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/admin-workspace.js?v=1" defer></script>
     <style>
@@ -167,8 +181,8 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                     <?php endforeach; ?>
                 </select>
             </label>
-            <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
-            <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
+            <label data-report-custom>از تاریخ <input name="from" dir="ltr" maxlength="10" value="<?= $escape(!$isWalletAccounting && is_string($_GET['from'] ?? null) && $error !== '' ? $_GET['from'] : $day($filter['from'])) ?>" placeholder="۱۴۰۵/۰۹/۰۱"></label>
+            <label data-report-custom>تا تاریخ <input name="to" dir="ltr" maxlength="10" value="<?= $escape(!$isWalletAccounting && is_string($_GET['to'] ?? null) && $error !== '' ? $_GET['to'] : $day($filter['to'])) ?>" placeholder="۱۴۰۵/۰۹/۳۰"></label>
             <?php if ($data !== null && !$aggregateOnly): ?>
                 <?php if ($filter['tab'] !== 'users'): ?>
                     <label><?= $escape($data['kindLabel']) ?>
@@ -208,6 +222,10 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                 <?php if ($resolvedFilter !== null): ?>
                     <div><dt>بازهٔ گزارش (تهران)</dt><dd data-context="range"><bdi><?= $escape($rangeLabel) ?></bdi></dd></div>
                     <div><dt>گروه‌بندی</dt><dd data-context="group"><?= $escape(ReportViewContext::groupLabel($resolvedFilter, $data)) ?></dd></div>
+                    <?php if ($walletAccounting !== null): ?>
+                        <div><dt>پایان مشاهده (تهران، بدون احتساب)</dt>
+                            <dd><time datetime="<?= $escape(gmdate('Y-m-d\TH:i:s\Z', $walletAccounting['until'])) ?>" data-wallet-cutoff><bdi><?= $escape(jdate('Y/m/d H:i:s', $walletAccounting['until'])) ?></bdi></time></dd></div>
+                    <?php endif; ?>
                     <?php if ($resolvedFilter['tab'] === 'manual_sales'): ?>
                         <div><dt>نمای فروش دستی</dt><dd data-context="manual-view"><?= $escape(PanelReport::MANUAL_VIEWS[$resolvedFilter['manual_view']]) ?></dd></div>
                     <?php endif; ?>
@@ -421,6 +439,68 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
                     </p>
                     <p class="aw-note">تمدید، خدمات اضافه، خرید آزمایشی و فروش دستی شمرده نمی‌شوند. این گروه‌بندی فقط رفتار ثبت‌شده در بازه را توصیف می‌کند.</p>
                 <?php endif; ?>
+            </section>
+        <?php elseif ($isWalletAccounting): $walletSummary = $walletAccounting['summary'] ?? null; ?>
+            <section class="aw-card aw-wallet-evidence" aria-labelledby="wallet-evidence-title">
+                <header class="aw-card__head aw-wallet-evidence__head">
+                    <div><h2 id="wallet-evidence-title">گردش ثبت‌شدهٔ کیف پول</h2>
+                        <p id="wallet-evidence-unit">مبالغ به واحد قدیمیِ ثبت‌شده در کیف پول نمایش داده می‌شوند.</p></div>
+                    <?php if ($walletSummary !== null): ?>
+                        <p class="aw-wallet-evidence__count"><bdi dir="ltr" data-wallet-metric="row_count"><?= ReportViewContext::walletAmount((string) $walletSummary['row_count']) ?></bdi> ردیف ثبت‌شده</p>
+                    <?php endif; ?>
+                </header>
+                <?php if ($reportUnavailable): ?>
+                    <p class="aw-notice aw-wallet-evidence__status" data-wallet-state="unavailable" role="status"><?=
+                        match ($walletAccounting['reason']) {
+                            'aggregation_limit' => 'تعداد ردیف‌های این بازه از سقف گزارش بیشتر است. بازهٔ کوتاه‌تری انتخاب کنید.',
+                            'query_budget' => 'خواندن این بازه در زمان مجاز تمام نشد. بازهٔ کوتاه‌تری انتخاب کنید.',
+                            default => 'شواهد کیف پول برای این گزارش در دسترس نیستند.',
+                        } ?></p>
+                <?php elseif ($walletSummary !== null):
+                    $walletPartial = $walletAccounting['state'] === 'partial';
+                    ?>
+                    <?php if ($walletPartial): ?>
+                        <p class="aw-notice aw-wallet-evidence__status" data-wallet-state="partial" role="status">برخی شواهد ثبت ناقص‌اند. جمع مبالغ فقط از ردیف‌های دارای مبلغ و جهت معتبر محاسبه شده است.</p>
+                    <?php elseif ($walletSummary['row_count'] === 0): ?>
+                        <p class="aw-notice" data-wallet-state="empty" role="status">از آغاز بازه تا پیش از پایان مشاهده، ردیفی ثبت نشده است.</p>
+                    <?php endif; ?>
+                    <dl class="aw-wallet-evidence__metrics" aria-describedby="wallet-evidence-unit">
+                        <?php foreach (['credit' => 'افزایش ثبت‌شده', 'debit' => 'کاهش ثبت‌شده', 'net' => 'گردش خالص ثبت‌شده'] as $metric => $label): ?>
+                            <div><dt><?= $label ?></dt><dd><bdi dir="ltr" data-wallet-metric="<?= $metric ?>"><?= str_replace('٬', '٬<wbr>', $escape(ReportViewContext::walletAmount($walletSummary[$metric]))) ?></bdi></dd></div>
+                        <?php endforeach; ?>
+                    </dl>
+                    <div class="aw-wallet-evidence__quality">
+                        <h3>کیفیت شواهد</h3>
+                        <dl>
+                            <?php foreach ([
+                                'missing_balance_after' => 'مانده پس از ثبت موجود نیست',
+                                'malformed_balance_after' => 'مانده پس از ثبت خارج از محدودهٔ معتبر است',
+                                'malformed_movement' => 'مبلغ یا جهت گردش نامعتبر است',
+                            ] as $quality => $label): ?>
+                                <div><dt><?= $label ?></dt><dd><bdi dir="ltr" data-wallet-quality="<?= $quality ?>"><?= ReportViewContext::walletAmount((string) $walletSummary[$quality]) ?></bdi></dd></div>
+                            <?php endforeach; ?>
+                        </dl>
+                    </div>
+                    <?php if ($walletAccounting['categories'] !== []): ?>
+                        <div class="aw-table-wrap aw-wallet-evidence__breakdown" tabindex="0" role="region" aria-labelledby="wallet-category-caption">
+                            <table class="aw-table" aria-describedby="wallet-evidence-unit">
+                                <caption id="wallet-category-caption">تفکیک گردش بر اساس دسته</caption>
+                                <thead><tr><th scope="col">دسته</th><th scope="col">ردیف</th><th scope="col">افزایش</th><th scope="col">کاهش</th><th scope="col">گردش خالص</th></tr></thead>
+                                <tbody>
+                                    <?php foreach ($walletAccounting['categories'] as $category): ?>
+                                        <tr data-wallet-category="<?= $escape($category['category']) ?>">
+                                            <th scope="row"><?= $escape(WalletAccountingReport::categoryLabel($category['category'])) ?></th>
+                                            <?php foreach (['row_count', 'credit', 'debit', 'net'] as $key): ?>
+                                                <td><bdi dir="ltr"><?= ReportViewContext::walletAmount((string) $category[$key]) ?></bdi></td>
+                                            <?php endforeach; ?>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    <?php endif; ?>
+                <?php endif; ?>
+                <p class="aw-note">این گزارش گردش‌های ثبت‌شدهٔ بازه را نشان می‌دهد. محاسبهٔ ماندهٔ ابتدا و انتهای دوره، تطبیق حساب‌ها و سود و زیان به شواهد جداگانه نیاز دارد.</p>
             </section>
         <?php elseif ($data !== null): ?>
             <div class="aw-metrics">

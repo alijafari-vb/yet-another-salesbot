@@ -132,3 +132,53 @@
     font-weight: 700;
     cursor: pointer;
 }
+
+.sf-preview {
+    --preview-bar: #fff;
+    --preview-line: #b6c1ca;
+    --preview-control: #637684;
+    --preview-ink: #172635;
+    margin: 0;
+    min-block-size: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: #f0f3f6;
+    color: var(--preview-ink);
+    font: 1rem/1.6 system-ui, sans-serif;
+}
+[data-preview-theme="dark"] .sf-preview {
+    --preview-bar: #19262e;
+    --preview-line: #8096a2;
+    --preview-control: var(--preview-line);
+    --preview-ink: #f2f7fa;
+    color-scheme: dark;
+    background: #10191f;
+}
+.sf-preview-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem 1.5rem;
+    padding: .8rem clamp(1.25rem, 5vw, 4rem);
+    border-block-end: 1px solid var(--preview-line);
+    background: var(--preview-bar);
+}
+.sf-preview-bar p { margin: 0; font-size: .95rem; font-weight: 720; }
+.sf-preview-form { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; min-inline-size: 0; }
+.sf-preview-form label { font-size: .85rem; }
+.sf-preview-form :is(input, button) {
+    box-sizing: border-box;
+    min-block-size: 44px;
+    min-inline-size: 0;
+    border: 1px solid var(--preview-control);
+    border-radius: .6rem;
+    background: var(--preview-bar);
+    color: var(--preview-ink);
+    font: inherit;
+    padding-inline: .8rem;
+}
+.sf-preview-form input { inline-size: min(18ch, 100%); }
+.sf-preview-form button { background: var(--preview-ink); color: var(--preview-bar); cursor: pointer; font-weight: 640; }
+.sf-preview-form :focus-visible { outline: 2px solid var(--preview-ink); outline-offset: 3px; }
+.sf-preview > main { flex: 1; display: grid; min-inline-size: 0; }
