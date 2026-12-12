@@ -1,5 +1,143 @@
 <?php
 
+if (!class_exists('RxInstallerSchema', false)) {
+    // Shared with installer readiness. Keep this in table.php because installations may remove installer/.
+    final class RxInstallerSchema
+    {
+        public const IDENTITY_COLUMNS = [
+            'admin_manual_sale' => [
+                'id' => ['char', 16, 'ascii_bin', 'NO'],
+                'subscription_id' => ['char', 16, 'ascii_bin', 'YES'],
+            ],
+            'admin_manual_sale_payment' => ['sale_id' => ['char', 16, 'ascii_bin', 'NO']],
+            'admin_manual_sale_price' => ['sale_id' => ['char', 16, 'ascii_bin', 'NO']],
+            'admin_manual_subscription' => [
+                'id' => ['char', 16, 'ascii_bin', 'NO'],
+                'identity_hash' => ['char', 64, 'ascii_bin', 'YES'],
+                'link_hash' => ['char', 64, 'ascii_bin', 'YES'],
+                'source_invoice' => ['varchar', 200, 'utf8mb4_bin', 'YES'],
+            ],
+            'admin_subscription_notes' => ['request_id' => ['char', 32, 'ascii_bin', 'NO']],
+        ];
+
+        public static function identityProblems(PDO $pdo, bool $beforeInstall = false): array
+        {
+            $tables = array_keys(self::IDENTITY_COLUMNS);
+            $placeholders = implode(', ', array_fill(0, count($tables), '?'));
+            $query = $pdo->prepare("SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, COLLATION_NAME, IS_NULLABLE
+                FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ($placeholders)");
+            $query->execute($tables);
+            $actual = [];
+            foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $column) {
+                $actual[$column['TABLE_NAME']][$column['COLUMN_NAME']] = [
+                    $column['DATA_TYPE'], (int) $column['CHARACTER_MAXIMUM_LENGTH'], $column['COLLATION_NAME'], $column['IS_NULLABLE'],
+                ];
+            }
+
+            $problems = [];
+            foreach (self::IDENTITY_COLUMNS as $table => $columns) {
+                if ($beforeInstall && !isset($actual[$table])) {
+                    continue;
+                }
+                foreach ($columns as $column => $definition) {
+                    $found = $actual[$table][$column] ?? null;
+                    // ManualSales::install already adds this column on older schemas.
+                    if ($beforeInstall && $found === null && $table === 'admin_manual_sale' && $column === 'subscription_id') {
+                        continue;
+                    }
+                    if ($found !== $definition) {
+                        $observed = $found === null ? 'missing' : implode('/', $found);
+                        $problems[] = "$table.$column expected " . implode('/', $definition) . " (found $observed)";
+                    }
+                }
+            }
+            return $problems;
+        }
+
+        public static function cardTable(PDO $pdo): array|false
+        {
+            return $pdo->query("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'card_whitelist'")->fetch(PDO::FETCH_ASSOC);
+        }
+
+        public static function cardProblems(PDO $pdo): array
+        {
+            $table = self::cardTable($pdo);
+            if ($table === false) {
+                return ['card_whitelist is missing'];
+            }
+            if ($table !== ['TABLE_TYPE' => 'BASE TABLE', 'ENGINE' => 'InnoDB']) {
+                return ['card_whitelist must be an InnoDB base table'];
+            }
+
+            $columns = $pdo->query("SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, EXTRA,
+                    CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME, COLUMN_DEFAULT
+                FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'card_whitelist'")
+                ->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+            $problems = [];
+            foreach (['id' => 'int', 'card_id' => 'int', 'user_id' => 'varchar', 'created_at' => 'int'] as $name => $type) {
+                $column = $columns[$name] ?? [];
+                $valid = ($column['DATA_TYPE'] ?? null) === $type && $column['IS_NULLABLE'] === 'NO';
+                if ($valid && $type === 'int') {
+                    $valid = !str_contains($column['COLUMN_TYPE'], 'unsigned') && !str_contains($column['COLUMN_TYPE'], 'zerofill');
+                }
+                if ($valid) {
+                    $valid = match ($name) {
+                        'id' => $column['EXTRA'] === 'auto_increment',
+                        'created_at' => $column['EXTRA'] === '' && (string) $column['COLUMN_DEFAULT'] === '0',
+                        'user_id' => $column['EXTRA'] === '' && (int) $column['CHARACTER_MAXIMUM_LENGTH'] === 64
+                            && $column['CHARACTER_SET_NAME'] === 'utf8mb4',
+                        default => $column['EXTRA'] === '',
+                    };
+                }
+                if (!$valid) {
+                    $problems[] = "card_whitelist.$name is missing or incompatible";
+                }
+            }
+
+            $indexes = [];
+            foreach ($pdo->query('SHOW INDEX FROM card_whitelist')->fetchAll(PDO::FETCH_ASSOC) as $part) {
+                $indexes[$part['Key_name']][(int) $part['Seq_in_index']] = (int) $part['Non_unique'] === 0
+                    && $part['Index_type'] === 'BTREE' && $part['Sub_part'] === null
+                    && ($part['Visible'] ?? 'YES') === 'YES' && ($part['Ignored'] ?? 'NO') === 'NO'
+                    ? $part['Column_name'] : null;
+            }
+            foreach (['PRIMARY' => [1 => 'id'], 'unique_card_user' => [1 => 'card_id', 2 => 'user_id']] as $name => $expected) {
+                $parts = $indexes[$name] ?? [];
+                ksort($parts);
+                if ($parts !== $expected) {
+                    $problems[] = "card_whitelist.$name is missing or incompatible";
+                }
+            }
+
+            $foreignKeys = [];
+            $query = $pdo->query("SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
+                    CAST(k.REFERENCED_TABLE_SCHEMA AS BINARY) = CAST(DATABASE() AS BINARY) AS SAME_SCHEMA, r.DELETE_RULE
+                FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                  ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME
+                  AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+                WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = 'card_whitelist'
+                ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION");
+            foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $part) {
+                $foreignKeys[$part['CONSTRAINT_NAME']][] = [
+                    $part['COLUMN_NAME'], $part['REFERENCED_TABLE_NAME'], $part['REFERENCED_COLUMN_NAME'],
+                    (int) $part['SAME_SCHEMA'], $part['DELETE_RULE'],
+                ];
+            }
+            $cardKeys = array_values(array_filter($foreignKeys, static fn (array $parts): bool =>
+                in_array('card_id', array_column($parts, 0), true)));
+            if ($cardKeys !== [[['card_id', 'card_number', 'id', 1, 'CASCADE']]]) {
+                $problems[] = 'card_whitelist.card_id must reference card_number.id in this database with ON DELETE CASCADE';
+            }
+            return $problems;
+        }
+    }
+}
+
+// Readiness loads the schema definitions without opening connections or running migration SQL.
+if ($rxInstallerSchemaOnly ?? false) {
+    return;
+}
 
 @ini_set('display_errors', '0');
 @ini_set('display_startup_errors', '0');
@@ -89,6 +227,17 @@ if (!(isset($connect) && $connect instanceof mysqli) || !(isset($pdo) && $pdo in
     throw new RuntimeException('Database connection is unavailable for table migrations.');
 }
 
+$rxIdentityProblems = RxInstallerSchema::identityProblems($pdo, true);
+if ($rxIdentityProblems !== []) {
+    throw new RuntimeException('Identity schema requires explicit remediation: ' . implode('; ', $rxIdentityProblems));
+}
+if (RxInstallerSchema::cardTable($pdo) !== false) {
+    $rxCardProblems = RxInstallerSchema::cardProblems($pdo);
+    if ($rxCardProblems !== []) {
+        throw new RuntimeException(implode('; ', $rxCardProblems));
+    }
+}
+
 if (!function_exists('rxEnsureUtf8mb4Schema')) {
     function rxEnsureUtf8mb4Schema($connection, $pdoConnection = null)
     {
@@ -132,7 +281,8 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
             }
             while ($tableRow = $tablesResult->fetch_assoc()) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
-                if ($tableName === '') {
+                // CONVERT rewrites all text columns, including explicitly binary identities.
+                if ($tableName === '' || isset(RxInstallerSchema::IDENTITY_COLUMNS[strtolower($tableName)])) {
                     continue;
                 }
                 $safeTable = str_replace('`', '``', $tableName);
@@ -3056,12 +3206,9 @@ try {
     error_log('[card_number table] ' . $e->getMessage());
 }
 
-try {
-    $result = $connect->query("SHOW TABLES LIKE 'card_whitelist'");
-    $table_exists = ($result && $result->num_rows > 0);
-
-    if (!$table_exists) {
-        $result = $connect->query("CREATE TABLE card_whitelist (
+if (RxInstallerSchema::cardTable($pdo) === false) {
+    try {
+        $rxCardCreated = $pdo->exec("CREATE TABLE IF NOT EXISTS card_whitelist (
         id INT AUTO_INCREMENT PRIMARY KEY,
         card_id INT NOT NULL,
         user_id VARCHAR(64) NOT NULL,
@@ -3070,12 +3217,17 @@ try {
         INDEX idx_user_id (user_id),
         FOREIGN KEY (card_id) REFERENCES card_number(id) ON DELETE CASCADE)
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        if (!$result) {
-            error_log("[table.php] table card_whitelist: " . mysqli_error($connect));
-        }
+    } catch (PDOException $error) {
+        $rxCardError = (int) ($error->errorInfo[1] ?? 0);
+        throw new RuntimeException("card_whitelist creation failed (database error $rxCardError). Check CREATE on card_whitelist, REFERENCES on card_number, and the parent schema.");
     }
-} catch (Exception $e) {
-    error_log('[card_whitelist table] ' . $e->getMessage());
+    if ($rxCardCreated === false) {
+        throw new RuntimeException('card_whitelist creation failed. Check CREATE on card_whitelist, REFERENCES on card_number, and the parent schema.');
+    }
+}
+$rxCardProblems = RxInstallerSchema::cardProblems($pdo);
+if ($rxCardProblems !== []) {
+    throw new RuntimeException(implode('; ', $rxCardProblems));
 }
 try {
     $result = $connect->query("SHOW TABLES LIKE 'user_card_block'");
@@ -4303,6 +4455,10 @@ try {
 }
 
 \Faoxima\Admin\Reporting\ManualSales::install($pdo);
+$rxIdentityProblems = RxInstallerSchema::identityProblems($pdo);
+if ($rxIdentityProblems !== []) {
+    throw new RuntimeException('Identity schema is incomplete or incompatible: ' . implode('; ', $rxIdentityProblems));
+}
 
 $pdo->exec("CREATE TABLE IF NOT EXISTS admin_login_attempt (
     client_key CHAR(64) COLLATE utf8mb4_bin NOT NULL,

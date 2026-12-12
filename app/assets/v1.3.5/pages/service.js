@@ -796,6 +796,10 @@ function fmtNum(n) {
 }
 
 const unavailableMetric = 'نامشخص';
+const unboundedTraffic = Symbol('unbounded traffic');
+const unknownTraffic = { used: null, total: null, remaining: null, percent: null };
+const maxTrafficBytes = 9223372036854775807n;
+const maxSafeBytes = BigInt(Number.MAX_SAFE_INTEGER);
 const validMetric = value => Number.isFinite(value) && value >= 0;
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 const displayText = value => typeof value === 'string' ? value.trim() : '';
@@ -807,15 +811,60 @@ function metricBytes(bytes, gigabytes) {
     return Number.isFinite(converted) ? converted : null;
 }
 
-function renderTraffic(info) {
+function rebeccaTraffic(evidence) {
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) || Object.keys(evidence).length !== 3) {
+        return unknownTraffic;
+    }
+
+    // undefined means an invalid field; null is the contract's explicit unknown.
+    function read(entry) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).length !== 2) return undefined;
+        if (entry.state === 'unknown' && entry.bytes === null) return null;
+        if (entry.state === 'unbounded' && entry.bytes === null) return unboundedTraffic;
+        if (entry.state !== 'known' || typeof entry.bytes !== 'string' || !/^(?:0|[1-9][0-9]{0,18})$/.test(entry.bytes)) {
+            return undefined;
+        }
+        const bytes = BigInt(entry.bytes);
+        return bytes <= maxTrafficBytes ? bytes : undefined;
+    }
+
+    const used = read(evidence.usage);
+    const total = read(evidence.quota);
+    const remaining = read(evidence.remaining);
+    if ([used, total, remaining].includes(undefined) || used === unboundedTraffic || used === 0n || total === 0n
+        || (remaining === unboundedTraffic && total !== unboundedTraffic)) return unknownTraffic;
+
+    const hasFinitePair = typeof used === 'bigint' && typeof total === 'bigint';
+    const expectedRemaining = hasFinitePair ? (total > used ? total - used : 0n) : null;
+    if (typeof remaining === 'bigint' && remaining !== expectedRemaining) return unknownTraffic;
+
+    // Calculate tenths of a percent with integers, then convert the bounded display result.
+    const percent = hasFinitePair ? (used >= total ? 100 : Number((used * 1000n + total / 2n) / total) / 10) : null;
+    return { used, total, remaining, percent };
+}
+
+function legacyTraffic(info) {
     const used = metricBytes(info.used_traffic_bytes, info.used_traffic_gb);
     // A rounded zero GB alone cannot distinguish a small finite quota from legacy unbounded quota.
     const roundedTotal = validMetric(info.total_traffic_gb) && info.total_traffic_gb > 0 ? info.total_traffic_gb : null;
     const total = metricBytes(info.total_traffic_bytes, roundedTotal);
     const remaining = metricBytes(info.remaining_traffic_bytes, info.remaining_traffic_gb);
-    const unlimited = total === 0;
     const percent = total > 0 && used !== null ? trafficPercent(used, total) : null;
-    const incomplete = used === null || total === null || (!unlimited && remaining === null);
+    return total === 0 ? { used, total: unboundedTraffic, remaining: unboundedTraffic, percent } : { used, total, remaining, percent };
+}
+
+function trafficBytesHtml(value) {
+    // fmtBytes is safe for exact integers within the JS number range and for legacy numbers.
+    if (typeof value === 'bigint' && value > maxSafeBytes) {
+        return `${escapeHtml(value.toLocaleString('en-US')).replaceAll(',', ',<wbr>')} B`;
+    }
+    return escapeHtml(fmtBytes(Number(value)));
+}
+
+function renderTraffic(info) {
+    const { used, total, remaining, percent } = info.panel_type === 'rebecca'
+        ? rebeccaTraffic(info.traffic_evidence_v1) : legacyTraffic(info);
+    const incomplete = used === null || total === null || remaining === null;
 
     const trend = info.traffic_forecast;
     const withinDateRange = value => Number.isSafeInteger(value) && value > 0 && value <= 8640000000000;
@@ -825,16 +874,16 @@ function renderTraffic(info) {
         forecast = `<p class="muted">برآورد اتمام حجم بر اساس مصرف اخیر ${escapeHtml(date.format(trend.estimated_at * 1000))} · دادهٔ ${escapeHtml(date.format(trend.checked_at * 1000))}</p>`;
     }
 
-    const metric = (label, value, unbounded = false) => `<div><dt>${label}</dt><dd>${unbounded ? 'نامحدود' :
-        value === null ? unavailableMetric : `<bdi dir="ltr">${escapeHtml(fmtBytes(value))}</bdi>`}</dd></div>`;
+    const metric = (label, value) => `<div><dt>${label}</dt><dd>${value === unboundedTraffic ? 'نامحدود' :
+        value === null ? unavailableMetric : `<bdi dir="ltr">${trafficBytesHtml(value)}</bdi>`}</dd></div>`;
     const pctClass = percent >= 85 ? 'is-danger' : percent >= 60 ? 'is-warn' : '';
     return `
         <section class="sd-panel sd-traffic" aria-labelledby="service-traffic-title">
             <h2 class="sd-section-title" id="service-traffic-title">${icon('chart')} مصرف ترافیک</h2>
             <dl class="sd-traffic-metrics">
                 ${metric('مصرف‌شده', used)}
-                ${metric('حجم کل', total, unlimited)}
-                ${metric('باقی‌مانده', remaining, unlimited)}
+                ${metric('حجم کل', total)}
+                ${metric('باقی‌مانده', remaining)}
             </dl>
             ${percent === null ? '' : `
                 <div class="progress" role="progressbar" aria-label="درصد مصرف ترافیک" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><span class="progress-fill ${pctClass}" style="width:${percent.toFixed(1)}%"></span></div>

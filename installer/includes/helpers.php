@@ -621,7 +621,8 @@ function rx_database_error_message(Throwable $error): string
 
 function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = null): bool
 {
-    $diagnostics = ['missing_tables' => [], 'missing_columns' => [], 'charset_columns' => [], 'missing_indexes' => [], 'non_transactional_tables' => [], 'wallet_schema' => [], 'database_error' => ''];
+    $diagnostics = ['missing_tables' => [], 'missing_columns' => [], 'charset_columns' => [], 'missing_indexes' => [],
+        'non_transactional_tables' => [], 'wallet_schema' => [], 'identity_schema' => [], 'card_whitelist_schema' => [], 'database_error' => ''];
     $requiredTables = [
         'user', 'setting', 'channels', 'marzban_panel', 'product', 'invoice',
         'Payment_report', 'textbot', 'shopSetting', 'support_message', 'crypto_wallets',
@@ -671,7 +672,13 @@ function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = 
         ['wallet_ledger', 'fulfillment_key'],
     ];
     try {
+        if (!class_exists('RxInstallerSchema', false)) {
+            $rxInstallerSchemaOnly = true;
+            require dirname(__DIR__, 2) . '/table.php';
+        }
         $pdo = rx_database_connect($dbInfo);
+        $diagnostics['identity_schema'] = RxInstallerSchema::identityProblems($pdo);
+        $diagnostics['card_whitelist_schema'] = RxInstallerSchema::cardProblems($pdo);
         $requiredTablesLower = array_map('strtolower', $requiredTables);
         $tablePlaceholders = implode(',', array_fill(0, count($requiredTables), '?'));
         $tableQuery = $pdo->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND LOWER(TABLE_NAME) IN ({$tablePlaceholders})");
@@ -726,7 +733,7 @@ function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = 
         $diagnostics['database_error'] = $error->getMessage();
         return false;
     }
-    return empty($diagnostics['missing_tables']) && empty($diagnostics['missing_columns']) && empty($diagnostics['charset_columns']) && empty($diagnostics['missing_indexes']) && empty($diagnostics['non_transactional_tables']) && empty($diagnostics['wallet_schema']);
+    return array_filter($diagnostics) === [];
 }
 
 function rx_execute_table_file(string $installerTableRunFile): array
@@ -792,6 +799,8 @@ function rx_run_table_migrations(string $rootDirectory, array $dbInfo): array
         'missing_indexes' => 'ایندکس‌های ایجادنشده',
         'non_transactional_tables' => 'جداول غیر InnoDB',
         'wallet_schema' => 'ساختار ناسازگار کیف پول',
+        'identity_schema' => 'ساختار ناسازگار شناسه‌های مدیریتی',
+        'card_whitelist_schema' => 'ساختار ناسازگار فهرست مجاز کارت',
     ];
     foreach ($labels as $key => $label) {
         if (!empty($diagnostics[$key])) {

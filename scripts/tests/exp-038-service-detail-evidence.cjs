@@ -10,9 +10,14 @@ const savedLink = 'https://service.example.test/sub/synthetic';
 const grant = '42.2000000000.0123456789abcdef0123456789abcdef';
 const enabled = ['config', 'note', 'subscription', 'update_info'];
 const disabled = ['renew', 'extra_volume', 'extra_time', 'transfer', 'toggle_status', 'report_problem', 'change_location', 'changelink', 'refund'];
+const known = bytes => ({ state: 'known', bytes: String(bytes) });
+const unknown = { state: 'unknown', bytes: null };
+const unbounded = { state: 'unbounded', bytes: null };
+const traffic = (usage, quota, remaining) => ({ usage, quota, remaining });
+const ordinaryEvidence = traffic(known(8 * oneGiB), known(20 * oneGiB), known(12 * oneGiB));
 const payload = (id = order, changes = {}) => ({
     username, order_id: id, display_username: id, product_name: 'پلن نمونه',
-    is_stock: false, panel_type: 'rebecca', status: 'active', invoice_status: 'active',
+    is_stock: false, panel_type: 'marzban', status: 'active', invoice_status: 'active',
     used_traffic_bytes: 8 * oneGiB, total_traffic_bytes: 20 * oneGiB, remaining_traffic_bytes: 12 * oneGiB,
     used_traffic_gb: 8, total_traffic_gb: 20, remaining_traffic_gb: 12,
     online_at: 'آفلاین', expiration_time: '۱۴۰۵/۰۹/۲۲', last_subscription_update: '۱۴۰۵/۰۸/۰۱ ۰۱:۰۲:۰۳',
@@ -99,7 +104,7 @@ async function capture(page, name) {
     await page.screenshot({ path: join(folder, name + '.png'), animations: 'disabled', fullPage: true });
 }
 
-async function checkValidFlow(browser, origin, baseline, width, direction, theme) {
+async function checkValidFlow(browser, origin, baseline, width, direction, theme, panelType = 'rebecca') {
     const fixture = await openFixture(browser, origin, { width, direction, theme });
     const { page, calls, requests, errors, external } = fixture;
     let note;
@@ -110,10 +115,11 @@ async function checkValidFlow(browser, origin, baseline, width, direction, theme
             note = call.data.text;
             return { kind: 'done' };
         }
-        const used = call.data.fresh === '1' ? 0 : 8;
+        const used = call.data.fresh === '1' ? (panelType === 'rebecca' ? 5 : 0) : 8;
         if (call.data.fresh === '1') ++refreshes;
-        return payload(call.data.order_id, { note, used_traffic_gb: used, used_traffic_bytes: used * oneGiB,
-            remaining_traffic_gb: 20 - used, remaining_traffic_bytes: (20 - used) * oneGiB });
+        return payload(call.data.order_id, { note, panel_type: panelType, used_traffic_gb: used, used_traffic_bytes: used * oneGiB,
+            remaining_traffic_gb: 20 - used, remaining_traffic_bytes: (20 - used) * oneGiB,
+            traffic_evidence_v1: panelType === 'rebecca' ? traffic(known(used * oneGiB), ordinaryEvidence.quota, known((20 - used) * oneGiB)) : undefined });
     });
     try {
         await fixture.open();
@@ -131,15 +137,17 @@ async function checkValidFlow(browser, origin, baseline, width, direction, theme
             return rect.left >= 0 && rect.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth;
         }), `${width}px ${direction}/${theme} has no horizontal clipping`);
         if (!baseline) assert.deepEqual(await metricValues(page), ['8 GB', '20 GB', '12 GB']);
-        await capture(page, `exp038-${baseline ? 'base' : 'candidate'}-${width}-${direction}-${theme}`);
+        await capture(page, `exp039-${baseline ? 'base' : 'candidate'}-${panelType}-${width}-${direction}-${theme}`);
         const coldAssets = requests.filter(path => /\.(css|js|woff2)$/.test(path));
         await refresh(page).press('Enter');
-        await page.waitForFunction(() => document.querySelector('#service-body [role="progressbar"]')?.getAttribute('aria-valuenow') === '0.0');
+        const refreshedPercent = panelType === 'rebecca' ? '25.0' : '0.0';
+        await page.waitForFunction(expected => document.querySelector('#service-body [role="progressbar"]')?.getAttribute('aria-valuenow')
+            === expected, refreshedPercent);
         assert.equal(refreshes, 1);
         assert.deepEqual(calls, [expectedRead(), expectedRead(order, true)]);
-        assert.match(await section(page).innerText(), /0 B/);
-        assert.ok(await isFocused(baseline ? heading(page) : refresh(page)));
-        if (!baseline) assert.equal(await status(page).innerText(), 'جزئیات اشتراک دریافت شد.');
+        assert.match(await section(page).innerText(), panelType === 'rebecca' ? /5 GB/ : /0 B/);
+        assert.ok(await isFocused(refresh(page)));
+        assert.equal(await status(page).innerText(), 'جزئیات اشتراک دریافت شد.');
 
         if (width === 390) {
             await page.locator('[data-action="note"]').press('Enter');
@@ -163,10 +171,70 @@ async function checkValidFlow(browser, origin, baseline, width, direction, theme
             assert.deepEqual(Object.fromEntries(url.searchParams), { actions: 'config_file', username, i: '2',
                 download_type: 'file', dl_token: grant, order_id: order });
             assert.deepEqual(calls.at(-1), { method: 'GET', action: 'config_dl_token', data: { actions: 'config_dl_token' } });
-            console.log(`EXP-038 ${baseline ? 'base' : 'candidate'} cold detail: ${coldAssets.length} script/style/font requests, one service GET; refresh, note and grant traces verified.`);
+            console.log(`EXP-039 ${baseline ? 'base' : 'candidate'} ${panelType} cold detail: ${coldAssets.length} script/style/font requests, one service GET; refresh, note and grant traces verified.`);
         }
         assert.deepEqual(external, []);
         assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+}
+
+async function checkRebeccaEvidence(browser, origin) {
+    const fixture = await openFixture(browser, origin);
+    const { page, calls, errors, external } = fixture;
+    const missing = ['نامشخص', 'نامشخص', 'نامشخص'];
+    const cases = [
+        ['rebecca-missing', undefined, missing],
+        ['rebecca-null', null, missing],
+        ['rebecca-unknown', traffic(unknown, unknown, unknown), missing],
+        ['rebecca-live', ordinaryEvidence, ['8 GB', '20 GB', '12 GB'], '40.0'],
+        ['rebecca-low-bytes', traffic(known(1), known(3), known(2)), ['1 B', '3 B', '2 B'], '33.3'],
+        ['rebecca-remaining-zero', traffic(known(21), known(20), known(0)), ['21 B', '20 B', '0 B'], '100.0'],
+        ['rebecca-quota-only', traffic(unknown, known(1024), unknown), ['نامشخص', '1 KB', 'نامشخص']],
+        ['rebecca-usage-only', traffic(known(1024), unknown, unknown), ['1 KB', 'نامشخص', 'نامشخص']],
+        ['rebecca-unbounded', traffic(unknown, unbounded, unbounded), ['نامشخص', 'نامحدود', 'نامحدود']],
+        ['rebecca-quota-unbounded', traffic(known(64), unbounded, unknown), ['64 B', 'نامحدود', 'نامشخص']],
+        ['rebecca-wide', traffic(known('9007199254740993'), known('18014398509481987'), known('9007199254740994')),
+            ['9,007,199,254,740,993 B', '18,014,398,509,481,987 B', '9,007,199,254,740,994 B'], '50.0'],
+        ['rebecca-limit', traffic(known('9223372036854775806'), known('9223372036854775807'), known(1)),
+            ['9,223,372,036,854,775,806 B', '9,223,372,036,854,775,807 B', '1 B'], '100.0'],
+        ['rebecca-usage-zero', traffic(known(0), known(100), known(100)), missing],
+        ['rebecca-quota-zero', traffic(known(5), known(0), known(0)), missing],
+        ['rebecca-usage-unbounded', traffic(unbounded, unbounded, unbounded), missing],
+        ['rebecca-invalid-unbounded', traffic(known(5), known(6), unbounded), missing],
+        ['rebecca-invalid-remaining', traffic(known(5), known(6), known(2)), missing],
+        ['rebecca-remaining-without-pair', traffic(unknown, known(6), known(1)), missing],
+        ['rebecca-remaining-omitted', { usage: known(5), quota: known(6) }, missing],
+        ['rebecca-array', [known(5), known(6), known(1)], missing],
+        ['rebecca-root-extra', { ...ordinaryEvidence, version: 1 }, missing],
+        ['rebecca-member-extra', { ...ordinaryEvidence, usage: { ...ordinaryEvidence.usage, timestamp: 100 } }, missing],
+        ['rebecca-unknown-bytes', traffic({ state: 'unknown', bytes: '0' }, known(6), unknown), missing],
+        ['rebecca-state-omitted', traffic({ bytes: '5' }, known(6), known(1)), missing],
+        ['rebecca-state-unrecognized', traffic({ state: 'unexpected', bytes: null }, unknown, unknown), missing],
+        ['rebecca-number', traffic({ state: 'known', bytes: 5 }, known(6), known(1)), missing],
+        ...['9223372036854775808', '0005', '+5', '-5', '5.0', '5e0', ' 5', '5\n', '۵'].map((value, index) =>
+            [`rebecca-invalid-decimal-${index}`, traffic(known(value), known(6), known(1)), missing]),
+    ];
+    const byId = new Map(cases.map(([id, evidence]) => [id, evidence]));
+    fixture.respond(({ data }) => payload(data.order_id, { panel_type: 'rebecca', traffic_evidence_v1: byId.get(data.order_id),
+        used_traffic_bytes: 0, used_traffic_gb: 0, total_traffic_bytes: 0, total_traffic_gb: 0, remaining_traffic_bytes: 0, remaining_traffic_gb: 0 }));
+    try {
+        for (const [index, [id, , values, p]] of cases.entries()) {
+            if (index === 0) await fixture.open(id); else await fixture.navigate(id);
+            await heading(page).getByText(id, { exact: true }).waitFor();
+            assert.deepEqual(await metricValues(page), values, id);
+            if (p === undefined) assert.equal(await progress(page).count(), 0, id);
+            else assert.equal(await progress(page).getAttribute('aria-valuenow'), p, id);
+            assert.equal(await section(page).getByText(/انبار کانفیگ/).count(), 0, id);
+            assert.ok(await refresh(page).isVisible(), id);
+            if (id === 'rebecca-missing' || id === 'rebecca-wide') {
+                assert.equal(await section(page).evaluate(node => node.scrollWidth <= node.clientWidth), true, id);
+                await capture(page, `exp039-${id}-390-rtl-dark`);
+            }
+        }
+        assert.deepEqual(calls, cases.map(([id]) => expectedRead(id)));
+        assert.deepEqual(errors, []);
+        assert.deepEqual(external, []);
+        console.log(`EXP-039 ${cases.length} Rebecca evidence vectors passed with one detail GET per vector.`);
     } finally { await page.close(); }
 }
 
@@ -190,8 +258,10 @@ async function checkEvidence(browser, origin) {
         ['gb-fallback', { ...noTraffic, total_traffic_bytes: null, used_traffic_bytes: null, total_traffic_gb: 4, used_traffic_gb: 1, remaining_traffic_gb: 3,
             traffic_forecast: { estimated_at: 8640000000001, checked_at: 2000000000 } }, ['1 GB', '4 GB', '3 GB'], '25.0'],
         ['rounded-zero', { ...noTraffic, total_traffic_gb: 0, used_traffic_bytes: 0, remaining_traffic_bytes: null }, ['0 B', 'نامشخص', 'نامشخص'], null],
-        ['unlimited', { total_traffic_bytes: 0, total_traffic_gb: 0, expiration_time: 'نامحدود' }, ['8 GB', 'نامحدود', 'نامحدود'], null],
-        ['stock', { ...noTraffic, is_stock: true, panel_type: 'stock', disabled_actions: [...disabled, 'update_info'] }, [], null],
+        ['unlimited', { total_traffic_bytes: 0, total_traffic_gb: 0, expiration_time: 'نامحدود', traffic_evidence_v1: ordinaryEvidence },
+            ['8 GB', 'نامحدود', 'نامحدود'], null],
+        ['stock', { ...noTraffic, is_stock: true, panel_type: 'stock', traffic_evidence_v1: ordinaryEvidence,
+            disabled_actions: [...disabled, 'update_info'] }, [], null],
         ['manual', { ...noTraffic, panel_type: 'Manualsale', disabled_actions: [...disabled, 'update_info'] }, [], null],
         ['stale', { ...noTraffic, ...missingStatus, data_stale: true, disabled_actions: undefined }, [], null],
         ['unknown-actions', { disabled_actions: [null] }, ['8 GB', '20 GB', '12 GB'], '40.0'],
@@ -364,6 +434,7 @@ async function checkRejectedResults(browser, origin) {
 async function benchmark(browser, origin, baseline) {
     const fixture = await openFixture(browser, origin, { profile: true });
     const { page, calls } = fixture;
+    fixture.respond(({ data }) => payload(data.order_id, { panel_type: 'rebecca', traffic_evidence_v1: ordinaryEvidence }));
     try {
         await fixture.open();
         await heading(page).getByText(order).waitFor();
@@ -375,17 +446,20 @@ async function benchmark(browser, origin, baseline) {
         const times = await page.evaluate(() => window.detailTimings.slice(3).sort((a, b) => a - b));
         assert.equal(times.length, 21);
         assert.deepEqual(calls, [expectedRead(), ...Array.from({ length: 23 }, () => expectedRead(order, true))]);
-        console.log(`EXP-038 ${baseline ? 'base' : 'candidate'} response-to-layout median ${times[10].toFixed(2)} ms / p95 ${times[19].toFixed(2)} ms (21 reads).`);
+        console.log(`EXP-039 ${baseline ? 'base' : 'candidate'} response-to-layout median ${times[10].toFixed(2)} ms / p95 ${times[19].toFixed(2)} ms (21 reads).`);
     } finally { await page.close(); }
 }
 
 async function testServiceDetailEvidence(browser, origin, mode) {
     if (mode === 'red') return checkEvidence(browser, origin);
+    if (mode === 'contract-red') return checkRebeccaEvidence(browser, origin);
     const baseline = mode === 'baseline';
     for (const args of [[320, 'rtl', 'dark'], [390, 'ltr', 'light'], [1024, 'ltr', 'dark'], [1280, 'rtl', 'light']]) {
         await checkValidFlow(browser, origin, baseline, ...args);
     }
+    await checkValidFlow(browser, origin, baseline, 390, 'ltr', 'light', 'marzban');
     if (!baseline) {
+        await checkRebeccaEvidence(browser, origin);
         await checkEvidence(browser, origin);
         await checkRecovery(browser, origin);
         await checkLatestRead(browser, origin);
