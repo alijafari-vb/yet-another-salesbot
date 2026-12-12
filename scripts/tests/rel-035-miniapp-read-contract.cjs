@@ -65,6 +65,11 @@ function checkDocument(captures) {
 
     const success = (data) => ({ status: true, msg: 'Successful', obj: data });
     const fixture = captures[0];
+    assert.equal(fixture['pending-fault'].http, 503);
+    assert.deepEqual(JSON.parse(fixture['pending-fault'].body),
+        get.responses[503].content['application/json'].examples.pending_payments_unavailable.value);
+    assert.equal(fixture['pending-empty-owner'].http, 200);
+    assert.equal(fixture['pending-empty-owner'].body, '{"status":true,"msg":"Successful","obj":{"pending":[]}}');
     const pending = JSON.parse(fixture.pending_payments.body).obj.pending;
     const service = JSON.parse(fixture.services.body).obj[0];
     const transactions = JSON.parse(fixture.transactions.body).obj;
@@ -100,6 +105,8 @@ async function checkBrowser(capture, schemas) {
         ['services', { country_id: 'grid', category_id: '17', time_range_day: '60' }, 'services'],
         ['transactions', { page: '1', limit: '10', days: '30' }, 'transactions'],
         ['pending_payments', {}, 'pending_payments'],
+        ['pending_payments', {}, 'pending-empty-owner'],
+        ['pending_payments', {}, 'pending-fault'],
         ['categories', { country_id: 'absent', id_panel: 'grid' }, 'categories-unknown-panel'],
         ['transactions', {}, 'transactions-fault'],
         ['countries', {}, 'membership-left'],
