@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Admin\Agents;
 
+use InvalidArgumentException;
 use PDO;
 use RuntimeException;
 
@@ -14,10 +15,44 @@ final class AgentBotInventory
     private const HANDLE_KEY = 'CAST(LOWER(CONVERT(username USING ascii)) AS BINARY)';
     private const OWNER_KEY = 'CAST(id_user AS BINARY)';
 
-    /** Keep native read failures distinct from an empty installation. */
-    public static function page(PDO $pdo, mixed $requestedPage): array
+    /** @return array{handle: string, owner: string} */
+    public static function filters(array $query): array
     {
-        $count = $pdo->query('SELECT COUNT(*) FROM botsaz');
+        $handle = array_key_exists('handle', $query) ? $query['handle'] : '';
+        $owner = array_key_exists('owner', $query) ? $query['owner'] : '';
+        if (!is_string($handle) || ($handle !== '' && (strlen($handle) > 33
+            || preg_match('/\A@?[A-Za-z0-9_]{5,32}\z/', $handle) !== 1))) {
+            throw new InvalidArgumentException('Invalid recorded bot handle filter.');
+        }
+        if (!is_string($owner) || ($owner !== '' && self::positiveId($owner, 20) === null)) {
+            throw new InvalidArgumentException('Invalid recorded owner filter.');
+        }
+
+        return ['handle' => strtolower(ltrim($handle, '@')), 'owner' => $owner];
+    }
+
+    /** Invalid filters fail before SQL. Native read failures stay distinct from an empty result. */
+    public static function page(PDO $pdo, mixed $requestedPage, array $query = []): array
+    {
+        $filters = self::filters($query);
+        $predicates = [];
+        $params = [];
+        foreach (['handle' => self::HANDLE_KEY, 'owner' => self::OWNER_KEY] as $filter => $key) {
+            if ($filters[$filter] !== '') {
+                $predicates[] = $key . ' = ?';
+                $params[] = $filters[$filter];
+            }
+        }
+        $where = $predicates === [] ? '' : ' WHERE ' . implode(' AND ', $predicates);
+        $countSql = 'SELECT COUNT(*) FROM botsaz' . $where;
+        if ($where === '') {
+            $count = $pdo->query($countSql);
+        } else {
+            $count = $pdo->prepare($countSql);
+            if ($count === false || !$count->execute($params)) {
+                throw new RuntimeException('Inventory count failed.');
+            }
+        }
         $total = $count === false ? false : $count->fetchColumn();
         if ($total === false) {
             throw new RuntimeException('Inventory count failed.');
@@ -30,12 +65,15 @@ final class AgentBotInventory
             return ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1];
         }
 
-        $statement = $pdo->prepare('SELECT id, id_user, username, time FROM botsaz ORDER BY id DESC LIMIT ? OFFSET ?');
+        $statement = $pdo->prepare('SELECT id, id_user, username, time FROM botsaz' . $where . ' ORDER BY id DESC LIMIT ? OFFSET ?');
         if ($statement === false) {
             throw new RuntimeException('Inventory listing failed.');
         }
-        $statement->bindValue(1, self::PAGE_SIZE, PDO::PARAM_INT);
-        $statement->bindValue(2, ($page - 1) * self::PAGE_SIZE, PDO::PARAM_INT);
+        foreach ($params as $index => $value) {
+            $statement->bindValue($index + 1, $value, PDO::PARAM_STR);
+        }
+        $statement->bindValue(count($params) + 1, self::PAGE_SIZE, PDO::PARAM_INT);
+        $statement->bindValue(count($params) + 2, ($page - 1) * self::PAGE_SIZE, PDO::PARAM_INT);
         if (!$statement->execute()) {
             throw new RuntimeException('Inventory listing failed.');
         }
