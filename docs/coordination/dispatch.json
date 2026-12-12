@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 readiness wave 22: pending-payment correctness, installer rehearsal, subscription detail UX (A3 paused)",
+  "phase": "V1 readiness wave 23: Rebecca evidence, installer regressions, evidence UI and ticket test (A3 paused)",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7157,7 +7157,7 @@
       "id": "CORE-038",
       "role": "A1",
       "branch": "agent/a1/CORE-038",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7196,7 +7196,7 @@
       "id": "REL-038",
       "role": "A2",
       "branch": "agent/a2/REL-038",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7225,7 +7225,7 @@
       "id": "EXP-038",
       "role": "A4",
       "branch": "agent/a4/EXP-038",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7260,7 +7260,114 @@
       "card": "docs/coordination/tasks/EXP-038.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-039",
+      "role": "A1",
+      "branch": "agent/a1/CORE-039",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-014.md",
+        "docs/coordination/handoffs/CORE-005.md",
+        "docs/coordination/handoffs/REL-004.md",
+        "docs/coordination/handoffs/EXP-038.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/core-039-rebecca-display-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Services/Panels/PanelInspection.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/ServiceHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-039.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-039.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-039",
+      "role": "A2",
+      "branch": "agent/a2/REL-039",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-014.md",
+        "docs/coordination/handoffs/REL-038.md",
+        "docs/coordination/handoffs/CORE-002.md"
+      ],
+      "changes": [
+        {
+          "path": "table.php",
+          "status": "M"
+        },
+        {
+          "path": "installer/includes/helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-038-install-upgrade-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-039.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-039.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-039",
+      "role": "A4",
+      "branch": "agent/a4/EXP-039",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-014.md",
+        "docs/coordination/handoffs/EXP-038.md",
+        "docs/coordination/handoffs/EXP-031.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/pages/service.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-038-service-detail-evidence.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-031-ticket-thread.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-039.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-039.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Wave 21 admitted via BATCH-033; fixed roadmap v1 24.19% (Issue #50 comment 7640326487). Owner paused A3 until explicit availability confirmation (comment 7640060482). Three independent V1 assignments; no new business, provider, authentication, deployment or public-exposure authority. Ready only after protected SETUP-033 merge."
+  "note": "Wave 22 admitted via BATCH-034; fixed roadmap v1 24.19% (Issue #50 comment 7641152369). Owner paused A3 until explicit availability confirmation. Three independent exact scopes, shared additive display contract fixed by ARCHITECTURE-014. Ready only after protected SETUP-034 merge."
 }
