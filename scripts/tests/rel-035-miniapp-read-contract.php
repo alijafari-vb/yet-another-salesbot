@@ -54,6 +54,29 @@ namespace {
 
     require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 
+    final class Rel035FixtureConnection extends PDO
+    {
+        public array $statements = [];
+
+        public function prepare(string $query, array $options = []): PDOStatement|false
+        {
+            $this->statements[] = $query;
+            return parent::prepare($query, $options);
+        }
+
+        public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+        {
+            $this->statements[] = $query;
+            return parent::query($query, $fetchMode, ...$fetchModeArgs);
+        }
+
+        public function exec(string $statement): int|false
+        {
+            $this->statements[] = $statement;
+            return parent::exec($statement);
+        }
+    }
+
     function rel035Check(bool $valid, string $test): void
     {
         if (!$valid) {
@@ -66,7 +89,7 @@ namespace {
         return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
-    function rel035Db(): PDO
+    function rel035Db(): Rel035FixtureConnection
     {
         $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
         $user = getenv('FAOXIMA_TEST_DB_USER');
@@ -74,7 +97,7 @@ namespace {
             || (isset($match[1]) && ((int) $match[1] < 1 || (int) $match[1] > 65535)) || $user === false || $user === '') {
             throw new InvalidArgumentException('Use the empty ' . REL035_DB . ' disposable loopback database.');
         }
-        $pdo = new PDO($dsn, $user, (string) getenv('FAOXIMA_TEST_DB_PASSWORD'), [
+        $pdo = new Rel035FixtureConnection($dsn, $user, (string) getenv('FAOXIMA_TEST_DB_PASSWORD'), [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 3,
             PDO::ATTR_EMULATE_PREPARES => false, PDO::MYSQL_ATTR_MULTI_STATEMENTS => false,
         ]);
@@ -216,6 +239,9 @@ namespace {
                 }
             }
         }
+        if ($mode === 'pending-label-fault') {
+            $pdo->exec('DROP TEMPORARY TABLE textbot');
+        }
     }
 
     function rel035HasApcu(): bool
@@ -243,6 +269,12 @@ namespace {
         $GLOBALS['pdo'] = $pdo = rel035Db();
         rel035Seed($pdo, $mode);
         Logger::init(sys_get_temp_dir() . '/logs');
+
+        // Record attempted application statements, excluding fixture setup and teardown probes.
+        $pdo->statements = [];
+        register_shutdown_function(static function () use ($pdo): void {
+            file_put_contents(sys_get_temp_dir() . '/dispatch-queries.json', rel035Json($pdo->statements));
+        });
 
         $channel = REL035_MEMBERSHIP_CHANNELS[$mode] ?? null;
         if ($mode === 'probe-actor' || $channel !== null) {
@@ -375,7 +407,10 @@ namespace {
         $add('transactions-empty-owner', $with('transactions'), 200, 'empty_transactions', session: 'other');
         $add('transactions-fault', $with('transactions'), 503, 'transactions_unavailable', 'ledger-fault');
         $add('pending-empty-owner', $with('pending_payments'), 200, 'empty_pending', session: 'other');
-        $add('pending-fault', $with('pending_payments'), 200, 'empty_pending', 'payment-fault');
+        $add('pending-fault', $with('pending_payments'), 503, 'pending_payments_unavailable', 'payment-fault');
+        $add('pending-label-fault', $with('pending_payments'), 200, 'pending_payments', 'pending-label-fault');
+        $add('pending-missing-bearer', $with('pending_payments'), 401, 'authorization_required', session: 'missing');
+        $add('pending-blocked', $with('pending_payments'), 403, 'blocked', session: 'blocked');
         $limited = $examples[200]['pending_payments']['value'];
         [$tracking, , , $ordinary] = $limited['obj']['pending'];
         $limited['obj']['pending'] = [$tracking];
@@ -388,11 +423,14 @@ namespace {
         return $cases;
     }
 
-    function rel035Capture(string $origin, string $guard, array $cases): array
+    function rel035Capture(string $origin, string $guard, array $cases, string $tracePath): array
     {
         $observed = [];
         foreach ($cases as $name => $case) {
             ['query' => $query, 'http' => $http, 'body' => $body, 'mode' => $mode, 'session' => $session, 'method' => $method] = $case;
+            if (is_file($tracePath)) {
+                unlink($tracePath);
+            }
             $started = hrtime(true);
             [$code, $headers, $raw] = rel035Http($origin . REL035_PATH . '?' . http_build_query($query),
                 $guard, $mode, $method, match ($session) {
@@ -404,8 +442,18 @@ namespace {
             rel035Check($code === $http && ($headers['content-type'] ?? null) === 'application/json; charset=utf-8'
                 && ($headers['cache-control'] ?? null) === 'no-store, max-age=0'
                 && $raw === rel035Json($body), "$name unexpected HTTP $code/body " . substr((string) $raw, 0, 4096));
+            $sql = json_decode(file_get_contents($tracePath), true, 16, JSON_THROW_ON_ERROR);
+            if (($query['actions'] ?? null) === 'pending_payments') {
+                $primaryReads = array_filter($sql, static fn (string $statement): bool =>
+                    preg_match('/\bFROM\s+Payment_report\s+WHERE\s+id_user\s*=\s*:u\b/', $statement) === 1);
+                rel035Check(count($primaryReads) === (in_array($http, [200, 503], true) ? 1 : 0),
+                    "$name primary read must run once after the gates");
+                rel035Check(!array_filter($sql, static fn (string $statement): bool =>
+                    preg_match('/\A\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|CALL)\b/i', $statement) === 1),
+                    "$name must not write database records");
+            }
             $observed[$name] = ['query' => $query, 'method' => $method, 'http' => $code, 'contentType' => $headers['content-type'],
-                'cacheControl' => $headers['cache-control'], 'body' => $raw, 'ms' => $elapsed];
+                'cacheControl' => $headers['cache-control'], 'body' => $raw, 'sql' => $sql, 'ms' => $elapsed];
         }
         return $observed;
     }
@@ -473,7 +521,8 @@ namespace {
         $examples = array_map(static fn (array $response): array => $response['content']['application/json']['examples'], $responses);
         $cases = rel035Cases($examples, $apcu);
         $started = hrtime(true);
-        $observed = rel035Capture($origin, $guard, $cases);
+        $tracePath = $directory . '/dispatch-queries.json';
+        $observed = rel035Capture($origin, $guard, $cases, $tracePath);
         $seconds = (hrtime(true) - $started) / 1e9;
         rel035Check(file_get_contents($directory . '/probe-actor.json') === '["miniapp","user","10"]',
             'Real dispatch installs connection-local actor metadata');
@@ -495,7 +544,7 @@ namespace {
                 $reads = array_intersect_key($cases, array_fill_keys(['countries', 'categories', 'time_ranges', 'services', 'transactions', 'pending_payments'], true));
                 $samples = array_fill_keys(array_keys($reads), []);
                 for ($run = 0; $run < 11; ++$run) {
-                    foreach (rel035Capture($origin, $guard, $reads) as $name => $response) {
+                    foreach (rel035Capture($origin, $guard, $reads, $tracePath) as $name => $response) {
                         $samples[$name][] = $response['ms'];
                     }
                 }

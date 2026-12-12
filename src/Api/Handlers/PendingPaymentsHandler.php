@@ -50,11 +50,12 @@ final class PendingPaymentsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 [':u' => $userId]
             );
         } catch (Throwable $e) {
-            \Faoxima\Api\Runtime\Logger::userFacing('PendingPayments fetch failed', ['err' => $e->getMessage()]);
-            \Faoxima\Api\Runtime\Response::ok(['pending' => []]);
+            \Faoxima\Api\Runtime\Logger::userFacing('PendingPayments fetch failed', ['exception' => $e::class]);
+            \Faoxima\Api\Runtime\Response::fail(503, 'دریافت فهرست پرداخت‌های در انتظار ممکن نشد. دوباره تلاش کنید.');
+            return;
         }
 
-        if (!is_array($rows) || empty($rows)) {
+        if ($rows === []) {
             \Faoxima\Api\Runtime\Response::ok(['pending' => []]);
         }
 

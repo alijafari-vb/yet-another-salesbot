@@ -3,7 +3,7 @@ import { call, ApiError, configFileUrl } from '../api.js?v=0.0.56';
 import { getSession, isCurrentSession } from '../state.js';
 import { downloadFromUrl, downloadBlob, dataUriToBlob, decodeDataUriText, isTelegramApp, tgPlatform } from '../download.js?v=0.0.52';
 import {
-    escapeHtml, fmtPrice, fmtGb, fmtBytes, fmtIpLimit, skeletonList, copyToClipboard, toast, trafficPercent, serviceStatusBadge, blobToDataUrl,
+    escapeHtml, fmtPrice, fmtGb, fmtBytes, fmtIpLimit, skeletonList, copyToClipboard, toast, trafficPercent, serviceStatusBadge, blobToDataUrl, normalizeDigits,
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
@@ -795,9 +795,66 @@ function fmtNum(n) {
     return Number(n || 0).toLocaleString('fa-IR');
 }
 
+const unavailableMetric = 'نامشخص';
+const validMetric = value => Number.isFinite(value) && value >= 0;
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+const displayText = value => typeof value === 'string' ? value.trim() : '';
+
+function metricBytes(bytes, gigabytes) {
+    if (validMetric(bytes)) return bytes;
+    if (!validMetric(gigabytes)) return null;
+    const converted = gigabytes * 1024 ** 3;
+    return Number.isFinite(converted) ? converted : null;
+}
+
+function renderTraffic(info) {
+    const used = metricBytes(info.used_traffic_bytes, info.used_traffic_gb);
+    // A rounded zero GB alone cannot distinguish a small finite quota from legacy unbounded quota.
+    const roundedTotal = validMetric(info.total_traffic_gb) && info.total_traffic_gb > 0 ? info.total_traffic_gb : null;
+    const total = metricBytes(info.total_traffic_bytes, roundedTotal);
+    const remaining = metricBytes(info.remaining_traffic_bytes, info.remaining_traffic_gb);
+    const unlimited = total === 0;
+    const percent = total > 0 && used !== null ? trafficPercent(used, total) : null;
+    const incomplete = used === null || total === null || (!unlimited && remaining === null);
+
+    const trend = info.traffic_forecast;
+    const withinDateRange = value => Number.isSafeInteger(value) && value > 0 && value <= 8640000000000;
+    let forecast = '';
+    if (percent !== null && withinDateRange(trend?.estimated_at) && withinDateRange(trend?.checked_at)) {
+        const date = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
+        forecast = `<p class="muted">برآورد اتمام حجم بر اساس مصرف اخیر ${escapeHtml(date.format(trend.estimated_at * 1000))} · دادهٔ ${escapeHtml(date.format(trend.checked_at * 1000))}</p>`;
+    }
+
+    const metric = (label, value, unbounded = false) => `<div><dt>${label}</dt><dd>${unbounded ? 'نامحدود' :
+        value === null ? unavailableMetric : `<bdi dir="ltr">${escapeHtml(fmtBytes(value))}</bdi>`}</dd></div>`;
+    const pctClass = percent >= 85 ? 'is-danger' : percent >= 60 ? 'is-warn' : '';
+    return `
+        <section class="sd-panel sd-traffic" aria-labelledby="service-traffic-title">
+            <h2 class="sd-section-title" id="service-traffic-title">${icon('chart')} مصرف ترافیک</h2>
+            <dl class="sd-traffic-metrics">
+                ${metric('مصرف‌شده', used)}
+                ${metric('حجم کل', total, unlimited)}
+                ${metric('باقی‌مانده', remaining, unlimited)}
+            </dl>
+            ${percent === null ? '' : `
+                <div class="progress" role="progressbar" aria-label="درصد مصرف ترافیک" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><span class="progress-fill ${pctClass}" style="width:${percent.toFixed(1)}%"></span></div>
+                <p class="sd-metric-note">${fmtNum(Math.round(percent))}٪ مصرف شده</p>`}
+            ${forecast}
+            ${incomplete ? '<p class="sd-metric-note">بخشی از اطلاعات مصرف در پاسخ اشتراک موجود نیست.</p>' : ''}
+        </section>`;
+}
+
+function displayDate(value, labels = []) {
+    const text = displayText(value);
+    const format = /^[1-9][0-9]{3}\/(0[1-9]|1[0-2])\/(0[1-9]|[12][0-9]|3[01])(?: ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])?$/;
+    return labels.includes(text) || format.test(normalizeDigits(text))
+        ? text : unavailableMetric;
+}
+
 export async function service(view, encodedUsername, encodedOrderId) {
+    if (!view.isConnected) return;
     const username = decodeURIComponent(encodedUsername || '');
-    const orderId = encodedOrderId ? decodeURIComponent(encodedOrderId) : undefined;
+    let orderId = encodedOrderId ? decodeURIComponent(encodedOrderId) : '';
 
     view.innerHTML = `
         <a href="#/services" class="page-back sd-back">
@@ -806,59 +863,70 @@ export async function service(view, encodedUsername, encodedOrderId) {
         </a>
 
         <article class="service-detail-page" aria-label="جزئیات اشتراک">
-            <p id="service-status" class="journey-status" role="status"></p>
+            <p id="service-status" class="journey-status" role="status" aria-atomic="true" tabindex="-1"></p>
             <div class="sd-body" id="service-body" aria-busy="true">
-                ${skeletonList(4)}
             </div>
         </article>
     `;
 
 
-    let info = null;
+    let read = 0;
     const $body = view.querySelector('#service-body');
     const status = view.querySelector('#service-status');
+    const isCurrent = id => id === read && $body.isConnected;
     async function loadAndRender(fresh = false) {
-        const restoreFocus = $body.contains(document.activeElement);
-        status.textContent = 'در حال دریافت جزئیات اشتراک…';
+        if (!$body.isConnected) return;
+        const id = ++read;
+        const restoreFocus = $body.contains(document.activeElement) || document.activeElement === status;
+        const mayReturnFocus = () => restoreFocus && (document.activeElement === status || document.activeElement === document.body);
+        status.textContent = fresh ? 'در حال به‌روزرسانی جزئیات اشتراک…' : 'در حال دریافت جزئیات اشتراک…';
+        if (restoreFocus) status.focus({ preventScroll: true });
         $body.setAttribute('aria-busy', 'true');
-        $body.innerHTML = skeletonList(4);
+        $body.innerHTML = `<div aria-hidden="true">${skeletonList(4)}</div>`;
+        let info;
         try {
-            const res = await call('service', { params: { username, order_id: info?.order_id || orderId, ...(fresh === true ? { fresh: '1' } : {}) } });
-            if (!$body.isConnected) return;
+            const params = { username, ...(orderId ? { order_id: orderId } : {}), ...(fresh ? { fresh: '1' } : {}) };
+            const res = await call('service', { params });
+            if (!isCurrent(id)) return;
             info = res?.obj;
+            // The detail endpoint returns the exact resolved order for both URL forms.
+            if (typeof info?.order_id !== 'string' || !info.order_id || (orderId && info.order_id !== orderId)) {
+                throw new Error('Invalid service detail result');
+            }
         } catch (err) {
-            if (!$body.isConnected) return;
-            const _msg = String(err.message || '');
-            const _isNational = _msg.indexOf('نت ملی') !== -1;
-            status.textContent = 'اطلاعات اشتراک دریافت نشد.';
+            if (!isCurrent(id)) return;
+            const sessionChanged = err?.code === 'SESSION_CHANGED';
+            const isNational = err?.status === 200 && displayText(err.message).includes('وضعیت نت ملی این پنل روشن است');
+            const title = isNational ? 'وضعیت نت ملی روشن است' : 'جزئیات اشتراک دریافت نشد';
+            const description = sessionChanged ? 'نشست شما تغییر کرده است. جزئیات را از فهرست اشتراک‌ها باز کنید.'
+                : isNational ? 'نمایش این اشتراک پس از خاموش‌شدن نت ملی پنل دوباره در دسترس خواهد بود.'
+                    : 'برای دریافت جزئیات همین اشتراک دوباره تلاش کنید.';
+            status.textContent = fresh ? 'به‌روزرسانی جزئیات اشتراک انجام نشد.' : 'اطلاعات اشتراک دریافت نشد.';
             $body.innerHTML = `
-                <div class="empty journey-feedback">
-                    ${icon(_isNational ? 'box' : 'alert', 'class="ico ico-xxl ' + (_isNational ? 'ico-muted' : 'ico-warn') + '"')}
-                    <h3>${_isNational ? 'وضعیت نت ملی روشن است' : 'دریافت اطلاعات با خطا روبرو شد'}</h3>
-                    <p class="muted">${escapeHtml(_msg)}</p>
-                    <button class="btn btn-ghost" type="button">تلاش مجدد</button>
+                <div class="empty journey-feedback sd-read-error">
+                    ${icon(isNational ? 'box' : 'alert', 'class="ico ico-xxl ' + (isNational ? 'ico-muted' : 'ico-warn') + '"')}
+                    <h2 tabindex="-1">${title}</h2>
+                    <p>${description}</p>
+                    ${sessionChanged ? '' : '<button class="btn btn-ghost" type="button">تلاش مجدد</button>'}
                 </div>
             `;
             const retry = $body.querySelector('button');
-            retry.addEventListener('click', () => loadAndRender(fresh));
-            if (restoreFocus && document.activeElement === document.body) retry.focus();
+            retry?.addEventListener('click', () => { if (isCurrent(id)) loadAndRender(fresh); });
+            if (mayReturnFocus()) (retry || $body.querySelector('h2')).focus();
             return;
         } finally {
-            $body.setAttribute('aria-busy', 'false');
+            if (isCurrent(id)) $body.setAttribute('aria-busy', 'false');
         }
-        if (!info) {
-            status.textContent = '';
-            $body.innerHTML = `
-                <div class="empty">
-                    ${icon('info', 'class="ico ico-xxl ico-muted"')}
-                    <h3>اطلاعاتی یافت نشد</h3>
-                </div>
-            `;
-            return;
+        orderId = info.order_id;
+        const session = getSession();
+        renderBody($body, info, username, (force = false) => {
+            if ($body.isConnected && isCurrentSession(session)) return loadAndRender(force);
+        });
+        status.textContent = fresh ? 'جزئیات اشتراک دریافت شد.' : '';
+        if (mayReturnFocus()) {
+            const target = fresh ? $body.querySelector('[data-action="update_info"]') : null;
+            (target || $body.querySelector('h1')).focus();
         }
-        status.textContent = '';
-        renderBody($body, info, username, loadAndRender);
-        if (restoreFocus && document.activeElement === document.body) $body.querySelector('h1').focus();
     }
 
     await loadAndRender();
@@ -868,44 +936,36 @@ function renderBody($body, info, username, reload) {
     setConfigUsername(info && info.username ? info.username : username, info && info.file_prefix, info?.order_id);
 
 
-    const isStock = info.is_stock === true
-        || info.total_traffic_gb === null
-        || info.total_traffic_gb === undefined;
-
+    const isStock = info.is_stock === true;
+    const isStale = info.data_stale === true;
     const isManual = String(info.panel_type || '') === 'Manualsale';
-
-    const used = Number(info.used_traffic_gb) || 0;
-    const total = Number(info.total_traffic_gb) || 0;
-    const remaining = Number(info.remaining_traffic_gb) || 0;
-    const usedBytes = Number.isFinite(Number(info.used_traffic_bytes)) ? Number(info.used_traffic_bytes) : used * Math.pow(1024, 3);
-    const totalBytes = Number.isFinite(Number(info.total_traffic_bytes)) ? Number(info.total_traffic_bytes) : total * Math.pow(1024, 3);
-    const remainingBytes = Number.isFinite(Number(info.remaining_traffic_bytes)) ? Number(info.remaining_traffic_bytes) : remaining * Math.pow(1024, 3);
-    const isUnlimited = total === 0;
-    const percent = trafficPercent(used, total);
-    let pctClass = '';
-    if (percent >= 85) pctClass = 'is-danger';
-    else if (percent >= 60) pctClass = 'is-warn';
-
-    const onlineLabel = info.online_at || '—';
-    const expiration = info.expiration_time || '—';
-    const lastUpdate = info.last_subscription_update || '—';
-
-    const st = serviceStatusBadge(info.status || info.invoice_status || 'active');
+    const onlineLabel = displayDate(info.online_at, ['آنلاین', 'آفلاین', 'متصل نشده']);
+    const expiration = displayDate(info.expiration_time, ['پس از اولین اتصال', 'نامحدود']);
+    const lastUpdate = displayDate(info.last_subscription_update);
+    const providerStatus = isStale ? '' : displayText(info.status).toLowerCase();
+    const knownStatus = /^(active|expired|end_of_time|limited|end_of_volume|sendedwarn|on_hold|send_on_hold|disabled|disablebyadmin|disabledn|deactivev)$/.test(providerStatus);
+    const st = serviceStatusBadge(knownStatus ? providerStatus : '');
     const statusBadge = st.badge;
     const statusText = st.text;
     const statusIcon = st.icon;
 
-    const disabled = Array.isArray(info.disabled_actions) ? new Set(info.disabled_actions) : new Set();
-
-
-    const visibleActions = ALL_ACTIONS.filter(a => !disabled.has(a.id) && (!!info.order_id || !info.ambiguous_username));
+    const disabled = !isStale && Array.isArray(info.disabled_actions)
+        && info.disabled_actions.every(action => typeof action === 'string' && action !== '')
+        ? new Set(info.disabled_actions) : null;
+    const visibleActions = disabled === null ? [] : ALL_ACTIONS.filter(a => !disabled.has(a.id)
+        && (a.id !== 'toggle_status' || knownStatus));
     const { connection: connectionActions, primary: primaryActions, extra: extraActions } = managementActionGroups(visibleActions);
-
-    const date = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tehran' });
-    const trend = info.traffic_forecast;
-    const forecast = Number(trend?.estimated_at) > 0 && Number(trend?.checked_at) > 0
-        ? `<p class="muted">برآورد اتمام حجم بر اساس مصرف اخیر ${escapeHtml(date.format(Number(trend.estimated_at) * 1000))} · دادهٔ ${escapeHtml(date.format(Number(trend.checked_at) * 1000))}</p>`
-        : '';
+    const outputs = Array.isArray(info.service_output) ? info.service_output.filter(o => o && typeof o.type === 'string') : [];
+    const shownOutputs = outputs.filter(o => {
+        const type = o.type.toLowerCase();
+        if (isStale) return type === 'link' && o.value === info.subscription_url && typeof o.value === 'string' && o.value !== '';
+        return disabled !== null && (type !== 'config' || !disabled.has('config'));
+    });
+    const ips = Array.isArray(info.ip_summary?.ips) ? info.ip_summary.ips.filter(ip => displayText(ip)) : [];
+    const devices = Array.isArray(info.hwid_info?.devices)
+        ? info.hwid_info.devices.filter(device => device && typeof device === 'object' && !Array.isArray(device)) : [];
+    const allowedUsers = displayText(info.allowed_users);
+    const displayCount = value => validCount(value) ? String(value) : unavailableMetric;
     $body.innerHTML = `
         <section class="sd-hero sd-panel ${statusBadge}" aria-label="مشخصات اشتراک">
             <div class="sd-hero-top"><span class="sd-hero-icon">${icon('globe')}</span><span class="sd-eyebrow">جزئیات اشتراک</span>
@@ -919,7 +979,7 @@ function renderBody($body, info, username, reload) {
             <p class="muted">نام پلن · ${escapeHtml(info.plan_label || info.product_name || '—')}</p>
         </section>
 
-        ${['on_hold', 'send_on_hold'].includes(info.status || info.Status) ? `
+        ${['on_hold', 'send_on_hold'].includes(providerStatus) ? `
         <details class="sd-panel">
             <summary>راهنمای اولین اتصال</summary>
             <ol><li>از دکمهٔ دریافت کانفیگ یا لینک اشتراک در همین صفحه استفاده کنید.</li>
@@ -933,24 +993,20 @@ function renderBody($body, info, username, reload) {
         </div>
         ` : ''}
 
-        ${isManual ? '' : (isStock ? `
+        ${isStock ? `
         <section class="sd-panel sd-stock">
             <p class="muted center" style="font-size:13px">
                 ${icon('box', 'class="ico ico-leading"')}
                 این اشتراک از انبار کانفیگ ارسال شده است؛ نمایش لحظه‌ای مصرف برای آن در دسترس نیست.
             </p>
         </section>
-        ` : `
-        <section class="sd-panel sd-traffic">
-            <div class="row-spread">
-                <span class="kv-label">${icon('chart')} مصرف ترافیک</span>
-                <span class="sd-traffic-value" dir="ltr">${escapeHtml(fmtBytes(usedBytes))} <span>/ ${escapeHtml(isUnlimited ? '∞' : fmtBytes(totalBytes))}</span></span>
-            </div>
-            <div class="progress"${isUnlimited ? '' : ` role="progressbar" aria-label="درصد مصرف ترافیک" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"`}><span class="progress-fill ${pctClass}" style="width:${percent.toFixed(1)}%"></span></div>
-            ${forecast}
-            <div class="sd-traffic-foot"><span>باقی‌مانده: <b>${escapeHtml(isUnlimited ? 'نامحدود' : fmtBytes(remainingBytes))}</b></span>${isUnlimited ? '' : `<span>${fmtNum(Math.round(percent))}٪ مصرف شده</span>`}</div>
-        </section>
-        `)}
+        ` : isStale ? `
+        <section class="sd-panel sd-read-notice">
+            <h2 class="sd-section-title">اطلاعات پنل در دسترس نیست</h2>
+            ${shownOutputs.length ? '<p class="sd-metric-note">لینک ذخیره‌شده را در بخش دریافت اتصال می‌بینید.</p>' : ''}
+        </section>` : isManual ? '' : renderTraffic(info)}
+        ${disabled === null && !isStale ? `
+        <p class="sd-metric-note sd-read-notice">گزینه‌های مدیریت اشتراک در پاسخ سرور مشخص نشده‌اند.</p>` : ''}
 
         ${visibleActions.length > 0 ? `
         <section class="sd-management" aria-labelledby="service-management-title">
@@ -969,25 +1025,25 @@ function renderBody($body, info, username, reload) {
             <h2 class="sd-section-title">اطلاعات اتصال</h2>
             <div class="kv">
                 <span class="kv-label">${icon('calendar')} تاریخ انقضا</span>
-                <span class="kv-value">${escapeHtml(expiration)}</span>
+                <span class="kv-value">${escapeHtml(isStale ? unavailableMetric : expiration)}</span>
             </div>
-            ${isStock ? '' : `
+            ${isStock || isStale ? '' : `
             <div class="kv">
                 <span class="kv-label">${icon('online')} آخرین آنلاین</span>
                 <span class="kv-value">${escapeHtml(onlineLabel)}</span>
             </div>
-            ${info.allowed_users ? `
+            ${info.allowed_users != null ? `
             <div class="kv">
                 <span class="kv-label">${icon('users')} تعداد کاربر مجاز</span>
-                <span class="kv-value">${escapeHtml(info.allowed_users)}</span>
+                <span class="kv-value">${escapeHtml(allowedUsers || unavailableMetric)}</span>
             </div>
             ` : ''}
             ${info.ip_summary ? `
             <div class="kv">
                 <span class="kv-label">${icon('globe')} تعداد IP مشاهده‌شده</span>
-                <span class="kv-value">${escapeHtml(String(info.ip_summary.count))}</span>
+                <span class="kv-value">${displayCount(info.ip_summary.count)}</span>
             </div>
-            ${(info.ip_summary.ips || []).map((ip) => `
+            ${ips.map((ip) => `
             <div class="kv">
                 <span class="kv-label">${icon('pin')} IP متصل</span>
                 <span class="kv-value mono">${escapeHtml(ip)}</span>
@@ -997,12 +1053,12 @@ function renderBody($body, info, username, reload) {
             ${info.hwid_info ? `
             <div class="kv">
                 <span class="kv-label">${icon('mobileDevice')} دستگاه‌های متصل</span>
-                <span class="kv-value">${escapeHtml(String(info.hwid_info.used))} از ${escapeHtml(String(info.hwid_info.limit))} دستگاه</span>
+                <span class="kv-value">${displayCount(info.hwid_info.used)} از ${displayCount(info.hwid_info.limit)} دستگاه</span>
             </div>
-            ${(info.hwid_info.devices || []).map((d) => `
+            ${devices.map((d) => `
             <div class="kv" style="flex-wrap:wrap;row-gap:4px">
                 <span class="kv-label" style="flex:1 1 auto;min-width:0">${icon('mobileDevice')} ${escapeHtml(d.device_os ? (d.device_model ? `${d.device_os} (${d.device_model})` : d.device_os) : 'نامشخص')}</span>
-                <span class="kv-value muted mono" style="font-size:12px;flex:0 0 auto;white-space:nowrap">${d.last_seen ? `آخرین اتصال: ${escapeHtml(d.last_seen)}` : '—'}</span>
+                <span class="kv-value muted mono" style="font-size:12px;flex:0 0 auto">آخرین اتصال: ${escapeHtml(displayDate(d.last_seen))}</span>
             </div>
             `).join('')}
             ` : ''}
@@ -1021,20 +1077,12 @@ function renderBody($body, info, username, reload) {
         ${info.order_id ? `<a class="btn btn-outline mt-sm" href="#/tickets/new/${encodeURIComponent(info.order_id)}">${icon('shield')} تیکت برای این اشتراک</a>` : ''}
     `;
     const $cfgHost = $body.querySelector('#service-config-host');
-    const outputs = Array.isArray(info.service_output) ? info.service_output : [];
-    if (outputs.length === 0) {
-        $cfgHost.innerHTML = `<div class="muted center mono" style="font-size:12px">کانفیگی برای نمایش وجود ندارد</div>`;
-    } else {
-        const shownOutputs = disabled.has('config')
-            ? outputs.filter((o) => String(o?.type || '').toLowerCase() !== 'config')
-            : outputs;
-        $cfgHost.innerHTML = shownOutputs.length === 0
-            ? `<div class="muted center mono" style="font-size:12px">کانفیگی برای نمایش وجود ندارد</div>`
-            : shownOutputs.map((o) => renderOutput({ ...o, isManual: isManual || isStock, compact: true })).join('');
-    }
+    $cfgHost.innerHTML = shownOutputs.length === 0
+        ? `<div class="muted center mono" style="font-size:12px">کانفیگی برای نمایش وجود ندارد</div>`
+        : shownOutputs.map((o) => renderOutput({ ...o, isManual: isManual || isStock, compact: true })).join('');
 
-    const hasLinkConfigs = outputs.some((o) => String(o?.type || '').toLowerCase() === 'config');
-    if (String(info.panel_type || '') === 'pasarguard' && !isStock && hasLinkConfigs && !disabled.has('config')) {
+    const hasLinkConfigs = shownOutputs.some(o => o.type.toLowerCase() === 'config');
+    if (info.panel_type === 'pasarguard' && !isStock && hasLinkConfigs) {
         $cfgHost.insertAdjacentHTML('beforeend', clientFormatCardHtml());
         bindClientFormatCard($cfgHost, username, info.order_id);
     }
@@ -1057,7 +1105,7 @@ function renderBody($body, info, username, reload) {
     if ($grid) {
         $grid.addEventListener('click', (e) => {
             const btn = e.target.closest('[data-action]');
-            if (!btn || btn.disabled) return;
+            if (!btn?.isConnected || btn.disabled) return;
             const actionId = btn.dataset.action;
             hapticImpact('light');
             $panel.removeAttribute('role');
@@ -1104,7 +1152,6 @@ function handleAction(actionId, info, username, $body, reload, btn, noteDraft) {
             return;
         case 'update_info':
             $panel.innerHTML = '';
-            toast('در حال به‌روزرسانی…', 'info', 1200);
             reload(true);
             return;
         case 'note':
@@ -1446,7 +1493,7 @@ function renderNotePanel($panel, info, username, reload, draft) {
 
 
 function renderToggleStatusPanel($panel, info, username, reload) {
-    const isActive = String(info.status || '').toLowerCase() === 'active';
+    const isActive = displayText(info.status).toLowerCase() === 'active';
     const willBecome = isActive ? 'غیرفعال' : 'فعال';
     const cta = isActive ? 'تأیید و غیرفعال کردن' : 'تأیید و فعال کردن';
     const ico = isActive ? 'power' : 'online';
