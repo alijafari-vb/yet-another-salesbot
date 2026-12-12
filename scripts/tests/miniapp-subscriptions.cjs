@@ -325,6 +325,11 @@ const server = createServer(async (request, response) => {
         } else if (action === 'service') {
             payload = { ...subscription, display_username: name, status: 'active', product_name: 'Stored plan',
                 panel_type: 'rebecca', is_stock: false, total_traffic_gb: 1, used_traffic_gb: 0.5, remaining_traffic_gb: 0.5,
+                traffic_evidence_v1: {
+                    usage: { state: 'known', bytes: '536870912' },
+                    quota: { state: 'known', bytes: '1073741824' },
+                    remaining: { state: 'known', bytes: '536870912' },
+                },
                 order_id: data.order_id ?? 'my-order', disabled_actions: [], ambiguous_username: true, warning_days: 3, warning_gb: 2 };
             if (scenario.has('experience-restricted')) payload.disabled_actions = ['config', 'subscription', 'refund'];
         } else if (action === 'service_simple_action' && data.action === 'toggle_status') {
@@ -1517,8 +1522,9 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
-        if (process.env.EXP038_DETAIL_ONLY) {
-            await testServiceDetailEvidence(browser, origin, process.env.EXP038_DETAIL_ONLY);
+        const detailMode = process.env.EXP039_DETAIL_ONLY || process.env.EXP038_DETAIL_ONLY;
+        if (detailMode) {
+            await testServiceDetailEvidence(browser, origin, detailMode);
             return;
         }
         if (process.env.EXP035_PWA_ONLY === '1') {
