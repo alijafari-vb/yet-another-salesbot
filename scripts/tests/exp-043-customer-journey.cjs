@@ -176,6 +176,15 @@ async function recovery(browser, origin) {
         assert.equal(byAction(trace, 'purchase').length, 1);
     });
 
+    await fixture(browser, origin, { purchase: refusal(409, { code: 'price_changed', price: false }) }, async (page, trace) => {
+        await page.locator('[data-id="fx-a"]').click();
+        await page.locator('#do-purchase').press('Enter');
+        await confirm(page, 1);
+        await page.getByText('مبلغ جدید سفارش دریافت نشد.').waitFor();
+        assert.equal(await page.locator('#buy-price').textContent(), '52,000 تومان');
+        assert.equal(byAction(trace, 'purchase').length, 1);
+    });
+
     const late = hold();
     const pending = hold();
     await fixture(browser, origin, { purchase: () => late.promise, pending_payments: () => pending.promise }, async (page, trace) => {

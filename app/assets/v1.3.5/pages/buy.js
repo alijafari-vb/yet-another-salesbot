@@ -58,6 +58,11 @@ export function paymentOrderId(value) {
     return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
 }
 
+export function validJourneyAmount(value) {
+    return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== ''))
+        && Number.isFinite(Number(value)) && Number(value) >= 0;
+}
+
 export function isPaymentInstructions(methodId, result) {
     if (result?.kind === 'url') {
         return Boolean(result.url) || (['rialit', 'tetraminator'].includes(methodId) && Boolean(paymentOrderId(result.order_id)));
@@ -867,8 +872,7 @@ export async function buy(view) {
                         time_days: String(draft.customService.time_days), discount_code: discountCode,
                     } });
                     if (!isCurrent()) return;
-                    if (quoted?.obj?.price == null || quoted.obj.price === '' || !Number.isFinite(Number(quoted.obj.price))
-                        || Number(quoted.obj.price) < 0) throw new Error('مبلغ سفارش دریافت نشد.');
+                    if (!validJourneyAmount(quoted?.obj?.price)) throw new Error('مبلغ سفارش دریافت نشد.');
                     p.price = Number(quoted.obj.price);
                     p.fx_quote = quoted.obj.fx_quote || '';
                     p.price_per_gb = quoted.obj.price_per_gb;
@@ -884,6 +888,10 @@ export async function buy(view) {
                 }
             }
 
+            if (!validJourneyAmount(p.price)) {
+                review.setPhase('quote-error');
+                return;
+            }
             review.setPhase('confirming');
             const confirmationSession = getSession();
             const connectionLimit = p.custom && p.ip_limit > 0 ? `\nسقف IP هم‌زمان: ${planNumber.format(p.ip_limit)}` : '';
@@ -970,8 +978,7 @@ export async function buy(view) {
                 if (err.status === 409 && data.obj && data.obj.code === 'price_changed') {
                     pending(false);
                     lock(false);
-                    if (data.obj.price == null || data.obj.price === '' || !Number.isFinite(Number(data.obj.price))
-                        || Number(data.obj.price) < 0) {
+                    if (!validJourneyAmount(data.obj.price)) {
                         review.setPhase('purchase-error');
                         toast('مبلغ جدید سفارش دریافت نشد.', 'error');
                         return;

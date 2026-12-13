@@ -10,7 +10,8 @@ import { icon } from '../icons.js?v=0.0.52';
 import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
 import { renderMethodCard, handleInitResult, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
 import {
-    writeOutcomeUnknown, writeReference, paymentOrderId, isPaymentInstructions, renderJourneyOutcome, resolveJourneyWalletChoice,
+    writeOutcomeUnknown, writeReference, paymentOrderId, validJourneyAmount, isPaymentInstructions,
+    renderJourneyOutcome, resolveJourneyWalletChoice,
 } from './buy.js?v=0.0.78';
 
 const ALL_ACTIONS = [
@@ -2050,6 +2051,10 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload, sto
             if (!pobj || (pobj.payable == null && pobj.pricing?.price == null && typeof pobj.text !== 'string')) {
                 throw new Error('پیش‌نمایش تمدید دریافت نشد.');
             }
+            const price = pobj.payable ?? pobj.pricing?.price ?? basePrice;
+            if (!validJourneyAmount(price) || (pobj.pricing && !validJourneyAmount(pobj.pricing.price))) {
+                throw new Error('مبلغ تمدید دریافت نشد.');
+            }
             if ($preview) $preview.textContent = String(pobj.text || '');
             if (choice.code === '__custom__' && pobj.pricing) {
                 choice.price = basePrice = Number(pobj.pricing.price);
@@ -2058,8 +2063,6 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload, sto
                 choice.duration_pricing = pobj.pricing.mode === 'duration';
                 if (choice.duration_pricing && $preview) $preview.textContent += `\n${choice.time_days} روز · ${choice.volume_gb} گیگ · ${fmtNum(choice.price_per_gb)} تومان به ازای هر گیگ`;
             }
-            const price = pobj.payable ?? pobj.pricing?.price ?? basePrice;
-            if (price === '' || !Number.isFinite(Number(price)) || Number(price) < 0) throw new Error('مبلغ تمدید دریافت نشد.');
             payable = Number(price);
             if ($amount) $amount.textContent = `${fmtNum(payable)} تومان`;
             if (pobj.renewal_reward > 0 && $preview) {
@@ -2177,6 +2180,13 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload, sto
             const fxObj = err && err.data && err.data.obj;
             if (err && err.status === 409 && fxObj && fxObj.code === 'price_changed') {
                 attempts.delete(orderId);
+                if (!validJourneyAmount(fxObj.price)) {
+                    setBusy(false);
+                    $btn.disabled = true;
+                    $label.textContent = old;
+                    $preview.textContent = 'مبلغ جدید تمدید دریافت نشد. پلن را دوباره انتخاب کنید.';
+                    return;
+                }
                 choice.price = Number(fxObj.price || choice.price || 0);
                 choice.fx_quote = fxObj.fx_quote || '';
                 toast(`${err.message || ''} مبلغ جدید: ${fmtNum(choice.price)} تومان`, 'warn', 7000);
