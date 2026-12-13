@@ -48,12 +48,13 @@ final class UserDirectory
         }
 
         $pg = \Faoxima\Admin\Web\Support\Pagination::fx_paginate($pdo, "SELECT COUNT(*) FROM user WHERE $userWhereSql", $userParams, 5);
-        $query = $pdo->prepare("SELECT * FROM user WHERE $userWhereSql ORDER BY $userOrderSql LIMIT :perPage OFFSET :offset");
+        $query = $pdo->prepare("SELECT id, username, number, Balance, affiliatescount, User_Status
+            FROM user WHERE $userWhereSql ORDER BY $userOrderSql LIMIT :perPage OFFSET :offset");
         foreach ($userParams as $k => $v) $query->bindValue($k, $v, PDO::PARAM_STR);
         $query->bindValue(':perPage', $pg['perPage'], PDO::PARAM_INT);
         $query->bindValue(':offset', $pg['offset'], PDO::PARAM_INT);
         $query->execute();
-        $listusers = $query->fetchAll();
+        $listusers = $query->fetchAll(PDO::FETCH_ASSOC);
         return [$pg, $listusers];
     }
 }
