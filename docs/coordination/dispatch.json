@@ -7502,6 +7502,10 @@
         {
           "path": "docs/coordination/handoffs/PLAT-029.md",
           "status": "A"
+        },
+        {
+          "path": "scripts/tests/admin-ux-workflows.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/PLAT-029.md",
@@ -7509,5 +7513,5 @@
       "peer": "A4"
     }
   ],
-  "note": "Owner explicitly confirmed A3 availability on 2026-12-14. Preserve existing CORE-040, REL-040, EXP-040 ready cards and scopes unchanged. PLAT-029 independently ready only after protected SETUP-036 merge. Fixed roadmap 24.19%. No release authority."
+  "note": "Owner explicitly confirmed A3 availability on 2026-12-14. Preserve existing CORE-040, REL-040, EXP-040 ready cards and scopes unchanged. PLAT-029 independently ready only after protected SETUP-036 merge. Fixed roadmap 24.19%. No release authority. SETUP-037: PLAT-029 fixture-only scope correction; owner confirmed manual-sales hierarchy and stable provider identity as V1 priorities. Other ready tasks unchanged."
 }
