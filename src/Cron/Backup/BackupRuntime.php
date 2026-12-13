@@ -226,7 +226,7 @@ final class BackupRuntime
         $complete = false;
         $ownsSnapshot = false;
         try {
-            $header = sprintf("-- Database: `%s`\n-- Generated at: %s\n\nSET FOREIGN_KEY_CHECKS=0;\n\n", $databaseName, date('c'));
+            $header = sprintf("-- Database: `%s`\n-- Generated at: %s\n\n", str_replace(["\r", "\n"], '?', $databaseName), date('c'));
             self::writeDumpChunk($handle, $header);
 
             // START TRANSACTION would implicitly commit an existing transaction.
@@ -244,19 +244,39 @@ final class BackupRuntime
             }
 
             self::checkDumpDeadline($deadline);
+            $context = $pdo->query('SELECT DATABASE() AS schema_name, CURRENT_USER() AS definer,
+                @@collation_database AS database_collation, @@character_set_results AS result_charset')->fetch(PDO::FETCH_ASSOC);
+            if (!is_array($context) || $context['schema_name'] !== $databaseName || !self::hasSchemaTriggerAccess($pdo, $databaseName)) {
+                throw new RuntimeException('backup_trigger_visibility_unverified');
+            }
+            $triggers = self::snapshotTriggers($pdo, $context, $deadline);
+            if ($triggers !== []) {
+                // Require the original context before changing the destination. The scalar query must return one row.
+                $identity = bin2hex($context['definer']);
+                $collation = $context['database_collation'];
+                $guard = "-- Require the original trigger definer and database collation.\n"
+                    . "SET @fx_backup_trigger_guard = (SELECT 1 UNION ALL SELECT 1 WHERE BINARY CURRENT_USER() <> 0x{$identity}"
+                    . " OR BINARY @@collation_database <> '{$collation}');\nSET @fx_backup_trigger_guard = NULL;\n\n";
+                self::writeDumpChunk($handle, $guard);
+            }
+            self::writeDumpChunk($handle, "SET FOREIGN_KEY_CHECKS=0;\n\n");
+
             $tablesStmt = $pdo->query('SHOW TABLES');
+            $dumpedTables = [];
             while ($tableRow = $tablesStmt->fetch(PDO::FETCH_NUM)) {
                 self::checkDumpDeadline($deadline);
                 $tableName = $tableRow[0];
-                $createStmt = $pdo->query("SHOW CREATE TABLE `{$tableName}`");
+                $quotedTable = '`' . str_replace('`', '``', $tableName) . '`';
+                $createStmt = $pdo->query("SHOW CREATE TABLE {$quotedTable}");
                 $createData = $createStmt->fetch(PDO::FETCH_ASSOC);
                 if (!isset($createData['Create Table'])) {
                     continue;
                 }
-                self::writeDumpChunk($handle, "DROP TABLE IF EXISTS `{$tableName}`;\n");
+                $dumpedTables[$tableName] = true;
+                self::writeDumpChunk($handle, "DROP TABLE IF EXISTS {$quotedTable};\n");
                 self::writeDumpChunk($handle, $createData['Create Table'] . ";\n\n");
                 self::checkDumpDeadline($deadline);
-                $dataStmt = $pdo->query("SELECT * FROM `{$tableName}`");
+                $dataStmt = $pdo->query("SELECT * FROM {$quotedTable}");
                 $rowCount = 0;
                 while ($row = $dataStmt->fetch(PDO::FETCH_ASSOC)) {
                     if (($rowCount % 100) === 0) {
@@ -274,8 +294,8 @@ final class BackupRuntime
                         }
                     }
                     $insertLine = sprintf(
-                        "INSERT INTO `%s` (%s) VALUES (%s);\n",
-                        $tableName,
+                        "INSERT INTO %s (%s) VALUES (%s);\n",
+                        $quotedTable,
                         implode(', ', $columns),
                         implode(', ', $values)
                     );
@@ -287,14 +307,25 @@ final class BackupRuntime
             if (!$pdo->inTransaction()) {
                 throw new RuntimeException('Backup snapshot ended before the dump was complete');
             }
+            if (!self::hasSchemaTriggerAccess($pdo, $databaseName)
+                || self::snapshotTriggers($pdo, $context, $deadline) !== $triggers) {
+                throw new RuntimeException('backup_trigger_snapshot_changed');
+            }
             self::writeDumpChunk($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
+            self::writeTriggers($handle, $triggers, $dumpedTables, $deadline);
             if (!@fflush($handle) || !@fclose($handle)) {
                 throw new RuntimeException('Backup dump could not be flushed and closed');
             }
             self::checkDumpDeadline($deadline);
             $complete = true;
         } catch (Throwable $throwable) {
-            self::logMessage('ERROR', 'Backup dump failed', ['exception_class' => $throwable::class]);
+            $failure = ['exception_class' => $throwable::class];
+            $reason = $throwable->getMessage();
+            if (in_array($reason, ['backup_trigger_visibility_unverified', 'backup_trigger_metadata_unsupported',
+                'backup_trigger_snapshot_changed', 'backup_trigger_table_missing'], true)) {
+                $failure['reason'] = $reason;
+            }
+            self::logMessage('ERROR', 'Backup dump failed', $failure);
         } finally {
             unset($dataStmt, $createStmt, $tablesStmt);
             if ($ownsSnapshot) {
@@ -319,6 +350,124 @@ final class BackupRuntime
             }
         }
         return $complete;
+    }
+
+    private static function hasSchemaTriggerAccess(PDO $pdo, string $schema): bool
+    {
+        // SHOW TRIGGERS and information_schema hide entries without TRIGGER. Establish direct coverage first.
+        $grants = $pdo->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN);
+        $quoted = '`' . str_replace('`', '``', $schema) . '`.*';
+        $escaped = '`' . str_replace(['`', '_', '%'], ['``', '\\_', '\\%'], $schema) . '`.*';
+        $global = false;
+        $schemaGrants = [];
+        foreach ($grants as $grant) {
+            if (str_starts_with($grant, 'REVOKE ')) {
+                // Partial revokes can make a global grant ineffective. Leave these accounts unverified.
+                return false;
+            }
+            if (preg_match('/\AGRANT ([A-Z0-9_, ]+) ON (\*\.\*|`(?:[^`]|``)+`\.\*) TO /D', $grant, $matches) !== 1) {
+                continue;
+            }
+            $privileges = explode(', ', $matches[1]);
+            $allows = in_array('ALL PRIVILEGES', $privileges, true) || in_array('TRIGGER', $privileges, true);
+            if ($matches[2] === '*.*') {
+                $global = $global || $allows;
+            } else {
+                $schemaGrants[$matches[2]] = $allows;
+            }
+        }
+        if ($global || $schemaGrants === []) {
+            return $global;
+        }
+
+        $partial = $pdo->query("SHOW GLOBAL VARIABLES LIKE 'partial_revokes'")->fetch(PDO::FETCH_NUM);
+        $patternsEnabled = $partial === false || $partial[1] === 'OFF';
+        $like = $patternsEnabled ? $pdo->prepare('SELECT CAST(? AS BINARY) LIKE CAST(? AS BINARY) ESCAPE 0x5C') : null;
+        $covered = false;
+        foreach ($schemaGrants as $scope => $allows) {
+            $applies = in_array($scope, [$quoted, $escaped], true);
+            if (!$applies && $like !== null && preg_match('/\A[\x20-\x7e]+\z/D', $schema) === 1) {
+                $pattern = str_replace('``', '`', substr($scope, 1, -3));
+                $like->execute([$schema, $pattern]);
+                $applies = (int) $like->fetchColumn() === 1;
+            }
+            if ($applies) {
+                // Multiple matching grants can be precedence-sensitive. Require coverage from all matches.
+                if (!$allows) {
+                    return false;
+                }
+                $covered = true;
+            }
+        }
+        return $covered;
+    }
+
+    private static function snapshotTriggers(PDO $pdo, array $context, float $deadline): array
+    {
+        self::checkDumpDeadline($deadline);
+        $triggers = $pdo->query('SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_ORDER, DEFINER
+            FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE()
+            ORDER BY BINARY EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER')
+            ->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($triggers as &$trigger) {
+            self::checkDumpDeadline($deadline);
+            $name = str_replace('`', '``', $trigger['TRIGGER_NAME']);
+            $details = $pdo->query("SHOW CREATE TRIGGER `{$name}`")->fetch(PDO::FETCH_ASSOC);
+            $statement = $details['SQL Original Statement'] ?? null;
+            if ($trigger['DEFINER'] !== $context['definer'] || $context['result_charset'] !== 'utf8mb4'
+                || ($details['Database Collation'] ?? null) !== $context['database_collation']
+                || preg_match('/\A[a-z0-9_]+\z/D', $context['database_collation']) !== 1
+                || ($details['character_set_client'] ?? null) !== 'utf8mb4'
+                || preg_match('/\Autf8mb4_[a-z0-9_]+\z/D', $details['collation_connection'] ?? '') !== 1
+                || preg_match('/\A[A-Z0-9_,]*\z/D', $details['sql_mode'] ?? ' ') !== 1
+                || !is_string($statement) || preg_match('//u', $statement) !== 1
+                || !self::hasUnqualifiedTriggerHeader($statement, $trigger)) {
+                throw new RuntimeException('backup_trigger_metadata_unsupported');
+            }
+            unset($details['Created']);
+            $trigger['definition'] = $details;
+        }
+        unset($trigger);
+        return $triggers;
+    }
+
+    private static function hasUnqualifiedTriggerHeader(string $statement, array $trigger): bool
+    {
+        // Replay in the destination schema, never an explicitly qualified source trigger or subject table.
+        $namePattern = static function (string $name): string {
+            $quoted = '`' . preg_quote(str_replace('`', '``', $name), '~') . '`';
+            return preg_match('/\A[a-z0-9_]+\z/iD', $name) === 1 ? '(?:' . $quoted . '|' . preg_quote($name, '~') . ')' : $quoted;
+        };
+        $name = $namePattern($trigger['TRIGGER_NAME']);
+        $table = $namePattern($trigger['EVENT_OBJECT_TABLE']);
+        $account = '`(?:[^`]|``)*`\s*@\s*`(?:[^`]|``)*`';
+        return preg_match("~\\ACREATE\\s+DEFINER\\s*=\\s*$account\\s+TRIGGER\\s+$name\\s+(BEFORE|AFTER)"
+            . "\\s+(INSERT|UPDATE|DELETE)\\s+ON\\s+$table\\s+FOR\\s+EACH\\s+ROW\\b(?!\\s+(?:FOLLOWS|PRECEDES)\\b)~iD", $statement) === 1;
+    }
+
+    private static function writeTriggers($handle, array $triggers, array $dumpedTables, float $deadline): void
+    {
+        if ($triggers === []) {
+            return;
+        }
+        self::writeDumpChunk($handle, "\n-- Install triggers after the rows, so import cannot replay their side effects.\n"
+            . "SET @fx_backup_sql_mode = @@SESSION.sql_mode, @fx_backup_charset = @@SESSION.character_set_client,"
+            . " @fx_backup_collation = @@SESSION.collation_connection;\n");
+        foreach ($triggers as $trigger) {
+            self::checkDumpDeadline($deadline);
+            if (!isset($dumpedTables[$trigger['EVENT_OBJECT_TABLE']])) {
+                throw new RuntimeException('backup_trigger_table_missing');
+            }
+            $definition = $trigger['definition'];
+            $mode = $definition['sql_mode'];
+            $collation = $definition['collation_connection'];
+            $statement = rtrim($definition['SQL Original Statement']);
+            self::writeDumpChunk($handle, "SET SESSION sql_mode = '{$mode}', SESSION character_set_client = 'utf8mb4',"
+                . " SESSION collation_connection = '{$collation}';\n" . rtrim($statement, ';') . ";\n");
+        }
+        self::writeDumpChunk($handle, "SET SESSION sql_mode = @fx_backup_sql_mode, SESSION character_set_client = @fx_backup_charset,"
+            . " SESSION collation_connection = @fx_backup_collation;\n"
+            . "SET @fx_backup_sql_mode = NULL, @fx_backup_charset = NULL, @fx_backup_collation = NULL;\n");
     }
 
     private static function checkDumpDeadline(float $deadline): void

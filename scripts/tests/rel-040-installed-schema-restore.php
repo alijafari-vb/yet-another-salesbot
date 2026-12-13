@@ -245,7 +245,8 @@ REGEX;
 
 function triggers(PDO $pdo): array
 {
-    return $pdo->query("SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT
+    return $pdo->query("SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, ACTION_ORDER,
+            DEFINER, SQL_MODE, CHARACTER_SET_CLIENT, COLLATION_CONNECTION, DATABASE_COLLATION, ACTION_STATEMENT
         FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() ORDER BY BINARY TRIGGER_NAME")
         ->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
 }
@@ -288,6 +289,8 @@ function restoreFixture(PDO $pdo, string $archive, string $json, string $signatu
 {
     requireFixture(isEmpty($pdo), 'Restore target must start empty.');
     $sql = verifiedSql($archive, $json, $signature, $public);
+    $sessionQuery = 'SELECT @@session.sql_mode, @@session.character_set_client, @@session.collation_connection';
+    $initial = $pdo->query($sessionQuery)->fetch();
     $started = hrtime(true);
     $import = $pdo->query($sql);
     try {
@@ -298,6 +301,7 @@ function restoreFixture(PDO $pdo, string $archive, string $json, string $signatu
         $import->closeCursor();
     }
     requireFixture($pdo->query('SELECT @@session.foreign_key_checks')->fetchColumn() === '1', 'Import left foreign-key checks disabled.');
+    requireFixture($pdo->query($sessionQuery)->fetch() === $initial, 'Import left a changed session SQL mode or character context.');
     return hrtime(true) - $started;
 }
 
@@ -354,7 +358,58 @@ function elapsedMs(int $nanos): float
     return round($nanos / 1e6, 1);
 }
 
-function installedRestore(string $root, string $work, array $source, array $target): array
+function addOrderProbes(PDO $pdo): void
+{
+    [$mode, $collation] = $pdo->query('SELECT @@SESSION.sql_mode, @@SESSION.collation_connection')->fetch(PDO::FETCH_NUM);
+    $pdo->exec("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', SESSION collation_connection = 'utf8mb4_bin'");
+    try {
+        $pdo->exec("CREATE TRIGGER a_rel041_second BEFORE INSERT ON card_number
+            FOR EACH ROW BEGIN SET NEW.namecard = CONCAT(NEW.namecard, '|دوم'); END");
+        // Make action order differ from alphabetical order and creation order.
+        $pdo->exec("CREATE TRIGGER z_rel041_first BEFORE INSERT ON card_number
+            FOR EACH ROW PRECEDES a_rel041_second BEGIN SET NEW.namecard = CONCAT(NEW.namecard, '|é'); END");
+    } finally {
+        $pdo->exec('SET SESSION sql_mode = ' . $pdo->quote($mode) . ', SESSION collation_connection = ' . $pdo->quote($collation));
+    }
+}
+
+function verifyPostRestoreOrder(PDO $pdo): void
+{
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec("INSERT INTO card_number (id, cardnumber, namecard) VALUES (5000, 'rel041-probe', 'fixture')");
+        requireFixture($pdo->query('SELECT namecard FROM card_number WHERE id = 5000')->fetchColumn() === 'fixture|é|دوم',
+            'Restored trigger order or non-ASCII SQL changed the action.');
+    } finally {
+        $pdo->rollBack();
+    }
+}
+
+function expectDumpFailure(PDO $pdo, string $schema, string $file, string $reason, string $logFile): void
+{
+    $before = is_file($logFile) ? filesize($logFile) : 0;
+    requireFixture(!BackupRuntime::createSqlDump($pdo, $schema, $file, microtime(true) + 15)
+        && !file_exists($file) && !$pdo->inTransaction(), 'Unsafe trigger capture left a dump or transaction.');
+    $log = file_get_contents($logFile, false, null, $before, 8192);
+    requireFixture(is_string($log) && str_contains($log, $reason), 'Unsafe trigger capture did not report the expected reason.');
+}
+
+function expectImportGuard(PDO $pdo, string $archive, string $json, string $signature, string $public): void
+{
+    try {
+        restoreFixture($pdo, $archive, $json, $signature, $public);
+    } catch (PDOException $error) {
+        $code = (int) ($error->errorInfo[1] ?? 0);
+        $empty = isEmpty($pdo);
+        $foreignKeys = $pdo->query('SELECT @@session.foreign_key_checks')->fetchColumn();
+        requireFixture($code === 1242 && $empty && $foreignKeys === '1',
+            "Wrong trigger context was not rejected before any import changes ($code).");
+        return;
+    }
+    throw new RuntimeException('Import accepted an incompatible trigger context.');
+}
+
+function installedRestore(string $root, string $work, array $source, array $target, array $observer, PDO $admin): array
 {
     global $logFilePath;
     $started = hrtime(true);
@@ -368,6 +423,24 @@ function installedRestore(string $root, string $work, array $source, array $targ
 
     $pdo = connectFixture($source);
     $restore = connectFixture($target, true);
+    $installed = triggers($pdo);
+    $expectedTriggers = expectedInstalledTriggers($pdo);
+    if ($installed === []) {
+        // With binary logging and an untrusted trigger creator, even a schema-local TRIGGER grant is insufficient.
+        $settings = $pdo->query('SELECT @@global.log_bin AS binary_log, @@global.log_bin_trust_function_creators AS trusted')->fetch();
+        $installerLog = @file_get_contents($stage . '/error_log', false, null, 0, 262144);
+        requireFixture($settings === ['binary_log' => '1', 'trusted' => '0'] && is_string($installerLog)
+            && preg_match('/\[table\.php activity setup\].*\b1419\b/', $installerLog) === 1,
+            'Installer did not create its expected activity triggers and the fixture did not establish the binary-log restriction.');
+        requireFixture(isEmpty($restore), 'Binary-log restriction was reported after modifying the target.');
+        return [
+            'php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
+            'status' => 'blocked', 'gaps' => ['activity_triggers_not_installed_due_to_binary_log_privileges'],
+            'expected_installed_triggers' => count($expectedTriggers), 'backup_attempted' => false, 'restore_attempted' => false,
+        ];
+    }
+    requireFixture(array_keys($installed) === $expectedTriggers, 'Installed activity trigger set is incomplete.');
+    addOrderProbes($pdo);
     seedInstalledSchema($pdo);
     $rows = selectedRows($pdo);
     $expectedCounts = ['user' => 1, 'invoice' => 1, 'checkout_order' => 2, 'Payment_report' => 1, 'wallet_ledger' => 1,
@@ -380,22 +453,13 @@ function installedRestore(string $root, string $work, array $source, array $targ
         && bin2hex($rows['admin_subscription_notes'][0]['owner_id']) === '414200ff',
         'Installed source disagrees with the literal synthetic values.');
 
+    requireFixture(count($rows['fx_activity']) > 0 && $rows['card_number'][0]['namecard'] === 'نمونه|é|دوم',
+        'Original fixture trigger actions did not update the source as expected.');
     $sourceTables = inspectTables($pdo);
     $sourceTriggers = triggers($pdo);
-    $expectedTriggers = expectedInstalledTriggers($pdo);
-    $gaps = [];
-    if ($sourceTriggers === []) {
-        // With binary logging and an untrusted trigger creator, even a schema-local TRIGGER grant is insufficient.
-        $settings = $pdo->query('SELECT @@global.log_bin AS binary_log, @@global.log_bin_trust_function_creators AS trusted')->fetch();
-        $installerLog = @file_get_contents($stage . '/error_log', false, null, 0, 262144);
-        requireFixture($settings === ['binary_log' => '1', 'trusted' => '0'] && is_string($installerLog)
-            && preg_match('/\[table\.php activity setup\].*\b1419\b/', $installerLog) === 1,
-            'Installer did not create its expected activity triggers and the fixture did not establish the binary-log restriction.');
-        $gaps[] = 'activity_triggers_not_installed_due_to_binary_log_privileges';
-    } else {
-        requireFixture(array_keys($sourceTriggers) === $expectedTriggers && count($rows['fx_activity']) > 0,
-            'Installed activity trigger set or audit evidence is incomplete.');
-    }
+    $hidden = connectFixture($observer + ['name' => $source['name']]);
+    requireFixture(triggers($hidden) === [], 'Visibility control unexpectedly has trigger access.');
+    expectDumpFailure($hidden, $source['name'], "$work/hidden.sql", 'backup_trigger_visibility_unverified', $logFilePath);
 
     $backupStarted = hrtime(true);
     $sqlPath = "$work/backup.sql";
@@ -436,6 +500,17 @@ function installedRestore(string $root, string $work, array $source, array $targ
     expectRejection($restore, 'Backup artifact signature is invalid',
         static fn () => restoreFixture($restore, $archive, $json, $badSignature, $public));
 
+    $wrongDefiner = connectFixture($observer + ['name' => $target['name']], true);
+    expectImportGuard($wrongDefiner, $archive, $json, $signature, $public);
+    $targetName = $target['name'];
+    $admin->exec("ALTER DATABASE `$targetName` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    try {
+        expectImportGuard(connectFixture($target, true), $archive, $json, $signature, $public);
+    } finally {
+        $admin->exec("ALTER DATABASE `$targetName` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    }
+    $restore = connectFixture($target, true);
+
     $restoreStarted = hrtime(true);
     $importNs = restoreFixture($restore, $archive, $json, $signature, $public);
     verifyReady($target, 'Restored target');
@@ -456,26 +531,32 @@ function installedRestore(string $root, string $work, array $source, array $targ
         'Restore changed exact administrative identity comparisons.');
     verifyCardBehavior($restore);
 
+    requireFixture($sourceTriggers === $restoredTriggers && count($sourceTriggers) === count($installed) + 2,
+        'Restored trigger definitions, execution order or creation context differ.');
     $sourceWalletEvents = walletAuditEventsAfterInsert($pdo);
     $targetWalletEvents = walletAuditEventsAfterInsert($restore);
-    requireFixture($sourceWalletEvents === ($sourceTriggers === [] ? 0 : 1)
-        && $targetWalletEvents === ($restoredTriggers === [] ? 0 : 1), 'Unexpected wallet activity behavior.');
-    if ($sourceTriggers !== $restoredTriggers) {
-        requireFixture($sourceTriggers !== [] && $restoredTriggers === [],
-            'Unexpected partial restoration of installed triggers.');
-        $gaps[] = 'installed_activity_triggers_missing_from_pdo_restore';
+    requireFixture($sourceWalletEvents === 1 && $targetWalletEvents === 1, 'Expected one new wallet audit event on each schema.');
+    verifyPostRestoreOrder($restore);
+
+    $pdo->exec('SET SESSION character_set_client = latin1');
+    try {
+        $pdo->exec("CREATE TRIGGER rel041_unsupported BEFORE DELETE ON card_number FOR EACH ROW SET @rel041_probe = 1");
+    } finally {
+        $pdo->exec('SET SESSION character_set_client = utf8mb4');
     }
+    expectDumpFailure($pdo, $source['name'], "$work/unsupported.sql", 'backup_trigger_metadata_unsupported', $logFilePath);
 
     return [
         'php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
-        'status' => $gaps === [] ? 'complete' : 'blocked',
-        'gaps' => $gaps, 'tables' => count($sourceTables['ddl']), 'total_rows_matched' => array_sum($sourceTables['rows']),
+        'status' => 'complete', 'installed_activity_triggers' => count($installed),
+        'tables' => count($sourceTables['ddl']), 'total_rows_matched' => array_sum($sourceTables['rows']),
         'column_definitions' => count($sourceTables['columns']),
         'ddl_rendering_differences' => count(array_diff_assoc($sourceTables['ddl'], $restoredTables['ddl'])),
         'selected_rows' => array_map('count', $rows), 'installer_readiness_after_import' => true,
         'source_triggers' => array_keys($sourceTriggers), 'restored_triggers' => array_keys($restoredTriggers),
         'wallet_audit_events_after_probe' => ['source' => $sourceWalletEvents, 'target' => $targetWalletEvents],
         'damaged_archive_rejected_before_import' => true, 'bad_signature_rejected_before_import' => true,
+        'hidden_catalog_and_unsupported_charset_rejected' => true, 'wrong_definer_and_collation_rejected_before_import' => true,
         'sql_bytes' => $manifest->entries['backup.sql']['size'], 'zip_bytes' => $manifest->archive['size'],
         'install_ms' => $result['ms'], 'backup_ms' => elapsedMs($backupNs), 'import_ms' => elapsedMs($importNs),
         'restore_and_checks_ms' => elapsedMs(hrtime(true) - $restoreStarted), 'total_ms' => elapsedMs(hrtime(true) - $started),
@@ -495,24 +576,29 @@ function runRehearsal(string $root): array
     $created = ['schemas' => [], 'accounts' => []];
     requireFixture(mkdir($work, 0700), 'Cannot create private fixture directory.');
     try {
+        // Restoring as the exact original definer needs only grants on the two owned schemas.
+        $identity = ['host' => '127.0.0.1', 'username' => 'rel041_' . $suffix, 'password' => bin2hex(random_bytes(24))];
+        $observer = ['host' => '127.0.0.1', 'username' => 'rel041_view_' . $suffix, 'password' => bin2hex(random_bytes(24))];
+        foreach ([$identity, $observer] as $user) {
+            $principal = $admin->quote($user['username']) . '@' . $admin->quote($peer);
+            $admin->exec("CREATE USER $principal IDENTIFIED BY " . $admin->quote($user['password']));
+            $created['accounts'][] = $principal;
+        }
+        [$definer, $viewer] = $created['accounts'];
         $connections = [];
         foreach ([
             'src' => 'SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, TRIGGER',
-            'dst' => 'SELECT, INSERT, DELETE, CREATE, DROP, REFERENCES, TRIGGER',
+            'dst' => 'SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, TRIGGER',
         ] as $side => $privileges) {
             $name = REL040_ANCHOR . '_' . $suffix . '_' . $side;
-            $account = 'rel040_' . $suffix . '_' . $side;
-            $secret = bin2hex(random_bytes(24));
-            $principal = "'$account'@" . $admin->quote($peer);
             $admin->exec("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
             $created['schemas'][] = $name;
-            $admin->exec("CREATE USER $principal IDENTIFIED BY '$secret'");
-            $created['accounts'][] = $principal;
             $grantName = str_replace('_', '\\_', $name);
-            $admin->exec("GRANT $privileges ON `$grantName`.* TO $principal");
-            $connections[$side] = ['host' => '127.0.0.1', 'name' => $name, 'username' => $account, 'password' => $secret];
+            $admin->exec("GRANT $privileges ON `$grantName`.* TO $definer");
+            $admin->exec("GRANT SELECT ON `$grantName`.* TO $viewer");
+            $connections[$side] = $identity + ['name' => $name];
         }
-        $report = installedRestore($root, $work, $connections['src'], $connections['dst']);
+        $report = installedRestore($root, $work, $connections['src'], $connections['dst'], $observer, $admin);
     } finally {
         $cleanupFailed = false;
         // Drop schema objects before their trigger definers. MySQL can reject orphaning a definer.
@@ -552,14 +638,14 @@ try {
     require_once $root . '/src/bootstrap.php';
     require_once $root . '/installer/includes/helpers.php';
     $report = runRehearsal($root);
-    echo 'REL-040 ', json_encode($report, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
-    exit($requireComplete && $report['status'] !== 'complete' ? 1 : 0);
+    echo 'REL-041 ', json_encode($report, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
+    exit($report['status'] !== 'complete' ? 1 : 0);
 } catch (PDOException $error) {
     // SQL errors may contain account or credential details.
-    fwrite(STDERR, sprintf("REL-040 database error (SQLSTATE %s, driver %s).\n",
+    fwrite(STDERR, sprintf("REL-041 database error (SQLSTATE %s, driver %s).\n",
         $error->errorInfo[0] ?? $error->getCode(), $error->errorInfo[1] ?? 'unknown'));
     exit(1);
 } catch (RuntimeException $error) {
-    fwrite(STDERR, 'REL-040 ' . $error->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'REL-041 ' . $error->getMessage() . PHP_EOL);
     exit(1);
 }
