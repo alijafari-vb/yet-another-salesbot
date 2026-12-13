@@ -231,6 +231,10 @@ $rxIdentityProblems = RxInstallerSchema::identityProblems($pdo, true);
 if ($rxIdentityProblems !== []) {
     throw new RuntimeException('Identity schema requires explicit remediation: ' . implode('; ', $rxIdentityProblems));
 }
+$rxPersonProblems = \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::installerProblems($pdo);
+if ($rxPersonProblems !== []) {
+    throw new RuntimeException('Optional person ledger schema requires explicit remediation: ' . implode('; ', $rxPersonProblems));
+}
 if (RxInstallerSchema::cardTable($pdo) !== false) {
     $rxCardProblems = RxInstallerSchema::cardProblems($pdo);
     if ($rxCardProblems !== []) {
@@ -282,7 +286,8 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
             while ($tableRow = $tablesResult->fetch_assoc()) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
                 // CONVERT rewrites all text columns, including explicitly binary identities.
-                if ($tableName === '' || isset(RxInstallerSchema::IDENTITY_COLUMNS[strtolower($tableName)])) {
+                if ($tableName === '' || isset(RxInstallerSchema::IDENTITY_COLUMNS[strtolower($tableName)])
+                    || in_array(strtolower($tableName), \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::TABLES, true)) {
                     continue;
                 }
                 $safeTable = str_replace('`', '``', $tableName);
