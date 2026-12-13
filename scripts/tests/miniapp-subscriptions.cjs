@@ -15,6 +15,26 @@ const { testCustomerPwa } = require('./exp-035-pwa.cjs');
 const { testTicketThread } = require('./exp-031-ticket-thread.cjs');
 const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
 const { testServiceDetailEvidence } = require('./exp-038-service-detail-evidence.cjs');
+const { testSubscriptionTimeEvidence } = require('./exp-040-subscription-time-evidence.cjs');
+
+// Keep the admitted detail/action suite's fixed Rebecca time vector positive when it
+// intercepts the HTTP response itself. EXP-040 exercises the real absence contract separately.
+function installExp038TimeFixture() {
+    const readBody = Response.prototype.text;
+    Response.prototype.text = async function (...args) {
+        const body = await readBody.apply(this, args);
+        const url = new URL(this.url, location.href);
+        if (url.pathname !== '/api/miniapp.php' || url.searchParams.get('actions') !== 'service') return body;
+        const envelope = JSON.parse(body);
+        const info = envelope.obj;
+        if (info?.panel_type !== 'rebecca' || info.expiration_time !== '۱۴۰۵/۰۹/۲۲' || info.online_at !== 'آفلاین') return body;
+        info.subscription_time_evidence_v1 = {
+            expiry: { state: 'known', unix_seconds: '1797148800' },
+            online: { state: 'known', value: 'offline' },
+        };
+        return JSON.stringify(envelope);
+    };
+}
 
 const assets = join(process.env.MINIAPP_TEST_APP_ROOT || join(__dirname, '../..'), 'app/assets');
 const secret = 'https://panel.example.test/sub/test-key';
@@ -156,6 +176,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/') {
         const showTabBar = url.searchParams.has('navigation-focus') || url.searchParams.has('experience-package');
         const coldAccount = url.searchParams.get('experience-package') === 'pending-authentication';
+        const existingDetail = url.searchParams.get('experience-package') === 'service-detail-evidence';
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
             <link rel="stylesheet" href="/css/app.css"><div class="app-shell"${showTabBar ? ' id="app"' : ''}>
@@ -165,6 +186,7 @@ const server = createServer(async (request, response) => {
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
             ${coldAccount ? `window.Telegram.WebApp.initData = ${JSON.stringify(liveProof)};`
                 : "sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer');"}
+            ${existingDetail ? `(${installExp038TimeFixture.toString()})();` : ''}
             start();</script>`);
         return;
     }
@@ -1522,6 +1544,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP040_DETAIL_ONLY) {
+            await testSubscriptionTimeEvidence(browser, origin, process.env.EXP040_DETAIL_ONLY);
+            return;
+        }
         const detailMode = process.env.EXP039_DETAIL_ONLY || process.env.EXP038_DETAIL_ONLY;
         if (detailMode) {
             await testServiceDetailEvidence(browser, origin, detailMode);
@@ -1751,6 +1777,7 @@ async function captureExperience(browser, origin, folder) {
         await testPaymentFocus(browser, origin);
         await testExperiencePackage(browser, origin);
         await testServiceDetailEvidence(browser, origin);
+        await testSubscriptionTimeEvidence(browser, origin);
         await testCatalogCompare(browser, origin, calls);
         await testCatalogDiscovery(browser, origin, calls);
         await testSubscriptionContext(browser, origin, calls);

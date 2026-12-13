@@ -53,6 +53,10 @@ namespace {
     const CORE039_LIST_PATH = '/api/users?limit=1&links=false&username=alice&offset=0';
     const CORE039_UNKNOWN = ['state' => 'unknown', 'bytes' => null];
     const CORE039_UNBOUNDED = ['state' => 'unbounded', 'bytes' => null];
+    const CORE040_UNKNOWN = [
+        'expiry' => ['state' => 'unknown', 'unix_seconds' => null],
+        'online' => ['state' => 'unknown', 'value' => null],
+    ];
 
     final class Core039Pdo extends PDO
     {
@@ -275,9 +279,18 @@ namespace {
         core039Check($provider === $expectedCalls, "$name unexpected provider trace: " . core039Json($provider));
         core039Check(array_key_exists('traffic_evidence_v1', $response['obj']) === isset($scenario['expected'])
             && ($response['obj']['traffic_evidence_v1'] ?? null) === ($scenario['expected'] ?? null), "$name unexpected traffic evidence: $wire");
+        $expectedTime = isset($scenario['expected']) ? ($scenario['expected_time'] ?? CORE040_UNKNOWN) : null;
+        core039Check(array_key_exists('subscription_time_evidence_v1', $response['obj']) === ($expectedTime !== null)
+            && ($response['obj']['subscription_time_evidence_v1'] ?? null) === $expectedTime, "$name unexpected subscription time evidence: $wire");
+        if (array_key_exists('legacy_online', $scenario)) {
+            core039Check(array_key_exists('online_at', $response['obj']) && $response['obj']['online_at'] === $scenario['legacy_online'],
+                "$name unexpected legacy online display.");
+        }
         core039Check($trace['snapshotChanged'] === ($scenario['snapshot'] ?? true)
             && !array_key_exists('_rebecca_traffic_evidence', $trace['snapshot'])
-            && !array_key_exists('traffic_evidence_v1', $trace['snapshot']), "$name unexpected snapshot effect.");
+            && !array_key_exists('traffic_evidence_v1', $trace['snapshot'])
+            && !array_key_exists('_rebecca_time_evidence', $trace['snapshot'])
+            && !array_key_exists('subscription_time_evidence_v1', $trace['snapshot']), "$name unexpected snapshot effect.");
         return [$code[1], $wire, $trace, $provider, $elapsed];
     }
 
@@ -310,14 +323,17 @@ namespace {
         $capture = static function (string $name, array $scenario) use ($directory, $app, $guard, &$retained): array {
             [$http, $wire, $trace, $calls, $ms] = core039Capture($name, $scenario, $directory, $app, $guard);
             $response = json_decode($wire, true, 32, JSON_THROW_ON_ERROR);
-            if (isset($response['obj']['traffic_evidence_v1'])) {
-                $field = ',"traffic_evidence_v1":' . core039Json($response['obj']['traffic_evidence_v1']);
-                $wire = str_replace($field, '', $wire, $replacements);
-                core039Check($replacements === 1, "$name expected a single additive field on the wire.");
+            $legacy = $wire;
+            foreach (['traffic_evidence_v1', 'subscription_time_evidence_v1'] as $nameOnWire) {
+                if (isset($response['obj'][$nameOnWire])) {
+                    $field = ',' . core039Json($nameOnWire) . ':' . core039Json($response['obj'][$nameOnWire]);
+                    $legacy = str_replace($field, '', $legacy, $replacements);
+                    core039Check($replacements === 1, "$name expected a single $nameOnWire field on the wire.");
+                }
             }
             $legacyTrace = $trace;
-            unset($legacyTrace['cache']['_rebecca_traffic_evidence']);
-            $retained[$name] = ['http' => $http, 'legacy' => $wire, 'trace' => $legacyTrace, 'provider' => $calls];
+            unset($legacyTrace['cache']['_rebecca_traffic_evidence'], $legacyTrace['cache']['_rebecca_time_evidence']);
+            $retained[$name] = ['http' => $http, 'legacy' => $legacy, 'trace' => $legacyTrace, 'provider' => $calls, 'wire' => $wire];
             return [$trace, $ms];
         };
         [$cold] = $capture('finite', $record);
@@ -383,15 +399,90 @@ namespace {
         $manual = ['username' => 'alice', 'status' => 'active', 'used_traffic' => 123, 'data_limit' => 500,
             'subscription_url' => 'https://fixture.invalid/sub/manual', '_local_access_token' => 'fixture-token'];
         $capture('manual-cache', ['manual' => true, 'cache' => $manual] + $denied);
+
+        $knownExpiry = static fn (string $seconds): array => ['state' => 'known', 'unix_seconds' => $seconds];
+        $unboundedExpiry = ['state' => 'unbounded', 'unix_seconds' => null];
+        $seen = ['state' => 'timestamp', 'value' => '2024-02-29T23:59:58Z'];
+        $timeBody = ['expire' => 2000000000, 'online_at' => '2024-02-29T23:59:58.123456789Z'] + $valid;
+        $timeRecord = ['body' => $timeBody, 'expected' => $finite,
+            'expected_time' => ['expiry' => $knownExpiry('2000000000'), 'online' => $seen]];
+        [$timeCold] = $capture('time-finite', $timeRecord);
+        $warmTime = ['cache' => $timeCold['cache'], 'provider' => false, 'snapshot' => false];
+        $capture('time-cache-hit', $warmTime + $timeRecord);
+        $oldTime = $warmTime;
+        unset($oldTime['cache']['_rebecca_time_evidence']);
+        $capture('time-old-cache-traffic-known', ['expected_time' => CORE040_UNKNOWN] + $oldTime + $timeRecord);
+        foreach (['username' => 'Alice', 'panel_user_id' => '47'] as $key => $value) {
+            $wrongTime = $warmTime;
+            $wrongTime['cache'][$key] = $value;
+            $capture('time-cached-wrong-' . $key, ['expected' => $unknown, 'expected_time' => CORE040_UNKNOWN] + $wrongTime + $timeRecord);
+        }
+        $badTime = $warmTime;
+        $badTime['cache']['_rebecca_time_evidence'] = ['expire' => '2000000000', 'online_at' => 'offline'];
+        $capture('time-malformed-cache', ['expected_time' => CORE040_UNKNOWN] + $badTime + $timeRecord);
+        $capture('time-live-wrong-id', ['body' => ['id' => 47] + $timeBody, 'snapshot' => false,
+            'expected' => $unknown, 'expected_time' => CORE040_UNKNOWN]);
+        $capture('time-live-wrong-name', ['body' => ['username' => 'Alice'] + $timeBody] + $fallback);
+        $capture('time-legacy-cache-refresh', ['query' => ['username' => 'alice', 'order_id' => 'ord-1', 'fresh' => '1'],
+            'cache' => $oldTime['cache']] + $timeRecord);
+
+        $expiryCases = [
+            'unbounded' => [['expire' => null], $unboundedExpiry],
+            'first-second' => [['expire' => 1], $knownExpiry('1')],
+            'last-second' => [['expire' => 253402300799], $knownExpiry('253402300799')],
+            'over-maximum' => [['expire' => 253402300800], CORE040_UNKNOWN['expiry']],
+            'zero' => [['expire' => 0], CORE040_UNKNOWN['expiry']],
+            'negative' => [['expire' => -1], CORE040_UNKNOWN['expiry']],
+            'string' => [['expire' => '2000000000'], CORE040_UNKNOWN['expiry']],
+            'fraction' => [['expire' => 2024.25], CORE040_UNKNOWN['expiry']],
+            'bool' => [['expire' => true], CORE040_UNKNOWN['expiry']],
+            'array' => [['expire' => [1]], CORE040_UNKNOWN['expiry']],
+            'held' => [['status' => 'on_hold', 'expire' => null, 'on_hold_expire_duration' => 86400], CORE040_UNKNOWN['expiry']],
+            'held-positive' => [['status' => 'on_hold', 'expire' => 2000000000], CORE040_UNKNOWN['expiry']],
+            'active-deferred' => [['expire' => 2000000000, 'on_hold_expire_duration' => 86400], CORE040_UNKNOWN['expiry']],
+            'active-timeout' => [['expire' => null, 'on_hold_timeout' => '2024-02-29T03:04:05Z'], CORE040_UNKNOWN['expiry']],
+            'expired-null' => [['status' => 'expired', 'expire' => null], CORE040_UNKNOWN['expiry']],
+            'disabled-old-shape' => [['status' => 'disabled', 'expire' => null], CORE040_UNKNOWN['expiry']],
+            'disabled-cleared' => [['status' => 'disabled', 'expire' => null,
+                'on_hold_expire_duration' => null, 'on_hold_timeout' => null], $unboundedExpiry],
+        ];
+        foreach ($expiryCases as $name => [$fields, $evidence]) {
+            $capture('expiry-' . $name, ['body' => $fields + $valid, 'expected' => $finite,
+                'expected_time' => ['expiry' => $evidence, 'online' => CORE040_UNKNOWN['online']]]);
+        }
+        $onlineCases = [
+            'utc' => ['2024-02-29T23:59:58Z', $seen],
+            'sqlite' => ['2024-02-29 23:59:58.123456', $seen],
+            'sqlite-no-fraction' => ['2024-02-29 23:59:58', $seen],
+            'null' => [null, CORE040_UNKNOWN['online']],
+            'online-sentinel' => ['online', CORE040_UNKNOWN['online']],
+            'offline-sentinel' => ['offline', CORE040_UNKNOWN['online']],
+            'go-zero' => ['0001-01-01T00:00:00Z', CORE040_UNKNOWN['online']],
+            'mysql-zero' => ['0000-00-00 00:00:00', CORE040_UNKNOWN['online']],
+            'non-leap-year' => ['2023-02-29T23:59:58Z', CORE040_UNKNOWN['online']],
+            'leap-second' => ['2024-02-29T23:59:60Z', CORE040_UNKNOWN['online']],
+            'hour-overflow' => ['2024-02-29T24:00:00Z', CORE040_UNKNOWN['online']],
+            'missing-zone' => ['2024-02-29T23:59:58', CORE040_UNKNOWN['online']],
+            'offset' => ['2024-02-29T23:59:58+03:30', CORE040_UNKNOWN['online']],
+            'fraction-overflow' => ['2024-02-29 23:59:58.1234567', CORE040_UNKNOWN['online']],
+            'space-and-zone' => ['2024-02-29 23:59:58Z', CORE040_UNKNOWN['online']],
+        ];
+        foreach ($onlineCases as $name => [$value, $evidence]) {
+            $capture('online-' . $name, ['body' => ['online_at' => $value] + $valid, 'expected' => $finite,
+                'expected_time' => ['expiry' => CORE040_UNKNOWN['expiry'], 'online' => $evidence]]);
+        }
+        foreach (['zero-number' => 0, 'array' => [], 'unparseable' => 'not a timestamp'] as $name => $value) {
+            $capture('online-' . $name, ['body' => ['online_at' => $value] + $valid, 'expected' => $finite, 'legacy_online' => null]);
+        }
         core039Check($db->query('SHOW FULL TABLES')->fetchColumn() === false, 'Fixture left persistent tables.');
 
         if (($argv[1] ?? '') === '--export') {
             echo core039Json($retained), "\n";
         } else {
-            printf("CORE-039 PHP %s / SQL %s: %d handler cases passed.\n",
+            printf("CORE-039/040 PHP %s / SQL %s: %d handler cases passed.\n",
                 PHP_VERSION, $db->query('SELECT VERSION()')->fetchColumn(), count($retained));
             if (($argv[1] ?? '') === '--benchmark') {
-                foreach (['cold' => $record, 'cached' => $cached] as $name => $scenario) {
+                foreach (['cold' => $timeRecord, 'cached' => $warmTime + $timeRecord] as $name => $scenario) {
                     $times = [];
                     for ($i = 0; $i < 21; ++$i) {
                         [, $times[]] = $capture($name, $scenario);

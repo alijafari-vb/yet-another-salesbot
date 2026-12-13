@@ -155,7 +155,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             $managePanel = new ManagePanel();
             $panelArgs = [$invoice['Service_location'], $invoice['username'], $clientType, (string) $invoice['id_invoice']];
             if ($isRebecca) {
-                $panelArgs[] = true; // Include Rebecca traffic provenance in the existing panel cache.
+                $panelArgs[] = true; // Include Rebecca display provenance in the existing panel cache.
             }
             try {
                 $remote = $managePanel->DataUser(...$panelArgs);
@@ -171,7 +171,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
-        $includeRebeccaTraffic = $includeTrafficEvidence && $isRebecca;
+        $includeRebeccaEvidence = $includeTrafficEvidence && $isRebecca;
         $savedLink = \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($invoice, $panel);
         if (!is_array($remote) || !array_key_exists('data_limit', $remote) || !array_key_exists('used_traffic', $remote)) {
             $remoteStatus = is_array($remote) ? strtolower((string) ($remote['status'] ?? '')) : '';
@@ -194,7 +194,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
                     'client_type' => 'links',
                     'client_documents' => [],
                     'data_stale' => true,
-                ] + ($includeRebeccaTraffic ? ['traffic_evidence_v1' => self::rebeccaTrafficEvidence($invoice)] : []);
+                ] + ($includeRebeccaEvidence ? self::rebeccaDisplayEvidence($invoice) : []);
             }
             \Faoxima\Api\Runtime\Logger::userFacing('Panel returned incomplete user data', [
                 'user_id'  => $this->user['id'],
@@ -205,9 +205,9 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             return null;
         }
 
-        $trafficEvidence = $includeRebeccaTraffic ? ['traffic_evidence_v1' => self::rebeccaTrafficEvidence($invoice, $remote)] : [];
+        $displayEvidence = $includeRebeccaEvidence ? self::rebeccaDisplayEvidence($invoice, $remote) : [];
         // Keep display provenance in the panel cache only. Invoice snapshots retain their existing fields.
-        unset($remote['_rebecca_traffic_evidence']);
+        unset($remote['_rebecca_traffic_evidence'], $remote['_rebecca_time_evidence']);
         $remoteStatus = $remote['status'] = SubscriptionStatus::providerState($remote, time());
         $effectiveClientType = self::normalizeClientType($remote['client_type'] ?? 'links');
         $db = \Faoxima\Api\Runtime\Db::pdo();
@@ -355,7 +355,11 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         if ($onlineRaw === 'online')        $lastOnline = 'آنلاین';
         elseif ($onlineRaw === 'offline')   $lastOnline = 'آفلاین';
         elseif ($onlineRaw === null)        $lastOnline = 'متصل نشده';
-        else                                $lastOnline = jdate('Y/m/d H:i:s', strtotime((string)$onlineRaw));
+        else {
+            $onlineTimestamp = $includeRebeccaEvidence && is_array($onlineRaw) ? false : strtotime((string) $onlineRaw);
+            // Earlier Rebecca detail reads could fail when jdate received false for malformed provider data.
+            $lastOnline = $includeRebeccaEvidence && $onlineTimestamp === false ? null : jdate('Y/m/d H:i:s', $onlineTimestamp);
+        }
 
         $expireTs = isset($remote['expire']) && is_numeric($remote['expire']) ? (int)$remote['expire'] : 0;
         $expirationDate = match (true) {
@@ -576,23 +580,32 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             'client_type'              => $effectiveClientType,
             'requested_client_type'    => $clientType,
             'client_documents'         => (($panel['config'] ?? '') === 'onconfig' && \Faoxima\Services\Panels\PanelFeatures::panel_feature_enabled($panel, 'configbtn')) ? $clientDocuments : [],
-        ] + $trafficEvidence;
+        ] + $displayEvidence;
     }
 
-    private static function rebeccaTrafficEvidence(array $invoice, array $remote = []): array
+    private static function rebeccaDisplayEvidence(array $invoice, array $remote = []): array
+    {
+        if (($remote['username'] ?? null) !== $invoice['username']) {
+            $remote = [];
+        } else {
+            $observedId = ServiceSearch::numericId($remote['panel_user_id'] ?? null);
+            $recordedId = ServiceSearch::cachedPanelUserId($invoice);
+            if ($observedId !== null && $recordedId !== null && $observedId !== $recordedId) {
+                $remote = [];
+            }
+        }
+        $traffic = $remote['_rebecca_traffic_evidence'] ?? null;
+        $time = $remote['_rebecca_time_evidence'] ?? null;
+        return [
+            'traffic_evidence_v1' => self::rebeccaTrafficEvidence(is_array($traffic) ? $traffic : []),
+            'subscription_time_evidence_v1' => self::rebeccaTimeEvidence(is_array($time) ? $time : []),
+        ];
+    }
+
+    private static function rebeccaTrafficEvidence(array $source): array
     {
         $unknown = ['state' => 'unknown', 'bytes' => null];
         $evidence = ['usage' => $unknown, 'quota' => $unknown, 'remaining' => $unknown];
-        $source = $remote['_rebecca_traffic_evidence'] ?? null;
-        if (!is_array($source) || ($remote['username'] ?? null) !== $invoice['username']) {
-            return $evidence;
-        }
-        $observedId = ServiceSearch::numericId($remote['panel_user_id'] ?? null);
-        $recordedId = ServiceSearch::cachedPanelUserId($invoice);
-        if ($observedId !== null && $recordedId !== null && $observedId !== $recordedId) {
-            return $evidence;
-        }
-
         $usage = $source['usage_bytes'] ?? null;
         $quota = $source['quota_bytes'] ?? null;
         $knownUsage = is_int($usage) && $usage > 0;
@@ -608,6 +621,38 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             $evidence['quota'] = $evidence['remaining'] = ['state' => 'unbounded', 'bytes' => null];
         }
         return $evidence;
+    }
+
+    private static function rebeccaTimeEvidence(array $source): array
+    {
+        $expiry = ['state' => 'unknown', 'unix_seconds' => null];
+        $rawExpiry = $source['expire'] ?? null;
+        if (is_int($rawExpiry) && $rawExpiry > 0 && $rawExpiry <= 253402300799) {
+            $expiry = ['state' => 'known', 'unix_seconds' => (string) $rawExpiry];
+        } elseif ($rawExpiry === null && array_key_exists('expire', $source)) {
+            $expiry['state'] = 'unbounded';
+        }
+        $lastSeen = self::rebeccaLastSeen($source['online_at'] ?? null);
+        $online = ['state' => $lastSeen === null ? 'unknown' : 'timestamp', 'value' => $lastSeen];
+        return ['expiry' => $expiry, 'online' => $online];
+    }
+
+    private static function rebeccaLastSeen(mixed $value): ?string
+    {
+        // The pinned detail endpoint emits UTC database last-seen values. It has no online/offline sentinel.
+        if (!is_string($value) || !preg_match(
+            '/\A([0-9]{4})-([0-9]{2})-([0-9]{2})([T ])((?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9])(?:\.([0-9]{1,9}))?(Z?)\z/',
+            $value, $parts
+        )) {
+            return null;
+        }
+        $rfc3339 = $parts[4] === 'T';
+        if ($rfc3339 !== ($parts[7] === 'Z') || (!$rfc3339 && strlen($parts[6]) > 6)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+        $timestamp = $parts[1] . '-' . $parts[2] . '-' . $parts[3] . 'T' . $parts[5] . 'Z';
+        return $timestamp === '0001-01-01T00:00:00Z' ? null : $timestamp;
     }
 
 

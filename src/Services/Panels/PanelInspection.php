@@ -752,6 +752,26 @@ trait PanelInspection
                     $traffic['quota_bytes'] = $quota;
                 }
                 $Output['_rebecca_traffic_evidence'] = $traffic;
+
+                $time = [];
+                $holdDuration = $userData['on_hold_expire_duration'] ?? null;
+                $holdTimeout = $userData['on_hold_timeout'] ?? null;
+                if ($holdDuration === null && $holdTimeout === null && array_key_exists('expire', $userData)
+                    && in_array($rebeccaStatus, ['active', 'disabled', 'limited', 'expired'], true)) {
+                    $expiry = $userData['expire'];
+                    // Disabled users can retain a deferred expiry until their status is restored.
+                    $noDeferredExpiry = in_array($rebeccaStatus, ['active', 'limited'], true)
+                        || ($rebeccaStatus === 'disabled' && array_key_exists('on_hold_expire_duration', $userData)
+                            && array_key_exists('on_hold_timeout', $userData));
+                    if (is_int($expiry) || ($expiry === null && $noDeferredExpiry)) {
+                        $time['expire'] = $expiry;
+                    }
+                }
+                $onlineAt = $userData['online_at'] ?? null;
+                if (is_string($onlineAt) && strlen($onlineAt) <= 30) {
+                    $time['online_at'] = $onlineAt;
+                }
+                $Output['_rebecca_time_evidence'] = $time;
             }
         } elseif ($Get_Data_Panel['type'] == "jovadpanel") {
             $Output = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelDataUser($Get_Data_Panel, $username);
