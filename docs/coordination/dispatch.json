@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 durable rename, migration rehearsal, inventory discovery and person dossier",
+  "phase": "V1 expanded vertical capability packages: rename, migration, inventory/adoption, person management",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7715,6 +7715,26 @@
         {
           "path": "docs/coordination/handoffs/CORE-043.md",
           "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSaleProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/manual-sales.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/manual_subscription_rename.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-043-rename-admin-workspace.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-043-rename-admin-workspace.cjs",
+          "status": "A"
         }
       ],
       "card": "docs/coordination/tasks/CORE-043.md",
@@ -7747,6 +7767,22 @@
         },
         {
           "path": "docs/coordination/handoffs/REL-042.md",
+          "status": "A"
+        },
+        {
+          "path": "table.php",
+          "status": "M"
+        },
+        {
+          "path": "installer/includes/helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-038-install-upgrade-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/manual-sales-people-migrate.php",
           "status": "A"
         }
       ],
@@ -7784,6 +7820,26 @@
         },
         {
           "path": "docs/coordination/handoffs/PLAT-031.md",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSales.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/RebeccaInventoryAdoption.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/rebecca_inventory.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory-workspace.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory-workspace.cjs",
           "status": "A"
         }
       ],
@@ -7826,6 +7882,14 @@
         {
           "path": "docs/coordination/handoffs/EXP-042.md",
           "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSalesPeople.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-030-manual-sales-people.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/EXP-042.md",
@@ -7833,5 +7897,5 @@
       "peer": "A3"
     }
   ],
-  "note": "BATCH-038 admitted four tasks after 24 source and six combined checks; 135 admitted tasks, 25 completed waves, fixed roadmap 24.19%. New four independent tasks ready only after protected SETUP-041 merge; no live schema/provider/release authorization."
+  "note": "Owner requested larger coherent missions before SETUP-041 admission. Four expanded exact scopes; each includes end-to-end staged capability, no intermediate routine PRs. All new scope remains unauthorized until protected SETUP-041 merge. No production changes, no new financial policy. 135 admitted tasks, 25 waves, fixed roadmap 24.19%."
 }
