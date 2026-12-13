@@ -8,6 +8,8 @@ use Throwable;
 
 final class ReservationStore
 {
+    private static ?\WeakMap $existingSchemaOnly = null;
+
     public static function unresolvedStatuses(): array
     {
         return ['pending', 'processing', 'retry', 'reconciling'];
@@ -204,6 +206,9 @@ final class ReservationStore
     {
         static $ready = false;
         $pdo = $runtimePdo;
+        if ($pdo instanceof PDO && isset(self::$existingSchemaOnly[$pdo])) {
+            return true;
+        }
         if ($ready) {
             return true;
         }
@@ -327,6 +332,32 @@ final class ReservationStore
         }
     }
 
+    /** Scope existing renewal operations so their legacy entry points cannot issue request DDL. */
+    public static function withExistingSchema(PDO $pdo, callable $work): mixed
+    {
+        self::$existingSchemaOnly ??= new \WeakMap();
+        if (isset(self::$existingSchemaOnly[$pdo])) {
+            return $work();
+        }
+        $columns = $pdo->query("SHOW FULL COLUMNS FROM renewal_operation")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+        $required = ['id','op_id','source','ref','service_key','username','name_panel','id_invoice','method','policy','state',
+            'stage','attempt_count','before_state','target_state','result_state','next_attempt_at','last_error','created_at',
+            'updated_at','finalize_context','finalize_state'];
+        $engine = $pdo->query("SELECT ENGINE FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='renewal_operation'")->fetchColumn();
+        if ($engine !== 'InnoDB' || array_diff($required, array_keys($columns))
+            || self::identifierColumnProblem('renewal_operation', 'op_id', $columns['op_id']) !== null
+            || $columns['op_id']['Key'] !== 'UNI') {
+            throw new RuntimeException('installed_renewal_operation_unavailable');
+        }
+        self::$existingSchemaOnly[$pdo] = true;
+        try {
+            return $work();
+        } finally {
+            unset(self::$existingSchemaOnly[$pdo]);
+        }
+    }
+
     public static function serviceKey($idInvoice, $codePanel, $username): string
     {
         $idInvoice = trim((string) $idInvoice);
@@ -343,6 +374,53 @@ final class ReservationStore
         if (!self::ensureSchema($runtimePdo)) {
             return ['ok' => false, 'reason' => 'schema_unavailable', 'contended' => false];
         }
+        return self::acquireLease($pdo, $serviceKey, $owner, $ttl);
+    }
+
+    /** Acquire the shared lease only on an already installed, compatible table. */
+    public static function lockAcquireExisting(PDO $pdo, string $serviceKey, string $owner, int $ttl = RX_RN_LOCK_SECONDS): bool
+    {
+        if ($pdo->inTransaction() || $serviceKey === '' || strlen($serviceKey) > 191
+            || preg_match('/\A[a-f0-9]{32}\z/', $owner) !== 1 || $ttl < 1 || $ttl > 900) {
+            return false;
+        }
+        try {
+            $table = $pdo->query("SELECT ENGINE FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='renewal_lock'");
+            if ($table === false || $table->fetchColumn() !== 'InnoDB') {
+                return false;
+            }
+            $columns = $pdo->query("SHOW FULL COLUMNS FROM renewal_lock")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+            if (($columns['service_key']['Key'] ?? null) !== 'PRI' || self::identifierColumnWidth($columns['service_key']) < 191
+                || array_keys(array_filter($columns, static fn (array $column): bool => $column['Key'] === 'PRI')) !== ['service_key']
+                || self::identifierColumnProblem('renewal_lock', 'owner', $columns['owner'] ?? []) !== null) {
+                return false;
+            }
+            foreach (['lease_expires_at', 'updated_at'] as $name) {
+                if (!preg_match('/\A(?:int|bigint)(?:\([0-9]+\))? unsigned\z/', $columns[$name]['Type'] ?? '')
+                    || ($columns[$name]['Null'] ?? null) !== 'NO') {
+                    return false;
+                }
+            }
+            return self::acquireLease($pdo, $serviceKey, $owner, $ttl)['ok'];
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    public static function lockOwned(PDO $pdo, string $serviceKey, string $owner, int $minimumRemaining = 1): bool
+    {
+        $check = $pdo->prepare('SELECT owner,lease_expires_at FROM renewal_lock WHERE service_key=?');
+        if ($check === false || !$check->execute([$serviceKey])) {
+            return false;
+        }
+        $row = $check->fetch(PDO::FETCH_ASSOC);
+        return $row !== false && hash_equals($row['owner'], $owner)
+            && (int) $row['lease_expires_at'] >= time() + $minimumRemaining;
+    }
+
+    private static function acquireLease(PDO $pdo, string $serviceKey, string $owner, int $ttl): array
+    {
         try {
             $now = time();
             $stmt = $pdo->prepare(
@@ -355,7 +433,8 @@ final class ReservationStore
             $check = $pdo->prepare("SELECT owner, lease_expires_at FROM renewal_lock WHERE service_key = ? LIMIT 1");
             $check->execute([$serviceKey]);
             $row = $check->fetch(PDO::FETCH_ASSOC);
-            if (is_array($row) && hash_equals((string) ($row['owner'] ?? ''), $owner)) {
+            if (is_array($row) && hash_equals((string) ($row['owner'] ?? ''), $owner)
+                && (int) $row['lease_expires_at'] >= time()) {
                 return ['ok' => true, 'reason' => 'acquired', 'contended' => false];
             }
             $contended = is_array($row) && (int) ($row['lease_expires_at'] ?? 0) >= $now;

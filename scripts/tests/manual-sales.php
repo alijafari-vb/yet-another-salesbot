@@ -18,6 +18,7 @@ use Faoxima\Services\Panels\Drivers\Rebecca;
 use Faoxima\Services\Panels\PanelRenewal;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\AdminSubscriptions;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use Faoxima\Telegram\Navigation\NavParents;
 use Faoxima\Telegram\Runtime\Webhook;
 use Faoxima\Telegram\Support\Transport;
@@ -1103,6 +1104,22 @@ try {
         && ManualSales::subscription($pdo, $renameSub)['username'] === 'r41-rename-old'
         && ManualSales::find($pdo, $renewId)['state'] === 'review', 'Shared guards release their own locks and preserve local history.');
     echo "CORE-043 existing manual sale, renew, debt, removal and reconciliation guards passed.\n";
+
+    $pdo->exec("ALTER TABLE marzban_panel ADD rebecca_service_id VARCHAR(19) DEFAULT '7'");
+    RebeccaAccountClaims::install($pdo);
+    $unknownId = 'abcdefabcdef0005';
+    $unknownName = 'r41-existing-unknown';
+    $rebecca->set(['/api/user/' . $unknownName => [200, '{"id":333,"username":"r41-existing-unknown","status":"active"}']]);
+    $rebecca->clearCalls();
+    $unknown = ManualSaleProvisioning::submit($pdo, $provider, '10',
+        ['id' => $unknownId, 'panel' => 'r41', 'username' => $unknownName, 'volume' => 3, 'days' => 30, 'price' => 23000, 'paid' => true]);
+    checkSale($unknown['state'] === 'review' && ManualSales::history($pdo, $unknownId) === []
+        && ManualSales::subscription($pdo, $unknownId)['provider_id'] === null && $rebecca->calls() === [['GET', '/api/user/' . $unknownName]],
+        'Staged manual sale retains an unknown existing account for review without provider mutation or receipt.');
+    checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10',
+        ['id' => $unknownId, 'panel' => 'r41', 'username' => $unknownName, 'volume' => 3, 'days' => 30, 'price' => 23000, 'paid' => true])['state'] === 'review'
+        && $rebecca->calls() === [['GET', '/api/user/' . $unknownName]], 'Replay remains idempotent while identity is unresolved.');
+    echo "CORE-044 staged manual sale preserves unresolved identity without a second write.\n";
 } finally {
     $rebecca->stop();
 }
