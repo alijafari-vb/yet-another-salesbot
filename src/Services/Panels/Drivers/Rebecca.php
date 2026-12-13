@@ -3,6 +3,7 @@
 namespace Faoxima\Services\Panels\Drivers;
 
 use Faoxima\Core\Http\CurlRequest;
+use Faoxima\Services\Panels\PanelHttp;
 use stdClass;
 
 final class Rebecca
@@ -509,14 +510,185 @@ final class Rebecca
         if (!$config['status']) {
             return ['status' => false, 'msg' => 'Rebecca panel configuration unavailable'];
         }
-        $response = self::rebeccaApiRequest($config, 'GET', '/api/users/by-id/' . $id, redactUrl: true);
-        $decoded = self::decodeReadResponse($response, static fn (stdClass $user): bool =>
-            self::userRowIsValid($user) && preg_match('/\A[a-zA-Z0-9._@-]{3,32}\z/', $user->username) === 1
-            && self::canonicalUserId($user->id ?? null) === $id, userLookup: true);
+        $decoded = self::readById($config, '/api/users/by-id/' . $id, $id);
         if ($decoded['status']) {
             $decoded['user_id'] = $id;
         }
         return $decoded;
+    }
+
+    private static function readById(array $config, string $path, string $id): array
+    {
+        return self::decodeReadResponse(self::rebeccaApiRequest($config, 'GET', $path, redactUrl: true),
+            static fn (stdClass $user): bool => self::matchesById($user, $id), userLookup: true);
+    }
+
+    private static function matchesById(stdClass $user, string $id): bool
+    {
+        return self::userRowIsValid($user) && self::validUsername($user->username)
+            && self::canonicalUserId($user->id ?? null) === $id;
+    }
+
+    private static function validUsername(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[a-zA-Z0-9._@-]{3,32}\z/', $value) === 1;
+    }
+
+    /** Update renewal terms without accepting names, credentials or other account changes. */
+    public static function rebeccaUpdateUserById(string $namePanel, mixed $id, mixed $username, array $changes): array
+    {
+        if ($changes === [] || array_diff_key($changes, array_flip(['data_limit', 'expire', 'status', 'on_hold_expire_duration']))) {
+            return self::mutationOutcome('rejected', 'invalid_update');
+        }
+        foreach (['data_limit', 'expire'] as $field) {
+            $value = $changes[$field] ?? null;
+            if ($value !== null && (!is_int($value) || $value < 0)) {
+                return self::mutationOutcome('rejected', 'invalid_update');
+            }
+        }
+        $status = $changes['status'] ?? '';
+        $onHold = $status === 'on_hold';
+        $duration = $changes['on_hold_expire_duration'] ?? null;
+        if ((array_key_exists('status', $changes) && !in_array($changes['status'], ['active', 'disabled', 'on_hold'], true))
+            || ($onHold && (!is_int($duration) || $duration <= 0 || !array_key_exists('expire', $changes) || ($changes['expire'] ?? 0) !== 0))
+            || (!$onHold && array_key_exists('on_hold_expire_duration', $changes))) {
+            return self::mutationOutcome('rejected', 'invalid_update');
+        }
+        // The pinned provider stores zero and null quota/expiry as null.
+        $expected = $changes;
+        foreach (['data_limit', 'expire'] as $field) {
+            if (($expected[$field] ?? null) === 0) {
+                $expected[$field] = null;
+            }
+        }
+        return self::mutateById($namePanel, $id, $username, 'PUT', '', $changes, $expected);
+    }
+
+    public static function rebeccaResetUsageById(string $namePanel, mixed $id, mixed $username): array
+    {
+        return self::mutateById($namePanel, $id, $username, 'POST', '/reset', null, ['used_traffic' => 0]);
+    }
+
+    public static function rebeccaRenameUserById(string $namePanel, mixed $id, mixed $oldUsername, mixed $newUsername): array
+    {
+        if (!self::validUsername($newUsername) || $oldUsername === $newUsername) {
+            return self::mutationOutcome('rejected', 'invalid_username');
+        }
+        return self::mutateById($namePanel, $id, $oldUsername, 'PATCH', '', ['username' => $newUsername], []);
+    }
+
+    private static function mutateById(
+        string $namePanel, mixed $id, mixed $username, string $method, string $suffix, ?array $payload, array $expected
+    ): array {
+        if (!is_string($id) || self::canonicalUserId($id) === null) {
+            return self::mutationOutcome('rejected', 'invalid_id');
+        }
+        if (!self::validUsername($username)) {
+            return self::mutationOutcome('rejected', 'invalid_username');
+        }
+        $config = self::getRebeccaPanelConfig($namePanel, readOnly: true);
+        if (!$config['status'] || !self::authenticatedMutationOrigin($config)) {
+            return self::mutationOutcome('rejected', 'panel_unavailable');
+        }
+
+        $path = '/api/users/by-id/' . $id;
+        $before = self::readById($config, $path, $id);
+        if (!self::provesAccount($before, $username)) {
+            return self::mutationOutcome('rejected', 'account_unverified');
+        }
+        $lifetime = null;
+        if ($suffix === '/reset') {
+            $used = $before['data']['used_traffic'] ?? null;
+            $lifetime = $before['data']['lifetime_used_traffic'] ?? null;
+            // Zero on the wire can be masking. An observable positive counter is needed before writing.
+            if (!is_int($used) || $used <= 0 || !is_int($lifetime) || $lifetime < $used) {
+                return self::mutationOutcome('rejected', 'usage_unverified');
+            }
+        }
+
+        $targetName = $payload['username'] ?? $username;
+        $write = self::rebeccaApiRequest($config, $method, $path . $suffix, $payload, redactUrl: true);
+        $code = $write['status'] ?? null;
+        $rejection = self::mutationRejection($write, $method === 'PATCH');
+        if ($rejection !== null) {
+            return self::mutationOutcome('rejected', $rejection, $code);
+        }
+        $ack = self::decodeReadResponse($write, static fn (stdClass $user): bool => self::matchesById($user, $id));
+        if (!self::provesAccount($ack, $targetName)) {
+            return self::mutationOutcome('uncertain', 'write_unconfirmed', $code);
+        }
+        $after = self::readById($config, $path, $id);
+        if (!self::provesAccount($after, $targetName)) {
+            return self::mutationOutcome('uncertain', 'postcondition_unverified', $code);
+        }
+        $data = $after['data'];
+        foreach ($expected as $field => $value) {
+            if (!array_key_exists($field, $data) || $data[$field] !== $value) {
+                return self::mutationOutcome('uncertain', 'postcondition_unverified', $code);
+            }
+        }
+        if ($lifetime !== null && (!is_int($data['lifetime_used_traffic'] ?? null) || $data['lifetime_used_traffic'] < $lifetime)) {
+            return self::mutationOutcome('uncertain', 'postcondition_unverified', $code);
+        }
+        $account = [
+            'id' => $id,
+            'username' => $data['username'],
+            'status' => $data['status'],
+            'subscription_url' => self::rebeccaSubscriptionUrl($data, $config['panel']['url_panel']) ?: null,
+        ] + array_intersect_key($data, $expected);
+        return self::mutationOutcome('confirmed', null, $code, $account);
+    }
+
+    private static function provesAccount(array $result, string $username): bool
+    {
+        return $result['status'] && ($result['raw']['status'] ?? null) === 200
+            && $result['data']['username'] === $username && strtolower($result['data']['status']) !== 'deleted';
+    }
+
+    private static function authenticatedMutationOrigin(array $config): bool
+    {
+        $url = $config['panel']['url_panel'];
+        $key = $config['api_key'];
+        if (!is_string($key) || !preg_match('/\A[\x21-\x7e]+\z/', $key)
+            || preg_match('/[\x00-\x20\x7f]/', $url) || str_contains($url, '\\')
+            || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+        $parts = parse_url($url);
+        if (!$parts || array_intersect_key($parts, array_flip(['user', 'pass', 'query', 'fragment']))) {
+            return false;
+        }
+        $scheme = strtolower($parts['scheme']);
+        if ($scheme === 'http') {
+            return ($parts['host'] ?? null) === '127.0.0.1';
+        }
+        $tls = PanelHttp::faoxima_curl_tls_options();
+        return $scheme === 'https' && $tls[CURLOPT_SSL_VERIFYPEER] === true && $tls[CURLOPT_SSL_VERIFYHOST] === 2;
+    }
+
+    private static function mutationRejection(array $response, bool $rename): ?string
+    {
+        $body = $response['body'] ?? null;
+        if (!empty($response['error']) || !empty($response['errno']) || !is_string($body)) {
+            return null;
+        }
+        $error = json_decode($body, true);
+        if (!is_array($error) || count($error) !== 1) {
+            return null;
+        }
+        // Only pinned provider errors emitted before commit establish rejection.
+        return match ([$response['status'] ?? null, $error['detail'] ?? null]) {
+            [400, 'invalid request body'] => 'invalid_request',
+            [401, 'missing admin context'], [403, "You're not allowed"] => 'permission_denied',
+            [404, 'User not found'] => 'account_absent',
+            [409, 'User username already exists'] => $rename ? 'username_conflict' : null,
+            default => null,
+        };
+    }
+
+    private static function mutationOutcome(string $state, ?string $reason, ?int $code = null, ?array $account = null): array
+    {
+        return ['state' => $state, 'reason' => $reason, 'http_code' => $code === 0 ? null : $code, 'account' => $account];
     }
 
     public static function rebeccaExactAccountId(string $namePanel, string $username): ?string
