@@ -46,7 +46,7 @@ final class Core041RebeccaFixture
         }
     }
 
-    /** @param array<string, array{0:int,1:string,2?:int}> $routes */
+    /** @param array<string, array{0:int,1:string,2?:int,3?:string}|list<array{0:int,1:string,2?:int,3?:string}>> $routes */
     public function set(array $routes): void
     {
         file_put_contents($this->directory . '/routes.json', json_encode($routes, JSON_THROW_ON_ERROR), LOCK_EX);
@@ -89,22 +89,38 @@ final class Core041RebeccaFixture
             return;
         }
         if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || ($_SERVER['HTTP_AUTHORIZATION'] ?? '') !== 'Bearer fixture-only') {
+            file_put_contents($directory . '/calls.log',
+                json_encode(['unauthorized', $target], JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
             http_response_code(401);
             return;
         }
         $method = $_SERVER['REQUEST_METHOD'];
-        file_put_contents($directory . '/calls.log', json_encode([$method, $target], JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
+        $call = [$method, $target];
+        if ($method !== 'GET') {
+            $call[] = file_get_contents('php://input');
+            $call[] = $_SERVER['CONTENT_TYPE'] ?? '';
+        }
+        file_put_contents($directory . '/calls.log', json_encode($call, JSON_THROW_ON_ERROR) . "\n", FILE_APPEND | LOCK_EX);
         $routes = json_decode(file_get_contents($directory . '/routes.json'), true, 32, JSON_THROW_ON_ERROR);
-        if ($method !== 'GET' || !isset($routes[$target])) {
+        $route = "$method $target";
+        if ($method === 'GET' && !isset($routes[$route])) {
+            $route = $target;
+        }
+        $response = $routes[$route] ?? [];
+        if (is_array($response[0] ?? null)) {
+            $response = array_shift($routes[$route]);
+            file_put_contents($directory . '/routes.json', json_encode($routes, JSON_THROW_ON_ERROR), LOCK_EX);
+        }
+        if ($response === []) {
             http_response_code(400);
             return;
         }
-        [$status, $body] = $routes[$target];
-        if (isset($routes[$target][2])) {
-            usleep($routes[$target][2]);
+        [$status, $body] = $response;
+        if (isset($response[2])) {
+            usleep($response[2]);
         }
-        if ($status === 302) {
-            header('Location: /api/users/by-id/99');
+        if ($status === 302 || $status === 307) {
+            header('Location: ' . ($response[3] ?? '/api/users/by-id/99'));
         }
         http_response_code($status);
         header('Content-Type: application/json');
