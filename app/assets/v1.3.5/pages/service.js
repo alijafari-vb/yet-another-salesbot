@@ -900,6 +900,53 @@ function displayDate(value, labels = []) {
         ? text : unavailableMetric;
 }
 
+let tehranTimeFormatter;
+function timeEvidenceHtml(instant, dateOnly = false) {
+    tehranTimeFormatter ??= new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+    const parts = Object.fromEntries(tehranTimeFormatter.formatToParts(instant).map(({ type, value }) => [type, value]));
+    const day = `${parts.year}/${parts.month}/${parts.day}`;
+    const label = dateOnly ? day : `${day} ${parts.hour}:${parts.minute}:${parts.second}`;
+    return `<time datetime="${escapeHtml(instant.toISOString())}"><bdi>${escapeHtml(label)}</bdi></time>`;
+}
+
+function rebeccaTime(evidence) {
+    const result = { expiry: unavailableMetric, onlineLabel: 'شواهد اتصال', online: unavailableMetric, reportedStatus: false };
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)
+        || Object.keys(evidence).length !== 2 || !Object.hasOwn(evidence, 'expiry') || !Object.hasOwn(evidence, 'online')) {
+        return result;
+    }
+
+    const { expiry, online } = evidence;
+    if (expiry && typeof expiry === 'object' && !Array.isArray(expiry) && Object.keys(expiry).length === 2) {
+        if (expiry.state === 'unbounded' && expiry.unix_seconds === null) {
+            result.expiry = 'نامحدود';
+        } else if (expiry.state === 'known' && typeof expiry.unix_seconds === 'string'
+            && /^[1-9][0-9]{0,11}$/.test(expiry.unix_seconds) && Number(expiry.unix_seconds) <= 253402300799) {
+            result.expiry = timeEvidenceHtml(new Date(Number(expiry.unix_seconds) * 1000), true);
+        }
+    }
+
+    if (online && typeof online === 'object' && !Array.isArray(online) && Object.keys(online).length === 2) {
+        if (online.state === 'known' && (online.value === 'online' || online.value === 'offline')) {
+            result.onlineLabel = 'وضعیت اتصال گزارش‌شده';
+            result.online = online.value === 'online' ? 'آنلاین' : 'آفلاین';
+            result.reportedStatus = true;
+        } else if (online.state === 'timestamp' && typeof online.value === 'string'
+            && /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(online.value)) {
+            const instant = new Date(online.value);
+            // Some Date parsers normalize impossible days and 24:00 instead of rejecting them.
+            if (Number.isFinite(instant.getTime()) && instant.toISOString() === online.value.replace('Z', '.000Z')) {
+                result.onlineLabel = 'زمان اتصال ثبت‌شده';
+                result.online = timeEvidenceHtml(instant);
+            }
+        }
+    }
+    return result;
+}
+
 export async function service(view, encodedUsername, encodedOrderId) {
     if (!view.isConnected) return;
     const username = decodeURIComponent(encodedUsername || '');
@@ -988,8 +1035,10 @@ function renderBody($body, info, username, reload) {
     const isStock = info.is_stock === true;
     const isStale = info.data_stale === true;
     const isManual = String(info.panel_type || '') === 'Manualsale';
-    const onlineLabel = displayDate(info.online_at, ['آنلاین', 'آفلاین', 'متصل نشده']);
-    const expiration = displayDate(info.expiration_time, ['پس از اولین اتصال', 'نامحدود']);
+    const timeEvidence = info.panel_type === 'rebecca' && !isStock
+        ? rebeccaTime(isStale ? null : info.subscription_time_evidence_v1) : null;
+    const online = timeEvidence?.online ?? escapeHtml(displayDate(info.online_at, ['آنلاین', 'آفلاین', 'متصل نشده']));
+    const expiration = timeEvidence?.expiry ?? escapeHtml(displayDate(info.expiration_time, ['پس از اولین اتصال', 'نامحدود']));
     const lastUpdate = displayDate(info.last_subscription_update);
     const providerStatus = isStale ? '' : displayText(info.status).toLowerCase();
     const knownStatus = /^(active|expired|end_of_time|limited|end_of_volume|sendedwarn|on_hold|send_on_hold|disabled|disablebyadmin|disabledn|deactivev)$/.test(providerStatus);
@@ -1074,13 +1123,14 @@ function renderBody($body, info, username, reload) {
             <h2 class="sd-section-title">اطلاعات اتصال</h2>
             <div class="kv">
                 <span class="kv-label">${icon('calendar')} تاریخ انقضا</span>
-                <span class="kv-value">${escapeHtml(isStale ? unavailableMetric : expiration)}</span>
+                <span class="kv-value">${isStale ? unavailableMetric : expiration}</span>
             </div>
-            ${isStock || isStale ? '' : `
+            ${!isStock && (!isStale || timeEvidence) ? `
             <div class="kv">
-                <span class="kv-label">${icon('online')} آخرین آنلاین</span>
-                <span class="kv-value">${escapeHtml(onlineLabel)}</span>
-            </div>
+                <span class="kv-label">${icon('online')} ${timeEvidence?.onlineLabel ?? 'آخرین آنلاین'}</span>
+                <span class="kv-value">${online}${timeEvidence?.reportedStatus ? ' <small class="muted">· زمان مشاهده نامشخص</small>' : ''}</span>
+            </div>` : ''}
+            ${isStock || isStale ? '' : `
             ${info.allowed_users != null ? `
             <div class="kv">
                 <span class="kv-label">${icon('users')} تعداد کاربر مجاز</span>
