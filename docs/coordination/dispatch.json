@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 readiness wave 24: four active roles; A3 resumed",
+  "phase": "V1 transition: manual sale identity, restore blocker, manual sales UX; PLAT-029 continues",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7372,7 +7372,7 @@
       "id": "CORE-040",
       "role": "A1",
       "branch": "agent/a1/CORE-040",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7407,7 +7407,7 @@
       "id": "REL-040",
       "role": "A2",
       "branch": "agent/a2/REL-040",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7436,7 +7436,7 @@
       "id": "EXP-040",
       "role": "A4",
       "branch": "agent/a4/EXP-040",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7511,7 +7511,115 @@
       "card": "docs/coordination/tasks/PLAT-029.md",
       "reviewer": "A5",
       "peer": "A4"
+    },
+    {
+      "id": "CORE-041",
+      "role": "A1",
+      "branch": "agent/a1/CORE-041",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-018.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/CORE-040.md",
+        "docs/coordination/handoffs/REL-004.md",
+        "docs/coordination/handoffs/CORE-005.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/core-041-rebecca-id-read.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSaleProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Panels/Drivers/Rebecca.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/manual-sales.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-041.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-041.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-041",
+      "role": "A2",
+      "branch": "agent/a2/REL-041",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-018.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/REL-040.md",
+        "docs/coordination/handoffs/REL-039.md",
+        "docs/coordination/handoffs/REL-014.md",
+        "docs/coordination/handoffs/REL-028.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Cron/Backup/BackupRuntime.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-040-installed-schema-restore.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-041.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-041.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-041",
+      "role": "A4",
+      "branch": "agent/a4/EXP-041",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-018.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/EXP-040.md",
+        "docs/coordination/handoffs/EXP-027.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/exp-041-manual-sales-workspace.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-041-manual-sales-workspace.cjs",
+          "status": "A"
+        },
+        {
+          "path": "panel/manual_sales.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-041.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-041.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Owner explicitly confirmed A3 availability on 2026-12-14. Preserve existing CORE-040, REL-040, EXP-040 ready cards and scopes unchanged. PLAT-029 independently ready only after protected SETUP-036 merge. Fixed roadmap 24.19%. No release authority. SETUP-037: PLAT-029 fixture-only scope correction; owner confirmed manual-sales hierarchy and stable provider identity as V1 priorities. Other ready tasks unchanged."
+  "note": "BATCH-036 admitted three wave 24 tasks. PLAT-029 remains active unchanged (wave 24 pending). 129 admitted tasks, 23 completed waves, fixed roadmap 24.19%. ARCHITECTURE-017 owner-approved direction. New tasks only after protected SETUP-038 merge."
 }
