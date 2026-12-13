@@ -306,6 +306,28 @@ $free = People::dossierOrders($pdo, $other, stableSubscription(2))[0];
 same([$free['amount'], $free['paid_at']], ['0', '0'], 'Zero-value order retains paid_at evidence without inferring cash');
 same(array_column(People::dossierOrders($pdo, $person, stableSubscription(2)), 'evidence'), ['assigned', 'conflict'],
     'Changed legacy reference is visible under the recorded subscription');
+$pdo->statements = [];
+$directoryLedger = People::directoryLedger($pdo);
+same(count($pdo->statements), 1, 'Directory active balances use one query');
+same(array_column($directoryLedger, 'id'), $sorted, 'Ledger directory uses the existing stable ordering');
+foreach ($directoryLedger as $entry) {
+    same($entry['active'], People::dossier($pdo, $entry['id'])['active'], 'Directory and dossier share exact active-order criteria');
+}
+same(array_column(People::directoryLedger($pdo, status: 'settled'), 'id'), [$empty], 'Zero active balance matches the no-debt filter');
+$debtors = [$other, $person];
+sort($debtors, SORT_STRING);
+same(array_column(People::directoryLedger($pdo, 'علی‌رضا', 'debtor'), 'id'), $debtors, 'Debtor search preserves distinct people with the same name');
+same(array_column(People::directoryLedger($pdo, 'علی‌رضا', 'debtor', 1, 1), 'id'), [$debtors[1]], 'Filtered pagination is deterministic');
+same(array_column(People::directoryLedger($pdo, $person), 'id'), [$person], 'Exact immutable ID is searchable');
+same(People::directoryLedger($pdo, '%_!'), [], 'Wildcard characters are treated as literal search text');
+same(People::dossierOrder($pdo, $other, stableOrder(1)), null, 'Order details cannot cross person context');
+same(People::dossierOrder($pdo, $other, stableOrder(4))['debtor_id'], $other, 'Details preserve historical debtor independently of subscription owner');
+same(People::assignmentTarget($pdo, stableSubscription(2), stableOrder(4)), null, 'Preview cannot select a foreign subscription for an order');
+same(People::assignmentTarget($pdo, stableSubscription(1), stableOrder(10)), null, 'Preview excludes unresolved delivery');
+same(People::assignmentTarget($pdo, stableSubscription(1), stableOrder(4))['person_id'], $other, 'Preview exposes any existing debtor without inferring an owner');
+same(array_column(People::subscriptions($pdo, $person, includeDetails: true), 'username'), ['legacy-name', 'legacy-name', null],
+    'Subscription display includes only evidence from the exact source row');
+People::checkWorkspace($pdo);
 same(array_column(People::dossierOrders($pdo, $other), 'evidence'), ['assigned', 'assigned', 'orphan'],
     'Missing source stays in historical debtor dossier');
 same(sourceSnapshot($pdo), $source, 'All read models leave the source byte-identical');
@@ -338,13 +360,24 @@ $pdo->exec('RENAME TABLE fixture_hidden_debtors TO admin_manual_order_debtor');
 if (($argv[1] ?? '') === '--benchmark') {
     $pdo->statements = null;
     $pdo->beginTransaction();
+    $addPerson = $pdo->prepare("INSERT INTO admin_manual_person VALUES (?,'Benchmark person',100)");
+    $attribute = $pdo->prepare("INSERT INTO admin_manual_order_debtor VALUES (?,?,?,'fixture',100)");
+    $benchmarkPeople = [];
+    for ($i = 0; $i < 100; $i++) {
+        $benchmarkPeople[$i] = sprintf('ef%014x', $i);
+        $addPerson->execute([$benchmarkPeople[$i]]);
+    }
     for ($i = 1000; $i < 5000; $i++) {
         $order->execute([stableOrder($i), null, '1234', 'delivered', 100, $i % 2 === 0 ? 100 : null, stableSubscription(1)]);
+        $attribute->execute([stableOrder($i), stableSubscription(1), $benchmarkPeople[$i % 100]]);
     }
     $pdo->commit();
     same(People::reconcile($pdo)['active'], legacyTotals($pdo), 'Large fixture legacy parity');
     $reads = [
         'legacy' => static fn () => legacyTotals($pdo),
+        'directory' => static fn () => People::directoryLedger($pdo),
+        'debtor' => static fn () => People::directoryLedger($pdo, status: 'debtor'),
+        'settled_search' => static fn () => People::directoryLedger($pdo, 'Benchmark person', 'settled'),
         'reconcile' => static fn () => People::reconcile($pdo),
         'dossier' => static fn () => People::dossier($pdo, $person),
     ];
