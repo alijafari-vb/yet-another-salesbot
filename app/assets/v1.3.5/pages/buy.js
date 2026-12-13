@@ -4,12 +4,12 @@ import {
     escapeHtml, fmtPrice, fmtIpLimit, fmtSymbolicLimit, skeletonList, emptyState, toast, fmtNumber,
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, getInitDataUnsafe } from '../telegram.js?v=0.0.52';
-import { getBuyDraft, setBuyDraft, clearBuyDraft } from '../state.js';
+import { getBuyDraft, setBuyDraft, clearBuyDraft, getSession, isCurrentSession } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
-import { showVerifyPending } from '../card-verify.js?v=0.0.8';
-import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=1';
+import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=2';
 import {
-    fmtNum, renderMethodCard, handleInitResult, resolveWalletChoice, walletBreakdownHtml, inlinePaymentSummaryHtml,
+    renderMethodCard, handleInitResult, inlinePaymentSummaryHtml, resolveWalletChoice,
 } from '../payment-ui.js?v=0.0.76';
 
 const planNumber = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
@@ -37,7 +37,146 @@ const reviewQuote = (plan) => ({
     connections: plan.custom && plan.ip_limit > 0 ? planNumber.format(plan.ip_limit) : null,
     tariff: plan.duration_pricing ? `${planNumber.format(plan.price_per_gb)} تومان` : null,
 });
+const catalogRows = response => {
+    if (!Array.isArray(response?.obj)) throw new Error('اطلاعات فهرست دریافت نشد.');
+    return response.obj;
+};
 
+
+export function writeOutcomeUnknown(error) {
+    const data = error?.data?.obj;
+    return !error?.status || error.status >= 500 || error.status === 408
+        || ['NETWORK', 'TIMEOUT', 'BAD_JSON', 'EMPTY_BODY', 'SESSION_CHANGED'].includes(error.code)
+        || Boolean(data?.operation_id) || data?.code === 'checkout_registered';
+}
+
+export function writeReference(error) {
+    return typeof error?.data?.obj?.operation_id === 'string' ? error.data.obj.operation_id : '';
+}
+
+export function paymentOrderId(value) {
+    return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
+}
+
+export function isPaymentInstructions(methodId, result) {
+    if (result?.kind === 'url') {
+        return Boolean(result.url) || (['rialit', 'tetraminator'].includes(methodId) && Boolean(paymentOrderId(result.order_id)));
+    }
+    return ['active_invoice', 'manual', 'tonpay_custom', 'atlaspay_custom', 'carttocart'].includes(result?.kind)
+        && Boolean(paymentOrderId(result.order_id));
+}
+
+function currentPaymentStatus(info, orderId) {
+    if (info?.order_id !== orderId) return { text: 'وضعیت این پرداخت در دسترس نیست.' };
+    if (['processing', 'manual_review'].includes(info.operation_status)) {
+        return { text: 'اجرای سفارش در حال بررسی است. کد پیگیری را نگه دارید.' };
+    }
+    if (info.operation_status === 'failed') {
+        return { text: 'اجرای سفارش ناموفق گزارش شد. وضعیت پرداخت را در تاریخچه بررسی کنید.' };
+    }
+    if (info.operation_status === 'wallet_credit') {
+        return { text: 'ثبت مبلغ در کیف پول گزارش شده است. وضعیت اشتراک را جداگانه بررسی کنید.' };
+    }
+    if (info.payment_status === 'paid') {
+        const username = paymentOrderId(info.service?.username);
+        const serviceId = paymentOrderId(info.service?.order_id || info.service?.id);
+        if (info.flow === 'direct_buy' && info.is_service_ready === true && username && serviceId) {
+            return { text: 'پرداخت تأیید شد و اشتراک آماده است.',
+                href: `#/services/${encodeURIComponent(username)}/${encodeURIComponent(serviceId)}` };
+        }
+        if (info.flow === 'direct_buy') return { text: 'پرداخت تأیید شد. آماده‌شدن اشتراک هنوز تأیید نشده است.' };
+        if (info.flow === 'pending_action' && info.operation_status === 'applied') {
+            return { text: 'پرداخت تأیید شد و درخواست اشتراک اعمال شد.' };
+        }
+        return { text: 'پرداخت تأیید شد. نتیجهٔ اجرای سفارش را در حساب کاربری بررسی کنید.' };
+    }
+    const labels = {
+        Unpaid: 'در انتظار پرداخت', AwaitingHash: 'در انتظار ثبت هش', pending: 'در انتظار نتیجه',
+        waiting: 'در انتظار بررسی رسید', processing: 'در حال بررسی', reconciling: 'در حال بررسی',
+        manual_review: 'نیازمند بررسی پشتیبانی', reject: 'پرداخت تأیید نشد',
+        cancelled: 'پرداخت لغو شده است', expire: 'مهلت پرداخت پایان یافته است',
+    };
+    return { text: Object.hasOwn(labels, info.payment_status) ? labels[info.payment_status] : 'وضعیت این پرداخت مشخص نیست.' };
+}
+
+export function renderJourneyOutcome(host, { kind, reference = '', paymentId = '', focus = true }) {
+    const copy = {
+        unknown: ['نتیجه هنوز مشخص نیست', 'پیش از هر پرداخت تازه، وضعیت را در حساب کاربری یا از پشتیبانی بررسی کنید.'],
+        pending: ['پرداخت در انتظار نتیجه است', 'وضعیت فعلی را در حساب کاربری بررسی کنید.'],
+        failed: ['درخواست رد شد', 'پیام سرور را بررسی کنید. از حساب کاربری هم می‌توانید وضعیت پرداخت‌ها را ببینید.'],
+        balance: ['موجودی کافی نیست', 'پس از افزایش موجودی، مبلغ سفارش را دوباره بررسی کنید.'],
+    };
+    const [title, description] = copy[kind];
+    const order = paymentOrderId(paymentId);
+    host.innerHTML = `<section class="journey-outcome" data-outcome="${kind}">
+        <h3 tabindex="-1">${title}</h3>
+        <p>${description}</p>
+        ${reference ? `<p>شناسهٔ پیگیری <bdi>${escapeHtml(reference)}</bdi></p>` : ''}
+        ${order ? `<p>کد پرداخت <bdi>${escapeHtml(order)}</bdi></p><p role="status"></p>` : ''}
+        <div class="journey-links">
+            ${kind === 'balance' ? '<a href="#/recharge" class="btn btn-primary">افزایش موجودی</a>' : ''}
+            ${order ? '<button type="button" class="btn btn-primary">بررسی همین پرداخت</button><a class="btn btn-primary" data-ready-service hidden>مشاهدهٔ اشتراک</a>' : ''}
+            <a href="#/account" class="btn btn-ghost">وضعیت پرداخت‌ها</a>
+            <a href="#/tickets" class="btn btn-ghost">پشتیبانی</a>
+        </div>
+    </section>`;
+    if (order) {
+        const button = host.querySelector('button');
+        const status = host.querySelector('[role="status"]');
+        const service = host.querySelector('[data-ready-service]');
+        const route = window.location.hash;
+        const session = getSession();
+        button.addEventListener('click', async () => {
+            if (button.getAttribute('aria-disabled') === 'true' || !button.isConnected) return;
+            if (!isCurrentSession(session)) {
+                status.textContent = 'نشست تغییر کرده است. وضعیت را از حساب کاربری دنبال کنید.';
+                return;
+            }
+            button.setAttribute('aria-disabled', 'true');
+            service.hidden = true;
+            status.textContent = 'در حال بررسی وضعیت پرداخت…';
+            try {
+                const response = await call('payment_status', { params: { order_id: order } });
+                if (!button.isConnected || window.location.hash !== route) return;
+                const result = currentPaymentStatus(response?.obj, order);
+                status.textContent = result.text;
+                if (result.href) {
+                    service.href = result.href;
+                    service.hidden = false;
+                }
+            } catch {
+                if (button.isConnected) status.textContent = 'وضعیت این پرداخت در دسترس نیست. دوباره بررسی کنید یا با پشتیبانی در ارتباط باشید.';
+            } finally {
+                if (button.isConnected) button.removeAttribute('aria-disabled');
+            }
+        });
+    }
+    if (focus) host.querySelector('h3').focus();
+}
+
+/** Reuse the wallet UI and its wire contract. An ambiguous confirm/cancel ends the local choice. */
+export async function resolveJourneyWalletChoice(host, payload, request, isCurrent, resolveWalletChoice) {
+    let stop;
+    const unknown = new Promise(resolve => { stop = resolve; });
+    const choice = resolveWalletChoice(host, payload, async (action, options) => {
+        try {
+            if (!isCurrent()) throw new Error('Checkout view is no longer current');
+            const result = await request(action, options);
+            if (!isCurrent() || (action === 'checkout_confirm' && !result?.obj?.checkout?.checkout_id)) {
+                throw new Error('Checkout outcome is unknown');
+            }
+            return result;
+        } catch (error) {
+            const code = error?.data?.obj?.code;
+            if (action === 'checkout_cancel' || writeOutcomeUnknown(error)
+                || (error.status === 409 && !['refresh_required', 'checkout_closed'].includes(code))) {
+                stop({ kind: 'unknown', reference: writeReference(error) });
+            }
+            throw error;
+        }
+    });
+    return Promise.race([unknown, choice.then(payment => payment ? { kind: 'payment', payment } : { kind: 'canceled' })]);
+}
 
 let _successModulePromise = null;
 function loadSuccessModule() {
@@ -60,8 +199,8 @@ function loadSuccessModule() {
 
 
 function renderFallbackSuccess(view, res) {
-    const u = String(res?.service?.username || '—');
-    const id = String(res?.order_id || res?.service?.id || '—');
+    const u = res.service.username;
+    const id = res.order_id || res.service.id;
     view.innerHTML = `
         <article class="card card-window card-bare">
             <header class="card-window-bar">
@@ -73,7 +212,7 @@ function renderFallbackSuccess(view, res) {
                     ${icon('checkCircle', 'class="ico ico-xxl ico-success"')}
                 </div>
                 <h2 style="margin:8px 0;font-size:20px">اشتراک شما با موفقیت ساخته شد</h2>
-                <p class="muted">جزئیات و اطلاعات اتصال اشتراک برای شما در تلگرام ارسال شد.</p>
+                <p class="muted">اطلاعات اتصال در جزئیات همین سفارش در دسترس است.</p>
                 <div class="kv mt-md">
                     <span class="kv-label">کد پیگیری</span>
                     <span class="kv-value mono gold">${escapeHtml(id)}</span>
@@ -83,8 +222,8 @@ function renderFallbackSuccess(view, res) {
                     <span class="kv-value mono">${escapeHtml(u)}</span>
                 </div>
                 <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                    <a href="#/services/${encodeURIComponent(u)}" class="btn btn-primary btn-block" style="flex:1">مشاهده اشتراک</a>
-                    <a href="#/" class="btn btn-ghost btn-block" style="flex:1">خانه</a>
+                    <a href="#/services/${encodeURIComponent(u)}/${encodeURIComponent(id)}" class="btn btn-primary btn-block" style="flex:1">مشاهده اشتراک</a>
+                    <a href="#/services" class="btn btn-ghost btn-block" style="flex:1">اشتراک‌های من</a>
                 </div>
             </div>
         </article>`;
@@ -109,10 +248,12 @@ const STEP_DETAILS = [
 
 export async function buy(view) {
     const draft = getBuyDraft();
+    const route = window.location.hash;
+    let writing = false;
 
     let step = computeStep(draft);
 
-    function render() {
+    function render(confirmPhase = null) {
         const restoreFocus = view.contains(document.activeElement);
         const detail = STEP_DETAILS[step];
         const title = `<h1 id="buy-step-title" class="journey-title" tabindex="-1">${detail.title}</h1>`;
@@ -134,7 +275,6 @@ export async function buy(view) {
                 </ol>
                 ${step === 4 ? `<header class="purchase-review-intro">${title}</header>` : `<section class="buy-hero journey-panel">
                     <div class="buy-hero-copy">${title}<p>${detail.text}</p></div>
-                    <div class="buy-orbit" aria-hidden="true"><span class="buy-orbit-ring"></span><span class="buy-orbit-core">${icon(detail.ico)}</span><span class="buy-orbit-spark">${icon('check')}</span></div>
                 </section>`}
                 ${draft.panel && step < 4 ? `<div class="buy-selection" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}</div>` : ''}
                 <div id="buy-step-host" class="buy-content" data-step="${STEPS[step].key}"></div>
@@ -148,11 +288,11 @@ export async function buy(view) {
         else if (step === 1) renderCategoryStep(host);
         else if (step === 2) renderTimeStep(host);
         else if (step === 3) renderProductStep(host);
-        else if (step === 4) renderConfirmStep(host);
+        else if (step === 4) renderConfirmStep(host, confirmPhase ?? (draft.walletConfirmation?.pending ? 'recovery' : 'ready'));
     }
 
     function back() {
-        if (step === 0) return;
+        if (step === 0 || writing || draft.walletConfirmation?.pending) return;
 
 
         let target = step - 1;
@@ -214,7 +354,7 @@ export async function buy(view) {
         const $list = host.querySelector('#panel-list');
         try {
             const res = await call('countries');
-            const list = Array.isArray(res?.obj) ? res.obj : [];
+            const list = catalogRows(res);
             if (!host.isConnected) return;
             if (!list.length) {
                 $list.innerHTML = emptyState('پنلی موجود نیست', 'در حال حاضر هیچ موقعیتی برای خرید فعال نیست.');
@@ -266,7 +406,7 @@ export async function buy(view) {
 
         try {
             const res = await call('categories', { params: { country_id: draft.panel.id } });
-            const list = Array.isArray(res?.obj) ? res.obj : [];
+            const list = catalogRows(res);
             if (!host.isConnected) return;
 
 
@@ -311,7 +451,7 @@ export async function buy(view) {
 
         try {
             const res = await call('time_ranges', { params: { country_id: draft.panel.id } });
-            const list = Array.isArray(res?.obj) ? res.obj : [];
+            const list = catalogRows(res);
             if (!host.isConnected) return;
 
             if (!list.length) {
@@ -387,7 +527,7 @@ export async function buy(view) {
                 if (draft.timeDay)    params.time_range_day = draft.timeDay;
                 const res = await call('services', { params });
                 if (!target.isConnected || request !== modeRequest) return;
-                const list = Array.isArray(res?.obj) ? res.obj : [];
+                const list = catalogRows(res);
                 if (!list.length) {
                     target.innerHTML = emptyState('پلنی یافت نشد', 'با این تنظیمات هیچ پلنی موجود نیست.');
                     return;
@@ -585,7 +725,7 @@ export async function buy(view) {
         }
     }
 
-    function renderConfirmStep(host, initialPhase = 'ready') {
+    function renderConfirmStep(host, initialPhase = 'ready', inputs = {}) {
         const p = draft.product || {};
         const restoreFocus = host.contains(document.activeElement);
         const showUsername = !!draft.panel?.is_username;
@@ -629,6 +769,65 @@ export async function buy(view) {
         wireBackBtn(host);
         const review = mountPurchaseReview(host, initialPhase);
         if (restoreFocus) host.querySelector('#purchase-review-title').focus();
+        const $payment = host.querySelector('#inline-pay-host');
+        const $back = host.querySelector('#back-btn');
+        const $btn = review.button;
+        const isCurrent = () => $btn.isConnected && window.location.hash === route;
+        const lock = flag => { writing = flag; $back.disabled = flag; };
+        const pending = flag => {
+            draft.walletConfirmation.pending = flag;
+            setBuyDraft(draft);
+        };
+        const recovery = (kind = 'unknown', reference = '') => {
+            if (!isCurrent()) return;
+            review.setPhase(kind === 'balance' ? 'payment-needed' : 'recovery');
+            lock(kind !== 'balance');
+            renderJourneyOutcome($payment, { kind, reference });
+        };
+        if (initialPhase === 'recovery') {
+            const paymentRegistered = draft.walletConfirmation.pending === 'payment';
+            recovery(paymentRegistered || draft.walletConfirmation.pending === 'checkout' ? 'pending' : 'unknown');
+            if (paymentRegistered) {
+                const next = document.createElement('button');
+                next.type = 'button';
+                next.className = 'btn btn-ghost';
+                next.textContent = 'انتخاب سفارش جدید';
+                next.addEventListener('click', () => {
+                    if (!isCurrent()) return;
+                    clearBuyDraft();
+                    buy(view);
+                }, { once: true });
+                $payment.querySelector('.journey-links').append(next);
+            }
+            return;
+        }
+        for (const [selector, value] of Object.entries(inputs)) {
+            const field = host.querySelector(selector);
+            if (field) field.value = value;
+        }
+
+        async function choosePayment(payload) {
+            review.setPhase('wallet-choice');
+            const session = getSession();
+            const outcome = await resolveJourneyWalletChoice($payment, payload, call,
+                () => isCurrent() && isCurrentSession(session), resolveWalletChoice);
+            if (!isCurrent()) return;
+            if (outcome.kind === 'unknown') {
+                recovery('unknown', outcome.reference);
+                return;
+            }
+            if (outcome.kind === 'canceled') {
+                pending(false);
+                $payment.replaceChildren();
+                lock(false);
+                review.setPhase('ready');
+                $btn.focus();
+                return;
+            }
+            pending('checkout');
+            review.setPhase('payment');
+            renderInlinePayment(host, outcome.payment, pending);
+        }
 
         host.querySelector('#gen-random-username')?.addEventListener('click', () => {
             const $input = host.querySelector('#custom-username');
@@ -643,9 +842,8 @@ export async function buy(view) {
             }
         });
 
-        const $btn = review.button;
         $btn.addEventListener('click', async () => {
-            if (!$btn.isConnected || $btn.getAttribute('aria-disabled') === 'true') return;
+            if (!isCurrent() || writing || $btn.getAttribute('aria-disabled') === 'true') return;
             const customUsername = host.querySelector('#custom-username')?.value?.trim() || '';
             const customNote = host.querySelector('#custom-note')?.value?.trim() || '';
             const discountCode = host.querySelector('#buy-discount')?.value?.trim() || '';
@@ -668,7 +866,9 @@ export async function buy(view) {
                         country_id: draft.panel.id, traffic_gb: String(draft.customService.traffic_gb),
                         time_days: String(draft.customService.time_days), discount_code: discountCode,
                     } });
-                    if (!$btn.isConnected) return;
+                    if (!isCurrent()) return;
+                    if (quoted?.obj?.price == null || quoted.obj.price === '' || !Number.isFinite(Number(quoted.obj.price))
+                        || Number(quoted.obj.price) < 0) throw new Error('مبلغ سفارش دریافت نشد.');
                     p.price = Number(quoted.obj.price);
                     p.fx_quote = quoted.obj.fx_quote || '';
                     p.price_per_gb = quoted.obj.price_per_gb;
@@ -676,7 +876,8 @@ export async function buy(view) {
                     p.ip_limit = Number(quoted.obj.ip_limit) || 0;
                     review.updateQuote(reviewQuote(p));
                 } catch (err) {
-                    if (!$btn.isConnected) return;
+                    if (!isCurrent()) return;
+                    lock(false);
                     review.setPhase('quote-error');
                     toast(err.message || 'خطا در محاسبه قیمت', 'error');
                     return;
@@ -684,13 +885,17 @@ export async function buy(view) {
             }
 
             review.setPhase('confirming');
+            const confirmationSession = getSession();
             const connectionLimit = p.custom && p.ip_limit > 0 ? `\nسقف IP هم‌زمان: ${planNumber.format(p.ip_limit)}` : '';
             const ok = await showConfirm(`آیا از خرید «${planTitle(p.traffic_gb, p.time_days)}» با مبلغ ${fmtPrice(p.price)} مطمئن هستید؟${p.duration_pricing ? `\nتعرفهٔ هر گیگ ${planNumber.format(p.price_per_gb)} تومان` : ''}${connectionLimit}`).catch(() => false);
-            if (!$btn.isConnected) return;
+            if (!isCurrent()) return;
+            if (!isCurrentSession(confirmationSession)) { recovery(); return; }
             if (!ok) {
+                lock(false);
                 review.setPhase('ready');
                 return;
             }
+            lock(true);
             review.setPhase('submitting');
 
             try {
@@ -716,21 +921,17 @@ export async function buy(view) {
                     setBuyDraft(draft);
                 }
                 body.operation_id = draft.walletConfirmation.id;
+                pending('unknown');
 
                 const res = await call('purchase', { method: 'POST', body });
-
-
-                if (res && res.requires_payment) {
+                if (!isCurrent()) return;
+                if (res?.requires_payment === true) {
                     hapticImpact('medium');
-                    const $ckHost = host.querySelector('#inline-pay-host');
-                    const ready = await resolveWalletChoice($ckHost, res, call);
-                    if (!ready) {
-                        if ($ckHost) $ckHost.innerHTML = '';
-                        review.setPhase('ready');
-                        return;
-                    }
-                    review.setPhase('payment');
-                    renderInlinePayment(host, ready);
+                    await choosePayment(res);
+                    return;
+                }
+                if (res?.status !== true || !paymentOrderId(res.service?.username) || !paymentOrderId(res.order_id || res.service.id)) {
+                    recovery();
                     return;
                 }
 
@@ -740,6 +941,7 @@ export async function buy(view) {
 
                 try {
                     const mod = await loadSuccessModule();
+                    if (!isCurrent()) return;
                     if (mod && typeof mod.renderServiceSuccess === 'function') {
                         mod.renderServiceSuccess(view, res, {
                             productName: p.name,
@@ -749,10 +951,14 @@ export async function buy(view) {
                         renderFallbackSuccess(view, res);
                     }
                 } catch (loadErr) {
+                    if (!isCurrent()) return;
                     console.warn('[buy] success module load failed, using fallback', loadErr);
                     renderFallbackSuccess(view, res);
                 }
+                const heading = view.querySelector('h1, h2');
+                if (heading) { heading.tabIndex = -1; heading.focus(); }
             } catch (err) {
+                if (!isCurrent()) return;
                 hapticNotify('error');
                 const msg = String(err.message || '');
                 const data = err.data || {};
@@ -762,45 +968,45 @@ export async function buy(view) {
                     setBuyDraft(draft);
                 }
                 if (err.status === 409 && data.obj && data.obj.code === 'price_changed') {
-                    p.price = Number(data.obj.price || 0);
+                    pending(false);
+                    lock(false);
+                    if (data.obj.price == null || data.obj.price === '' || !Number.isFinite(Number(data.obj.price))
+                        || Number(data.obj.price) < 0) {
+                        review.setPhase('purchase-error');
+                        toast('مبلغ جدید سفارش دریافت نشد.', 'error');
+                        return;
+                    }
+                    p.price = Number(data.obj.price);
                     p.fx_quote = data.obj.fx_quote || '';
                     if (data.obj.price_per_gb != null) p.price_per_gb = data.obj.price_per_gb;
                     if (data.obj.duration_pricing != null) p.duration_pricing = data.obj.duration_pricing;
                     setBuyDraft(draft);
                     toast(`${msg} مبلغ جدید: ${fmtPrice(p.price)}`, 'warn', 7000);
-                    renderConfirmStep(host, 'price-changed');
+                    renderConfirmStep(host, 'price-changed', {
+                        '#custom-username': customUsername, '#custom-note': customNote, '#buy-discount': discountCode,
+                    });
                     return;
                 }
 
 
-                if (data && (data.requires_payment || (data.obj && data.obj.requires_payment))) {
+                if (data.requires_payment === true || data.obj?.requires_payment === true) {
                     hapticImpact('medium');
                     const payload = data.requires_payment ? data : data.obj;
-                    const $ckHostErr = host.querySelector('#inline-pay-host');
-                    const readyErr = await resolveWalletChoice($ckHostErr, payload, call);
-                    if (!readyErr) {
-                        if ($ckHostErr) $ckHostErr.innerHTML = '';
-                        review.setPhase('ready');
-                        return;
-                    }
-                    review.setPhase('payment');
-                    renderInlinePayment(host, readyErr);
+                    await choosePayment(payload);
                     return;
                 }
 
-                const isInsufficient = err.status === 402 ||
-                    msg.includes('موجود') || msg.includes('کافی') ||
-                    msg.includes('insufficient') || msg.includes('Balance');
-
-                if (isInsufficient) {
-
-
-                    toast('موجودی شما کافی نیست — یک روش پرداخت انتخاب کنید', 'warn', 5000);
-                    setTimeout(() => { window.location.hash = '#/recharge'; }, 800);
-                    review.setPhase('payment-needed');
+                if (writeOutcomeUnknown(err)) {
+                    recovery('unknown', writeReference(err));
                     return;
                 }
 
+                if (draft.walletConfirmation) pending(false);
+                lock(false);
+                if (err.status === 402) {
+                    recovery('balance');
+                    return;
+                }
                 toast(err.message || 'خطا در ساخت اشتراک', 'error', 5000);
                 review.setPhase('purchase-error');
             }
@@ -808,7 +1014,7 @@ export async function buy(view) {
     }
 
 
-    async function renderInlinePayment(host, pay) {
+    async function renderInlinePayment(host, pay, markPending) {
         const $inline = host.querySelector('#inline-pay-host');
         if (!$inline) return;
         const focused = document.activeElement;
@@ -817,8 +1023,6 @@ export async function buy(view) {
 
         const amountDue = Number(pay.amount_due || 0);
         const username = String(pay.username || '');
-        const balance = Number(pay.balance || 0);
-        const price = Number(pay.price || 0);
 
         $inline.innerHTML = `
             <div class="direct-checkout">
@@ -829,6 +1033,8 @@ export async function buy(view) {
 
                 <div id="pay-form-host"></div>
                 <div id="pay-result-host"></div>
+                <div data-payment-recovery></div>
+                <a class="btn btn-ghost" data-payment-followup href="#/account">وضعیت پرداخت‌ها</a>
             </div>
         `;
         if (restoreFocus) {
@@ -838,20 +1044,25 @@ export async function buy(view) {
         }
 
 
+        const $list = $inline.querySelector('#inline-pay-list');
+        const $recovery = $inline.querySelector('[data-payment-recovery]');
+        const paymentSession = getSession();
+        const current = () => $list.isConnected && window.location.hash === route;
+        let selecting = false;
+        const setSelecting = (flag) => {
+            selecting = flag;
+            $list.querySelectorAll('button').forEach(button => { button.disabled = flag; });
+        };
         let methods = [];
         try {
             const r = await call('payment_methods');
-            const data = r?.obj || {};
-            methods = Array.isArray(data.methods) ? data.methods : [];
+            if (!Array.isArray(r?.obj?.methods)) throw new Error('روش‌های پرداخت دریافت نشد.');
+            methods = r.obj.methods;
         } catch (err) {
-            $inline.querySelector('#inline-pay-list').innerHTML = `
-                <div class="empty">
-                    ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-                    <h3>خطا در دریافت روش‌های پرداخت</h3>
-                    <p class="muted">${escapeHtml(err.message || '')}</p>
-                </div>`;
+            showReadError($list, err, () => renderInlinePayment(host, pay, markPending));
             return;
         }
+        if (!current()) return;
 
         if (!methods.length) {
             $inline.querySelector('#inline-pay-list').innerHTML = `
@@ -863,11 +1074,15 @@ export async function buy(view) {
             return;
         }
 
-        const $list = $inline.querySelector('#inline-pay-list');
         $list.innerHTML = methods.map(renderMethodCard).join('');
         $list.addEventListener('click', async (e) => {
             const card = e.target.closest('[data-method]');
-            if (!card) return;
+            if (!card || selecting || !current()) return;
+            if (!isCurrentSession(paymentSession)) {
+                setSelecting(true);
+                renderJourneyOutcome($recovery, { kind: 'unknown' });
+                return;
+            }
             $list.querySelectorAll('.pay-card').forEach((c) => c.classList.remove('is-selected'));
             card.classList.add('is-selected');
             hapticImpact('light');
@@ -893,25 +1108,34 @@ export async function buy(view) {
 
             const cryptoOfflineIds = ['crypto_offline', 'digitaltron'];
             if (method.kind === 'crypto_offline' || cryptoOfflineIds.includes(method.id)) {
+                setSelecting(true);
                 try {
                     const mod = await import( './crypto-offline.js?v=6');
+                    if (!current()) return;
                     if (mod && typeof mod.renderCryptoOffline === 'function') {
                         mod.renderCryptoOffline(view, {
                             amount: amountDue,
                             checkoutId: pay.checkout_id || '',
                             purchaseUsername: username,
-                            onBack: () => render(),
+                            onBack: () => {
+                                render('payment');
+                                const nextHost = view.querySelector('#buy-step-host');
+                                if (nextHost) renderInlinePayment(nextHost, pay, markPending);
+                            },
                         });
                         return;
                     }
                 } catch (loadErr) {
                     console.warn('[buy] crypto-offline import failed', loadErr);
                 }
+                setSelecting(false);
                 toast('فلوی ارز آفلاین در دسترس نیست', 'error', 4000);
                 return;
             }
 
 
+            setSelecting(true);
+            markPending('unknown');
             try {
                 const r = await call('payment_init', {
                     method: 'POST',
@@ -922,18 +1146,49 @@ export async function buy(view) {
                         checkout_id: pay.checkout_id || '',
                     },
                 });
-                const obj = r?.obj || {};
+                if (!current()) return;
+                const obj = r?.obj;
+                if (!isPaymentInstructions(method.id, obj)) {
+                    renderJourneyOutcome($recovery, { kind: 'unknown' });
+                    return;
+                }
+                const paymentId = paymentOrderId(obj.order_id);
+                if (paymentId) markPending('payment');
+                const receiptRequired = obj.kind === 'carttocart' && !isVerifyPayment(obj);
+                $inline.querySelector('[data-payment-followup]').hidden = receiptRequired;
                 handleInitResult($inline, method.id, obj, {
                     rootView: view,
                     purchaseUsername: username,
                     successText: 'پس از تأیید پرداخت، اشتراک شما به‌صورت خودکار ساخته می‌شود.',
-                    successCta:  { href: '#/', label: 'بازگشت به خانه' },
-                    onSuccess:   () => { clearBuyDraft(); },
+                    successCta:  { href: '#/services', label: 'مشاهدهٔ اشتراک‌ها' },
+                    onSuccess:   () => {
+                        clearBuyDraft();
+                        if ($list.isConnected && receiptRequired) {
+                            renderJourneyOutcome($recovery, { kind: 'pending', paymentId, focus: false });
+                        }
+                    },
                 });
+                if ($list.isConnected) {
+                    if (paymentId && !receiptRequired) renderJourneyOutcome($recovery, { kind: 'pending', paymentId, focus: false });
+                    const target = $inline.querySelector('#pay-result-host :is(h2,h3)');
+                    if (target) { target.tabIndex = -1; target.focus(); }
+                }
             } catch (err) {
+                if (!current()) return;
                 if (showVerifyPending($inline, err)) return;
                 hapticNotify('error');
-                toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
+                const paymentId = paymentOrderId(err.data?.obj?.order_id);
+                if (err.data?.obj?.code === 'gateway_payment_pending' && paymentId) {
+                    markPending('payment');
+                    renderJourneyOutcome($recovery, { kind: 'pending', paymentId });
+                } else if (writeOutcomeUnknown(err)) {
+                    renderJourneyOutcome($recovery, { kind: 'unknown', reference: writeReference(err) });
+                } else {
+                    markPending('checkout');
+                    toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
+                    renderJourneyOutcome($recovery, { kind: 'failed' });
+                    setSelecting(false);
+                }
             }
         });
     }

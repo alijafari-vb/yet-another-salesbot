@@ -11,10 +11,11 @@ const statusLabels = new Map([
     ['reconciling', ['در حال بررسی', 'review']],
     ['manual_review', ['نیازمند بررسی پشتیبانی', 'review']],
     ['expire', ['منقضی شده', 'expired']],
+    ['cancelled', ['لغو شده', 'canceled']],
 ]);
 const groupLabels = {
     waiting: 'در انتظار اقدام', review: 'در حال بررسی یا انتظار نتیجه',
-    tracking: 'فقط پیگیری', expired: 'منقضی‌شده', unknown: 'وضعیت نامشخص',
+    tracking: 'فقط پیگیری', expired: 'منقضی‌شده', canceled: 'لغوشده', unknown: 'وضعیت نامشخص',
 };
 
 function readRows(response) {
@@ -30,7 +31,7 @@ function readRows(response) {
         const [label, statusGroup] = statusLabels.get(payment.status) ?? ['وضعیت نامشخص', 'unknown'];
         const tracked = payment.tracking_only === true || payment.read_only === true
             || ['processing', 'reconciling', 'manual_review'].includes(payment.status);
-        const group = statusGroup === 'unknown' ? statusGroup : (tracked ? 'tracking' : statusGroup);
+        const group = tracked && ['waiting', 'review'].includes(statusGroup) ? 'tracking' : statusGroup;
         const method = typeof payment.method_label === 'string' ? payment.method_label : '';
         const amount = typeof payment.amount === 'number' || (typeof payment.amount === 'string' && payment.amount.trim() !== '')
             ? fmtPrice(payment.amount) : '—';
@@ -74,7 +75,7 @@ export function mountPendingPayments(section, initialResponse, readPending) {
         results.dataset.state = rows === null ? 'unavailable' : (rows.length === 0 ? 'empty' : 'ready');
         const unavailable = rows === null;
         if (unavailable) status.textContent = 'وضعیت پرداخت‌ها در دسترس نیست.';
-        else if (rows.length === 0) status.textContent = 'در پاسخ فعلی ۰ مورد برای پیگیری آمده است.';
+        else if (rows.length === 0) status.textContent = 'در پاسخ فعلی ۰ مورد برای پیگیری آمده است. پرداخت‌های قبلی را در تاریخچه ببینید.';
         else status.textContent = `${fmtNumber(rows.length)} مورد در پاسخ فعلی`;
         results.innerHTML = rows?.length ? renderRows(rows) : '';
         if (!unavailable && retry === document.activeElement) title.focus();
