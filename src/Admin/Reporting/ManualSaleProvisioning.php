@@ -132,6 +132,7 @@ final class ManualSaleProvisioning
                 }
                 return $existing;
             }
+            ManualSubscriptionRename::assertAliasIdle($pdo, $panel, $name, $expectedId);
             $source = $pdo->prepare('SELECT * FROM invoice WHERE Service_location=? AND BINARY username=? AND '
                 . ServiceSearch::ADMIN_STATUS . ' LIMIT 2');
             $source->execute([$panel['name_panel'], $name]);
@@ -157,6 +158,9 @@ final class ManualSaleProvisioning
             if ($attachedIds !== [] && $sub === null) {
                 throw new InvalidArgumentException('پرونده تغییر کرده است. اشتراک را دوباره جست‌وجو کنید.');
             }
+            if ($sub !== null && $panel['type'] === 'rebecca') {
+                ManualSubscriptionRename::assertIdle($pdo, $sub['id']);
+            }
             $check = $pdo->prepare("SELECT 1 FROM admin_manual_sale WHERE subscription_id=? AND order_kind='debt' AND state='delivered' LIMIT 1");
             $check->execute([$idInLedger]);
             if ($check->fetchColumn() !== false) {
@@ -169,6 +173,7 @@ final class ManualSaleProvisioning
                 || self::identity($live['raw']) === null) {
                 throw new InvalidArgumentException('هویت فعلی اشتراک از پنل تأیید نشد. اشتراک را دوباره بررسی کنید.');
             }
+            ManualSubscriptionRename::assertAliasIdle($pdo, $panel, $name, ManualSales::providerId($live['raw']));
             return Store::tx($pdo, static function () use ($pdo, $admin, $id, $amount, $name, $panel, $live, $invoice, $sub, $idInLedger): array {
                 $now = time();
                 if ($sub === null) {
@@ -353,6 +358,7 @@ final class ManualSaleProvisioning
                 }
                 return $existing;
             }
+            ManualSubscriptionRename::assertAliasIdle($pdo, $panel, $username);
             $duplicate = $pdo->prepare("SELECT 1 FROM admin_manual_subscription x JOIN admin_manual_sale m ON m.subscription_id=x.id
                 WHERE x.panel_code=? AND x.username=? AND m.state<>'failed' LIMIT 1");
             $duplicate->execute([$panel['code_panel'], $username]);
@@ -436,6 +442,9 @@ final class ManualSaleProvisioning
                 $subscription = $found !== false ? ManualSales::subscription($pdo, $found) : null;
             }
             $subId = $subscription['id'] ?? $id;
+            if ($panel['type'] === 'rebecca') {
+                ManualSubscriptionRename::assertIdle($pdo, $subId);
+            }
             $pending = $pdo->prepare("SELECT 1 FROM admin_manual_sale WHERE subscription_id=? AND state IN ('provisioning','review') LIMIT 1");
             $pending->execute([$subId]);
             if ($pending->fetchColumn() !== false) {
@@ -501,10 +510,30 @@ final class ManualSaleProvisioning
         $evidence = Claims::decode($order['evidence']) ?? [];
         $panel = self::panel($pdo, $order['panel_code']);
         if ($panel === null || ($evidence['panel'] ?? $panel['name_panel']) !== $panel['name_panel']) {
+            if ($panel === null || $panel['type'] === 'rebecca') {
+                ManualSubscriptionRename::assertIdle($pdo, $order['subscription_id']);
+            }
             return $order['order_kind'] === 'sale' ? self::saleReview($pdo, $order, $evidence, 'panel_unavailable') : $order;
         }
         if ($order['order_kind'] === 'renew') {
             return self::verifyRenewal($pdo, $provider, $order, $panel, $evidence);
+        }
+        if ($panel['type'] === 'rebecca' && ManualSubscriptionRename::available($pdo)) {
+            $key = ReservationStore::serviceKey($order['subscription_id'], '', '');
+            $owner = bin2hex(random_bytes(16));
+            if (!ReservationStore::lockAcquire($pdo, $key, $owner)) {
+                return $order;
+            }
+            try {
+                ManualSubscriptionRename::assertIdle($pdo, $order['subscription_id']);
+                $current = ManualSales::find($pdo, $id);
+                if ($current === null || !in_array($current['state'], ['review', 'provisioning'], true)) {
+                    return $current ?? $order;
+                }
+                return self::checkSale($pdo, $provider, $current, $panel, Claims::decode($current['evidence']) ?? []);
+            } finally {
+                ReservationStore::lockRelease($pdo, $key, $owner);
+            }
         }
         return self::checkSale($pdo, $provider, $order, $panel, $evidence);
     }
@@ -644,6 +673,14 @@ final class ManualSaleProvisioning
                 throw new InvalidArgumentException('اشتراک مشغول است. دوباره تلاش کنید.');
             }
             $sub = ManualSales::subscription($pdo, $id) ?? throw new InvalidArgumentException('اشتراک دستی پیدا نشد.');
+            if ($sub['source_invoice'] !== $invoiceId) {
+                throw new InvalidArgumentException('اتصال اشتراک تغییر کرده است. دوباره بررسی کنید.');
+            }
+            // Ledger-only removal has no provider parameter, so check the durable subscription binding too.
+            $panelType = self::panel($pdo, $sub['panel_code'])['type'] ?? null;
+            if ($panelType === null || $panelType === 'rebecca') {
+                ManualSubscriptionRename::assertIdle($pdo, $id);
+            }
             ManualSales::ensureRemovable($pdo, $id);
             if ($provider !== null) {
                 self::removeService($pdo, $provider, $sub);
@@ -728,6 +765,9 @@ final class ManualSaleProvisioning
             return $order;
         }
         try {
+            if ($panel['type'] === 'rebecca') {
+                ManualSubscriptionRename::assertIdle($pdo, $order['subscription_id']);
+            }
             $op = ReservationStore::opFind($pdo, $id);
             if ($op === null || (($op['state'] ?? '') === 'failed' && ReservationStore::opStage($op) !== 'modify_sent')) {
                 return self::state($pdo, $id, 'failed');
