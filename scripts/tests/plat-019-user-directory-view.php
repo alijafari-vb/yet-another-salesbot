@@ -14,7 +14,8 @@ final class DirectoryFixturePdo extends PDO
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         $this->statements[] = $query;
-        if (($_GET['fixture_error'] ?? null) === 'list' && str_starts_with($query, 'SELECT * FROM user WHERE')) {
+        if (($_GET['fixture_error'] ?? null) === 'list'
+            && preg_match('/\bFROM user WHERE\b.*\bLIMIT :perPage OFFSET :offset\z/s', $query)) {
             throw new PDOException('Synthetic directory read failure.');
         }
         return parent::prepare($query, $options);
@@ -47,11 +48,20 @@ if (PHP_SAPI === 'cli-server') {
     $_SERVER['SCRIPT_NAME'] = $path;
     if ($path === '/panel/users.php') {
         ob_start();
-        register_shutdown_function(static function (): void {
+        $directoryWarnings = 0;
+        error_reporting(E_ALL);
+        set_error_handler(static function (int $level, string $message, string $file) use (&$directoryWarnings): bool {
+            if ($file === $_SERVER['DOCUMENT_ROOT'] . '/panel/users.php') {
+                $directoryWarnings++;
+            }
+            return false;
+        }, E_WARNING | E_DEPRECATED);
+        register_shutdown_function(static function () use (&$directoryWarnings): void {
             $pdo = $GLOBALS['pdo'] ?? null;
             if ($pdo instanceof DirectoryFixturePdo) {
                 header('X-Plat019-Statements: ' . base64_encode(json_encode($pdo->statements, JSON_THROW_ON_ERROR)));
             }
+            header('X-Plat019-Directory-Warnings: ' . $directoryWarnings);
         });
         require $root . '/panel/users.php';
     } elseif ($path === '/panel/fixture-login.php') {
@@ -61,6 +71,7 @@ if (PHP_SAPI === 'cli-server') {
         $name = match ($_GET['role'] ?? '') {
             'seller' => 'fixture-seller',
             'support' => 'fixture-support',
+            'denied' => 'fixture-denied',
             default => 'fixture-administrator',
         };
         $admin = WebAccess::findByUsername($pdo, $name);
@@ -93,9 +104,11 @@ if (($argv[1] ?? '') === '--prepare-web') {
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
     expectSame($pdo->query('SHOW TABLES')->fetchColumn(), false, 'Use an empty fixture database.');
     $charset = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
-    $pdo->exec("CREATE TABLE user (id VARCHAR(40) PRIMARY KEY, username VARCHAR(80), number VARCHAR(40), number_username VARCHAR(40),
-        Balance INT, affiliatescount INT, User_Status VARCHAR(16), agent VARCHAR(5), namecustom VARCHAR(120)) $charset");
-    $insert = $pdo->prepare("INSERT INTO user VALUES (?,?,'none','none',?,0,?,?,?)");
+    $pdo->exec("CREATE TABLE user (id VARCHAR(40) PRIMARY KEY, username VARCHAR(80), number VARBINARY(120), number_username VARCHAR(40) DEFAULT 'none',
+        Balance INT, affiliatescount VARCHAR(100), User_Status VARCHAR(16), agent VARCHAR(5), namecustom VARCHAR(120),
+        private_fixture_note TEXT) $charset");
+    $insert = $pdo->prepare("INSERT INTO user (id, username, number, Balance, affiliatescount, User_Status, agent, namecustom, private_fixture_note)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PLAT029-PRIVATE-FIXTURE-SENTINEL')");
     foreach ([
         ['8101', 'buyer-zero', 0, null, 'f', 'نمونه مشتری'],
         ['8102', 'buyer-one', 350, 'active', 'f', 'نمونه مشتری'],
@@ -111,12 +124,22 @@ if (($argv[1] ?? '') === '--prepare-web') {
         ['8112', 'agent-lower', -40, 'active', 'n', 'نمونه نماینده'],
         ['8113', 'agent-last', -30, 'active', 'n', 'نمونه نماینده'],
     ] as $row) {
+        [$id, $username, $balance, $status, $role, $name] = $row;
+        $insert->execute([$id, $username, 'none', $balance, '0', $status, $role, $name]);
+    }
+    foreach ([
+        ['7001<fixture-id>&"\'', 'ژ<fixture-name>&"\'', '+98 (912) 123-4567', 12345, '007', 'active', 'f', 'Directory display'],
+        ['7002', null, '  ', null, '12x', null, 'f', 'Directory display'],
+        ['7003', 'Legacy phone', "\xFF<fixture-phone>&\"'", 0, '0', 'BLOCK', 'f', 'Directory display'],
+        ['', '  ', 'NONE', 0, null, null, 'f', 'Directory display'],
+    ] as $row) {
         $insert->execute($row);
     }
     $pdo->exec("CREATE TABLE admin (id_admin VARCHAR(40), username VARCHAR(80), rule VARCHAR(40), password_hash VARCHAR(255),
         iplogin TEXT, last_ticket_seen INT, ad_modal_hidden_until INT) $charset");
     $pdo->exec("INSERT INTO admin VALUES ('101','fixture-administrator','administrator','synthetic',NULL,0,0),
-        ('102','fixture-support','support','synthetic',NULL,0,0), ('103','fixture-seller','seller','synthetic',NULL,0,0)");
+        ('102','fixture-support','support','synthetic',NULL,0,0), ('103','fixture-seller','seller','synthetic',NULL,0,0),
+        ('104','fixture-denied','', 'synthetic',NULL,0,0)");
     $pdo->exec("CREATE TABLE marzban_panel (type VARCHAR(50)) $charset");
     $pdo->exec("INSERT INTO marzban_panel VALUES ('rebecca')");
     $pdo->exec("CREATE TABLE support_message (id INT PRIMARY KEY, id_user VARCHAR(200), status VARCHAR(30), Tracking VARCHAR(30)) $charset");

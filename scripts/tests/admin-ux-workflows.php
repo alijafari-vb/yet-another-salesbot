@@ -22,8 +22,10 @@ function denied(callable $action): void
     try { $action(); } catch (DomainException) { return; }
     throw new RuntimeException('Expected obsolete or unfunded operation to be rejected');
 }
-$pdo->exec("CREATE TABLE user (id VARCHAR(40) PRIMARY KEY, Balance BIGINT, User_Status VARCHAR(20), agent VARCHAR(5), expire BIGINT)");
-$pdo->exec("INSERT INTO user VALUES ('1',500000,'active','f',NULL),('2',-150000,'active','n2',NULL),('3',-1000,'block','f',NULL)");
+$pdo->exec("CREATE TABLE user (id VARCHAR(40) PRIMARY KEY, Balance BIGINT, User_Status VARCHAR(20), agent VARCHAR(5), expire BIGINT,
+    username VARCHAR(80), number VARCHAR(40), affiliatescount VARCHAR(100) DEFAULT '0')");
+$pdo->exec("INSERT INTO user (id, Balance, User_Status, agent, expire)
+    VALUES ('1',500000,'active','f',NULL),('2',-150000,'active','n2',NULL),('3',-1000,'block','f',NULL)");
 check(UserDirectory::summary($pdo) === [3,1,2,500000,150000], 'Wallet cards use positive balances and representative debt');
 [, $debt] = UserDirectory::page($pdo, '', 'agent_debt');
 [, $resellers] = UserDirectory::page($pdo, '', 'agent_debt', 'n2');

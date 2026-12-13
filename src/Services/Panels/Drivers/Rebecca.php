@@ -12,9 +12,13 @@ final class Rebecca
     return rtrim((string) $panelUrl, '/');
 }
 
-    public static function getRebeccaPanelConfig($namePanel)
+    public static function getRebeccaPanelConfig($namePanel, bool $readOnly = false)
 {
-    $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $namePanel, "select");
+    $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $namePanel,
+        $readOnly ? "fetchAll" : "select", ['cache' => !$readOnly]);
+    if ($readOnly) {
+        $panel = is_array($panel) && count($panel) === 1 && ($panel[0]['name_panel'] ?? null) === $namePanel ? $panel[0] : null;
+    }
     if (!$panel || !is_array($panel) || ($panel['type'] ?? null) !== "rebecca") {
         return [
             'status' => false,
@@ -34,7 +38,7 @@ final class Rebecca
             'msg' => 'Rebecca panel URL is not configured'
         ];
     }
-    if (($panel['url_panel'] ?? '') !== $baseUrl) {
+    if (!$readOnly && ($panel['url_panel'] ?? '') !== $baseUrl) {
         \Faoxima\Core\Database\Db::update("marzban_panel", "url_panel", $baseUrl, "id", $panel['id']);
     }
     return [
@@ -485,6 +489,55 @@ final class Rebecca
     }
     return $decoded;
 }
+
+    public static function canonicalUserId(mixed $value): ?string
+    {
+        if (!is_int($value) && !is_string($value)) {
+            return null;
+        }
+        $id = (string) $value;
+        return preg_match('/\A[1-9][0-9]{0,18}\z/', $id) && (strlen($id) < 19 || strcmp($id, '9223372036854775807') <= 0)
+            ? $id : null;
+    }
+
+    public static function rebeccaGetUserById(string $namePanel, mixed $id): array
+    {
+        if (!is_string($id) || self::canonicalUserId($id) === null) {
+            return ['status' => false, 'msg' => 'Invalid Rebecca user ID'];
+        }
+        $config = self::getRebeccaPanelConfig($namePanel, readOnly: true);
+        if (!$config['status']) {
+            return ['status' => false, 'msg' => 'Rebecca panel configuration unavailable'];
+        }
+        $response = self::rebeccaApiRequest($config, 'GET', '/api/users/by-id/' . $id, redactUrl: true);
+        $decoded = self::decodeReadResponse($response, static fn (stdClass $user): bool =>
+            self::userRowIsValid($user) && preg_match('/\A[a-zA-Z0-9._@-]{3,32}\z/', $user->username) === 1
+            && self::canonicalUserId($user->id ?? null) === $id, userLookup: true);
+        if ($decoded['status']) {
+            $decoded['user_id'] = $id;
+        }
+        return $decoded;
+    }
+
+    public static function rebeccaExactAccountId(string $namePanel, string $username): ?string
+    {
+        $config = self::getRebeccaPanelConfig($namePanel, readOnly: true);
+        if (!$config['status']) {
+            return null;
+        }
+        // A one-row limit by itself could hide another match or a case alias.
+        $endpoint = '/api/users?limit=2&links=false&username=' . rawurlencode($username) . '&offset=0';
+        $response = self::rebeccaApiRequest($config, 'GET', $endpoint, redactUrl: true, timeout: 2);
+        $decoded = self::decodeReadResponse($response, static function (stdClass $body) use ($username): bool {
+            $users = $body->users ?? null;
+            if (($body->total ?? null) !== 1 || !is_array($users) || count($users) !== 1 || !$users[0] instanceof stdClass) {
+                return false;
+            }
+            return self::userRowIsValid($users[0]) && $users[0]->username === $username
+                && strtolower($users[0]->status) !== 'deleted' && self::canonicalUserId($users[0]->id ?? null) !== null;
+        });
+        return $decoded['status'] ? (string) $decoded['data']['users'][0]['id'] : null;
+    }
 
     public static function rebeccaListUsers(string $namePanel, array $usernames = [], ?string $search = null, bool $links = false): iterable
     {
