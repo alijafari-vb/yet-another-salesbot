@@ -1,0 +1,15 @@
+# PLAT-031 — Bounded Rebecca inventory discovery and local binding classification
+
+Role A3; ready only after protected SETUP-041 merge. Read AGENTS.md, ARCHITECTURE-017/019/020 and Issue #50. Branch agent/a3/PLAT-031.
+
+## Exact scope
+- M `src/Services/Panels/Drivers/Rebecca.php`
+- A `src/Admin/Reporting/RebeccaInventory.php`
+- A `scripts/tests/plat-031-rebecca-inventory.php`
+- A `docs/coordination/handoffs/PLAT-031.md`
+
+## Outcome and acceptance
+Add a separate read-only bounded authenticated Rebecca list-page driver method, using the pinned feature and upstream contracts, exact unique active stable panel binding, positive canonical IDs as decimal text, fixed max page size and offset, strict typed pagination/total/status/username validation and explicit error vs valid empty. Never expose API secrets, raw payload, delivery URLs or configs in inventory; no redirects, no config writes, no automatic unbounded scan. Implement isolated admin inventory read model that classifies page rows by verified stable panel+provider ID across existing manual subscription and supported invoice cache evidence, using bounded batch local queries, no username/link as durable identity. Distinguish manual-bound, bot-bound, both-same verified association, conflicting/duplicate/ambiguous, and no-known-local-binding; no-known-local-binding is not proven external ownership where old invoice/provider identity evidence is incomplete. Explicit malformed/unknown and retired evidence, no automatic dedup across different panels, no inferred Telegram/person ownership. Read only, no import/adoption, payment/order creation, provider mutation, UI or route exposure. Test synthetic loopback HTTP page/total mismatch, duplicate IDs, case aliases, stable IDs above JS safe integer range, duplicate panel/config, timeout, malformed/unknown local records, same ID two panels, bounded query/HTTP traces, source bytes unchanged on both engines/PHP versions. Pin provider sources and describe precise next idempotent adoption contract and verified scope. No live provider calls.
+
+## Delivery
+One evolving PR per role for the full capability package, with concise acceptance checklist and evidence handoff (feature IDs, baseline/candidate behavior, remaining target gaps). Work independently from pinned admitted base, no interim PRs or routine waits. Run focused tests during implementation and all required checks on final head. Revise on concrete correctness, security, material performance or acceptance failures. Preserve PHP 8.2/8.4 and both DB families; deterministic positive/negative/boundary/parity and measured cost, real synthetic browser evidence for UI. Reuse admitted code and permitted pinned references with license/provenance; no unauthorized copying. No workflow edits, production data, live schema, deployment, provider calls, force or self-merge. Existing CORE-008/REL-008 blocked: do not retry/circumvent. No cosmetic changes to satisfy exact scope; ask A5 for a specific scope correction if genuinely needed. Do not mark an entire roadmap feature complete without its acceptance evidence.

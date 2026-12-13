@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 stable-ID primitives and person model; REL-041 and EXP-041 awaiting refreshed evidence",
+  "phase": "V1 durable rename, migration rehearsal, inventory discovery and person dossier",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7556,7 +7556,7 @@
       "id": "REL-041",
       "role": "A2",
       "branch": "agent/a2/REL-041",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7589,7 +7589,7 @@
       "id": "EXP-041",
       "role": "A4",
       "branch": "agent/a4/EXP-041",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7624,7 +7624,7 @@
       "id": "CORE-042",
       "role": "A1",
       "branch": "agent/a1/CORE-042",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7660,7 +7660,7 @@
       "id": "PLAT-030",
       "role": "A3",
       "branch": "agent/a3/PLAT-030",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7687,7 +7687,151 @@
       "card": "docs/coordination/tasks/PLAT-030.md",
       "reviewer": "A5",
       "peer": "A4"
+    },
+    {
+      "id": "CORE-043",
+      "role": "A1",
+      "branch": "agent/a1/CORE-043",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-019.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/CORE-042.md",
+        "docs/coordination/handoffs/CORE-041.md",
+        "docs/coordination/handoffs/REL-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ManualSubscriptionRename.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-043-manual-subscription-rename.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-043.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-043.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-042",
+      "role": "A2",
+      "branch": "agent/a2/REL-042",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-019.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/PLAT-030.md",
+        "docs/coordination/handoffs/REL-041.md",
+        "docs/coordination/handoffs/REL-039.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ManualSalesPeopleMigration.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-042-person-ledger-migration.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-042.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-042.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "PLAT-031",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-031",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-019.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/CORE-042.md",
+        "docs/coordination/handoffs/PLAT-030.md",
+        "docs/coordination/handoffs/PLAT-029.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Panels/Drivers/Rebecca.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/RebeccaInventory.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-031.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-031.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-042",
+      "role": "A4",
+      "branch": "agent/a4/EXP-042",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-019.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/PLAT-030.md",
+        "docs/coordination/handoffs/EXP-041.md",
+        "docs/coordination/handoffs/PLAT-029.md"
+      ],
+      "changes": [
+        {
+          "path": "panel/manual_sales.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/manual_sales_people.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-042-manual-people-workspace.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-042-manual-people-workspace.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-042.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-042.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "SETUP-039 admitted isolated MySQL CI profile. BATCH-037 admitted CORE-041 and PLAT-029; 131 admitted tasks, 24 completed waves, fixed roadmap 24.19%. REL-041 and EXP-041 policies/cards unchanged. Refresh their existing branches non-force to latest admitted base, preserving reviewed blobs if possible; no new work until merged scope. New A1/A3 tasks only after SETUP-040 merge."
+  "note": "BATCH-038 admitted four tasks after 24 source and six combined checks; 135 admitted tasks, 25 completed waves, fixed roadmap 24.19%. New four independent tasks ready only after protected SETUP-041 merge; no live schema/provider/release authorization."
 }
