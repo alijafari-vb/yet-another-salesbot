@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 readiness wave 24: Rebecca time evidence, installed schema restore, customer evidence UX (A3 paused)",
+  "phase": "V1 readiness wave 24: four active roles; A3 resumed",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7466,7 +7466,48 @@
       "card": "docs/coordination/tasks/EXP-040.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "PLAT-029",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-029",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-016.md",
+        "docs/coordination/handoffs/PLAT-019.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Users/UserDirectory.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/users.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-019-user-directory-view.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-019-user-directory-view.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-029-user-directory-projection.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-029.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-029.md",
+      "reviewer": "A5",
+      "peer": "A4"
     }
   ],
-  "note": "Wave 23 admitted via BATCH-035; fixed roadmap v1 24.19% (Issue #50 comment 7647291007). Owner paused A3 until explicit availability confirmation. Three independent exact scopes, shared additive time contract fixed by ARCHITECTURE-015. Ready only after protected SETUP-035 merge."
+  "note": "Owner explicitly confirmed A3 availability on 2026-12-14. Preserve existing CORE-040, REL-040, EXP-040 ready cards and scopes unchanged. PLAT-029 independently ready only after protected SETUP-036 merge. Fixed roadmap 24.19%. No release authority."
 }
