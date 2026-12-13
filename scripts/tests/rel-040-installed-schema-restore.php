@@ -548,7 +548,7 @@ function installedRestore(string $root, string $work, array $source, array $targ
 
     return [
         'php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
-        'status' => 'complete', 'installed_activity_triggers' => count($installed),
+        'status' => 'complete', 'gaps' => [], 'installed_activity_triggers' => count($installed),
         'tables' => count($sourceTables['ddl']), 'total_rows_matched' => array_sum($sourceTables['rows']),
         'column_definitions' => count($sourceTables['columns']),
         'ddl_rendering_differences' => count(array_diff_assoc($sourceTables['ddl'], $restoredTables['ddl'])),
