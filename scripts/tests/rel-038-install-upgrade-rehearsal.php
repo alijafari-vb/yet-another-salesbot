@@ -348,6 +348,7 @@ function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCrea
     requireFixture(schemaSnapshot($pdo) === ['tables' => [], 'columns' => [], 'indexes' => []], 'Scratch schema must start empty.');
     $success('fresh');
     $fresh = verifySchema($pdo, $db, 'fresh');
+    requireFixture(count($fresh['tables']) === 89, 'Fresh installer must create exactly 89 tables.');
 
     seedFixtures($pdo);
     $identityRows = seedIdentityFixtures($pdo);
@@ -447,10 +448,30 @@ function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCrea
     checkCardCascade($pdo);
     checkIdentityFixtures($pdo, $identityRows);
     compareRows($rows, readFixtureRows($pdo), 'Final rehearsal');
+    requireFixture(count($stable['tables']) === 89, 'Repeated legacy installer must retain exactly 89 tables.');
+
+    $migration = \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::run($pdo, true);
+    requireFixture($migration['status'] === 'applied', 'Could not stage the optional person ledger.');
+    $person = \Faoxima\Admin\Reporting\ManualSalesPeople::createPerson($pdo, 'نمونه | café');
+    requireFixture(\Faoxima\Admin\Reporting\ManualSalesPeople::linkSubscription(
+        $pdo, 'a000000000000001', $person, 'rel038:installer'
+    ), 'Could not stage a real optional binding.');
+    $optional = verifySchema($pdo, $db, 'optional person ledger');
+    requireFixture(count($optional['tables']) === 92, 'Explicit migration must add exactly three tables.');
+    $people = $pdo->query('SELECT * FROM admin_manual_person')->fetchAll();
+    $bindings = $pdo->query('SELECT * FROM admin_manual_subscription_person')->fetchAll();
+    $success('optional_person_ledger_repeat');
+    requireFixture(verifySchema($pdo, $db, 'optional person ledger repeat') === $optional
+        && $pdo->query('SELECT * FROM admin_manual_person')->fetchAll() === $people
+        && $pdo->query('SELECT * FROM admin_manual_subscription_person')->fetchAll() === $bindings,
+        'Installer rewrote the optional person schema or rows.');
+    checkIdentityFixtures($pdo, $identityRows);
+    compareRows($rows, readFixtureRows($pdo), 'Optional person ledger repeat');
 
     return [
         'stages' => $steps,
-        'schema_counts' => ['fresh' => array_map('count', $fresh), 'populated' => array_map('count', $stable)],
+        'schema_counts' => ['fresh' => array_map('count', $fresh), 'populated' => array_map('count', $stable),
+            'optional_person_ledger' => array_map('count', $optional)],
         'fresh_to_populated_drift' => $drift,
         'tables' => array_keys($stable['tables']),
         'checked_index_parts' => array_map(static fn (array $index): array => keyParts($stable, $index[0], $index[1]), REL038_INDEXES),
@@ -533,6 +554,11 @@ function runFixture(string $root): array
             }
         }
     }
+}
+
+// REL-042 reuses the isolated installer stage and read-only schema snapshots.
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) {
+    return;
 }
 
 try {

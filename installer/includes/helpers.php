@@ -622,7 +622,8 @@ function rx_database_error_message(Throwable $error): string
 function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = null): bool
 {
     $diagnostics = ['missing_tables' => [], 'missing_columns' => [], 'charset_columns' => [], 'missing_indexes' => [],
-        'non_transactional_tables' => [], 'wallet_schema' => [], 'identity_schema' => [], 'card_whitelist_schema' => [], 'database_error' => ''];
+        'non_transactional_tables' => [], 'wallet_schema' => [], 'identity_schema' => [], 'card_whitelist_schema' => [],
+        'person_ledger_schema' => [], 'database_error' => ''];
     $requiredTables = [
         'user', 'setting', 'channels', 'marzban_panel', 'product', 'invoice',
         'Payment_report', 'textbot', 'shopSetting', 'support_message', 'crypto_wallets',
@@ -676,9 +677,11 @@ function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = 
             $rxInstallerSchemaOnly = true;
             require dirname(__DIR__, 2) . '/table.php';
         }
+        require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
         $pdo = rx_database_connect($dbInfo);
         $diagnostics['identity_schema'] = RxInstallerSchema::identityProblems($pdo);
         $diagnostics['card_whitelist_schema'] = RxInstallerSchema::cardProblems($pdo);
+        $diagnostics['person_ledger_schema'] = \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::installerProblems($pdo);
         $requiredTablesLower = array_map('strtolower', $requiredTables);
         $tablePlaceholders = implode(',', array_fill(0, count($requiredTables), '?'));
         $tableQuery = $pdo->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND LOWER(TABLE_NAME) IN ({$tablePlaceholders})");
@@ -801,6 +804,7 @@ function rx_run_table_migrations(string $rootDirectory, array $dbInfo): array
         'wallet_schema' => 'ساختار ناسازگار کیف پول',
         'identity_schema' => 'ساختار ناسازگار شناسه‌های مدیریتی',
         'card_whitelist_schema' => 'ساختار ناسازگار فهرست مجاز کارت',
+        'person_ledger_schema' => 'ساختار ناقص یا ناسازگار دفتر اشخاص',
     ];
     foreach ($labels as $key => $label) {
         if (!empty($diagnostics[$key])) {

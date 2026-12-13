@@ -82,6 +82,17 @@ final class ManualSalesPeople
     /** Create an independent person. Display names never identify or match an existing account. */
     public static function createPerson(PDO $pdo, string $displayName): string
     {
+        $name = self::normalizeDisplayName($displayName);
+        $id = bin2hex(random_bytes(8));
+        return self::transaction($pdo, static function () use ($pdo, $id, $name): string {
+            self::statement($pdo, 'INSERT INTO admin_manual_person (id, display_name, created_at) VALUES (?, ?, ?)',
+                [$id, $name, time()]);
+            return $id;
+        });
+    }
+
+    public static function normalizeDisplayName(string $displayName): string
+    {
         if (strlen($displayName) > 480 || !mb_check_encoding($displayName, 'UTF-8')
             || preg_match('/[\p{Cc}\p{Zl}\p{Zp}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', $displayName)) {
             throw new InvalidArgumentException('manual_person_invalid_name');
@@ -91,12 +102,7 @@ final class ManualSalesPeople
             throw new InvalidArgumentException('manual_person_invalid_name');
         }
 
-        $id = bin2hex(random_bytes(8));
-        return self::transaction($pdo, static function () use ($pdo, $id, $name): string {
-            self::statement($pdo, 'INSERT INTO admin_manual_person (id, display_name, created_at) VALUES (?, ?, ?)',
-                [$id, $name, time()]);
-            return $id;
-        });
+        return $name;
     }
 
     /** Returns true on insertion and false on a same-person replay. Never transfers ownership. */
@@ -162,11 +168,70 @@ final class ManualSalesPeople
             FROM admin_manual_person ORDER BY id', [], $offset, $limit);
     }
 
-    public static function subscriptions(PDO $pdo, string $personId, int $offset = 0, int $limit = 25): array
+    /** Readiness probe only. Explicit maintenance owns installation. */
+    public static function checkWorkspace(PDO $pdo): void
+    {
+        self::statement($pdo, 'SELECT p.id, p.display_name, p.created_at,
+            b.subscription_id, b.person_id, b.actor_id, b.linked_at,
+            d.order_id, d.subscription_id, d.person_id, d.actor_id, d.linked_at,
+            s.id, s.username, s.panel_name, s.provider_id, m.id, m.subscription_id, m.state, m.amount, m.paid_at, m.delivery_at
+            FROM admin_manual_person p CROSS JOIN admin_manual_subscription_person b CROSS JOIN admin_manual_order_debtor d
+            CROSS JOIN admin_manual_subscription s CROSS JOIN admin_manual_sale m WHERE 1=0')->closeCursor();
+    }
+
+    /** Bounded directory. Debt is positive outstanding active attribution to this person. */
+    public static function directoryLedger(PDO $pdo, string $search = '', string $status = 'all', int $offset = 0, int $limit = 25): array
+    {
+        self::validatePage($offset, $limit);
+        if (!in_array($status, ['all', 'debtor', 'settled'], true)) {
+            throw new InvalidArgumentException('manual_person_invalid_filter');
+        }
+        $where = '';
+        $params = [];
+        if ($search !== '') {
+            $search = self::normalizeDisplayName($search);
+            $where = "WHERE display_name LIKE ? ESCAPE '!'";
+            $params = ['%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'];
+            if (ManualSales::validId($search)) {
+                $where .= ' OR id=?';
+                $params[] = $search;
+            }
+        }
+        $people = "SELECT id, display_name FROM admin_manual_person $where";
+        $balanceFilter = '';
+        if ($status === 'all') {
+            // Bound the aggregation to the requested page when there is no ledger filter.
+            $people .= ' ORDER BY id LIMIT ? OFFSET ?';
+            array_push($params, $limit, $offset);
+        } else {
+            $balanceFilter = $status === 'debtor' ? 'WHERE active.outstanding > 0' : 'WHERE COALESCE(active.outstanding,0) = 0';
+        }
+        $sql = "WITH people AS ($people), active AS (
+                SELECT d.person_id, COUNT(*) AS orders, SUM(m.amount) AS booked,
+                    SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount END) AS paid,
+                    SUM(CASE WHEN m.paid_at IS NULL THEN m.amount END) AS outstanding
+                FROM people p JOIN admin_manual_order_debtor d ON d.person_id=p.id
+                LEFT JOIN admin_manual_sale m ON m.id=d.order_id
+                LEFT JOIN admin_manual_subscription s ON s.id=m.subscription_id
+                WHERE (" . self::EVIDENCE . ")='assigned' GROUP BY d.person_id
+            )
+            SELECT people.id, people.display_name, COALESCE(active.orders,0) AS active_orders,
+                CAST(COALESCE(active.booked,0) AS CHAR) AS active_booked,
+                CAST(COALESCE(active.paid,0) AS CHAR) AS active_paid,
+                CAST(COALESCE(active.outstanding,0) AS CHAR) AS active_outstanding
+            FROM people LEFT JOIN active ON active.person_id=people.id $balanceFilter ORDER BY people.id";
+        $rows = $status === 'all' ? self::statement($pdo, $sql, $params)->fetchAll(PDO::FETCH_ASSOC)
+            : self::page($pdo, $sql, $params, $offset, $limit);
+        return array_map(static fn (array $row): array => ['id' => $row['id'], 'display_name' => $row['display_name'],
+            'active' => self::totals($row, 'active')], $rows);
+    }
+
+    public static function subscriptions(PDO $pdo, string $personId, int $offset = 0, int $limit = 25, bool $includeDetails = false): array
     {
         self::validateId($personId);
+        $details = $includeDetails ? ', s.username, s.panel_name, s.provider_id' : '';
         return self::page($pdo, "SELECT b.subscription_id, CAST(b.linked_at AS CHAR) AS linked_at,
-            CASE WHEN s.id IS NULL THEN 'orphan' ELSE 'linked' END AS evidence
+            CASE WHEN s.id IS NULL THEN 'orphan' ELSE 'linked' END AS evidence $details
             FROM admin_manual_subscription_person b LEFT JOIN admin_manual_subscription s ON s.id=b.subscription_id
             WHERE b.person_id=? ORDER BY b.subscription_id", [$personId], $offset, $limit);
     }
@@ -196,6 +261,31 @@ final class ManualSalesPeople
         [$filter, $params] = self::debtorFilter($personId, $subscriptionId);
         return self::page($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS . " WHERE $filter ORDER BY d.order_id",
             $params, $offset, $limit);
+    }
+
+    public static function dossierOrder(PDO $pdo, string $personId, string $orderId): ?array
+    {
+        self::validateId($personId);
+        self::validateId($orderId);
+        return self::statement($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS
+            . ' WHERE d.person_id=? AND d.order_id=?', [$personId, $orderId])->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /** Display evidence for an exact proposed assignment. The writer rechecks identity under lock. */
+    public static function assignmentTarget(PDO $pdo, string $subscriptionId, ?string $orderId = null): ?array
+    {
+        self::validateId($subscriptionId);
+        if ($orderId === null) {
+            return self::statement($pdo, 'SELECT s.id AS subscription_id, s.username, s.panel_name, s.provider_id, b.person_id
+                FROM admin_manual_subscription s LEFT JOIN admin_manual_subscription_person b ON b.subscription_id=s.id
+                WHERE s.id=?', [$subscriptionId])->fetch(PDO::FETCH_ASSOC) ?: null;
+        }
+        self::validateId($orderId);
+        return self::statement($pdo, "SELECT s.id AS subscription_id, s.username, s.panel_name, s.provider_id, m.id AS order_id,
+            d.person_id, d.subscription_id AS recorded_subscription_id
+            FROM admin_manual_subscription s JOIN admin_manual_sale m ON m.subscription_id=s.id
+            LEFT JOIN admin_manual_order_debtor d ON d.order_id=m.id
+            WHERE s.id=? AND m.id=? AND m.state='delivered'", [$subscriptionId, $orderId])->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
     /** One snapshot of the delivered ledger. Unassigned totals include all unresolved active orders. */
@@ -306,10 +396,15 @@ final class ManualSalesPeople
 
     private static function page(PDO $pdo, string $sql, array $params, int $offset, int $limit): array
     {
+        self::validatePage($offset, $limit);
+        return self::statement($pdo, $sql . ' LIMIT ? OFFSET ?', [...$params, $limit, $offset])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private static function validatePage(int $offset, int $limit): void
+    {
         if ($offset < 0 || $offset > self::MAX_OFFSET || $limit < 1 || $limit > self::PAGE_LIMIT) {
             throw new InvalidArgumentException('manual_person_invalid_page');
         }
-        return self::statement($pdo, $sql . ' LIMIT ? OFFSET ?', [...$params, $limit, $offset])->fetchAll(PDO::FETCH_ASSOC);
     }
 
     private static function transaction(PDO $pdo, callable $write): string|bool

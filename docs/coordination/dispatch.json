@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 expanded vertical capability packages: rename, migration, inventory/adoption, person management",
+  "phase": "V1 stable account claims, practical maintenance, inventory reconciliation and customer journey",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -7692,7 +7692,7 @@
       "id": "CORE-043",
       "role": "A1",
       "branch": "agent/a1/CORE-043",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7745,7 +7745,7 @@
       "id": "REL-042",
       "role": "A2",
       "branch": "agent/a2/REL-042",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7803,7 +7803,9 @@
         "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
         "docs/coordination/handoffs/CORE-042.md",
         "docs/coordination/handoffs/PLAT-030.md",
-        "docs/coordination/handoffs/PLAT-029.md"
+        "docs/coordination/handoffs/PLAT-029.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-021.md",
+        "docs/coordination/handoffs/CORE-043.md"
       ],
       "changes": [
         {
@@ -7851,7 +7853,7 @@
       "id": "EXP-042",
       "role": "A4",
       "branch": "agent/a4/EXP-042",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -7895,7 +7897,206 @@
       "card": "docs/coordination/tasks/EXP-042.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-044",
+      "role": "A1",
+      "branch": "agent/a1/CORE-044",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-021.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/CORE-043.md",
+        "docs/coordination/handoffs/CORE-042.md",
+        "docs/coordination/handoffs/CORE-041.md",
+        "docs/coordination/handoffs/REL-004.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Fulfillment/Purchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmBulkPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/PurchaseHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSaleProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSubscriptionRename.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Renewal/ReservationStore.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/manual-sales.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Subscriptions/RebeccaAccountClaims.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-044-rebecca-account-claims.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-044-rebecca-writer-integration.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-044.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-044.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-043",
+      "role": "A2",
+      "branch": "agent/a2/REL-043",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-021.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/REL-042.md",
+        "docs/coordination/handoffs/REL-039.md",
+        "docs/coordination/handoffs/CORE-043.md",
+        "docs/coordination/handoffs/REL-028.md",
+        "docs/coordination/handoffs/REL-037.md"
+      ],
+      "changes": [
+        {
+          "path": "table.php",
+          "status": "M"
+        },
+        {
+          "path": "installer/includes/helpers.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-038-install-upgrade-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Core/Release/ReleaseReadiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/release-readiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-028-release-readiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/manual-sales-rename-maintenance.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-043-v1-maintenance.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-043.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-043.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-043",
+      "role": "A4",
+      "branch": "agent/a4/EXP-043",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-021.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-020.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/handoffs/EXP-027.md",
+        "docs/coordination/handoffs/EXP-033.md",
+        "docs/coordination/handoffs/EXP-040.md",
+        "docs/coordination/handoffs/CORE-038.md"
+      ],
+      "changes": [
+        {
+          "path": "app/assets/v1.3.5/pages/buy.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/purchase-review.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/account.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pending-payment-view.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/services.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/service.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/css/app.css",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/miniapp-subscriptions.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-027-purchase-review.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-033-pending-payments.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-043-customer-journey.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-043.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-043.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "Owner requested larger coherent missions before SETUP-041 admission. Four expanded exact scopes; each includes end-to-end staged capability, no intermediate routine PRs. All new scope remains unauthorized until protected SETUP-041 merge. No production changes, no new financial policy. 135 admitted tasks, 25 waves, fixed roadmap 24.19%."
+  "note": "BATCH-039 admitted 3 expanded packages; F08 10→30; fixed roadmap 24.63%, 138 admitted tasks, 25 complete waves (wave26 adoption blocked). PLAT-031 revised read-only outcome, original adoption remains blocked; four ready scopes after SETUP-042 merge."
 }

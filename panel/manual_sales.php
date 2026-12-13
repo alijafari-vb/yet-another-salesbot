@@ -379,6 +379,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
         <div class="aw-filter__actions">
             <a class="btn btn-outline" href="<?= $escape($previous) ?>"><?= Icons::icon('arrow-right') ?> بازگشت</a>
             <a class="btn btn-outline" href="reports.php?tab=manual_sales"><?= Icons::icon('chart-bar') ?> گزارش فروش دستی</a>
+            <a class="btn btn-outline" href="manual_sales_people.php">اشخاص فروش دستی</a>
         </div>
     </header>
     <nav class="aw-tabs" aria-label="بخش‌های فروش دستی مدیریت">
