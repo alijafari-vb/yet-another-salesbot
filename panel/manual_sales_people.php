@@ -47,7 +47,8 @@ $pageNumber = static function (string $key) use ($input, $maxPage): int {
 $number = static fn (string|int $value): string => Pagination::fx_persian_num(
     preg_replace('/(?<=\d)(?=(?:\d{3})+$)/', '٬', (string) $value)
 );
-$amount = static fn (string $value): string => $number($value) . ' تومان';
+$amount = static fn (string $value): string => '<bdi dir="ltr">'
+    . str_replace('٬', '٬<wbr>', $e($number($value))) . '</bdi> تومان';
 $providerId = static fn (?string $value): string => $value === null || $value === '' ? 'نامشخص' : $value;
 $labels = [
     'unassigned' => 'بدون بدهکار ثبت‌شده', 'orphan' => 'مرجع ناقص', 'conflict' => 'مغایرت اتصال',
@@ -259,7 +260,10 @@ $title = match (true) {
         <?php if ($personId !== '' || $review !== '' || $preview !== null): ?><a href="<?= $url() ?>">فهرست اشخاص</a><?php endif; ?>
         <?php if ($orderId !== '' && $person !== null): ?><a href="<?= $e($url(['person' => $person['id']])) ?>">پروندهٔ شخص</a><?php endif; ?>
     </nav>
-    <header class="aw-page-title"><h1<?= $error === '' && ($flash === null || $flash[0] !== 'error') ? ' tabindex="-1" autofocus' : '' ?>><?= $title ?></h1></header>
+    <header class="aw-page-title">
+        <h1<?= $error === '' && ($flash === null || $flash[0] !== 'error') ? ' tabindex="-1" autofocus' : '' ?>><?= $title ?></h1>
+        <?php if ($reconciliation !== null): ?><a class="btn btn-outline" href="#create-title">ایجاد شخص</a><?php endif; ?>
+    </header>
     <?php if ($flash !== null): ?>
         <div class="aw-notice <?= $flash[0] === 'error' ? 'aw-notice--error' : 'aw-notice--success' ?>"
             <?= $flash[0] === 'error' ? 'role="alert" tabindex="-1" autofocus' : 'role="status"' ?>><?= $e($flash[1]) ?></div>
@@ -404,7 +408,7 @@ $title = match (true) {
                 <div class="aw-table-wrap"><table class="aw-table aw-records" role="table" aria-labelledby="directory-title">
                     <thead role="rowgroup"><tr role="row"><th scope="col">شخص</th><th scope="col">ماندهٔ منتسب</th></tr></thead>
                     <tbody role="rowgroup"><?php foreach (array_slice($rows, 0, $size) as $row): ?>
-                        <tr role="row"><td role="cell" data-label="شخص"><a href="<?= $e($url(['person' => $row['id']])) ?>"><bdi><?= $e($row['display_name']) ?></bdi> · <bdi><?= $e($row['id']) ?></bdi></a></td>
+                        <tr role="row"><td role="cell" data-label="شخص"><a href="<?= $e($url(['person' => $row['id']])) ?>"><bdi><?= $e($row['display_name']) ?></bdi><br><small><bdi><?= $e($row['id']) ?></bdi></small></a></td>
                             <td role="cell" data-label="ماندهٔ منتسب"><?= $amount($row['active']['outstanding']) ?></td></tr>
                     <?php endforeach; ?></tbody>
                 </table></div>
@@ -412,7 +416,7 @@ $title = match (true) {
             <?php $paginate($page, $rows, 'page', ['q' => $search, 'status' => $filter]); ?>
         </section>
         <form class="aw-card aw-form" method="post" action="<?= $url() ?>" aria-labelledby="create-title">
-            <h2 id="create-title">ایجاد شخص</h2>
+            <h2 id="create-title" tabindex="-1">ایجاد شخص</h2>
             <?= $csrf ?><input type="hidden" name="_action" value="preview"><input type="hidden" name="kind" value="create">
             <label class="aw-field">نام نمایشی<input name="name" dir="auto" maxlength="120" required></label>
             <button class="btn btn-primary">بازبینی ایجاد شخص</button>

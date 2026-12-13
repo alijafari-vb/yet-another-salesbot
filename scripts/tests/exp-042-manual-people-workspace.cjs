@@ -49,9 +49,16 @@ async function responsive(browser, width, dir, theme) {
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await expect(page.getByRole('heading', {level: 1})).toBeFocused();
         await fits(page);
+        const total = page.getByRole('region', {name: 'کل دفتر فعال'}).locator('bdi').filter({hasText: '۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۶۴'}).first();
+        await expect(total).toHaveAttribute('dir', 'ltr');
+        await expect(total.locator('wbr')).toHaveCount(6);
+        await page.getByRole('link', {name: 'ایجاد شخص', exact: true}).focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('#create-title')).toBeFocused();
         const shots = process.env.FAOXIMA_PEOPLE_SCREENSHOTS;
         if (shots) {
             await fs.mkdir(shots, {recursive: true});
+            await page.evaluate(() => window.scrollTo(0, 0));
             await page.screenshot({path: `${shots}/directory-${width}-${dir}-${theme}.png`, fullPage: true});
         }
         await visit(page, '?status=debtor');

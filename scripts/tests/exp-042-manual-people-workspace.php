@@ -249,7 +249,8 @@ function peopleNative(string $origin, PDO $pdo): void
     $cookie = '';
     peopleRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
     [$status, $body] = peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_B, $cookie);
-    checkPeople($status === 200 && count(peopleTrace($origin)) === 4 && str_contains($body, '۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۳۰')
+    checkPeople($status === 200 && count(peopleTrace($origin)) === 4
+        && str_contains(strip_tags($body), '۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۳۰')
         && str_contains($body, '&lt;img&gt;'), 'Dossier must use exact decimal sums, bounded reads and escaped display name');
     checkPeople(peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_A . '&order=' . ORDER_B, $cookie)[0] === 404,
         'Foreign debtor context succeeded');
