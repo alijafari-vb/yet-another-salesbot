@@ -1,0 +1,164 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const {mkdir} = require('node:fs/promises');
+const {join} = require('node:path');
+const {chromium} = require('playwright');
+
+const entry = '/panel/rebecca_inventory.php';
+const candidate = new URL(process.env.PLAT031_URL);
+assert.equal(candidate.protocol, 'http:');
+assert.equal(candidate.hostname, '127.0.0.1');
+assert.ok(candidate.port && candidate.pathname === '/' && !candidate.search && !candidate.hash
+    && !candidate.username && !candidate.password);
+const origin = candidate.origin;
+const screenshots = process.env.PLAT031_SCREENSHOTS;
+
+async function open(browser, {width = 1280, dir = 'rtl', theme = 'dark', role = 'admin'} = {}) {
+    const context = await browser.newContext({baseURL: origin, viewport: {width, height: 900}, reducedMotion: 'reduce', colorScheme: theme});
+    const external = [];
+    await context.route('**/*', route => {
+        if (new URL(route.request().url()).origin === origin) return route.continue();
+        external.push(route.request().url());
+        return route.abort();
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(({dir, theme}) => {
+        localStorage.setItem('faoxima_theme', theme);
+        document.addEventListener('DOMContentLoaded', () => { document.documentElement.dir = dir; }, {once: true});
+    }, {dir, theme});
+    if (role !== 'guest') {
+        const login = await page.request.get('/panel/fixture-login.php?role=' + role);
+        assert.equal(login.status(), 204);
+    }
+    return {context, page, external, errors};
+}
+
+const cards = page => page.locator('.inventory-row');
+const byName = (page, username) => cards(page).filter({has: page.getByRole('heading', {name: username, exact: true})});
+
+async function capture(locator, name) {
+    if (!screenshots) return;
+    await mkdir(screenshots, {recursive: true});
+    await locator.screenshot({path: join(screenshots, name + '.png'), animations: 'disabled'});
+}
+
+async function layouts(browser) {
+    for (const [width, dir, theme] of [[320, 'rtl', 'dark'], [425, 'ltr', 'light'], [1024, 'ltr', 'dark'], [1280, 'rtl', 'light']]) {
+        const {page, context, external, errors} = await open(browser, {width, dir, theme});
+        try {
+            const response = await page.goto(entry + '?panel=main');
+            assert.equal(response.status(), 200);
+            assert.equal(response.headers()['x-inventory-binding-reads'], '2');
+            assert.doesNotMatch(await response.text(), /fixture-only|private-fixture|synthetic-private/);
+            assert.equal(await cards(page).count(), 25);
+            assert.equal(await byName(page, 'alpha-manual').locator('.inventory-id').textContent(), '9007199254740993');
+            assert.match(await byName(page, 'gamma-both').innerText(), /اتصال مشترک تأییدشده/);
+            assert.match(await byName(page, 'delta-conflict').innerText(), /اتصال مبهم یا متعارض/);
+            assert.equal(await byName(page, 'delta-conflict').getByRole('button').count(), 0);
+            const filter = page.getByRole('button', {name: /^وضعیت اتصال در این صفحه،/});
+            const submit = page.getByRole('button', {name: 'نمایش حساب‌ها'});
+            await filter.focus();
+            await page.keyboard.press('ArrowDown');
+            await page.keyboard.press('ArrowDown');
+            await page.keyboard.press('Enter');
+            assert.equal(await page.locator('#inventory-filter').inputValue(), 'manual');
+            await page.keyboard.press('Tab');
+            assert.equal(await submit.evaluate(button => button === document.activeElement && button.matches(':focus-visible')
+                && button.getBoundingClientRect().height >= 44), true);
+            await Promise.all([page.waitForURL(url => url.searchParams.get('filter') === 'manual'), page.keyboard.press('Enter')]);
+            assert.deepEqual(await cards(page).getByRole('heading').allTextContents(), ['alpha-manual', 'mike-mirror']);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            assert.deepEqual(await page.locator('html').evaluate(el => [el.dir, el.dataset.theme]), [dir, theme]);
+            await capture(page.locator('.inventory'), `inventory-${width}-${dir}-${theme}`);
+
+            await page.getByRole('link', {name: 'بعدی', exact: true}).click();
+            assert.equal(new URL(page.url()).searchParams.get('p'), '1');
+            assert.equal(new URL(page.url()).searchParams.get('filter'), 'manual');
+            assert.deepEqual(await cards(page).getByRole('heading').allTextContents(), ['zulu-staged']);
+            assert.equal(await page.getByRole('link', {name: 'بعدی', exact: true}).count(), 0);
+            const detail = await byName(page, 'zulu-staged').getByRole('link', {name: 'پروندهٔ دستی'}).getAttribute('href');
+            assert.equal(detail, 'manual_sales.php?subscription=1000000000000090');
+            assert.deepEqual(external, []);
+            assert.deepEqual(errors, []);
+        } finally {
+            await context.close();
+        }
+    }
+}
+
+async function accessAndReview(browser) {
+    for (const [role, code] of [['guest', 303], ['support', 403], ['seller', 403]]) {
+        const {page, context} = await open(browser, {role});
+        try {
+            const response = await page.request.get(entry + '?panel=main', {maxRedirects: 0});
+            assert.equal(response.status(), code);
+            assert.equal(response.headers()['x-inventory-catalog-reads'], '0');
+        } finally {
+            await context.close();
+        }
+    }
+
+    const fresh = await open(browser, {width: 425});
+    const {page, context, external, errors} = fresh;
+    const foreign = await open(browser, {role: 'owner'});
+    try {
+        await page.goto(entry + '?panel=main');
+        const noCsrf = await page.request.post(entry + '?panel=main', {
+            form: {_action: 'preview', id: '7', username: 'golf-unbound'}, maxRedirects: 0, headers: {origin},
+        });
+        assert.equal(noCsrf.status(), 403);
+        assert.equal(noCsrf.headers()['x-inventory-catalog-reads'], '0');
+
+        const row = byName(page, 'golf-unbound');
+        const token = await row.locator('input[name="_csrf"]').inputValue();
+        const review = row.getByRole('button', {name: 'بازبینی ثبت', exact: true});
+        await review.focus();
+        await Promise.all([page.waitForURL(url => url.searchParams.has('review')), page.keyboard.press('Enter')]);
+        assert.match(await page.getByRole('heading', {name: 'بازبینی ثبت بدون هزینه'}).innerText(), /بازبینی/);
+        assert.match(await page.locator('main').innerText(), /جدایی این حساب.*قابل اثبات نیست/);
+        assert.equal(await page.getByRole('button', {name: 'ثبت بدون هزینه', exact: true}).isDisabled(), true);
+        assert.equal((await foreign.page.request.get(page.url())).status(), 409);
+        await capture(page.locator('.inventory'), 'review-blocked');
+
+        const responses = await Promise.all([1, 2].map(() => page.request.post(entry + '?panel=main', {
+            form: {_csrf: token, _action: 'confirm', id: '7'}, headers: {origin},
+        })));
+        assert.deepEqual(responses.map(response => response.status()), [409, 409]);
+        assert.deepEqual(responses.map(response => response.headers()['x-inventory-catalog-reads']), ['0', '0']);
+
+        const stale = await page.request.post(entry + '?panel=main', {form: {
+            _csrf: token, _action: 'preview', id: '7', username: 'stale-fixture',
+        }, headers: {origin}});
+        assert.equal(stale.status(), 409);
+        assert.match(await stale.text(), /نام حساب از زمان نمایش فهرست تغییر کرده است/);
+        await page.getByRole('link', {name: 'بازگشت به فهرست'}).click();
+
+        const empty = await page.goto(entry + '?panel=empty');
+        assert.equal(empty.status(), 200);
+        assert.match(await page.locator('main').innerText(), /حسابی از ربکا دریافت نشد/);
+        assert.equal(await cards(page).count(), 0);
+        const unavailable = await page.goto(entry + '?panel=unavailable');
+        assert.equal(unavailable.status(), 503);
+        assert.match(await page.getByRole('alert').innerText(), /خواندن فهرست از ربکا ممکن نشد/);
+        assert.doesNotMatch(await unavailable.text(), /synthetic-private/);
+        assert.equal(await page.getByRole('link', {name: 'تلاش دوباره'}).count(), 1);
+        assert.deepEqual(external, []);
+        assert.deepEqual(errors, []);
+    } finally {
+        await Promise.all([context.close(), foreign.context.close()]);
+    }
+}
+
+(async () => {
+    const browser = await chromium.launch(process.env.CHROMIUM_BIN ? {executablePath: process.env.CHROMIUM_BIN} : {});
+    try {
+        await layouts(browser);
+        await accessAndReview(browser);
+        console.log('PLAT-031 Chromium passed four layouts, bounded filter/paging/detail, role/CSRF, stale and refused confirmation, empty and read errors.');
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

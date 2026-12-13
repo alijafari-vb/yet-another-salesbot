@@ -137,7 +137,7 @@ final class ManualSales
             COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount ELSE 0 END),0) AS debt,
             COALESCE(MAX(m.created_at), x.created_at) AS latest, $expires AS quota_expires, $traffic AS quota_traffic
             FROM admin_manual_subscription x LEFT JOIN admin_manual_sale m ON m.subscription_id=x.id AND m.state='delivered'
-            WHERE ($where) AND " . self::visibleSubscription() . " GROUP BY x.id, x.username, x.panel_name, x.provider_id, x.snapshot, x.created_at $having
+            WHERE ($where) AND " . self::visibleSubscription($pdo) . " GROUP BY x.id, x.username, x.panel_name, x.provider_id, x.snapshot, x.created_at $having
             ORDER BY $order LIMIT 9 OFFSET $offset");
         $stmt->execute($parameters);
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -146,15 +146,17 @@ final class ManualSales
     public static function subscriptionCount(PDO $pdo, string $term): int
     {
         [$where, $parameters] = self::search($term, false);
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM admin_manual_subscription x WHERE ($where) AND " . self::visibleSubscription());
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM admin_manual_subscription x WHERE ($where) AND " . self::visibleSubscription($pdo));
         $stmt->execute($parameters);
         return (int) $stmt->fetchColumn();
     }
 
-    private static function visibleSubscription(): string
+    private static function visibleSubscription(PDO $pdo): string
     {
-        return "EXISTS (SELECT 1 FROM admin_manual_sale issued WHERE issued.subscription_id=x.id
+        $legacy = "EXISTS (SELECT 1 FROM admin_manual_sale issued WHERE issued.subscription_id=x.id
             AND (issued.state='delivered' OR (issued.state='deleted' AND issued.delivery_at IS NOT NULL)))";
+        $adopted = RebeccaInventoryAdoption::visibilitySql($pdo);
+        return $adopted === null ? $legacy : "($legacy OR $adopted)";
     }
 
     public static function listing(PDO $pdo, string $filter, int $page, string $term = '', string $subscription = '', string $sort = 'recent'): array
