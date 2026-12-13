@@ -329,6 +329,18 @@ function withCardCreateDenied(PDO $admin, PDO $pdo, string $grantName, string $p
     }
 }
 
+function seedRenameJournal(PDO $pdo): array
+{
+    $insert = $pdo->prepare("INSERT INTO admin_manual_subscription_rename
+        (id,subscription_id,actor_id,panel_id,panel_code,panel_name,binding,provider_id,old_name,new_name,state,outcome,updated_by,created_at,updated_at)
+        VALUES (?, 'a000000000000001',?, '1','fixture-panel','نمونه | café 🧪',?,'9223372036854775807',
+            'legacy-name','changed-name',?,?, 'fixture:reviewer',1700000100,1700000200)");
+    foreach (['attempted' => 'pending', 'review' => 'verification_failed', 'confirmed' => 'updated'] as $state => $outcome) {
+        $insert->execute([substr(hash('sha256', $state), 0, 32), str_repeat('a', 32), str_repeat('b', 64), $state, $outcome]);
+    }
+    return $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll();
+}
+
 function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCreate): array
 {
     $started = hrtime(true);
@@ -468,10 +480,23 @@ function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCrea
     checkIdentityFixtures($pdo, $identityRows);
     compareRows($rows, readFixtureRows($pdo), 'Optional person ledger repeat');
 
+    \Faoxima\Admin\Reporting\ManualSubscriptionRename::install($pdo);
+    $journal = seedRenameJournal($pdo);
+    $withRename = verifySchema($pdo, $db, 'both optional schemas');
+    requireFixture(count($withRename['tables']) === 93 && count($journal) === 3, 'Explicit rename installation adds one table.');
+    $success('optional_rename_and_people_repeat');
+    requireFixture(verifySchema($pdo, $db, 'both optional schemas repeat') === $withRename
+        && $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll() === $journal
+        && $pdo->query('SELECT * FROM admin_manual_person')->fetchAll() === $people
+        && $pdo->query('SELECT * FROM admin_manual_subscription_person')->fetchAll() === $bindings,
+        'Installer rewrote the binary identity schema or optional journal and ledger data.');
+    checkIdentityFixtures($pdo, $identityRows);
+    compareRows($rows, readFixtureRows($pdo), 'Both optional schemas repeat');
+
     return [
         'stages' => $steps,
         'schema_counts' => ['fresh' => array_map('count', $fresh), 'populated' => array_map('count', $stable),
-            'optional_person_ledger' => array_map('count', $optional)],
+            'optional_person_ledger' => array_map('count', $optional), 'optional_people_and_rename' => array_map('count', $withRename)],
         'fresh_to_populated_drift' => $drift,
         'tables' => array_keys($stable['tables']),
         'checked_index_parts' => array_map(static fn (array $index): array => keyParts($stable, $index[0], $index[1]), REL038_INDEXES),
