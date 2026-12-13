@@ -446,8 +446,8 @@ final class ManualSaleProvisioning
             if ($pending->fetchColumn() !== false) {
                 throw new InvalidArgumentException('یک تمدید قبلی هنوز تعیین تکلیف نشده است.');
             }
-            $live = self::inspect($provider, $panel, $username);
-            if (!self::sameAccount($subscription, $invoice, $panel, $live) || self::identity($live['raw']) === null) {
+            $live = self::inspectRenewal($provider, $panel, $username);
+            if (!self::sameRenewalAccount($subscription, $invoice, $panel, $live) || self::identity($live['raw']) === null) {
                 throw new InvalidArgumentException('هویت فعلی این اشتراک در پنل تأیید نشد.');
             }
             $now = time();
@@ -471,8 +471,9 @@ final class ManualSaleProvisioning
                     'source' => self::SOURCE, 'service_key' => $serviceKey, 'lock_owner' => $lockOwner,
                     'op_id' => $id, 'ref' => $id, 'username' => $username,
                 ]);
-                $after = self::inspect($provider, $panel, $username);
-                if (!empty($result['rx_renewal']['verified']) && self::renewalMatches($after, $evidence)) {
+                $after = self::inspectRenewal($provider, $panel, $username);
+                if (!empty($result['rx_renewal']['verified']) && self::renewalMatches($after, $evidence)
+                    && ($panel['type'] !== 'rebecca' || self::sameRenewalAccount($subscription, $invoice, $panel, $after))) {
                     return self::complete($pdo, $id, $after);
                 }
                 if (!empty($result['no_mutation'])) {
@@ -734,9 +735,24 @@ final class ManualSaleProvisioning
             if ($op['source'] !== self::SOURCE || $op['service_key'] !== $key || $op['username'] !== $order['username']) {
                 return $order;
             }
-            $live = self::inspect($provider, $panel, $order['username']);
+            $invoice = null;
+            if ($panel['type'] === 'rebecca') {
+                if ($op['name_panel'] !== $panel['name_panel'] || $op['ref'] !== $id) {
+                    return $order;
+                }
+                try {
+                    [$sub, $invoice, $boundPanel, $boundName] = self::resolve($pdo, $order['subscription_id']);
+                } catch (InvalidArgumentException) {
+                    return $order;
+                }
+                if ($sub === null || $boundPanel['id'] !== $panel['id'] || $boundName !== $order['username']) {
+                    return $order;
+                }
+            }
+            $live = self::inspectRenewal($provider, $panel, $order['username']);
             if (in_array(ReservationStore::opStage($op), ['modify_sent', 'done', 'reconciled'], true)
-                && !ReservationStore::resetStillPending($op, $live) && self::renewalMatches($live, $evidence)) {
+                && !ReservationStore::resetStillPending($op, $live) && self::renewalMatches($live, $evidence)
+                && ($panel['type'] !== 'rebecca' || self::sameRenewalAccount($sub, $invoice, $panel, $live))) {
                 ReservationStore::opUpdate($pdo, $id, ['state' => 'verified', 'stage' => 'reconciled',
                     'result_state' => self::snapshot($live), 'last_error' => null]);
                 return self::complete($pdo, $id, $live);
@@ -745,6 +761,54 @@ final class ManualSaleProvisioning
         } finally {
             ReservationStore::lockRelease($pdo, $key, $lock);
         }
+    }
+
+    private static function inspectRenewal(object $provider, array $panel, string $username): array
+    {
+        $live = self::inspect($provider, $panel, $username);
+        if ($panel['type'] !== 'rebecca' || empty($live['exists'])) {
+            return $live;
+        }
+        if (!in_array($live['status'], ['active', 'disabled', 'expired', 'limited', 'on_hold'], true)) {
+            return ['ok' => false];
+        }
+        $observed = $live['raw']['panel_user_id'] ?? null;
+        $id = $observed === null
+            ? Rebecca::rebeccaExactAccountId($panel['name_panel'], $username)
+            : Rebecca::canonicalUserId($observed);
+        if ($id === null) {
+            return ['ok' => false];
+        }
+        $live['raw']['panel_user_id'] = $id;
+        return $live;
+    }
+
+    private static function sameRenewalAccount(?array $sub, ?array $invoice, array $panel, array $live): bool
+    {
+        if ($panel['type'] === 'rebecca') {
+            if (empty($live['exists'])) {
+                return false;
+            }
+            $id = $live['raw']['panel_user_id'];
+            if ($sub !== null && ($sub['panel_code'] !== $panel['code_panel']
+                || ($sub['provider_id'] !== null && $sub['provider_id'] !== $id))) {
+                return false;
+            }
+            if ($invoice !== null) {
+                $cached = json_decode((string) ($invoice['user_info'] ?? ''), true);
+                $recorded = $cached['panel_user_id'] ?? null;
+                if ($invoice['Service_location'] !== $panel['name_panel'] || ($recorded !== null
+                    && (Rebecca::canonicalUserId($recorded) !== $id || ($cached['username'] ?? $invoice['username']) !== $invoice['username']))) {
+                    return false;
+                }
+            }
+            // A legacy link can corroborate an unbound subscription only when a link was actually recorded.
+            if (!empty($sub['identity_hash']) && $sub['provider_id'] === null && $sub['link_hash'] === null
+                && $sub['identity_hash'] !== self::identity($live['raw'])) {
+                return false;
+            }
+        }
+        return self::sameAccount($sub, $invoice, $panel, $live);
     }
 
     private static function inspect(object $provider, array $panel, string $username, bool $withRebeccaId = false): array

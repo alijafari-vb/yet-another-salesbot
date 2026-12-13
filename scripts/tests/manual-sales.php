@@ -13,7 +13,9 @@ use Faoxima\Admin\Security\TelegramAccess;
 use Faoxima\Admin\Telegram\DashboardSummary;
 use Faoxima\Admin\Telegram\Handlers\ManualSaleConversation;
 use Faoxima\Admin\Telegram\Runtime\Dispatcher;
+use Faoxima\Services\Panels\Drivers\Rebecca;
 use Faoxima\Services\Panels\PanelRenewal;
+use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\AdminSubscriptions;
 use Faoxima\Telegram\Navigation\NavParents;
 use Faoxima\Telegram\Runtime\Webhook;
@@ -22,6 +24,7 @@ use Faoxima\Telegram\Support\Transport;
 require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/jdf.php';
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+require_once __DIR__ . '/core-041-rebecca-id-read.php';
 restore_exception_handler();
 date_default_timezone_set('Asia/Tehran');
 define('RX_RN_VERIFY_DELAYS', '0');
@@ -81,6 +84,11 @@ final class FixtureManualSalePanel
     public bool $onHold = false;
     public array $unavailableReads = [];
     public array $users = [];
+    public ?Core041RebeccaFixture $rebeccaHttp = null;
+    public array $rebeccaList = [];
+    public ?array $rebeccaListAfterModify = null;
+    public int $rebeccaListDelay = 0;
+    public bool $rebeccaHideDetailId = false;
     public static array $webhookUsers = [];
     public static bool $webhookPanelUnavailable = false;
 
@@ -92,6 +100,21 @@ final class FixtureManualSalePanel
 
     public function DataUser(string $panel, string $username): array
     {
+        if ($panel === 'Rebecca CORE-041' && $this->rebeccaHttp !== null) {
+            $wire = $this->users[$username];
+            if (!$this->rebeccaHideDetailId) {
+                $wire['id'] = $wire['panel_user_id'];
+            }
+            unset($wire['panel_user_id']);
+            $this->rebeccaHttp->set([
+                '/api/user/' . $username => [200, json_encode($wire, JSON_THROW_ON_ERROR)],
+                '/api/users?limit=2&links=false&username=' . $username . '&offset=0'
+                    => [200, json_encode($this->rebeccaList, JSON_THROW_ON_ERROR), $this->rebeccaListDelay],
+            ]);
+            $result = Rebecca::rebeccaGetUser($panel, $username);
+            return $result['status'] ? $result['data'] + ['panel_user_id' => $result['data']['id'] ?? null]
+                : ['status' => 'Unsuccessful', 'msg' => $result['msg']];
+        }
         if ($this->routeMissing) {
             return ['status' => 'Unsuccessful', 'msg' => '404', 'http_code' => 404];
         }
@@ -124,6 +147,12 @@ final class FixtureManualSalePanel
     public function Modifyuser(string $username, string $panel, array $update): array
     {
         $this->renewals++;
+        if ($panel === 'Rebecca CORE-041') {
+            $this->rebeccaHttp?->append(['modify', $username, $panel]);
+            if ($this->rebeccaListAfterModify !== null) {
+                $this->rebeccaList = $this->rebeccaListAfterModify;
+            }
+        }
         $this->users[$username] = array_replace($this->users[$username], $update);
         if ($this->uncertainRenewal) {
             throw new RuntimeException('fixture timed out after the mutation');
@@ -134,6 +163,9 @@ final class FixtureManualSalePanel
     public function ResetUserDataUsage(string $username, string $panel): array
     {
         $this->resets++;
+        if ($panel === 'Rebecca CORE-041') {
+            $this->rebeccaHttp?->append(['reset', $username, $panel]);
+        }
         $this->users[$username]['used_traffic'] = 0;
         return ['status' => true];
     }
@@ -870,3 +902,162 @@ echo "Admin weekly dashboard and private subscription link and QR delivery passe
 echo "Telegram user and order directories, sorting, filters, expiry and receipt navigation passed.\n";
 
 echo "Manual management access, migration, issuance and QR, renewal, independent accounting, tables, navigation, recovery and both removal modes passed.\n";
+
+$rebecca = new Core041RebeccaFixture();
+try {
+    // The existing fixture injects mutations. These additional cases use the real driver for HTTP reads.
+    $provider = new FixtureManualSalePanel();
+    $provider->rebeccaHttp = $rebecca;
+    $pdo->exec('ALTER TABLE marzban_panel ADD url_panel VARCHAR(240), ADD api_key VARCHAR(40)');
+    $pdo->prepare("INSERT INTO marzban_panel (id,code_panel,name_panel,type,limit_panel,position,status,url_panel,api_key) VALUES
+        (41,'r41','Rebecca CORE-041','rebecca','unlimited',41,'active',?,'fixture-only'),
+        (42,'m41','Marzban CORE-041','marzban','unlimited',42,'active',NULL,NULL)")->execute([$rebecca->origin]);
+    $seedRenewal = static function (string $name, int $sequence, string $panel = 'Rebecca CORE-041') use ($invoiceInsert, $provider): array {
+        $invoiceId = 'CORE-041-' . $sequence;
+        $id = str_pad(dechex($sequence), 16, '0', STR_PAD_LEFT);
+        $providerId = '9007199254740993';
+        $link = 'https://fixture.invalid/sub/' . $name;
+        $invoiceInsert->execute([$invoiceId, '20', $name, $panel, time(), 'Fixture', 14000, 10, 10, 'active', 'user',
+            json_encode(['username' => $name, 'panel_user_id' => $providerId, 'subscription_url' => $link], JSON_THROW_ON_ERROR)]);
+        $provider->users[$name] = ['username' => $name, 'status' => 'active', 'panel_user_id' => $providerId,
+            'data_limit' => 10 * RX_PF_GIB, 'used_traffic' => 32, 'expire' => time() + 86400, 'subscription_url' => $link];
+        $provider->rebeccaList = ['total' => 1, 'users' => [['id' => 9007199254740993, 'username' => $name, 'status' => 'active']]];
+        $provider->rebeccaListDelay = 0;
+        return ['id' => $id, 'target' => 'invoice:' . $invoiceId, 'volume' => 3, 'days' => 30, 'price' => 23000, 'paid' => true];
+    };
+    $get = static fn (string $name): array => ['GET', '/api/user/' . $name];
+    $list = static fn (string $name): array => ['GET', '/api/users?limit=2&links=false&username=' . $name . '&offset=0'];
+    $moneyBefore = $pdo->query('SELECT SUM(Balance) FROM user')->fetchColumn();
+    $gatewayRows = $pdo->query('SELECT COUNT(*) FROM Payment_report')->fetchColumn();
+
+    $successfulRenewals = 0;
+    $durationMs = [];
+    foreach ([true, false] as $hasDetailId) {
+        $name = $hasDetailId ? 'r41-current' : 'r41-legacy';
+        $draft = $seedRenewal($name, $hasDetailId ? 4101 : 4102);
+        $provider->rebeccaHideDetailId = !$hasDetailId;
+        $rebecca->clearCalls();
+        $start = hrtime(true);
+        $order = ManualSaleProvisioning::submit($pdo, $provider, '10', $draft);
+        $durationMs[] = (hrtime(true) - $start) / 1e6;
+        $op = ReservationStore::opFind($pdo, $draft['id']);
+        $sub = ManualSales::subscription($pdo, $order['subscription_id']);
+        checkSale($order['id'] === $draft['id'] && $order['state'] === 'delivered' && (int) $order['amount'] === 23000
+            && $op['state'] === 'verified' && $op['stage'] === 'done' && $op['ref'] === $draft['id']
+            && $sub['provider_id'] === '9007199254740993' && count(ManualSales::history($pdo, $order['id'])) === 1,
+            "Confirmed $name renewal retains exact stable ID, original order and receipt.");
+        $initial = $hasDetailId ? [$get($name)] : [$get($name), $list($name)];
+        $expected = [...$initial, ['reset', $name, 'Rebecca CORE-041'], ['modify', $name, 'Rebecca CORE-041'],
+            $get($name), $get($name)];
+        if (!$hasDetailId) {
+            $expected[] = $list($name);
+        }
+        checkSale($rebecca->calls() === $expected, "$name used the existing mutation route and only necessary evidence reads: "
+            . json_encode($rebecca->calls(), JSON_THROW_ON_ERROR));
+        checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10', $draft)['state'] === 'delivered'
+            && $rebecca->calls() === $expected && count(ManualSales::history($pdo, $order['id'])) === 1,
+            'Repeat submission returns the existing result without provider calls or receipts.');
+        ++$successfulRenewals;
+    }
+
+    $deniedCases = ['wrong-id', 'wrong-list-id', 'duplicate', 'truncated', 'malformed', 'case-alias', 'unknown', 'timeout', 'panel-conflict'];
+    foreach ($deniedCases as $index => $case) {
+        $name = 'r41-denied-' . $index;
+        $draft = $seedRenewal($name, 4110 + $index);
+        $provider->rebeccaHideDetailId = !in_array($case, ['wrong-id', 'panel-conflict'], true);
+        $entry = $provider->rebeccaList['users'][0];
+        switch ($case) {
+            case 'wrong-id':
+                $provider->users[$name]['panel_user_id'] = '9007199254740994';
+                break;
+            case 'wrong-list-id':
+                $provider->rebeccaList['users'][0]['id'] = 9007199254740994;
+                break;
+            case 'duplicate':
+                $provider->rebeccaList = ['total' => 2, 'users' => [$entry, ['id' => 7] + $entry]];
+                break;
+            case 'truncated':
+                $provider->rebeccaList['total'] = 2;
+                break;
+            case 'malformed':
+                $provider->rebeccaList['users'] = (object) [0 => $entry];
+                break;
+            case 'case-alias':
+                $provider->rebeccaList['users'][0]['username'] = strtoupper($name);
+                break;
+            case 'unknown':
+                $provider->rebeccaList = ['users' => []];
+                break;
+            case 'timeout':
+                $provider->rebeccaListDelay = 2_250_000;
+                break;
+            case 'panel-conflict':
+                $pdo->prepare("INSERT INTO admin_manual_subscription
+                    (id,panel_code,panel_name,username,source_invoice,created_at,provider_id)
+                    VALUES (?,'m41','Marzban CORE-041',?,?,?,'9007199254740993')")
+                    ->execute([str_pad(dechex(4199), 16, '0', STR_PAD_LEFT), $name, substr($draft['target'], 8), time()]);
+                break;
+        }
+        $rebecca->clearCalls();
+        try {
+            ManualSaleProvisioning::submit($pdo, $provider, '10', $draft);
+            throw new RuntimeException("$case incorrectly renewed the account.");
+        } catch (InvalidArgumentException $error) {
+            checkSale(str_contains($error->getMessage(), 'هویت'), "$case expected an account-evidence denial.");
+        }
+        $expected = $provider->rebeccaHideDetailId ? [$get($name), $list($name)] : [$get($name)];
+        checkSale($rebecca->calls() === $expected && ManualSales::find($pdo, $draft['id']) === null
+            && ReservationStore::opFind($pdo, $draft['id']) === null && ManualSales::history($pdo, $draft['id']) === [],
+            "$case made no mutation, order, renewal operation or receipt.");
+    }
+
+    $name = 'r41-recovery';
+    $draft = $seedRenewal($name, 4130);
+    $provider->rebeccaHideDetailId = true;
+    $provider->uncertainRenewal = true;
+    $rebecca->clearCalls();
+    checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10', $draft)['state'] === 'review'
+        && ManualSales::history($pdo, $draft['id']) === []
+        && ReservationStore::opFind($pdo, $draft['id'])['stage'] === 'modify_sent'
+        && $rebecca->calls() === [$get($name), $list($name), ['reset', $name, 'Rebecca CORE-041'],
+            ['modify', $name, 'Rebecca CORE-041'], $get($name), $list($name)], 'Uncertain mutation remains in review with no receipt or alternate mutation.');
+    $provider->rebeccaList['users'][0]['id'] = 9007199254740994;
+    $rebecca->clearCalls();
+    checkSale(ManualSaleProvisioning::verify($pdo, $provider, $draft['id'])['state'] === 'review'
+        && ManualSales::history($pdo, $draft['id']) === [] && $rebecca->calls() === [$get($name), $list($name)],
+        'Read-only verification rejects a different provider ID.');
+    $provider->rebeccaList['users'][0]['id'] = 9007199254740993;
+    $rebecca->clearCalls();
+    checkSale(ManualSaleProvisioning::verify($pdo, $provider, $draft['id'])['state'] === 'delivered'
+        && ManualSaleProvisioning::verify($pdo, $provider, $draft['id'])['state'] === 'delivered'
+        && ReservationStore::opFind($pdo, $draft['id'])['stage'] === 'reconciled'
+        && count(ManualSales::history($pdo, $draft['id'])) === 1 && $rebecca->calls() === [$get($name), $list($name)],
+        'Resolved identity and exact terms reconcile once without any mutation.');
+
+    $provider->uncertainRenewal = false;
+    $name = 'r41-post-conflict';
+    $post = $seedRenewal($name, 4132);
+    $provider->rebeccaListAfterModify = ['total' => 1,
+        'users' => [['username' => $name, 'id' => 9007199254740994, 'status' => 'active']]];
+    $rebecca->clearCalls();
+    checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10', $post)['state'] === 'review'
+        && ReservationStore::opFind($pdo, $post['id'])['stage'] === 'done'
+        && ManualSales::history($pdo, $post['id']) === []
+        && $rebecca->calls() === [$get($name), $list($name), ['reset', $name, 'Rebecca CORE-041'],
+            ['modify', $name, 'Rebecca CORE-041'], $get($name), $get($name), $list($name)],
+        'Provider term verification does not post a receipt when the post-mutation ID is different.');
+    $provider->rebeccaListAfterModify = null;
+    $other = $seedRenewal('m41-parity', 4131, 'Marzban CORE-041');
+    $rebecca->clearCalls();
+    checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10', $other)['state'] === 'delivered'
+        && count(ManualSales::history($pdo, $other['id'])) === 1 && $rebecca->calls() === [],
+        'Other providers retain their existing renewal path.');
+    checkSale($provider->renewals === $successfulRenewals + 3 && $provider->resets === $successfulRenewals + 3
+        && $pdo->query('SELECT SUM(Balance) FROM user')->fetchColumn() === $moneyBefore
+        && $pdo->query('SELECT COUNT(*) FROM Payment_report')->fetchColumn() === $gatewayRows,
+        'Only the five intended renewals reset and modify, and wallet and gateway rows retain parity.');
+    printf("CORE-041 manual renewal: existing and omitted ID, nine denials, read-only reconciliation and other-panel parity passed (%.2f/%.2f ms).\n",
+        ...$durationMs);
+} finally {
+    $rebecca->stop();
+}

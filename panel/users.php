@@ -209,35 +209,50 @@ $escapeDirectory = static fn (string $value): string => htmlspecialchars($value,
                         <?php $u_i = 0; foreach ($listusers as $list):
                             $statusClass = 'badge-active';
                             $statusText  = 'فعال';
-                            if (strtolower($list['User_Status']) == 'block') {
+                            if (strcasecmp((string) $list['User_Status'], 'block') === 0) {
                                 $statusClass = 'badge-block';
                                 $statusText  = 'مسدود';
                             }
-                            $number = ($list['number'] == "none") ? '<span class="text-muted">---</span>' : htmlspecialchars($list['number'], ENT_QUOTES, 'UTF-8');
-                            $uname = htmlspecialchars($list['username'], ENT_QUOTES, 'UTF-8');
-                            $uinit = mb_strtoupper(mb_substr(trim((string)$list['username']), 0, 1, 'UTF-8'), 'UTF-8');
+                            $id = (string) $list['id'];
+                            $hasId = trim($id) !== '';
+                            $idText = $hasId ? $escapeDirectory($id) : '---';
+                            $username = (string) $list['username'];
+                            $uname = trim($username) !== '' ? $escapeDirectory($username) : '---';
+                            $uinit = mb_strtoupper(mb_substr(trim($username), 0, 1, 'UTF-8'), 'UTF-8');
                             if ($uinit === '') { $uinit = '#'; }
+                            $phone = (string) $list['number'];
+                            $hasPhone = trim($phone) !== '' && strcasecmp(trim($phone), 'none') !== 0;
+                            $balance = $list['Balance'];
+                            $hasBalance = is_numeric($balance) && is_finite((float) $balance);
+                            $affiliates = trim((string) $list['affiliatescount']);
+                            $affiliatesText = preg_match('/\A\+?[0-9]+\z/', $affiliates)
+                                ? (ltrim($affiliates, '+0') ?: '0')
+                                : null;
                             $av = $u_i % 4; $u_i++;
                         ?>
                             <tr data-detail-row data-detail-title="<?php echo $uname; ?>">
-                                <td data-label="شناسه (ID)" data-summary="1"><bdi class="users-id"><?php echo htmlspecialchars((string)$list['id'], ENT_QUOTES, 'UTF-8'); ?></bdi></td>
+                                <td data-label="شناسه (ID)" data-summary="1"><bdi class="users-id"><?= $idText ?></bdi></td>
                                 <td data-label="نام کاربری" data-summary="1">
                                     <span class="cell-user">
-                                        <span class="user-avatar av<?php echo $av; ?>"><?php echo htmlspecialchars($uinit, ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <span class="user-avatar av<?php echo $av; ?>"><?= $escapeDirectory($uinit) ?></span>
                                         <span class="cell-user__text">
                                             <span class="cell-user__name" style="direction:ltr;"><?php echo $uname; ?></span>
-                                            <span class="cell-user__sub">شناسه: <?php echo $list['id']; ?></span>
+                                            <span class="cell-user__sub">شناسه: <bdi dir="ltr"><?= $idText ?></bdi></span>
                                         </span>
                                     </span>
                                 </td>
-                                <td data-label="شماره تلفن"><?php echo $number; ?></td>
-                                <td data-label="موجودی"><span class="users-balance"><bdi><?php echo number_format($list['Balance']); ?></bdi><small class="currency-unit">تومان</small></span></td>
-                                <td data-label="زیرمجموعه"><?php echo (int)$list['affiliatescount']; ?> <small class="text-muted">نفر</small></td>
+                                <td data-label="شماره تلفن"><?php if ($hasPhone): ?><?= $escapeDirectory($phone) ?><?php else: ?><span class="text-muted">---</span><?php endif; ?></td>
+                                <td data-label="موجودی"><?php if ($hasBalance): ?><span class="users-balance"><bdi><?= number_format($balance) ?></bdi><small class="currency-unit">تومان</small></span><?php else: ?><span class="text-muted">---</span><?php endif; ?></td>
+                                <td data-label="زیرمجموعه"><?php if ($affiliatesText !== null): ?><?= $affiliatesText ?> <small class="text-muted">نفر</small><?php else: ?><span class="text-muted">---</span><?php endif; ?></td>
                                 <td data-label="وضعیت" data-summary="1" data-filter-value="<?php echo $statusText; ?>"><span class="badge <?php echo $statusClass; ?>"><?php echo $statusText; ?></span></td>
                                 <td data-label="عملیات" class="cell-actions">
-                                    <a href="user.php?<?= htmlspecialchars(http_build_query(array_filter(['id' => $list['id'], 'role' => $role, 'q' => $userQ, 'ufilter' => $userFilter, 'p' => $pg['page'] > 1 ? $pg['page'] : null], static fn ($value) => $value !== null && $value !== '')), ENT_QUOTES, 'UTF-8') ?>" class="btn-action" title="مدیریت" aria-label="مدیریت">
+                                    <?php if ($hasId): ?>
+                                    <a href="user.php?<?= $escapeDirectory(http_build_query(array_filter(['id' => $id, 'role' => $role, 'q' => $userQ, 'ufilter' => $userFilter, 'p' => $pg['page'] > 1 ? $pg['page'] : null], static fn ($value) => $value !== null && $value !== ''))) ?>" class="btn-action" title="مدیریت" aria-label="مدیریت">
                                         <?php echo \Faoxima\Admin\Web\Support\Icons::icon('pen-to-square', 'svg-icon'); ?>
                                     </a>
+                                    <?php else: ?>
+                                    <span class="text-muted">---</span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
