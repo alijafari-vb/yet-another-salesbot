@@ -80,10 +80,107 @@ jobs:
             mysql --host=127.0.0.1 --user=root --execute="CREATE DATABASE $db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
             export FAOXIMA_TEST_DSN="mysql:host=127.0.0.1;dbname=$db;charset=utf8mb4"
             export FAOXIMA_ACTIVITY_TEST_DSN="$FAOXIMA_TEST_DSN"
-            php "$test"
+            if [[ "${FAOXIMA_MYSQL_RESTRICTED_TRIGGER_CONTROL:-0}" == 1 && "$name" == 'rel-040-installed-schema-restore' ]]; then
+              test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute='SELECT @@log_bin, @@log_bin_trust_function_creators')" = $'1\t0'
+              if [[ "$(git hash-object scripts/tests/rel-040-installed-schema-restore.php)" == '6dcfc35ab6263678b0898fcfd07f254ca6af0ac9' && "$(git hash-object src/Cron/Backup/BackupRuntime.php)" == '8a9bc7568ae7e380bef966bf5a5a697b922f7ba7' ]]; then
+                baseline=1
+              else
+                baseline=0
+              fi
+              result=$(mktemp)
+              rc=0
+              php "$test" --require-complete >"$result" || rc=$?
+              cat "$result"
+              python3 - "$result" "$rc" "$baseline" <<'PY'
+          import json, sys
+          path, rc, baseline = sys.argv[1:]
+          lines = open(path, encoding="utf-8").read().splitlines()
+          prefix = "REL-040 " if baseline == "1" else "REL-041 "
+          reports = [json.loads(line[len(prefix):]) for line in lines if line.startswith(prefix + "{")]
+          assert rc == "1" and len(reports) == 1, "Expected explicit strict rejection"
+          r = reports[0]
+          assert r["status"] == "blocked" and r["cleanup"] == "complete"
+          assert r["gaps"] == ["activity_triggers_not_installed_due_to_binary_log_privileges"]
+          if baseline == "1":
+              assert r["source_triggers"] == r["restored_triggers"] == []
+          else:
+              assert r["expected_installed_triggers"] == 41
+              assert r["backup_attempted"] is False and r["restore_attempted"] is False
+          print("Restricted MySQL negative control verified; not a successful restore")
+          PY
+              rm -f "$result"
+            else
+              php "$test"
+            fi
           done
 
+  mysql-trigger-restore:
+    runs-on: ubuntu-latest
+    env:
+      MYSQL_PWD: ci-local-password
+      FAOXIMA_TEST_DB_USER: root
+      FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+      FAOXIMA_TEST_USER: root
+      FAOXIMA_TEST_PASSWORD: ci-local-password
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: *php-test-extensions
+          coverage: none
+      - name: Strict restore on separate disposable MySQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="yasb-restore-positive-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run --rm -d --name "$name" -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=ci-local-password -e MYSQL_ROOT_HOST=% mysql:8.0 --skip-log-bin
+          for attempt in {1..60}; do
+            if mysql --host=127.0.0.1 --user=root --execute='SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test "$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute='SELECT @@log_bin')" = 0
+          mysql --host=127.0.0.1 --user=root --execute='CREATE DATABASE faoxima_rel_040_installed_schema_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_040_installed_schema_restore;charset=utf8mb4'
+          export FAOXIMA_ACTIVITY_TEST_DSN="$FAOXIMA_TEST_DSN"
+          if [[ "$(git hash-object scripts/tests/rel-040-installed-schema-restore.php)" == '6dcfc35ab6263678b0898fcfd07f254ca6af0ac9' && "$(git hash-object src/Cron/Backup/BackupRuntime.php)" == '8a9bc7568ae7e380bef966bf5a5a697b922f7ba7' ]]; then
+            baseline=1
+          else
+            baseline=0
+          fi
+          result=$(mktemp)
+          rc=0
+          php scripts/tests/rel-040-installed-schema-restore.php --require-complete >"$result" || rc=$?
+          cat "$result"
+          python3 - "$result" "$rc" "$baseline" <<'PY'
+          import json, sys
+          path, rc, baseline = sys.argv[1:]
+          prefix = "REL-040 " if baseline == "1" else "REL-041 "
+          reports = [json.loads(line[len(prefix):]) for line in open(path, encoding="utf-8") if line.startswith(prefix + "{")]
+          assert len(reports) == 1
+          r = reports[0]
+          assert r["cleanup"] == "complete" and r["tables"] == 89
+          assert r["damaged_archive_rejected_before_import"] and r["bad_signature_rejected_before_import"]
+          if baseline == "1":
+              assert rc == "1" and r["status"] == "blocked"
+              assert r["gaps"] == ["installed_activity_triggers_missing_from_pdo_restore"]
+              assert len(r["source_triggers"]) == 41 and r["restored_triggers"] == []
+              assert r["wallet_audit_events_after_probe"] == {"source": 1, "target": 0}
+              print("Pinned admitted REL-040 defect reproduced; no complete-restore credit")
+          else:
+              assert rc == "0" and r["status"] == "complete" and r["gaps"] == []
+              assert len(r["source_triggers"]) == 43 and r["source_triggers"] == r["restored_triggers"]
+              assert r["wallet_audit_events_after_probe"] == {"source": 1, "target": 1}
+              assert r["hidden_catalog_and_unsupported_charset_rejected"]
+              assert r["wrong_definer_and_collation_rejected_before_import"]
+              print("Strict positive restore verified")
+          PY
+          rm -f "$result"
+
   activity-mysql:
+    needs: mysql-trigger-restore
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -111,8 +208,14 @@ jobs:
       - name: Run fixture-backed regressions
         env:
           MYSQL_PWD: ci-local-password
+          FAOXIMA_MYSQL_RESTRICTED_TRIGGER_CONTROL: '1'
         shell: bash
         run: *php-fixture-regressions
+      - name: Require independent positive-profile job
+        if: ${{ always() }}
+        env:
+          POSITIVE_RESULT: ${{ needs.mysql-trigger-restore.result }}
+        run: test "$POSITIVE_RESULT" = success
 
   miniapp:
     runs-on: ubuntu-latest

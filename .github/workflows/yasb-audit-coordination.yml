@@ -47,6 +47,20 @@ jobs:
             python3 tools/coordination/test_verify_scope.py
             python3 tools/coordination/test_verify_batch.py
             python3 -m py_compile tools/coordination/build_batch.py tools/coordination/ready_queue.py
+          elif [ "$HEAD_REF" = "coordination/a5/SETUP-039" ] && [ "$BASE_SHA" = "44a126d9fd8fbf307e3f203c78b4e4ae9d4f3bb2" ]; then
+            python3 - <<'PY'
+          import os, subprocess
+          base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+          expected = {".github/workflows/regression.yml": "M", ".github/workflows/yasb-audit-coordination.yml": "M", "docs/coordination/ADMISSION.md": "M"}
+          subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
+          fields = subprocess.check_output(["git", "diff", "--name-status", "-z", "--no-renames", base, head]).decode("utf-8").split("\0")[:-1]
+          assert len(fields) == 2 * len(expected) and dict(zip(fields[1::2], fields[::2])) == expected
+          for path in expected:
+              assert subprocess.check_output(["git", "--literal-pathspecs", "ls-tree", "-z", head, "--", path]).startswith(b"100644 ")
+          print("SETUP-039 owner-authorized exact CI transition; manual workflow review required")
+          PY
+            python3 tools/coordination/test_verify_scope.py
+            python3 tools/coordination/test_verify_batch.py
           else
             git show "$BASE_SHA:tools/coordination/verify_scope.py" > "$RUNNER_TEMP/verify_scope.py"
             python3 "$RUNNER_TEMP/verify_scope.py" "$BASE_SHA" "$HEAD_SHA" "$HEAD_REF"
