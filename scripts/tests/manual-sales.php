@@ -7,6 +7,7 @@ use Faoxima\Admin\Keyboard\AdminDashboardMenu;
 use Faoxima\Admin\Keyboard\SettingsMenus;
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSubscriptionRename;
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\Statistics;
 use Faoxima\Admin\Security\TelegramAccess;
@@ -1058,6 +1059,50 @@ try {
         'Only the five intended renewals reset and modify, and wallet and gateway rows retain parity.');
     printf("CORE-041 manual renewal: existing and omitted ID, nine denials, read-only reconciliation and other-panel parity passed (%.2f/%.2f ms).\n",
         ...$durationMs);
+
+    $renameSub = 'abcdefabcdef0001';
+    $renewId = 'abcdefabcdef0002';
+    $debtId = 'abcdefabcdef0003';
+    $saleId = 'abcdefabcdef0004';
+    ManualSubscriptionRename::install($pdo);
+    $pdo->prepare("INSERT INTO admin_manual_subscription (id,panel_code,panel_name,username,created_at,provider_id)
+        VALUES (?,'r41','Rebecca CORE-041','r41-rename-old',?,'321')")->execute([$renameSub, time()]);
+    $pdo->prepare("INSERT INTO admin_manual_subscription_rename
+        (id,subscription_id,actor_id,panel_id,panel_code,panel_name,binding,provider_id,old_name,new_name,state,outcome,updated_by,created_at,updated_at)
+        VALUES (?,?, '10','41','r41','Rebecca CORE-041',?,'321','r41-rename-old','r41-rename-new','attempted','pending','10',?,?)")
+        ->execute([str_repeat('a', 32), $renameSub, str_repeat('b', 64), time(), time()]);
+    $renameBlocks = static function (callable $call, string $test) use ($rebecca): void {
+        $rebecca->clearCalls();
+        try {
+            $call();
+        } catch (InvalidArgumentException $error) {
+            checkSale($error->getMessage() === 'ابتدا وضعیت تغییر نام این اشتراک را تعیین تکلیف کنید.'
+                && $rebecca->calls() === [], "$test blocked before touching the provider.");
+            return;
+        }
+        throw new RuntimeException("$test allowed a writer during unresolved rename.");
+    };
+    $renameBlocks(static fn () => ManualSaleProvisioning::submit($pdo, $provider, '10',
+        ['id' => $renewId, 'target' => $renameSub, 'volume' => 3, 'days' => 30, 'price' => 23000, 'paid' => true]), 'Renewal');
+    $renameBlocks(static fn () => ManualSaleProvisioning::registerDebt($pdo, $provider, '10', $debtId, $renameSub, 5000), 'Ledger debt attach');
+    $renameBlocks(static fn () => ManualSaleProvisioning::registerDebt($pdo, $provider, '10', $debtId, 'rebecca:r41:321:r41-rename-new', 5000),
+        'Provider alias debt attach');
+    $renameBlocks(static fn () => ManualSaleProvisioning::submit($pdo, $provider, '10',
+        ['id' => $saleId, 'panel' => 'r41', 'username' => 'r41-rename-new', 'volume' => 3, 'days' => 30, 'price' => 23000, 'paid' => true]), 'Sale using intended alias');
+    $renameBlocks(static fn () => ManualSaleProvisioning::deleteSubscription($pdo, $renameSub, $provider), 'Provider removal');
+    $renameBlocks(static fn () => ManualSaleProvisioning::deleteSubscription($pdo, $renameSub), 'Ledger-only removal');
+
+    $pdo->prepare("INSERT INTO admin_manual_sale (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,
+        amount,ip_limit,state,created_at,order_kind,evidence)
+        VALUES (?,?,'10','r41','Rebecca CORE-041','r41-rename-old',3,30,23000,0,'review',?,'renew','{}')")
+        ->execute([$renewId, $renameSub, time()]);
+    $renameBlocks(static fn () => ManualSaleProvisioning::verify($pdo, $provider, $renewId), 'Renewal reconciliation');
+    $pdo->prepare("UPDATE admin_manual_sale SET order_kind='sale' WHERE id=?")->execute([$renewId]);
+    $renameBlocks(static fn () => ManualSaleProvisioning::verify($pdo, $provider, $renewId), 'Sale reconciliation');
+    checkSale($pdo->query("SELECT COUNT(*) FROM renewal_lock WHERE service_key='inv:$renameSub'")->fetchColumn() == 0
+        && ManualSales::subscription($pdo, $renameSub)['username'] === 'r41-rename-old'
+        && ManualSales::find($pdo, $renewId)['state'] === 'review', 'Shared guards release their own locks and preserve local history.');
+    echo "CORE-043 existing manual sale, renew, debt, removal and reconciliation guards passed.\n";
 } finally {
     $rebecca->stop();
 }
