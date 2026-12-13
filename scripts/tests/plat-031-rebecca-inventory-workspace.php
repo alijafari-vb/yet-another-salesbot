@@ -63,7 +63,8 @@ if (PHP_SAPI === 'cli-server') {
                 $sql = $GLOBALS['pdo']->sql ?? [];
                 $catalog = array_filter($sql, static fn (string $query): bool => str_contains($query, 'SELECT id, code_panel, name_panel, url_panel'));
                 $bindings = array_filter($sql, static fn (string $query): bool =>
-                    str_contains($query, 'FROM admin_manual_subscription x WHERE') || str_contains($query, 'JSON_EXTRACT'));
+                    (str_contains($query, 'FROM admin_manual_subscription x') && str_contains($query, 'x.provider_id IN ('))
+                    || str_contains($query, 'JSON_EXTRACT'));
                 header('X-Inventory-Catalog-Reads: ' . count($catalog));
                 header('X-Inventory-Binding-Reads: ' . count($bindings));
                 $ddl = array_filter($sql, static fn (string $query): bool => preg_match('/\A(?:CREATE|ALTER|DROP)\b/i', trim($query)) === 1);
@@ -156,6 +157,24 @@ function inventoryWebNative(string $origin, InventoryFixturePdo $pdo, Core041Reb
     inventorySame(preg_match('/fixture-only|private-fixture|synthetic-private/', $body), 0, 'Page does not expose private provider or cache data');
     inventorySame($headers['x-inventory-binding-reads'], '2', 'Actual route uses two bounded batch evidence queries');
     inventorySame($headers['x-inventory-schema-writes'], '0', 'Fresh administrator session does not run header readiness DDL');
+    $provider->clearCalls();
+    [$status, $review, $headers] = inventoryRequest($origin, $route . '&view=local&source=invoice&filter=unverified', $cookie);
+    inventorySame([$status, $headers['x-inventory-catalog-reads'], $provider->calls()], [200, '1', []],
+        'Local review resolves panel but never calls provider');
+    inventorySame(str_contains($review, 'old-01') && !str_contains($review, 'invoice.php?q='), true,
+        'Unlisted legacy row appears in local evidence without an association link');
+    [$status, $detail] = inventoryRequest($origin, $route . '&account=' . INVENTORY_BIG_ID, $cookie);
+    inventorySame([$status, str_contains($detail, 'جزئیات شناسهٔ حساب'), str_contains($detail, 'subscription=' . INVENTORY_LOCAL),
+        preg_match('/synthetic-private-delivery/', $detail)], [200, true, true, 0], 'Exact detail projects only verified association');
+    inventorySame($provider->calls(), [['GET', '/main/api/users/by-id/' . INVENTORY_BIG_ID]], 'Actual route calls exact ID only');
+    [$status, $missing] = inventoryRequest($origin, $route . '&account=900', $cookie);
+    inventorySame([$status, str_contains($missing, 'حساب در ربکا یافت نشد'), str_contains($missing, 'role="alert"')],
+        [404, true, false], 'Typed absence is separate from failure');
+    inventorySame(inventoryRequest($origin, $route . '&account=901', $cookie)[0], 503, 'Ambiguous provider 404 remains unavailable');
+    $provider->clearCalls();
+    inventorySame(inventoryRequest($origin, $route . '&account=0007', $cookie)[0], 422, 'Invalid exact ID rejected');
+    inventorySame(inventoryRequest($origin, '/panel/rebecca_inventory.php?account=7', $cookie)[0], 422, 'Explicit panel required for ID search');
+    inventorySame($provider->calls(), [], 'Invalid exact inputs rejected before provider');
     $provider->clearCalls();
     $post = ['_action' => 'preview', 'id' => '7', 'username' => 'golf-unbound'];
     inventorySame(inventoryRequest($origin, $route, $cookie, $post)[0], 403, 'CSRF required before preview');

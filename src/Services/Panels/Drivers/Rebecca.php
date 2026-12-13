@@ -583,10 +583,12 @@ final class Rebecca
         $config = self::inventoryConfig($pdo, $panelCode);
         if ($config === null) return ['ok' => false, 'reason' => 'panel_unavailable'];
         $endpoint = '/api/users?limit=' . $limit . '&offset=' . $offset . '&links=false&sort=username';
-        $response = self::inventoryResponse($config, $endpoint);
+        $status = null;
+        $response = self::inventoryResponse($config, $endpoint, $status);
         $users = $response->users ?? null;
         $total = $response->total ?? null;
-        if (!is_int($total) || $total < 0 || !is_array($users) || count($users) !== min($limit, max(0, $total - $offset))) {
+        if ($status !== 200 || !is_int($total) || $total < 0 || !is_array($users)
+            || count($users) !== min($limit, max(0, $total - $offset))) {
             return ['ok' => false, 'reason' => 'provider_unavailable'];
         }
         $accounts = [];
@@ -604,12 +606,25 @@ final class Rebecca
         if (self::canonicalUserId($id) !== $id) return ['ok' => false, 'reason' => 'invalid_id'];
         $config = self::inventoryConfig($pdo, $panelCode);
         if ($config === null) return ['ok' => false, 'reason' => 'panel_unavailable'];
-        $row = self::inventoryAccountFields(self::inventoryResponse($config, '/api/users/by-id/' . $id));
+        $status = null;
+        $response = self::inventoryResponse($config, '/api/users/by-id/' . $id, $status);
+        $message = $response->detail ?? $response->message ?? null;
+        if ($status === 404 && is_string($message) && preg_match('/\AUser (?:not found|does not exist)[.!]?\z/i', trim($message)) === 1) {
+            return ['ok' => false, 'reason' => 'account_missing'];
+        }
+        $row = $status === 200 ? self::inventoryAccountFields($response) : null;
         if ($row === null || $row['id'] !== $id) return ['ok' => false, 'reason' => 'provider_unavailable'];
         return ['ok' => true, 'panel_code' => $panelCode, 'panel_name' => $config['panel']['name_panel'], 'accounts' => [$row]];
     }
 
-    private static function inventoryResponse(array $config, string $path): ?stdClass
+    /** Resolve the same stable scope for local evidence without calling Rebecca. */
+    public static function rebeccaInventoryScope(PDO $pdo, string $panelCode): ?array
+    {
+        $config = self::inventoryConfig($pdo, $panelCode);
+        return $config === null ? null : ['panel_code' => $panelCode, 'panel_name' => $config['panel']['name_panel']];
+    }
+
+    private static function inventoryResponse(array $config, string $path, ?int &$status = null): ?stdClass
     {
         $body = '';
         $curl = curl_init($config['panel']['url_panel'] . $path);
@@ -630,11 +645,12 @@ final class Rebecca
             if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($curl, 'panel');
             curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false);
             curl_setopt($curl, CURLOPT_HTTPGET, true);
-            $ok = curl_exec($curl) === true && curl_getinfo($curl, CURLINFO_HTTP_CODE) === 200;
+            if (curl_exec($curl) !== true) return null;
+            $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         } finally {
             curl_close($curl);
         }
-        if (!$ok) {
+        if ($status !== 200 && $status !== 404) {
             return null;
         }
         $value = json_decode($body, false, 32, JSON_BIGINT_AS_STRING);

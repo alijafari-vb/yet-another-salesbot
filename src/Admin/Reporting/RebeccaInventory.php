@@ -24,6 +24,22 @@ final class RebeccaInventory
         'incomplete_local_evidence' => 'هویت محلی ناقص یا نامعتبر',
         'local_binding_conflict' => 'رکوردهای محلی ناسازگار',
     ];
+    public const LOCAL_STATES = [
+        'unverified' => 'شناسه یا شواهد محلی تأیید نشده',
+        'conflict' => 'تعارض بین رکوردهای محلی',
+        'retired' => 'سابقهٔ بازنشستگی',
+        'recorded' => 'شناسهٔ ثبت‌شده در دادهٔ محلی',
+    ];
+    private const MANUAL_FIELDS = "x.id, x.panel_code, x.panel_name, x.username, x.provider_id, x.source_invoice, x.identity_hash,
+        EXISTS (SELECT 1 FROM admin_manual_sale m WHERE m.subscription_id=x.id AND m.state='deleted'
+            AND m.delivery_at IS NOT NULL) AS has_retired,
+        EXISTS (SELECT 1 FROM admin_manual_sale m WHERE m.subscription_id=x.id AND m.state='delivered') AS has_active";
+    private const ID_CACHE = "JSON_EXTRACT(IF(JSON_VALID(user_info),user_info,NULL),'$.panel_user_id')";
+    private const NAME_CACHE = "JSON_EXTRACT(IF(JSON_VALID(user_info),user_info,NULL),'$.username')";
+    private const ID_VALUE = 'JSON_UNQUOTE(' . self::ID_CACHE . ')';
+    private const INVOICE_FIELDS = 'id_invoice, Service_location, username, Status, bottype, ' . self::ID_VALUE . ' AS provider_id,
+        JSON_TYPE(' . self::ID_CACHE . ') AS id_type, JSON_TYPE(' . self::NAME_CACHE . ') AS name_type,
+        JSON_UNQUOTE(' . self::NAME_CACHE . ') AS cached_name';
     private const INVOICE_CURRENT = [
         'active', 'end_of_time', 'end_of_volume', 'sendedwarn', 'send_on_hold',
         'disabled', 'disablebyadmin', 'limited', 'expired', 'on_hold', 'disabledn',
@@ -49,6 +65,65 @@ final class RebeccaInventory
         return self::classify($pdo, Rebecca::rebeccaInventoryAccount($pdo, $panelCode, $id));
     }
 
+    /** Page through scoped local records. Recorded IDs remain unverified at the provider in this view. */
+    public static function localPage(PDO $pdo, string $panelCode, string $source, int $offset = 0): array
+    {
+        if (!in_array($source, ['manual', 'invoice'], true) || $offset < 0 || $offset > Rebecca::INVENTORY_MAX_OFFSET) {
+            return ['ok' => false, 'reason' => 'invalid_page'];
+        }
+        $scope = Rebecca::rebeccaInventoryScope($pdo, $panelCode);
+        if ($scope === null) return ['ok' => false, 'reason' => 'panel_unavailable'];
+
+        $name = $scope['panel_name'];
+        $limit = Rebecca::INVENTORY_PAGE_SIZE;
+        $window = $limit + 1;
+        if ($source === 'manual') {
+            $rows = self::select($pdo, 'SELECT ' . self::MANUAL_FIELDS . " FROM admin_manual_subscription x
+                WHERE x.panel_code=? OR x.panel_name=? ORDER BY x.id LIMIT $window OFFSET $offset", [$panelCode, $name]);
+        } else {
+            $rows = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . " FROM invoice
+                WHERE Service_location=? ORDER BY id_invoice LIMIT $window OFFSET $offset", [$name]);
+        }
+        $result = ['ok' => true] + $scope + ['source' => $source, 'offset' => $offset, 'limit' => $limit,
+            'more' => count($rows) > $limit, 'records' => []];
+        if ($rows === []) return $result;
+        $rows = array_slice($rows, 0, $limit);
+        $ids = $names = [];
+        foreach ($rows as $row) {
+            $id = Rebecca::canonicalUserId($row['provider_id']);
+            if ($id === null || !self::validLocalRecord($row, $source, $panelCode, $name, $id)) continue;
+            $ids[] = $id;
+            if (self::validLocalUsername($row['username'])) $names[] = strtolower($row['username']);
+        }
+        $candidates = $ids === [] ? [[], []] : self::candidates($pdo, $panelCode, $name, array_values(array_unique($ids)),
+            array_values(array_unique($names)));
+        if ($candidates === null) return ['ok' => false, 'reason' => 'local_evidence_limit'];
+        [$manual, $invoices] = $candidates;
+        foreach ($rows as $row) {
+            $id = Rebecca::canonicalUserId($row['provider_id']);
+            $valid = $id !== null && self::validLocalRecord($row, $source, $panelCode, $name, $id);
+            $state = 'unverified';
+            $reason = 'incomplete_local_evidence';
+            if ($valid) {
+                $evidence = self::localEvidence(['id' => $id,
+                    'username' => self::validLocalUsername($row['username']) ? $row['username'] : '', 'status' => null],
+                    $manual, $invoices, $panelCode, $name, false);
+                $state = match ($evidence['classification']) {
+                    'conflict', 'retired' => $evidence['classification'],
+                    'unbound' => 'unverified',
+                    default => 'recorded',
+                };
+                $reason = $state === 'unverified' ? 'incomplete_local_evidence' : $evidence['review_reason'];
+            }
+            $reference = $source === 'manual' ? $row['id'] : $row['id_invoice'];
+            $result['records'][] = [
+                'reference' => is_string($reference) && preg_match('/\A[A-Za-z0-9._-]{1,200}\z/', $reference) ? $reference : null,
+                'provider_id' => $id, 'can_verify' => $valid && $state !== 'unverified', 'state' => $state, 'review_reason' => $reason,
+            ];
+        }
+        return $result;
+    }
+
     private static function classify(PDO $pdo, array $response): array
     {
         if (!$response['ok'] || $response['accounts'] === []) return $response;
@@ -57,30 +132,9 @@ final class RebeccaInventory
         $name = $response['panel_name'];
         $ids = array_column($response['accounts'], 'id');
         $names = array_map('strtolower', array_column($response['accounts'], 'username'));
-        $idMarks = self::markers($ids);
-        $nameMarks = self::markers($names);
-        $max = self::LOCAL_LIMIT + 1;
-        $manual = self::select($pdo, "SELECT x.id, x.panel_code, x.panel_name, x.username, x.provider_id, x.source_invoice, x.identity_hash,
-            EXISTS (SELECT 1 FROM admin_manual_sale m WHERE m.subscription_id=x.id AND m.state='deleted'
-                AND m.delivery_at IS NOT NULL) AS has_retired,
-            EXISTS (SELECT 1 FROM admin_manual_sale m WHERE m.subscription_id=x.id AND m.state='delivered') AS has_active
-            FROM admin_manual_subscription x WHERE (x.panel_code=? OR x.panel_name=?)
-            AND (x.provider_id IN ($idMarks) OR LOWER(x.username) IN ($nameMarks)) LIMIT $max", [$code, $name, ...$ids, ...$names]);
-        if (count($manual) > self::LOCAL_LIMIT) return ['ok' => false, 'reason' => 'local_evidence_limit'];
-
-        $sourceIds = array_values(array_unique(array_filter(array_column($manual, 'source_invoice'), self::validInvoiceId(...))));
-        $sourceCondition = $sourceIds === [] ? '' : ' OR id_invoice IN (' . self::markers($sourceIds) . ')';
-        $json = 'IF(JSON_VALID(user_info),user_info,NULL)';
-        $cachedId = "JSON_EXTRACT($json,'$.panel_user_id')";
-        $cachedName = "JSON_EXTRACT($json,'$.username')";
-        $idValue = "JSON_UNQUOTE($cachedId)";
-        // Include exact cache candidates and name-only evidence, without selecting the private cache payload.
-        $invoices = self::select($pdo, "SELECT id_invoice, Service_location, username, Status, bottype, $idValue AS provider_id,
-            JSON_TYPE($cachedId) AS id_type, JSON_TYPE($cachedName) AS name_type, JSON_UNQUOTE($cachedName) AS cached_name
-            FROM invoice WHERE (Service_location=?$sourceCondition)
-            AND ($idValue IN ($idMarks) OR LOWER(username) IN ($nameMarks)$sourceCondition) LIMIT $max",
-            [$name, ...$sourceIds, ...$ids, ...$names, ...$sourceIds]);
-        if (count($invoices) > self::LOCAL_LIMIT) return ['ok' => false, 'reason' => 'local_evidence_limit'];
+        $candidates = self::candidates($pdo, $code, $name, array_values(array_unique($ids)), array_values(array_unique($names)));
+        if ($candidates === null) return ['ok' => false, 'reason' => 'local_evidence_limit'];
+        [$manual, $invoices] = $candidates;
 
         $idCounts = array_count_values($ids);
         $nameCounts = array_count_values($names);
@@ -92,6 +146,25 @@ final class RebeccaInventory
         return $response;
     }
 
+    private static function candidates(PDO $pdo, string $code, string $name, array $ids, array $names): ?array
+    {
+        $idMarks = self::markers($ids);
+        $nameMarks = $names === [] ? 'NULL' : self::markers($names);
+        $max = self::LOCAL_LIMIT + 1;
+        $manual = self::select($pdo, 'SELECT ' . self::MANUAL_FIELDS . " FROM admin_manual_subscription x
+            WHERE (x.panel_code=? OR x.panel_name=?)
+            AND (x.provider_id IN ($idMarks) OR LOWER(x.username) IN ($nameMarks)) LIMIT $max", [$code, $name, ...$ids, ...$names]);
+        if (count($manual) > self::LOCAL_LIMIT) return null;
+
+        $sourceIds = array_values(array_unique(array_filter(array_column($manual, 'source_invoice'), self::validInvoiceId(...))));
+        $sourceCondition = $sourceIds === [] ? '' : ' OR id_invoice IN (' . self::markers($sourceIds) . ')';
+        // Include name-only evidence without selecting the private cache payload.
+        $invoices = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . " FROM invoice WHERE (Service_location=?$sourceCondition)
+            AND (" . self::ID_VALUE . " IN ($idMarks) OR LOWER(username) IN ($nameMarks)$sourceCondition) LIMIT $max",
+            [$name, ...$sourceIds, ...$ids, ...$names, ...$sourceIds]);
+        return count($invoices) > self::LOCAL_LIMIT ? null : [$manual, $invoices];
+    }
+
     private static function localEvidence(array $account, array $manual, array $invoices, string $code, string $name, bool $ambiguous): array
     {
         $id = $account['id'];
@@ -101,13 +174,10 @@ final class RebeccaInventory
         $reason = $ambiguous ? 'provider_duplicate' : null;
 
         foreach ($manual as $row) {
-            if ($row['provider_id'] !== $id && strtolower((string) $row['username']) !== $username) continue;
+            if ($row['provider_id'] !== $id && ($username === '' || strtolower((string) $row['username']) !== $username)) continue;
             $reference = $row['source_invoice'];
             if (self::validInvoiceId($reference)) $source[] = $reference;
-            if ($row['panel_code'] !== $code || $row['panel_name'] !== $name || $row['provider_id'] !== $id
-                || !is_string($row['id']) || !ManualSales::validId($row['id'])
-                || ($reference !== null && !self::validInvoiceId($reference))
-                || ($row['identity_hash'] !== null && $row['identity_hash'] !== hash('sha256', 'provider:' . $id))) {
+            if (!self::validLocalRecord($row, 'manual', $code, $name, $id)) {
                 $reason ??= 'incomplete_local_evidence';
                 continue;
             }
@@ -116,16 +186,12 @@ final class RebeccaInventory
         }
 
         foreach ($invoices as $row) {
-            if ($row['provider_id'] !== $id && strtolower((string) $row['username']) !== $username
+            if ($row['provider_id'] !== $id && ($username === '' || strtolower((string) $row['username']) !== $username)
                 && !in_array($row['id_invoice'], $source, true)) continue;
             $state = strtolower((string) $row['Status']);
             $removed = in_array($state, ['removebyadmin', 'deleted'], true);
             $retired = $retired || $removed;
-            if ($row['Service_location'] !== $name || !self::validInvoiceId($row['id_invoice'])
-                || $row['provider_id'] !== $id || !in_array($row['id_type'], ['STRING', 'INTEGER'], true)
-                || ($row['name_type'] !== null && $row['name_type'] !== 'NULL'
-                    && ($row['name_type'] !== 'STRING' || $row['cached_name'] !== $row['username']))
-                || (!$removed && !in_array($state, self::INVOICE_CURRENT, true))) {
+            if (!self::validLocalRecord($row, 'invoice', $code, $name, $id)) {
                 $reason ??= 'incomplete_local_evidence';
                 continue;
             }
@@ -155,6 +221,27 @@ final class RebeccaInventory
         };
         return ['classification' => $classification, 'review_reason' => null, 'retired_evidence' => $retired,
             'manual_id' => $manualId, 'invoice_id' => $invoiceId];
+    }
+
+    private static function validLocalRecord(array $row, string $source, string $code, string $name, string $id): bool
+    {
+        if ($row['provider_id'] !== $id) return false;
+        if ($source === 'manual') {
+            return $row['panel_code'] === $code && $row['panel_name'] === $name
+                && is_string($row['id']) && ManualSales::validId($row['id'])
+                && ($row['source_invoice'] === null || self::validInvoiceId($row['source_invoice']))
+                && ($row['identity_hash'] === null || $row['identity_hash'] === hash('sha256', 'provider:' . $id));
+        }
+        return $row['Service_location'] === $name && self::validInvoiceId($row['id_invoice'])
+            && in_array($row['id_type'], ['STRING', 'INTEGER'], true)
+            && (in_array($row['name_type'], [null, 'NULL'], true)
+                || ($row['name_type'] === 'STRING' && $row['cached_name'] === $row['username']))
+            && in_array(strtolower((string) $row['Status']), [...self::INVOICE_CURRENT, 'removebyadmin', 'deleted'], true);
+    }
+
+    private static function validLocalUsername(mixed $name): bool
+    {
+        return is_string($name) && preg_match('/\A[A-Za-z0-9._@-]{3,32}\z/', $name) === 1;
     }
 
     private static function validInvoiceId(mixed $id): bool

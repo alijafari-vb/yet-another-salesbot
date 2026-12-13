@@ -152,12 +152,54 @@ async function accessAndReview(browser) {
     }
 }
 
+async function reconcile(browser) {
+    const {page, context, external, errors} = await open(browser, {width: 425, dir: 'rtl'});
+    try {
+        await page.goto(entry + '?panel=main');
+        const search = page.getByLabel('شناسهٔ دقیق حساب در موقعیت انتخاب‌شده');
+        await search.fill('9007199254740993');
+        await Promise.all([page.waitForURL(url => url.searchParams.has('account')), search.press('Enter')]);
+        assert.match(await page.getByRole('heading', {name: 'جزئیات شناسهٔ حساب'}).innerText(), /جزئیات/);
+        assert.equal(await page.locator('main .inventory-id').innerText(), '9007199254740993');
+        assert.equal(await page.getByRole('link', {name: 'پروندهٔ دستی'}).getAttribute('href'),
+            'manual_sales.php?subscription=1000000000000001');
+        await capture(page.locator('.inventory'), 'exact-detail');
+        await page.getByRole('link', {name: 'بازگشت به فهرست'}).click();
+        await page.getByRole('link', {name: 'شواهد محلی', exact: true}).click();
+        assert.match(await page.getByRole('heading', {name: /شواهد محلی ربکای آزمایشی/}).innerText(), /شواهد محلی/);
+        const count = await cards(page).count();
+        assert.ok(count > 0 && count <= 25);
+        const invoices = await page.goto(entry + '?panel=main&view=local&source=invoice&filter=unverified');
+        assert.equal(invoices.status(), 200);
+        assert.equal(invoices.headers()['x-inventory-catalog-reads'], '1');
+        const legacy = cards(page).filter({hasText: 'old-01'});
+        assert.match(await legacy.innerText(), /شناسه یا شواهد محلی تأیید نشده/);
+        assert.equal(await legacy.getByRole('link').count(), 0);
+        await capture(page.locator('.inventory'), 'local-unverified');
+        await page.getByRole('link', {name: 'بعدی', exact: true}).click();
+        assert.equal(await cards(page).count(), 7);
+        assert.equal(new URL(page.url()).searchParams.get('filter'), 'unverified');
+        const missing = await page.goto(entry + '?panel=main&account=900');
+        assert.equal(missing.status(), 404);
+        assert.equal(await page.getByRole('heading', {name: 'حساب در ربکا یافت نشد'}).count(), 1);
+        assert.equal(await page.getByRole('alert').count(), 0);
+        const ambiguous = await page.goto(entry + '?panel=main&account=901');
+        assert.equal(ambiguous.status(), 503);
+        assert.equal(await page.getByRole('alert').count(), 1);
+        assert.deepEqual(external, []);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+}
+
 (async () => {
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? {executablePath: process.env.CHROMIUM_BIN} : {});
     try {
         await layouts(browser);
         await accessAndReview(browser);
-        console.log('PLAT-031 Chromium passed four layouts, bounded filter/paging/detail, role/CSRF, stale and refused confirmation, empty and read errors.');
+        await reconcile(browser);
+        console.log('PLAT-031 Chromium passed four layouts, exact ID detail, local reconciliation and paging, role/CSRF, refused confirmation and distinct read failures.');
     } finally {
         await browser.close();
     }

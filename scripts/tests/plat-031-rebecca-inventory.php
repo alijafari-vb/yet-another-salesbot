@@ -85,6 +85,10 @@ function inventoryRoutes(): array
         '/empty' . INVENTORY_PAGE => [200, inventoryBody([])],
         '/unavailable' . INVENTORY_PAGE => [503, '{"message":"synthetic-private-provider-error"}'],
         '/main/api/users/by-id/7' => [200, '{"id":7,"username":"golf-unbound","status":"on_hold","telegram_id":"synthetic-private-person"}'],
+        '/main/api/users/by-id/' . INVENTORY_BIG_ID => [200, '{"id":9007199254740993,"username":"alpha-manual","status":"active","subscription_url":"synthetic-private-delivery"}'],
+        '/other/api/users/by-id/' . INVENTORY_BIG_ID => [200, '{"id":"9007199254740993","username":"other-account","status":"active"}'],
+        '/main/api/users/by-id/900' => [404, '{"detail":"User not found"}'],
+        '/main/api/users/by-id/901' => [404, '{"detail":"Not Found"}'],
     ];
 }
 
@@ -115,6 +119,9 @@ function inventorySeed(PDO $pdo, string $origin): void
         ['mirror-14', 'mike-mirror', 'active', ManualSales::INVOICE_TYPE, '{"panel_user_id":14}'],
     ] as [$id, $username, $status, $type, $cache]) {
         $invoice->execute([$id, 'ربکای آزمایشی', $username, $status, $type, $cache]);
+    }
+    for ($i = 1; $i <= 24; $i++) {
+        $invoice->execute([sprintf('old-%02d', $i), 'ربکای آزمایشی', 'not-listed-' . $i, 'active', 'normal', null]);
     }
     ManualSales::install($pdo);
     $sub = $pdo->prepare('INSERT INTO admin_manual_subscription
@@ -179,6 +186,32 @@ try {
     inventorySame(preg_match('/fixture-only|private-fixture|synthetic-private|user_info|subscription_url|proxy|api_key|url_panel/', $serialized), 0,
         'Only projected metadata in the inventory');
     inventorySame(Inventory::page($pdo, 'other')['accounts'][0]['classification'], 'unbound', 'Provider ID does not bind across panels');
+    $pdo->sql = [];
+    $fixture->clearCalls();
+    $detail = Inventory::account($pdo, 'main', INVENTORY_BIG_ID);
+    inventorySame([$detail['accounts'][0]['classification'], $detail['accounts'][0]['manual_id'], count($pdo->sql)],
+        ['manual', INVENTORY_LOCAL, 4], 'Exact detail verifies a single manual association');
+    inventorySame($fixture->calls(), [['GET', '/main/api/users/by-id/' . INVENTORY_BIG_ID]], 'Detail uses one exact GET, no list fallback');
+    inventorySame(str_contains(json_encode($detail, JSON_THROW_ON_ERROR), 'synthetic-private-delivery'), false, 'Detail removes raw delivery fields');
+    inventorySame(Inventory::account($pdo, 'other', INVENTORY_BIG_ID)['accounts'][0]['classification'], 'unbound', 'Exact detail uses the requested panel scope');
+    inventorySame(Inventory::account($pdo, 'main', '900'), ['ok' => false, 'reason' => 'account_missing'], 'Typed provider absence');
+    inventorySame(Inventory::account($pdo, 'main', '901'), ['ok' => false, 'reason' => 'provider_unavailable'], 'Ambiguous provider 404');
+    $pdo->sql = [];
+    $fixture->clearCalls();
+    $local = Inventory::localPage($pdo, 'main', 'invoice');
+    inventorySame([$local['more'], count($local['records']), count($pdo->sql)], [true, 25, 5], 'Bounded source page plus batch evidence');
+    $states = array_column($local['records'], 'state', 'reference');
+    inventorySame([$states['bot-2'], $states['bot-4'], $states['bot-5'], $states['bot-11'], $states['old-01']],
+        ['recorded', 'conflict', 'unverified', 'retired', 'unverified'], 'Local-only page finds legacy records absent from provider page');
+    $tail = Inventory::localPage($pdo, 'main', 'invoice', 25);
+    inventorySame([$tail['more'], count($tail['records'])], [false, 7], 'Deterministic local tail');
+    inventorySame(array_intersect(array_column($local['records'], 'reference'), array_column($tail['records'], 'reference')), [],
+        'Local pages do not repeat or skip the retained position');
+    $manualReview = array_column(Inventory::localPage($pdo, 'main', 'manual')['records'], 'state', 'reference');
+    inventorySame([$manualReview[INVENTORY_LOCAL], $manualReview['1000000000000004']], ['recorded', 'conflict'], 'Manual and bot local associations cross-check');
+    inventorySame(Inventory::localPage($pdo, 'other', 'invoice')['records'], [], 'Local review cannot cross panel scope');
+    inventorySame(Inventory::localPage($pdo, 'main', 'all'), ['ok' => false, 'reason' => 'invalid_page'], 'No unscoped source');
+    inventorySame($fixture->calls(), [], 'Local reconciliation never calls the provider');
     inventorySame(count(Inventory::page($pdo, 'main', 25)['accounts']), 2, 'Last page has exact size');
     inventorySame(Inventory::page($pdo, 'main', 50)['accounts'], [], 'Out-of-range offset has valid empty result');
     inventorySame(Inventory::page($pdo, 'empty')['accounts'], [], 'Valid empty provider location');
@@ -249,15 +282,24 @@ try {
     inventorySame(inventorySnapshot($pdo), $source, 'Inventory and marker compatibility left all source table bytes unchanged');
 
     $pdo->sql = null;
+    $reads = [
+        'page' => static fn (): array => Inventory::page($pdo, 'main'),
+        'exact detail' => static fn (): array => Inventory::account($pdo, 'main', INVENTORY_BIG_ID),
+        'local review' => static fn (): array => Inventory::localPage($pdo, 'main', 'invoice'),
+    ];
     $times = [];
     for ($i = 0; $i < 25; $i++) {
-        $start = hrtime(true);
-        inventorySame(Inventory::page($pdo, 'main')['ok'], true, 'Bounded loopback timing');
-        if ($i >= 5) $times[] = (hrtime(true) - $start) / 1000000;
+        foreach ($reads as $label => $read) {
+            $start = hrtime(true);
+            inventorySame($read()['ok'], true, 'Bounded loopback timing');
+            if ($i >= 5) $times[$label][] = (hrtime(true) - $start) / 1000000;
+        }
     }
-    sort($times);
-    printf("PLAT-031 native inventory, refusal and marker visibility passed. Page median %.3f ms, p95 %.3f ms (20 samples).\n",
-        ($times[9] + $times[10]) / 2, $times[18]);
+    foreach ($times as $label => $samples) {
+        sort($samples);
+        printf("%s median=%.3f ms p95=%.3f ms (20 samples)\n", $label, ($samples[9] + $samples[10]) / 2, $samples[18]);
+    }
+    echo "PLAT-031 native inventory, exact detail, local reconciliation, refusal and marker visibility passed.\n";
 } finally {
     $fixture->stop();
 }
