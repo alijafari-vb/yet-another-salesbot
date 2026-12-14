@@ -658,9 +658,9 @@ final class SubscriptionRefunds
                 panel_user_id=COALESCE(panel_user_id,?), decision_reason=? WHERE id=? AND status='waiting'");
             $claim->execute([$amount, $actor, $claimPanelUserId, $approval, $id]);
         } else {
-            $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?,
-                panel_user_id = COALESCE(panel_user_id, ?)
-                WHERE id = ? AND status = 'waiting'");
+            $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?,"
+                . "\n            panel_user_id = COALESCE(panel_user_id, ?)"
+                . "\n            WHERE id = ? AND status = 'waiting'");
             $claim->execute([$amount, $actor, $claimPanelUserId, $id]);
         }
         if ($request['status'] === 'waiting' && $claim->rowCount() !== 1) return ['status' => 'closed'];

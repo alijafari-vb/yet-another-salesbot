@@ -1,6 +1,6 @@
 # CORE-047 shared management status and pending effects
 
-Admitted base `7b3a43960b82647688505c1094ccb3730ee00bf9`. Uses the existing Rebecca claim table, invoice change lock, renewable service lease and operation journals. The owner remains the exact local invoice or the independently owned manual subscription, scoped to the pinned panel binding and canonical provider ID.
+Admitted base `7b3a43960b82647688505c1094ccb3730ee00bf9`. Uses the existing Rebecca claim table, invoice change lock, shared service lease and operation journals. The owner remains the exact local invoice or the independently owned manual subscription, scoped to the pinned panel binding and canonical provider ID.
 
 | Path | Behavior |
 | --- | --- |
