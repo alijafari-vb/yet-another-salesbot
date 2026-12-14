@@ -46,11 +46,13 @@ namespace {
     use Faoxima\Api\Runtime\Logger;
     use Faoxima\Api\Runtime\Response;
     use Faoxima\Core\Cache\RedisCache;
+    use Faoxima\Services\Panels\Drivers\Rebecca;
     use Faoxima\Services\Panels\ManagePanel as Provider;
 
     const CORE039_KEY = 'faoxima:panelcache:fixture-panel:alice:order:ord-1';
     const CORE039_USER_PATH = '/api/user/alice';
     const CORE039_LIST_PATH = '/api/users?limit=1&links=false&username=alice&offset=0';
+    const CORE050_INSIGHTS_PATH = '/api/core/access/insights';
     const CORE039_UNKNOWN = ['state' => 'unknown', 'bytes' => null];
     const CORE039_UNBOUNDED = ['state' => 'unbounded', 'bytes' => null];
     const CORE040_UNKNOWN = [
@@ -181,6 +183,9 @@ namespace {
             ]));
         });
 
+        if ($scenario['legacy_insights'] ?? false) {
+            Response::ok(Rebecca::rebeccaClientIpSummary('fixture-panel', 'alice'));
+        }
         $handler = new ServiceHandler(['id' => $scenario['owner'] ?? '10'], $_GET);
         if ($scenario['shared_builder'] ?? false) {
             Response::ok($handler->buildPayloadFromInvoice($handler->lookupInvoice('alice', 'ord-1')));
@@ -204,7 +209,7 @@ namespace {
         if (getenv('CORE039_ROLE') === 'provider') {
             $call = [$_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI'], $_SERVER['HTTP_AUTHORIZATION'] ?? ''];
             file_put_contents($directory . '/provider.log', core039Json($call) . "\n", FILE_APPEND);
-            if ($call[0] !== 'GET' || !in_array($call[1], [CORE039_USER_PATH, CORE039_LIST_PATH], true) || $call[2] !== 'Bearer fixture-only') {
+            if ($call[0] !== 'GET' || !in_array($call[1], [CORE039_USER_PATH, CORE039_LIST_PATH, CORE050_INSIGHTS_PATH], true) || $call[2] !== 'Bearer fixture-only') {
                 http_response_code(400);
                 return;
             }
@@ -272,6 +277,11 @@ namespace {
         $trace = core039Read($directory . '/trace.json');
         $provider = file($directory . '/provider.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         $paths = ($scenario['provider'] ?? true) ? [CORE039_USER_PATH] : [];
+        if ($scenario['legacy_insights'] ?? false) {
+            $paths = [CORE050_INSIGHTS_PATH];
+            core039Check($response['obj'] === ['status' => true, 'count' => 1, 'raw' => ['192.0.2.1']],
+                "$name unexpected legacy IP response.");
+        }
         if ($scenario['list'] ?? false) {
             $paths[] = CORE039_LIST_PATH;
         }
@@ -342,6 +352,8 @@ namespace {
             return [$trace, $ms];
         };
         [$cold] = $capture('finite', $record);
+        $capture('legacy-alias-insights', ['legacy_insights' => true, 'snapshot' => false,
+            'body' => ['items' => [['user_label' => 'alice', 'sources' => ['192.0.2.1']]]]]);
         core039Check($cold['cacheCalls'] === [['get', CORE039_KEY], ['set', CORE039_KEY, 20]], 'Expected existing 20-second cache fill.');
         $cached = ['cache' => $cold['cache'], 'provider' => false, 'snapshot' => false] + $record;
         [$hit] = $capture('cache-hit', $cached);

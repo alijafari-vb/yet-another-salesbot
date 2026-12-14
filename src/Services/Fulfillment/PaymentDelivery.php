@@ -2,6 +2,7 @@
 
 namespace Faoxima\Services\Fulfillment;
 
+use Faoxima\Orders\Checkout\Settlement as CheckoutSettlement;
 use Faoxima\Telegram\Support\PaymentPresentation;
 
 final class PaymentDelivery
@@ -27,6 +28,16 @@ final class PaymentDelivery
         $Payment_report = \Faoxima\Core\Database\Db::select("Payment_report", "*", "id_order", $order_id, "select", ['cache' => false]);
         if (!is_array($Payment_report)) {
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'payment_report_unavailable', true);
+        }
+        if (($rxPf['record']['operation_type'] ?? '') === 'getextenduser'
+            && \Faoxima\Payments\Fulfillment\Claims::operationType($Payment_report['id_invoice'] ?? '') !== 'getextenduser') {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'paid_renewal_operation_changed');
+        }
+        $gateway = (string) ($Payment_report['Payment_Method'] ?? '');
+        $lateCredit = in_array($gateway, ['rialit', 'tetraminator'], true)
+            && (int) ($Payment_report[$gateway . '_abandoned_at'] ?? 0) > 0;
+        if ($lateCredit && !CheckoutSettlement::allowsLegacyLateCredit($pdo, $Payment_report, $rxPf['record'])) {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_late_gateway_credit_requires_review');
         }
         if ((string) ($Payment_report['Payment_Method'] ?? '') === 'rialit' && (int) ($Payment_report['rialit_abandoned_at'] ?? 0) > 0) {
             $rxLateCredit = \Faoxima\Wallet\Ledger\FulfillmentCredit::walletCredit($pdo, $order_id, $rxToken, $Payment_report['id_user'], (int) $Payment_report['price'], 'topup_gateway', 'تأیید پرداخت ریالیت پس از انصراف');
@@ -56,10 +67,16 @@ final class PaymentDelivery
         $format_price_cart = number_format($Payment_report['price']);
         $Balance_id = \Faoxima\Core\Database\Db::select("user", "*", "id", $Payment_report['id_user'], "select");
         $steppay = explode("|", $Payment_report['id_invoice']);
-        $rxGate = \Faoxima\Orders\Checkout\Settlement::gateFulfillment($pdo, $Payment_report, $rxToken);
+        $rxGate = CheckoutSettlement::gateFulfillment($pdo, $Payment_report, $rxToken, $rxPf['record']);
         $rxCk = is_array($rxGate['checkout'] ?? null) ? $rxGate['checkout'] : null;
         $rxGateAction = (string) ($rxGate['action'] ?? 'error');
         $rxGateCode = (string) ($rxGate['code'] ?? 'unknown');
+        if ($rxGateAction === 'review') {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, $rxGateCode);
+        }
+        if ($rxGateAction === 'busy') {
+            return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, $rxGateCode, true);
+        }
         if ($rxGateAction === 'error') {
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'checkout_gate_error:' . $rxGateCode, true);
         }
@@ -71,18 +88,24 @@ final class PaymentDelivery
             sendmessage($Balance_id['id'], $text, $keyboard, 'HTML');
             return \Faoxima\Payments\Fulfillment\Claims::result('completed', 'wallet_credit', ['resolved' => 'wallet_credit']);
         }
-        if ($rxGateAction === 'deny') {
+        if (in_array($rxGateAction, ['deny', 'denied_refund'], true)) {
             if (!empty($rxGate['terminal'])) {
                 return \Faoxima\Payments\Fulfillment\Claims::result('already_completed', 'direct_payment_done');
             }
             if ($rxPhase === 'reconcile') {
                 return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'checkout_gate_denied_during_reconcile: ' . $rxGateCode, ['id_order' => $order_id]);
             }
-            $__refundCk = \Faoxima\Orders\Checkout\Settlement::refundUnsecured($pdo, $Payment_report, 'بازگشت وجه - سفارش دیگر قابل تکمیل نیست (' . $rxGateCode . ')');
+            $__refundCk = $rxGateAction === 'denied_refund' ? $rxGate['refund']
+                : CheckoutSettlement::refundUnsecured($pdo, $Payment_report, 'بازگشت وجه - سفارش دیگر قابل تکمیل نیست (' . $rxGateCode . ')');
             if ($__refundCk === 'refunded') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('payment_order_unfulfillable_refunded'), $keyboard, 'HTML');
             } elseif ($__refundCk === 'failed') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('payment_order_unfulfillable_refund_failed'), $keyboard, 'HTML');
+            }
+            if ($rxGateAction === 'denied_refund' && (string) ($rxCk['settle_order_id'] ?? '') !== $order_id) {
+                return \Faoxima\Payments\Fulfillment\Claims::result(
+                    $__refundCk === 'refunded' ? 'refunded' : 'failed', 'checkout_denied:' . $rxGateCode, ['refund' => $__refundCk]
+                );
             }
             return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'checkout_denied:' . $rxGateCode, $__refundCk);
         }
@@ -133,6 +156,7 @@ final class PaymentDelivery
             return Purchase::purchase($context);
         }
         if ($steppay[0] == "getextenduser") {
+            $context['fulfillment']['phase'] = $rxPhase === 'fresh' ? 'apply' : $rxPhase;
             return Renewal::renew($context);
         }
         if ($steppay[0] == "getextravolumeuser") {
