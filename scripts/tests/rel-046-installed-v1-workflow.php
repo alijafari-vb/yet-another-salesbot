@@ -1,0 +1,509 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Admin\Reporting\ManualSalesPeople;
+use Faoxima\Admin\Security\WebAccess;
+use Faoxima\Admin\Web\Support\Csrf;
+use Faoxima\Admin\Web\Support\PanelAccess;
+use Faoxima\Api\Runtime\MiniApp;
+
+const REL046_BUYER = '46000101';
+const REL046_PANEL = 'workflow-panel';
+const REL046_WALLET_ID = 9007199254740993;
+const REL046_MANUAL_ID = 9007199254740994;
+const REL046_GIB = 1073741824;
+
+final class Rel046Failure extends RuntimeException
+{
+}
+
+function rel046Check(bool $valid, string $step): void
+{
+    if (!$valid) {
+        throw new Rel046Failure($step);
+    }
+}
+
+function rel046Boundary(): array
+{
+    $work = getenv('REL046_PRIVATE_WORK') ?: '';
+    $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
+    $user = getenv('FAOXIMA_TEST_DB_USER') ?: '';
+    $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
+    rel046Check(realpath($work) === $work && preg_match('~/rel045-[a-f0-9]{12}\z~D', $work) === 1
+        && (fileperms($work) & 0777) === 0700 && dirname(__DIR__, 2) === "$work/source"
+        && preg_match('/\Amysql:host=127\.0\.0\.1;dbname=(faoxima_rel_(?:045_v1_staging_rehearsal|046_installed_v1_workflow)_[a-f0-9]{10});charset=utf8mb4\z/', $dsn, $match) === 1
+        && preg_match('/\Arel045_[a-f0-9]{12}\z/', $user) === 1
+        && preg_match('/\A[a-f0-9]{48}\z/', $password) === 1, 'fixture_boundary');
+    return [$work, $dsn, $match[1], $user, $password];
+}
+
+function rel046Db(): PDO
+{
+    [, $dsn, $schema, $username, $password] = rel046Boundary();
+    $pdo = new PDO($dsn, $username, $password, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5, PDO::ATTR_EMULATE_PREPARES => false,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_STRINGIFY_FETCHES => true,
+        PDO::MYSQL_ATTR_LOCAL_INFILE => false, PDO::MYSQL_ATTR_MULTI_STATEMENTS => false,
+    ]);
+    rel046Check($pdo->query('SELECT DATABASE()')->fetchColumn() === $schema, 'fixture_boundary');
+    $pdo->exec("SET SESSION lock_wait_timeout=5, innodb_lock_wait_timeout=5, time_zone='+00:00'");
+    return $pdo;
+}
+
+function rel046Mysqli(): mysqli
+{
+    [, , $schema, $username, $password] = rel046Boundary();
+    $connect = mysqli_init();
+    $connect->options(MYSQLI_OPT_CONNECT_TIMEOUT, 5);
+    $connect->options(MYSQLI_OPT_LOCAL_INFILE, false);
+    $connect->real_connect('127.0.0.1', $username, $password, $schema);
+    $connect->set_charset('utf8mb4');
+    $connect->query("SET SESSION lock_wait_timeout=5, innodb_lock_wait_timeout=5, time_zone='+00:00'");
+    return $connect;
+}
+
+function rel046SnapshotDigest(PDO $pdo): string
+{
+    $rows = [];
+    foreach ([
+        'user' => 'id', 'invoice' => 'id_invoice', 'invoice_sales_history' => 'id_invoice',
+        'wallet_ledger' => 'id', 'checkout_order' => 'checkout_id', 'Payment_report' => 'id',
+        'service_other' => 'id', 'sale_ledger' => 'id', 'renewal_operation' => 'op_id', 'renewal_lock' => 'service_key', 'admin_manual_sale' => 'id',
+        'admin_manual_subscription' => 'id', 'admin_manual_sale_payment' => 'id',
+        'admin_manual_sale_price' => 'sale_id,revision', 'admin_manual_person' => 'id',
+        'admin_manual_subscription_person' => 'subscription_id', 'admin_manual_order_debtor' => 'order_id',
+        'admin_manual_subscription_rename' => 'id', 'rebecca_account_claim' => 'owner_kind,owner_id',
+    ] as $table => $order) {
+        $rows[$table] = $pdo->query("SELECT * FROM `$table` ORDER BY $order")->fetchAll();
+    }
+    return hash('sha256', serialize($rows));
+}
+
+function rel046Json(int $status, array $data): void
+{
+    http_response_code($status);
+    header('Content-Type: application/json');
+    echo json_encode($data, JSON_THROW_ON_ERROR);
+}
+
+/** Stateful HTTP contract double. Product drivers make the authenticated requests. */
+function rel046Provider(string $work, string $method, string $path): void
+{
+    if (($_SERVER['HTTP_AUTHORIZATION'] ?? null) !== 'Bearer fixture-only') {
+        rel046Json(401, ['detail' => 'Authentication required']);
+        return;
+    }
+    $file = "$work/provider.json";
+    $state = json_decode(file_get_contents($file), true, 12, JSON_THROW_ON_ERROR);
+    $state['calls'][] = [$method, $path];
+    $body = $method === 'GET' ? [] : json_decode(file_get_contents('php://input') ?: '{}', true, 12, JSON_THROW_ON_ERROR);
+    $record = null;
+    $code = 404;
+    if ($method === 'POST' && $path === '/api/v2/users') {
+        $username = $body['username'] ?? '';
+        $ids = ['workflow-wallet' => REL046_WALLET_ID, 'workflow-manual' => REL046_MANUAL_ID];
+        if (!isset($ids[$username]) || ($body['service_id'] ?? null) !== 7
+            || !is_int($body['expire'] ?? null) || !is_int($body['data_limit'] ?? null)) {
+            $code = 422;
+        } elseif (isset($state['accounts'][$username])) {
+            $code = 409;
+        } else {
+            $record = [
+                'id' => $ids[$username], 'username' => $username, 'status' => 'active', 'expire' => $body['expire'],
+                'data_limit' => $body['data_limit'], 'used_traffic' => 1024, 'lifetime_used_traffic' => 1024,
+                'subscription_url' => '/fixture-subscription/' . $username,
+            ];
+            $state['accounts'][$username] = $record;
+            $state['writes'][] = ['create', $record['id'], $record['data_limit'], $record['expire']];
+            $code = 201;
+        }
+    } elseif ($method === 'GET' && preg_match('~\A/api/user/(workflow-(?:wallet|manual))\z~', $path, $match)) {
+        $record = $state['accounts'][$match[1]] ?? null;
+        $code = $record === null ? 404 : 200;
+    } elseif (preg_match('~\A/api/users/by-id/(900719925474099[34])(/reset)?\z~', $path, $match)) {
+        $username = $match[1] === (string) REL046_WALLET_ID ? 'workflow-wallet' : 'workflow-manual';
+        $record = $state['accounts'][$username] ?? null;
+        if ($record !== null && $method === 'GET' && !isset($match[2])) {
+            $code = 200;
+        } elseif ($record !== null && $method === 'PUT' && !isset($match[2])
+            && is_int($body['expire'] ?? null) && is_int($body['data_limit'] ?? null)
+            && ($body['status'] ?? 'active') === 'active') {
+            $record = array_replace($record, array_intersect_key($body, array_flip(['expire', 'data_limit', 'status'])));
+            $state['accounts'][$username] = $record;
+            $state['writes'][] = ['update', $record['id'], $record['data_limit'], $record['expire']];
+            $code = 200;
+        } elseif ($record !== null && $method === 'POST' && ($match[2] ?? '') === '/reset') {
+            $record['used_traffic'] = 0;
+            $state['accounts'][$username] = $record;
+            $state['writes'][] = ['reset', $record['id']];
+            $code = 200;
+        }
+    }
+    file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
+    rel046Json($code, $code < 300 ? $record : ['detail' => $code === 404 ? 'User not found' : 'Invalid fixture request']);
+}
+
+function rel046Router(): void
+{
+    global $pdo, $connect, $textbotlang, $setting, $adminnumber;
+    [$work] = rel046Boundary();
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    $request = $_SERVER['REQUEST_URI'] ?? '';
+    $path = str_starts_with($request, '/') ? parse_url($request, PHP_URL_PATH) : null;
+    if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || !is_string($path)) {
+        http_response_code(403);
+        return;
+    }
+    $key = getenv('REL046_HTTP_KEY');
+    $trusted = is_string($key) && $key !== '' && hash_equals($key, $_SERVER['HTTP_X_REL046_FIXTURE'] ?? '');
+    if ($path === '/ready' && $method === 'GET' && $trusted) {
+        rel046Json(200, ['ready' => true]);
+        return;
+    }
+    if (getenv('REL046_ROLE') === 'provider') {
+        rel046Provider($work, $method, $path);
+        return;
+    }
+    if (!$trusted || !in_array($method, ['GET', 'POST'], true)) {
+        http_response_code(403);
+        return;
+    }
+    $root = "$work/source";
+    if (in_array($path, ['/panel/manual_sales.php', '/panel/manual_sales_people.php'], true)) {
+        $_SERVER['SCRIPT_NAME'] = $path;
+        // The real pages load the runtime connection and apply their own session, role and CSRF gates.
+        require $root . $path;
+        return;
+    }
+    if ($path === '/fixture-admin' && $method === 'GET') {
+        require "$root/src/bootstrap.php";
+        Csrf::fx_session_start();
+        $account = WebAccess::findByUsername(rel046Db(), ($_GET['role'] ?? '') === 'support' ? 'workflow-support' : 'workflow-admin');
+        rel046Check(is_array($account), 'fixture_admin_account');
+        PanelAccess::authenticate($account);
+        http_response_code(204);
+        return;
+    }
+    $action = match ($path) {
+        '/fixture-purchase' => 'purchase',
+        '/fixture-renew' => 'service_renew_confirm',
+        default => null,
+    };
+    if ($action === null || $method !== 'POST') {
+        http_response_code(404);
+        return;
+    }
+    // The test adapter supplies the verified synthetic actor before dispatch, just as the Mini App gateway does.
+    require "$root/panels.php";
+    require_once "$root/jdf.php";
+    $textbotlang = json_decode(file_get_contents("$root/text.json"), true, 32, JSON_THROW_ON_ERROR);
+    $setting = $pdo->query('SELECT * FROM setting')->fetch();
+    $buyer = $pdo->query("SELECT * FROM user WHERE id='" . REL046_BUYER . "'")->fetch();
+    $data = json_decode(file_get_contents('php://input'), true, 12, JSON_THROW_ON_ERROR);
+    MiniApp::dispatch(['actions' => $action] + $data, static fn (): array => $buyer);
+}
+
+final class Rel046Http
+{
+    private string $cookie = '';
+
+    public function __construct(private readonly string $origin, private readonly string $key)
+    {
+    }
+
+    public function request(string $path, ?array $payload = null, bool $json = false, bool $auth = true): array
+    {
+        rel046Check(str_starts_with($path, '/') && !str_starts_with($path, '//'), 'fixture_local_route');
+        $headers = ['Origin: ' . $this->origin, 'Connection: close', 'Cookie: ' . $this->cookie];
+        if ($auth) {
+            $headers[] = 'X-Rel046-Fixture: ' . $this->key;
+        }
+        if ($payload !== null) {
+            $headers[] = 'Content-Type: ' . ($json ? 'application/json' : 'application/x-www-form-urlencoded');
+        }
+        $context = stream_context_create(['http' => [
+            'method' => $payload === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers),
+            'content' => $payload === null ? '' : ($json ? json_encode($payload, JSON_THROW_ON_ERROR) : http_build_query($payload)),
+            'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 6,
+        ]]);
+        $body = @file_get_contents($this->origin . $path, false, $context, 0, 524288);
+        $receivedHeaders = function_exists('http_get_last_response_headers')
+            ? http_get_last_response_headers() : ($http_response_header ?? []);
+        $status = (int) (explode(' ', $receivedHeaders[0] ?? '')[1] ?? 0);
+        $location = '';
+        foreach ($receivedHeaders ?? [] as $header) {
+            if (preg_match('/\ASet-Cookie: ([^;]+)/i', $header, $match)) {
+                $this->cookie = $match[1];
+            } elseif (str_starts_with(strtolower($header), 'location: ')) {
+                $location = substr($header, 10);
+            }
+        }
+        return [$status, $body ?: '', $location];
+    }
+
+    public function token(string $path): string
+    {
+        [$status, $html] = $this->request($path);
+        rel046Check($status === 200 && preg_match('/name="_csrf"\s+value="([^"]+)"/', $html, $match) === 1, 'admin_csrf_form');
+        return html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
+    }
+
+    public function post(string $path, array $fields, string $step): array
+    {
+        [$status, , $location] = $this->request($path, $fields + ['_csrf' => $this->token($path)]);
+        rel046Check($status === 303 && preg_match('~\Amanual_sales(?:_people)?\.php(?:\?|\z)~', $location) === 1, $step);
+        parse_str(parse_url($location, PHP_URL_QUERY) ?? '', $query);
+        return $query;
+    }
+}
+
+function rel046Serve(string $work, string $role, string $key, array &$processes, ?string $proxy = null): string
+{
+    $socket = stream_socket_server('tcp://127.0.0.1:0');
+    rel046Check(is_resource($socket), 'fixture_socket');
+    $address = stream_socket_get_name($socket, false);
+    fclose($socket);
+    $env = getenv();
+    $env['REL046_ROLE'] = $role;
+    $env['REL046_HTTP_KEY'] = $key;
+    if ($proxy !== null) {
+        // The fixture provider rejects proxy-form URLs and CONNECT. Only its exact loopback origin bypasses it.
+        $env['http_proxy'] = $env['https_proxy'] = $env['all_proxy'] = $proxy;
+        $env['no_proxy'] = '127.0.0.1';
+    }
+    $process = proc_open([PHP_BINARY, '-d', "session.save_path=$work/sessions", '-d', 'allow_url_fopen=0',
+        '-d', "open_basedir=$work", '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d',
+        'disable_functions=exec,shell_exec,system,passthru,popen,proc_open,fsockopen,pfsockopen,stream_socket_client,socket_connect',
+        '-S', $address, '-t', "$work/source", __FILE__], [
+        0 => ['file', '/dev/null', 'r'], 1 => ['file', "$work/$role.log", 'a'], 2 => ['file', "$work/$role.log", 'a'],
+    ], $pipes, "$work/source", $env);
+    rel046Check(is_resource($process), 'fixture_http_process');
+    $processes[] = $process;
+    $origin = "http://$address";
+    $http = new Rel046Http($origin, $key);
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        if ($http->request('/ready')[0] === 200) {
+            return $origin;
+        }
+        usleep(40_000);
+    }
+    throw new Rel046Failure('fixture_http_readiness');
+}
+
+function rel046Seed(PDO $pdo, string $origin): void
+{
+    $pdo->exec("INSERT INTO user (id, username, Balance, agent, User_Status, affiliates, maxbuyagent)
+        VALUES ('" . REL046_BUYER . "','workflow-buyer',20000,'f','Active','0','0')");
+    $pdo->exec("INSERT INTO admin (id_admin,username,rule,password,password_hash)
+        VALUES ('46000102','workflow-admin','administrator','','synthetic'),
+               ('46000103','workflow-support','support','','synthetic')");
+    $pdo->prepare("INSERT INTO marzban_panel
+        (id,code_panel,name_panel,type,url_panel,api_key,rebecca_service_id,status,agent,MethodUsername,Methodextend,
+         status_extend,conecton,subvip,config,sublink,limit_panel,on_hold_test)
+        VALUES (46000104,'workflow-panel','Fixture Workflow','rebecca',?,'fixture-only','7','active','all','نام کاربری دلخواه',
+            'ریست حجم و زمان','on_extend','offconecton','offsubvip','offconfig','onsublink','unlimited','0')")->execute([$origin]);
+    $pdo->exec("INSERT INTO product (code_product,name_product,price_product,Volume_constraint,Service_time,Location,agent,one_buy_status,hide_panel)
+        VALUES ('workflow-buy','Fixture Buy','1200','2','30','Fixture Workflow','all','0',''),
+               ('workflow-renew','Fixture Renew','900','1','15','Fixture Workflow','all','0','')");
+}
+
+function rel046Workflow(string $work): array
+{
+    $pdo = rel046Db();
+    $grants = $pdo->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN);
+    rel046Check(count($grants) === 2 && count(preg_grep('/\AGRANT SELECT, INSERT, UPDATE, DELETE ON /', $grants)) === 1
+        && count(preg_grep('/\AGRANT USAGE ON \*\.\* TO /', $grants)) === 1, 'fixture_dml_only');
+    rel046Check(count($pdo->query('SHOW FULL TABLES')->fetchAll()) === 94, 'missing_installed_profile');
+    $source = "$work/source";
+    require_once "$source/src/bootstrap.php";
+    $config = "$source/config.php";
+    $original = file_get_contents($config);
+    rel046Check(is_string($original), 'fixture_config');
+    $setup = <<<'CONFIG'
+<?php
+$pdo = rel046Db();
+$connect = rel046Mysqli();
+$adminnumber = '46000102';
+CONFIG;
+    $key = bin2hex(random_bytes(24));
+    $processes = [];
+    try {
+        rel046Check(mkdir("$work/sessions", 0700) && file_put_contents($config, $setup) === strlen($setup)
+            && file_put_contents("$work/provider.json", '{"accounts":{},"calls":[],"writes":[]}') !== false, 'fixture_stage');
+        $provider = rel046Serve($work, 'provider', $key, $processes);
+        rel046Seed($pdo, $provider);
+        $origin = rel046Serve($work, 'app', $key, $processes, $provider);
+        $http = new Rel046Http($origin, $key);
+        rel046Check($http->request('/fixture-purchase', [], true, false)[0] === 403
+            && (new Rel046Http($provider, $key))->request('/api/user/workflow-wallet')[0] === 401, 'fixture_auth_negative');
+
+        $balance = static fn (): string => $pdo->query("SELECT Balance FROM user WHERE id='" . REL046_BUYER . "'")->fetchColumn();
+        rel046Check($balance() === '20000', 'wallet_initial_balance');
+        $started = time();
+        $purchase = ['country_id' => REL046_PANEL, 'service_id' => 'workflow-buy', 'custom_username' => 'workflow-wallet',
+            'operation_id' => 'workflow-purchase-001'];
+        [$status, $body] = $http->request('/fixture-purchase', $purchase, true);
+        $invoice = $pdo->query("SELECT id_invoice, username, Status, price_product, Volume, Service_time, user_info
+            FROM invoice WHERE id_user='" . REL046_BUYER . "'")->fetchAll();
+        $purchaseResponse = json_decode($body, true);
+        rel046Check($status === 200 && ($purchaseResponse['status'] ?? false)
+            && ($purchaseResponse['service']['panel_user_id'] ?? null) === (string) REL046_WALLET_ID, 'purchase_response_' . $status);
+        rel046Check(count($invoice) === 1 && $invoice[0]['username'] === 'workflow-wallet' && $invoice[0]['Status'] === 'active'
+            && $invoice[0]['price_product'] === '1200' && $balance() === '18800', 'purchase_projection');
+        $invoiceId = $invoice[0]['id_invoice'];
+        $history = $pdo->query("SELECT price_product, settled_at FROM invoice_sales_history WHERE id_user='" . REL046_BUYER . "'")->fetchAll();
+        rel046Check(count($history) === 1 && $history[0]['price_product'] === '1200' && (int) $history[0]['settled_at'] > 0, 'purchase_settlement');
+        [$replayStatus, $replayBody] = $http->request('/fixture-purchase', $purchase, true);
+        rel046Check($replayStatus === 409 && (json_decode($replayBody, true)['obj']['operation_id'] ?? null) === $invoiceId
+            && $balance() === '18800', 'purchase_replay');
+
+        $renew = ['username' => 'workflow-wallet', 'order_id' => $invoiceId, 'product_code' => 'workflow-renew',
+            'operation_id' => 'workflow-renew-001'];
+        [$status, $body] = $http->request('/fixture-renew', $renew, true);
+        $renewal = json_decode($body, true);
+        rel046Check($status === 200 && ($renewal['status'] ?? false) && ($renewal['obj']['state'] ?? null) === 'applied',
+            'renew_response_' . $status);
+        $renewed = $pdo->query("SELECT id_invoice,Status,name_product,price_product
+            FROM invoice WHERE id_user='" . REL046_BUYER . "'")->fetchAll();
+        $renewalSale = $pdo->query("SELECT id_invoice,amount FROM sale_ledger
+            WHERE kind='renewal' AND id_user='" . REL046_BUYER . "'")->fetchAll();
+        rel046Check($renewed === [['id_invoice' => $invoiceId, 'Status' => 'active', 'name_product' => 'Fixture Renew',
+            'price_product' => '1200']] && $renewalSale === [['id_invoice' => $invoiceId, 'amount' => '900']]
+            && $balance() === '17900', 'renew_projection');
+        rel046Check($http->request('/fixture-renew', $renew, true)[0] === 409
+            && $balance() === '17900', 'renew_replay');
+
+        $sale = '/panel/manual_sales.php?tab=sale';
+        $people = '/panel/manual_sales_people.php';
+        rel046Check($http->request('/fixture-admin?role=support')[0] === 204
+            && $http->request($sale)[0] === 403 && $http->request($people)[0] === 403
+            && $http->request('/fixture-admin')[0] === 204
+            && $http->request($sale, ['_action' => 'prepare'])[0] === 403, 'admin_access_negative');
+        $preview = $http->post($sale, ['_action' => 'prepare', 'panel' => REL046_PANEL, 'username' => 'workflow-manual',
+            'volume' => '4', 'days' => '10', 'price' => '34000', 'paid' => 'no'], 'manual_prepare');
+        rel046Check(preg_match('/\A[a-f0-9]{24}\z/', $preview['preview'] ?? '') === 1, 'manual_preview');
+        $placed = $http->post($sale . '&preview=' . $preview['preview'], ['_action' => 'submit'], 'manual_submit');
+        $order = $placed['from_order'] ?? '';
+        $subscription = $placed['subscription'] ?? '';
+        rel046Check($placed['delivery'] === '1' && preg_match('/\A[a-f0-9]{16}\z/', $order) === 1
+            && preg_match('/\A[a-f0-9]{16}\z/', $subscription) === 1, 'manual_delivery');
+        $manual = $pdo->query("SELECT subscription_id,state,amount,paid_at FROM admin_manual_sale WHERE id='$order'")->fetch();
+        rel046Check($manual === ['subscription_id' => $subscription, 'state' => 'delivered', 'amount' => '34000', 'paid_at' => null],
+            'manual_unpaid_projection');
+
+        $peopleIds = [];
+        foreach (['Fixture owner', 'Fixture debtor'] as $name) {
+            $peopleIds[] = rel046Person($http, $people, ['kind' => 'create', 'name' => $name])['person'] ?? '';
+        }
+        [$owner, $debtor] = $peopleIds;
+        rel046Check($owner !== $debtor && preg_match('/\A[a-f0-9]{16}\z/', $owner) === 1
+            && preg_match('/\A[a-f0-9]{16}\z/', $debtor) === 1, 'people_created');
+        rel046Person($http, "$people?assign=subscription&subscription=$subscription", ['kind' => 'subscription', 'person' => $owner]);
+        rel046Person($http, "$people?assign=debtor&subscription=$subscription&order=$order", ['kind' => 'debtor', 'person' => $debtor]);
+        rel046Check($pdo->query("SELECT person_id FROM admin_manual_subscription_person WHERE subscription_id='$subscription'")->fetchColumn() === $owner
+            && $pdo->query("SELECT person_id FROM admin_manual_order_debtor WHERE order_id='$order' AND subscription_id='$subscription'")->fetchColumn() === $debtor,
+            'people_projection');
+
+        $beforePayment = ManualSalesPeople::dossier($pdo, $debtor, $subscription)['active'];
+        rel046Check($beforePayment === ['orders' => 1, 'booked' => '34000', 'paid' => '0', 'outstanding' => '34000'],
+            'manual_debt_before_payment');
+        $paymentPath = "/panel/manual_sales.php?order=$order";
+        $payment = ['_action' => 'payment', 'state' => 'paid', 'revision' => '0', 'reason' => 'Fixture receipt'];
+        $http->post($paymentPath, $payment, 'manual_payment');
+        [$replayStatus, $replayBody] = $http->request($paymentPath, $payment + ['_csrf' => $http->token($paymentPath)]);
+        rel046Check($replayStatus === 200 && str_contains($replayBody, 'سفارش تغییر کرده است'), 'manual_payment_replay');
+        $receipts = $pdo->query("SELECT action,amount,revision FROM admin_manual_sale_payment WHERE sale_id='$order'")->fetchAll();
+        $afterPayment = ManualSalesPeople::dossier($pdo, $debtor, $subscription)['active'];
+        rel046Check($receipts === [['action' => 'received', 'amount' => '34000', 'revision' => '1']]
+            && (int) $pdo->query("SELECT paid_at FROM admin_manual_sale WHERE id='$order'")->fetchColumn() > 0
+            && $afterPayment === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0']
+            && ManualSalesPeople::dossier($pdo, $owner, $subscription)['active']['orders'] === 0, 'manual_receipt_projection');
+
+        $debits = $pdo->query("SELECT direction,amount,balance_after FROM wallet_ledger WHERE id_user='" . REL046_BUYER . "' ORDER BY id")->fetchAll();
+        rel046Check($debits === [
+            ['direction' => 'debit', 'amount' => '1200', 'balance_after' => '18800'],
+            ['direction' => 'debit', 'amount' => '900', 'balance_after' => '17900'],
+        ] && $balance() === '17900', 'wallet_ledger_projection');
+        $claims = $pdo->prepare("SELECT owner_kind,provider_id,state FROM rebecca_account_claim
+            WHERE (owner_kind='invoice' AND owner_id=?) OR (owner_kind='manual' AND owner_id=?) ORDER BY owner_kind");
+        $claims->execute([$invoiceId, $subscription]);
+        rel046Check($claims->fetchAll() === [
+            ['owner_kind' => 'invoice', 'provider_id' => (string) REL046_WALLET_ID, 'state' => 'confirmed'],
+            ['owner_kind' => 'manual', 'provider_id' => (string) REL046_MANUAL_ID, 'state' => 'confirmed'],
+        ] && $pdo->query("SELECT provider_id FROM admin_manual_subscription WHERE id='$subscription'")->fetchColumn() === (string) REL046_MANUAL_ID,
+            'rebecca_claim_projection');
+        $state = json_decode(file_get_contents("$work/provider.json"), true, 12, JSON_THROW_ON_ERROR);
+        $writes = array_map(static fn (array $write): array => array_slice($write, 0, 3), $state['writes']);
+        rel046Check($writes === [
+            ['create', REL046_WALLET_ID, 2 * REL046_GIB],
+            ['reset', REL046_WALLET_ID],
+            ['update', REL046_WALLET_ID, REL046_GIB],
+            ['create', REL046_MANUAL_ID, 4 * REL046_GIB],
+        ] && $state['accounts']['workflow-wallet']['used_traffic'] === 0
+            && $state['accounts']['workflow-wallet']['lifetime_used_traffic'] === 1024, 'provider_effects');
+        foreach ([0 => 30, 2 => 15, 3 => 10] as $write => $days) {
+            $expiry = $state['writes'][$write][3];
+            rel046Check($expiry >= $started + $days * 86400 && $expiry <= time() + $days * 86400, 'provider_expiry');
+        }
+        return ['status' => 'observed', 'paths' => ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
+            'table_count' => 94, 'wallet_balances' => ['20000', '18800', '17900'], 'wallet_debits' => ['1200', '900'],
+            'purchase_settlement' => '1200', 'manual_receipt' => '34000',
+            'manual_outstanding' => [$beforePayment['outstanding'], $afterPayment['outstanding']], 'owner_debtor_distinct' => true,
+            'provider_ids' => [(string) REL046_WALLET_ID, (string) REL046_MANUAL_ID],
+            'provider_writes' => ['create' => 2, 'reset' => 1, 'update' => 1],
+            'row_digest' => rel046SnapshotDigest($pdo)];
+    } finally {
+        foreach (array_reverse($processes) as $process) {
+            proc_terminate($process, 9);
+            proc_close($process);
+        }
+        rel046Check(file_put_contents($config, $original) === strlen($original), 'fixture_config_restore');
+    }
+}
+
+function rel046Person(Rel046Http $http, string $path, array $fields): array
+{
+    $preview = $http->post($path, ['_action' => 'preview'] + $fields, 'person_preview');
+    rel046Check(preg_match('/\A[a-f0-9]{48}\z/', $preview['preview'] ?? '') === 1, 'person_preview_token');
+    return $http->post('/panel/manual_sales_people.php?preview=' . $preview['preview'],
+        ['_action' => 'confirm', 'intent' => $preview['preview']], 'person_confirm');
+}
+
+if (PHP_SAPI === 'cli-server') {
+    rel046Router();
+    return;
+}
+if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
+    return;
+}
+
+try {
+    if (array_slice($argv, 1) === ['--workflow']) {
+        [$work] = rel046Boundary();
+        echo json_encode(rel046Workflow($work), JSON_THROW_ON_ERROR), PHP_EOL;
+        exit(0);
+    }
+    require_once __DIR__ . '/../v1-staging-rehearsal.php';
+    rel046Check(count($argv) === 1 && getenv('FAOXIMA_TEST_DSN') === rehearsalDsn(V1_WORKFLOW_ANCHOR), 'fixture_anchor');
+    $root = dirname(__DIR__, 2);
+    $env = rehearsalEnv(sys_get_temp_dir());
+    $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
+    $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
+        'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
+    $run = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--installed-only',
+        '--schema=' . V1_WORKFLOW_ANCHOR, '--candidate=' . trim($head['stdout'])], $root, $env, 110);
+    echo $run['stdout'];
+    $report = json_decode($run['stdout'], true, 20);
+    rel046Check($run['exit'] === 1 && ($report['status'] ?? null) === 'incomplete'
+        && ($report['checks']['installed_workflow']['state'] ?? null) === 'passed'
+        && ($report['installed_workflow']['upgrade_parity'] ?? false)
+        && ($report['cleanup'] ?? null) === ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 2],
+        'installed_rehearsal');
+    exit(0);
+} catch (Throwable $failure) {
+    echo json_encode(['status' => 'failed', 'code' => $failure instanceof Rel046Failure
+        ? $failure->getMessage() : 'fixture_runtime_error'], JSON_THROW_ON_ERROR), PHP_EOL;
+    exit(1);
+}

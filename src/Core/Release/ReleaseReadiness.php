@@ -90,13 +90,23 @@ final class ReleaseReadiness
 
     private static function stagingObservation(array $input): ?array
     {
-        if (($input['format'] ?? null) !== 'yasb-v1-staging-rehearsal-v1' || ($input['scope'] ?? null) !== 'disposable_fixture'
+        $format = $input['format'] ?? null;
+        if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2'], true)
+            || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
             || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
             return null;
         }
-        $checks = $input['checks'] ?? null;
+        $versionTwo = $format === 'yasb-v1-staging-rehearsal-v2';
+        $profile = $input['profile'] ?? null;
         $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
+        if ($versionTwo) {
+            if (!in_array($profile, ['full', 'installed_only', 'installation_only'], true)) {
+                return null;
+            }
+            array_splice($expected, 1, 0, 'installed_workflow');
+        }
+        $checks = $input['checks'] ?? null;
         if (!is_array($checks) || count($checks) !== count($expected)) {
             return null;
         }
@@ -125,6 +135,20 @@ final class ReleaseReadiness
         } elseif ($install !== null) {
             return null;
         }
+        $workflow = $input['installed_workflow'] ?? null;
+        if ($versionTwo) {
+            if (($profile !== 'full' && array_column(array_slice($states, 2), 'state') !== array_fill(0, 5, 'not_run'))
+                || ($profile === 'installation_only' && $states['installed_workflow']['state'] !== 'not_run')) {
+                return null;
+            }
+            if ($states['installed_workflow']['state'] === 'passed') {
+                if ($install === null || !is_array($workflow) || ($workflow = self::installedWorkflowObservation($workflow)) === null) {
+                    return null;
+                }
+            } elseif ($workflow !== null) {
+                return null;
+            }
+        }
         $cleanup = $input['cleanup']['status'] ?? null;
         $status = $input['status'] ?? null;
         $allPassed = array_column($states, 'state') === array_fill(0, count($expected), 'passed');
@@ -134,8 +158,28 @@ final class ReleaseReadiness
             || ($status === 'incomplete' && ($allPassed || $cleanup !== 'complete' || in_array('failed', array_column($states, 'state'), true)))) {
             return null;
         }
-        return ['provenance' => 'unverified_operator_input', 'candidate' => $input['candidate'], 'status' => $status,
+        $observed = ['provenance' => 'unverified_operator_input', 'candidate' => $input['candidate'], 'status' => $status,
             'checks' => $states, 'installation' => $install, 'cleanup' => $cleanup, 'elapsed_ms' => $input['elapsed_ms']];
+        return $versionTwo ? $observed + ['profile' => $profile, 'installed_workflow' => $workflow] : $observed;
+    }
+
+    private static function installedWorkflowObservation(array $workflow): ?array
+    {
+        $expected = [
+            'paths' => ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
+            'table_count' => 94, 'wallet_balances' => ['20000', '18800', '17900'], 'wallet_debits' => ['1200', '900'],
+            'purchase_settlement' => '1200', 'manual_receipt' => '34000', 'manual_outstanding' => ['34000', '0'],
+            'owner_debtor_distinct' => true,
+            'provider_ids' => ['9007199254740993', '9007199254740994'],
+            'provider_writes' => ['create' => 2, 'reset' => 1, 'update' => 1], 'upgrade_parity' => true,
+        ];
+        foreach ($expected as $field => $value) {
+            if (($workflow[$field] ?? null) !== $value) {
+                return null;
+            }
+        }
+        return self::rehearsalTime($workflow['repeat_upgrade_ms'] ?? null)
+            ? $expected + ['repeat_upgrade_ms' => $workflow['repeat_upgrade_ms']] : null;
     }
 
     private static function rehearsalTime(mixed $value): bool

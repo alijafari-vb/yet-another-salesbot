@@ -83,6 +83,7 @@ try {
         && $plan['cleanup']['status'] === 'not_needed' && array_unique(array_column($plan['checks'], 'state')) === ['not_run'],
         'Default plan requires neither credentials nor subprocess checks.');
     rel045Cli($entry, ['--execute'], $work, $env, 2, 'rejected', 'explicit_candidate_and_schema_required');
+    rel045Cli($entry, ['--installed-only', '--installation-only'], $work, $env, 2, 'rejected', 'invalid_options');
     rel045Cli($entry, ['--schema=orders'], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--candidate=DO_NOT_ECHO;touch'], $work, $env, 2, 'rejected', 'candidate_sha_required');
     rel045Cli($entry, [], $work, $env + ['FAOXIMA_TEST_DSN' => 'mysql:host=192.0.2.1;dbname=' . REL045_ANCHOR . ';charset=utf8mb4'],
@@ -105,6 +106,8 @@ try {
     $before = $admin->query('SHOW DATABASES')->fetchAll(PDO::FETCH_COLUMN);
     $dbEnv = $env + ['FAOXIMA_TEST_DSN' => REL045_DSN, 'FAOXIMA_TEST_DB_USER' => $user, 'FAOXIMA_TEST_DB_PASSWORD' => $secret];
     $arguments = ['--execute', '--schema=' . REL045_ANCHOR];
+    rel045Cli($entry, ['--execute', '--installed-only', '--candidate=' . $head, '--schema=faoxima_rel_046_installed_v1_workflow'],
+        $work, $dbEnv, 2, 'rejected', 'disposable_loopback_dsn_required');
     rel045Cli($entry, [...$arguments, '--candidate=' . str_repeat('0', 40), '--installation-only'], $work, $dbEnv,
         2, 'rejected', 'candidate_sha_mismatch');
     rel045Cli($entry, [...$arguments, '--candidate=' . $head, '--node=https://example.invalid/DO_NOT_ECHO'], $work, $dbEnv,
@@ -140,6 +143,8 @@ try {
 
     [$native, $bytes] = rel045Cli($entry, $installOnly, $work, $dbEnv, 1, 'incomplete');
     rel045Assert($native['identity'] === 'matched_commit' && $native['candidate'] === $head
+        && $native['format'] === 'yasb-v1-staging-rehearsal-v2' && $native['profile'] === 'installation_only'
+        && $native['checks']['installed_workflow']['state'] === 'not_run' && $native['installed_workflow'] === null
         && $native['checks']['installation']['state'] === 'passed' && $native['checks']['resumed_payment']['state'] === 'not_run'
         && $native['installation'] === ['profiles' => [89, 92, 93, 94], 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2]
         && $native['cleanup'] === ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 1]
@@ -153,6 +158,8 @@ try {
         && $checklist['target']['owner_approval']['status'] === 'not_recorded'
         && $checklist['supplied_staging_rehearsal']['candidate'] === $head
         && $checklist['supplied_staging_rehearsal']['status'] === 'incomplete'
+        && $checklist['supplied_staging_rehearsal']['profile'] === 'installation_only'
+        && $checklist['supplied_staging_rehearsal']['installed_workflow'] === null
         && $checklist['supplied_staging_rehearsal']['provenance'] === 'unverified_operator_input',
         'Actual disposable evidence appears in offline readiness without attesting target or owner.');
     echo 'REL-045 ', json_encode(['candidate' => $head, 'php' => PHP_VERSION, 'engine' => $native['engine'],
