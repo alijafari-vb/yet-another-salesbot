@@ -3,6 +3,270 @@
 declare(strict_types=1);
 
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Api\Handlers\CryptoReceiptUploadHandler;
+use Faoxima\Api\Handlers\CryptoSubmitHashHandler;
+use Faoxima\Api\Handlers\PaymentStatusHandler;
+use Faoxima\Api\Runtime\Logger;
+use Faoxima\Core\Cache\RedisCache;
+
+// Actual-handler reproduction, isolated from the proposed SQL model below.
+if (in_array($argv[1] ?? '', ['actual','actual-request'], true)) {
+$dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
+if (!preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]+;)?dbname=faoxima_exp_048_offline_receipt_concurrency(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn)) {
+    throw new RuntimeException('Use the dedicated disposable loopback EXP-048 schema.');
+}
+$fixtureRoot = dirname(__DIR__, 2);
+require_once $fixtureRoot . '/src/bootstrap.php';
+restore_exception_handler();
+define('RX_APP_RUNTIME_LOADED', true);
+Logger::init(sys_get_temp_dir());
+Logger::setMinLevel(Logger::CRITICAL);
+
+final class Exp048ActualPdo extends PDO
+{
+    public int $reportReads = 0;
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        if (preg_match('/\ASELECT .*?\bFROM Payment_report\b/is', $query)) {
+            $this->reportReads++;
+        }
+        return parent::prepare($query, $options);
+    }
+}
+
+$pdo = new Exp048ActualPdo($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
+]);
+$tgCalls = 0;
+function telegram(string $action, array $payload, string $token): array
+{
+    global $tgCalls;
+    $dir = getenv('EXP048_TRACE_DIR');
+    $worker = getenv('EXP048_WORKER');
+    $mode = getenv('EXP048_TRANSPORT_MODE');
+    $primary = $payload['photo'] instanceof CURLFile;
+    if (!is_string($dir) || !is_dir($dir) || !preg_match('/\A[a-z0-9]+\z/', (string)$worker)
+        || $action !== 'sendPhoto' || $token !== 'synthetic-only'
+        || !in_array((string)$payload['chat_id'], ['999100','999101'], true)
+        || (!$primary && !is_string($payload['photo'])) || $mode === 'deny') {
+        throw new RuntimeException('Unexpected fixture Telegram call');
+    }
+    $tgCalls++;
+    $record = ['worker'=>$worker, 'recipient'=>(string)$payload['chat_id'],
+        'primary'=>$primary, 'call'=>$tgCalls, 'simulated_acceptance'=>true];
+    if (file_put_contents($dir.'/'.$worker.'.jsonl', json_encode($record, JSON_THROW_ON_ERROR)."\n", FILE_APPEND|LOCK_EX) === false) {
+        throw new RuntimeException('Trace write failed');
+    }
+    if ($mode === 'race' && $primary) {
+        if (file_put_contents($dir.'/'.$worker.'.arrived', '1', LOCK_EX) === false) {
+            throw new RuntimeException('Barrier write failed');
+        }
+        $deadline = hrtime(true) + 10_000_000_000;
+        while (true) {
+            clearstatcache();
+            if (is_file($dir.'/left.arrived') && is_file($dir.'/right.arrived')) break;
+            if (hrtime(true) >= $deadline) throw new RuntimeException('Actual handler barrier timed out');
+            usleep(10000);
+        }
+    }
+    if ($mode === 'lostack') {
+        return ['ok'=>false, 'description'=>'synthetic acknowledgement lost'];
+    }
+    return ['ok'=>true,'result'=>['photo'=>[['file_id'=>'opaque-'.$worker]]]];
+}
+
+if (($argv[1] ?? '') === 'actual-request') {
+    [, , $action, $order, $owner] = $argv;
+    $cache = json_decode(getenv('EXP048_CACHED_REPORT') ?: 'null', true, 512, JSON_THROW_ON_ERROR);
+    $redis =& RedisCache::rx_redis_state();
+    $redis['resolved'] = true;
+    $redis['client'] = new class($cache, RedisCache::rx_redis_key(RedisCache::rx_payment_status_cache_key($order, $owner))) {
+        public function __construct(private ?array $row, private string $key) {}
+        public function get(string $key): string|false
+        {
+            if ($key !== $this->key) {
+                throw new LogicException('Expected an owner-scoped cache key.');
+            }
+            return $this->row === null ? false : json_encode($this->row, JSON_THROW_ON_ERROR);
+        }
+        public function setex(string $key, int $ttl, string $value): bool
+        {
+            return $key === $this->key && $ttl === 3;
+        }
+    };
+    $APIKEY = 'synthetic-only';
+    $_SERVER['REQUEST_METHOD'] = $action === 'status' ? 'GET' : 'POST';
+    $_POST = ['order_id' => $order];
+    $_FILES['photo'] = ['error' => UPLOAD_ERR_OK, 'size' => 68, 'tmp_name' => __FILE__, 'type' => 'image/png'];
+    $class = match ($action) {
+        'status' => PaymentStatusHandler::class,
+        'hash' => CryptoSubmitHashHandler::class,
+        'receipt' => CryptoReceiptUploadHandler::class,
+    };
+    $started = hrtime(true);
+    register_shutdown_function(static function () use ($pdo, $started, &$tgCalls): void {
+        fwrite(STDOUT, "\n" . json_encode([
+            'code' => http_response_code(), 'sends' => $tgCalls, 'reads' => $pdo->reportReads,
+            'ms' => (hrtime(true) - $started) / 1e6,
+        ], JSON_THROW_ON_ERROR));
+    });
+    (new $class(['id' => $owner], ['order_id' => $order, 'hash' => hash('sha256', $order)]))->handle();
+    exit;
+}
+
+
+function actualAssert048(bool $ok, string $test): void
+{
+    if (!$ok) throw new RuntimeException('EXP-048 actual handler: '.$test);
+}
+function startActual048(string $dir, string $worker, string $mode, string $order, string $owner='42'): array
+{
+    $env = getenv();
+    $env['EXP048_TRACE_DIR'] = $dir;
+    $env['EXP048_WORKER'] = $worker;
+    $env['EXP048_TRANSPORT_MODE'] = $mode;
+    $env['EXP048_CACHED_REPORT'] = 'null';
+    $proc = proc_open([PHP_BINARY,__FILE__,'actual-request','receipt',$order,$owner],
+        [0=>['file','/dev/null','r'],1=>['file',$dir.'/'.$worker.'.out','w'],
+         2=>['file',$dir.'/'.$worker.'.err','w']], $pipes, null, $env);
+    if (!is_resource($proc)) throw new RuntimeException('Worker launch failed');
+    return [$proc,$worker];
+}
+function collectActual048(string $dir, array $workers): array
+{
+    $results = [];
+    $deadline = hrtime(true) + 20_000_000_000;
+    try {
+        foreach ($workers as [$proc,$worker]) {
+            do {
+                $state = proc_get_status($proc);
+                if (!$state['running']) break;
+                if (hrtime(true) >= $deadline) throw new RuntimeException('Worker timeout: '.$worker);
+                usleep(10000);
+            } while (true);
+            if ($state['exitcode'] !== 0) {
+                throw new RuntimeException('Worker failed: '.$worker.' '.substr((string)file_get_contents($dir.'/'.$worker.'.err'),0,1000));
+            }
+            [$body,$trace] = explode("\n",(string)file_get_contents($dir.'/'.$worker.'.out'),2);
+            $result = json_decode($trace,true,512,JSON_THROW_ON_ERROR)
+                + ['body'=>json_decode($body,true,512,JSON_THROW_ON_ERROR)];
+            $tracePath = $dir.'/'.$worker.'.jsonl';
+            $result['transport'] = is_file($tracePath)
+                ? array_map(static fn(string $line): array => json_decode($line,true,512,JSON_THROW_ON_ERROR),file($tracePath,FILE_IGNORE_NEW_LINES|FILE_SKIP_EMPTY_LINES)) : [];
+            actualAssert048($result['sends'] === count($result['transport']), 'transport trace count matches worker');
+            $results[$worker] = $result;
+        }
+    } finally {
+        foreach ($workers as [$proc,$worker]) {
+            if (is_resource($proc)) {
+                if (proc_get_status($proc)['running']) proc_terminate($proc);
+                proc_close($proc);
+            }
+        }
+    }
+    return $results;
+}
+function paymentActual048(PDO $pdo,string $order): array
+{
+    $q=$pdo->prepare('SELECT * FROM Payment_report WHERE id_order=?');
+    $q->execute([$order]);
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) throw new RuntimeException('Missing actual fixture payment');
+    return $row;
+}
+function withoutMarker048(array $row): array
+{
+    unset($row['card_photo_file_id']);
+    return $row;
+}
+if ($pdo->query('SHOW FULL TABLES')->fetchColumn() !== false) {
+    throw new RuntimeException('Actual EXP-048 fixture requires an empty schema');
+}
+$createdActual=[];
+$dir=sys_get_temp_dir().'/exp048-'.bin2hex(random_bytes(12));
+if (!mkdir($dir,0700)) throw new RuntimeException('Cannot create private trace directory');
+try {
+$pdo->exec("CREATE TABLE setting (redis_enabled VARCHAR(16))");
+$createdActual[] = 'setting';
+$pdo->exec("INSERT INTO setting VALUES ('off')");
+$pdo->exec("CREATE TABLE admin (id_admin VARCHAR(40))");
+$createdActual[] = 'admin';
+$pdo->exec("INSERT INTO admin VALUES ('999100')");
+$pdo->exec("CREATE TABLE Payment_report (id INT AUTO_INCREMENT PRIMARY KEY, id_user VARCHAR(40), id_order VARCHAR(191),
+    time VARCHAR(24), price VARCHAR(30), payment_Status VARCHAR(24), Payment_Method VARCHAR(40), id_invoice VARCHAR(200),
+    crypto_currency VARCHAR(20), crypto_amount DECIMAL(30,9), crypto_wallet_to VARCHAR(255),
+    crypto_tx_hash VARCHAR(100) UNIQUE, crypto_hash_at BIGINT NULL, direct_payment_done INT NULL,
+    crypto_check_count INT DEFAULT 0, crypto_last_error TEXT, crypto_verification_mode VARCHAR(20),
+    card_photo_file_id VARCHAR(500), source VARCHAR(12), KEY idx_pr_id_order (id_order)) ENGINE=InnoDB
+    DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+$createdActual[] = 'Payment_report';
+$pdo->exec("CREATE TABLE crypto_verified_hashes (tx_hash VARCHAR(255) PRIMARY KEY)");
+$createdActual[] = 'crypto_verified_hashes';
+$now = time();
+$seed = static function (string $order, array $overrides = []) use ($pdo, $now): array {
+    $row = $overrides + ['id_order' => $order, 'id_user' => '42', 'time' => (string) ($now - 200),
+        'price' => '24000', 'payment_Status' => 'Unpaid', 'Payment_Method' => 'arze digital offline',
+        'id_invoice' => '', 'crypto_currency' => 'TRX', 'crypto_amount' => '0.012340000',
+        'crypto_wallet_to' => 'synthetic-wallet', 'crypto_tx_hash' => null, 'crypto_hash_at' => null,
+        'direct_payment_done' => null, 'crypto_check_count' => 0, 'crypto_verification_mode' => 'manual',
+        'card_photo_file_id' => null, 'source' => 'miniapp'];
+    $stmt = $pdo->prepare('INSERT INTO Payment_report (' . implode(',', array_keys($row)) . ') VALUES ('
+        . implode(',', array_fill(0, count($row), '?')) . ')');
+    $stmt->execute(array_values($row));
+    return $row;
+};
+$await = static fn (string $id, ?int $at = null): array => [
+    'payment_Status' => 'AwaitingHash', 'crypto_tx_hash' => hash('sha256', 'fixture ' . $id), 'crypto_hash_at' => $at ?? $now - 50,
+];
+
+    $pdo->exec("INSERT INTO admin VALUES ('999101')");
+    $seed('race-order',$await('race-order'));
+    $before=paymentActual048($pdo,'race-order');
+    $hashes=$pdo->query('SELECT * FROM crypto_verified_hashes ORDER BY tx_hash')->fetchAll(PDO::FETCH_ASSOC);
+    $left=startActual048($dir,'left','race','race-order');
+    try {
+        $right=startActual048($dir,'right','race','race-order');
+    } catch (Throwable $e) {
+        proc_terminate($left[0]); proc_close($left[0]); throw $e;
+    }
+    $race=collectActual048($dir,[$left,$right]);
+    $counts=[];
+    foreach ($race as $result) {
+        actualAssert048($result['code']===200 && $result['sends']===2,'both current handlers return success and notify two admins');
+        actualAssert048(count(array_filter($result['transport'],static fn(array $t): bool=>$t['primary']))===1,'one primary send per worker');
+        foreach ($result['transport'] as $t) $counts[$t['recipient']]=($counts[$t['recipient']]??0)+1;
+    }
+    actualAssert048(($counts['999100']??0)===2 && ($counts['999101']??0)===2,'duplicate simulated notifications per admin');
+    $after=paymentActual048($pdo,'race-order');
+    actualAssert048(in_array($after['card_photo_file_id'],['opaque-left','opaque-right'],true),'CAS records one marker only');
+    actualAssert048(withoutMarker048($after)===withoutMarker048($before),'race does not change other payment fields');
+    $pdo->exec("DELETE FROM admin WHERE id_admin='999101'");
+    $seed('lost-order',$await('lost-order'));
+    $beforeLost=paymentActual048($pdo,'lost-order');
+    $lost=collectActual048($dir,[startActual048($dir,'lost','lostack','lost-order')])['lost'];
+    actualAssert048($lost['code']===502 && $lost['sends']===1,'lost acknowledgement yields failed response despite simulated acceptance');
+    actualAssert048(paymentActual048($pdo,'lost-order')===$beforeLost,'no marker or payment change after lost acknowledgement');
+    $foreign=collectActual048($dir,[startActual048($dir,'foreign','deny','lost-order','43')])['foreign'];
+    actualAssert048($foreign['code']===404 && $foreign['sends']===0,'foreign owner rejected before transport');
+    $retry=collectActual048($dir,[startActual048($dir,'retry','success','lost-order')])['retry'];
+    actualAssert048($retry['code']===200 && $retry['sends']===1,'explicit retry sends again');
+    $afterLost=paymentActual048($pdo,'lost-order');
+    actualAssert048($afterLost['card_photo_file_id']==='opaque-retry' && withoutMarker048($afterLost)===withoutMarker048($beforeLost),'retry records only its marker');
+    $repeat=collectActual048($dir,[startActual048($dir,'repeat','deny','lost-order')])['repeat'];
+    actualAssert048($repeat['code']===409 && $repeat['sends']===0,'sequential replay rejected after marker');
+    actualAssert048($pdo->query('SELECT * FROM crypto_verified_hashes ORDER BY tx_hash')->fetchAll(PDO::FETCH_ASSOC)===$hashes,'verified hash records unchanged');
+    printf("EXP-048 actual vulnerable handler: concurrent HTTP %d/%d, recipients %s, lost acknowledgement HTTP %d + explicit retry HTTP %d; payment fields excluding marker and verified hashes unchanged; PHP %s / %s\n",
+        $race['left']['code'],$race['right']['code'],json_encode($counts,JSON_THROW_ON_ERROR),$lost['code'],$retry['code'],PHP_VERSION,$pdo->query('SELECT VERSION()')->fetchColumn());
+} finally {
+    foreach (array_reverse($createdActual) as $table) $pdo->exec("DROP TABLE \x60".$table."\x60");
+    foreach (glob($dir.'/*') ?: [] as $file) unlink($file);
+    rmdir($dir);
+}
+actualAssert048($pdo->query('SHOW FULL TABLES')->fetchColumn()===false,'actual fixture cleanup');
+exit;
+}
+
 
 require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 restore_exception_handler();
@@ -220,3 +484,10 @@ try {
 check048($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'Fixture removes only its tables');
 printf("EXP-048 defensive SQL model: %d assertions, %s; 25 existing-claim reads median %.3f ms; PHP %s / %s\n",
     $checks048, json_encode($sends, JSON_THROW_ON_ERROR), $samples[12], PHP_VERSION, $pdo->query('SELECT VERSION()')->fetchColumn());
+
+
+// Run the actual handler in an isolated process after the model drops its tables.
+$actualProc = proc_open([PHP_BINARY, __FILE__, 'actual'], [0=>['file','/dev/null','r'],1=>STDOUT,2=>STDERR], $actualPipes);
+if (!is_resource($actualProc) || proc_close($actualProc) !== 0) {
+    throw new RuntimeException('EXP-048 actual handler reproduction failed');
+}
