@@ -89,6 +89,13 @@ try {
     $before = core045User($name, $id);
     $path = '/api/users/by-id/' . $id;
     $fixture->set([$path => core044Json(200, $before)]);
+    $pdo->exec("INSERT INTO cancel_service (id_invoice,id_user,username,status) VALUES ('queue-1','101','queue-fixture','waiting')");
+    $blocked = $provider->extend('رزرو اشتراک', 1, 15, $name, 'custom_volume', $panel['code_panel'], null,
+        ['selected_invoice' => 'queue-1', 'id_user' => '101', 'source' => 'admin', 'ref' => 'queue-fixture']);
+    core043Check(($blocked['code'] ?? null) === 'renewal_in_progress'
+        && (int) $pdo->query("SELECT COUNT(*) FROM queued_renewal WHERE id_invoice='queue-1'")->fetchColumn() === 0,
+        'An open refund blocks reservation registration before a queue row can be created.');
+    $pdo->exec("UPDATE cancel_service SET status='reject' WHERE id_invoice='queue-1'");
     $queued = $provider->extend('رزرو اشتراک', 1, 15, $name, 'custom_volume', $panel['code_panel'], null,
         ['selected_invoice' => 'queue-1', 'id_user' => '101', 'source' => 'admin', 'ref' => 'queue-fixture']);
     $stored = $pdo->query("SELECT * FROM queued_renewal WHERE id_invoice='queue-1'")->fetch(PDO::FETCH_ASSOC);
@@ -96,15 +103,32 @@ try {
         && (json_decode($stored['fulfillment'], true)['_rebecca_provider_id'] ?? null) === (string) $id
         && core043Writes($fixture) === [], 'Queued renewal registers a durable ID before provider writes. ' . json_encode($queued));
     $fixture->clearCalls();
+    $pdo->denyDdl = false;
+    $pdo->exec('RENAME TABLE rebecca_account_claim TO withdrawn_queue_fixture');
+    $pdo->denyDdl = true;
+    $withdrawnQueue = ReservationExecution::reservationProcessRow($pdo, $provider, $stored, $when);
+    core043Check($withdrawnQueue['outcome'] !== 'applied' && $fixture->calls() === [],
+        'The recorded queue cannot fall back to an alias after claim storage is withdrawn.');
+    $pdo->denyDdl = false;
+    $pdo->exec('RENAME TABLE withdrawn_queue_fixture TO rebecca_account_claim');
+    $pdo->denyDdl = true;
+    $stored = $pdo->query("SELECT * FROM queued_renewal WHERE id_invoice='queue-1'")->fetch(PDO::FETCH_ASSOC);
+    $when = max($when, (int) $stored['next_attempt_at']);
     $afterPlan = Plans::renewalCompute($when, 'reset_all', false, ProviderState::snapshotFromDatauser($before, 'rebecca'), 1, 15,
         ['panel_type' => 'rebecca', 'pending_supported' => true]);
     $readBefore = core044Json(200, $before);
     $readAfter = core044Json(200, array_replace($before, ['data_limit' => $afterPlan['data_limit'], 'expire' => $afterPlan['expire']]));
-    $fixture->set([$path => [$readBefore, $readBefore, $readBefore, $readAfter, $readAfter], 'PUT ' . $path => $readAfter]);
+    $fixture->set([$path => $readBefore, 'PUT ' . $path => [200, '{}']]);
     $result = ReservationExecution::reservationProcessRow($pdo, $provider, $stored, $when);
+    core043Check($result['outcome'] === 'reconciling' && count(core043Writes($fixture)) === 1,
+        'The queued worker holds an uncertain result after one attempted provider write.');
+    $stored = $pdo->query("SELECT * FROM queued_renewal WHERE id_invoice='queue-1'")->fetch(PDO::FETCH_ASSOC);
+    $fixture->set([$path => $readAfter]);
+    $result = ReservationExecution::reservationProcessRow($pdo, $provider, $stored, (int) $stored['next_attempt_at']);
     $writes = core043Writes($fixture);
-    core043Check($result['outcome'] === 'applied' && count($writes) === 1 && $writes[0][1] === $path,
-        'Queued worker writes and verifies the originally recorded ID. ' . json_encode($result));
+    core043Check($result['outcome'] === 'applied' && count($writes) === 1 && $writes[0][1] === $path
+        && ($result['after']['data_limit'] ?? null) === $afterPlan['data_limit'],
+        'A new queue claim verifies the original ID and operation without repeating the write. ' . json_encode($result));
 
     // A POST reset reply may be lost. Retry can verify the exact reset and send only the next phase.
     $name = 'reset-fixture';

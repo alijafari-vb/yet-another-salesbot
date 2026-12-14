@@ -84,6 +84,8 @@ try {
         'Default plan requires neither credentials nor subprocess checks.');
     rel045Cli($entry, ['--execute'], $work, $env, 2, 'rejected', 'explicit_candidate_and_schema_required');
     rel045Cli($entry, ['--installed-only', '--installation-only'], $work, $env, 2, 'rejected', 'invalid_options');
+    rel045Cli($entry, ['--rollback-only', '--installed-only'], $work, $env, 2, 'rejected', 'invalid_options');
+    rel045Cli($entry, ['--rollback-only', '--schema=' . REL045_ANCHOR], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--schema=orders'], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--candidate=DO_NOT_ECHO;touch'], $work, $env, 2, 'rejected', 'candidate_sha_required');
     rel045Cli($entry, [], $work, $env + ['FAOXIMA_TEST_DSN' => 'mysql:host=192.0.2.1;dbname=' . REL045_ANCHOR . ';charset=utf8mb4'],

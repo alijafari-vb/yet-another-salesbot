@@ -66,6 +66,30 @@ function wireStatusLink(link, onCurrent) {
     });
 }
 
+export function isSpecializedPayment(payment) {
+    return ['tonpay_custom', 'atlaspay_custom'].includes(payment?.kind);
+}
+
+export async function mountSpecializedPayment(host, payment, flow, source) {
+    const tonpay = payment.kind === 'tonpay_custom';
+    const orderId = paymentOrderId(payment.order_id);
+    if (!source.current() || !host.isConnected || !orderId) return;
+    try {
+        const module = tonpay ? await import('./pages/tonpay-custom.js?v=0.0.12') : await import('./pages/atlaspay-custom.js?v=0.0.5');
+        if (!source.current() || !host.isConnected) {
+            if (source.mounted() && host.isConnected) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+            return;
+        }
+        const view = document.createElement('div');
+        host.replaceChildren(view);
+        const start = tonpay ? module.startTonpayCustom : module.startAtlaspayCustom;
+        return start(view, orderId, { mode: flow, initialView: payment.view });
+    } catch (_) {
+        if (source.current() && host.isConnected) showRecovery(host, orderId,
+            'صفحهٔ پرداخت در دسترس نیست', 'وضعیت همین پرداخت را بررسی کنید.');
+    }
+}
+
 export function paymentContext(anchor) {
     const session = getSession();
     const route = window.location.hash;
@@ -79,6 +103,7 @@ function recoveryHtml(orderId, title, description) {
         actions: [
             ...(orderId ? [{ href: watchHref(orderId), label: 'بررسی همین پرداخت' }] : []),
             { href: '#/account?payments=1', label: 'پیگیری پرداخت‌ها' },
+            ...(!orderId ? [{ href: '#/history', label: 'تاریخچهٔ تراکنش‌ها' }] : []),
         ],
     });
 }
@@ -330,6 +355,21 @@ function resultHtml(orderId, outcome) {
             ...(!href && flow && flow !== 'recharge' ? [{ href: '#/services', label: 'اشتراک‌های من' }] : []),
             { href: '#/account?payments=1', label: 'پیگیری پرداخت‌ها' },
         ],
+    });
+}
+
+export function showPaymentOutcome(host, orderId, outcome, context) {
+    host.innerHTML = resultHtml(orderId, outcome);
+    const heading = host.querySelector('h2, h3');
+    if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+    }
+    const link = host.querySelector('a[href^="#/services/"]');
+    if (link) wireStatusLink(link, () => {
+        if (context.current()) return true;
+        if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
     });
 }
 

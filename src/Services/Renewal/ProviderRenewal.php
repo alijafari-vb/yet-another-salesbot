@@ -5,6 +5,8 @@ namespace Faoxima\Services\Renewal;
 use Faoxima\Core\Database\Db;
 use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
+use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use PDO;
 use Throwable;
 
@@ -100,6 +102,73 @@ final class ProviderRenewal
         return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? ['invoice' => $order['invoice_id']] : null;
     }
 
+    /** Resolve exemptions from the source journal under the service lease. */
+    public static function stagedOwned(PDO $pdo, array $invoice, array $proof, array $options): ?array
+    {
+        $source = (string) ($options['source'] ?? '');
+        $ref = (string) ($options['ref'] ?? '');
+        switch ($source) {
+            case 'wallet':
+            case 'miniapp':
+                $row = self::walletRecord($pdo, $invoice, $proof, $ref);
+                return $row === null ? null : ['service' => $row];
+            case 'payment':
+                $stmt = $pdo->prepare("SELECT target_state FROM payment_fulfillment WHERE BINARY id_order=?
+                    AND operation_type='getextenduser' AND state IN ('applying','reconciling')");
+                $stmt->execute([$ref]);
+                return (Claims::decode($stmt->fetchColumn() ?: null)['_rebecca'] ?? null) === $proof
+                    && (self::stagedInvoiceReference($pdo, [], $invoice['username'], $options + ['id_user' => $invoice['id_user']], false)['invoice'] ?? null) === $invoice['id_invoice']
+                    ? ['payment' => $ref] : null;
+            case 'reservation':
+                $id = (int) ($options['reservation_id'] ?? 0);
+                $token = $options['lock_owner'] ?? '';
+                if ($id < 1 || $ref !== 'reservation:' . $id || $token === '') {
+                    return null;
+                }
+                $row = ReservationRecovery::reservationFetch($pdo, $id);
+                return $row !== null && $row['status'] === 'processing' && $row['processing_token'] === $token
+                    && (int) $row['lease_expires_at'] > time()
+                    && self::queueMatches($row, $invoice, $proof) ? ['queue' => $id] : null;
+            case ManualSaleProvisioning::SOURCE:
+                if ($ref === '' || ($options['op_id'] ?? null) !== $ref) {
+                    return null;
+                }
+                $stmt = $pdo->prepare("SELECT o.evidence FROM admin_manual_sale o JOIN admin_manual_subscription s ON s.id=o.subscription_id
+                    WHERE BINARY o.id=? AND BINARY s.source_invoice=? AND BINARY o.username=? AND BINARY o.panel_name=?
+                    AND o.order_kind='renew' AND o.state IN ('provisioning','review')");
+                $stmt->execute([$ref, $invoice['id_invoice'], $invoice['username'], $invoice['Service_location']]);
+                $evidence = Claims::decode($stmt->fetchColumn() ?: null);
+                return is_array($evidence) && (!isset($evidence['_rebecca']) || $evidence['_rebecca'] === $proof)
+                    ? ['manual' => $ref] : null;
+            case 'admin':
+                return [];
+            default:
+                return null;
+        }
+    }
+
+    public static function walletRecord(PDO $pdo, array $invoice, array $proof, string $ref): ?int
+    {
+        $stmt = $pdo->prepare("SELECT id,value FROM service_other WHERE BINARY id_user=? AND BINARY username=?
+            AND type='wallet_renewal' AND status='pending'
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL),'$.operation_id'))=? LIMIT 2");
+        $stmt->execute([$invoice['id_user'], $invoice['username'], $ref]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $order = count($rows) === 1 ? Claims::decode($rows[0]['value']) : null;
+        return ($order['_rebecca'] ?? null) === $proof && ($order['invoice_id'] ?? null) === $invoice['id_invoice']
+            && ($order['panel'] ?? null) === $invoice['Service_location']
+            && in_array($order['wallet_state'] ?? null, ['dispatching','uncertain'], true) ? (int) $rows[0]['id'] : null;
+    }
+
+    private static function queueMatches(array $row, array $invoice, array $proof): bool
+    {
+        $metadata = Claims::decode($row['fulfillment'] ?? null);
+        return $row['id_invoice'] === $invoice['id_invoice'] && (string) $row['id_user'] === (string) $invoice['id_user']
+            && $row['name_panel'] === $invoice['Service_location'] && $row['username'] === $invoice['username']
+            && $row['service_key'] === ReservationStore::serviceKey($invoice['id_invoice'], '', '')
+            && ($metadata['_rebecca'] ?? null) === $proof && ($metadata['_rebecca_provider_id'] ?? null) === $proof['id'];
+    }
+
     public static function stagedTerms(array $plan): array
     {
         if (!is_int($plan['data_limit'] ?? null) || !is_int($plan['expire'] ?? null)) {
@@ -128,14 +197,22 @@ final class ProviderRenewal
             && RebeccaAccountClaims::exactTerms($live, self::stagedTerms($target));
     }
 
-    public static function stagedQueue(PDO $pdo, string $ref, array $invoice, array $proof): ?array
+    public static function stagedQueue(PDO $pdo, string $ref, array $invoice, array $proof, string $source = 'payment'): ?array
     {
         $read = $pdo->prepare("SELECT * FROM queued_renewal WHERE BINARY payment_ref=? AND BINARY id_invoice=?
             AND BINARY id_user=? AND BINARY username=? AND BINARY name_panel=?
             AND status IN ('pending','processing','retry','reconciling','applied') LIMIT 2");
         $read->execute([$ref, $invoice['id_invoice'], $invoice['id_user'], $invoice['username'], $invoice['Service_location']]);
         $rows = $read->fetchAll(PDO::FETCH_ASSOC);
-        return count($rows) === 1 && (Claims::decode($rows[0]['fulfillment'] ?? null)['_rebecca'] ?? null) === $proof
+        $sources = $source === 'wallet' ? ['wallet','miniapp'] : [$source];
+        if (count($rows) !== 1 || !self::queueMatches($rows[0], $invoice, $proof)
+            || !in_array(Claims::decode($rows[0]['fulfillment'] ?? null)['source'] ?? null, $sources, true)) {
+            return null;
+        }
+        $owned = self::stagedOwned($pdo, $invoice, $proof, ['source' => $source, 'ref' => $ref]);
+        $saved = Claims::decode($rows[0]['fulfillment']);
+        return $owned !== null && ($saved['_renewal_source_record'] ?? $owned) === $owned
+            && SubscriptionInvoice::stagedPending($pdo, $invoice, $owned + ['queue' => $rows[0]['id']]) === null
             ? $rows[0] : null;
     }
 

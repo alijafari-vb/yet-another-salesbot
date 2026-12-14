@@ -350,11 +350,12 @@ final class ManualSaleProvisioning
         }
         $volume = (int) ($draft['volume'] ?? 0);
         $days = (int) ($draft['days'] ?? 0);
-        $price = (int) ($draft['price'] ?? -1);
-        if ($volume < 1 || $volume > 100000 || $days < 1 || $days > 3650 || $price < 0 || $price > ManualSales::MAX_PRICE
+        $price = ManualSales::settlementAmount($draft['price'] ?? null);
+        if ($volume < 1 || $volume > 100000 || $days < 1 || $days > 3650 || $price === null || $price > ManualSales::MAX_PRICE
             || !is_bool($draft['paid'] ?? null)) {
             throw new InvalidArgumentException('حجم، مدت، مبلغ یا وضعیت پرداخت معتبر نیست.');
         }
+        $draft['price'] = $price;
         return !empty($draft['target']) ? self::renew($pdo, $provider, $admin, $draft) : self::create($pdo, $provider, $admin, $draft);
     }
 
@@ -405,6 +406,9 @@ final class ManualSaleProvisioning
             $now = time();
             $evidence = ['expires' => $now + (int) $draft['days'] * 86400,
                 'on_hold' => self::rebeccaStartsOnConnect($panel)];
+            if ($identity !== null) {
+                $evidence['claim_required'] = true;
+            }
             $limit = ConnectionPolicy::customIpLimit($panel);
             Store::tx($pdo, static function () use ($pdo, $draft, $admin, $panel, $username, $id, $now, $limit, $evidence, $identity): void {
                 self::insertSubscription($pdo, $id, $panel, $username, null, $now);
@@ -414,11 +418,15 @@ final class ManualSaleProvisioning
         } finally {
             PanelLimits::panel_limit_lock_release($lock);
         }
+        $order = self::checkPersistedDraft($pdo, $id, $draft);
+        if ($order['state'] !== 'provisioning') {
+            return $order;
+        }
         $remote = [];
         $payload = ['expire' => $evidence['expires'], 'data_limit' => (int) $draft['volume'] * RX_PF_GIB,
             'from_id' => $admin, 'username' => '', 'type' => 'manual sale ' . $id, 'ip_limit' => $limit, 'manual_management' => true];
         if ($identity !== null) {
-            return self::completeClaimSale($pdo, $identity, ManualSales::find($pdo, $id), $payload);
+            return self::completeClaimSale($pdo, $identity, $order, $payload);
         }
         try {
             $remote = $provider->createUser($panel['name_panel'], 'customvolume', $username, $payload, false);
@@ -430,7 +438,6 @@ final class ManualSaleProvisioning
             $evidence += ['acknowledged' => true, 'identity' => self::identity($remote),
                 'provider_id' => ManualSales::providerId($remote)];
         }
-        $order = ManualSales::find($pdo, $id);
         if ($acknowledged || $panel['type'] === 'rebecca') {
             return self::checkSale($pdo, $provider, $order, $panel, $evidence, $acknowledged ? $remote : []);
         }
@@ -517,6 +524,10 @@ final class ManualSaleProvisioning
                 }
                 self::insertOrder($pdo, $draft, $subId, $admin, $panel, $username, 'renew', 0, $evidence, $now);
             });
+            $order = self::checkPersistedDraft($pdo, $id, $draft);
+            if ($order['state'] !== 'provisioning') {
+                return $order;
+            }
             try {
                 $apply = static fn (): array => $provider->applyRenewalPlan($panel, $live['raw'], $invoice ?? [], [], $plan, [
                     'source' => self::SOURCE, 'service_key' => $serviceKey, 'lock_owner' => $lockOwner,
@@ -526,7 +537,7 @@ final class ManualSaleProvisioning
                 $after = $identity === null ? self::inspectRenewal($provider, $panel, $username) : self::inspectClaim($identity, $subscription, $invoice);
                 if (!empty($result['rx_renewal']['verified']) && self::renewalMatches($after, $evidence)
                     && ($panel['type'] !== 'rebecca' || self::sameRenewalAccount($subscription, $invoice, $panel, $after))) {
-                    return self::complete($pdo, $id, $after);
+                    return self::complete($pdo, $order, $after);
                 }
                 if (!empty($result['no_mutation'])) {
                     return self::state($pdo, $id, 'failed');
@@ -546,8 +557,13 @@ final class ManualSaleProvisioning
     public static function verify(PDO $pdo, object $provider, string $id): array
     {
         $order = ManualSales::find($pdo, $id) ?? throw new InvalidArgumentException('سفارش پیدا نشد.');
-        if (!in_array($order['state'], ['review', 'provisioning'], true)
-            || ($order['state'] === 'provisioning' && time() - (int) $order['created_at'] < 60)) {
+        if (!in_array($order['state'], ['review', 'provisioning'], true)) {
+            return $order;
+        }
+        if (self::needsRecoveryAmountReview($order)) {
+            return self::holdForAmountReview($pdo, $order);
+        }
+        if ($order['state'] === 'provisioning' && time() - (int) $order['created_at'] < 60) {
             return $order;
         }
         $evidence = Claims::decode($order['evidence']) ?? [];
@@ -565,6 +581,9 @@ final class ManualSaleProvisioning
         if ($identity !== null) {
             return self::completeClaimSale($pdo, $identity, $order);
         }
+        if (($evidence['claim_required'] ?? null) === true) {
+            return $order;
+        }
         if ($panel['type'] === 'rebecca' && ManualSubscriptionRename::available($pdo)) {
             $key = ReservationStore::serviceKey($order['subscription_id'], '', '');
             $owner = bin2hex(random_bytes(16));
@@ -577,6 +596,9 @@ final class ManualSaleProvisioning
                 if ($current === null || !in_array($current['state'], ['review', 'provisioning'], true)) {
                     return $current ?? $order;
                 }
+                if (self::needsRecoveryAmountReview($current)) {
+                    return self::holdForAmountReview($pdo, $current);
+                }
                 return self::checkSale($pdo, $provider, $current, $panel, Claims::decode($current['evidence']) ?? []);
             } finally {
                 ReservationStore::lockRelease($pdo, $key, $owner);
@@ -588,6 +610,7 @@ final class ManualSaleProvisioning
     private static function completeClaimSale(PDO $pdo, RebeccaAccountClaims $identity, array $order, ?array $payload = null): array
     {
         $evidence = Claims::decode($order['evidence']) ?? [];
+        $evidence['claim_required'] = true;
         try {
             $remote = $identity->provision(RebeccaAccountClaims::MANUAL, $order['subscription_id'], $order['username'],
                 [], $payload ?? [], readOnly: $payload === null);
@@ -597,7 +620,7 @@ final class ManualSaleProvisioning
             if ($remote !== null) {
                 $live = ProviderState::snapshotFromDatauser($remote['provider_state'] + $remote, 'rebecca');
                 if (!empty($live['ok'])) {
-                    return self::complete($pdo, $order['id'], $live, $remote);
+                    return self::complete($pdo, $order, $live, $remote);
                 }
             }
         } catch (Throwable $error) {
@@ -704,20 +727,23 @@ final class ManualSaleProvisioning
             $raw['subscription_url'] = $link;
         }
         $live['raw'] = $raw;
-        return self::complete($pdo, $id, $live, $remote);
+        return self::complete($pdo, $order, $live, $remote);
     }
 
     private static function saleReview(PDO $pdo, array $order, array $evidence, string $reason): array
     {
-        if ($order['state'] === 'review' && ($evidence['review_reason'] ?? null) === $reason) {
+        $evidence['review_reason'] = $reason;
+        if ($order['state'] === 'review' && Claims::decode($order['evidence']) === $evidence) {
             return $order;
         }
-        $evidence['review_reason'] = $reason;
         return self::state($pdo, $order['id'], 'review', $evidence);
     }
 
     public static function reviewMessage(array $order): ?string
     {
+        if (self::needsRecoveryAmountReview($order)) {
+            return 'مبلغ سفارش برای ثبت دریافت یا تأیید تحویلِ این سفارش نیازمند بررسی مالی است. سوابق سفارش را بررسی کنید.';
+        }
         if ($order['state'] === 'provisioning') {
             return 'صدور یا تمدید در جریان است. کمی بعد دوباره نتیجه را بررسی کنید.';
         }
@@ -733,8 +759,28 @@ final class ManualSaleProvisioning
             'identity_mismatch', 'identity_unconfirmed' => 'تعلق سرویس روی پنل به این سفارش تأیید نشد.',
             'id_unavailable' => 'شناسهٔ عددی سرویس هنوز از ربکا دریافت نشده است.',
             'link_unavailable' => 'لینک اتصال اشتراک هنوز از ربکا دریافت نشده است.',
+            'renewal_journal_unavailable' => 'سابقهٔ اجرای تمدید در دسترس نیست. همین سفارش را برای بررسی نگه دارید.',
             default => 'تحویل هنوز تأیید نشده است. وضعیت را از همین سفارش دوباره بررسی کنید.',
         };
+    }
+
+    public static function needsRecoveryAmountReview(array $order): bool
+    {
+        return in_array($order['state'], ['review', 'provisioning'], true)
+            && ((ManualSales::shouldRecordInitialReceipt($order) && ManualSales::settlementAmount($order['amount']) === null)
+                || (Claims::decode($order['evidence'] ?? null)['review_reason'] ?? null) === 'amount_changed');
+    }
+
+    private static function holdForAmountReview(PDO $pdo, array $order): array
+    {
+        if ($order['state'] === 'review') return $order;
+        return Store::tx($pdo, static function () use ($pdo, $order): array {
+            $current = ManualSales::find($pdo, $order['id'], true);
+            if ($current !== null && self::needsRecoveryAmountReview($current)) {
+                return self::state($pdo, $current['id'], 'review');
+            }
+            return $current ?? $order;
+        });
     }
 
     public static function startsOnConnect(array $order): bool
@@ -895,13 +941,28 @@ final class ManualSaleProvisioning
             return $order;
         }
         try {
+            $current = ManualSales::find($pdo, $id);
+            if ($current === null || !in_array($current['state'], ['review', 'provisioning'], true)
+                || $current['subscription_id'] !== $order['subscription_id'] || $current['order_kind'] !== 'renew'
+                || $current['panel_code'] !== $order['panel_code'] || $current['username'] !== $order['username']) {
+                return $current ?? $order;
+            }
+            $order = $current;
+            $evidence = Claims::decode($order['evidence']) ?? [];
+            if (($identity === null && isset($evidence['_rebecca']))
+                || ($evidence['panel'] ?? $panel['name_panel']) !== $panel['name_panel']) {
+                return $order;
+            }
+            if (self::needsRecoveryAmountReview($order)) {
+                return self::holdForAmountReview($pdo, $order);
+            }
             if ($panel['type'] === 'rebecca') {
                 ManualSubscriptionRename::assertIdle($pdo, $order['subscription_id']);
             }
             $find = static fn (): ?array => ReservationStore::opFind($pdo, $id);
             $op = $identity === null ? $find() : ReservationStore::withExistingSchema($pdo, $find);
-            if ($op === null || (($op['state'] ?? '') === 'failed' && ReservationStore::opStage($op) !== 'modify_sent')) {
-                return self::state($pdo, $id, 'failed');
+            if ($op === null) {
+                return self::saleReview($pdo, $order, $evidence, 'renewal_journal_unavailable');
             }
             if ($op['source'] !== self::SOURCE || $op['service_key'] !== $key || $op['username'] !== $order['username']) {
                 return $order;
@@ -933,13 +994,14 @@ final class ManualSaleProvisioning
                 }
                 self::requireNoStagedEffects($pdo, $sub, $invoice, ['manual' => $id, 'renewal' => $id]);
             }
+            if ($op['state'] === 'failed' && in_array(ReservationStore::opStage($op), ['reset_failed', 'modify_failed'], true)) {
+                return self::state($pdo, $id, 'failed');
+            }
             $live = $identity === null ? self::inspectRenewal($provider, $panel, $order['username']) : self::inspectClaim($identity, $sub, $invoice);
             if (in_array(ReservationStore::opStage($op), ['modify_sent', 'done', 'reconciled'], true)
                 && !ReservationStore::resetStillPending($op, $live) && self::renewalMatches($live, $evidence)
                 && ($panel['type'] !== 'rebecca' || self::sameRenewalAccount($sub, $invoice, $panel, $live))) {
-                ReservationStore::opUpdate($pdo, $id, ['state' => 'verified', 'stage' => 'reconciled',
-                    'result_state' => self::snapshot($live), 'last_error' => null]);
-                return self::complete($pdo, $id, $live);
+                return self::complete($pdo, $order, $live, reconcileRenewal: true);
             }
             return $order;
         } finally {
@@ -1088,8 +1150,19 @@ final class ManualSaleProvisioning
             gigabytes, days, amount, order_kind, paid_requested, ip_limit, state, created_at, evidence)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'provisioning',?,?)")->execute([
                 $draft['id'], $sub, $admin, $panel['code_panel'], $panel['name_panel'], $name,
-                (int) $draft['volume'], (int) $draft['days'], (int) $draft['price'], $kind, $draft['paid'] ? 1 : 0, $limit, $now, Claims::json($evidence),
+                (int) $draft['volume'], (int) $draft['days'], $draft['price'], $kind, $draft['paid'] ? 1 : 0, $limit, $now, Claims::json($evidence),
             ]);
+    }
+
+    private static function checkPersistedDraft(PDO $pdo, string $id, array $draft): array
+    {
+        $order = ManualSales::find($pdo, $id) ?? throw new InvalidArgumentException('سفارش پیدا نشد.');
+        if ($order['state'] === 'provisioning' && (ManualSales::settlementAmount($order['amount']) !== $draft['price']
+                || (int) $order['paid_requested'] !== (int) $draft['paid']
+                || $order['paid_at'] !== null || (int) $order['payment_revision'] !== 0)) {
+            return self::saleReview($pdo, $order, Claims::decode($order['evidence']) ?? [], 'amount_changed');
+        }
+        return $order;
     }
 
     private static function updateSubscription(PDO $pdo, string $id, string $code, string $panel, string $name, array $live, array $remote): void
@@ -1103,13 +1176,26 @@ final class ManualSaleProvisioning
             ->execute([$code, $panel, $name, $link, ManualSales::linkHash($link), self::identity($raw), ManualSales::providerId($raw), Claims::json($snapshot), $id]);
     }
 
-    private static function complete(PDO $pdo, string $id, array $live, array $remote = []): array
+    private static function complete(PDO $pdo, array $expected, array $live, array $remote = [], bool $reconcileRenewal = false): array
     {
-        return Store::tx($pdo, static function () use ($pdo, $id, $live, $remote): array {
-            $order = ManualSales::find($pdo, $id, true);
+        return Store::tx($pdo, static function () use ($pdo, $expected, $live, $remote, $reconcileRenewal): array {
+            $id = $expected['id'];
+            $order = ManualSales::find($pdo, $id, true) ?? throw new InvalidArgumentException('سفارش پیدا نشد.');
             if (!in_array($order['state'], ['review', 'provisioning'], true)) {
                 return $order;
             }
+            foreach (['subscription_id', 'panel_code', 'panel_name', 'username', 'order_kind'] as $field) {
+                if ($order[$field] !== $expected[$field]) return $order;
+            }
+            foreach (['amount', 'payment_revision', 'paid_at', 'paid_requested'] as $field) {
+                if ($order[$field] !== $expected[$field]) {
+                    return self::saleReview($pdo, $order, Claims::decode($order['evidence']) ?? [], 'amount_changed');
+                }
+            }
+            if (self::needsRecoveryAmountReview($order)) {
+                return self::state($pdo, $id, 'review');
+            }
+            $receipt = ManualSales::shouldRecordInitialReceipt($order) ? ManualSales::settlementAmount($order['amount']) : null;
             $now = time();
             self::updateSubscription($pdo, $order['subscription_id'], $order['panel_code'], $order['panel_name'], $order['username'], $live, $remote);
             if ($order['evidence'] === null && $order['order_kind'] === 'sale' && $order['subscription_id'] === $id) {
@@ -1124,8 +1210,17 @@ final class ManualSaleProvisioning
             $evidence = (Claims::decode($order['evidence']) ?? []) + ['verified' => $actual];
             $pdo->prepare("UPDATE admin_manual_sale SET state='delivered', delivery_at=?, evidence=? WHERE id=?")
                 ->execute([$now, Claims::json($evidence), $id]);
-            if ((int) $order['payment_revision'] === 0 && ((int) $order['paid_requested'] === 1 || (int) $order['amount'] === 0)) {
-                ManualSales::writePayment($pdo, $id, $order['admin_id'], 1, (int) $order['amount'], $now, true, 'ثبت هنگام تأیید سفارش');
+            if ($receipt !== null) {
+                ManualSales::writePayment($pdo, $id, $order['admin_id'], 1, $receipt, $now, true, 'ثبت هنگام تأیید سفارش');
+            }
+            if ($reconcileRenewal) {
+                ReservationStore::opUpdate($pdo, $id, ['state' => 'verified', 'stage' => 'reconciled',
+                    'result_state' => self::snapshot($live), 'last_error' => null]);
+                $journal = $pdo->prepare('SELECT state, stage FROM renewal_operation WHERE op_id=?');
+                $journal->execute([$id]);
+                if ($journal->fetch(PDO::FETCH_NUM) !== ['verified', 'reconciled']) {
+                    throw new RuntimeException('manual_renewal_reconciliation_not_recorded');
+                }
             }
             return ManualSales::find($pdo, $id);
         });

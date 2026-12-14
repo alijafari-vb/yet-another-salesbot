@@ -166,6 +166,7 @@ async function fileRecovery(browser, origin) {
         await page.getByRole('heading', { name: 'نتیجهٔ ارسال رسید مشخص نیست' }).waitFor();
         await page.reload();
         await page.getByRole('button', { name: 'ادامهٔ پرداخت کارت‌به‌کارت' }).waitFor();
+        assert.equal(await page.locator('#receipt-file').count(), 0, 'reload requires explicit same-payment continuation');
         assert.equal(commands.length, 1);
         assert.equal(byAction(trace, 'payment_init').length, 1);
     });

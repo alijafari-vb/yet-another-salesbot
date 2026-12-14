@@ -103,6 +103,10 @@ try {
     $fixture->clearCalls();
     $fixture->set([$path => $active]);
     $order = core046Order($invoice, str_repeat('d', 32));
+    core043Check(SubscriptionInvoice::savePanelSnapshot($pdo, $invoice,
+        ['status' => 'disabled', 'panel_user_id' => (string) $id, 'username' => $invoice['username']]) === 'active'
+        && $local()['Status'] === 'active',
+        'An observer without the service lease cannot project success for a pending status.');
     core043Check(!WalletExtensions::reserve($pdo, core046Actor(), $invoice['username'], $order, 'extra_user', 500, 'f', 'Fixture')['ok']
         && $balance() === 100000 && SubscriptionAccess::rotate($pdo, $provider, $invoice, $panel)['status'] === 'Unsuccessful'
         && SubscriptionCleanup::process($pdo, $provider, $invoice, 'rebecca', ['remove' => true], ['removedayc' => 0]) === 'skipped',

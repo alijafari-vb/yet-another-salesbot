@@ -8,14 +8,14 @@ import { recharge as rechargePage } from './pages/recharge.js?v=0.0.76';
 import { escapeHtml } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
 import { methodLabel, handleInitResult, renderCardToCard } from './payment-ui.js?v=0.0.77';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId } from './card-verify.js?v=0.0.9';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, mountSpecializedPayment, paymentContext } from './card-verify.js?v=0.0.9';
 import { call } from './api.js?v=0.0.53';
 import { getSession, isCurrentSession } from './state.js';
 
 let _watchModulePromise = null;
 function loadWatchPage() {
     if (_watchModulePromise) return _watchModulePromise;
-    _watchModulePromise = import('./pages/gateway-watch.js?v=8').catch(error => {
+    _watchModulePromise = import('./pages/gateway-watch.js?v=9').catch(error => {
         _watchModulePromise = null;
         throw error;
     });
@@ -120,7 +120,7 @@ async function watchResumePage(view, encodedOrderId) {
                     throw new Error('Invalid verified payment');
                 }
                 if (mountVerifiedCard(view, payment, renderCardToCard, { flow })) return;
-                handleInitResult(view, 'carttocart', payment, {
+                handleInitResult(view, 'carttocart', payment, { flow,
                     successCta: { href: '#/account', label: 'بازگشت به حساب' },
                     onSuccess: info => {
                         if (isCurrent() && info?.order_id === orderId) {
@@ -139,20 +139,10 @@ async function watchResumePage(view, encodedOrderId) {
     }
 
     const custom = status.tonpay_custom || status.atlaspay_custom;
-    if (outcome.kind === 'waiting' && custom) {
-        const module = status.tonpay_custom
-            ? await import('./pages/tonpay-custom.js?v=0.0.11') : await import('./pages/atlaspay-custom.js?v=0.0.4');
-        if (!isCurrent()) return sessionChanged();
-        const start = status.tonpay_custom ? module.startTonpayCustom : module.startAtlaspayCustom;
-        return start(view, orderId, {
-            mode: flow === 'recharge' ? 'recharge' : 'direct_buy',
-            initialView: custom,
-            onSuccess: info => {
-                if (!isCurrent()) return sessionChanged();
-                watchOutcome(view, orderId, describePayment(info, orderId, flow), refresh);
-            },
-            onCancel: () => { if (isCurrent()) window.location.hash = '#/account'; },
-        });
+    if (custom && custom.order_id === orderId) {
+        return mountSpecializedPayment(view, {
+            kind: status.tonpay_custom ? 'tonpay_custom' : 'atlaspay_custom', order_id: orderId, view: custom,
+        }, flow, paymentContext(view));
     }
 
     const mod = await loadWatchPage();
