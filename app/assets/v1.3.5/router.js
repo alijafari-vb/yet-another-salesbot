@@ -1,14 +1,14 @@
-import { home } from './pages/home.js?v=0.0.104';
+import { home } from './pages/home.js?v=0.0.105';
 import { services as servicesPage } from './pages/services.js?v=0.0.59';
 
 import { buy as buyPage } from './pages/buy.js?v=0.0.79';
 import { account as accountPage } from './pages/account.js?v=0.0.61';
 import { settings as settingsPage } from './pages/settings.js?v=0.0.53';
-import { recharge as rechargePage } from './pages/recharge.js?v=0.0.75';
+import { recharge as rechargePage } from './pages/recharge.js?v=0.0.76';
 import { escapeHtml } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
-import { methodLabel, handleInitResult, renderCardToCard } from './payment-ui.js?v=0.0.76';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId } from './card-verify.js?v=0.0.8';
+import { methodLabel, handleInitResult, renderCardToCard } from './payment-ui.js?v=0.0.77';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId } from './card-verify.js?v=0.0.9';
 import { call } from './api.js?v=0.0.53';
 import { getSession, isCurrentSession } from './state.js';
 

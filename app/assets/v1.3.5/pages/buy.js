@@ -6,11 +6,11 @@ import {
 import { hapticImpact, hapticNotify, showConfirm, getInitDataUnsafe } from '../telegram.js?v=0.0.52';
 import { getBuyDraft, setBuyDraft, clearBuyDraft, getSession, isCurrentSession } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.9';
 import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=2';
 import {
     renderMethodCard, renderCardToCard, handleInitResult, inlinePaymentSummaryHtml, resolveWalletChoice,
-} from '../payment-ui.js?v=0.0.76';
+} from '../payment-ui.js?v=0.0.77';
 
 const planNumber = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
 const fmtPlanTerm = (value, unit) => {

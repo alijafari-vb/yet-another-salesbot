@@ -1,6 +1,6 @@
 import { escapeHtml, fmtNumber, fmtPrice } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
-import { paymentOrderId } from './card-verify.js?v=0.0.8';
+import { paymentOrderId } from './card-verify.js?v=0.0.9';
 
 const MAX_RETURNED = 30;
 const statusLabels = new Map([

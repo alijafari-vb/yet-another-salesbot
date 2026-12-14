@@ -202,9 +202,15 @@ const server = createServer(async (request, response) => {
         const brandCase = scenario.get('brand-preview');
         const discoveryCase = scenario.get('catalog-discovery');
         const catalogCase = scenario.get('catalog-compare') || discoveryCase;
-        const data = action === 'brand_upload_logo'
-            ? { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') }
-            : raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
+        let data;
+        if (action === 'brand_upload_logo') {
+            data = { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') };
+        } else if (action === 'payment_reset' && request.headers['content-type']?.startsWith('multipart/form-data')) {
+            const form = await new Request(url, { method: 'POST', headers: { 'content-type': request.headers['content-type'] }, body: raw }).formData();
+            data = Object.fromEntries(form);
+        } else {
+            data = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
+        }
         calls.push({ action, method: request.method, search: url.search, data });
         const requestedFailure = scenario.get('experience-failure');
         const failureKey = `${scenario.get('experience-package')}:${requestedFailure}`;
@@ -380,6 +386,8 @@ const server = createServer(async (request, response) => {
             }
         } else if (action === 'payment_init' && data.method === 'carttocart') {
             payload = { kind: 'carttocart', amount: data.amount, card_number_last4: '0000', order_id: 'focus-card' };
+        } else if (action === 'payment_reset') {
+            payload = { order_id: data.order_id };
         } else if (action === 'crypto_currencies') {
             payload = { currencies: [{ code: 'fixture-coin', name: 'ارز آزمایشی', network: 'Fixture' }] };
         } else if (action === 'crypto_invoice_init') {

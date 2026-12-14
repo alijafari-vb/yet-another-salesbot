@@ -7,8 +7,8 @@ import {
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.8';
-import { renderMethodCard, renderCardToCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { renderMethodCard, renderCardToCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.77';
 import {
     writeOutcomeUnknown, writeReference, validJourneyAmount, isPaymentInstructions,
     renderJourneyOutcome, resolveJourneyWalletChoice,

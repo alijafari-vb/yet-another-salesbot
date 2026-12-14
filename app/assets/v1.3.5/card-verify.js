@@ -51,7 +51,7 @@ export function paymentOrderId(value) {
     return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
 }
 
-function watchHref(orderId) {
+export function watchHref(orderId) {
     return `#/watch/${encodeURIComponent(orderId)}`;
 }
 
@@ -66,7 +66,7 @@ function wireStatusLink(link, onCurrent) {
     });
 }
 
-function paymentContext(anchor) {
+export function paymentContext(anchor) {
     const session = getSession();
     const route = window.location.hash;
     const mounted = () => anchor.isConnected && route === window.location.hash;
@@ -83,7 +83,7 @@ function recoveryHtml(orderId, title, description) {
     });
 }
 
-function showRecovery(host, orderId, title, description) {
+export function showRecovery(host, orderId, title, description) {
     host.innerHTML = recoveryHtml(orderId, title, description);
     if (orderId) {
         const session = getSession();
@@ -130,6 +130,52 @@ function wireCancel(button, command) {
             command.checkSession();
         }
     });
+}
+
+export function wireCardCancellation(button, host, value, context, onCancelled) {
+    const orderId = paymentOrderId(value);
+    if (!orderId) return;
+    const checkSession = () => {
+        if (context.current()) return true;
+        if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
+    };
+    wireCancel(button, {
+        orderId, canStart: checkSession, beforeSend: () => {}, current: context.current, checkSession,
+        done: onCancelled,
+        unknown: () => showRecovery(host, orderId, 'نتیجهٔ لغو مشخص نیست', 'ابتدا وضعیت همین پرداخت را بررسی کنید.'),
+    });
+}
+
+const MAX_CARD_IMAGE_BYTES = 8 * 1024 * 1024;
+
+export function validCardImage(file) {
+    return file instanceof File && file.type.startsWith('image/') && file.size > 0 && file.size <= MAX_CARD_IMAGE_BYTES;
+}
+
+export function receiptForm(orderId, receipt, readCardEvidence) {
+    const evidence = readCardEvidence?.();
+    if (readCardEvidence && (!evidence || !/^\d{4}$/.test(evidence.last4)
+        || (evidence.photo && !validCardImage(evidence.photo)))) return null;
+    const form = new FormData();
+    form.append('order_id', orderId);
+    form.append('photo', receipt);
+    if (evidence?.photo) form.append('card_photo', evidence.photo);
+    if (evidence) form.append('card_last4', evidence.last4);
+    return form;
+}
+
+export async function postCardForm(action, requestBody, context, orderId) {
+    if (!context.current()) throw new Error('Card form context changed');
+    const apiUrl = window.__APP_CONFIG__?.apiUrl || '/api';
+    const response = await fetch(`${apiUrl}/miniapp.php?actions=${action}`, {
+        method: 'POST', headers: { Authorization: `Bearer ${context.session.token}` }, body: requestBody,
+    });
+    const envelope = await response.json();
+    if (!context.current() || !response.ok || envelope?.status !== true || envelope.obj?.order_id !== orderId) {
+        throw new Error('Card command outcome unavailable');
+    }
+    return envelope;
 }
 
 const wiredBanners = new WeakSet();
@@ -306,7 +352,6 @@ export function wireVerify(view, d, opts = {}) {
     zone?.classList.add('sbv-receipt-zone');
     let busy = false;
     let evidenceLocked = false;
-    let uploadEnabled;
     let previewFile = null;
     let inputMessage = '';
     let clock;
@@ -337,10 +382,8 @@ export function wireVerify(view, d, opts = {}) {
         if ($left) $left.textContent = left > 0 ? mmss(left) : 'پایان مهلت';
         const enabled = canUpload();
         if (zone) zone.dataset.receiptReady = String(enabled);
-        if (pick && (opts.managedReceipt || uploadEnabled !== enabled)) pick.disabled = !enabled;
-        if (submit && opts.managedReceipt) submit.disabled = !enabled || !previewFile;
-        if (submit && !opts.managedReceipt && uploadEnabled !== enabled) submit.disabled = !enabled;
-        uploadEnabled = enabled;
+        if (pick) pick.disabled = !enabled;
+        if (submit) submit.disabled = !enabled || !previewFile;
         if (cancel && left <= 0) cancel.remove();
         if (note && !evidenceLocked) {
             const wait = Number(v.receipt_after) - now();
@@ -368,7 +411,7 @@ export function wireVerify(view, d, opts = {}) {
         unknown: () => unknown('نتیجهٔ لغو مشخص نیست'),
     });
 
-    view.querySelectorAll(opts.managedReceipt ? '.sbv-copy-rial, .copy-btn-cart' : '.sbv-copy-rial').forEach(button => {
+    view.querySelectorAll('.sbv-copy-rial, .copy-btn-cart').forEach(button => {
         button.addEventListener('click', async () => {
             if (!checkSession()) return;
             const copied = await copyToClipboard(button.dataset.copy || '');
@@ -376,7 +419,7 @@ export function wireVerify(view, d, opts = {}) {
         });
     });
 
-    if (opts.managedReceipt) {
+    if (zone && submit) {
         const input = zone.querySelector('[type="file"]');
         const preview = zone.querySelector('#receipt-preview');
         const image = zone.querySelector('#receipt-preview-img');
@@ -390,7 +433,7 @@ export function wireVerify(view, d, opts = {}) {
             if (!checkSession() || !canUpload()) return;
             const file = input.files[0];
             if (!file) return;
-            if (!file.type.startsWith('image/') || !file.size || file.size > 8 * 1024 * 1024) {
+            if (!validCardImage(file)) {
                 input.value = '';
                 inputMessage = 'یک تصویر معتبر تا حجم ۸ مگابایت انتخاب کنید.';
                 renderClock();
@@ -409,23 +452,16 @@ export function wireVerify(view, d, opts = {}) {
         });
         submit.addEventListener('click', async () => {
             if (!checkSession() || !canUpload() || !previewFile || input.files[0] !== previewFile) return;
-            const body = new FormData();
-            body.append('order_id', orderId);
-            body.append('photo', previewFile);
+            const body = receiptForm(orderId, previewFile, opts.cardEvidence);
+            if (!body) {
+                toast('تصویر معتبر کارت و چهار رقم آخر را بررسی کنید.', 'warn', 4000);
+                return;
+            }
             busy = true;
             renderClock();
-            const apiUrl = window.__APP_CONFIG__?.apiUrl || '';
             try {
+                await postCardForm('payment_receipt', body, context, orderId);
                 if (!checkSession()) return;
-                const response = await fetch(`${apiUrl}/miniapp.php?actions=payment_receipt`, {
-                    method: 'POST', headers: { Authorization: `Bearer ${context.session.token}` }, body,
-                });
-                const envelope = await response.json();
-                if (!checkSession()) return;
-                if (!response.ok || envelope?.status !== true || envelope.obj?.order_id !== orderId) {
-                    unknown('نتیجهٔ ارسال رسید مشخص نیست');
-                    return;
-                }
                 evidenceLocked = true;
                 previewFile = null;
                 input.value = '';
@@ -442,14 +478,6 @@ export function wireVerify(view, d, opts = {}) {
                 if (context.current()) renderClock();
             }
         });
-    } else {
-        // Legacy owners still bind their multipart callbacks. Fence activation here before delegation.
-        [pick, submit].forEach(button => button?.addEventListener('click', event => {
-            if (button.disabled || !checkSession() || !canUpload()) {
-                event.preventDefault();
-                event.stopImmediatePropagation();
-            }
-        }, true));
     }
 
     renderClock();
@@ -501,7 +529,7 @@ export function mountVerifiedCard(view, payment, renderCard, options = {}) {
     const host = view.querySelector('#pay-result-host');
     if (!host) return false;
     host.innerHTML = renderCard(payment);
-    wireVerify(view, payment, { ...options, managedReceipt: true });
+    wireVerify(view, payment, options);
     const heading = host.querySelector('h2, h3');
     if (heading) {
         heading.tabIndex = -1;

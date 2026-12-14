@@ -2,8 +2,11 @@ import { bankDestinationHtml, paymentAmountHtml, paymentResultHtml } from './pay
 import { escapeHtml, copyToClipboard, toast, blobToDataUrl, rialCopyValue } from './utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, isDesktopPlatform } from './telegram.js?v=0.0.52';
 import { icon } from './icons.js?v=0.0.52';
-import { getToken } from './state.js';
-import { isVerifyPayment, verifyAmountHtml, verifyReceiptNoteHtml, wireVerify, showVerifyPending } from './card-verify.js?v=0.0.7';
+import { isCurrentSession } from './state.js';
+import {
+    isVerifyPayment, verifyAmountHtml, verifyReceiptNoteHtml, wireVerify, showVerifyPending,
+    paymentOrderId, paymentContext, showRecovery, validCardImage, receiptForm, postCardForm,
+} from './card-verify.js?v=0.0.9';
 
 export function iconForMethod(m) {
     const id = String(m.id || '').toLowerCase();
@@ -165,174 +168,118 @@ export function renderCardToCard(d) {
         </div>`;
 }
 
-async function resetPendingCartPayment(orderId) {
-    const cleanOrderId = String(orderId || '').trim();
-    if (!cleanOrderId) return;
-    const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-    const tok = getToken();
-    const fd = new FormData();
-    fd.append('order_id', cleanOrderId);
-    const res = await fetch(`${apiUrl}/miniapp.php?actions=payment_reset`, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + (tok || '') },
-        body: fd,
-        keepalive: true,
-    });
-    if (!res.ok) {
-        let envelope = null;
-        try { envelope = await res.json(); } catch (_) {}
-        const msg = (envelope && envelope.msg) || `Reset failed (${res.status})`;
-        throw new Error(msg);
-    }
-}
-
-
 export function wireCardToCard(view, d, opts = {}) {
-    const successText = opts.successText
-        || 'پس از تأیید ادمین، حساب شما شارژ می‌شود.';
-    const successCta = opts.successCta || { href: '#/account', label: 'بازگشت به حساب' };
-    const onSuccess = typeof opts.onSuccess === 'function' ? opts.onSuccess : null;
-    const orderId = String(d.order_id || '').trim();
-    let shouldResetOnLeave = orderId !== '' && !isVerifyPayment(d);
-    let resetPromise = null;
+    if (isVerifyPayment(d)) return wireVerify(view, d, opts);
 
-    const stopLeaveReset = () => {
-        shouldResetOnLeave = false;
+    const orderId = paymentOrderId(d.order_id);
+    const host = view.querySelector('#pay-result-host') || view;
+    const owner = view.querySelector('.receipt-upload-zone');
+    if (!orderId || !owner) return () => {};
+    const context = paymentContext(owner);
+    const successCta = opts.successCta || { href: '#/account', label: 'بازگشت به حساب' };
+    const input = owner.querySelector('#receipt-file');
+    const pick = owner.querySelector('#receipt-pick');
+    const preview = owner.querySelector('#receipt-preview');
+    const image = owner.querySelector('#receipt-preview-img');
+    const submit = owner.querySelector('#receipt-submit');
+    let previewFile = null;
+    let writing = false;
+
+    function stopLeaveReset() {
         window.removeEventListener('hashchange', onLeaveReset);
         window.removeEventListener('pagehide', onLeaveReset);
-    };
-    const requestLeaveReset = () => {
-        if (!shouldResetOnLeave || resetPromise) return resetPromise;
-        resetPromise = resetPendingCartPayment(orderId).catch(() => null);
-        return resetPromise;
-    };
+    }
+
     function onLeaveReset() {
-        void requestLeaveReset();
+        stopLeaveReset();
+        // Keep the idle legacy abandon command bound to the session that opened this form.
+        if (writing || !view.contains(owner) || !isCurrentSession(context.session) || !context.session.token) return;
+        const body = new FormData();
+        body.append('order_id', orderId);
+        const apiUrl = window.__APP_CONFIG__?.apiUrl || '/api';
+        void fetch(`${apiUrl}/miniapp.php?actions=payment_reset`, {
+            method: 'POST', headers: { Authorization: `Bearer ${context.session.token}` }, body, keepalive: true,
+        }).catch(() => {});
     }
 
     window.addEventListener('hashchange', onLeaveReset);
     window.addEventListener('pagehide', onLeaveReset);
 
-    view.querySelectorAll('.copy-btn-cart').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const txt = btn.dataset.copy || '';
-            const ok = await copyToClipboard(txt);
-            toast(ok ? 'کپی شد' : 'خطا در کپی', ok ? 'success' : 'error');
-            hapticImpact('light');
-        });
-    });
-
-    view.querySelectorAll('.copy-btn-amount').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const txt = String(btn.dataset.copy || '');
-            const ok = await copyToClipboard(txt);
-            toast(ok ? 'مبلغ به ریال کپی شد' : 'خطا در کپی', ok ? 'success' : 'error');
-            hapticImpact('light');
-        });
-    });
-
-    if (isVerifyPayment(d)) {
-        wireVerify(view, d, {
-            successHref: successCta.href,
-            successLabel: successCta.label,
-            rootView: opts.rootView,
-            purchaseUsername: opts.purchaseUsername,
-            onSuccess,
-        });
+    function checkSession() {
+        if (context.current()) return true;
+        stopLeaveReset();
+        if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
     }
 
-    const $file = view.querySelector('#receipt-file');
-    const $pick = view.querySelector('#receipt-pick');
-    const $preview = view.querySelector('#receipt-preview');
-    const $previewImg = view.querySelector('#receipt-preview-img');
-    const $submit = view.querySelector('#receipt-submit');
-    if (!$file || !$pick) return stopLeaveReset;
+    view.querySelectorAll('.copy-btn-cart, .copy-btn-amount').forEach(button => {
+        button.addEventListener('click', async () => {
+            if (!checkSession()) return;
+            const copied = await copyToClipboard(button.dataset.copy || '');
+            if (checkSession()) toast(copied ? 'کپی شد' : 'کپی ممکن نیست', copied ? 'success' : 'error', 3000);
+        });
+    });
 
-    $pick.addEventListener('click', () => $file.click());
-
-    $file.addEventListener('change', async () => {
-        const file = $file.files && $file.files[0];
+    submit.disabled = true;
+    pick.addEventListener('click', () => { if (!writing && checkSession()) input.click(); });
+    input.addEventListener('change', async () => {
+        if (writing || !checkSession()) return;
+        const file = input.files[0];
+        previewFile = null;
+        submit.disabled = true;
+        preview.classList.add('hidden');
+        image.removeAttribute('src');
         if (!file) return;
-        if (file.size > 8 * 1024 * 1024) {
-            toast('حجم فایل نباید بیشتر از 8 مگابایت باشد', 'error', 4000);
-            $file.value = '';
+        if (!validCardImage(file)) {
+            input.value = '';
+            toast('یک تصویر معتبر تا حجم ۸ مگابایت انتخاب کنید.', 'warn', 4000);
             return;
         }
         try {
-            $previewImg.src = await blobToDataUrl(file);
-            $preview.classList.remove('hidden');
+            const url = await blobToDataUrl(file);
+            if (!checkSession() || input.files[0] !== file || writing) return;
+            previewFile = file;
+            image.src = url;
+            preview.classList.remove('hidden');
+            submit.disabled = false;
         } catch (_) {
-            toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
+            if (checkSession() && input.files[0] === file) toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
         }
     });
 
-    $submit.addEventListener('click', async () => {
-        const file = $file.files && $file.files[0];
-        if (!file) {
-            toast('ابتدا عکس رسید را انتخاب کنید', 'warn');
+    submit.addEventListener('click', async () => {
+        if (writing || !checkSession() || !previewFile || input.files[0] !== previewFile) return;
+        const body = receiptForm(orderId, previewFile, opts.cardEvidence);
+        if (!body) {
+            toast('تصویر معتبر کارت و چهار رقم آخر را بررسی کنید.', 'warn', 4000);
             return;
         }
-
-        const $label = $submit.querySelector('.receipt-submit-label');
-        const oldLabel = $label.textContent;
-        $submit.disabled = true;
-        $pick.disabled = true;
-        $label.textContent = 'در حال ارسال…';
-
+        writing = true;
+        submit.disabled = true;
+        pick.disabled = true;
+        submit.querySelector('.receipt-submit-label').textContent = 'در حال ارسال…';
+        // Once the receipt is dispatched, abandon must not issue an overlapping reset.
+        stopLeaveReset();
+        let envelope;
         try {
-            const fd = new FormData();
-            fd.append('order_id', d.order_id);
-            fd.append('photo', file);
-            const cardPhoto = typeof opts.card_photo === 'function' ? opts.card_photo() : opts.card_photo;
-            const cardLast4 = typeof opts.card_last4 === 'function' ? opts.card_last4() : opts.card_last4;
-            if (cardPhoto) fd.append('card_photo', cardPhoto);
-            if (cardLast4) fd.append('card_last4', String(cardLast4));
-
-
-            const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-            const tok = getToken();
-            const res = await fetch(`${apiUrl}/miniapp.php?actions=payment_receipt`, {
-                method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + (tok || '') },
-                body: fd,
-            });
-            let envelope = null;
-            try { envelope = await res.json(); } catch (_) {}
-            if (!res.ok || !envelope || !envelope.status) {
-                const msg = (envelope && envelope.msg) || `Upload failed (${res.status})`;
-                throw new Error(msg);
-            }
-
-            hapticNotify('success');
-            stopLeaveReset();
-
-
-            const serverMsg = (envelope.obj && envelope.obj.message) || '';
-            const bodyText = serverMsg || successText;
-
-            const $result = view.querySelector('#pay-result-host');
-            if ($result) {
-                $result.innerHTML = paymentResultHtml({ tone: 'receipt', title: 'رسیدت با موفقیت ارسال شد', text: bodyText, orderId: d.order_id, actions: [{ href: successCta.href, label: successCta.label }, { href: '#/', label: 'خانه' }] });
-
-
-                const $form = view.querySelector('#pay-form-host');
-                if ($form) $form.innerHTML = '';
-            }
-            if (onSuccess && !isVerifyPayment(d)) {
-                try { onSuccess(envelope); } catch (_) {  }
-            }
-        } catch (err) {
-            hapticNotify('error');
-            toast(err.message || 'خطا در ارسال رسید', 'error', 5000);
-            $submit.disabled = false;
-            $pick.disabled = false;
-            $label.textContent = oldLabel;
+            envelope = await postCardForm('payment_receipt', body, context, orderId);
+        } catch (_) {
+            if (checkSession()) showRecovery(host, orderId, 'نتیجهٔ ارسال رسید مشخص نیست', 'ابتدا وضعیت همین پرداخت را بررسی کنید.');
+            return;
         }
+        if (!checkSession()) return;
+        hapticNotify('success');
+        const text = opts.successText || 'رسید برای بررسی ارسال شد. نتیجهٔ پرداخت جداگانه بررسی می‌شود.';
+        host.innerHTML = paymentResultHtml({
+            tone: 'receipt', title: 'رسیدت با موفقیت ارسال شد', text, orderId,
+            actions: [{ href: successCta.href, label: successCta.label }, { href: '#/', label: 'خانه' }],
+        });
+        const form = view.querySelector('#pay-form-host');
+        if (form) form.innerHTML = '';
+        opts.onSuccess?.(envelope);
     });
-
     return stopLeaveReset;
 }
-
 
 let _gatewayWatchModulePromise = null;
 function loadGatewayWatch() {
@@ -625,75 +572,68 @@ function renderCardSelectStep(d) {
 }
 
 function wireCardSelectStep(view, d, opts) {
-    let selectedLast4 = null;
-    const $continueBtn = view.querySelector('#cv-continue-btn');
+    const host = view.querySelector('#pay-result-host');
+    const owner = host.querySelector('#card-select-zone');
+    const context = paymentContext(owner);
+    const orderId = paymentOrderId(d.order_id);
+    const next = owner.querySelector('#cv-continue-btn');
+    const newCard = owner.querySelector('#cv-new-card-btn');
+    const choices = [...owner.querySelectorAll('.cv-select-btn')];
+    let selectedLast4 = '';
+    let writing = false;
+    const checkSession = () => {
+        if (context.current()) return true;
+        if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
+    };
 
-    view.querySelectorAll('.cv-select-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            view.querySelectorAll('.cv-select-btn').forEach(b => {
-                b.querySelector('.cv-radio').textContent = '◯';
-                b.style.borderColor = '';
-                b.style.color = '';
-            });
-            btn.querySelector('.cv-radio').textContent = '✓';
-            view.querySelectorAll('.cv-select-btn').forEach(card => card.setAttribute('aria-pressed', card === btn ? 'true' : 'false'));
-            btn.style.borderColor = 'var(--accent)';
-            btn.style.color = 'var(--accent)';
-            selectedLast4 = btn.dataset.last4;
-            if ($continueBtn) {
-                $continueBtn.disabled = false;
-                $continueBtn.style.opacity = '1';
+    for (const button of choices) {
+        button.addEventListener('click', () => {
+            if (writing || !checkSession() || !/^\d{4}$/.test(button.dataset.last4)) return;
+            for (const choice of choices) {
+                const selected = choice === button;
+                choice.setAttribute('aria-pressed', String(selected));
+                choice.querySelector('.cv-radio').textContent = selected ? '✓' : '◯';
+                choice.style.borderColor = selected ? 'var(--accent)' : '';
             }
+            selectedLast4 = button.dataset.last4;
+            next.disabled = false;
+            next.style.opacity = '1';
             hapticImpact('light');
         });
+    }
+
+    next.addEventListener('click', async () => {
+        if (writing || !selectedLast4 || !orderId || !checkSession()) return;
+        writing = true;
+        [next, newCard, ...choices].forEach(button => { button.disabled = true; });
+        next.querySelector('span').textContent = 'در حال پردازش…';
+        const last4 = selectedLast4;
+        const body = new FormData();
+        body.append('order_id', orderId);
+        body.append('last4', last4);
+        let response;
+        try {
+            response = await postCardForm('card_select', body, context, orderId);
+            if (response.obj.used_last4 !== last4) throw new Error('Card selection outcome unavailable');
+        } catch (_) {
+            if (checkSession()) showRecovery(host, orderId, 'نتیجهٔ انتخاب کارت مشخص نیست', 'ابتدا وضعیت همین پرداخت را بررسی کنید.');
+            return;
+        }
+        if (!checkSession()) return;
+        hapticNotify('success');
+        const cardData = { ...d, ...response.obj, card_verify_required: false };
+        host.innerHTML = renderCardToCard(cardData);
+        wireCardToCard(view, cardData, { ...opts, cardEvidence: () => ({ last4 }) });
+        focusCardHeading(host);
     });
 
-    if ($continueBtn) {
-        $continueBtn.addEventListener('click', async () => {
-            if (!selectedLast4) return;
-            $continueBtn.disabled = true;
-            $continueBtn.style.opacity = '.45';
-            const $span = $continueBtn.querySelector('span');
-            const oldLabel = $span ? $span.textContent : '';
-            if ($span) $span.textContent = 'در حال پردازش…';
-            try {
-                const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-                const fd = new FormData();
-                fd.append('order_id', d.order_id);
-                fd.append('last4', selectedLast4);
-                const res = await fetch(`${apiUrl}/miniapp.php?actions=card_select`, {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + (getToken() || '') },
-                    body: fd,
-                });
-                let envelope = null;
-                try { envelope = await res.json(); } catch (_) {}
-                if (!res.ok || !envelope || !envelope.status) {
-                    throw new Error((envelope && envelope.msg) || `خطا (${res.status})`);
-                }
-                hapticNotify('success');
-                const cardData = { ...d, ...envelope.obj, card_verify_required: false };
-                const $result = view.querySelector('#pay-result-host');
-                $result.innerHTML = renderCardToCard(cardData);
-                wireCardToCard(view, cardData, { ...opts, card_last4: selectedLast4 });
-            } catch (err) {
-                hapticNotify('error');
-                toast(err.message || 'خطا در انتخاب کارت', 'error', 5000);
-                $continueBtn.disabled = false;
-                $continueBtn.style.opacity = '1';
-                if ($span) $span.textContent = oldLabel;
-            }
-        });
-    }
-
-    const $newBtn = view.querySelector('#cv-new-card-btn');
-    if ($newBtn) {
-        $newBtn.addEventListener('click', () => {
-            const $result = view.querySelector('#pay-result-host');
-            $result.innerHTML = renderCardVerifyStep(d);
-            wireCardVerifyStep(view, d, opts);
-        });
-    }
+    newCard.addEventListener('click', () => {
+        if (writing || !checkSession()) return;
+        host.innerHTML = renderCardVerifyStep(d);
+        wireCardVerifyStep(view, d, opts);
+        focusCardHeading(host);
+    });
 }
 
 function renderCardVerifyStep(d) {
@@ -746,57 +686,80 @@ function renderCardVerifyStep(d) {
         </div>`;
 }
 
-function wireCardVerifyStep(view, d, opts) {
-    const $file = view.querySelector('#card-photo-file');
-    const $drop = view.querySelector('#card-photo-drop');
-    const $last4Input = view.querySelector('#card-last4-input');
-    const $cardDest = view.querySelector('#card-dest-section');
-    if (!$file || !$last4Input || !$cardDest) return;
-    $drop?.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            $file.click();
-        }
-    });
-    let receiptWired = false;
+function focusCardHeading(host) {
+    const heading = host.querySelector('h3');
+    if (heading) {
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+    }
+}
 
-    function checkReveal() {
-        const last4 = $last4Input.value.trim();
-        const hasPhoto = $file.files && $file.files[0];
-        if (/^\d{4}$/.test(last4) && hasPhoto) {
-            $cardDest.classList.remove('hidden');
-            if (!receiptWired) {
-                receiptWired = true;
-                wireCardToCard(view, d, {
-                    ...opts,
-                    card_photo: () => $file.files && $file.files[0],
-                    card_last4: () => $last4Input.value.trim(),
-                });
-            }
+function wireCardVerifyStep(view, d, opts) {
+    const host = view.querySelector('#pay-result-host');
+    const owner = host.querySelector('#card-verify-zone');
+    const input = owner.querySelector('#card-photo-file');
+    const drop = owner.querySelector('#card-photo-drop');
+    const last4Input = owner.querySelector('#card-last4-input');
+    const destination = owner.querySelector('#card-dest-section');
+    const context = paymentContext(owner);
+    const initialPrompt = drop.innerHTML;
+    let photo = null;
+    let receiptWired = false;
+    const checkSession = () => {
+        if (context.current()) return true;
+        if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
+    };
+    const cardEvidence = () => {
+        const last4 = last4Input.value.trim();
+        return context.current() && photo && input.files[0] === photo && /^\d{4}$/.test(last4) ? { photo, last4 } : null;
+    };
+
+    function syncDestination() {
+        const ready = Boolean(cardEvidence());
+        destination.classList.toggle('hidden', !ready);
+        if (ready && !receiptWired) {
+            receiptWired = true;
+            wireCardToCard(view, d, { ...opts, cardEvidence });
         }
     }
-
-    if ($drop) $drop.addEventListener('click', () => $file.click());
-    $file.addEventListener('change', async () => {
-        const file = $file.files && $file.files[0];
+    function openPicker() { if (checkSession()) input.click(); }
+    drop.addEventListener('click', openPicker);
+    drop.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openPicker();
+        }
+    });
+    input.addEventListener('change', async () => {
+        if (!checkSession()) return;
+        const file = input.files[0];
+        photo = null;
+        drop.innerHTML = initialPrompt;
+        syncDestination();
         if (!file) return;
-        if (file.size > 8 * 1024 * 1024) {
-            toast('حجم فایل نباید بیشتر از ۸ مگابایت باشد', 'error', 4000);
-            $file.value = '';
+        if (!validCardImage(file)) {
+            input.value = '';
+            toast('یک تصویر معتبر تا حجم ۸ مگابایت انتخاب کنید.', 'warn', 4000);
             return;
         }
         try {
-            const dataUrl = await blobToDataUrl(file);
-            $drop.innerHTML = `<img src="${dataUrl}" style="width:100%;max-height:220px;border-radius:8px;object-fit:contain;display:block" /><p style="margin:8px 0 0;font-size:12px;color:#4caf50;font-weight:600">✅ عکس کارت انتخاب شد — برای تغییر کلیک کنید</p>`;
+            const url = await blobToDataUrl(file);
+            if (!checkSession() || input.files[0] !== file) return;
+            const image = document.createElement('img');
+            image.src = url;
+            image.alt = 'پیش‌نمایش تصویر کارت';
+            image.style.cssText = 'width:100%;max-height:220px;object-fit:contain;display:block';
+            const label = document.createElement('span');
+            label.textContent = 'تصویر کارت انتخاب شد. برای تغییر، دوباره انتخاب کنید.';
+            drop.replaceChildren(image, label);
+            photo = file;
+            syncDestination();
         } catch (_) {
-            toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
-            return;
+            if (checkSession() && input.files[0] === file) toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
         }
-        $drop.style.padding = '12px';
-        $drop.style.borderColor = '#4caf50';
-        checkReveal();
     });
-    $last4Input.addEventListener('input', checkReveal);
+    last4Input.addEventListener('input', () => { if (checkSession()) syncDestination(); });
 }
 
 export function handleInitResult(view, methodId, obj, opts = {}) {
@@ -866,6 +829,10 @@ export function handleInitResult(view, methodId, obj, opts = {}) {
 
     if (obj.kind === 'carttocart') {
         if ($form) $form.innerHTML = '';
+        if (!paymentOrderId(obj.order_id)) {
+            showRecovery($result, '', 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را از حساب بررسی کنید.');
+            return;
+        }
         if (obj.card_verify_required) {
             if (Array.isArray(obj.verified_cards) && obj.verified_cards.length) {
                 $result.innerHTML = renderCardSelectStep(obj);
@@ -874,10 +841,11 @@ export function handleInitResult(view, methodId, obj, opts = {}) {
                 $result.innerHTML = renderCardVerifyStep(obj);
                 wireCardVerifyStep(view, obj, opts);
             }
-            return;
+        } else {
+            $result.innerHTML = renderCardToCard(obj);
+            wireCardToCard(view, obj, opts);
         }
-        $result.innerHTML = renderCardToCard(obj);
-        wireCardToCard(view, obj, opts);
+        focusCardHeading($result);
         return;
     }
 
