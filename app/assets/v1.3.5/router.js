@@ -8,7 +8,7 @@ import { recharge as rechargePage } from './pages/recharge.js?v=0.0.76';
 import { escapeHtml } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
 import { methodLabel, handleInitResult, renderCardToCard } from './payment-ui.js?v=0.0.77';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId, mountSpecializedPayment, paymentContext } from './card-verify.js?v=0.0.9';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, mountSpecializedPayment, mountCryptoContinuation, paymentContext } from './card-verify.js?v=0.0.9';
 import { call } from './api.js?v=0.0.53';
 import { getSession, isCurrentSession } from './state.js';
 
@@ -22,7 +22,7 @@ function loadWatchPage() {
     return _watchModulePromise;
 }
 
-function watchOutcome(view, orderId, outcome, refresh, focus = true, resumeCard) {
+function watchOutcome(view, orderId, outcome, refresh, focus = true, continuation) {
     const { kind, title, text, receipt, flow, href } = outcome;
     const succeeded = ['ready', 'applied', 'recharged'].includes(kind);
     const closed = ['canceled', 'expired', 'rejected'].includes(kind);
@@ -40,7 +40,7 @@ function watchOutcome(view, orderId, outcome, refresh, focus = true, resumeCard)
             ${orderId ? `<div class="payment-result-tracking"><span>کد پیگیری پرداخت</span><bdi>${escapeHtml(orderId)}</bdi></div>` : ''}
             <div class="payment-result-actions">
                 ${href ? `<a href="${escapeHtml(href)}" class="btn btn-primary" data-ready-service>مشاهدهٔ همین اشتراک</a>` : ''}
-                ${resumeCard ? '<button type="button" class="btn btn-primary" data-resume-card>ادامهٔ پرداخت کارت‌به‌کارت</button>' : ''}
+                ${continuation ? `<button type="button" class="btn btn-primary" ${continuation.attribute}>${escapeHtml(continuation.label)}</button>` : ''}
                 ${retry ? '<button type="button" class="btn btn-primary" data-refresh-payment>بررسی دوباره</button>' : ''}
                 ${closed && recharge ? '<a href="#/recharge" class="btn btn-ghost">تلاش مجدد</a>' : ''}
                 <a href="#/account" class="btn btn-ghost">${accountLabel}</a>
@@ -49,7 +49,7 @@ function watchOutcome(view, orderId, outcome, refresh, focus = true, resumeCard)
             </div>
         </article>`;
     view.querySelector('[data-refresh-payment]')?.addEventListener('click', refresh, { once: true });
-    view.querySelector('[data-resume-card]')?.addEventListener('click', resumeCard, { once: true });
+    if (continuation) view.querySelector(`[${continuation.attribute}]`).addEventListener('click', continuation.open, { once: true });
     const serviceLink = view.querySelector('[data-ready-service]');
     if (serviceLink) {
         const session = getSession();
@@ -85,6 +85,7 @@ async function watchResumePage(view, encodedOrderId) {
     view.innerHTML = '<p class="journey-status" role="status">در حال دریافت وضعیت پرداخت…</p>';
     let status;
     let describePayment;
+    let offlineCryptoContinuation;
     try {
         const [response, presentation] = await Promise.all([
             call('payment_status', { params: { order_id: orderId } }),
@@ -93,6 +94,7 @@ async function watchResumePage(view, encodedOrderId) {
         if (!isCurrent()) return sessionChanged();
         status = response?.obj;
         describePayment = presentation.describePayment;
+        offlineCryptoContinuation = presentation.offlineCryptoContinuation;
     } catch (_) {
         if (!isCurrent()) return sessionChanged();
         watchOutcome(view, orderId, { kind: 'unavailable', title: 'وضعیت پرداخت در دسترس نیست',
@@ -100,6 +102,30 @@ async function watchResumePage(view, encodedOrderId) {
         return;
     }
     const outcome = describePayment(status, orderId);
+    const crypto = offlineCryptoContinuation(status, orderId);
+    if (crypto?.action && ['waiting', 'rejected'].includes(outcome.kind)) {
+        const source = paymentContext(view);
+        let cleanup;
+        watchOutcome(view, orderId, outcome, refresh, true, {
+            attribute: 'data-resume-crypto',
+            label: crypto.action === 'receipt' ? 'ارسال تصویر رسید' : status.payment_status === 'Unpaid' ? 'ثبت هش تراکنش' : 'ارسال هش جدید',
+            open: async () => {
+                if (!isCurrent()) return sessionChanged();
+                try {
+                    cleanup = await mountCryptoContinuation(view, status, source);
+                    if (!isCurrent()) sessionChanged();
+                } catch (_) {
+                    if (isCurrent()) watchOutcome(view, orderId, { kind: 'unavailable', title: 'ادامهٔ پرداخت ممکن نشد',
+                        text: 'وضعیت همین پرداخت را دوباره بررسی کنید.' }, refresh);
+                }
+            },
+        });
+        return () => cleanup?.();
+    }
+    if (crypto?.receiptReceived) {
+        watchOutcome(view, orderId, outcome, refresh);
+        return;
+    }
     if (!['waiting', 'settling', 'receipt'].includes(outcome.kind) || status.read_only === true) {
         watchOutcome(view, orderId, outcome, refresh);
         return;
@@ -134,7 +160,9 @@ async function watchResumePage(view, encodedOrderId) {
                     text: 'پیش از هر اقدام، وضعیت همین پرداخت را بررسی کنید.' }, refresh);
             }
         }
-        watchOutcome(view, orderId, outcome, refresh, true, resumeCard);
+        watchOutcome(view, orderId, outcome, refresh, true, {
+            attribute: 'data-resume-card', label: 'ادامهٔ پرداخت کارت‌به‌کارت', open: resumeCard,
+        });
         return;
     }
 

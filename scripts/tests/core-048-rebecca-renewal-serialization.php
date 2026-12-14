@@ -144,6 +144,10 @@ try {
         'Fresh observation projects the original ID from one read under the service lease.');
     core043Check(SubscriptionInvoice::savePanelSnapshot($pdo, $current, $applied) === 'disabled'
         && core045Invoice($pdo, 'typed-renewal')['Status'] === 'disabled', 'An old cached snapshot cannot undo that projection.');
+    $fixture->clearCalls();
+    $stalePresentation = SubscriptionInvoice::stagedPresentation($pdo, $current, $panel);
+    core043Check($stalePresentation === ['live' => null, 'invoice_status' => 'disabled'] && $fixture->calls() === [],
+        'The stale presentation returns the current persisted status without reopening the earlier provider view.');
     echo "CORE-048 renewal serialization passed\n";
 } finally {
     $fixture->stop();

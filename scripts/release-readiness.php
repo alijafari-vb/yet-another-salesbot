@@ -28,8 +28,8 @@ from trusted independent sources. Missing evidence is reported explicitly.
 --operator-checklist adds offline observations and unverified target gates for manual review.
 --maintenance-plan-stdin reads one bounded read-only claims plan from stdin.
 Its observations remain unverified operator input and cannot change target gates.
---staging-rehearsal-stdin accepts rehearsal report formats v1 through v3 as unverified operator input.
-V3 displays bounded signed data restore and prior-code evidence for the disposable rollback profile.
+--staging-rehearsal-stdin accepts rehearsal report formats v1 through v4 as unverified operator input.
+V3 displays bounded rollback evidence. V4 displays installed authentication and access checks.
 
 Exit 0: offline evidence verified, manual review required.
 Exit 1: evidence missing, unverified or mismatched.

@@ -74,6 +74,16 @@ final class RebeccaInventoryAdoption
             && (int) $row['has_actor'] === 1 && $row['adopted_at'] !== '0';
     }
 
+    public static function provenance(array $markers, ?string $subscription, string $code, ?string $id): array
+    {
+        if ($markers['state'] !== 'ready') return ['state' => 'unverified', 'at' => null];
+        $row = $markers['markers'][$subscription] ?? null;
+        if ($row === null) return ['state' => $subscription === null ? 'unverified' : 'absent', 'at' => null];
+        return $id !== null && self::markerMatches($row, $code, $id)
+            ? ['state' => 'observed', 'at' => $row['adopted_at']]
+            : ['state' => 'conflict', 'at' => null];
+    }
+
     private static function schema(PDO $pdo): string
     {
         $stmt = $pdo->prepare('SELECT t.ENGINE, c.COLUMN_NAME, c.DATA_TYPE, c.CHARACTER_MAXIMUM_LENGTH, c.COLLATION_NAME,

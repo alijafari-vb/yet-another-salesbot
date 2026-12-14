@@ -50,7 +50,7 @@ function inventorySame(mixed $actual, mixed $expected, string $test): void
 function inventoryDb(): InventoryFixturePdo
 {
     $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
-    if (!preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]+;)?dbname=faoxima_plat_(?:031_rebecca_inventory|032_rebecca_claim_review)(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn)) {
+    if (!preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]+;)?dbname=faoxima_plat_(?:031_rebecca_inventory|032_rebecca_claim_review|036_rebecca_effect_review)(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn)) {
         throw new RuntimeException('Use an empty disposable loopback inventory fixture database.');
     }
     return new InventoryFixturePdo($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '',
@@ -111,6 +111,7 @@ function inventorySeed(PDO $pdo, string $origin): void
     }
     $pdo->exec("CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY, Service_location VARCHAR(255), username VARCHAR(70),
         Status VARCHAR(20), bottype VARCHAR(20), user_info TEXT, name_product VARCHAR(70), time_sell VARCHAR(30), price_product VARCHAR(200),
+        id_user VARCHAR(40) DEFAULT '1010', notifctions TEXT,
         KEY idx_invoice_location (Service_location)) $charset");
     $invoice = $pdo->prepare('INSERT INTO invoice (id_invoice,Service_location,username,Status,bottype,user_info)
         VALUES (?, ?, ?, ?, ?, ?)');

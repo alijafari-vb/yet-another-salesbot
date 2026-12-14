@@ -85,6 +85,8 @@ try {
     rel045Cli($entry, ['--execute'], $work, $env, 2, 'rejected', 'explicit_candidate_and_schema_required');
     rel045Cli($entry, ['--installed-only', '--installation-only'], $work, $env, 2, 'rejected', 'invalid_options');
     rel045Cli($entry, ['--rollback-only', '--installed-only'], $work, $env, 2, 'rejected', 'invalid_options');
+    rel045Cli($entry, ['--authenticated-only', '--rollback-only'], $work, $env, 2, 'rejected', 'invalid_options');
+    rel045Cli($entry, ['--authenticated-only', '--schema=' . REL045_ANCHOR], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--rollback-only', '--schema=' . REL045_ANCHOR], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--schema=orders'], $work, $env, 2, 'rejected', 'disposable_schema_required');
     rel045Cli($entry, ['--candidate=DO_NOT_ECHO;touch'], $work, $env, 2, 'rejected', 'candidate_sha_required');

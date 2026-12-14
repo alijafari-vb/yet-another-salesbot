@@ -374,6 +374,50 @@ try {
             && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
             'Reject a successful rollback report with missing, partial or contradictory evidence.');
     }
+    $auth = $installed;
+    $auth['format'] = 'yasb-v1-staging-rehearsal-v4';
+    $auth['profile'] = 'authenticated_only';
+    $auth['authentication'] = [
+        'entrypoints' => ['/api/verify.php', '/api/miniapp.php', '/panel/login.php', '/panel/logout.php'],
+        'init_data' => 'verified', 'bearer' => 'hashed_session_lookup', 'admin_session' => 'rotated_and_revoked',
+        'denials' => ['tampered_init_data', 'expired_init_data', 'foreign_bot', 'missing_bearer', 'tampered_bearer',
+            'expired_bearer', 'foreign_owner', 'anonymous_admin', 'bad_password', 'login_csrf', 'old_session',
+                'wrong_role', 'invalid_csrf', 'cross_session_csrf', 'foreign_origin', 'logged_out'],
+        'replays' => ['purchase', 'renewal', 'manual_receipt'], 'no_denied_effects' => true,
+        'auth_ms' => 413.08, 'untrusted_note' => 'SECRET_DIAGNOSTIC',
+    ];
+    releaseEvidenceWrite($planFile, json_encode($auth, JSON_THROW_ON_ERROR));
+    [$exit, $withAuth, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    $view = json_decode($withAuth, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    $observation = $view['supplied_staging_rehearsal'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $observation['profile'] === 'authenticated_only'
+        && $observation['authentication']['admin_session'] === 'rotated_and_revoked'
+        && $observation['authentication']['no_denied_effects'] === true
+        && $observation['provenance'] === 'unverified_operator_input' && $view['target'] === $checklist['target']
+        && !str_contains($withAuth, 'SECRET_DIAGNOSTIC'), 'Accept bounded installed authentication evidence without changing target gates.');
+    foreach ([
+        ['authentication' => null],
+        ['profile' => 'installed_only'],
+        ['authentication' => array_replace($auth['authentication'], ['no_denied_effects' => false])],
+        ['authentication' => array_replace($auth['authentication'], ['entrypoints' => ['/fixture-admin']])],
+        ['authentication' => array_replace($auth['authentication'], ['replays' => []])],
+    ] as $contradiction) {
+        releaseEvidenceWrite($planFile, json_encode(array_replace($auth, $contradiction), JSON_THROW_ON_ERROR));
+        [$exit, $invalid, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        releaseEvidenceAssert($exit === 2 && $error === ''
+            && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
+            'Reject contradictory authentication evidence.');
+    }
+    $auth['checks']['installed_workflow'] = ['state' => 'unavailable', 'exit' => null, 'ms' => null];
+    $auth['installed_workflow'] = null;
+    $auth['authentication'] = null;
+    releaseEvidenceWrite($planFile, json_encode($auth, JSON_THROW_ON_ERROR));
+    [$exit, $unavailableAuth, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    $view = json_decode($unavailableAuth, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $view['target'] === $checklist['target']
+        && $view['supplied_staging_rehearsal']['checks']['installed_workflow']['state'] === 'unavailable'
+        && array_key_exists('authentication', $view['supplied_staging_rehearsal'])
+        && $view['supplied_staging_rehearsal']['authentication'] === null, 'Preserve an unavailable authentication check without claiming evidence.');
     [$exit, $invalidStdin, $error] = releaseEvidenceCli($work, 'release-readiness.php',
         [...$stagingArgs, '--maintenance-plan-stdin'], [], $planFile);
     releaseEvidenceAssert($exit === 2 && $error === ''

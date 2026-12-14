@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
+use Faoxima\Payments\Crypto\ManualCrypto;
 use Throwable;
 
 final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
@@ -51,8 +52,9 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::notFound('Payment not found');
         }
 
+        $offlineCrypto = ($report['Payment_Method'] ?? '') === ManualCrypto::METHOD;
         $readOnly = $sbvView === null && !self::canContinueInMiniApp($report);
-        if (!$readOnly) {
+        if (!$readOnly && !$offlineCrypto) {
             [$report, $sbvView] = $this->refreshStatusReport($orderId, $rxPayCacheKey, $report, $sbvView);
         }
 
@@ -271,6 +273,9 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
             'gateway_url'      => $rialitGatewayUrl ?: ($tetraminatorGatewayUrl ?: (trim((string)($report['tronado_payment_url'] ?? '')) ?: ($tonpayGatewayUrl ?: (trim((string)($report['cubepay_payment_link'] ?? '')) ?: (trim((string)($report['blupal_payment_link'] ?? '')) ?: (trim((string)($report['atlaspay_payment_url'] ?? '')) ?: (trim((string)($report['tetrapay_payment_link'] ?? '')) ?: $abangatewayUrl))))))),
         ];
 
+        if ($offlineCrypto && !$readOnly) {
+            $payload['crypto_resume_v1'] = ManualCrypto::miniAppContinuation($report);
+        }
         \Faoxima\Api\Runtime\Response::ok($payload);
     }
 
@@ -293,21 +298,31 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
                 $rxPayDecoded = json_decode($rxPayCached, true);
                 if (is_array($rxPayDecoded)
                     && (string) ($rxPayDecoded['id_order'] ?? '') === $orderId
-                    && (string) ($rxPayDecoded['id_user'] ?? '') === (string) $this->user['id']) {
+                    && (string) ($rxPayDecoded['id_user'] ?? '') === (string) $this->user['id']
+                    && ($rxPayDecoded['Payment_Method'] ?? '') !== ManualCrypto::METHOD) {
                     $report = $rxPayDecoded;
                 }
             }
         }
 
-        $sbvView = method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_public_view') ? \Faoxima\Payments\Receipts\ReceiptOrders::publicView(\Faoxima\Api\Runtime\Db::pdo(), $orderId) : null;
         if ($report === null) {
             $report = \Faoxima\Api\Runtime\Db::fetchOne(
-                'SELECT * FROM Payment_report WHERE id_order = :o AND id_user = :u LIMIT 1',
+                "SELECT p.* FROM Payment_report p WHERE p.id_order = :o AND p.id_user = :u
+                   AND (NOT (p.Payment_Method <=> 'arze digital offline') OR NOT EXISTS (
+                       SELECT 1 FROM Payment_report d WHERE d.id_order = p.id_order AND d.id <> p.id
+                   )) LIMIT 1",
                 [
                     ':o' => $orderId,
                     ':u' => (string)$this->user['id'],
                 ]
             );
+            if (($report['Payment_Method'] ?? '') === ManualCrypto::METHOD) {
+                // A cached pending row can outlive a recorded receipt or other terminal result.
+                if ((string) $report['id_order'] !== $orderId || (string) $report['id_user'] !== (string) $this->user['id']) {
+                    return [null, null];
+                }
+                return [$report, null];
+            }
             if (is_array($report) && method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_is_active') && \Faoxima\Core\Cache\RedisCache::rx_redis_is_active()) {
                 $rxPayEncoded = json_encode($report, JSON_UNESCAPED_UNICODE);
                 if ($rxPayEncoded !== false) {
@@ -315,6 +330,8 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
                 }
             }
         }
+        $sbvView = $report !== null && method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_public_view')
+            ? \Faoxima\Payments\Receipts\ReceiptOrders::publicView(\Faoxima\Api\Runtime\Db::pdo(), $orderId) : null;
         return [$report, $sbvView];
     }
 

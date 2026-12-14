@@ -2,7 +2,7 @@ import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, toast } from '../utils.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, isDesktopPlatform, showConfirm } from '../telegram.js?v=0.0.52';
-import { describePayment } from '../pending-payment-view.js?v=3';
+import { describePayment, OFFLINE_CRYPTO_METHOD } from '../pending-payment-view.js?v=3';
 import { paymentContext, showPaymentOutcome, showRecovery } from '../card-verify.js?v=0.0.9';
 
 export function specializedGateway(view, orderId, flow, cleanup) {
@@ -202,7 +202,8 @@ export function startGatewayWatch(view, opts) {
     function consumeResumed(obj) {
         if (!resumed) return false;
         const result = describePayment(obj, orderId, flow);
-        if (obj.read_only === true || !['settling', 'processing', 'waiting', 'receipt'].includes(result.kind)) {
+        if (obj.read_only === true || (obj.method === OFFLINE_CRYPTO_METHOD && result.kind === 'receipt')
+            || !['settling', 'processing', 'waiting', 'receipt'].includes(result.kind)) {
             endResumed(result);
         } else if (result.receipt || obj.payment_status === 'paid') {
             seenPaid = true;

@@ -91,7 +91,8 @@ final class ReleaseReadiness
     private static function stagingObservation(array $input): ?array
     {
         $format = $input['format'] ?? null;
-        if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2', 'yasb-v1-staging-rehearsal-v3'], true)
+        if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2', 'yasb-v1-staging-rehearsal-v3',
+            'yasb-v1-staging-rehearsal-v4'], true)
             || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
             || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
@@ -99,10 +100,15 @@ final class ReleaseReadiness
         }
         $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';
         $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3';
+        $hasAuthentication = $format === 'yasb-v1-staging-rehearsal-v4';
         $profile = $input['profile'] ?? null;
         $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
         if ($hasWorkflow) {
-            $profiles = $hasRollback ? ['rollback_only'] : ['full', 'installed_only', 'installation_only'];
+            $profiles = match (true) {
+                $hasRollback => ['rollback_only'],
+                $hasAuthentication => ['authenticated_only'],
+                default => ['full', 'installed_only', 'installation_only'],
+            };
             if (!in_array($profile, $profiles, true)) {
                 return null;
             }
@@ -154,6 +160,17 @@ final class ReleaseReadiness
                 return null;
             }
         }
+        $authentication = null;
+        if ($hasAuthentication) {
+            $authentication = $input['authentication'] ?? null;
+            if ($workflow !== null) {
+                if (!is_array($authentication) || ($authentication = self::installedAuthenticationObservation($authentication)) === null) {
+                    return null;
+                }
+            } elseif ($authentication !== null) {
+                return null;
+            }
+        }
         $rollback = null;
         if ($hasRollback) {
             $check = $states['installed_rollback']['state'];
@@ -181,7 +198,29 @@ final class ReleaseReadiness
         if ($hasWorkflow) {
             $observed += ['profile' => $profile, 'installed_workflow' => $workflow];
         }
-        return $hasRollback ? $observed + ['installed_rollback' => $rollback] : $observed;
+        if ($hasRollback) {
+            $observed['installed_rollback'] = $rollback;
+        }
+        return $hasAuthentication ? $observed + ['authentication' => $authentication] : $observed;
+    }
+
+    private static function installedAuthenticationObservation(array $authentication): ?array
+    {
+        $expected = [
+            'entrypoints' => ['/api/verify.php', '/api/miniapp.php', '/panel/login.php', '/panel/logout.php'],
+            'init_data' => 'verified', 'bearer' => 'hashed_session_lookup', 'admin_session' => 'rotated_and_revoked',
+            'denials' => ['tampered_init_data', 'expired_init_data', 'foreign_bot', 'missing_bearer', 'tampered_bearer',
+                'expired_bearer', 'foreign_owner', 'anonymous_admin', 'bad_password', 'login_csrf', 'old_session',
+                'wrong_role', 'invalid_csrf', 'cross_session_csrf', 'foreign_origin', 'logged_out'],
+            'replays' => ['purchase', 'renewal', 'manual_receipt'], 'no_denied_effects' => true,
+        ];
+        foreach ($expected as $field => $value) {
+            if (($authentication[$field] ?? null) !== $value) {
+                return null;
+            }
+        }
+        return self::rehearsalTime($authentication['auth_ms'] ?? null)
+            ? $expected + ['auth_ms' => $authentication['auth_ms']] : null;
     }
 
     private static function installedRollbackObservation(array $rollback, string $check): ?array
@@ -215,6 +254,12 @@ final class ReleaseReadiness
                 return null;
             }
             $expected[$field] = $rollback[$field];
+        }
+        if (array_key_exists('authenticated_entrypoint', $rollback)) {
+            if ($rollback['authenticated_entrypoint'] !== '/api/miniapp.php') {
+                return null;
+            }
+            $expected['authenticated_entrypoint'] = '/api/miniapp.php';
         }
         return $expected;
     }

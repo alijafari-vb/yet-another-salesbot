@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesPeople as People;
+use Faoxima\Admin\Reporting\RebeccaInventory;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Pagination;
 
@@ -64,6 +65,7 @@ $flash = $_SESSION['fx_people_flash'] ?? null;
 unset($_SESSION['fx_people_flash']);
 $ready = false;
 $person = $order = $preview = $reconciliation = null;
+$identityReview = null;
 $rows = $subscriptions = $orders = $reviewRows = [];
 $personId = $orderId = $review = $search = '';
 $filter = 'all';
@@ -220,6 +222,7 @@ try {
                 if ($order === null) {
                     throw new DomainException('not_found');
                 }
+                if ($order['state'] !== null) $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['order_id']);
             } else {
                 $subscriptionPage = $pageNumber('subscriptions_page');
                 $orderPage = $pageNumber('orders_page');
@@ -428,6 +431,7 @@ $title = match (true) {
                 <p class="aw-notice"><?= $e(ManualSales::AMOUNT_REVIEW_REQUIRED) ?></p>
             <?php endif; ?>
             <?php if ($canOpenOrder($order)): ?><p><a class="btn btn-outline" href="<?= $e($legacy(['order' => $order['order_id']])) ?>">مشاهدهٔ سفارش و سوابق مالی</a></p><?php endif; ?>
+            <?php if ($identityReview !== null): ?><p><a class="btn btn-outline" href="<?= $e($identityReview) ?>">بازبینی هویت و عملیات ربکا</a></p><?php endif; ?>
         </section>
     <?php elseif ($person !== null): ?>
         <section class="aw-card" aria-labelledby="person-title">

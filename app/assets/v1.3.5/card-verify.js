@@ -55,7 +55,7 @@ export function watchHref(orderId) {
     return `#/watch/${encodeURIComponent(orderId)}`;
 }
 
-function wireStatusLink(link, onCurrent) {
+export function wireStatusLink(link, onCurrent) {
     link.addEventListener('click', event => {
         if (!onCurrent()) {
             event.preventDefault();
@@ -88,6 +88,13 @@ export async function mountSpecializedPayment(host, payment, flow, source) {
         if (source.current() && host.isConnected) showRecovery(host, orderId,
             'صفحهٔ پرداخت در دسترس نیست', 'وضعیت همین پرداخت را بررسی کنید.');
     }
+}
+
+export async function mountCryptoContinuation(host, status, source) {
+    if (!source.current() || !host.isConnected || !paymentOrderId(status.order_id)) return;
+    const module = await import('./pages/crypto-offline.js?v=7');
+    if (!source.current() || !host.isConnected) return;
+    return module.renderCryptoOffline(host, { resumedStatus: status });
 }
 
 export function paymentContext(anchor) {
@@ -344,7 +351,7 @@ function createTracker(orderId, context, opts) {
     return stop;
 }
 
-function resultHtml(orderId, outcome) {
+function resultHtml(orderId, outcome, reviewSamePayment) {
     const { kind, title, text, receipt, href, flow } = outcome;
     const success = ['ready', 'applied', 'recharged'].includes(kind);
     return paymentResultHtml({
@@ -352,21 +359,21 @@ function resultHtml(orderId, outcome) {
         title, text: [receipt, text].filter(Boolean).join(' '), orderId,
         actions: [
             ...(href ? [{ href, label: 'مشاهدهٔ همین اشتراک' }] : []),
+            ...(reviewSamePayment && !success ? [{ href: watchHref(orderId), label: 'بررسی همین پرداخت' }] : []),
             ...(!href && flow && flow !== 'recharge' ? [{ href: '#/services', label: 'اشتراک‌های من' }] : []),
             { href: '#/account?payments=1', label: 'پیگیری پرداخت‌ها' },
         ],
     });
 }
 
-export function showPaymentOutcome(host, orderId, outcome, context) {
-    host.innerHTML = resultHtml(orderId, outcome);
+export function showPaymentOutcome(host, orderId, outcome, context, reviewSamePayment = false) {
+    host.innerHTML = resultHtml(orderId, outcome, reviewSamePayment);
     const heading = host.querySelector('h2, h3');
     if (heading) {
         heading.tabIndex = -1;
         heading.focus({ preventScroll: true });
     }
-    const link = host.querySelector('a[href^="#/services/"]');
-    if (link) wireStatusLink(link, () => {
+    for (const link of host.querySelectorAll('a[href^="#/services/"], a[href^="#/watch/"]')) wireStatusLink(link, () => {
         if (context.current()) return true;
         if (context.mounted()) showRecovery(host, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
         return false;

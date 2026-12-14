@@ -49,6 +49,10 @@ function core046PaymentState(PDO $pdo, string $ref): array
     return $read->fetch(PDO::FETCH_ASSOC);
 }
 
+if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) {
+    return;
+}
+
 $pdo = core045Db('upstream_recovery', '046');
 $fixture = new Core041RebeccaFixture();
 try {
