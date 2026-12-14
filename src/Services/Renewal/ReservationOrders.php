@@ -5,6 +5,9 @@ namespace Faoxima\Services\Renewal;
 use PDO;
 use PDOException;
 use Throwable;
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
 final class ReservationOrders
 {
@@ -94,7 +97,74 @@ final class ReservationOrders
         ];
     }
 
-    public static function reservationRegister($runtimePdo, array $a): array
+    public static function reservationRegister($runtimePdo, array $a, ?string $lease = null): array
+    {
+        $pdo = $runtimePdo;
+        if ($pdo instanceof PDO && isset($a['name_panel'])) {
+            try {
+                $invoice = empty($a['id_invoice']) || !isset($a['id_user'], $a['username']) ? null
+                    : SubscriptionInvoice::find($pdo, (string) $a['id_user'], $a['username'], (string) $a['id_invoice']);
+                $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    $ref = (string) ($a['payment_ref'] ?? '');
+                    $source = (string) ($a['fulfillment']['source'] ?? '');
+                    // This existing admin-web route already holds the token encoded in its server-side reference.
+                    if ($lease === null && $source === 'admin' && !empty($a['fulfillment']['admin_web'])
+                        && preg_match('/\Aweb-admin:([0-9a-f]{32})\z/D', $ref, $match)) {
+                        $lease = $match[1];
+                    }
+                    return ReservationStore::withExistingSchema($pdo,
+                        static fn (): array => $claim->withInvoiceWriter($invoice,
+                            static fn (array $current): array => self::registerStaged($pdo, $a, $current, $claim, $source, $ref), $lease));
+                }
+                if (isset($a['fulfillment']['_rebecca']) || RebeccaAccountClaims::stagedPanel($pdo, $a['name_panel'])) {
+                    return ['ok' => false, 'code' => 'rebecca_claim_unverified'];
+                }
+            } catch (Throwable) {
+                return ['ok' => false, 'code' => 'rebecca_claim_unverified'];
+            }
+        }
+        return self::registerRow($runtimePdo, $a);
+    }
+
+    private static function registerStaged(PDO $pdo, array $a, array $invoice, RebeccaAccountClaims $claim, string $source, string $ref): array
+    {
+        $proof = $claim->invoiceEvidence($invoice);
+        $metadata = $a['fulfillment'] ?? [];
+        if ($ref === '' || strlen($ref) > 191 || $a['name_panel'] !== $invoice['Service_location']
+            || $a['code_panel'] !== $claim->panelCode() || $a['service_key'] !== ReservationStore::serviceKey($invoice['id_invoice'], '', '')
+            || !SubscriptionInvoice::canExtend($invoice) || (isset($metadata['_rebecca']) && $metadata['_rebecca'] !== $proof)
+            || (isset($metadata['admin_web']) && ($metadata['admin_web']['panel_id'] ?? null) !== $proof['id'])) {
+            return ['ok' => false, 'code' => 'rebecca_claim_unverified'];
+        }
+        $owned = ProviderRenewal::stagedOwned($pdo, $invoice, $proof, ['source' => $source, 'ref' => $ref]);
+        $read = $pdo->prepare('SELECT * FROM queued_renewal WHERE payment_ref=? LIMIT 2');
+        $read->execute([$ref]);
+        $matches = $read->fetchAll(PDO::FETCH_ASSOC);
+        if (count($matches) > 1) {
+            return ['ok' => false, 'code' => 'rebecca_claim_unverified'];
+        }
+        $existing = $matches[0] ?? null;
+        if ($existing !== null) {
+            $saved = Claims::decode($existing['fulfillment']);
+            if ($existing['payment_ref'] !== $ref || $existing['service_key'] !== $a['service_key']
+                || ($saved['_rebecca'] ?? null) !== $proof || ($saved['source'] ?? null) !== $source
+                || ($saved['_renewal_source_record'] ?? $owned) !== $owned) {
+                return ['ok' => false, 'code' => 'rebecca_claim_unverified'];
+            }
+            $owned = $owned === null ? null : $owned + ['queue' => $existing['id']];
+        }
+        if ($owned === null || SubscriptionInvoice::stagedPending($pdo, $invoice, $owned) !== null) {
+            return ['ok' => false, 'code' => 'renewal_in_progress'];
+        }
+        if ($existing === null && !isset($metadata['_rebecca']) && $claim->invoiceUser($invoice)['status'] === 'disabled') {
+            return ['ok' => false, 'code' => 'admin_blocked'];
+        }
+        $a['fulfillment'] = ['_rebecca' => $proof, '_rebecca_provider_id' => $proof['id'], '_renewal_source_record' => $owned] + $metadata;
+        return self::registerRow($pdo, $a);
+    }
+
+    private static function registerRow($runtimePdo, array $a): array
     {
         $pdo = $runtimePdo;
         if (!($pdo instanceof PDO) || !\Faoxima\Services\Renewal\ReservationStore::ensureSchema($runtimePdo)) {

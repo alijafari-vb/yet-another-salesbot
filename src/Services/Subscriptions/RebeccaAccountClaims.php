@@ -286,6 +286,12 @@ final class RebeccaAccountClaims
         }
     }
 
+    public function requireInvoiceWriter(array $invoice, string $lease, array $evidence): void
+    {
+        $this->requireInvoiceEvidence($invoice, $evidence);
+        $this->requireWriterLease([self::INVOICE, $evidence['invoice'], $invoice['username'], $evidence['id']], $lease);
+    }
+
     public static function exactTerms(array $live, array $fields): bool
     {
         foreach ($fields as $field => $expected) {
@@ -422,24 +428,9 @@ final class RebeccaAccountClaims
     }
 
     /** Unsettled upstream attempts retain ownership until their existing journals resolve. */
-    public function unresolvedInvoiceEffects(array $invoice, ?string $reference = null): bool
+    public function panelCode(): string
     {
-        // The renewal driver checks its exact renewal op_id independently.
-        $owned = ['renewal_already_checked' => true];
-        $pending = SubscriptionInvoice::stagedPending($this->pdo, $invoice, $owned);
-        if ($pending === null || $reference === null || $reference === '') {
-            return $pending !== null;
-        }
-        // The older driver supplies a bare reference. A match in one journal
-        // must never also exempt a competing record in another journal.
-        $exclusion = match ($pending) {
-            'service' => ['wallet' => $reference],
-            'payment' => ['payment' => $reference],
-            'manual sale' => ['manual' => $reference],
-            'queue' => preg_match('/\Areservation:([1-9][0-9]*)\z/D', $reference, $matches) ? ['queue' => $matches[1]] : [],
-            default => [],
-        };
-        return $exclusion === [] || SubscriptionInvoice::stagedPending($this->pdo, $invoice, $owned + $exclusion) !== null;
+        return $this->panel['code_panel'];
     }
 
     /** Reuse the service history journal for an explicit status change or credential rotation. */

@@ -106,13 +106,7 @@ final class ServiceMonitor
     private function persistProviderState(array $data, array $invoice): array
     {
         if (isset($data['claim'])) {
-            return $data['claim']->withInvoiceWriter($invoice, function (array $current) use ($data): array {
-                $live = $data['claim']->invoiceUser($current);
-                $data['userData'] = $this->stagedMonitorData($live);
-                $data['userData']['status'] = SubscriptionStatus::providerState($data['userData'], time());
-                SubscriptionInvoice::savePanelSnapshot($this->pdo, $current, $data['userData']);
-                return $data;
-            });
+            return $data;
         }
         $data['userData']['status'] = SubscriptionStatus::providerState($data['userData'], time());
         $data['userData'] = ServiceSearch::preservePanelUserId($invoice, $data['userData']);
@@ -181,10 +175,14 @@ final class ServiceMonitor
             if ($claim === null) {
                 $userData = $this->Panel->DataUser($invoice['Service_location'], $username, 'links', (string) $invoice['id_invoice']);
             } else {
-                $userData = $claim->withInvoiceWriter($invoice,
-                    static fn (array $current): array => $claim->invoiceUser($current, SubscriptionCleanup::pendingAttempt($current) !== null));
-                if (($userData['http_code'] ?? null) !== 404) {
-                    $userData = $this->stagedMonitorData($userData);
+                if (SubscriptionCleanup::pendingAttempt($invoice) !== null) {
+                    // The cleanup worker owns this journal and takes a fresh observation under its own lease.
+                    $userData = ['status' => 'Unsuccessful'];
+                } else {
+                    $userData = SubscriptionInvoice::observeStagedSnapshot($this->pdo, $invoice, $claim);
+                    if ($userData === null) {
+                        return null;
+                    }
                 }
             }
         } catch (\Throwable) {
@@ -205,14 +203,6 @@ final class ServiceMonitor
             'userData' => $userData,
             'claim' => $claim,
         ];
-    }
-
-    private function stagedMonitorData(array $live): array
-    {
-        $live['expire'] ??= 0;
-        $live['data_limit'] ??= 0;
-        $live['data_limit_reset'] = $live['data_limit_reset_strategy'] ?? null;
-        return $live;
     }
 
     private function getServiceLabel($invoice, $username)

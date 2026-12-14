@@ -144,7 +144,6 @@ final class SubscriptionInvoice
         $value = 'IF(JSON_VALID(value),value,NULL)';
         $localInvoice = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT($value,'$._rebecca.invoice')),
             JSON_UNQUOTE(JSON_EXTRACT($value,'$.invoice_id')), JSON_UNQUOTE(JSON_EXTRACT($value,'$.invoice')))";
-        $walletRef = "JSON_UNQUOTE(JSON_EXTRACT($value,'$.operation_id'))";
         $queueStates = ReservationStore::unresolvedSql() . ",'uncertain','manual_review'";
         $checks = [
             ['refund', "SELECT 1 FROM cancel_service WHERE BINARY id_invoice=? AND status IN ('waiting','processing')
@@ -153,8 +152,7 @@ final class SubscriptionInvoice
                 AND type IN ('wallet_renewal','extra_user','extra_time_user','extra_not_user','change_location','transfertouser',
                     'subscription_status','subscription_rotate')
                 AND (BINARY $localInvoice=? OR ($localInvoice IS NULL AND BINARY id_user=? AND BINARY username=?))
-                AND id<>? AND NOT (type='wallet_renewal' AND BINARY $walletRef <=> ?)
-                LIMIT 1", [$id, $invoice['id_user'], $invoice['username'], $owned['service'] ?? 0, $owned['wallet'] ?? '']],
+                AND id<>? LIMIT 1", [$id, $invoice['id_user'], $invoice['username'], $owned['service'] ?? 0]],
             ['payment', "SELECT 1 FROM payment_fulfillment WHERE state IN ('applying','reconciling','manual_review')
                 AND BINARY id_order<>?
                 AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice'))=?
@@ -172,9 +170,6 @@ final class SubscriptionInvoice
         ];
         foreach ($checks as $check) {
             [$kind, $sql, $params, $optional] = $check + [3 => false];
-            if ($kind === 'renewal' && !empty($owned['renewal_already_checked'])) {
-                continue;
-            }
             if (self::hasJournalRow($pdo, $sql, $params, $optional)) {
                 return $kind;
             }
@@ -299,6 +294,45 @@ final class SubscriptionInvoice
 
     public static function savePanelSnapshot(PDO $pdo, array $invoice, array $panelData, bool $usageOnly = false, bool $preserveStatus = false): string
     {
+        if (ServiceSearch::cachedPanelUserId($invoice) !== null || isset($panelData['panel_user_id'])) {
+            try {
+                // Cached observations in other entry points carry no held service lease.
+                if (RebeccaAccountClaims::forInvoice($pdo, $invoice) !== null) {
+                    $current = self::find($pdo, (string) $invoice['id_user'], $invoice['username'], (string) $invoice['id_invoice']);
+                    return $current !== null && $current['Service_location'] === $invoice['Service_location']
+                        ? $current['Status'] : $invoice['Status'];
+                }
+            } catch (\Throwable) {
+                return $invoice['Status'];
+            }
+        }
+        return self::storePanelSnapshot($pdo, $invoice, $panelData, $usageOnly, $preserveStatus);
+    }
+
+    /** Observe and store the same by-ID result under one writer lease. */
+    public static function observeStagedSnapshot(PDO $pdo, array $invoice, RebeccaAccountClaims $claim): ?array
+    {
+        return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $invoice, $claim): ?array {
+            if ($current['Status'] !== $invoice['Status'] || self::stagedPending($pdo, $current) !== null) {
+                return null;
+            }
+            $proof = $claim->invoiceEvidence($current);
+            $live = $claim->invoiceUser($current);
+            if (($live['paused_by'] ?? '') === 'credit') {
+                return $live;
+            }
+            $claim->requireInvoiceWriter($current, $lease, $proof);
+            $live['expire'] ??= 0;
+            $live['data_limit'] ??= 0;
+            $live['data_limit_reset'] = $live['data_limit_reset_strategy'] ?? null;
+            $live['status'] = SubscriptionStatus::providerState($live, time());
+            $expected = SubscriptionStatus::observed($current['Status'], $live['status']);
+            return self::storePanelSnapshot($pdo, $current, $live, false, false) === $expected ? $live : null;
+        });
+    }
+
+    private static function storePanelSnapshot(PDO $pdo, array $invoice, array $panelData, bool $usageOnly, bool $preserveStatus): string
+    {
         $current = $invoice['Status'];
         if (($panelData['username'] ?? $invoice['username']) !== $invoice['username']
             || !isset($panelData['status']) || $panelData['status'] === 'Unsuccessful') {
@@ -311,17 +345,6 @@ final class SubscriptionInvoice
         }
         $panelData['status'] = SubscriptionStatus::providerState($panelData, time());
         $status = $preserveStatus ? $current : SubscriptionStatus::observed($current, $panelData['status']);
-        if ($status !== $current && $knownId !== null) {
-            try {
-                $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
-                if ($claim !== null && ($claim->invoiceEvidence($invoice)['id'] !== $liveId
-                    || self::stagedPending($pdo, $invoice) !== null)) {
-                    return $current;
-                }
-            } catch (\Throwable) {
-                return $current;
-            }
-        }
         $panelData = ServiceSearch::preservePanelUserId($invoice, $panelData);
         $cached = json_decode((string) ($invoice['user_info'] ?? ''), true);
         $cached = is_array($cached) && ($cached['username'] ?? $invoice['username']) === $invoice['username'] ? $cached : [];

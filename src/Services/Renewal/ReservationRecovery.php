@@ -198,22 +198,30 @@ final class ReservationRecovery
             return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $op,
                 $opId, $id, $target, $proof, $claim, $back): array {
                 $claim->requireInvoiceEvidence($current, $proof);
-                $owned = ['renewal' => $opId];
-                if (in_array($op['source'], ['wallet', 'miniapp'], true)) {
-                    $owned['wallet'] = (string) $op['ref'];
-                }
-                if (SubscriptionInvoice::stagedPending($pdo, $current, $owned) !== null) {
+                $options = ['source' => $op['source'], 'ref' => (string) $op['ref']];
+                $owned = ProviderRenewal::stagedOwned($pdo, $current, $proof, $options);
+                if ($owned === null || (isset($target['_renewal_source_record']) && $target['_renewal_source_record'] !== $owned)
+                    || SubscriptionInvoice::stagedPending($pdo, $current, $owned + ['renewal' => $opId]) !== null) {
                     return $back('rebecca_recovery_effect_pending');
                 }
-                $result = $provider->applyStoredRenewalPlan($current['Service_location'], $current['username'], $target, [
+                $result = $provider->applyStoredRenewalPlan($current['Service_location'], $current['username'], $target, $options + [
                     'lock_owner' => $lease, 'service_key' => $op['service_key'], 'op_id' => $opId, 'resume' => true,
-                    'source' => $op['source'], 'ref' => (string) $op['ref'], 'method' => (string) $op['method'],
+                    'method' => (string) $op['method'],
                     'id_invoice' => $id, 'id_user' => $current['id_user'], '_rebecca' => $proof,
                 ]);
                 if (empty($result['rx_renewal']['verified'])) {
                     return $back('rebecca_recovery_postcondition_pending');
                 }
-                self::renewalOpSyncInvoiceName($op, $target);
+                $name = trim((string) ($target['rx_product_name'] ?? ''));
+                if ($name !== '' && $name !== $current['name_product']) {
+                    $claim->requireInvoiceWriter($current, $lease, $proof);
+                    $update = $pdo->prepare('UPDATE invoice SET name_product=? WHERE BINARY id_invoice=? AND BINARY id_user=?
+                        AND BINARY username=? AND BINARY Service_location=? AND BINARY name_product <=> ?');
+                    $update->execute([$name, $id, $current['id_user'], $current['username'], $current['Service_location'], $current['name_product']]);
+                    if ($update->rowCount() === 1) {
+                        \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+                    }
+                }
                 return ['op_id' => $opId, 'outcome' => 'verified', 'op' => $op, 'after' => $result['rx_renewal']['after']];
             });
         } finally {
