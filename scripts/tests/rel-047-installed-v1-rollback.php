@@ -173,7 +173,7 @@ function rel047ProbeTrigger(PDO $pdo): void
 }
 
 function rel047Rehearse(string $root, string $work, array $env, array $installer, array $runtime, PDO $admin, string $peer,
-    array &$databases, array &$accounts): array
+    array &$databases, array &$accounts, array &$priorEvidence): array
 {
     $started = hrtime(true);
     $unavailable = static fn (string $code): array => ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => $code];
@@ -195,6 +195,8 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         $log = @file_get_contents("$work/install/error_log", false, null, 0, 262144);
         if ($triggers === [] && $settings === ['binary_log' => '1', 'trusted' => '0']
             && is_string($log) && preg_match('/\[table\.php activity setup\].*\b1419\b/', $log) === 1) {
+            rehearsalRequire(!file_exists("$work/prior") && !file_exists("$work/rollback.sql")
+                && !file_exists("$work/rollback.zip"), 'rollback_prerequisite_after_artifact');
             return [$unavailable('rollback_mysql_trigger_privilege_1419'), null];
         }
         throw new RehearsalStop('rollback_trigger_inventory_incomplete');
@@ -203,15 +205,17 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         'rollback_trigger_definer_mismatch');
 
     $source = "$work/source";
-    $priorResult = rehearsalProcess(['/usr/bin/git', '-C', $root, 'merge-base', '--is-ancestor', V1_PRIOR_REVISION, 'HEAD'], $work, $env, 10);
-    $prior = $priorResult['exit'] === 0;
-    if ($prior) {
-        rehearsalArchive($root, "$work/prior", V1_PRIOR_REVISION, $env,
-            ['src', 'lib', 'vendor', 'config.php', 'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version']);
-    }
+    require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
+    $prior = rel049StagePrior($root, $work, $env, $priorEvidence['requested']);
     $preparation = rel047Worker($source, $work, $env, $runtime, '--prepare-rollback', 'prepared');
     rehearsalRequire($preparation === ['authenticated_entrypoint' => '/api/miniapp.php'], 'rollback_authenticated_preparation');
     $before = rel047Snapshot($pdo);
+    if ($prior['state'] === 'verified') {
+        $providerBefore = hash_file('sha256', "$work/provider.json");
+        $prior['compatibility_ms'] = rel049ProbePrior($source, $work, $env, $runtime);
+        rehearsalRequire($providerBefore !== false && $providerBefore === hash_file('sha256', "$work/provider.json")
+            && rel047Snapshot($pdo) === $before, 'rollback_prior_probe_changed_state');
+    }
     $GLOBALS['logFilePath'] = "$work/rollback-backup.log";
     $observer = rehearsalDb($runtime['name'], $runtime['username'], $runtime['password']);
     $hiddenDump = "$work/hidden.sql";
@@ -267,10 +271,11 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     rehearsalRequire($restored['triggers'] === $before['triggers'], 'rollback_restored_trigger_parity');
     rel047ProbeTrigger($destination);
     $restoreMs = round((hrtime(true) - $restoreStarted) / 1e6, 1);
-    $recovery = rel047Worker($source, $work, $env, $targetRuntime, $prior ? '--resume-prior' : '--resume-candidate', 'resumed');
+    $usesPrior = $prior['state'] === 'verified';
+    $recovery = rel047Worker($source, $work, $env, $targetRuntime, $usesPrior ? '--resume-prior' : '--resume-candidate', 'resumed');
     $evidence = [
-        'data_restore' => 'verified', 'code_rollback' => $prior ? 'verified' : 'unavailable',
-        'prior_revision' => $prior ? V1_PRIOR_REVISION : null, 'tables' => 94, 'triggers' => count($triggers),
+        'data_restore' => 'verified', 'code_rollback' => $usesPrior ? 'verified' : 'unavailable',
+        'prior_revision' => $usesPrior ? V1_PRIOR_REVISION : null, 'tables' => 94, 'triggers' => count($triggers),
         'rows_compared' => array_sum(array_column($before['data'], 'count')),
         'signature_verified' => true, 'update_failure_detected' => true, 'schema_parity' => true,
         'data_parity' => true, 'trigger_parity' => true, 'trigger_events' => 1,
@@ -278,8 +283,9 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         'negative_controls' => ['signature', 'definer', 'collation', 'trigger_visibility', 'partial_update'],
         'artifact_bytes' => $size, 'backup_ms' => $backupMs, 'update_ms' => $update['ms'], 'restore_ms' => $restoreMs,
     ];
-    return [$prior ? ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $started) / 1e6, 1), 'code' => 'verified']
-        : $unavailable('rollback_prior_revision_unavailable'), $evidence];
+    $priorEvidence = $prior;
+    return [$usesPrior ? ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $started) / 1e6, 1), 'code' => 'verified']
+        : $unavailable($prior['code']), $evidence];
 }
 
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
@@ -295,26 +301,37 @@ try {
     $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
         'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
     $run = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--rollback-only',
-        '--schema=' . V1_ROLLBACK_ANCHOR, '--candidate=' . trim($head['stdout'])], $root, $env, 130);
+        '--schema=' . V1_ROLLBACK_ANCHOR, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION], $root, $env, 130);
     echo $run['stdout'];
     $report = json_decode($run['stdout'], true, 20);
     rehearsalRequire($run['exit'] === 1 && ($report['status'] ?? null) === 'incomplete'
         && ($report['cleanup']['status'] ?? null) === 'complete'
         && ($report['checks']['installed_workflow']['state'] ?? null) === 'passed', 'rollback_fixture_execution');
+    rehearsalRequire(($report['format'] ?? null) === 'yasb-v1-staging-rehearsal-v5', 'rollback_fixture_format');
+    $prior = $report['prior_revision_evidence'];
+    rehearsalRequire($prior['requested'] === V1_PRIOR_REVISION, 'rollback_fixture_pin');
     $result = $report['checks']['installed_rollback'];
     if ($result['code'] === 'rollback_mysql_trigger_privilege_1419') {
         rehearsalRequire(($report['engine']['family'] ?? null) === 'mysql' && $result['state'] === 'unavailable'
-            && $report['installed_rollback'] === null && $report['cleanup']['databases_removed'] === 1, 'rollback_restricted_control');
+            && $report['installed_rollback'] === null && $prior['state'] === 'not_run'
+            && $report['cleanup'] === ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 2],
+            'rollback_restricted_control');
     } else {
+        require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
+        $selection = rel049PriorSelection($root, $root, $env, V1_PRIOR_REVISION);
         $evidence = $report['installed_rollback'];
         rehearsalRequire(($evidence['data_restore'] ?? null) === 'verified'
             && ($evidence['authenticated_entrypoint'] ?? null) === '/api/miniapp.php'
             && ($evidence['recovery'] ?? null) === ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0]
             && $report['cleanup'] === ['status' => 'complete', 'databases_removed' => 2, 'accounts_removed' => 3]
-            && (($result['state'] === 'passed' && $evidence['code_rollback'] === 'verified'
-                && $evidence['prior_revision'] === V1_PRIOR_REVISION)
-                || ($result['state'] === 'unavailable' && $result['code'] === 'rollback_prior_revision_unavailable'
-                    && $evidence['code_rollback'] === 'unavailable' && $evidence['prior_revision'] === null)),
+            && ($selection === null
+                ? $result['state'] === 'passed' && $evidence['code_rollback'] === 'verified'
+                    && $evidence['prior_revision'] === V1_PRIOR_REVISION && $prior['state'] === 'verified'
+                    && $prior['tree_sha'] === REL049_PRIOR_TREE && $prior['manifest_sha256'] === REL049_PRIOR_MANIFEST
+                    && $prior['files_verified'] === REL049_PRIOR_FILES && isset($prior['compatibility_ms'])
+                : $result['state'] === 'unavailable' && $result['code'] === $selection
+                    && $prior['state'] === 'unavailable' && $prior['code'] === $selection
+                    && $evidence['code_rollback'] === 'unavailable' && $evidence['prior_revision'] === null),
             'rollback_positive_control');
     }
     exit(0);

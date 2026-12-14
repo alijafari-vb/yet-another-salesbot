@@ -3,6 +3,7 @@
 namespace Faoxima\Telegram\Handlers;
 
 use CURLFile;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 
 /**
  * Handler stage. Inherited by value: $ManagePanel, $dataget, $datatextbot, $from_id, $manualDeliveryResult, $message_id, $rxCfgQrDelivery, $telegramRoute, $text, $textbotlang.
@@ -57,10 +58,11 @@ final class ConfigurationDelivery
                 sendmessage($from_id, $textbotlang['users']['stateus']['UserNotFound'], null, 'html');
                 return;
             }
-            if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, $message_id ?? null, $nameloc)) { \Faoxima\Telegram\Navigation\Steps::step('home', $from_id); return; }
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $nameloc, (string) $from_id);
+            if ($credential === null && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, $message_id ?? null, $nameloc)) { \Faoxima\Telegram\Navigation\Steps::step('home', $from_id); return; }
             if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStopIfServicePanelBlocked') && \Faoxima\Services\Fulfillment\StockPresentation::nmStopIfServicePanelBlocked($nameloc, $from_id, null)) return;
             $_configPanelChk = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-            if (is_array($_configPanelChk) && ($_configPanelChk['type'] ?? '') === "Manualsale") {
+            if ($credential === null && is_array($_configPanelChk) && ($_configPanelChk['type'] ?? '') === "Manualsale") {
                 $manualDelivery = \Faoxima\Services\Fulfillment\DeliveryState::manualsaleDelivery($nameloc['username']);
                 $manualFileItems = \Faoxima\Services\Delivery\ServiceDelivery::rxManualsaleFileItems($manualDelivery['items'] ?? []);
                 if (!empty($manualFileItems)) {
@@ -85,7 +87,9 @@ final class ConfigurationDelivery
                 \Faoxima\Telegram\Conversation\OnboardingHelpers::rx_config_deliver_list($from_id, $message_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_select_config_from_list'), \Faoxima\Telegram\Keyboard\LegacyFunctionsHelpers::keyboard_config($manualConfigs, $nameloc['id_invoice']));
                 return;
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            $DataUserOut = $credential === null
+                ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                : ($credential['live'] ?? ['status' => 'Unsuccessful', 'links' => []]);
             if ($DataUserOut['status'] == "Unsuccessful") {
                 $offlinePanel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
                 $offlineKeyboard = json_encode(['inline_keyboard' => [
@@ -134,8 +138,9 @@ final class ConfigurationDelivery
                 sendmessage($from_id, $textbotlang['users']['stateus']['UserNotFound'], null, 'html');
                 return;
             }
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $nameloc, (string) $from_id);
             $_configgetPanelChk = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-            if (is_array($_configgetPanelChk) && ($_configgetPanelChk['type'] ?? '') === "Manualsale") {
+            if ($credential === null && is_array($_configgetPanelChk) && ($_configgetPanelChk['type'] ?? '') === "Manualsale") {
                 $manualDelivery = \Faoxima\Services\Fulfillment\DeliveryState::manualsaleDelivery($nameloc['username']);
                 $manualFileItems = \Faoxima\Services\Delivery\ServiceDelivery::rxManualsaleFileItems($manualDelivery['items'] ?? []);
                 if (!empty($manualFileItems)) {
@@ -167,7 +172,9 @@ final class ConfigurationDelivery
                 sendmessage($from_id, "<code>" . htmlspecialchars($manualConfigs[$dataget[2]], ENT_QUOTES, 'UTF-8') . "</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($manualConfigs[$dataget[2]], \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($manualConfigs[$dataget[2]]), 0, 16)), 'HTML');
                 return;
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            $DataUserOut = $credential === null
+                ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                : ($credential['live'] ?? ['status' => 'Unsuccessful', 'links' => []]);
             $bakinfos = json_encode([
                 'inline_keyboard' => [
                     [
@@ -294,7 +301,7 @@ final class ConfigurationDelivery
                     if (preg_match('/^https?:\/\//i', $allConfigItem)) {
                         $allConfigItem = strtok($allConfigItem, '#');
                     }
-                    sendmessage($from_id, "<code>{$allConfigItem}</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($allConfigItem, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($allConfigItem), 0, 16)), 'HTML');
+                    sendmessage($from_id, $credential === null ? "<code>{$allConfigItem}</code>" : '<code>' . htmlspecialchars($allConfigItem, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($allConfigItem, \Faoxima\Telegram\Support\MessageTemplates::plain('service_btn_copy_config'), null, 'config_copy:' . substr(sha1($allConfigItem), 0, 16)), 'HTML');
                 }
                 return;
             }
@@ -388,7 +395,7 @@ final class ConfigurationDelivery
             if ($qrWantedForConfig) {
                 $qrCode = \Faoxima\Telegram\Support\QrAndKeys::createqrcode($selectedConfig);
                 if ($qrCode === null) {
-                    sendmessage($from_id, "<code>{$selectedConfig}</code>", $selectedConfigCopyKb, 'HTML');
+                    sendmessage($from_id, $credential === null ? "<code>{$selectedConfig}</code>" : '<code>' . htmlspecialchars($selectedConfig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', $selectedConfigCopyKb, 'HTML');
                     sendmessage($from_id, $datatextbot['dyn_errors_qr_too_long'] ?? "❌ ساخت QR کد برای این کانفیگ ممکن نیست — محتوای آن طولانی‌تر از ظرفیت QR کد است. از متن بالا کپی کنید.", null, 'HTML');
                     return;
                 }
@@ -407,7 +414,7 @@ final class ConfigurationDelivery
                 rxSendMediaWithCaption('sendphoto', $photoPayload, null, $rxCfgQrDelivery, true);
                 unlink($urlimage);
             } else {
-                sendmessage($from_id, "<code>{$selectedConfig}</code>", $selectedConfigCopyKb, 'HTML');
+                sendmessage($from_id, $credential === null ? "<code>{$selectedConfig}</code>" : '<code>' . htmlspecialchars($selectedConfig, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', $selectedConfigCopyKb, 'HTML');
             }
             break;
         }

@@ -3,6 +3,7 @@
 namespace Faoxima\Telegram\Handlers;
 
 use CURLFile;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 
 /**
  * Handler stage. Inherited by value: $ManagePanel, $callback_query_id, $dataget, $datatextbot, $from_id, $message_id, $otherreport, $rxQrDelivery, $rxSubQrDelivery, $setting, $telegramRoute, $text, $textbotlang, $textsub.
@@ -61,7 +62,10 @@ final class ServiceDelivery
                 sendmessage($from_id, $datatextbot['dyn_errors_feature_unavailable_short'] ?? "❌ این قابلیت در دسترس نیست.", null, 'html');
                 return;
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $nameloc, (string) $from_id);
+            $DataUserOut = $credential === null
+                ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                : ($credential['live'] ?? ['status' => 'Unsuccessful', 'links' => []]);
             if ($DataUserOut['status'] == "Unsuccessful" || empty($DataUserOut['subscription_url'])) {
                 sendmessage($from_id, $datatextbot['dyn_errors_qr_unavailable'] ?? "❌ امکان دریافت QR Code در حال حاضر وجود ندارد.", null, 'html');
                 return;
@@ -72,7 +76,7 @@ final class ServiceDelivery
             $qrCode = \Faoxima\Telegram\Support\QrAndKeys::createqrcode($subscriptionurl);
             if ($qrCode === null) {
                 sendmessage($from_id, $datatextbot['dyn_errors_qr_too_long'] ?? "❌ ساخت QR کد برای این لینک ممکن نیست — محتوای آن طولانی‌تر از ظرفیت QR کد است. از دکمهٔ کپی/متن بالا استفاده کنید.", null, 'HTML');
-                sendmessage($from_id, "<code>{$subscriptionurl}</code>", \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($subscriptionurl, '📋 کپی لینک اشتراک', null, 'service:' . $nameloc['id_invoice'] . ':copy_subscription'), 'HTML');
+                sendmessage($from_id, '<code>' . htmlspecialchars($subscriptionurl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>', \Faoxima\Telegram\Support\Transport::rx_copy_button_keyboard($subscriptionurl, '📋 کپی لینک اشتراک', null, 'service:' . $nameloc['id_invoice'] . ':copy_subscription'), 'HTML');
                 return;
             }
             file_put_contents($urlimage, $qrCode->getString());
@@ -114,10 +118,11 @@ final class ServiceDelivery
             }
             if (!is_array($nameloc) || (string) ($nameloc['id_user'] ?? '') !== (string) $from_id)
                 return;
-            if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, $message_id ?? null, $nameloc)) { \Faoxima\Telegram\Navigation\Steps::step('home', $from_id); return; }
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $nameloc, (string) $from_id);
+            if ($credential === null && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, $message_id ?? null, $nameloc)) { \Faoxima\Telegram\Navigation\Steps::step('home', $from_id); return; }
             if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStopIfServicePanelBlocked') && \Faoxima\Services\Fulfillment\StockPresentation::nmStopIfServicePanelBlocked($nameloc, $from_id, null)) return;
             $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-            $savedLink = is_array($marzban_list_get)
+            $savedLink = $credential === null && is_array($marzban_list_get)
                 ? \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($nameloc, $marzban_list_get) : '';
             if ($savedLink !== '') {
                 $marzban_list_get = \Faoxima\Services\Delivery\ServiceDelivery::rxPurchaseDeliveryPanel($marzban_list_get, $savedLink);
@@ -126,7 +131,7 @@ final class ServiceDelivery
                 sendmessage($from_id, $datatextbot['dyn_errors_feature_unavailable_short'] ?? "❌ این قابلیت در دسترس نیست.", null, 'html');
                 return;
             }
-            if (($marzban_list_get['type'] ?? '') == "Manualsale") {
+            if ($credential === null && ($marzban_list_get['type'] ?? '') == "Manualsale") {
                 $manualDelivery = \Faoxima\Services\Fulfillment\DeliveryState::manualsaleDelivery($nameloc['username']);
                 if (trim((string) $manualDelivery['sub']) === '') {
                     sendmessage($from_id, $datatextbot['dyn_errors_config_read_error'] ?? "❌  خطا در خواندن اطلاعات کانفیگ با پشتیبانی در ارتباط باشید.", null, 'html');
@@ -148,7 +153,9 @@ final class ServiceDelivery
                 return;
             }
             try {
-                $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+                $DataUserOut = $credential === null
+                    ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                    : ($credential['live'] ?? ['status' => 'Unsuccessful', 'links' => []]);
             } catch (\Throwable $e) {
                 $DataUserOut = ['status' => 'Unsuccessful'];
             }
@@ -288,7 +295,10 @@ final class ServiceDelivery
                 sendmessage($from_id, $textbotlang['users']['stateus']['UserNotFound'], null, 'html');
                 return;
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $nameloc, (string) $from_id);
+            $DataUserOut = $credential === null
+                ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                : ($credential['live'] ?? ['status' => 'Unsuccessful', 'links' => []]);
             if ($DataUserOut['status'] == "Unsuccessful" || !is_array($DataUserOut['links'] ?? null)) {
                 sendmessage($from_id, $datatextbot['dyn_errors_panel_unavailable_dot'] ?? "❌ پنل در دسترس نیست.", null, 'html');
                 return;

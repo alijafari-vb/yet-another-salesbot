@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "batch_id": "BATCH-046",
+  "base": "58b74bc88e9f70ad73e8bfc1feabcd656b7b21b2",
+  "members": [
+    {
+      "task_id": "CORE-050",
+      "pr": 266,
+      "review_base": "58b74bc88e9f70ad73e8bfc1feabcd656b7b21b2",
+      "head": "c620a96eff918a4e1d73deb9a55301e489cfbb28"
+    },
+    {
+      "task_id": "REL-049",
+      "pr": 265,
+      "review_base": "58b74bc88e9f70ad73e8bfc1feabcd656b7b21b2",
+      "head": "66f478c365c55d2b5c006b3796a7d11989344c39"
+    },
+    {
+      "task_id": "PLAT-037",
+      "pr": 264,
+      "review_base": "58b74bc88e9f70ad73e8bfc1feabcd656b7b21b2",
+      "head": "38c5d9c010e222304029f2bd99d893590d86dfc6"
+    }
+  ]
+}

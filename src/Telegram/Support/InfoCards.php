@@ -3,6 +3,10 @@
 namespace Faoxima\Telegram\Support;
 
 use CURLFile;
+use Faoxima\Core\Database\Db;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
+use PDO;
 use Throwable;
 
 final class InfoCards
@@ -55,14 +59,21 @@ final class InfoCards
         }
         global $ManagePanel, $setting;
         try {
-            if (!isset($ManagePanel) || !is_object($ManagePanel) || !method_exists($ManagePanel, 'DataUser')) {
-                return null;
-            }
             $name_panel = is_array($panel_info) ? ($panel_info['name_panel'] ?? '') : '';
             if ($name_panel === '') {
                 return null;
             }
-            $data = @$ManagePanel->DataUser($name_panel, $username_service);
+            $invoice = Db::select('invoice', '*', 'id_invoice', $invoice_id, 'select', ['cache' => false]);
+            if (!is_array($invoice) || (string) $invoice['id_invoice'] !== (string) $invoice_id
+                || (string) $invoice['id_user'] !== (string) $user_id || $invoice['username'] !== $username_service
+                || $invoice['Service_location'] !== $name_panel) {
+                return null;
+            }
+            $credential = RebeccaAccountClaims::credentialObservation($GLOBALS['pdo'] ?? null, $invoice, (string) $user_id);
+            if ($credential === null && (!isset($ManagePanel) || !is_object($ManagePanel) || !method_exists($ManagePanel, 'DataUser'))) {
+                return null;
+            }
+            $data = $credential === null ? @$ManagePanel->DataUser($name_panel, $username_service) : $credential['live'];
             if (!is_array($data) || (isset($data['status']) && $data['status'] === 'Unsuccessful')) {
                 return null;
             }
@@ -184,6 +195,14 @@ final class InfoCards
             }
             $cardPath = self::nm_renderInfoCardForInvoice($panel, $row['username'], $row['id_invoice'], $from_id);
             if ($cardPath === null) {
+                $pdo = $GLOBALS['pdo'] ?? null;
+                $invoice = Db::select('invoice', '*', 'id_invoice', $row['id_invoice'], 'select', ['cache' => false]);
+                if (!$pdo instanceof PDO || !is_array($invoice) || (string) $invoice['id_user'] !== (string) $from_id
+                    || (string) $invoice['id_invoice'] !== (string) $row['id_invoice'] || $invoice['username'] !== $row['username']
+                    || $invoice['Service_location'] !== ($row['Service_location'] ?? null)
+                    || SubscriptionInvoice::usesStagedPresentation($pdo, $invoice, $panel)) {
+                    continue;
+                }
                 if (method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_sendServiceQrFallback')) {
                     global $ManagePanel;
                     $subLink = '';

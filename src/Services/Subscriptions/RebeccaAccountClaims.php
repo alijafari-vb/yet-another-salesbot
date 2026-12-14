@@ -218,6 +218,46 @@ final class RebeccaAccountClaims
         return is_array($row) ? $row : null;
     }
 
+    /** A null return permits legacy delivery. A staged failure contains no credentials. */
+    public static function credentialObservation(?PDO $pdo, array $invoice, string $actor): ?array
+    {
+        $unavailable = ['live' => null];
+        if ($pdo === null || (string) ($invoice['id_user'] ?? '') !== $actor) {
+            return $unavailable;
+        }
+        try {
+            $claim = self::forInvoice($pdo, $invoice);
+            if ($claim === null) {
+                return null;
+            }
+            return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $claim, $invoice, $unavailable): array {
+                if (!in_array($current['Status'], ['active','sendedwarn','end_of_time','end_of_volume','expired','limited',
+                    'on_hold','send_on_hold','disabled','disablebyadmin'], true) || $current['Status'] !== $invoice['Status']
+                    || ($current['subscription_token'] ?? null) !== ($invoice['subscription_token'] ?? null)
+                    || !empty($current['source_panel_code']) || SubscriptionInvoice::hasOpenTransfer($pdo, $current['id_invoice'])
+                    || SubscriptionInvoice::stagedPending($pdo, $current) !== null) {
+                    return $unavailable;
+                }
+                $proof = $claim->invoiceEvidence($current);
+                $live = $claim->presentationUser($current);
+                $claim->requireInvoiceWriter($current, $lease, $proof);
+                $latest = $claim->invoiceRow($current);
+                if ($latest['Status'] !== $current['Status'] || ($latest['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)
+                    || ($live['paused_by'] ?? '') === 'credit') {
+                    return $unavailable;
+                }
+                $live['links'] = Rebecca::rebeccaVerifiedConfigLinks($live['links']);
+                if (!\Faoxima\Services\Delivery\ServiceDelivery::rxValidSubscriptionUrl($live['subscription_url'])) {
+                    $live['subscription_url'] = '';
+                }
+                unset($live['single_config_file']);
+                return ['live' => $live];
+            });
+        } catch (Throwable) {
+            return $unavailable;
+        }
+    }
+
     /** Render from the original authenticated by-ID response without additional alias lookups. */
     public function presentationUser(array $invoice): array
     {
