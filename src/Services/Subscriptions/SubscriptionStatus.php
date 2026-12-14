@@ -125,7 +125,8 @@ final class SubscriptionStatus
             }
             Store::tx($pdo, static function () use ($pdo, $claim, $operation, $current, $localStatus, $id): void {
                 if ($localStatus !== null && $localStatus !== $current['Status']) {
-                    $mark = $pdo->prepare('UPDATE invoice SET Status=? WHERE BINARY id_invoice=? AND BINARY id_user=?
+                    $invalidation = $localStatus === 'active' && array_key_exists('invalidated_at', $current) ? ', invalidated_at=NULL' : '';
+                    $mark = $pdo->prepare('UPDATE invoice SET Status=?' . $invalidation . ' WHERE BINARY id_invoice=? AND BINARY id_user=?
                         AND BINARY Service_location=? AND BINARY username=? AND Status=?');
                     $mark->execute([$localStatus, $id, $current['id_user'], $current['Service_location'], $current['username'], $current['Status']]);
                     if ($mark->rowCount() !== 1) {

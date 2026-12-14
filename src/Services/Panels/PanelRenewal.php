@@ -69,7 +69,7 @@ trait PanelRenewal
         try {
             $staged = $this->renewalRequiresClaim($panel);
             $claim = $staged ? RebeccaAccountClaims::forPanel($pdo, $panel) : null;
-            if ($staged && $claim === null) {
+            if (($staged || isset($rxOptions['_rebecca']) || isset($rxTarget['_rebecca'])) && $claim === null) {
                 return self::claimDenied(true);
             }
         } catch (Throwable) {
@@ -463,6 +463,9 @@ trait PanelRenewal
     {
         global $pdo;
         if (!$this->renewalRequiresClaim($panel)) {
+            if (isset($opts['_rebecca']) || isset($plan['_rebecca']) || isset($plan['_rebecca_provider_id'])) {
+                return self::claimDenied(true);
+            }
             return $this->applyRenewalPlanLocked($panel, $data_user, $invoice, $product, $plan, $opts);
         }
         $entered = false;

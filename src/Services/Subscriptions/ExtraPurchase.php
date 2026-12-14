@@ -34,23 +34,24 @@ final class ExtraPurchase
         ];
     }
 
-    public static function stagedProjection(string $id, string $actor, string $panel, string $kind): array
+    public static function stagedProjection(array $invoice, string $kind): array
     {
         $cycle = $kind === 'time' ? 'time' : 'volume';
         $json = "IF(JSON_VALID(notifctions),notifctions,'{}')";
+        $invalidation = array_key_exists('invalidated_at', $invoice) ? ', invalidated_at=NULL' : '';
         return [
-            "UPDATE invoice SET uuid=NULL, Status='active', notifctions=JSON_SET($json,
+            "UPDATE invoice SET uuid=NULL, Status='active'$invalidation, notifctions=JSON_SET($json,
                 '$.{$cycle}_cycle', CAST(COALESCE(JSON_UNQUOTE(JSON_EXTRACT($json,'$.{$cycle}_cycle')),0) AS UNSIGNED)+1,
                 '$.$cycle', JSON_EXTRACT('false','$'), '$.{$cycle}_report', JSON_EXTRACT('false','$'))
-                WHERE BINARY id_invoice=? AND BINARY id_user=? AND BINARY Service_location=?
+                WHERE BINARY id_invoice=? AND BINARY id_user=? AND BINARY Service_location=? AND BINARY username=?
                 AND Status IN ('active','sendedwarn','end_of_time','end_of_volume','expired','limited','send_on_hold','on_hold')",
-            [$id, $actor, $panel],
+            [$invoice['id_invoice'], $invoice['id_user'], $invoice['Service_location'], $invoice['username']],
         ];
     }
 
-    public static function projectStaged(PDO $pdo, string $id, string $actor, string $panel, string $kind): void
+    public static function projectStaged(PDO $pdo, array $invoice, string $kind): void
     {
-        [$sql, $params] = self::stagedProjection($id, $actor, $panel, $kind);
+        [$sql, $params] = self::stagedProjection($invoice, $kind);
         $pdo->prepare($sql)->execute($params);
     }
 

@@ -201,6 +201,9 @@ final class ServiceExtensions
         $stageLease = null;
         try {
             $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim === null && isset($rxTargetState['_rebecca'])) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
+            }
             if ($claim !== null) {
                 [$nameloc, $stageLease] = $claim->acquireInvoiceWriter($nameloc);
             }
@@ -265,8 +268,7 @@ final class ServiceExtensions
                 [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_volume)],
             ];
             if ($claim !== null) {
-                $statements[] = ExtraPurchase::stagedProjection((string) $nameloc['id_invoice'], (string) $nameloc['id_user'],
-                    $nameloc['Service_location'], 'volume');
+                $statements[] = ExtraPurchase::stagedProjection($nameloc, 'volume');
             }
             $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
                 $pdo, $order_id, $rxToken, ['operation' => 'getextravolumeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_volume, 'target' => $rxTargetState], $statements
@@ -409,6 +411,9 @@ final class ServiceExtensions
         $stageLease = null;
         try {
             $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim === null && isset($rxTargetState['_rebecca'])) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
+            }
             if ($claim !== null) {
                 [$nameloc, $stageLease] = $claim->acquireInvoiceWriter($nameloc);
             }
@@ -475,8 +480,7 @@ final class ServiceExtensions
                 [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_time)],
             ];
             if ($claim !== null) {
-                $statements[] = ExtraPurchase::stagedProjection((string) $nameloc['id_invoice'], (string) $nameloc['id_user'],
-                    $nameloc['Service_location'], 'time');
+                $statements[] = ExtraPurchase::stagedProjection($nameloc, 'time');
             }
             $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
                 $pdo, $order_id, $rxToken, ['operation' => 'getextratimeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_time, 'target' => $rxTargetState], $statements

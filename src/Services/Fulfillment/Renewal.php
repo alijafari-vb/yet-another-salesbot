@@ -84,6 +84,9 @@ final class Renewal
         $stageProof = null;
         try {
             $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim === null && isset($rxTargetState['_rebecca'])) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
+            }
             if ($claim !== null) {
                 if ((string) ($reference['invoice_id'] ?? $service_other['invoice_id'] ?? '') !== $nameloc['id_invoice']) {
                     return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_identity_missing');

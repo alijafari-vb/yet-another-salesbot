@@ -12,28 +12,48 @@ final class ProviderRenewal
 {
     public static function apply($provider, array $panel, array $product, string $username, ?array $target, array $options)
     {
-        if (($panel['type'] ?? '') === 'rebecca') {
-            try {
+        $source = (string) ($options['source'] ?? '');
+        $wallet = in_array($source, ['wallet','miniapp'], true);
+        $rebecca = ($panel['type'] ?? '') === 'rebecca';
+        try {
+            if (!$rebecca && isset($options['_rebecca'])) {
+                return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+            }
+            if ($rebecca || $wallet) {
                 $pdo = Db::getDatabaseConnection();
-                if ($pdo instanceof PDO && RebeccaAccountClaims::available($pdo)) {
-                    $source = (string) ($options['source'] ?? '');
-                    $reference = self::stagedInvoiceReference($pdo, $panel, $username, $options);
-                    if (in_array($source, ['wallet','miniapp','payment'], true)) {
+                if ($pdo instanceof PDO) {
+                    $installed = RebeccaAccountClaims::available($pdo);
+                    $reference = null;
+                    if ($wallet && !$installed) {
+                        try {
+                            $reference = self::stagedInvoiceReference($pdo, $panel, $username, $options, false);
+                        } catch (\PDOException $error) {
+                            if (!in_array($error->getCode(), ['42S02', '42S22'], true)) {
+                                throw $error;
+                            }
+                        }
+                    } elseif ($installed) {
+                        $reference = self::stagedInvoiceReference($pdo, $panel, $username, $options, $rebecca);
+                    }
+                    if ((!$rebecca || !$installed) && $reference !== null) {
+                        return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+                    }
+                    if ($rebecca && $installed && ($wallet || $source === 'payment')) {
                         if ($reference === null || (isset($options['selected_invoice']) && $options['selected_invoice'] !== $reference['invoice'])) {
                             return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
                         }
                         $options['selected_invoice'] = $reference['invoice'];
-                        if ($source !== 'payment') {
+                        if ($wallet) {
                             $options['_rebecca'] = $reference;
                         }
                     }
-                    if (!is_string($options['selected_invoice'] ?? null)) {
+                    if ($rebecca && $installed && !is_string($options['selected_invoice'] ?? null)) {
                         return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
                     }
                 }
-            } catch (Throwable) {
-                return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
             }
+        } catch (Throwable) {
+            return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
         }
         return $provider->extend(
             $panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'],
@@ -41,7 +61,7 @@ final class ProviderRenewal
         );
     }
 
-    private static function stagedInvoiceReference(PDO $pdo, array $panel, string $username, array $options): ?array
+    private static function stagedInvoiceReference(PDO $pdo, array $panel, string $username, array $options, bool $checkPanel): ?array
     {
         $ref = (string) ($options['ref'] ?? '');
         $actor = (string) ($options['id_user'] ?? '');
@@ -54,7 +74,7 @@ final class ProviderRenewal
             $stmt->execute([$actor, $username, $ref]);
             $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
             $order = count($rows) === 1 ? json_decode($rows[0], true) : [];
-            if (($order['panel'] ?? null) !== $panel['name_panel'] || ($order['wallet_state'] ?? null) !== 'dispatching') {
+            if (($checkPanel && ($order['panel'] ?? null) !== $panel['name_panel']) || ($order['wallet_state'] ?? null) !== 'dispatching') {
                 return null;
             }
             $proof = $order['_rebecca'] ?? null;

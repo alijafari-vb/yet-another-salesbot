@@ -254,8 +254,8 @@ final class WalletExtensions
             || (isset($order['amount']) && (float) $order['amount'] !== (float) $amount)) {
             throw new RuntimeException('extension_operation_mismatch');
         }
-        if (RebeccaAccountClaims::available($pdo) && (($panel['type'] ?? '') === 'rebecca'
-            || RebeccaAccountClaims::stagedPanel($pdo, (string) ($order['panel'] ?? '')))) {
+        if (isset($order['_rebecca']) || (RebeccaAccountClaims::available($pdo) && (($panel['type'] ?? '') === 'rebecca'
+            || RebeccaAccountClaims::stagedPanel($pdo, (string) ($order['panel'] ?? ''))))) {
             return self::applyStaged($pdo, $rowId, $userId, $order, $username, $amount);
         }
         $applying = ['wallet_state' => 'applying'] + $order;
@@ -407,16 +407,16 @@ final class WalletExtensions
                 if (!RebeccaAccountClaims::exactTerms($claim->invoiceUser($current), $order['target'])) {
                     return false;
                 }
-                return self::finish($pdo, $id, $actor, $order, $result, $expected);
+                return self::finish($pdo, $id, $actor, $order, $result, $expected, $current);
             });
         } catch (Throwable) {
             return false;
         }
     }
 
-    private static function finish(PDO $pdo, int $row, string $user, array $order, array $result, string $expected): bool
+    private static function finish(PDO $pdo, int $row, string $user, array $order, array $result, string $expected, ?array $current = null): bool
     {
-        return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($row, $user, $order, $result, $expected) {
+        return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($row, $user, $order, $result, $expected, $current) {
             $settle = $pdo->prepare("UPDATE service_other SET value = ?, output = ?, status = 'done'
                 WHERE id = ? AND id_user = ? AND status = 'pending' AND value = ?");
             if (!$settle->execute([
@@ -425,8 +425,8 @@ final class WalletExtensions
             ]) || $settle->rowCount() !== 1) {
                 return false;
             }
-            if (isset($order['_rebecca'])) {
-                ExtraPurchase::projectStaged($pdo, $order['invoice_id'], $user, $order['panel'], $order['kind']);
+            if ($current !== null) {
+                ExtraPurchase::projectStaged($pdo, $current, $order['kind']);
                 return true;
             }
             if (($order['kind'] ?? '') === 'time' && !empty($order['invoice_id'])) {
