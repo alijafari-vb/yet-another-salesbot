@@ -4,6 +4,10 @@ namespace Faoxima\Services\Renewal;
 
 use PDO;
 use Throwable;
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Services\Fulfillment\SubscriptionRefunds;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
 final class ReservationRecovery
 {
@@ -24,11 +28,27 @@ final class ReservationRecovery
     {
         $pdo = $runtimePdo;
         $results = [];
-        if (!($pdo instanceof PDO) || !\Faoxima\Services\Renewal\ReservationStore::ensureSchema($runtimePdo)) {
+        if (!$pdo instanceof PDO) {
             return $results;
         }
+        try {
+            if (RebeccaAccountClaims::available($pdo)) {
+                return ReservationStore::withExistingSchema($pdo, static fn () => self::reconcileOps($pdo, $managePanel, $now, $limit));
+            }
+        } catch (Throwable) {
+            return $results;
+        }
+        if (!ReservationStore::ensureSchema($pdo)) {
+            return $results;
+        }
+        return self::reconcileOps($pdo, $managePanel, $now, $limit);
+    }
+
+    private static function reconcileOps(PDO $pdo, $managePanel, int $now, int $limit): array
+    {
+        $results = [];
         if (is_callable([\Faoxima\Services\Renewal\AdministrativeSettlement::class, 'arFinalizePending'])) {
-            \Faoxima\Services\Renewal\AdministrativeSettlement::arFinalizePending($runtimePdo, $now, 10);
+            \Faoxima\Services\Renewal\AdministrativeSettlement::arFinalizePending($pdo, $now, 10);
         }
         try {
             $pdo->prepare("UPDATE renewal_operation SET state = 'uncertain', stage = CONCAT(stage, ':interrupted'), updated_at = ? WHERE state = 'applying' AND source NOT IN ('payment', 'reservation', 'manual_management') AND updated_at < ?")
@@ -49,7 +69,7 @@ final class ReservationRecovery
             if ($claim->rowCount() !== 1) {
                 continue;
             }
-            $results[] = self::renewalOpReconcileOne($runtimePdo, $managePanel, $op, $now);
+            $results[] = self::renewalOpReconcileOne($pdo, $managePanel, $op, $now);
         }
         return $results;
     }
@@ -92,6 +112,19 @@ final class ReservationRecovery
         if (!is_array($target) || empty($target['rx_renewal_plan'])) {
             \Faoxima\Services\Renewal\ReservationStore::opUpdate($runtimePdo, $opId, ['state' => 'manual_review', 'last_error' => 'target_missing']);
             return ['op_id' => $opId, 'outcome' => 'manual_review', 'reason' => 'target_missing', 'op' => $op];
+        }
+        try {
+            if (isset($target['_rebecca']) || (RebeccaAccountClaims::available($runtimePdo)
+                && RebeccaAccountClaims::stagedPanel($runtimePdo, (string) $op['name_panel']))) {
+                if (!is_array($target['_rebecca'] ?? null)) {
+                    ReservationStore::opUpdate($runtimePdo, $opId, ['state' => 'manual_review', 'last_error' => 'rebecca_operation_identity_missing']);
+                    return ['op_id' => $opId, 'outcome' => 'manual_review', 'reason' => 'rebecca_operation_identity_missing', 'op' => $op];
+                }
+                return ReservationStore::withExistingSchema($runtimePdo,
+                    static fn () => self::reconcileStaged($runtimePdo, $managePanel, $op, $target, $back));
+            }
+        } catch (Throwable) {
+            return $back('rebecca_recovery_unverified');
         }
         $serviceKey = (string) $op['service_key'];
         $rxRecoveryLock = \Faoxima\Services\Renewal\ReservationStore::lockAcquireResult($runtimePdo, $serviceKey, $opId);
@@ -146,4 +179,39 @@ final class ReservationRecovery
             \Faoxima\Services\Renewal\ReservationStore::lockRelease($runtimePdo, $serviceKey, $opId);
         }
     }
+
+    private static function reconcileStaged(PDO $pdo, $provider, array $op, array $target, callable $back): array
+    {
+        $id = (string) $op['id_invoice'];
+        $opId = (string) $op['op_id'];
+        $proof = $target['_rebecca'];
+        $invoice = SubscriptionRefunds::invoice($pdo, $id, (string) ($proof['actor'] ?? ''));
+        $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+        if ($claim === null || $invoice['Service_location'] !== $op['name_panel'] || $invoice['username'] !== $op['username']
+            || $op['service_key'] !== ReservationStore::serviceKey($id, '', '') || !SubscriptionInvoice::holdChange($pdo, $id)) {
+            return $back('rebecca_recovery_identity_changed');
+        }
+        try {
+            if (SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
+                return $back('rebecca_recovery_transfer_pending');
+            }
+            return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $op,
+                $opId, $id, $target, $proof, $claim, $back): array {
+                $claim->requireInvoiceEvidence($current, $proof);
+                $result = $provider->applyStoredRenewalPlan($current['Service_location'], $current['username'], $target, [
+                    'lock_owner' => $lease, 'service_key' => $op['service_key'], 'op_id' => $opId, 'resume' => true,
+                    'source' => $op['source'], 'ref' => (string) $op['ref'], 'method' => (string) $op['method'],
+                    'id_invoice' => $id, 'id_user' => $current['id_user'], '_rebecca' => $proof,
+                ]);
+                if (empty($result['rx_renewal']['verified'])) {
+                    return $back('rebecca_recovery_postcondition_pending');
+                }
+                self::renewalOpSyncInvoiceName($op, $target);
+                return ['op_id' => $opId, 'outcome' => 'verified', 'op' => $op, 'after' => $result['rx_renewal']['after']];
+            });
+        } finally {
+            SubscriptionInvoice::releaseChange($pdo, $id);
+        }
+    }
+
 }

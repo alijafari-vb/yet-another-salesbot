@@ -11,6 +11,9 @@ trait PanelExtras
     function extra_volume($username_account, $code_panel, $limit_volume_new, $rxTarget = null)
     {
         $panel = $this->loadPanel($code_panel, "code_panel");
+        if ($panel !== null && $this->blocksAliasWriter((string) $panel['name_panel'])) {
+            return self::claimDenied(true);
+        }
         $invoice = \Faoxima\Core\Database\Db::select("invoice", "*", "username", $username_account, "select");
         if ($panel == false) {
             return array(
@@ -201,6 +204,9 @@ trait PanelExtras
     function extra_time($username_account, $code_panel, $limit_time_new, $rxTarget = null)
     {
         $panel = $this->loadPanel($code_panel, "code_panel");
+        if ($panel !== null && $this->blocksAliasWriter((string) $panel['name_panel'])) {
+            return self::claimDenied(true);
+        }
         $invoice = \Faoxima\Core\Database\Db::select("invoice", "*", "username", $username_account, "select");
         if ($panel == false) {
             return array(

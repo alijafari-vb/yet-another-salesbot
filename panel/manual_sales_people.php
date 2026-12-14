@@ -14,6 +14,7 @@ require_once __DIR__ . '/lib/ad_boot.php';
 $admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $actor = (string) $admin['id_admin'];
 header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
 
 $e = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $url = static fn (array $query = []): string => 'manual_sales_people.php' . ($query === [] ? '' : '?' . http_build_query($query));
@@ -70,6 +71,19 @@ $page = $subscriptionPage = $orderPage = 0;
 $error = '';
 $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
 $return = [];
+$assignment = [];
+$target = $selectedPerson = null;
+$assignmentTarget = static function (array $context) use ($pdo): array {
+    $target = People::workflowEvidence($pdo, $context['subscription'], $context['order'] ?? null);
+    if ($target === null || ($context['assign'] === 'debtor'
+            ? $target['order_id'] !== $context['order'] || $target['debtor_state'] !== 'unassigned'
+            : !$target['has_delivered'] || $target['has_current'])) {
+        throw new DomainException('target');
+    }
+    return $target;
+};
+$sourcePage = static fn (array $context): array => isset($context['order'])
+    ? ['order' => $context['order']] : ['subscription' => $context['subscription']];
 
 try {
     People::checkWorkspace($pdo);
@@ -88,24 +102,52 @@ try {
             }
             unset($intents[$token]);
             $_SESSION['fx_people_intents'] = $intents;
-            if (isset($intent['person'])) {
+            $context = $intent['context'] ?? [];
+            if ($context !== []) {
+                $return = $context;
+                People::requireWorkflowSchema($pdo);
+            } elseif (isset($intent['person'])) {
                 $return = ['person' => $intent['person']];
             }
             if ($intent['kind'] === 'create') {
-                $return = ['person' => People::createPerson($pdo, $intent['name'])];
+                if ($context !== []) $assignmentTarget($context);
+                $createdPerson = People::createPerson($pdo, $intent['name']);
+                $return = $context === [] ? ['person' => $createdPerson] : $context + ['selected' => $createdPerson];
                 $message = 'شخص ایجاد شد.';
             } else {
+                $expected = $context === [] ? null : $intent['target'];
                 $created = $intent['kind'] === 'subscription'
-                    ? People::linkSubscription($pdo, $intent['subscription'], $intent['person'], $actor)
-                    : People::linkOrderDebtor($pdo, $intent['order'], $intent['subscription'], $intent['person'], $actor);
+                    ? People::linkSubscription($pdo, $intent['subscription'], $intent['person'], $actor, $expected)
+                    : People::linkOrderDebtor($pdo, $intent['order'], $intent['subscription'], $intent['person'], $actor, $expected);
                 $message = $created ? 'انتساب ثبت شد.' : 'این انتساب از قبل ثبت شده است.';
-                if ($intent['kind'] === 'debtor') {
-                    $return['order'] = $intent['order'];
-                }
+                $return = $context === [] ? ['person' => $intent['person']] : $sourcePage($context);
+                if ($context === [] && $intent['kind'] === 'debtor') $return['order'] = $intent['order'];
             }
             $_SESSION['fx_people_flash'] = ['status', $message];
+            if ($context !== [] && $intent['kind'] !== 'create') {
+                unset($_SESSION['fx_people_flash']);
+                $_SESSION['fx_manual_notice'] = $message;
+                header('Location: ' . $legacy($return), true, 303);
+                exit;
+            }
             $redirect($return);
         }
+    }
+
+    $assignmentKind = $input($_GET, 'assign');
+    if ($assignmentKind !== '') {
+        if (!in_array($assignmentKind, ['subscription', 'debtor'], true)
+            || array_key_exists('person', $_GET) || array_key_exists('review', $_GET) || array_key_exists('preview', $_GET)
+            || ($assignmentKind === 'subscription' && array_key_exists('order', $_GET))) {
+            throw new InvalidArgumentException('operation');
+        }
+        $assignment = ['assign' => $assignmentKind, 'subscription' => $id($_GET, 'subscription')];
+        if ($assignmentKind === 'debtor') $assignment['order'] = $id($_GET, 'order');
+        $return = $assignment;
+        $target = $assignmentTarget($assignment);
+    }
+
+    if ($post) {
         if ($action !== 'preview') {
             throw new InvalidArgumentException('operation');
         }
@@ -114,21 +156,31 @@ try {
             throw new InvalidArgumentException('operation');
         }
         $intent = ['kind' => $kind, 'actor' => $actor, 'expires' => $now + 600];
+        if ($assignment !== []) {
+            if ($kind !== 'create' && $kind !== $assignment['assign']) throw new InvalidArgumentException('operation');
+            $intent['context'] = $assignment;
+            $intent['target'] = $target;
+        }
         if ($kind === 'create') {
             $intent['name'] = People::normalizeDisplayName($input($_POST, 'name'));
         } else {
-            $targetPerson = $id($_GET, 'person');
-            $person = People::dossier($pdo, $targetPerson);
+            $targetPerson = $assignment === [] ? $id($_GET, 'person') : $id($_POST, 'person');
+            $person = People::personSummary($pdo, $targetPerson);
             if ($person === null) {
                 throw new DomainException('person');
             }
-            $return = ['person' => $targetPerson];
-            $subscriptionId = $id($_POST, 'subscription');
-            $selectedOrder = $kind === 'debtor' ? $id($_POST, 'order') : null;
-            $target = People::assignmentTarget($pdo, $subscriptionId, $selectedOrder);
-            if ($target === null || ($target['person_id'] !== null && $target['person_id'] !== $targetPerson)
-                || ($kind === 'debtor' && isset($target['recorded_subscription_id']) && $target['recorded_subscription_id'] !== $subscriptionId)) {
-                throw new DomainException('target');
+            if ($assignment === []) {
+                $return = ['person' => $targetPerson];
+                $subscriptionId = $id($_POST, 'subscription');
+                $selectedOrder = $kind === 'debtor' ? $id($_POST, 'order') : null;
+                $target = People::assignmentTarget($pdo, $subscriptionId, $selectedOrder);
+                if ($target === null || ($target['person_id'] !== null && $target['person_id'] !== $targetPerson)
+                    || ($kind === 'debtor' && isset($target['recorded_subscription_id']) && $target['recorded_subscription_id'] !== $subscriptionId)) {
+                    throw new DomainException('target');
+                }
+            } else {
+                $subscriptionId = $assignment['subscription'];
+                $selectedOrder = $assignment['order'] ?? null;
             }
             $intent += ['person' => $targetPerson, 'name' => $person['display_name'], 'subscription' => $subscriptionId,
                 'order' => $selectedOrder, 'target' => $target];
@@ -146,6 +198,11 @@ try {
             $error = $stale;
             http_response_code(404);
         }
+    } elseif ($assignment !== []) {
+        $page = $pageNumber('page');
+        $search = $input($_GET, 'q');
+        $selectedPerson = array_key_exists('selected', $_GET) ? People::personSummary($pdo, $id($_GET, 'selected')) : null;
+        $rows = People::directory($pdo, $page * $size, $size + 1, $search);
     } else {
         $personId = array_key_exists('person', $_GET) ? $id($_GET, 'person') : '';
         $orderId = array_key_exists('order', $_GET) ? $id($_GET, 'order') : '';
@@ -235,6 +292,7 @@ $totals = static function (array $values) use ($number, $amount): void {
 $csrf = Csrf::fx_csrf_field();
 $title = match (true) {
     $preview !== null => 'بازبینی ' . $operations[$preview['kind']],
+    $assignment !== [] => $assignment['assign'] === 'debtor' ? 'انتخاب بدهکار تاریخی سفارش' : 'انتخاب شخص برای اشتراک',
     $order !== null => 'بدهکار تاریخی سفارش',
     $person !== null => 'پروندهٔ شخص',
     isset($labels[$review]) => 'بازبینی · ' . $labels[$review],
@@ -257,6 +315,8 @@ $title = match (true) {
 <main id="main-content"><div class="wrapper aw ms-workspace">
     <nav class="aw-filter__actions" aria-label="مسیر دفتر اشخاص">
         <a href="manual_sales.php">فروش دستی مدیریت</a>
+        <?php if ($assignment === [] && $preview === null): ?><a href="rebecca_inventory.php?view=claims">سوابق هویت ربکا</a><?php endif; ?>
+        <?php if ($assignment !== []): ?><a href="<?= $e($legacy($sourcePage($assignment))) ?>">بازگشت به سند فروش دستی</a><?php endif; ?>
         <?php if ($personId !== '' || $review !== '' || $preview !== null): ?><a href="<?= $url() ?>">فهرست اشخاص</a><?php endif; ?>
         <?php if ($orderId !== '' && $person !== null): ?><a href="<?= $e($url(['person' => $person['id']])) ?>">پروندهٔ شخص</a><?php endif; ?>
     </nav>
@@ -282,12 +342,16 @@ $title = match (true) {
                 <div><dt>نام شخص</dt><dd><bdi><?= $e($preview['name']) ?></bdi></dd></div>
                 <?php if (isset($preview['person'])): ?>
                     <div><dt>شناسهٔ شخص</dt><dd><bdi><?= $e($preview['person']) ?></bdi></dd></div>
-                    <div><dt>کد اشتراک در دفتر دستی</dt><dd><bdi><?= $e($preview['subscription']) ?></bdi></dd></div>
+                <?php endif; ?>
+                <?php if (isset($preview['target'])): ?>
+                    <div><dt>کد اشتراک در دفتر دستی</dt><dd><bdi><?= $e($preview['subscription'] ?? $preview['context']['subscription']) ?></bdi></dd></div>
                     <div><dt>نام اشتراک</dt><dd><bdi><?= $e($preview['target']['username']) ?></bdi></dd></div>
                     <div><dt>موقعیت</dt><dd><bdi><?= $e($preview['target']['panel_name']) ?></bdi></dd></div>
                     <div><dt>شناسهٔ حساب در پنل سرویس</dt><dd><bdi><?= $e($providerId($preview['target']['provider_id'])) ?></bdi></dd></div>
                 <?php endif; ?>
-                <?php if (isset($preview['order'])): ?><div><dt>کد سفارش</dt><dd><bdi><?= $e($preview['order']) ?></bdi></dd></div><?php endif; ?>
+                <?php if ($previewOrder = ($preview['order'] ?? $preview['context']['order'] ?? null)): ?>
+                    <div><dt>کد سفارش</dt><dd><bdi><?= $e($previewOrder) ?></bdi></dd></div>
+                <?php endif; ?>
             </dl>
             <p id="intent-effect"><?= match ($preview['kind']) {
                 'subscription' => 'این اتصال فقط برای اشتراک جاری ثبت می‌شود. بدهکار سفارش‌های پیشین جداگانه ثبت می‌شود.',
@@ -297,9 +361,59 @@ $title = match (true) {
             <form method="post" action="<?= $url() ?>" aria-describedby="intent-effect">
                 <?= $csrf ?><input type="hidden" name="_action" value="confirm"><input type="hidden" name="intent" value="<?= $e($token) ?>">
                 <div class="aw-filter__actions"><button type="submit" class="btn btn-primary">تأیید <?= $operations[$preview['kind']] ?></button>
-                    <a class="btn btn-outline" href="<?= $e($url(isset($preview['person']) ? ['person' => $preview['person']] : [])) ?>">بازگشت</a></div>
+                    <a class="btn btn-outline" href="<?= $e($url($preview['context']
+                        ?? (isset($preview['person']) ? ['person' => $preview['person']] : []))) ?>">بازگشت</a></div>
             </form>
         </section>
+    <?php elseif ($assignment !== [] && $target !== null): ?>
+        <section class="aw-card">
+            <dl class="ms-facts">
+                <div><dt>کد اشتراک در دفتر دستی</dt><dd><bdi><?= $e($assignment['subscription']) ?></bdi></dd></div>
+                <div><dt>اشتراک</dt><dd><bdi><?= $e($target['username']) ?></bdi></dd></div>
+                <div><dt>موقعیت</dt><dd><bdi><?= $e($target['panel_name']) ?></bdi></dd></div>
+                <?php if (isset($assignment['order'])): ?>
+                    <div><dt>کد سفارش</dt><dd><bdi><?= $e($assignment['order']) ?></bdi></dd></div>
+                    <div><dt>مبلغ سفارش</dt><dd><?= $amount($target['amount']) ?></dd></div>
+                    <div><dt>وضعیت پرداخت</dt><dd><?= $payment($target) ?></dd></div>
+                <?php endif; ?>
+            </dl>
+        </section>
+        <section class="aw-card" aria-labelledby="select-person">
+            <h2 id="select-person">اشخاص موجود</h2>
+            <form method="get" action="<?= $url() ?>" class="aw-form">
+                <?php foreach ($assignment as $key => $value): ?><input type="hidden" name="<?= $e($key) ?>" value="<?= $e($value) ?>"><?php endforeach; ?>
+                <label class="aw-field">جست‌وجو با نام یا شناسهٔ شخص<input name="q" maxlength="120" value="<?= $e($search) ?>"></label>
+                <div class="aw-filter__actions"><button class="btn btn-outline">جست‌وجو</button></div>
+            </form>
+            <?php if ($rows === [] && $selectedPerson === null): ?>
+                <p>شخصی پیدا نشد.</p>
+            <?php else:
+                // The newly created person may be outside the current page. Keep them available for explicit preview.
+                $choices = array_column(array_slice($rows, 0, $size), null, 'id');
+                if ($selectedPerson !== null) $choices = [$selectedPerson['id'] => $selectedPerson] + $choices;
+                ?>
+                <form method="post" action="<?= $e($url($assignment)) ?>" class="aw-form">
+                    <?= $csrf ?><input type="hidden" name="_action" value="preview"><input type="hidden" name="kind" value="<?= $e($assignment['assign']) ?>">
+                    <label class="aw-field">شخص موردنظر
+                        <select name="person" required>
+                            <option value="">انتخاب کنید</option>
+                            <?php foreach ($choices as $choice): ?>
+                                <?php if (!ManualSales::validId($choice['id'])) continue; ?>
+                                <option value="<?= $e($choice['id']) ?>"<?= $choice['id'] === ($selectedPerson['id'] ?? null) ? ' selected' : '' ?>><?= $e($choice['display_name']) ?> · <?= $e($choice['id']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <div class="aw-filter__actions"><button class="btn btn-primary">بازبینی انتساب</button></div>
+                </form>
+            <?php endif; ?>
+            <?php $paginate($page, $rows, 'page', $assignment + ['q' => $search]); ?>
+        </section>
+        <form method="post" action="<?= $e($url($assignment)) ?>" class="aw-card aw-form" aria-labelledby="new-assignment-person">
+            <h2 id="new-assignment-person">ایجاد شخص جدید</h2>
+            <?= $csrf ?><input type="hidden" name="_action" value="preview"><input type="hidden" name="kind" value="create">
+            <label class="aw-field">نام شخص<input name="name" maxlength="120" required></label>
+            <div class="aw-filter__actions"><button class="btn btn-outline">بازبینی ایجاد شخص</button></div>
+        </form>
     <?php elseif ($order !== null): ?>
         <section class="aw-card" aria-label="جزئیات انتساب">
             <dl class="ms-facts">
@@ -338,6 +452,7 @@ $title = match (true) {
         </div>
         <section class="aw-card" aria-labelledby="subscriptions-title">
             <h2 id="subscriptions-title">اتصال‌های جاری اشتراک</h2>
+            <p><a href="manual_sales.php?tab=subscriptions">انتخاب اشتراک از دفتر دستی</a></p>
             <?php if ($subscriptions === []): ?><p>در این صفحه اتصالی ثبت نشده است.</p><?php else: ?>
                 <ul><?php foreach (array_slice($subscriptions, 0, $size) as $subscription): ?>
                     <li><?php if ($subscription['evidence'] === 'linked' && ManualSales::validId($subscription['subscription_id'])): ?>
@@ -354,7 +469,8 @@ $title = match (true) {
             <?php if ($orders === []): ?><p>در این صفحه سفارشی به این شخص منتسب نشده است.</p><?php else: ?>
                 <ul><?php foreach (array_slice($orders, 0, $size) as $row): ?>
                     <li><a href="<?= $e($url(['person' => $personId, 'order' => $row['order_id']])) ?>">سفارش <bdi><?= $e($row['order_id']) ?></bdi></a>
-                        · <?= $labels[$row['evidence']] ?? $payment($row) ?></li>
+                        · <?= $labels[$row['evidence']] ?? $payment($row) ?>
+                        <?php if ($row['amount'] !== null): ?> · <?= $amount($row['amount']) ?><?php endif; ?></li>
                 <?php endforeach; ?></ul>
             <?php endif; ?>
             <?php $paginate($orderPage, $orders, 'orders_page', ['person' => $personId, 'subscriptions_page' => $subscriptionPage]); ?>

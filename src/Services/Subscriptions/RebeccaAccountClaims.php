@@ -149,20 +149,24 @@ final class RebeccaAccountClaims
     public static function forInvoice(PDO $pdo, array $invoice): ?self
     {
         $location = (string) ($invoice['Service_location'] ?? '');
-        if (!self::stagedPanel($pdo, $location)) {
-            if (isset($invoice['id_invoice']) && self::available($pdo)
-                && self::query($pdo, 'SELECT 1 FROM ' . self::TABLE . " WHERE owner_kind='invoice' AND owner_id=?",
-                    [(string) $invoice['id_invoice']])->fetchColumn() !== false) {
-                throw new InvalidArgumentException('rebecca_claim_binding_changed');
+        $rows = self::query($pdo, "SELECT * FROM marzban_panel WHERE name_panel=?
+            ORDER BY (type='rebecca') DESC LIMIT 2", [$location])->fetchAll(PDO::FETCH_ASSOC);
+        $panel = $rows[0] ?? null;
+        if (($panel['type'] ?? null) === 'rebecca') {
+            if (count($rows) !== 1 || $panel['name_panel'] !== $location) {
+                if (self::available($pdo)) {
+                    throw new InvalidArgumentException('rebecca_claim_panel_unverified');
+                }
+                return null;
             }
-            return null;
+            return self::forPanel($pdo, $panel);
         }
-        $panel = self::query($pdo, 'SELECT * FROM marzban_panel WHERE BINARY name_panel=? LIMIT 2', [$location])
-            ->fetchAll(PDO::FETCH_ASSOC);
-        if (count($panel) !== 1 || ($claim = self::forPanel($pdo, $panel[0])) === null) {
-            throw new InvalidArgumentException('rebecca_claim_panel_unverified');
+        if (isset($invoice['id_invoice']) && self::available($pdo)
+            && self::query($pdo, 'SELECT 1 FROM ' . self::TABLE . " WHERE owner_kind='invoice' AND owner_id=?",
+                [(string) $invoice['id_invoice']])->fetchColumn() !== false) {
+            throw new InvalidArgumentException('rebecca_claim_binding_changed');
         }
-        return $claim;
+        return null;
     }
 
     /** Insert and reserve together. The callback must insert exactly the supplied invoice and owner. */
@@ -260,8 +264,33 @@ final class RebeccaAccountClaims
         return $data;
     }
 
-    /** Use a caller's existing renewal lease or hold our own across the entire action. */
-    public function withInvoiceWriter(array $invoice, callable $action, ?string $heldLease = null): mixed
+    /** Local evidence for an operation journal. The actor is part of the proof. */
+    public function invoiceEvidence(array $invoice): array
+    {
+        [$order, , $id] = $this->invoiceIdentity($invoice);
+        return ['invoice' => $order, 'actor' => (string) $invoice['id_user'], 'binding' => $this->binding, 'id' => $id];
+    }
+
+    public function requireInvoiceEvidence(array $invoice, mixed $evidence): void
+    {
+        if ($this->invoiceEvidence($invoice) !== $evidence) {
+            throw new InvalidArgumentException('rebecca_operation_identity_changed');
+        }
+    }
+
+    public static function exactTerms(array $live, array $fields): bool
+    {
+        foreach ($fields as $field => $expected) {
+            $value = in_array($field, ['expire', 'data_limit'], true) && $expected === 0 ? null : $expected;
+            if (!array_key_exists($field, $live) || $live[$field] !== $value) {
+                return false;
+            }
+        }
+        return $fields !== [];
+    }
+
+    /** Lease acquisition must precede SQL row locks and any provider mutation. */
+    public function acquireInvoiceWriter(array $invoice, ?string $heldLease = null): array
     {
         $order = (string) $invoice['id_invoice'];
         self::validate(self::INVOICE, $order, (string) $invoice['username']);
@@ -277,10 +306,28 @@ final class RebeccaAccountClaims
                 || !ReservationStore::lockOwned($this->pdo, $key, $lease, self::REMAINING_SECONDS)) {
                 throw new RuntimeException('rebecca_claim_service_busy');
             }
-            return $action($this->invoiceRow($invoice), $lease);
+            return [$this->invoiceRow($invoice), $lease];
+        } catch (Throwable $e) {
+            if ($heldLease === null) {
+                $this->releaseInvoiceWriter($invoice, $lease);
+            }
+            throw $e;
+        }
+    }
+
+    public function releaseInvoiceWriter(array $invoice, string $lease): void
+    {
+        ReservationStore::lockRelease($this->pdo, ReservationStore::serviceKey($invoice['id_invoice'], '', ''), $lease);
+    }
+
+    public function withInvoiceWriter(array $invoice, callable $action, ?string $heldLease = null): mixed
+    {
+        [$current, $lease] = $this->acquireInvoiceWriter($invoice, $heldLease);
+        try {
+            return $action($current, $lease);
         } finally {
             if ($heldLease === null) {
-                ReservationStore::lockRelease($this->pdo, $key, $lease);
+                $this->releaseInvoiceWriter($current, $lease);
             }
         }
     }
@@ -289,7 +336,7 @@ final class RebeccaAccountClaims
     public function removeInvoice(array $invoice): bool
     {
         [$order, $name, $id] = $this->invoiceIdentity($invoice, ['confirmed','retiring','retired']);
-        if ($this->unresolvedRenewal($order)) {
+        if ($this->unresolvedRenewal($order) || $this->unresolvedInvoiceEffects($invoice)) {
             return false;
         }
         $this->startRemoval(self::INVOICE, $order, $name, $id);
@@ -335,11 +382,91 @@ final class RebeccaAccountClaims
         }
     }
 
+    /** Unsettled upstream attempts retain ownership until their existing journals resolve. */
+    public function unresolvedInvoiceEffects(array $invoice, ?string $reference = null, ?string $allowedControl = null): bool
+    {
+        $id = (string) $invoice['id_invoice'];
+        $local = self::query($this->pdo, "SELECT 1 FROM service_other WHERE status IN ('pending','review')
+            AND type IN ('wallet_renewal','extra_user','extra_time_user','extra_not_user')
+            AND BINARY username=?
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL), '$._rebecca.invoice'))=?
+            AND (? IS NULL OR BINARY JSON_UNQUOTE(JSON_EXTRACT(value,'$.operation_id'))<>?) LIMIT 1",
+            [$invoice['username'], $id, $reference, $reference])->fetchColumn();
+        if ($local !== false) {
+            return true;
+        }
+        // Control journals use their own type and a compact identity envelope.
+        $control = self::query($this->pdo, "SELECT 1 FROM service_other WHERE status IN ('pending','review')
+            AND type IN ('subscription_status','subscription_rotate') AND BINARY username=?
+            AND (? IS NULL OR type<>?)
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL),'$.invoice'))=? LIMIT 1",
+            [$invoice['username'], $allowedControl, $allowedControl, $id])->fetchColumn();
+        if ($control !== false) {
+            return true;
+        }
+        try {
+            return self::query($this->pdo, "SELECT 1 FROM payment_fulfillment
+                WHERE state IN ('applying','reconciling','manual_review')
+                AND (? IS NULL OR BINARY id_order<>?)
+                AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice'))=?
+                LIMIT 1", [$reference, $reference, $id])->fetchColumn() !== false;
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02') {
+                return false;
+            }
+            throw $error;
+        }
+    }
+
+    /** Reuse the service history journal for an explicit status change or credential rotation. */
+    public function pendingControl(array $invoice, string $kind): ?array
+    {
+        $rows = self::query($this->pdo, "SELECT id, type, value FROM service_other WHERE type IN ('subscription_status','subscription_rotate')
+            AND status IN ('pending','review')
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL), '$.invoice'))=? LIMIT 2",
+            [(string) $invoice['id_invoice']])->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
+            return null;
+        }
+        $entry = count($rows) === 1 ? $rows[0] : [];
+        $meta = json_decode((string) ($entry['value'] ?? ''), true);
+        if (($entry['type'] ?? null) !== $kind || ($meta['identity'] ?? null) !== $this->invoiceEvidence($invoice)) {
+            throw new InvalidArgumentException('rebecca_control_pending');
+        }
+        return $entry + ['meta' => $meta];
+    }
+
+    /** Must be committed under the invoice service lease before calling the provider. */
+    public function startControl(array $invoice, string $lease, string $kind, string $target): int
+    {
+        if (!in_array($kind, ['subscription_status','subscription_rotate'], true) || $this->pdo->inTransaction()) {
+            throw new RuntimeException('rebecca_control_unavailable');
+        }
+        $this->requireWriterLease($this->renewalOwner($invoice), $lease);
+        if ($this->unresolvedRenewal((string) $invoice['id_invoice']) || $this->pendingControl($invoice, $kind) !== null) {
+            throw new RuntimeException('rebecca_control_pending');
+        }
+        self::query($this->pdo, "INSERT INTO service_other (id_user,username,value,type,time,price,output,status)
+            VALUES (?,?,?,?,?,'0','sent','pending')", [$invoice['id_user'], $invoice['username'],
+            json_encode(['invoice' => (string) $invoice['id_invoice'], 'identity' => $this->invoiceEvidence($invoice),
+                'target' => $target], JSON_THROW_ON_ERROR), $kind, date('Y/m/d H:i:s')]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    public function finishControl(int $operation, string $status): void
+    {
+        if (!in_array($status, ['done','review','failed'], true) || self::query($this->pdo,
+            "UPDATE service_other SET status=?,output=? WHERE id=? AND status IN ('pending','review')",
+            [$status, $status, $operation])->rowCount() !== 1) {
+            throw new RuntimeException('rebecca_control_changed');
+        }
+    }
+
     /** The transfer journal must mark this attempt before calling. */
     public function rotateInvoice(array $invoice, string $previous): ?string
     {
         [$order, $name, $id] = $this->invoiceIdentity($invoice);
-        if ($this->unresolvedRenewal($order)) {
+        if ($this->unresolvedRenewal($order) || $this->unresolvedInvoiceEffects($invoice, allowedControl: 'subscription_rotate')) {
             return null;
         }
         $before = $this->invoiceUser($invoice);

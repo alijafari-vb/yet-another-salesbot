@@ -8,6 +8,12 @@ use RuntimeException;
 use Faoxima\Orders\Checkout\Checkout;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Payments\Fulfillment\Settlement;
+use Faoxima\Services\Renewal\ProviderRenewal;
+use Faoxima\Services\Renewal\ReservationStore;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+
 final class Renewal
 {
     public static function renew(array $context)
@@ -74,6 +80,27 @@ final class Renewal
         $codeproduct = \Faoxima\Services\Renewal\Plans::renewalNormalizeProductCode($service_other['code_product'] ?? '');
         $rxReservationSel = is_array($service_other['reservation'] ?? null) ? $service_other['reservation'] : [];
         $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
+        $stageLease = null;
+        $stageProof = null;
+        try {
+            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim === null && isset($rxTargetState['_rebecca'])) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
+            }
+            if ($claim !== null) {
+                if ((string) ($reference['invoice_id'] ?? $service_other['invoice_id'] ?? '') !== $nameloc['id_invoice']) {
+                    return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_identity_missing');
+                }
+                [$nameloc, $stageLease] = $claim->acquireInvoiceWriter($nameloc);
+                $stageProof = $claim->invoiceEvidence($nameloc);
+            }
+        } catch (Throwable) {
+            if ($stageLease !== null) {
+                $claim->releaseInvoiceWriter($nameloc, $stageLease);
+            }
+            return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_unverified');
+        }
+        try {
         if ($codeproduct == "custom_volume") {
             $prodcut['code_product'] = "custom_volume";
             $prodcut['name_product'] = $nameloc['name_product'];
@@ -146,7 +173,12 @@ final class Renewal
                 }
                 return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'manage_panel_unavailable', true);
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            try {
+                $DataUserOut = $claim === null ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'])
+                    : $claim->invoiceUser($nameloc);
+            } catch (Throwable) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_account_unverified');
+            }
             $Balance_Low_user = 0;
             $rxRenewMode = \Faoxima\Services\Renewal\Plans::renewalMode($marzban_list_get['Methodextend'] ?? '');
             if (\Faoxima\Services\Renewal\ReservationCriteria::reservationStoredSelection($rxReservationSel) !== null) {
@@ -166,11 +198,16 @@ final class Renewal
                 'price' => $Payment_report['price'],
                 'reservation' => array_merge($rxReservationSel, ['payment_ref' => $order_id]),
             ];
+            if ($claim !== null) {
+                $rxExtendOptions += ['selected_invoice' => (string) $nameloc['id_invoice'], 'lock_owner' => $stageLease,
+                    'op_id' => hash('sha256', 'rebecca-payment|' . $order_id . '|' . $nameloc['id_invoice']), '_rebecca' => $stageProof];
+            }
             $rxExistingOp = null;
             if ($rxPhase === 'reconcile' && !$rxQueuedRenewal && ($marzban_list_get['type'] ?? '') !== 'Manualsale') {
                 $rxServiceKey = \Faoxima\Services\Renewal\ReservationStore::serviceKey($nameloc['id_invoice'], $marzban_list_get['code_panel'], $nameloc['username']);
                 try {
-                    $rxExistingOp = \Faoxima\Services\Renewal\ReservationStore::opFindByRef($pdo, 'payment', (string) $order_id, $rxServiceKey);
+                    $lookup = static fn () => ReservationStore::opFindByRef($pdo, 'payment', (string) $order_id, $rxServiceKey);
+                    $rxExistingOp = $claim === null ? $lookup() : ReservationStore::withExistingSchema($pdo, $lookup);
                 } catch (Throwable $lookupError) {
                     return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'renewal_operation_lookup_failed');
                 }
@@ -185,7 +222,24 @@ final class Renewal
             $rxApply = true;
             $rxAfterState = null;
             if ($rxPhase === 'reconcile') {
-                if ($rxQueuedRenewal) {
+                if ($claim !== null) {
+                    if (($rxTargetState['_rebecca'] ?? null) !== $stageProof) {
+                        return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_operation_unverified');
+                    }
+                    if ($rxQueuedRenewal) {
+                        $existing = ProviderRenewal::stagedQueue($pdo, (string) $order_id, $nameloc, $stageProof);
+                        if ($existing === null) {
+                            return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_reservation_unverified');
+                        }
+                        $extend = ['status' => true, 'queued' => true, 'reconciled' => true, 'reservation_id' => (int) $existing['id']];
+                        $rxApply = false;
+                    } elseif (is_array($rxExistingOp)
+                        && (Claims::decode($rxExistingOp['target_state'] ?? null)['_rebecca'] ?? null) === $stageProof) {
+                        $rxTargetState = Claims::decode($rxExistingOp['target_state']);
+                    } else {
+                        return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_operation_unverified');
+                    }
+                } elseif ($rxQueuedRenewal) {
                     if (!\Faoxima\Payments\Fulfillment\Settlement::markApplying($pdo, $order_id, $rxToken)) {
                         return \Faoxima\Payments\Fulfillment\Claims::result('already_processing', 'ownership_lost');
                     }
@@ -245,14 +299,19 @@ final class Renewal
                         }
                     }
                 }
+                if ($claim !== null) {
+                    $rxTargetState = ($rxTargetState ?? []) + ['_rebecca' => $stageProof];
+                }
                 if ($rxApply && !\Faoxima\Payments\Fulfillment\Settlement::prepare($pdo, $order_id, $rxToken, $rxBeforeState, $rxTargetState)) {
                     return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'fulfillment_prepare_failed', true);
                 }
             }
             if ($rxApply) {
                 try {
-                    $extend = \Faoxima\Services\Renewal\ProviderRenewal::apply(
-                        $ManagePanel, $marzban_list_get, $prodcut, (string) $nameloc['username'], $rxTargetState, $rxExtendOptions
+                    $planForProvider = !empty($rxTargetState['rx_renewal_plan']) ? $rxTargetState
+                        : ($claim === null ? $rxTargetState : null);
+                    $extend = ProviderRenewal::apply(
+                        $ManagePanel, $marzban_list_get, $prodcut, (string) $nameloc['username'], $planForProvider, $rxExtendOptions
                     );
                 } catch (Throwable $rxPanelError) {
                     $pendingResult = \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'renewal_panel_exception: ' . $rxPanelError->getMessage());
@@ -273,7 +332,10 @@ final class Renewal
                 || (($extend['code'] ?? '') === 'panel_read_failed' && !empty($extend['no_mutation']))) {
                 return \Faoxima\Payments\Fulfillment\Settlement::defer($pdo, $order_id, $rxToken, 'renewal_deferred: ' . (string) $extend['code']);
             }
-            if (($extend['status'] ?? false) == false && empty($extend['no_mutation']) && is_array($rxBeforeState) && is_array($rxTargetState)) {
+            if ($claim !== null && empty($extend['status']) && ($rxPhase === 'reconcile' || empty($extend['no_mutation']))) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_result_unverified');
+            }
+            if ($claim === null && ($extend['status'] ?? false) == false && empty($extend['no_mutation']) && is_array($rxBeforeState) && is_array($rxTargetState)) {
                 $rxPostSnap = \Faoxima\Services\Fulfillment\ProviderState::panelSnapshot($ManagePanel, (string) $nameloc['Service_location'], (string) $nameloc['username'], (string) ($marzban_list_get['type'] ?? ''));
                 $rxClass = \Faoxima\Services\Fulfillment\ProviderState::classify($rxPostSnap, $rxBeforeState, $rxTargetState);
                 if ($rxClass === 'target') {
@@ -342,11 +404,19 @@ final class Renewal
             "UPDATE service_other SET value = ?, status = 'paid', price = ?, output = ?, time = ? WHERE id = ? AND id_user = ?",
             [$historyJson, $paidAmount, json_encode($extend, JSON_THROW_ON_ERROR), date('Y/m/d H:i:s'), $data_order['id'], $Balance_id['id']],
         ];
+        if ($claim !== null && $rxWasTestService) {
+            $rxStatements[] = [
+                'UPDATE invoice SET name_product=?, price_product=? WHERE BINARY id_invoice=? AND BINARY id_user=?
+                    AND BINARY username=? AND BINARY Service_location=?',
+                [$prodcut['name_product'], $prodcut['price_product'], $nameloc['id_invoice'],
+                    $nameloc['id_user'], $nameloc['username'], $nameloc['Service_location']],
+            ];
+        }
         $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete($pdo, $order_id, $rxToken, ['operation' => 'getextenduser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extend, 'target' => $rxTargetState ?? null], $rxStatements);
         if ($rxCompletion !== 'completed') {
             return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
         }
-        if ($rxWasTestService) {
+        if ($rxWasTestService && $claim === null) {
             \Faoxima\Core\Database\Db::update("invoice", "name_product", $prodcut['name_product'], "id_invoice", $nameloc['id_invoice']);
             \Faoxima\Core\Database\Db::update("invoice", "price_product", $prodcut['price_product'], "id_invoice", $nameloc['id_invoice']);
         } elseif ($codeproduct !== 'custom_volume' && \Faoxima\Services\Renewal\ProviderRenewal::renewalIsAppliedVerified($extend, $rxAfterState ?? null)) {
@@ -436,7 +506,7 @@ final class Renewal
                 'category'   => $prodcut['category'] ?? '',
             ], $setting);
         }
-        if (empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
+        if ($claim === null && empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
             \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         }
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
@@ -458,5 +528,10 @@ final class Renewal
             ReceiptMessage::updateReceipt($receipt, $textconfrom);
         }
         return \Faoxima\Payments\Fulfillment\Claims::result('completed');
+        } finally {
+            if ($stageLease !== null) {
+                $claim->releaseInvoiceWriter($nameloc, $stageLease);
+            }
+        }
     }
 }

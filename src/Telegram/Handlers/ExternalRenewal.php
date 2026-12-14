@@ -186,6 +186,17 @@ final class ExternalRenewal
                 sendmessage($from_id, $textbotlang['users']['extend']['renewalerror'], $keyboard, 'HTML');
                 return;
             }
+            try {
+                // This conversation stores a mutable alias and posts a direct wallet debit.
+                if (\Faoxima\Services\Subscriptions\RebeccaAccountClaims::stagedPanel($pdo, $marzban_list_get['name_panel'])) {
+                    sendmessage($from_id, 'برای تمدید این اشتراک از فهرست اشتراک‌های خود اقدام کنید.', $keyboard, 'HTML');
+                    return;
+                }
+            } catch (Throwable) {
+                sendmessage($from_id, $textbotlang['users']['extend']['renewalerror'], $keyboard, 'HTML');
+                return;
+            }
+
             $prodcut = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($prodcut, $marzban_list_get, $user['agent'] ?? 'f');
             $prodcut['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($prodcut['price_product'], $marzban_list_get, 'product');
             $fxExternalRenewKey = \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteContextKey('renew_external', (string) $usernamePanelExtends . '|' . (string) $codeproduct);

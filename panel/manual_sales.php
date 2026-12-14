@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSalesPeople as People;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -34,6 +35,9 @@ $targetIdentity = static function (array $candidate): array {
 };
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $number = static fn ($value): string => Pagination::fx_persian_num(number_format((int) $value));
+$ledgerAmount = static fn ($value): string => Pagination::fx_persian_num(
+    preg_replace('/(?<=\d)(?=(?:\d{3})+$)/', ',', (string) $value)
+);
 $date = static fn ($ts): string => $ts ? jdate('Y/m/d H:i', (int) $ts) : '—';
 $url = static fn (array $args = []): string => 'manual_sales.php' . ($args ? '?' . http_build_query($args) : '');
 $go = static function (array $args = []) use ($url): never {
@@ -321,6 +325,59 @@ $previous = match (true) {
     $tab !== 'subscriptions' || $args['sort'] !== 'recent' || $lookupKey !== '' || $debtOnly || $page > 0 => $url(['tab' => $tab === 'orders' && ($filter !== 'all' || $sort !== 'recent' || $lookupKey !== '') ? 'orders' : 'subscriptions']),
     default => 'index.php',
 };
+$personEvidence = null;
+if ($ready && !$isPost && $sub !== null && $preview === null && $remove === '' && ($order !== null || $tab === 'subscriptions')) {
+    try {
+        $originOrder = $order['id'] ?? $input($_GET, 'from_order');
+        $personEvidence = People::workflowEvidence($pdo, $sub['id'], ManualSales::validId($originOrder) ? $originOrder : null);
+    } catch (Throwable $exception) {
+        // The optional person ledger cannot make existing order, delivery or payment detail unavailable.
+        if ($exception->getCode() !== '42S02') {
+            error_log('[manual management] Person evidence ' . $exception::class . ' ' . $exception->getCode());
+        }
+    }
+}
+$personLinks = static function (?array $evidence, bool $isOrder) use ($escape): void {
+    $peopleUrl = static fn (array $params): string => 'manual_sales_people.php?' . http_build_query($params);
+    ?>
+    <section class="aw-card" aria-label="اتصال اشتراک و بدهکار تاریخی">
+    <?php if ($evidence === null): ?>
+        <p class="aw-note">شواهد دفتر اشخاص در دسترس نیست.</p>
+    <?php else:
+        $subscription = ['subscription' => $evidence['subscription_id']];
+        $current = $evidence['current_id'];
+        $historical = $evidence['debtor_state'];
+        ?>
+        <dl class="ms-facts">
+            <div><dt>شخص فعلی اشتراک</dt><dd>
+                <?php if (is_string($current) && ManualSales::validId($current)): ?>
+                    <a href="<?= $escape($peopleUrl(['person' => $current])) ?>"><bdi><?= $escape($evidence['current_name']) ?></bdi></a>
+                <?php elseif ($evidence['has_current']): ?>مغایرت اتصال
+                <?php else: ?>بدون اتصال ثبت‌شده<?php endif; ?>
+            </dd></div>
+            <?php if ($historical !== null): ?>
+                <div><dt>بدهکار تاریخی سفارش <bdi><?= $escape($evidence['order_id']) ?></bdi></dt><dd>
+                    <?php if ($historical === 'assigned' && is_string($evidence['debtor_id']) && ManualSales::validId($evidence['debtor_id'])): ?>
+                        <a href="<?= $escape($peopleUrl(['person' => $evidence['debtor_id'], 'order' => $evidence['order_id']])) ?>"><bdi><?= $escape($evidence['debtor_name']) ?></bdi></a>
+                    <?php else: ?><?= match ($historical) {
+                        'unassigned' => 'بدون بدهکار ثبت‌شده', 'retired' => 'خارج از دفتر فعال',
+                        'unresolved' => 'در انتظار نتیجهٔ سفارش', default => 'مغایرت اتصال',
+                    } ?><?php endif; ?>
+                </dd></div>
+            <?php endif; ?>
+        </dl>
+        <div class="aw-filter__actions">
+            <?php if (!$isOrder && !$evidence['has_current'] && $evidence['has_delivered']): ?>
+                <a class="btn btn-outline" href="<?= $escape($peopleUrl(['assign' => 'subscription'] + $subscription)) ?>">اتصال اولیهٔ شخص به اشتراک</a>
+            <?php endif; ?>
+            <?php if ($historical === 'unassigned'): ?>
+                <a class="btn btn-outline" href="<?= $escape($peopleUrl(['assign' => 'debtor', 'order' => $evidence['order_id']] + $subscription)) ?>">انتخاب بدهکار تاریخی سفارش</a>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+    </section>
+    <?php
+};
 $sortHeading = static function (string $label, string $main, string $other) use ($sort, $url, $args, $escape): string {
     $selected = in_array($sort, [$main, $other], true);
     $descending = in_array($sort, ['name_desc', 'quota_desc', 'debt', 'amount', 'status_desc'], true);
@@ -471,7 +528,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <div><dt>📊 حجم سفارش</dt><dd><?= $number($order['gigabytes']) ?> گیگابایت</dd></div>
                     <div><dt>⏳ مدت سفارش</dt><dd><?= $number($order['days']) ?> روز<?= ManualSaleProvisioning::startsOnConnect($order) ? ' از اولین اتصال' : '' ?></dd></div>
                 <?php endif; ?>
-                <div><dt>💰 مبلغ سفارش</dt><dd><?= $number($order['amount']) ?> تومان</dd></div>
+                <div><dt>💰 مبلغ سفارش</dt><dd><?= $ledgerAmount($order['amount']) ?> تومان</dd></div>
                 <div><dt>وضعیت عملیات سفارش</dt><dd><?= $operation($order) ?></dd></div>
                 <div><dt>وضعیت پرداخت</dt><dd><span class="ms-state" data-state="<?= $formatState($order) ?>"><?= $payment($order) ?></span></dd></div>
                 <div><dt>👤 مدیر ثبت‌کننده</dt><dd><bdi><?= $escape($order['admin_id']) ?></bdi></dd></div>
@@ -492,12 +549,13 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 <?php endif; ?>
             </div>
         </section>
+        <?php $personLinks($personEvidence, true); ?>
         <?php if ($order['state'] === 'delivered'): ?>
             <div class="aw-report-grid">
                 <form class="aw-card aw-form" method="post" action="<?= $escape($url($orderHref)) ?>">
                     <?= $csrf ?><input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
                     <h2>اصلاح مبلغ</h2>
-                    <label class="aw-field">مبلغ جدید (تومان)<input name="amount" inputmode="numeric" value="<?= (int) $order['amount'] ?>" required></label>
+                    <label class="aw-field">مبلغ جدید (تومان)<input name="amount" inputmode="numeric" value="<?= $escape($order['amount']) ?>" required></label>
                     <label class="aw-field">دلیل اصلاح<input name="reason" maxlength="250" required></label>
                     <?php if ($order['paid_at'] !== null && (int) $order['amount'] > 0): ?><p class="aw-note">با تغییر مبلغ، ثبت دریافت قبلی با سند اصلاحی باطل می‌شود.</p><?php endif; ?>
                     <footer><button class="btn btn-outline" type="submit" name="_action" value="amount">✏️ ثبت اصلاح مبلغ</button></footer>
@@ -526,8 +584,8 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <tr role="row"><td role="cell" data-label="زمان"><bdi dir="ltr"><?= $escape($date($event['occurred_at'])) ?></bdi></td>
                         <td role="cell" data-label="مدیر"><bdi><?= $escape($event['actor_id']) ?></bdi></td>
                         <td role="cell" data-label="سند"><?= match ($event['action']) {
-                            'received' => 'دریافت ' . $number($event['amount']), 'reversed' => 'ابطال دریافت ' . $number(abs((int) $event['amount'])),
-                            default => 'اصلاح ' . $number($event['old_amount']) . ' به ' . $number($event['new_amount']),
+                            'received' => 'دریافت ' . $ledgerAmount($event['amount']), 'reversed' => 'ابطال دریافت ' . $ledgerAmount(ltrim((string) $event['amount'], '-')),
+                            default => 'اصلاح ' . $ledgerAmount($event['old_amount']) . ' به ' . $ledgerAmount($event['new_amount']),
                         } ?> تومان</td><td role="cell" data-label="توضیحات"><?= $escape($event['reason']) ?></td></tr>
                 <?php endforeach; ?>
                 </tbody></table></div>
@@ -622,12 +680,13 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <div><dt>📊 حجم کل</dt><dd><?= $total ?></dd></div>
                     <div><dt>📉 حجم باقی‌مانده</dt><dd><?= $remaining ?></dd></div>
                     <div><dt>⏳ اعتبار باقی‌مانده</dt><dd><?= $days ?></dd></div>
-                    <div><dt>🧾 جمع سفارش‌های قطعی دفتر دستی</dt><dd><?= $number($sub['booked']) ?> تومان</dd></div>
-                    <div><dt>💵 مبلغ وصول‌شده</dt><dd><?= $number($sub['collected']) ?> تومان</dd></div>
-                    <div class="ms-debt"><dt>💳 مانده بدهی</dt><dd><strong><?= $number($sub['debt']) ?> تومان</strong></dd></div>
+                    <div><dt>🧾 جمع سفارش‌های قطعی دفتر دستی</dt><dd><?= $ledgerAmount($sub['booked']) ?> تومان</dd></div>
+                    <div><dt>💵 مبلغ وصول‌شده</dt><dd><?= $ledgerAmount($sub['collected']) ?> تومان</dd></div>
+                    <div class="ms-debt"><dt>💳 مانده بدهی</dt><dd><strong><?= $ledgerAmount($sub['debt']) ?> تومان</strong></dd></div>
                 </dl>
                 <?php if ($live === null): ?><p class="aw-note"><?= $snap === [] ? 'اطلاعات مصرف و اعتبار پنل در دسترس نیست.' : 'مصرف و اعتبار از آخرین اطلاعات ذخیره‌شدهٔ پنل نمایش داده می‌شود.' ?></p><?php endif; ?>
             </section>
+            <?php $personLinks($personEvidence, false); ?>
             <?php if ($showDelivery && $link !== null): ?>
                 <section class="aw-card ms-delivery" id="delivery">
                     <div><h2>🔗 اطلاعات تحویل اشتراک</h2>
@@ -686,14 +745,14 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <?php elseif ($tab === 'orders' || $sub !== null): ?>
                         <tr><td><a href="<?= $escape($url(['order' => $row['id'], 'from' => $sub !== null ? 'sub' : '', 'page' => $page] + $args)) ?>">
                             <?= $formatKind($row) ?> · <bdi><?= $escape($row['username']) ?></bdi><br><bdi><?= $escape($row['id']) ?></bdi></a></td>
-                            <td><bdi><?= $number($row['amount']) ?></bdi></td>
+                            <td><bdi><?= $ledgerAmount($row['amount']) ?></bdi></td>
                             <td><?= $operation($row) ?><br><?= $payment($row) ?></td></tr>
                     <?php else: $usage = ManualSales::remaining($row); ?>
                         <tr><td><a href="<?= $escape($url(['subscription' => $row['id'], 'page' => $page] + $args)) ?>">
                             <span role="img" title="<?= $usage['description'] ?>" aria-label="<?= $usage['description'] ?>"><?= $usage['badge'] ?></span> <bdi><?= $escape($row['username']) ?></bdi><br><bdi><?= $escape($row['id']) ?></bdi></a></td>
                             <td><span class="ms-metric<?= $usage['low_days'] ? ' ms-metric--alert' : '' ?>"><?= $escape(Pagination::fx_persian_num($usage['days'])) ?></span>
                                 <span aria-hidden="true"> / </span><span class="ms-metric<?= $usage['low_traffic'] ? ' ms-metric--alert' : '' ?>"><?= $escape(Pagination::fx_persian_num($usage['traffic'])) ?></span></td>
-                            <td><strong class="ms-metric<?= $usage['high_debt'] ? ' ms-metric--alert' : '' ?>"><bdi><?= $number($row['debt']) ?></bdi></strong></td></tr>
+                            <td><strong class="ms-metric<?= $usage['high_debt'] ? ' ms-metric--alert' : '' ?>"><bdi><?= $ledgerAmount($row['debt']) ?></bdi></strong></td></tr>
                     <?php endif; ?>
                 <?php endforeach; ?>
                 </tbody></table></div>
