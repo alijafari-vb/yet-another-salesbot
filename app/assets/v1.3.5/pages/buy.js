@@ -64,44 +64,11 @@ export function validJourneyAmount(value) {
 }
 
 export function isPaymentInstructions(methodId, result) {
+    if (!paymentOrderId(result?.order_id)) return false;
     if (result?.kind === 'url') {
-        return Boolean(result.url) || (['rialit', 'tetraminator'].includes(methodId) && Boolean(paymentOrderId(result.order_id)));
+        return Boolean(result.url) || ['rialit', 'tetraminator'].includes(methodId);
     }
-    return ['active_invoice', 'manual', 'tonpay_custom', 'atlaspay_custom', 'carttocart'].includes(result?.kind)
-        && Boolean(paymentOrderId(result.order_id));
-}
-
-function currentPaymentStatus(info, orderId) {
-    if (info?.order_id !== orderId) return { text: 'وضعیت این پرداخت در دسترس نیست.' };
-    if (['processing', 'manual_review'].includes(info.operation_status)) {
-        return { text: 'اجرای سفارش در حال بررسی است. کد پیگیری را نگه دارید.' };
-    }
-    if (info.operation_status === 'failed') {
-        return { text: 'اجرای سفارش ناموفق گزارش شد. وضعیت پرداخت را در تاریخچه بررسی کنید.' };
-    }
-    if (info.operation_status === 'wallet_credit') {
-        return { text: 'ثبت مبلغ در کیف پول گزارش شده است. وضعیت اشتراک را جداگانه بررسی کنید.' };
-    }
-    if (info.payment_status === 'paid') {
-        const username = paymentOrderId(info.service?.username);
-        const serviceId = paymentOrderId(info.service?.order_id || info.service?.id);
-        if (info.flow === 'direct_buy' && info.is_service_ready === true && username && serviceId) {
-            return { text: 'پرداخت تأیید شد و اشتراک آماده است.',
-                href: `#/services/${encodeURIComponent(username)}/${encodeURIComponent(serviceId)}` };
-        }
-        if (info.flow === 'direct_buy') return { text: 'پرداخت تأیید شد. آماده‌شدن اشتراک هنوز تأیید نشده است.' };
-        if (info.flow === 'pending_action' && info.operation_status === 'applied') {
-            return { text: 'پرداخت تأیید شد و درخواست اشتراک اعمال شد.' };
-        }
-        return { text: 'پرداخت تأیید شد. نتیجهٔ اجرای سفارش را در حساب کاربری بررسی کنید.' };
-    }
-    const labels = {
-        Unpaid: 'در انتظار پرداخت', AwaitingHash: 'در انتظار ثبت هش', pending: 'در انتظار نتیجه',
-        waiting: 'در انتظار بررسی رسید', processing: 'در حال بررسی', reconciling: 'در حال بررسی',
-        manual_review: 'نیازمند بررسی پشتیبانی', reject: 'پرداخت تأیید نشد',
-        cancelled: 'پرداخت لغو شده است', expire: 'مهلت پرداخت پایان یافته است',
-    };
-    return { text: Object.hasOwn(labels, info.payment_status) ? labels[info.payment_status] : 'وضعیت این پرداخت مشخص نیست.' };
+    return ['active_invoice', 'manual', 'tonpay_custom', 'atlaspay_custom', 'carttocart'].includes(result?.kind);
 }
 
 export function renderJourneyOutcome(host, { kind, reference = '', paymentId = '', focus = true }) {
@@ -120,7 +87,9 @@ export function renderJourneyOutcome(host, { kind, reference = '', paymentId = '
         ${order ? `<p>کد پرداخت <bdi>${escapeHtml(order)}</bdi></p><p role="status"></p>` : ''}
         <div class="journey-links">
             ${kind === 'balance' ? '<a href="#/recharge" class="btn btn-primary">افزایش موجودی</a>' : ''}
-            ${order ? '<button type="button" class="btn btn-primary">بررسی همین پرداخت</button><a class="btn btn-primary" data-ready-service hidden>مشاهدهٔ اشتراک</a>' : ''}
+            ${order ? `<button type="button" class="btn btn-primary">بررسی همین پرداخت</button>
+                <a class="btn btn-primary" data-ready-service hidden>مشاهدهٔ اشتراک</a>
+                <a href="#/watch/${encodeURIComponent(order)}" class="btn btn-ghost" data-resume-payment>بازکردن پیگیری این پرداخت</a>` : ''}
             <a href="#/account" class="btn btn-ghost">وضعیت پرداخت‌ها</a>
             <a href="#/tickets" class="btn btn-ghost">پشتیبانی</a>
         </div>
@@ -131,26 +100,46 @@ export function renderJourneyOutcome(host, { kind, reference = '', paymentId = '
         const service = host.querySelector('[data-ready-service]');
         const route = window.location.hash;
         const session = getSession();
+        const sessionChanged = () => {
+            service.hidden = true;
+            status.textContent = 'نشست تغییر کرده است. وضعیت را از حساب کاربری دنبال کنید.';
+        };
+        host.querySelectorAll('[data-ready-service], [data-resume-payment]').forEach(link => link.addEventListener('click', event => {
+            if (isCurrentSession(session)) return;
+            event.preventDefault();
+            sessionChanged();
+        }));
         button.addEventListener('click', async () => {
             if (button.getAttribute('aria-disabled') === 'true' || !button.isConnected) return;
             if (!isCurrentSession(session)) {
-                status.textContent = 'نشست تغییر کرده است. وضعیت را از حساب کاربری دنبال کنید.';
+                sessionChanged();
                 return;
             }
             button.setAttribute('aria-disabled', 'true');
             service.hidden = true;
             status.textContent = 'در حال بررسی وضعیت پرداخت…';
             try {
-                const response = await call('payment_status', { params: { order_id: order } });
+                const [response, { describePayment }] = await Promise.all([
+                    call('payment_status', { params: { order_id: order } }),
+                    import('../pending-payment-view.js?v=3'),
+                ]);
                 if (!button.isConnected || window.location.hash !== route) return;
-                const result = currentPaymentStatus(response?.obj, order);
-                status.textContent = result.text;
+                if (!isCurrentSession(session)) {
+                    sessionChanged();
+                    return;
+                }
+                const result = describePayment(response?.obj, order);
+                status.textContent = result.text || result.title;
                 if (result.href) {
                     service.href = result.href;
                     service.hidden = false;
                 }
             } catch {
-                if (button.isConnected) status.textContent = 'وضعیت این پرداخت در دسترس نیست. دوباره بررسی کنید یا با پشتیبانی در ارتباط باشید.';
+                if (button.isConnected && window.location.hash === route) {
+                    status.textContent = isCurrentSession(session)
+                        ? 'وضعیت این پرداخت در دسترس نیست. دوباره بررسی کنید یا با پشتیبانی در ارتباط باشید.'
+                        : 'نشست تغییر کرده است. وضعیت را از حساب کاربری دنبال کنید.';
+                }
             } finally {
                 if (button.isConnected) button.removeAttribute('aria-disabled');
             }
@@ -1163,14 +1152,16 @@ export async function buy(view) {
                 if (paymentId) markPending('payment');
                 const receiptRequired = obj.kind === 'carttocart' && !isVerifyPayment(obj);
                 $inline.querySelector('[data-payment-followup]').hidden = receiptRequired;
-                handleInitResult($inline, method.id, obj, {
+                const instructions = obj.kind === 'manual' && !obj.message
+                    ? { ...obj, message: 'وضعیت درخواست خرید را با کد پیگیری بررسی کنید.' } : obj;
+                handleInitResult($inline, method.id, instructions, {
                     rootView: view,
                     purchaseUsername: username,
                     successText: 'پس از تأیید پرداخت، اشتراک شما به‌صورت خودکار ساخته می‌شود.',
                     successCta:  { href: '#/services', label: 'مشاهدهٔ اشتراک‌ها' },
                     onSuccess:   () => {
-                        clearBuyDraft();
-                        if ($list.isConnected && receiptRequired) {
+                        if (!current() || !isCurrentSession(paymentSession)) return;
+                        if (receiptRequired) {
                             renderJourneyOutcome($recovery, { kind: 'pending', paymentId, focus: false });
                         }
                     },

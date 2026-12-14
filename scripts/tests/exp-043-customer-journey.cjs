@@ -20,7 +20,7 @@ const defaults = {
     purchase: { status: true, success: true, service, order_id: orderId },
     user_info: { balance: 45000, count_order: 1, count_payment: 1, group_type: 'کاربر' },
     pending_payments: { pending: [{ order_id: paymentId, status: 'manual_review', amount: 52000, tracking_only: true }] },
-    payment_status: { order_id: paymentId, payment_status: 'manual_review', operation_status: 'manual_review', method: 'carttocart' },
+    payment_status: { order_id: paymentId, payment_status: 'manual_review', operation_status: 'manual_review', method: 'carttocart', flow: 'direct_buy' },
     invoices: { items: [invoice], total: 1, page: 1, total_pages: 1, can_search_all: false },
     service,
     service_renew_options: { products: [{ code: 'r1', name: offer.name, price: 24000, volume_gb: 10, time_days: 30 }], show_price: true, balance: 50000 },
@@ -28,6 +28,7 @@ const defaults = {
     service_renew_confirm: { kind: 'done', product: { code: 'r1' }, balance_after: 26000 },
     checkout_confirm: { checkout: { checkout_id: 'accepted-checkout', external_amount: 52000 } },
     checkout_cancel: {},
+    crypto_cancel_invoice: {},
     payment_methods: { methods: [{ id: 'carttocart', label: 'کارت آزمایشی' }, { id: 'rialit', label: 'درگاه آزمایشی' }] },
     payment_init: { kind: 'manual', order_id: paymentId, amount: 52000 },
 };
@@ -42,7 +43,7 @@ const hold = () => {
     return { promise, release };
 };
 
-async function fixture(browser, origin, variants, task, path = '#/buy', width = 390, expectedErrors = []) {
+async function fixture(browser, origin, variants, task, path = '#/buy', width = 390, expectedErrors = [], prepare) {
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
     page.setDefaultTimeout(7500);
     const trace = [];
@@ -73,6 +74,7 @@ async function fixture(browser, origin, variants, task, path = '#/buy', width = 
         }
     });
     try {
+        await prepare?.(page);
         await page.goto(`${origin}/?experience-package=exp043${path}`);
         await page.evaluate(() => {
             window.confirmSteps = [];
@@ -211,7 +213,8 @@ async function recovery(browser, origin) {
     for (const fail of [false, true]) {
         const result = hold();
         const paymentState = trace => ok({ order_id: paymentId, flow: 'direct_buy', payment_status: 'paid',
-            is_service_ready: byAction(trace, 'payment_status').length === 2, service });
+            is_service_ready: byAction(trace, 'payment_status').length >= 2,
+            operation_status: byAction(trace, 'payment_status').length >= 2 ? 'applied' : 'processing', service });
         await fixture(browser, origin, { purchase: { status: 200, json: pay },
             payment_init: () => result.promise, payment_status: paymentState }, async (page, trace) => {
             await page.locator('[data-id="fx-a"]').click();
@@ -233,11 +236,15 @@ async function recovery(browser, origin) {
                 await page.getByText('پرداخت تأیید شد. آماده‌شدن اشتراک هنوز تأیید نشده است.').waitFor();
                 assert.equal(await page.locator('[data-ready-service]').isVisible(), false);
                 await follow.click();
-                await page.getByText('پرداخت تأیید شد و اشتراک آماده است.').waitFor();
+                await page.getByText('جزئیات همین اشتراک را ببینید.').waitFor();
+                await page.locator(`[data-outcome="pending"] a[href="${paymentPath}"]`).press('Enter');
+                await page.locator('[data-recovery="ready"]').waitFor();
+                await page.reload();
+                await page.locator('[data-recovery="ready"]').waitFor();
                 await page.locator(`[data-ready-service][href="${servicePath}"]`).click();
                 await fit(page, '.service-detail-page');
                 assert.deepEqual(byAction(trace, 'payment_status').map(({ method, query }) => [method, query.order_id]),
-                    [['GET', paymentId], ['GET', paymentId]]);
+                    Array.from({ length: 4 }, () => ['GET', paymentId]));
             }
         });
     }
@@ -341,4 +348,4 @@ async function testCustomerJourney(browser, origin, baseline = false) {
     }
 }
 
-module.exports = { testCustomerJourney };
+module.exports = { testCustomerJourney, fixture, byAction, hold, ok, refusal };

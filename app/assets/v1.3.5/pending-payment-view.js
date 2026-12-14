@@ -18,16 +18,91 @@ const groupLabels = {
     tracking: 'فقط پیگیری', expired: 'منقضی‌شده', canceled: 'لغوشده', unknown: 'وضعیت نامشخص',
 };
 
+export function paymentOrderId(value) {
+    return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
+}
+
+export function serviceRecoveryHref(username, orderId) {
+    return paymentOrderId(username) && paymentOrderId(orderId)
+        ? `#/services/${encodeURIComponent(username)}/${encodeURIComponent(orderId)}` : '';
+}
+
+const paymentFlows = new Set(['direct_buy', 'pending_action', 'recharge']);
+const closed = {
+    reject: ['rejected', 'پرداخت ناموفق بود'],
+    cancelled: ['canceled', 'این فاکتور لغو شده است'],
+    expire: ['expired', 'فاکتور منقضی شده است'],
+};
+
+export function describePayment(info, orderId, expectedFlow) {
+    const unknown = { kind: 'unknown', title: 'وضعیت پرداخت مشخص نیست', text: 'وضعیت همین پرداخت را دوباره بررسی کنید.' };
+    if (!info || (info.order_id != null && info.order_id !== orderId)) return unknown;
+    const { flow, method, payment_status: status, operation_status: operation, fulfillment } = info;
+    const knownFlow = paymentFlows.has(flow);
+    if ((flow != null && !knownFlow) || (expectedFlow && flow !== expectedFlow)) return unknown;
+    const receipt = status === 'paid' ? 'پرداخت تأیید شده است.' : '';
+    const result = (kind, title, text, extra) => ({ kind, title, text, receipt, flow, ...extra });
+    const reason = typeof info.reason === 'string' ? info.reason : '';
+    if (knownFlow && info.order_id === orderId) {
+        if (receipt && (operation === 'wallet_credit' || fulfillment?.outcome === 'wallet_credit')) {
+            return result('wallet-credit', 'مبلغ به کیف پول منتقل شد', 'سفارش اشتراک تکمیل نشد.');
+        }
+        if (receipt && fulfillment?.outcome === 'refunded') {
+            return result('refunded', 'بازگشت مبلغ ثبت شد', 'بازگشت وجه در نتیجهٔ پرداخت گزارش شده است.');
+        }
+    }
+    if (Object.hasOwn(closed, status)) {
+        const [kind, title] = closed[status];
+        return result(kind, title, reason || 'این فاکتور دیگر قابل پرداخت نیست.');
+    }
+    if (operation === 'manual_review' || status === 'manual_review') {
+        return result('review', 'نیازمند بررسی', 'در صورت نیاز، کد پیگیری را برای پشتیبانی بفرستید.');
+    }
+    if (operation === 'failed' || fulfillment?.outcome === 'failed') {
+        return result('failed', 'اجرای سفارش ناموفق گزارش شد', 'نتیجهٔ سفارش را با کد پیگیری از پشتیبانی بخواهید.');
+    }
+    if (['processing', 'reconciling'].includes(status) || (operation === 'processing' && !receipt)) {
+        return result('processing', 'در حال بررسی', 'نتیجهٔ پرداخت و اجرای سفارش در حال بررسی است.');
+    }
+    if (info.read_only === true && !receipt && statusLabels.has(status)) {
+        return result('tracking', statusLabels.get(status)[0], 'برای ادامهٔ این پرداخت، به بات تلگرام برگردید.');
+    }
+    if (!knownFlow || info.order_id !== orderId) return unknown;
+    if (receipt) {
+        const linkMeta = method === 'rialit' ? info.rialit : method === 'tetraminator' ? info.tetraminator : null;
+        const settling = info.crypto_delivery_pending === true || (linkMeta && linkMeta.fulfillment_done !== true);
+        if (flow === 'recharge' && !settling) {
+            const amount = info.amount;
+            const hasAmount = (typeof amount === 'number' || (typeof amount === 'string' && amount.trim() !== ''))
+                && Number.isFinite(Number(amount)) && Number(amount) >= 0;
+            return result('recharged', 'شارژ کیف پول تأیید شد',
+                hasAmount ? `مبلغ ${fmtPrice(amount)} به کیف پول اضافه شد.` : 'نتیجهٔ شارژ را در کیف پول ببینید.');
+        }
+        const href = info.is_service_ready === true && operation === 'applied' && !settling
+            ? serviceRecoveryHref(info.service?.username, info.service?.order_id) : '';
+        if (flow === 'direct_buy' && href) {
+            return result('ready', 'اشتراک آماده است', 'جزئیات همین اشتراک را ببینید.', { href });
+        }
+        if (flow === 'pending_action' && operation === 'applied' && !settling) {
+            return result('applied', 'درخواست اشتراک اعمال شد',
+                href ? 'جزئیات همین اشتراک را ببینید.' : 'جزئیات اشتراک‌ها را از فهرست بررسی کنید.', { href });
+        }
+        return result('settling', flow === 'recharge' ? 'شارژ در حال نهایی‌شدن است' : 'اجرای سفارش در انتظار نتیجه است',
+            flow === 'direct_buy' ? 'پرداخت تأیید شد. آماده‌شدن اشتراک هنوز تأیید نشده است.'
+                : flow === 'pending_action' ? 'پرداخت تأیید شد. اجرای درخواست اشتراک هنوز تأیید نشده است.'
+                    : 'پرداخت تأیید شد. ثبت مبلغ در کیف پول هنوز تأیید نشده است.');
+    }
+    return statusLabels.has(status) ? result('waiting', statusLabels.get(status)[0], '') : unknown;
+}
+
 function readRows(response) {
     const pending = response?.obj?.pending;
     if (!Array.isArray(pending) || pending.length > MAX_RETURNED) return null;
     const rows = [];
     for (const payment of pending) {
         // The legacy handler returns opaque string IDs. Encode each as its original route segment.
-        if (typeof payment?.order_id !== 'string' || payment.order_id.trim() === '') return null;
-        let href;
-        try { href = `#/watch/${encodeURIComponent(payment.order_id)}`; }
-        catch (_) { return null; }
+        if (!paymentOrderId(payment?.order_id)) return null;
+        const href = `#/watch/${encodeURIComponent(payment.order_id)}`;
         const [label, statusGroup] = statusLabels.get(payment.status) ?? ['وضعیت نامشخص', 'unknown'];
         const tracked = payment.tracking_only === true || payment.read_only === true
             || ['processing', 'reconciling', 'manual_review'].includes(payment.status);
@@ -63,12 +138,18 @@ function renderRows(rows) {
         <ol class="account-pending-list" role="list">${items.join('')}</ol>`;
 }
 
-export function mountPendingPayments(section, initialResponse, readPending) {
+export function mountPendingPayments(section, initialResponse, readPending, isCurrent = () => true, reloadAccount = () => {}) {
     const title = section.querySelector('#account-pending-title');
     const status = section.querySelector('[role="status"]');
     const results = section.querySelector('.account-pending-results');
     const retry = section.querySelector('button');
     let reading = false;
+
+    section.addEventListener('click', event => {
+        if (!event.target.closest('.account-pending') || isCurrent()) return;
+        event.preventDefault();
+        reloadAccount();
+    });
 
     function update(response) {
         const rows = readRows(response);
@@ -84,6 +165,10 @@ export function mountPendingPayments(section, initialResponse, readPending) {
 
     retry.addEventListener('click', async () => {
         if (reading || !section.isConnected) return;
+        if (!isCurrent()) {
+            status.textContent = 'نشست تغییر کرده است. حساب را در نشست فعلی دوباره باز کنید.';
+            return;
+        }
         reading = true;
         retry.setAttribute('aria-disabled', 'true');
         results.setAttribute('aria-busy', 'true');

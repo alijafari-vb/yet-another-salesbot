@@ -8,11 +8,11 @@ import {
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
-import { renderMethodCard, handleInitResult, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
+import { renderMethodCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
 import {
     writeOutcomeUnknown, writeReference, paymentOrderId, validJourneyAmount, isPaymentInstructions,
     renderJourneyOutcome, resolveJourneyWalletChoice,
-} from './buy.js?v=0.0.78';
+} from './buy.js?v=0.0.79';
 
 const ALL_ACTIONS = [
     { id: 'renew',           label: 'تمدید اشتراک',            ico: 'rotate',     cls: '', inline: true  },
@@ -1017,6 +1017,7 @@ export async function service(view, encodedUsername, encodedOrderId) {
                     <p>${description}</p>
                     <div class="journey-links">
                         ${sessionChanged ? '' : '<button class="btn btn-ghost" type="button">تلاش مجدد</button>'}
+                        <a class="btn btn-ghost" href="#/services">فهرست اشتراک‌ها</a>
                         <a class="btn btn-ghost" href="#/account">وضعیت پرداخت‌ها</a>
                     </div>
                 </div>
@@ -2256,6 +2257,9 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
     const $list = $host.querySelector('#renew-pay-list');
     const recovery = $host.querySelector('[data-payment-recovery]');
     const session = getSession();
+    const route = window.location.hash;
+    const currentRoute = () => $list.isConnected && window.location.hash === route;
+    const current = () => currentRoute() && isCurrentSession(session);
     let selecting = false;
     const setSelecting = (flag) => {
         selecting = flag;
@@ -2268,7 +2272,7 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
         if (!Array.isArray(data.methods)) throw new Error('روش‌های پرداخت دریافت نشد.');
         methods = data.methods;
     } catch (err) {
-        if (!$list.isConnected) return;
+        if (!current()) return;
         $list.innerHTML = `
             <div class="empty">
                 ${icon('alert', 'class="ico ico-xxl ico-warn"')}
@@ -2276,10 +2280,13 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
                 <p class="muted">${escapeHtml(err.message || '')}</p>
                 <button class="btn btn-ghost" type="button">تلاش مجدد</button>
             </div>`;
-        $list.querySelector('button').addEventListener('click', () => renderRenewInlinePayment($panel, pay, reload, markUnknown), { once: true });
+        $list.querySelector('button').addEventListener('click', () => {
+            if (current()) renderRenewInlinePayment($panel, pay, reload, markUnknown);
+            else if (currentRoute()) renderJourneyOutcome(recovery, { kind: 'unknown' });
+        }, { once: true });
         return;
     }
-    if (!$list.isConnected) return;
+    if (!current()) return;
 
     if (!methods.length) {
         $host.querySelector('#renew-pay-list').innerHTML = `
@@ -2293,8 +2300,8 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
     $list.innerHTML = methods.map(renderMethodCard).join('');
     $list.addEventListener('click', async (e) => {
         const card = e.target.closest('[data-method]');
-        if (!card || selecting || !$list.isConnected) return;
-        if (!isCurrentSession(session)) {
+        if (!card || selecting || !currentRoute()) return;
+        if (!current()) {
             setSelecting(true);
             markUnknown();
             renderJourneyOutcome(recovery, { kind: 'unknown' });
@@ -2326,7 +2333,7 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
             setSelecting(true);
             try {
                 const mod = await import('./crypto-offline.js?v=6');
-                if (!$list.isConnected) return;
+                if (!current()) return;
                 if (mod && typeof mod.renderCryptoOffline === 'function') {
                     mod.renderCryptoOffline($panel, {
                         amount: amountDue,
@@ -2356,7 +2363,7 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
                     checkout_id: pay.checkout_id || '',
                 },
             });
-            if (!$list.isConnected) return;
+            if (!current()) return;
             const obj = r?.obj;
             if (!isPaymentInstructions(method.id, obj)) {
                 markUnknown();
@@ -2364,24 +2371,41 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
                 return;
             }
             const paymentId = paymentOrderId(obj.order_id);
+            if (paymentId && obj.kind === 'url') {
+                // The generic inline gateway assumes wallet recharge without a purchase username.
+                // The exact watch route reads the renewal flow from the payment record.
+                try {
+                    if (/^https?:\/\//i.test(obj.url || '')) openPaymentLink(obj.url);
+                } finally {
+                    window.location.hash = `#/watch/${encodeURIComponent(paymentId)}`;
+                }
+                return;
+            }
             const receiptRequired = obj.kind === 'carttocart' && !isVerifyPayment(obj);
             $host.querySelector('[data-payment-followup]').hidden = receiptRequired;
-            handleInitResult($host, method.id, obj, {
+            const instructions = obj.kind === 'manual' && !obj.message
+                ? { ...obj, message: 'وضعیت درخواست تمدید را با کد پیگیری بررسی کنید.' } : obj;
+            handleInitResult($host, method.id, instructions, {
                 successText: 'پس از تأیید ادمین، اشتراک شما به‌صورت خودکار تمدید خواهد شد.',
                 successCta:  { href: '#/services', label: 'بازگشت به اشتراک‌ها' },
                 onSuccess: () => {
-                    if ($list.isConnected && receiptRequired) {
+                    if (current() && receiptRequired) {
                         renderJourneyOutcome(recovery, { kind: 'pending', paymentId, focus: false });
                     }
                 },
             });
-            if ($list.isConnected) {
+            if (current()) {
                 if (paymentId && !receiptRequired) renderJourneyOutcome(recovery, { kind: 'pending', paymentId, focus: false });
                 const heading = $host.querySelector('#pay-result-host :is(h2,h3)');
                 if (heading) { heading.tabIndex = -1; heading.focus(); }
             }
         } catch (err) {
-            if (!$list.isConnected) return;
+            if (!currentRoute()) return;
+            if (!current()) {
+                markUnknown();
+                renderJourneyOutcome(recovery, { kind: 'unknown' });
+                return;
+            }
             if (showVerifyPending($host, err)) return;
             hapticNotify('error');
             const paymentId = paymentOrderId(err.data?.obj?.order_id);

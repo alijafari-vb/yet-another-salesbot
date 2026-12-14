@@ -8,7 +8,7 @@ use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Services\Panels\Drivers\Rebecca;
 
-require_once __DIR__ . '/plat-031-rebecca-inventory.php';
+require_once __DIR__ . '/plat-032-rebecca-claim-review.php';
 
 final class InventoryFixtureManualProvider
 {
@@ -69,6 +69,9 @@ if (PHP_SAPI === 'cli-server') {
                 header('X-Inventory-Binding-Reads: ' . count($bindings));
                 $ddl = array_filter($sql, static fn (string $query): bool => preg_match('/\A(?:CREATE|ALTER|DROP)\b/i', trim($query)) === 1);
                 header('X-Inventory-Schema-Writes: ' . count($ddl));
+                $claimReads = array_filter($sql, static fn (string $query): bool => str_starts_with($query,
+                    'SELECT owner_kind, owner_id, panel_id, binding'));
+                header('X-Inventory-Claim-Reads: ' . count($claimReads));
             });
             if ($path === '/panel/manual_sales.php') {
                 require $root . '/src/bootstrap.php';
@@ -207,6 +210,46 @@ function inventoryWebNative(string $origin, InventoryFixturePdo $pdo, Core041Reb
     inventorySame((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_rebecca_adoption')->fetchColumn(), 1, 'No marker added by workspace');
 }
 
+function claimReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041RebeccaFixture $provider, array $people): void
+{
+    $route = '/panel/rebecca_inventory.php?panel=main&view=claims';
+    $before = claimReviewSnapshot($pdo);
+    $provider->clearCalls();
+    foreach (['guest' => 303, 'support' => 403, 'seller' => 403, 'owner' => 200, 'admin' => 200] as $role => $expected) {
+        $cookie = '';
+        if ($role !== 'guest') inventoryRequest($origin, '/panel/fixture-login.php?role=' . $role, $cookie);
+        [$status, , $headers] = inventoryRequest($origin, $route, $cookie);
+        inventorySame([$status, $headers['x-inventory-claim-reads'], $headers['x-inventory-schema-writes']],
+            [$expected, $expected === 200 ? '1' : '0', '0'], 'Claim reads happen only after admin access for ' . $role);
+    }
+    [$status, $exact] = inventoryRequest($origin, $route . '&claim_id=' . INVENTORY_BIG_ID, $cookie);
+    inventorySame([$status, str_contains($exact, INVENTORY_BIG_ID), str_contains($exact, 'subscription=' . INVENTORY_LOCAL),
+        str_contains($exact, 'بازخوانی در ربکا')], [200, true, true, true], 'Exact local lookup offers explicit upstream action');
+    [$status, $order] = inventoryRequest($origin, $route . '&reference=' . CLAIM_ORDER, $cookie);
+    inventorySame([$status, str_contains($order, CLAIM_AMOUNT), str_contains($order, 'order=' . CLAIM_ORDER),
+        str_contains($order, '?person=' . $people['current']), str_contains($order, '?person=' . $people['debtor'] . '&amp;order=' . CLAIM_ORDER)],
+        [200, true, true, true, true], 'Exact order exposes recorded amount, current person and historical debtor separately');
+    inventorySame(preg_match('/fixture-only|synthetic-private|Synthetic current name|Synthetic historical name|' . $people['binding'] . '/',
+        $exact . $order), 0, 'No configuration, digest, delivery values or names exposed');
+    [, $foreign] = inventoryRequest($origin, '/panel/rebecca_inventory.php?view=claims&panel=other&reference=' . CLAIM_ORDER, $cookie);
+    inventorySame([str_contains($foreign, CLAIM_AMOUNT), str_contains($foreign, 'manual_sales_people.php?person='),
+        str_contains($foreign, 'مرجع با موقعیت انتخاب‌شده منطبق نیست')], [false, false, true], 'Foreign scope withholds financial and person evidence');
+    [, $absent] = inventoryRequest($origin, $route . '&claim_id=7', $cookie);
+    [, $ambiguous] = inventoryRequest($origin, $route . '&claim_id=901', $cookie);
+    [, $retired] = inventoryRequest($origin, $route . '&claim_id=11', $cookie);
+    inventorySame([str_contains($absent, 'سابقهٔ منطبق در موقعیت انتخاب‌شده یافت نشد'), str_contains($ambiguous, 'نتیجهٔ هویت نامشخص'),
+        str_contains($retired, 'سابقهٔ بازنشسته')], [true, true, true], 'Distinct local absent, ambiguous and retired states');
+    [$status, $body] = inventoryRequest($origin, $route . '&source=invoice&reference=bot-2', $cookie, extra: ['X-Inventory-Fault: local']);
+    inventorySame([$status, str_contains($body, 'synthetic private SQL detail')], [503, false], 'Neutral claim review read failure keeps its result distinct');
+    inventorySame(inventoryRequest($origin, $route . '&claim_id=0007', $cookie)[0], 422, 'Invalid claim search fails closed');
+    inventorySame(inventoryRequest($origin, $route . '&claim_id=7&reference=' . CLAIM_ORDER, $cookie)[0], 422, 'No mixed exact selectors');
+    inventorySame(inventoryRequest($origin, $route, $cookie, ['_action' => 'confirm'])[0], 403, 'CSRF protects the route before refusal');
+    inventorySame($provider->calls(), [], 'Claim page and all local searches avoid implicit provider reads');
+    inventorySame(inventoryRequest($origin, $route . '&account=' . INVENTORY_BIG_ID, $cookie)[0], 200, 'Explicit provider detail');
+    inventorySame($provider->calls(), [['GET', '/main/api/users/by-id/' . INVENTORY_BIG_ID]], 'Explicit detail makes one stable-ID GET');
+    inventorySame(claimReviewSnapshot($pdo), $before, 'Actual claim workspace does not alter any source table');
+}
+
 $fixture = new Core041RebeccaFixture();
 $root = sys_get_temp_dir() . '/plat031-web-' . bin2hex(random_bytes(6));
 $server = null;
@@ -215,6 +258,7 @@ try {
         '{"id":90,"username":"zulu-staged","status":"active","data_limit":1073741824,"used_traffic":0,"expire":2000000000}']]);
     $pdo = inventoryDb();
     inventorySeed($pdo, $fixture->origin);
+    $people = claimReviewSeed($pdo, $fixture->origin);
     $pdo->exec("CREATE TABLE admin (id_admin VARCHAR(40), username VARCHAR(80), rule VARCHAR(40), password_hash VARCHAR(255),
         iplogin TEXT, last_ticket_seen INT, ad_modal_hidden_until INT)");
     $pdo->exec("INSERT INTO admin VALUES ('101','fixture-owner','administrator','synthetic',NULL,0,0),
@@ -225,6 +269,7 @@ try {
     $pdo->prepare("INSERT INTO admin_manual_rebecca_adoption VALUES (?,'main','90','fixture',100)")->execute([INVENTORY_STAGED]);
     [$origin, $server] = inventoryWebStart($root);
     inventoryWebNative($origin, $pdo, $fixture);
+    claimReviewWebNative($origin, $pdo, $fixture, $people);
     $cookie = '';
     inventoryRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
     [$status, $manual] = inventoryRequest($origin, '/panel/manual_sales.php?subscription=' . INVENTORY_STAGED, $cookie);
@@ -237,7 +282,7 @@ try {
         fflush(STDOUT);
         for ($i = 0; $i < 6000; $i++) usleep(100000);
     }
-    echo "PLAT-031 native administrator workspace, role/CSRF, stale and refused confirmation, and manual detail passed.\n";
+    echo "PLAT-031/032 native administrator workspace, role/CSRF, stale and refused confirmation, manual detail and historical claim reconciliation passed.\n";
 } catch (Throwable $error) {
     if (is_file($root . '/server.log')) {
         fwrite(STDERR, implode('', array_slice(file($root . '/server.log'), -20)));

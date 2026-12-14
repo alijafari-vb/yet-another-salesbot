@@ -4,6 +4,8 @@ if (!class_exists('RxInstallerSchema', false)) {
     // Shared with installer readiness. Keep this in table.php because installations may remove installer/.
     final class RxInstallerSchema
     {
+        public const CLAIM_TABLE = 'rebecca_account_claim';
+        public const LEASE_TABLE = 'renewal_lock';
         public const RENAME_TABLE = 'admin_manual_subscription_rename';
         public const IDENTITY_COLUMNS = [
             'admin_manual_sale' => [
@@ -64,26 +66,6 @@ if (!class_exists('RxInstallerSchema', false)) {
         /** The optional operation journal must match the admitted CORE-043 DDL before an upgrade. */
         public static function inspectRename(PDO $pdo): array
         {
-            $table = self::RENAME_TABLE;
-            $scope = "BINARY TABLE_SCHEMA = BINARY DATABASE() AND LOWER(TABLE_NAME) = '$table'";
-            $tables = $pdo->query("SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION
-                FROM information_schema.TABLES WHERE $scope")->fetchAll(PDO::FETCH_ASSOC);
-            if ($tables === []) {
-                // Metadata alone can hide a temporary table or an object the connection cannot read.
-                try {
-                    $pdo->query("SELECT 1 FROM $table LIMIT 0");
-                } catch (PDOException $error) {
-                    if (($error->errorInfo[0] ?? null) === '42S02' && (int) ($error->errorInfo[1] ?? 0) === 1146) {
-                        return ['state' => 'absent', 'problems' => []];
-                    }
-                    throw $error;
-                }
-            }
-            if ($tables !== [['TABLE_NAME' => $table, 'TABLE_TYPE' => 'BASE TABLE',
-                'ENGINE' => 'InnoDB', 'TABLE_COLLATION' => 'utf8mb4_unicode_ci']]) {
-                return ['state' => 'incompatible', 'problems' => ["$table: invalid name, table type, engine or collation"]];
-            }
-
             $ascii = 'ascii_bin';
             $text = 'utf8mb4_unicode_ci';
             $columns = [
@@ -94,40 +76,153 @@ if (!class_exists('RxInstallerSchema', false)) {
                 'state' => ["enum('attempted','review','rejected','confirmed')", $text], 'outcome' => ['varchar(32)', $ascii],
                 'updated_by' => ['varchar(32)', $ascii], 'created_at' => ['bigint unsigned', null], 'updated_at' => ['bigint unsigned', null],
             ];
+            return self::inspectOptional($pdo, self::RENAME_TABLE, $text, $columns, [
+                'PRIMARY' => [1 => 'id'], 'idx_amsr_subscription' => [1 => 'subscription_id', 2 => 'state', 3 => 'created_at'],
+                'idx_amsr_panel' => [1 => 'panel_id', 2 => 'state'],
+            ], false);
+        }
+
+        /** Exact metadata contract for the optional claim ledger admitted by CORE-044. */
+        public static function inspectClaims(PDO $pdo): array
+        {
+            $ascii = 'ascii_bin';
+            return self::inspectOptional($pdo, self::CLAIM_TABLE, $ascii, [
+                'owner_kind' => ["enum('invoice','manual')", $ascii], 'owner_id' => ['varbinary(200)', null],
+                'panel_id' => ['varchar(19)', $ascii], 'binding' => ['char(64)', $ascii],
+                'alias' => ['varchar(32)', $ascii], 'username' => ['varchar(32)', $ascii],
+                'provider_id' => ['varchar(19)', $ascii, 'YES'],
+                'state' => ["enum('reserved','attempted','observed','confirmed','review','rejected','retiring','retired')", $ascii],
+                'expected' => ['varchar(255)', $ascii, 'YES'], 'attempted_at' => ['bigint unsigned', null, 'YES'],
+                'created_at' => ['bigint unsigned', null], 'updated_at' => ['bigint unsigned', null],
+            ], [
+                'PRIMARY' => [1 => 'owner_kind', 2 => 'owner_id'], 'uniq_rac_alias' => [1 => 'panel_id', 2 => 'alias'],
+                'uniq_rac_account' => [1 => 'panel_id', 2 => 'provider_id'],
+            ], true);
+        }
+
+        private static function installedTable(PDO $pdo, string $table): ?array
+        {
+            $scope = "BINARY TABLE_SCHEMA = BINARY DATABASE() AND LOWER(TABLE_NAME) = '$table'";
+            $tables = $pdo->query("SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION
+                FROM information_schema.TABLES WHERE $scope")->fetchAll(PDO::FETCH_ASSOC);
+            if ($tables === []) {
+                // Metadata alone can hide a temporary table or an object the connection cannot read.
+                try {
+                    $pdo->query("SELECT 1 FROM $table LIMIT 0");
+                } catch (PDOException $error) {
+                    if (($error->errorInfo[0] ?? null) === '42S02' && (int) ($error->errorInfo[1] ?? 0) === 1146) {
+                        return null;
+                    }
+                    throw $error;
+                }
+            }
+            return $tables;
+        }
+
+        private static function inspectOptional(PDO $pdo, string $table, string $collation, array $columns, array $keys, bool $unique): array
+        {
+            $tables = self::installedTable($pdo, $table);
+            if ($tables === null) {
+                return ['state' => 'absent', 'problems' => []];
+            }
+            if ($tables !== [['TABLE_NAME' => $table, 'TABLE_TYPE' => 'BASE TABLE',
+                'ENGINE' => 'InnoDB', 'TABLE_COLLATION' => $collation]]) {
+                return ['state' => 'incompatible', 'problems' => ["$table: invalid name, table type, engine or collation"]];
+            }
+
+            $scope = "BINARY TABLE_SCHEMA = BINARY DATABASE() AND BINARY TABLE_NAME = BINARY '$table'";
             $actual = [];
             foreach ($pdo->query("SELECT COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
                 FROM information_schema.COLUMNS WHERE $scope")->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $type = preg_replace('/^bigint\([0-9]+\)/', 'bigint', $row['COLUMN_TYPE']);
-                $actual[$row['COLUMN_NAME']] = [$type, $row['COLLATION_NAME'], $row['IS_NULLABLE'], $row['COLUMN_DEFAULT'], $row['EXTRA']];
+                // MariaDB represents a nullable column's implicit NULL default as the SQL token.
+                $default = $row['IS_NULLABLE'] === 'YES' && $row['COLUMN_DEFAULT'] === 'NULL' ? null : $row['COLUMN_DEFAULT'];
+                $actual[$row['COLUMN_NAME']] = [$type, $row['COLLATION_NAME'], $row['IS_NULLABLE'], $default, $row['EXTRA']];
             }
             $problems = [];
             foreach ($columns as $name => $definition) {
-                if (($actual[$name] ?? null) !== [...$definition, 'NO', null, '']) {
+                if (($actual[$name] ?? null) !== [$definition[0], $definition[1], $definition[2] ?? 'NO', null, '']) {
                     $problems[] = "$table.$name: missing or incompatible column";
                 }
             }
             if (array_diff_key($actual, $columns) !== []) {
                 $problems[] = "$table: unexpected column";
             }
+            if (self::indexParts($pdo, $table, $unique) != $keys) {
+                $problems[] = "$table: incompatible primary or secondary indexes";
+            }
+            $allowed = $unique ? "'PRIMARY KEY','UNIQUE'" : "'PRIMARY KEY'";
+            if ($pdo->query("SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE $scope
+                AND CONSTRAINT_TYPE NOT IN ($allowed) LIMIT 1")->fetchColumn() !== false) {
+                $problems[] = "$table: unexpected constraint";
+            }
+            return self::metadataResult($problems);
+        }
 
+        private static function indexParts(PDO $pdo, string $table, bool $unique): array
+        {
             $indexes = [];
             foreach ($pdo->query("SHOW INDEX FROM $table")->fetchAll(PDO::FETCH_ASSOC) as $row) {
                 $name = $row['Key_name'];
                 $valid = $row['Index_type'] === 'BTREE' && $row['Sub_part'] === null && $row['Collation'] === 'A'
-                    && (int) $row['Non_unique'] === ($name === 'PRIMARY' ? 0 : 1)
+                    && (int) $row['Non_unique'] === ($name === 'PRIMARY' || $unique ? 0 : 1)
                     && ($row['Visible'] ?? 'YES') === 'YES' && ($row['Ignored'] ?? 'NO') === 'NO';
                 $indexes[$name][(int) $row['Seq_in_index']] = $valid ? $row['Column_name'] : null;
             }
-            $expected = ['PRIMARY' => [1 => 'id'], 'idx_amsr_subscription' => [1 => 'subscription_id', 2 => 'state', 3 => 'created_at'],
-                'idx_amsr_panel' => [1 => 'panel_id', 2 => 'state']];
-            if ($indexes != $expected) {
-                $problems[] = "$table: incompatible primary or secondary indexes";
+            return $indexes;
+        }
+
+        /** Inspect the already installed lease without acquiring it or invoking renewal DDL. */
+        public static function inspectClaimLease(PDO $pdo): array
+        {
+            $table = self::LEASE_TABLE;
+            $tables = self::installedTable($pdo, $table);
+            if ($tables === null) {
+                return ['state' => 'absent', 'problems' => ["$table: missing installed lease"]];
             }
-            if ($pdo->query("SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE $scope
-                AND CONSTRAINT_TYPE <> 'PRIMARY KEY' LIMIT 1")->fetchColumn() !== false) {
+            $installed = $tables[0] ?? [];
+            if (count($tables) !== 1 || ($installed['TABLE_NAME'] ?? null) !== $table
+                || $installed['TABLE_TYPE'] !== 'BASE TABLE' || $installed['ENGINE'] !== 'InnoDB') {
+                return ['state' => 'incompatible', 'problems' => ["$table: invalid name, table type or engine"]];
+            }
+            $columns = $pdo->query("SHOW FULL COLUMNS FROM $table")->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+            $problems = [];
+            $required = ['service_key', 'owner', 'lease_expires_at', 'updated_at'];
+            foreach ($required as $name) {
+                $row = $columns[$name] ?? [];
+                $type = (string) ($row['Type'] ?? '');
+                $length = \Faoxima\Services\Renewal\ReservationStore::identifierColumnWidth($row);
+                $matches = match ($name) {
+                    'service_key' => str_starts_with($type, 'varchar(') && $length >= 191 && is_string($row['Collation'] ?? null),
+                    'owner' => \Faoxima\Services\Renewal\ReservationStore::identifierColumnProblem($table, $name, $row) === null,
+                    default => preg_match('/\A(?:int|bigint)(?:\([0-9]+\))? unsigned\z/', $type) === 1,
+                };
+                if (!$matches || ($row['Null'] ?? null) !== 'NO' || ($row['Extra'] ?? null) !== '') {
+                    $problems[] = "$table.$name: missing or incompatible lease column";
+                }
+            }
+            if (array_diff(array_keys($columns), $required) !== []) {
+                $problems[] = "$table: unexpected column";
+            }
+            if (self::indexParts($pdo, $table, false) !== ['PRIMARY' => [1 => 'service_key']]) {
+                $problems[] = "$table: incompatible lease indexes";
+            }
+            if ($pdo->query("SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE BINARY TABLE_SCHEMA = BINARY DATABASE()
+                AND BINARY TABLE_NAME = BINARY '$table' AND CONSTRAINT_TYPE NOT IN ('PRIMARY KEY','UNIQUE') LIMIT 1")->fetchColumn() !== false) {
                 $problems[] = "$table: unexpected constraint";
             }
+            return self::metadataResult($problems);
+        }
+
+        private static function metadataResult(array $problems): array
+        {
             return ['state' => $problems === [] ? 'ready' : 'incompatible', 'problems' => $problems];
+        }
+
+        public static function claimProblems(PDO $pdo, ?array $claim = null): array
+        {
+            $claim ??= self::inspectClaims($pdo);
+            return $claim['state'] === 'ready' ? self::inspectClaimLease($pdo)['problems'] : $claim['problems'];
         }
 
         public static function cardProblems(PDO $pdo): array
@@ -309,6 +404,11 @@ $rxRenameSchema = RxInstallerSchema::inspectRename($pdo);
 if ($rxRenameSchema['problems'] !== []) {
     throw new RuntimeException('Optional rename schema requires explicit remediation: ' . implode('; ', $rxRenameSchema['problems']));
 }
+$rxClaimSchema = RxInstallerSchema::inspectClaims($pdo);
+$rxClaimProblems = RxInstallerSchema::claimProblems($pdo, $rxClaimSchema);
+if ($rxClaimProblems !== []) {
+    throw new RuntimeException('Optional Rebecca claim schema requires explicit remediation: ' . implode('; ', $rxClaimProblems));
+}
 if (RxInstallerSchema::cardTable($pdo) !== false) {
     $rxCardProblems = RxInstallerSchema::cardProblems($pdo);
     if ($rxCardProblems !== []) {
@@ -317,7 +417,7 @@ if (RxInstallerSchema::cardTable($pdo) !== false) {
 }
 
 if (!function_exists('rxEnsureUtf8mb4Schema')) {
-    function rxEnsureUtf8mb4Schema($connection, $pdoConnection = null)
+    function rxEnsureUtf8mb4Schema($connection, $pdoConnection = null, bool $protectClaimLease = false)
     {
         if (!is_object($connection) || !method_exists($connection, 'query')) {
             return;
@@ -361,7 +461,8 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
                 // CONVERT rewrites all text columns, including explicitly binary identities.
                 $tableKey = strtolower($tableName);
-                if ($tableKey === '' || $tableKey === RxInstallerSchema::RENAME_TABLE || isset(RxInstallerSchema::IDENTITY_COLUMNS[$tableKey])
+                if ($tableKey === '' || in_array($tableKey, [RxInstallerSchema::RENAME_TABLE, RxInstallerSchema::CLAIM_TABLE], true)
+                    || ($protectClaimLease && $tableKey === RxInstallerSchema::LEASE_TABLE) || isset(RxInstallerSchema::IDENTITY_COLUMNS[$tableKey])
                     || in_array($tableKey, \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::TABLES, true)) {
                     continue;
                 }
@@ -379,7 +480,7 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
     }
 }
 
-rxEnsureUtf8mb4Schema($connect, $pdo ?? null);
+rxEnsureUtf8mb4Schema($connect, $pdo ?? null, $rxClaimSchema['state'] === 'ready');
 
 
 if (!function_exists('rxTableColumnExists')) {
