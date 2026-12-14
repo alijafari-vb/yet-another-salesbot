@@ -172,9 +172,23 @@ $iduser  در ربات  رفع مسدود گردید
         case 8:
             $username = $dataget[1];
             $info_product = \Faoxima\Core\Database\Db::select("invoice", "*", "id_invoice", $username, "select");
-            $DataUserOut = $ManagePanel->DataUser($info_product['Service_location'], $info_product['username']);
-            $ManagePanel->RemoveUser($info_product['Service_location'], $info_product['username']);
-            \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyadmin', 'id_invoice', $username);
+            try {
+                $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice(\Faoxima\Core\Database\Db::getDatabaseConnection(), $info_product);
+                $removed = $claim === null || ((string) $info_product['id_invoice'] === (string) $username
+                    && $claim->archiveInvoice($info_product, 'removebyadmin'));
+            } catch (\Throwable) {
+                $removed = false;
+            }
+            if (!$removed) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id,
+                    'حذف اشتراک تأیید نشد. وضعیت اشتراک را بررسی کنید.', $keyboardadmin, 'HTML');
+                return;
+            }
+            if ($claim === null) {
+                $DataUserOut = $ManagePanel->DataUser($info_product['Service_location'], $info_product['username']);
+                $ManagePanel->RemoveUser($info_product['Service_location'], $info_product['username']);
+                \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyadmin', 'id_invoice', $username);
+            }
             \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $textbotlang['Admin']['ManageUser']['RemovedService'], $keyboardadmin, 'HTML');
             rxRemoveMessageKeyboard($from_id, $message_id);
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
@@ -186,19 +200,37 @@ $iduser  در ربات  رفع مسدود گردید
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ سرویس از قبل حذف شده است", $keyboardadmin, 'HTML');
                 return;
             }
-            $DataUserOut = $ManagePanel->DataUser($info_product['Service_location'], $info_product['username']);
-            if (isset($DataUserOut['msg']) && $DataUserOut['msg'] == "User not found") {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $textbotlang['users']['stateus']['UserNotFound'], null, 'html');
-            } else {
-                if ($DataUserOut['status'] == "Unsuccessful") {
-                    \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, 'خطایی رخ داده است', $keyboardadmin, 'HTML');
-                }
+            try {
+                $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice(\Faoxima\Core\Database\Db::getDatabaseConnection(), $info_product);
+                $amount = $claim === null ? null : filter_var($info_product['price_product'], FILTER_VALIDATE_INT,
+                    ['options' => ['min_range' => 0]]);
+                $removed = $claim === null || ($amount !== false && (string) $info_product['id_invoice'] === (string) $username
+                    && $claim->archiveInvoice($info_product, 'removebyadmin', $amount));
+            } catch (\Throwable) {
+                $removed = false;
             }
-            $ManagePanel->RemoveUser($info_product['Service_location'], $info_product['username']);
-            \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyadmin', 'id_invoice', $username);
-            $Balance_user = \Faoxima\Core\Database\Db::select("user", "*", "id", $info_product['id_user'], "select");
-            $Balance_add_user = $Balance_user['Balance'] + $info_product['price_product'];
-            \Faoxima\Core\Database\Db::update("user", "Balance", $Balance_add_user, "id", $info_product['id_user']);
+            if (!$removed) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id,
+                    'حذف اشتراک تأیید نشد. وضعیت اشتراک را بررسی کنید.', $keyboardadmin, 'HTML');
+                return;
+            }
+            if ($claim === null) {
+                $DataUserOut = $ManagePanel->DataUser($info_product['Service_location'], $info_product['username']);
+                if (isset($DataUserOut['msg']) && $DataUserOut['msg'] == "User not found") {
+                    \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $textbotlang['users']['stateus']['UserNotFound'], null, 'html');
+                } else {
+                    if ($DataUserOut['status'] == "Unsuccessful") {
+                        \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, 'خطایی رخ داده است', $keyboardadmin, 'HTML');
+                    }
+                }
+                $ManagePanel->RemoveUser($info_product['Service_location'], $info_product['username']);
+                \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyadmin', 'id_invoice', $username);
+            }
+            if ($claim === null) {
+                $Balance_user = \Faoxima\Core\Database\Db::select("user", "*", "id", $info_product['id_user'], "select");
+                $Balance_add_user = $Balance_user['Balance'] + $info_product['price_product'];
+                \Faoxima\Core\Database\Db::update("user", "Balance", $Balance_add_user, "id", $info_product['id_user']);
+            }
             $textadd = "💎 کاربر عزیز مبلغ " . \Faoxima\Core\Support\Formatting::rxFormatToman($info_product['price_product']) . " تومان به موجودی کیف پول تان اضافه گردید.";
             sendmessage($info_product['id_user'], $textadd, null, 'HTML');
             \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $textbotlang['Admin']['ManageUser']['RemovedService'], $keyboardadmin, 'HTML');

@@ -126,6 +126,20 @@ final class CronAndServiceLimits
                 'type' => "new by admin $from_id"
             );
             $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $userdata['idpanel'], "select");
+            // Bulk admin issuance does not create an invoice or a manual ledger owner.
+            try {
+                $blocked = is_array($panel) && ($panel['type'] ?? '') === 'rebecca'
+                    && \Faoxima\Services\Subscriptions\RebeccaAccountClaims::available(
+                        \Faoxima\Core\Database\Db::getDatabaseConnection()
+                    );
+            } catch (\Throwable) {
+                $blocked = true;
+            }
+            if ($blocked) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id,
+                    'ساخت گروهی در این پنل به ثبت مالک هر اشتراک نیاز دارد.', $backadmin, 'HTML');
+                return;
+            }
             $planLabel = \Faoxima\Services\Subscriptions\PlanLabel::escapedDisplay([
                 'code_product' => 'customvolume',
                 'Volume' => $user['Processing_value_tow'],

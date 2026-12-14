@@ -6,6 +6,10 @@ use Exception;
 use Faoxima\Api\Runtime\EndpointSupport;
 use ManagePanel;
 use PDO;
+use Throwable;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
+use Faoxima\Services\Subscriptions\SubscriptionStatus;
 
 final class InvoiceManagement
 {
@@ -184,6 +188,17 @@ final class InvoiceManagement
         if (!in_array($data['type'], ['one', 'tow', 'three'])) {
             EndpointSupport::sendJsonResponse(false, "type empty", []);
         }
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+        } catch (Throwable) {
+            EndpointSupport::sendJsonResponse(false, 'Rebecca account could not be verified', [], 409);
+            return;
+        }
+        if ($claim !== null && $data['type'] !== 'three') {
+            $removed = self::removeRebeccaInvoice($pdo, $claim, $invoice, $data);
+            EndpointSupport::sendJsonResponse($removed, $removed ? 'Successful' : 'Rebecca removal requires review', [], $removed ? 200 : 409);
+            return;
+        }
         if ($data['type'] == "one") {
             \Faoxima\Core\Database\Db::update("invoice", "Status", "removebyadmin", "id_invoice", $data["id_invoice"]);
             $ManagePanel->RemoveUser($invoice['Service_location'], $invoice['username']);
@@ -216,6 +231,21 @@ final class InvoiceManagement
             }
         }
         EndpointSupport::sendJsonResponse(true, "Successful", $invoice);
+    }
+
+    private static function removeRebeccaInvoice(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, array $data): bool
+    {
+        $id = (string) $invoice['id_invoice'];
+        $amount = $data['type'] === 'tow'
+            ? filter_var($data['amount'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) : 0;
+        if ($id !== (string) $data['id_invoice'] || $amount === false) {
+            return false;
+        }
+        try {
+            return $claim->archiveInvoice($invoice, 'removebyadmin', $data['type'] === 'tow' ? $amount : null);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private static function invoiceAdd(PDO $pdo, string $method, array $data, ManagePanel $ManagePanel, array $setting, mixed $errorreport): void
@@ -252,6 +282,18 @@ final class InvoiceManagement
         $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "code_panel", $data['location_code'], "select");
         if (!$panel) {
             EndpointSupport::sendJsonResponse(false, "panel code not found", []);
+        }
+        try {
+            $claim = RebeccaAccountClaims::forPanel($pdo, $panel);
+            if ($claim !== null) {
+                $output = self::createRebeccaInvoice($pdo, $claim, $panel, $product, $data);
+                $success = ($output['status'] ?? '') === 'successful';
+                EndpointSupport::sendJsonResponse($success, $success ? 'Successful' : 'Rebecca account requires review');
+                return;
+            }
+        } catch (Throwable) {
+            EndpointSupport::sendJsonResponse(false, 'Rebecca account could not be verified', [], 409);
+            return;
         }
         $DataUserOut = $ManagePanel->DataUser($panel['name_panel'], $data['username']);
         if ($DataUserOut['status'] == "Unsuccessful") {
@@ -314,6 +356,27 @@ final class InvoiceManagement
         EndpointSupport::sendJsonResponse(true, "Successful");
     }
 
+    private static function createRebeccaInvoice(PDO $pdo, RebeccaAccountClaims $claim, array $panel, array $product, array $data): array
+    {
+        $invoiceId = bin2hex(random_bytes(4));
+        $bytes = (float) $product['Volume_constraint'] * 1073741824;
+        $days = filter_var($product['Service_time'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        if (!is_numeric($product['Volume_constraint']) || $bytes < 0 || $bytes >= PHP_INT_MAX
+            || floor($bytes) !== $bytes || $days === false || ($days > 0 && ($expire = strtotime("+$days days")) === false)) {
+            return ['status' => 'Unsuccessful'];
+        }
+        $payload = ['expire' => $expire ?? 0, 'data_limit' => (int) $bytes, 'from_id' => $data['chat_id'],
+            'username' => '', 'type' => 'add order by admin'];
+        return $claim->createInvoice($invoiceId, (string) $data['chat_id'], $data['username'], $product, $payload,
+            static function (string $status) use ($pdo, $invoiceId, $panel, $product, $data): void {
+                $stmt = $pdo->prepare('INSERT INTO invoice (id_user,id_invoice,username,time_sell,Service_location,
+                    name_product,price_product,Volume,Service_time,Status,notifctions) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+                $stmt->execute([$data['chat_id'], $invoiceId, $data['username'], time(), $panel['name_panel'],
+                    $product['name_product'], $product['price_product'], $product['Volume_constraint'], $product['Service_time'],
+                    $status, '{"volume":false,"time":false}']);
+            });
+    }
+
     private static function changeStatusConfig(PDO $pdo, string $method, array $data, ManagePanel $ManagePanel): void
     {
         if ($method !== 'POST') {
@@ -330,8 +393,50 @@ final class InvoiceManagement
         if (!$invoice)
             EndpointSupport::sendJsonResponse(false, "invoice  not found", [], 200);
         $desired = (string) ($data['desired_status'] ?? '');
-        $result = \Faoxima\Services\Subscriptions\SubscriptionStatus::change($pdo, $ManagePanel, $invoice, $desired, asAdmin: true);
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            $result = $claim === null
+                ? SubscriptionStatus::change($pdo, $ManagePanel, $invoice, $desired, asAdmin: true)
+                : self::changeRebeccaStatus($pdo, $ManagePanel, $claim, $invoice, (string) $data['id_invoice'], $desired);
+        } catch (Throwable) {
+            $result = ['code' => 409, 'message' => 'Rebecca account status could not be verified'];
+        }
         EndpointSupport::sendJsonResponse($result['code'] === 200, $result['message'], [], $result['code']);
+    }
+
+    private static function changeRebeccaStatus(PDO $pdo, ManagePanel $provider, RebeccaAccountClaims $claim, array $invoice, string $id, string $desired): array
+    {
+        $failure = ['code' => 409, 'message' => 'Rebecca account status could not be verified'];
+        if (!in_array($desired, ['active','disabled'], true) || $id !== (string) $invoice['id_invoice']
+            || !SubscriptionInvoice::holdChange($pdo, $id)) {
+            return $failure;
+        }
+        try {
+            return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $claim, $id, $desired, $failure): array {
+                if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null || $claim->unresolvedRenewal($id)) {
+                    return $failure;
+                }
+                $live = $claim->invoiceUser($current);
+                if (($live['status'] ?? '') === 'on_hold'
+                    || ($desired === 'disabled' && $live['status'] === 'active'
+                        && !$provider->HasLiveConnectionHistory(['type' => 'rebecca'], $live))
+                    || (!SubscriptionInvoice::canExtend($current) && !in_array($current['Status'], ['disabled','disablebyadmin'], true))) {
+                    return $failure;
+                }
+                if ($live['status'] !== $desired && ($claim->updateOwner($claim->renewalOwner($current), $lease, ['status' => $desired])['state'] ?? '') !== 'confirmed') {
+                    return $failure;
+                }
+                $statement = $pdo->prepare('UPDATE invoice SET Status=? WHERE BINARY id_invoice=? AND BINARY id_user=?
+                    AND BINARY Service_location=? AND BINARY username=?');
+                $statement->execute([$desired === 'disabled' ? 'disablebyadmin' : 'active',
+                    $id, $current['id_user'], $current['Service_location'], $current['username']]);
+                \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+                SubscriptionStatus::invalidate($current['Service_location'], $current['username'], $id);
+                return ['code' => 200, 'message' => $desired === 'active' ? '✅ اشتراک فعال شد' : '✅ اشتراک غیرفعال شد'];
+            });
+        } finally {
+            SubscriptionInvoice::releaseChange($pdo, $id);
+        }
     }
 
     private static function extendServiceAdmin(PDO $pdo, string $method, array $data, ManagePanel $ManagePanel, array $setting, mixed $errorreport): void
@@ -356,6 +461,7 @@ final class InvoiceManagement
         $rxApiRef = 'api:' . bin2hex(random_bytes(6));
         $extend = $ManagePanel->extend($panel['Methodextend'], $data['volume_service'], $data['time_service'], $invoice['username'], "custom_volume", $panel['code_panel'], null, [
             'source' => 'admin',
+            'selected_invoice' => (string) $invoice['id_invoice'],
             'ref' => $rxApiRef,
             'id_user' => $invoice['id_user'],
             'price' => 0,

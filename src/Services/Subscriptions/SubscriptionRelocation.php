@@ -26,6 +26,13 @@ final class SubscriptionRelocation
         $name = (string) $invoice['username'];
         $from = (string) $source['name_panel'];
         $to = (string) $destination['name_panel'];
+        try {
+            if (RebeccaAccountClaims::stagedPanel($pdo, $from) || RebeccaAccountClaims::stagedPanel($pdo, $to)) {
+                return ['error' => 'جابه‌جایی برای این پنل به ثبت جداگانهٔ حساب مبدأ و مقصد نیاز دارد.'];
+            }
+        } catch (Throwable) {
+            return ['error' => 'هویت پنل برای جابه‌جایی تأیید نشد.'];
+        }
         if ($from === $to || rtrim((string) ($source['url_panel'] ?? ''), '/') === rtrim((string) ($destination['url_panel'] ?? ''), '/')) {
             return ['error' => 'انتقال بین دو موقعیت روی یک پنل در دسترس نیست.'];
         }
@@ -184,6 +191,10 @@ final class SubscriptionRelocation
         }
 
         try {
+            if (RebeccaAccountClaims::stagedPanel($pdo, $meta['old_panel'])
+                || RebeccaAccountClaims::stagedPanel($pdo, $meta['new_panel'])) {
+                return 'جابه‌جایی قبلی به بررسی حساب مبدأ و مقصد نیاز دارد.';
+            }
             // Read the journal after taking the same lock used by the original request.
             $select->execute([$reference]);
             $row = $select->fetch(PDO::FETCH_ASSOC);

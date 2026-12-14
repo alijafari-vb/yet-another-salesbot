@@ -2,6 +2,8 @@
 
 namespace Faoxima\Services\Renewal;
 
+use Faoxima\Core\Database\Db;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use PDO;
 use Throwable;
 
@@ -9,10 +11,60 @@ final class ProviderRenewal
 {
     public static function apply($provider, array $panel, array $product, string $username, ?array $target, array $options)
     {
+        if (($panel['type'] ?? '') === 'rebecca') {
+            try {
+                $pdo = Db::getDatabaseConnection();
+                if ($pdo instanceof PDO && RebeccaAccountClaims::available($pdo)) {
+                    $options['selected_invoice'] ??= self::stagedInvoiceReference($pdo, $panel, $username, $options);
+                    if ($options['selected_invoice'] === null) {
+                        return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+                    }
+                }
+            } catch (Throwable) {
+                return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+            }
+        }
         return $provider->extend(
             $panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'],
             $username, $product['code_product'], $panel['code_panel'], $target, $options
         );
+    }
+
+    private static function stagedInvoiceReference(PDO $pdo, array $panel, string $username, array $options): ?string
+    {
+        $ref = (string) ($options['ref'] ?? '');
+        $actor = (string) ($options['id_user'] ?? '');
+        if ($ref === '' || $actor === '') {
+            return null;
+        }
+        if (in_array($options['source'] ?? '', ['wallet','miniapp'], true)) {
+            $stmt = $pdo->prepare("SELECT value FROM service_other WHERE id_user=? AND BINARY username=? AND type='wallet_renewal'
+                AND status='pending' AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL),'$.operation_id'))=? LIMIT 2");
+            $stmt->execute([$actor, $username, $ref]);
+            $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
+            $order = count($rows) === 1 ? json_decode($rows[0], true) : [];
+            if (($order['panel'] ?? null) !== $panel['name_panel'] || ($order['wallet_state'] ?? null) !== 'dispatching') {
+                return null;
+            }
+            return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? $order['invoice_id'] : null;
+        }
+        if (($options['source'] ?? '') !== 'payment') {
+            return null;
+        }
+        $stmt = $pdo->prepare('SELECT id_invoice FROM Payment_report WHERE BINARY id_order=? AND BINARY id_user=? LIMIT 2');
+        $stmt->execute([$ref, $actor]);
+        $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $tag = count($rows) === 1 ? explode('|', (string) $rows[0], 2) : [];
+        $parts = explode('%', $tag[1] ?? '', 2);
+        if (($tag[0] ?? null) !== 'getextenduser' || $parts[0] !== $username || empty($parts[1])) {
+            return null;
+        }
+        $stmt = $pdo->prepare("SELECT value FROM service_other WHERE id_user=? AND BINARY username=? AND type='extend_user'
+            AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(value),value,NULL),'$.id_order'))=? LIMIT 2");
+        $stmt->execute([$actor, $username, $parts[1]]);
+        $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $order = count($rows) === 1 ? json_decode($rows[0], true) : [];
+        return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? $order['invoice_id'] : null;
     }
 
     public static function walletRenewalOutcome(mixed $result): string
