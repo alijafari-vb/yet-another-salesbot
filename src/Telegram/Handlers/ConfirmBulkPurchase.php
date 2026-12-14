@@ -227,21 +227,35 @@ final class ConfirmBulkPurchase
                     sendmessage($from_id, 'این درخواست خرید گروهی قبلاً ثبت شده است. وضعیت اشتراک‌ها را بررسی کنید.', $keyboard, 'HTML');
                     return;
                 }
-                $invoice = $pdo->prepare("INSERT INTO invoice (id_user, id_invoice, username, time_sell, Service_location,
-                    name_product, price_product, Volume, Service_time, Status, notifctions, ip_limit, hwid_limit,
-                    symbolic_limit_enabled, symbolic_limit_users) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?)");
-                $invoice->execute([$ownerId, $orderId, $username_acc, $date, $panelName,
-                    $info_product['name_product'], $__bulkItemCharge, $info_product['Volume_constraint'], $info_product['Service_time'], $notifctions,
-                    (int) ($info_product['ip_limit'] ?? 0), (int) ($info_product['hwid_limit'] ?? 0),
-                    $info_product['symbolic_limit_enabled'] ?? '0', (int) ($info_product['symbolic_limit_users'] ?? 0)]);
-                $purchaseSnapshot = ($parts[0] ?? '') === 'customvolume'
-                    ? \Faoxima\Orders\Pricing\CustomDuration::fx_custom_snapshot($marzban_list_get, $user['agent'], $parts[2], $parts[1], $__bulkItemCharge, null)
-                    : null;
-                \Faoxima\Telegram\Support\ServiceProductIdentity::recordPurchase($orderId, $info_product, $purchaseSnapshot);
-                $fund = \Faoxima\Services\Fulfillment\Purchase::fundWalletInvoice(
-                    $pdo, ['id' => $ownerId] + $user, $orderId, $panelName, $username_acc,
-                    (float) $__bulkItemCharge, '', 'خرید انبوه اشتراک', $confirmation, ['delivery' => []]
-                );
+                $bulkLock = null;
+                if (!$stockPurchase && ($marzban_list_get['type'] ?? '') === 'rebecca') {
+                    $bulkLock = \Faoxima\Services\Panels\PanelLimits::panel_limit_lock_acquire($panelName);
+                    if ($bulkLock === null) {
+                        sendmessage($from_id, 'ثبت خرید این ردیف موقتاً در دسترس نیست.', $keyboard, 'HTML');
+                        break;
+                    }
+                }
+                try {
+                    $invoice = $pdo->prepare("INSERT INTO invoice (id_user, id_invoice, username, time_sell, Service_location,
+                        name_product, price_product, Volume, Service_time, Status, notifctions, ip_limit, hwid_limit,
+                        symbolic_limit_enabled, symbolic_limit_users) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?)");
+                    $invoice->execute([$ownerId, $orderId, $username_acc, $date, $panelName,
+                        $info_product['name_product'], $__bulkItemCharge, $info_product['Volume_constraint'], $info_product['Service_time'], $notifctions,
+                        (int) ($info_product['ip_limit'] ?? 0), (int) ($info_product['hwid_limit'] ?? 0),
+                        $info_product['symbolic_limit_enabled'] ?? '0', (int) ($info_product['symbolic_limit_users'] ?? 0)]);
+                    $purchaseSnapshot = ($parts[0] ?? '') === 'customvolume'
+                        ? \Faoxima\Orders\Pricing\CustomDuration::fx_custom_snapshot($marzban_list_get, $user['agent'], $parts[2], $parts[1], $__bulkItemCharge, null)
+                        : null;
+                    \Faoxima\Telegram\Support\ServiceProductIdentity::recordPurchase($orderId, $info_product, $purchaseSnapshot);
+                    $fund = \Faoxima\Services\Fulfillment\Purchase::fundWalletInvoice(
+                        $pdo, ['id' => $ownerId] + $user, $orderId, $panelName, $username_acc,
+                        (float) $__bulkItemCharge, '', 'خرید انبوه اشتراک', $confirmation, ['delivery' => []], $marzban_list_get
+                    );
+                } finally {
+                    if ($bulkLock !== null) {
+                        \Faoxima\Services\Panels\PanelLimits::panel_limit_lock_release($bulkLock);
+                    }
+                }
                 if (empty($fund['ok'])) {
                     $message = ($fund['reason'] ?? '') === 'insufficient_balance'
                         ? 'موجودی یا اعتبار نمایندگی برای ادامهٔ خرید گروهی کافی نیست.'
@@ -267,6 +281,9 @@ final class ConfirmBulkPurchase
                     continue;
                 }
                 $datac['id_invoice'] = $orderId;
+                if (($marzban_list_get['type'] ?? '') === 'rebecca') {
+                    $datac['data_limit'] = (int) $datac['data_limit'];
+                }
                 $provision = \Faoxima\Services\Fulfillment\Purchase::provisionFunded(
                     $pdo, $ownerId, $orderId, $ManagePanel, $marzban_list_get, $info_product, $username_acc, $datac
                 );
@@ -285,8 +302,8 @@ final class ConfirmBulkPurchase
                     break;
                 }
                 $username_acc = \Faoxima\Services\Panels\PanelMessages::rx_adopt_created_username($dataoutput, $username_acc, $orderId);
-                if (!\Faoxima\Services\Fulfillment\Purchase::persistProvisionedUserInfo($pdo, $orderId, $dataoutput)
-                    || !\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice($pdo, $ownerId, $orderId, 'active')) {
+                if ((!isset($provision['identity']) && !\Faoxima\Services\Fulfillment\Purchase::persistProvisionedUserInfo($pdo, $orderId, $dataoutput))
+                    || !\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice($pdo, $ownerId, $orderId, 'active', $provision['identity'] ?? null)) {
                     sendmessage($from_id, 'اشتراک ساخته شد و ثبت نتیجه نیاز به بررسی دارد. شمارهٔ سفارش ' . $orderId, $keyboard, 'HTML');
                     break;
                 }

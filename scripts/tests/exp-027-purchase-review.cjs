@@ -197,6 +197,9 @@ async function fixedJourney(browser, origin, baseline) {
         if (!baseline) {
             await phase(page, 'price-changed');
             assert.equal(await summary(page).evaluate(node => node === document.activeElement), true);
+            assert.equal((await page.locator('#custom-username').inputValue()).trim(), 'blue-fox');
+            assert.equal((await page.locator('#custom-note').inputValue()).trim(), 'fixture note');
+            assert.equal((await page.locator('#buy-discount').inputValue()).trim(), 'SAVE10');
         }
         await fillDetails(page);
         await proceed(page).press('Enter');
@@ -213,6 +216,10 @@ async function fixedJourney(browser, origin, baseline) {
         }
         await page.locator('.direct-checkout [data-method="carttocart"]').click();
         await page.locator('#receipt-pick').waitFor();
+        if (!baseline) {
+            assert.equal(await page.locator('[data-payment-followup]').isVisible(), false);
+            assert.equal(await page.locator('[data-payment-recovery] a[href*="#/watch/"]').count(), 0);
+        }
         const [first, second] = purchaseBodies(trace);
         assert.match(first.operation_id, /^[0-9a-f]{32}$/);
         const expected = { actions: 'purchase', country_id: 'rb', service_id: 'offer', custom_username: 'blue-fox',

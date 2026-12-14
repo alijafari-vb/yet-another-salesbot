@@ -3,12 +3,16 @@ import { call, ApiError, configFileUrl } from '../api.js?v=0.0.56';
 import { getSession, isCurrentSession } from '../state.js';
 import { downloadFromUrl, downloadBlob, dataUriToBlob, decodeDataUriText, isTelegramApp, tgPlatform } from '../download.js?v=0.0.52';
 import {
-    escapeHtml, fmtPrice, fmtGb, fmtBytes, fmtIpLimit, skeletonList, copyToClipboard, toast, trafficPercent, serviceStatusBadge, blobToDataUrl, normalizeDigits,
+    escapeHtml, fmtPrice, fmtGb, fmtDays, fmtBytes, fmtIpLimit, skeletonList, copyToClipboard, toast, trafficPercent, serviceStatusBadge, blobToDataUrl, normalizeDigits,
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
 import { renderMethodCard, handleInitResult, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
+import {
+    writeOutcomeUnknown, writeReference, paymentOrderId, validJourneyAmount, isPaymentInstructions,
+    renderJourneyOutcome, resolveJourneyWalletChoice,
+} from './buy.js?v=0.0.78';
 
 const ALL_ACTIONS = [
     { id: 'renew',           label: 'تمدید اشتراک',            ico: 'rotate',     cls: '', inline: true  },
@@ -949,8 +953,16 @@ function rebeccaTime(evidence) {
 
 export async function service(view, encodedUsername, encodedOrderId) {
     if (!view.isConnected) return;
-    const username = decodeURIComponent(encodedUsername || '');
-    let orderId = encodedOrderId ? decodeURIComponent(encodedOrderId) : '';
+    const route = window.location.hash;
+    let username;
+    let orderId;
+    try {
+        username = decodeURIComponent(encodedUsername || '');
+        orderId = encodedOrderId ? decodeURIComponent(encodedOrderId) : '';
+    } catch {
+        view.innerHTML = '<div class="journey-feedback" role="status"><h1>نشانی اشتراک معتبر نیست</h1><a href="#/services">اشتراک‌های من</a></div>';
+        return;
+    }
 
     view.innerHTML = `
         <a href="#/services" class="page-back sd-back">
@@ -969,7 +981,7 @@ export async function service(view, encodedUsername, encodedOrderId) {
     let read = 0;
     const $body = view.querySelector('#service-body');
     const status = view.querySelector('#service-status');
-    const isCurrent = id => id === read && $body.isConnected;
+    const isCurrent = id => id === read && $body.isConnected && window.location.hash === route;
     async function loadAndRender(fresh = false) {
         if (!$body.isConnected) return;
         const id = ++read;
@@ -1003,7 +1015,10 @@ export async function service(view, encodedUsername, encodedOrderId) {
                     ${icon(isNational ? 'box' : 'alert', 'class="ico ico-xxl ' + (isNational ? 'ico-muted' : 'ico-warn') + '"')}
                     <h2 tabindex="-1">${title}</h2>
                     <p>${description}</p>
-                    ${sessionChanged ? '' : '<button class="btn btn-ghost" type="button">تلاش مجدد</button>'}
+                    <div class="journey-links">
+                        ${sessionChanged ? '' : '<button class="btn btn-ghost" type="button">تلاش مجدد</button>'}
+                        <a class="btn btn-ghost" href="#/account">وضعیت پرداخت‌ها</a>
+                    </div>
                 </div>
             `;
             const retry = $body.querySelector('button');
@@ -1686,8 +1701,28 @@ function renderReportProblemPanel($panel, info, username) {
 }
 
 
+const renewalAttempts = new Map();
+let renewalGeneration = -1;
+function renewalsForSession() {
+    const generation = getSession().generation;
+    if (generation !== renewalGeneration) {
+        renewalAttempts.clear();
+        renewalGeneration = generation;
+    }
+    return renewalAttempts;
+}
+
 async function renderRenewPanel($panel, info, username, reload) {
     const orderId = info.order_id;
+    const outstanding = renewalsForSession().get(orderId);
+    if (outstanding) {
+        $panel.innerHTML = `<div class="card-section sd-form">
+            ${actionPanelHeading('پیگیری تمدید', 'rotate')}<div data-renew-recovery></div>
+        </div>`;
+        renderJourneyOutcome($panel.querySelector('[data-renew-recovery]'),
+            { kind: outstanding === 'payment' ? 'pending' : 'unknown', focus: false });
+        return;
+    }
     $panel.innerHTML = `
         <div class="card-section sd-form">
             ${actionPanelHeading('تمدید اشتراک', 'rotate')}
@@ -1702,15 +1737,18 @@ async function renderRenewPanel($panel, info, username, reload) {
     try {
         const res = await call('service_renew_options', { params: { username, order_id: info.order_id } });
         if (!$loadingList.isConnected) return;
-        opts = res?.obj || {};
+        opts = res?.obj;
+        if (!Array.isArray(opts?.products)) throw new Error('پلن‌های تمدید دریافت نشد.');
     } catch (err) {
         if (!$loadingList.isConnected) return;
-        $panel.querySelector('#renew-list').innerHTML = `
+        $loadingList.innerHTML = `
             <div class="empty">
                 ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                 <h3>دریافت پلن‌ها با خطا روبرو شد</h3>
                 <p class="muted">${escapeHtml(err.message || '')}</p>
+                <button class="btn btn-ghost" type="button">تلاش مجدد</button>
             </div>`;
+        $loadingList.querySelector('button').addEventListener('click', () => renderRenewPanel($panel, info, username, reload), { once: true });
         return;
     }
 
@@ -1775,10 +1813,10 @@ async function renderRenewPanel($panel, info, username, reload) {
 
     $list.addEventListener('click', (e) => {
         const btn = e.target.closest('.plan');
-        if (!btn) return;
+        if (!btn || renewalsForSession().has(orderId)) return;
         hapticImpact('light');
         if (btn.dataset.code === '__custom__') {
-            renderRenewCustomForm($panel, opts, username, orderId, reload);
+            renderRenewCustomForm($panel, opts, username, orderId, reload, info.is_stock === true);
         } else {
             const choice = {
                 code: btn.dataset.code,
@@ -1787,17 +1825,17 @@ async function renderRenewPanel($panel, info, username, reload) {
                 volume_gb: Number(btn.dataset.volume || 0),
                 time_days: Number(btn.dataset.time || 0),
             };
-            renderRenewConfirm($panel, opts, choice, username, orderId, reload);
+            renderRenewConfirm($panel, opts, choice, username, orderId, reload, info.is_stock === true);
         }
     });
 
     if (products.length === 0 && custom.enabled) {
         $list.hidden = true;
-        renderRenewCustomForm($panel, opts, username, orderId, reload);
+        renderRenewCustomForm($panel, opts, username, orderId, reload, info.is_stock === true);
     }
 }
 
-function renderRenewCustomForm($panel, opts, username, orderId, reload) {
+function renderRenewCustomForm($panel, opts, username, orderId, reload, stock) {
     const c = opts.custom || {};
     const volFixed = Number(c.min_volume_gb) === Number(c.max_volume_gb) && Number(c.max_volume_gb) > 0;
     const timeFixed = Number(c.min_time_days) === Number(c.max_time_days) && Number(c.max_time_days) > 0;
@@ -1904,11 +1942,12 @@ function renderRenewCustomForm($panel, opts, username, orderId, reload) {
             time_days: d,
             custom: { volume_gb: v, time_days: d },
         };
-        renderRenewConfirm($panel, opts, choice, username, orderId, reload);
+        renderRenewConfirm($panel, opts, choice, username, orderId, reload, stock);
     });
 }
 
-function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
+function renderRenewConfirm($panel, opts, choice, username, orderId, reload, stock) {
+    const route = window.location.hash;
     const balance = Number(opts.balance || 0);
     const $host = $panel.querySelector('#renew-confirm-host');
     $panel.querySelector('#renew-pay-host').innerHTML = '';
@@ -1963,21 +2002,25 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
     const $discApply = $host.querySelector('#rc-discount-apply');
     const $discMsg = $host.querySelector('#rc-discount-msg');
     const $amount = $host.querySelector('#rc-amount');
+    let submitting = false;
 
     if ($discApply && $disc) {
         $discApply.addEventListener('click', async () => {
+            if (submitting) return;
             const code = String($disc.value || '').trim();
             if (!code) { toast('کد تخفیف را وارد کنید', 'warn'); return; }
             $discApply.disabled = true;
             try {
                 appliedDiscount = code;
                 await loadPreview();
+                if (!$host.querySelector('#rc-submit')?.isConnected || !$discMsg.isConnected) return;
                 $discMsg.style.display = 'block';
                 $discMsg.textContent = 'کد تخفیف اعمال شد';
                 hapticNotify('success');
             } catch (err) {
                 appliedDiscount = '';
                 await loadPreview(false);
+                if (!$discMsg.isConnected) return;
                 $discMsg.style.display = 'block';
                 $discMsg.textContent = err.message || 'کد تخفیف نامعتبر است';
                 hapticNotify('error');
@@ -2003,8 +2046,15 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
                 previewBody.product_code = choice.code;
             }
             const pr = await call('service_renew_preview', { method: 'POST', body: previewBody });
-            if (seq !== previewSeq) return;
-            const pobj = pr?.obj || {};
+            if (seq !== previewSeq || !$btn.isConnected) return;
+            const pobj = pr?.obj;
+            if (!pobj || (pobj.payable == null && pobj.pricing?.price == null && typeof pobj.text !== 'string')) {
+                throw new Error('پیش‌نمایش تمدید دریافت نشد.');
+            }
+            const price = pobj.payable ?? pobj.pricing?.price ?? basePrice;
+            if (!validJourneyAmount(price) || (pobj.pricing && !validJourneyAmount(pobj.pricing.price))) {
+                throw new Error('مبلغ تمدید دریافت نشد.');
+            }
             if ($preview) $preview.textContent = String(pobj.text || '');
             if (choice.code === '__custom__' && pobj.pricing) {
                 choice.price = basePrice = Number(pobj.pricing.price);
@@ -2013,14 +2063,14 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
                 choice.duration_pricing = pobj.pricing.mode === 'duration';
                 if (choice.duration_pricing && $preview) $preview.textContent += `\n${choice.time_days} روز · ${choice.volume_gb} گیگ · ${fmtNum(choice.price_per_gb)} تومان به ازای هر گیگ`;
             }
-            payable = Number(pobj.payable ?? (pobj.pricing?.price ?? basePrice));
+            payable = Number(price);
             if ($amount) $amount.textContent = `${fmtNum(payable)} تومان`;
             if (pobj.renewal_reward > 0 && $preview) {
                 $preview.textContent += `\n${fmtNum(pobj.renewal_reward)} تومان هدیهٔ تمدید از مبلغ کم شد.`;
             }
             $btn.disabled = !!pobj.blocked;
         } catch (err) {
-            if (seq !== previewSeq) return;
+            if (seq !== previewSeq || !$btn.isConnected) return;
             if ($preview) $preview.textContent = err.message || 'دریافت مبلغ تمدید ممکن نشد. دوباره تلاش کنید.';
             $btn.disabled = true;
             if (throwOnError) throw err;
@@ -2030,11 +2080,29 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
     const renewalOperationId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
     $btn.addEventListener('click', async () => {
+        const attempts = renewalsForSession();
+        if (!$btn.isConnected || $btn.disabled || submitting || attempts.has(orderId)) return;
+        const session = getSession();
+        const current = () => $btn.isConnected && window.location.hash === route && isCurrentSession(session);
+        const setBusy = flag => {
+            submitting = flag;
+            $btn.disabled = flag;
+            $discApply.disabled = flag;
+        };
+        const recover = (reference = '') => {
+            if (current()) renderJourneyOutcome($host, { kind: 'unknown', reference });
+        };
+        setBusy(true);
+        attempts.set(orderId, 'confirming');
         const shownAmount = $host.querySelector('#rc-amount')?.textContent || `${fmtNum(basePrice)} تومان`;
-        const sure = await showConfirm(`آیا از تمدید اشتراک «${choice.name}» با مبلغ ${shownAmount} مطمئن هستید؟`);
-        if (!sure) return;
+        const sure = await showConfirm(`آیا از تمدید اشتراک «${choice.name}» با مبلغ ${shownAmount} مطمئن هستید؟`).catch(() => false);
+        if (!sure || !current()) {
+            if (renewalGeneration === session.generation && attempts.get(orderId) === 'confirming') attempts.delete(orderId);
+            if ($btn.isConnected) setBusy(!isCurrentSession(session));
+            return;
+        }
         const old = $label.textContent;
-        $btn.disabled = true;
+        attempts.set(orderId, 'writing');
         $label.textContent = 'در حال انجام…';
         try {
             const body = { username, order_id: orderId, operation_id: renewalOperationId, expected_price: payable };
@@ -2050,22 +2118,31 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
                 body.fx_quote = choice.fx_quote;
             }
             const res = await call('service_renew_confirm', { method: 'POST', body });
+            if (!current()) return;
             const obj = res?.obj || {};
-            if (obj.kind === 'done') {
+            // The stock handler's explicit done payload predates the state field.
+            if (obj.kind === 'done' && (['pending_verification', 'reserved', 'applied'].includes(obj.state)
+                || (stock && obj.state == null && typeof obj.product?.code === 'string'))) {
+                if (obj.state === 'pending_verification') {
+                    attempts.set(orderId, 'payment');
+                } else {
+                    attempts.delete(orderId);
+                }
                 hapticNotify('success');
                 const doneTitle = obj.state === 'pending_verification' ? 'در انتظار تأیید نهایی' : (obj.state === 'reserved' ? 'رزرو ثبت شد' : 'اشتراک تمدید شد');
                 $host.innerHTML = `
                     <div class="card-section mt-md">
                         <div class="empty">
-                            ${icon('checkCircle', 'class="ico ico-xxl ico-success"')}
-                            <h3>${escapeHtml(doneTitle)}</h3>
+                            ${icon(obj.state === 'applied' || obj.state == null ? 'checkCircle' : 'clock', 'class="ico ico-xxl"')}
+                            <h3 tabindex="-1">${escapeHtml(doneTitle)}</h3>
                             <p class="muted" style="white-space:pre-line">${escapeHtml(obj.message || '')}</p>
                             ${obj.cashback ? `<p class="muted mt-sm">🎉 ${fmtNum(obj.cashback)} تومان هدیهٔ تمدید از مبلغ پرداخت کم شد.</p>` : ''}
                             <p class="muted mono mt-sm" style="font-size:12px">موجودی جدید: ${fmtNum(obj.balance_after)} تومان</p>
-                            <button type="button" class="btn btn-primary btn-block mt-md" data-renew-continue>ادامه</button>
+                            <button type="button" class="btn btn-primary btn-block mt-md" data-renew-continue>بازخوانی جزئیات اشتراک</button>
+                            ${obj.state === 'pending_verification' ? '<a href="#/account" class="btn btn-ghost">وضعیت پرداخت‌ها</a>' : ''}
                         </div>
                     </div>`;
-                $host.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                $host.querySelector('h3').focus();
                 const $continue = $host.querySelector('[data-renew-continue]');
                 if ($continue) {
                     $continue.addEventListener('click', () => {
@@ -2077,48 +2154,74 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
             }
             if (obj.kind === 'requires_payment') {
                 const $ckRenew = $panel.querySelector('#renew-pay-host');
-                const readyRenew = await resolveWalletChoice($ckRenew, obj, call);
-                if (!readyRenew) {
-                    if ($ckRenew) $ckRenew.innerHTML = '';
-                    $btn.disabled = false;
-                    $label.textContent = old;
+                const outcome = await resolveJourneyWalletChoice($ckRenew, obj, call, current, resolveWalletChoice);
+                if (!current()) return;
+                if (outcome.kind === 'unknown') {
+                    $ckRenew.replaceChildren();
+                    recover(outcome.reference);
                     return;
                 }
-                renderRenewInlinePayment($panel, readyRenew, reload);
+                if (outcome.kind === 'canceled') {
+                    if ($ckRenew) $ckRenew.innerHTML = '';
+                    attempts.delete(orderId);
+                    setBusy(false);
+                    $label.textContent = old;
+                    $btn.focus();
+                    return;
+                }
+                attempts.set(orderId, 'payment');
+                renderRenewInlinePayment($panel, outcome.payment, reload, () => attempts.set(orderId, 'unknown'));
                 return;
             }
-            toast(obj.message || 'انجام شد', 'success');
+            recover();
         } catch (err) {
+            if (!current()) return;
             hapticNotify('error');
             const fxObj = err && err.data && err.data.obj;
             if (err && err.status === 409 && fxObj && fxObj.code === 'price_changed') {
+                attempts.delete(orderId);
+                if (!validJourneyAmount(fxObj.price)) {
+                    setBusy(false);
+                    $btn.disabled = true;
+                    $label.textContent = old;
+                    $preview.textContent = 'مبلغ جدید تمدید دریافت نشد. پلن را دوباره انتخاب کنید.';
+                    return;
+                }
                 choice.price = Number(fxObj.price || choice.price || 0);
                 choice.fx_quote = fxObj.fx_quote || '';
                 toast(`${err.message || ''} مبلغ جدید: ${fmtNum(choice.price)} تومان`, 'warn', 7000);
-                renderRenewConfirm($panel, opts, choice, username, orderId, reload);
+                renderRenewConfirm($panel, opts, choice, username, orderId, reload, stock);
                 return;
             }
             if (fxObj?.code === 'renewal_price_changed') {
+                attempts.delete(orderId);
+                setBusy(false);
                 toast(err.message, 'warn', 5000);
                 $label.textContent = old;
                 await loadPreview(false);
                 return;
             }
             if (fxObj?.code === 'checkout_closed') {
-                renderRenewConfirm($panel, opts, choice, username, orderId, reload);
+                attempts.delete(orderId);
+                renderRenewConfirm($panel, opts, choice, username, orderId, reload, stock);
                 toast(err.message, 'warn', 5000);
                 return;
             }
             const msg = err.message || 'خطا در تمدید اشتراک';
-            toast(msg, 'error', 5000);
-            $btn.disabled = false;
-            $label.textContent = old;
+            if (writeOutcomeUnknown(err)) {
+                recover(writeReference(err));
+            } else {
+                attempts.delete(orderId);
+                toast(msg, 'error', 5000);
+                setBusy(false);
+                $label.textContent = old;
+            }
         }
     });
 }
 
 
-async function renderRenewInlinePayment($panel, pay, reload) {
+async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
     const $host = $panel.querySelector('#renew-pay-host');
     if (!$host) return;
     const amountDue = Number(pay.amount_due || 0);
@@ -2130,7 +2233,7 @@ async function renderRenewInlinePayment($panel, pay, reload) {
                 ${icon('wallet', 'class="ico ico-xxl ico-accent"')}
                 <h3>پرداخت مبلغ کسری</h3>
                 <p class="muted center" style="font-size:12px">
-                    موجودی شما برای تمدید کافی نیست. مبلغ کسری را با یکی از روش‌های زیر پرداخت کنید؛ پس از تأیید ادمین، تمدید به‌صورت خودکار انجام خواهد شد.
+                    مبلغ کسری را با یکی از روش‌های زیر پرداخت کنید. نتیجهٔ تمدید پس از بررسی پرداخت مشخص می‌شود.
                 </p>
             </div>
 
@@ -2145,23 +2248,38 @@ async function renderRenewInlinePayment($panel, pay, reload) {
 
             <div id="pay-form-host"></div>
             <div id="pay-result-host"></div>
+            <div data-payment-recovery></div>
+            <a class="btn btn-ghost" data-payment-followup href="#/account">وضعیت پرداخت‌ها</a>
         </div>
     `;
 
+    const $list = $host.querySelector('#renew-pay-list');
+    const recovery = $host.querySelector('[data-payment-recovery]');
+    const session = getSession();
+    let selecting = false;
+    const setSelecting = (flag) => {
+        selecting = flag;
+        $list.querySelectorAll('button').forEach(button => { button.disabled = flag; });
+    };
     let methods = [];
     try {
         const r = await call('payment_methods');
         const data = r?.obj || {};
-        methods = Array.isArray(data.methods) ? data.methods : [];
+        if (!Array.isArray(data.methods)) throw new Error('روش‌های پرداخت دریافت نشد.');
+        methods = data.methods;
     } catch (err) {
-        $host.querySelector('#renew-pay-list').innerHTML = `
+        if (!$list.isConnected) return;
+        $list.innerHTML = `
             <div class="empty">
                 ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                 <h3>خطا در دریافت روش‌های پرداخت</h3>
                 <p class="muted">${escapeHtml(err.message || '')}</p>
+                <button class="btn btn-ghost" type="button">تلاش مجدد</button>
             </div>`;
+        $list.querySelector('button').addEventListener('click', () => renderRenewInlinePayment($panel, pay, reload, markUnknown), { once: true });
         return;
     }
+    if (!$list.isConnected) return;
 
     if (!methods.length) {
         $host.querySelector('#renew-pay-list').innerHTML = `
@@ -2172,11 +2290,16 @@ async function renderRenewInlinePayment($panel, pay, reload) {
         return;
     }
 
-    const $list = $host.querySelector('#renew-pay-list');
     $list.innerHTML = methods.map(renderMethodCard).join('');
     $list.addEventListener('click', async (e) => {
         const card = e.target.closest('[data-method]');
-        if (!card) return;
+        if (!card || selecting || !$list.isConnected) return;
+        if (!isCurrentSession(session)) {
+            setSelecting(true);
+            markUnknown();
+            renderJourneyOutcome(recovery, { kind: 'unknown' });
+            return;
+        }
         $list.querySelectorAll('.pay-card').forEach((c) => c.classList.remove('is-selected'));
         card.classList.add('is-selected');
         hapticImpact('light');
@@ -2200,8 +2323,10 @@ async function renderRenewInlinePayment($panel, pay, reload) {
 
         const cryptoOfflineIds = ['crypto_offline', 'digitaltron'];
         if (method.kind === 'crypto_offline' || cryptoOfflineIds.includes(method.id)) {
+            setSelecting(true);
             try {
                 const mod = await import('./crypto-offline.js?v=6');
+                if (!$list.isConnected) return;
                 if (mod && typeof mod.renderCryptoOffline === 'function') {
                     mod.renderCryptoOffline($panel, {
                         amount: amountDue,
@@ -2215,10 +2340,12 @@ async function renderRenewInlinePayment($panel, pay, reload) {
             } catch (loadErr) {
                 console.warn('[service] crypto-offline import failed', loadErr);
             }
+            setSelecting(false);
             toast('فلوی ارز آفلاین در دسترس نیست', 'error', 4000);
             return;
         }
 
+        setSelecting(true);
         try {
             const r = await call('payment_init', {
                 method: 'POST',
@@ -2229,15 +2356,45 @@ async function renderRenewInlinePayment($panel, pay, reload) {
                     checkout_id: pay.checkout_id || '',
                 },
             });
-            const obj = r?.obj || {};
+            if (!$list.isConnected) return;
+            const obj = r?.obj;
+            if (!isPaymentInstructions(method.id, obj)) {
+                markUnknown();
+                renderJourneyOutcome(recovery, { kind: 'unknown' });
+                return;
+            }
+            const paymentId = paymentOrderId(obj.order_id);
+            const receiptRequired = obj.kind === 'carttocart' && !isVerifyPayment(obj);
+            $host.querySelector('[data-payment-followup]').hidden = receiptRequired;
             handleInitResult($host, method.id, obj, {
                 successText: 'پس از تأیید ادمین، اشتراک شما به‌صورت خودکار تمدید خواهد شد.',
                 successCta:  { href: '#/services', label: 'بازگشت به اشتراک‌ها' },
+                onSuccess: () => {
+                    if ($list.isConnected && receiptRequired) {
+                        renderJourneyOutcome(recovery, { kind: 'pending', paymentId, focus: false });
+                    }
+                },
             });
+            if ($list.isConnected) {
+                if (paymentId && !receiptRequired) renderJourneyOutcome(recovery, { kind: 'pending', paymentId, focus: false });
+                const heading = $host.querySelector('#pay-result-host :is(h2,h3)');
+                if (heading) { heading.tabIndex = -1; heading.focus(); }
+            }
         } catch (err) {
+            if (!$list.isConnected) return;
             if (showVerifyPending($host, err)) return;
             hapticNotify('error');
-            toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
+            const paymentId = paymentOrderId(err.data?.obj?.order_id);
+            if (err.data?.obj?.code === 'gateway_payment_pending' && paymentId) {
+                renderJourneyOutcome(recovery, { kind: 'pending', paymentId });
+            } else if (writeOutcomeUnknown(err)) {
+                markUnknown();
+                renderJourneyOutcome(recovery, { kind: 'unknown', reference: writeReference(err) });
+            } else {
+                toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
+                renderJourneyOutcome(recovery, { kind: 'failed' });
+                setSelecting(false);
+            }
         }
     });
 }

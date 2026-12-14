@@ -5287,6 +5287,22 @@ p.sd-read-notice{ margin:0; padding-inline-start:12px; }
 .journey-status:not(:empty){ margin-block:var(--ui-space-sm); }
 .journey-feedback :is(h2,h3){ margin-block:.45em; font-size:16px; }
 .journey-feedback p{ color:var(--ui-text-muted); overflow-wrap:anywhere; }
+.journey-outcome{
+    min-inline-size:0; margin-block:var(--ui-space-md); padding:var(--ui-space-md);
+    border:1px solid var(--ui-border); border-inline-start:3px solid var(--ui-status-warning);
+    border-radius:var(--ui-radius-panel); background:var(--ui-surface-raised);
+}
+.journey-outcome h3{ margin:0; color:var(--ui-text); font-size:16px; }
+.journey-outcome p{ margin-block:var(--ui-space-sm); color:var(--ui-text-muted); overflow-wrap:anywhere; }
+.journey-links{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--ui-space-sm); }
+.journey-links .btn{ max-inline-size:100%; min-inline-size:0; white-space:normal; }
+.journey-outcome :is(h3, a):focus-visible, .journey-links :is(a, button):focus-visible, .account-history-link:focus-visible{
+    outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset);
+}
+.account-history-link{ display:inline-block; margin-block-start:var(--ui-space-sm); color:var(--ui-text); text-decoration:underline; }
+.purchase-review-action:is([data-phase="recovery"],[data-phase="payment-needed"]) button{ display:none; }
+:is([data-payment-followup],[data-ready-service])[hidden]{ display:none; }
+#inline-pay-host .pay-card:disabled, #renew-pay-list .pay-card:disabled{ opacity:.65; cursor:default; }
 :is(.home-recent, .home-action-grid, .services-controls, .settings-page, .account-page, .service-detail-page)
   :is(a, button, input, select, summary, [tabindex="-1"]):focus-visible,
 .buy-shell :where(.plan, .page-back, .buy-mode-switch .chip, .journey-title, .journey-feedback button):focus-visible,

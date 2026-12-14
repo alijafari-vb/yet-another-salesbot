@@ -31,6 +31,7 @@ export async function account(view) {
     const $body = view.querySelector('#account-body');
     const status = view.querySelector('#account-status');
     const sessionChanged = 'نشست تغییر کرده است. اطلاعات حساب را دوباره دریافت کنید.';
+    let revision = 0;
 
     function showLoadError(message, detail = '') {
         status.textContent = message;
@@ -46,6 +47,8 @@ export async function account(view) {
     }
 
     async function load() {
+        const id = ++revision;
+        const current = () => $body.isConnected && revision === id;
         status.textContent = 'در حال دریافت اطلاعات حساب…';
         $body.setAttribute('aria-busy', 'true');
         $body.innerHTML = skeletonList(4);
@@ -53,9 +56,9 @@ export async function account(view) {
             const [infoRead, pendingRead, pendingView] = await Promise.all([
                 readAccount('user_info'),
                 readAccount('pending_payments').catch(() => null),
-                import('../pending-payment-view.js?v=1').catch(() => null),
+                import('../pending-payment-view.js?v=2').catch(() => null),
             ]);
-            if (!$body.isConnected) return;
+            if (!current()) return;
             if (!infoRead || !isCurrentSession(infoRead.session)) {
                 showLoadError(sessionChanged);
                 return;
@@ -72,8 +75,8 @@ export async function account(view) {
             renderAccount($body, info);
             const section = $body.querySelector('.account-pending-section');
             if (pendingView) {
-                const pendingRes = pendingRead && isCurrentSession(pendingRead.session) ? pendingRead.response : null;
-                pendingView.mountPendingPayments(section, pendingRes, async () => {
+                const pendingResponse = pendingRead && isCurrentSession(pendingRead.session) ? pendingRead.response : null;
+                pendingView.mountPendingPayments(section, pendingResponse, async () => {
                     if (!isCurrentSession(session)) return null;
                     const response = await call('pending_payments');
                     return isCurrentSession(session) ? response : null;
@@ -82,11 +85,11 @@ export async function account(view) {
                 section.querySelector('[role="status"]').textContent = 'وضعیت پرداخت‌ها در دسترس نیست.';
             }
         } catch (err) {
-            if (!$body.isConnected) return;
+            if (!current()) return;
             if (err?.code === 'SESSION_CHANGED') showLoadError(sessionChanged);
             else showLoadError('اطلاعات حساب دریافت نشد.', err?.message);
         } finally {
-            if ($body.isConnected) $body.setAttribute('aria-busy', 'false');
+            if (current()) $body.setAttribute('aria-busy', 'false');
         }
     }
     await load();
@@ -138,6 +141,7 @@ function renderAccount($body, info) {
             <p class="account-pending-status" role="status">در حال آماده‌سازی پیگیری پرداخت‌ها…</p>
             <div class="account-pending-results" aria-busy="false"></div>
             <button type="button" class="btn btn-ghost account-pending-retry" hidden>${icon('refresh')} تلاش مجدد دریافت پرداخت‌ها</button>
+            <a href="#/history" class="account-history-link">مشاهدهٔ تاریخچهٔ تراکنش‌ها</a>
         </section>
 
         <div class="account-metrics" aria-label="آمار حساب">

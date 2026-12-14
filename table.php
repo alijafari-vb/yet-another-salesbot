@@ -4,6 +4,7 @@ if (!class_exists('RxInstallerSchema', false)) {
     // Shared with installer readiness. Keep this in table.php because installations may remove installer/.
     final class RxInstallerSchema
     {
+        public const RENAME_TABLE = 'admin_manual_subscription_rename';
         public const IDENTITY_COLUMNS = [
             'admin_manual_sale' => [
                 'id' => ['char', 16, 'ascii_bin', 'NO'],
@@ -58,6 +59,75 @@ if (!class_exists('RxInstallerSchema', false)) {
         {
             return $pdo->query("SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES
                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'card_whitelist'")->fetch(PDO::FETCH_ASSOC);
+        }
+
+        /** The optional operation journal must match the admitted CORE-043 DDL before an upgrade. */
+        public static function inspectRename(PDO $pdo): array
+        {
+            $table = self::RENAME_TABLE;
+            $scope = "BINARY TABLE_SCHEMA = BINARY DATABASE() AND LOWER(TABLE_NAME) = '$table'";
+            $tables = $pdo->query("SELECT TABLE_NAME, TABLE_TYPE, ENGINE, TABLE_COLLATION
+                FROM information_schema.TABLES WHERE $scope")->fetchAll(PDO::FETCH_ASSOC);
+            if ($tables === []) {
+                // Metadata alone can hide a temporary table or an object the connection cannot read.
+                try {
+                    $pdo->query("SELECT 1 FROM $table LIMIT 0");
+                } catch (PDOException $error) {
+                    if (($error->errorInfo[0] ?? null) === '42S02' && (int) ($error->errorInfo[1] ?? 0) === 1146) {
+                        return ['state' => 'absent', 'problems' => []];
+                    }
+                    throw $error;
+                }
+            }
+            if ($tables !== [['TABLE_NAME' => $table, 'TABLE_TYPE' => 'BASE TABLE',
+                'ENGINE' => 'InnoDB', 'TABLE_COLLATION' => 'utf8mb4_unicode_ci']]) {
+                return ['state' => 'incompatible', 'problems' => ["$table: invalid name, table type, engine or collation"]];
+            }
+
+            $ascii = 'ascii_bin';
+            $text = 'utf8mb4_unicode_ci';
+            $columns = [
+                'id' => ['char(32)', $ascii], 'subscription_id' => ['char(16)', $ascii], 'actor_id' => ['varchar(32)', $ascii],
+                'panel_id' => ['varchar(20)', $ascii], 'panel_code' => ['varchar(64)', $text], 'panel_name' => ['varchar(300)', $text],
+                'binding' => ['char(64)', $ascii], 'provider_id' => ['varchar(19)', $ascii],
+                'old_name' => ['varchar(32)', $ascii], 'new_name' => ['varchar(32)', $ascii],
+                'state' => ["enum('attempted','review','rejected','confirmed')", $text], 'outcome' => ['varchar(32)', $ascii],
+                'updated_by' => ['varchar(32)', $ascii], 'created_at' => ['bigint unsigned', null], 'updated_at' => ['bigint unsigned', null],
+            ];
+            $actual = [];
+            foreach ($pdo->query("SELECT COLUMN_NAME, COLUMN_TYPE, COLLATION_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
+                FROM information_schema.COLUMNS WHERE $scope")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $type = preg_replace('/^bigint\([0-9]+\)/', 'bigint', $row['COLUMN_TYPE']);
+                $actual[$row['COLUMN_NAME']] = [$type, $row['COLLATION_NAME'], $row['IS_NULLABLE'], $row['COLUMN_DEFAULT'], $row['EXTRA']];
+            }
+            $problems = [];
+            foreach ($columns as $name => $definition) {
+                if (($actual[$name] ?? null) !== [...$definition, 'NO', null, '']) {
+                    $problems[] = "$table.$name: missing or incompatible column";
+                }
+            }
+            if (array_diff_key($actual, $columns) !== []) {
+                $problems[] = "$table: unexpected column";
+            }
+
+            $indexes = [];
+            foreach ($pdo->query("SHOW INDEX FROM $table")->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $name = $row['Key_name'];
+                $valid = $row['Index_type'] === 'BTREE' && $row['Sub_part'] === null && $row['Collation'] === 'A'
+                    && (int) $row['Non_unique'] === ($name === 'PRIMARY' ? 0 : 1)
+                    && ($row['Visible'] ?? 'YES') === 'YES' && ($row['Ignored'] ?? 'NO') === 'NO';
+                $indexes[$name][(int) $row['Seq_in_index']] = $valid ? $row['Column_name'] : null;
+            }
+            $expected = ['PRIMARY' => [1 => 'id'], 'idx_amsr_subscription' => [1 => 'subscription_id', 2 => 'state', 3 => 'created_at'],
+                'idx_amsr_panel' => [1 => 'panel_id', 2 => 'state']];
+            if ($indexes != $expected) {
+                $problems[] = "$table: incompatible primary or secondary indexes";
+            }
+            if ($pdo->query("SELECT 1 FROM information_schema.TABLE_CONSTRAINTS WHERE $scope
+                AND CONSTRAINT_TYPE <> 'PRIMARY KEY' LIMIT 1")->fetchColumn() !== false) {
+                $problems[] = "$table: unexpected constraint";
+            }
+            return ['state' => $problems === [] ? 'ready' : 'incompatible', 'problems' => $problems];
         }
 
         public static function cardProblems(PDO $pdo): array
@@ -235,6 +305,10 @@ $rxPersonProblems = \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::install
 if ($rxPersonProblems !== []) {
     throw new RuntimeException('Optional person ledger schema requires explicit remediation: ' . implode('; ', $rxPersonProblems));
 }
+$rxRenameSchema = RxInstallerSchema::inspectRename($pdo);
+if ($rxRenameSchema['problems'] !== []) {
+    throw new RuntimeException('Optional rename schema requires explicit remediation: ' . implode('; ', $rxRenameSchema['problems']));
+}
 if (RxInstallerSchema::cardTable($pdo) !== false) {
     $rxCardProblems = RxInstallerSchema::cardProblems($pdo);
     if ($rxCardProblems !== []) {
@@ -286,8 +360,9 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
             while ($tableRow = $tablesResult->fetch_assoc()) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
                 // CONVERT rewrites all text columns, including explicitly binary identities.
-                if ($tableName === '' || isset(RxInstallerSchema::IDENTITY_COLUMNS[strtolower($tableName)])
-                    || in_array(strtolower($tableName), \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::TABLES, true)) {
+                $tableKey = strtolower($tableName);
+                if ($tableKey === '' || $tableKey === RxInstallerSchema::RENAME_TABLE || isset(RxInstallerSchema::IDENTITY_COLUMNS[$tableKey])
+                    || in_array($tableKey, \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::TABLES, true)) {
                     continue;
                 }
                 $safeTable = str_replace('`', '``', $tableName);

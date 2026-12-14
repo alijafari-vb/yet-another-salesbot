@@ -16,6 +16,7 @@ const { testTicketThread } = require('./exp-031-ticket-thread.cjs');
 const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
 const { testServiceDetailEvidence } = require('./exp-038-service-detail-evidence.cjs');
 const { testSubscriptionTimeEvidence } = require('./exp-040-subscription-time-evidence.cjs');
+const { testCustomerJourney } = require('./exp-043-customer-journey.cjs');
 
 // Keep the admitted detail/action suite's fixed Rebecca time vector positive when it
 // intercepts the HTTP response itself. EXP-040 exercises the real absence contract separately.
@@ -1231,6 +1232,8 @@ async function testHistoryPageFilter(browser, origin) {
 }
 
 async function sectionTextContrast(page, label) {
+    await label.scrollIntoViewIfNeeded();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const text = await label.evaluate(el => {
         el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
         const range = document.createRange();
@@ -1247,6 +1250,7 @@ async function sectionTextContrast(page, label) {
             clip: { x: Math.floor(rect.left), y: Math.floor(rect.top), width: Math.ceil(rect.width), height: Math.ceil(rect.height) },
         };
     });
+    assert.ok(text.fits && text.clip.width > 0 && text.clip.height > 0, 'Contrast sample must fit inside the viewport');
     await label.evaluate(el => { el.dataset.contrastSample = ''; });
     let capture;
     try {
@@ -1544,6 +1548,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP043_JOURNEY_ONLY) {
+            await testCustomerJourney(browser, origin, process.env.EXP043_JOURNEY_ONLY === 'baseline');
+            return;
+        }
         if (process.env.EXP040_DETAIL_ONLY) {
             await testSubscriptionTimeEvidence(browser, origin, process.env.EXP040_DETAIL_ONLY);
             return;
@@ -1787,6 +1795,7 @@ async function captureExperience(browser, origin, folder) {
         await testHistoryReadContext(browser, origin, calls);
         await testTrialReadContext(browser, origin, calls);
         await testPurchaseReview(browser, origin);
+        await testCustomerJourney(browser, origin);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();

@@ -258,6 +258,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
 
             $checkoutDb = \Faoxima\Api\Runtime\Db::pdo();
             try {
+                $identity = !\Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($panel)
+                    ? \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forPanel($checkoutDb, $panel) : null;
                 if (!\Faoxima\Orders\Checkout\Schema::ensureSchema($checkoutDb)) {
                     throw new \RuntimeException('checkout_schema_unavailable');
                 }
@@ -293,6 +295,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                         ':price_before_discount' => $discPriceBefore !== null ? (string)$discPriceBefore : null,
                     ]
                 );
+                $identity?->reserve(\Faoxima\Services\Subscriptions\RebeccaAccountClaims::INVOICE, (string) $orderId, $usernameAc);
                 \Faoxima\Orders\Pricing\ExchangePricing::fxStoreInvoiceSnapshot($orderId, $fxSnapshot);
 
                 $opened = $this->openCheckout('getconfigafterpay', 'getconfigafterpay|' . $usernameAc, $usernameAc,
@@ -391,7 +394,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     $admin_ids ?? [], $priceToCharge, (int) \Faoxima\Api\Runtime\Db::fetchScalar(
                         "SELECT COUNT(*) FROM invoice WHERE name_product != 'سرویس تست' AND id_user = ?", [$this->user['id']]
                     ), false, $buyReport, false
-                )
+                ), $panel
             );
         } finally {
             \Faoxima\Services\Panels\PanelLimits::panel_limit_lock_release($rxPanelLimitLockKey);
@@ -603,7 +606,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Services\Panels\PanelMessages::rx_notify_username_renamed($this->user['id'], $remote, $panel);
         }
         try {
-            if (!\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice(\Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $orderId, 'active')) {
+            if (!\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice(\Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], (string) $orderId, 'active', $provisioning['identity'] ?? null)) {
                     \Faoxima\Api\Runtime\Response::serverError(\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_create_user_failed_customer', 'خطایی در ساخت اشتراک رخ داده است با پشتیبانی در ارتباط باشید'));
                     return;
                 }

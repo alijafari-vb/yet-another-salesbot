@@ -1,0 +1,448 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Faoxima\Services\Subscriptions;
+
+use Faoxima\Admin\Reporting\ManualSubscriptionRename;
+use Faoxima\Core\Database\Db;
+use Faoxima\Services\Panels\Drivers\Rebecca;
+use Faoxima\Services\Panels\PanelHttp;
+use Faoxima\Services\Panels\PanelLimits;
+use Faoxima\Services\Renewal\ReservationStore;
+use InvalidArgumentException;
+use PDO;
+use PDOException;
+use PDOStatement;
+use RuntimeException;
+use stdClass;
+use Throwable;
+
+/** Staged, durable ownership for one exact local association and provider account. */
+final class RebeccaAccountClaims
+{
+    public const INVOICE = 'invoice';
+    public const MANUAL = 'manual';
+    private const TABLE = 'rebecca_account_claim';
+    private const LEASE_SECONDS = 300;
+    private const REMAINING_SECONDS = 120;
+
+    private function __construct(private readonly PDO $pdo, private readonly array $panel, private readonly string $binding)
+    {
+    }
+
+    /** Explicit maintenance only. Requests use available() and never call install(). */
+    public static function install(PDO $pdo): void
+    {
+        if ($pdo->inTransaction()) {
+            throw new RuntimeException('rebecca_claim_install_in_transaction');
+        }
+        if ($pdo->exec("CREATE TABLE IF NOT EXISTS " . self::TABLE . " (
+            owner_kind ENUM('invoice','manual') NOT NULL,
+            owner_id VARBINARY(200) NOT NULL,
+            panel_id VARCHAR(19) NOT NULL,
+            binding CHAR(64) NOT NULL,
+            alias VARCHAR(32) NOT NULL,
+            username VARCHAR(32) NOT NULL,
+            provider_id VARCHAR(19) NULL,
+            state ENUM('reserved','attempted','observed','confirmed','review','rejected','retiring','retired') NOT NULL,
+            expected VARCHAR(255) NULL,
+            attempted_at BIGINT UNSIGNED NULL,
+            created_at BIGINT UNSIGNED NOT NULL,
+            updated_at BIGINT UNSIGNED NOT NULL,
+            PRIMARY KEY (owner_kind,owner_id),
+            UNIQUE KEY uniq_rac_alias (panel_id,alias),
+            UNIQUE KEY uniq_rac_account (panel_id,provider_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin") === false || !self::available($pdo)) {
+            throw new RuntimeException('rebecca_claim_schema_unavailable');
+        }
+    }
+
+    public static function available(PDO $pdo): bool
+    {
+        $table = self::query($pdo, 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',
+            [self::TABLE])->fetchColumn();
+        if ($table === false) {
+            try {
+                self::query($pdo, 'SELECT 1 FROM ' . self::TABLE . ' LIMIT 0');
+            } catch (PDOException $error) {
+                if ((int) ($error->errorInfo[1] ?? 0) === 1146) {
+                    return false;
+                }
+                throw $error;
+            }
+        }
+        if ($table !== 'InnoDB') {
+            throw new RuntimeException('rebecca_claim_schema_incompatible');
+        }
+        $columns = self::query($pdo, 'SHOW FULL COLUMNS FROM ' . self::TABLE)->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+        $expected = [
+            'owner_kind' => "enum('invoice','manual')", 'owner_id' => 'varbinary(200)', 'panel_id' => 'varchar(19)',
+            'binding' => 'char(64)', 'alias' => 'varchar(32)', 'username' => 'varchar(32)', 'provider_id' => 'varchar(19)',
+            'state' => "enum('reserved','attempted','observed','confirmed','review','rejected','retiring','retired')", 'expected' => 'varchar(255)',
+            'attempted_at' => 'bigint unsigned', 'created_at' => 'bigint unsigned', 'updated_at' => 'bigint unsigned',
+        ];
+        foreach ($expected as $name => $type) {
+            $column = $columns[$name] ?? [];
+            $actual = preg_replace('/^bigint\([0-9]+\)/', 'bigint', $column['Type'] ?? '');
+            $collation = str_starts_with($type, 'bigint') || $name === 'owner_id' ? null : 'ascii_bin';
+            if ($actual !== $type || ($column['Collation'] ?? null) !== $collation
+                || ($column['Null'] ?? null) !== (in_array($name, ['provider_id','expected','attempted_at'], true) ? 'YES' : 'NO')) {
+                throw new RuntimeException('rebecca_claim_schema_incompatible');
+            }
+        }
+        $keys = [];
+        foreach (self::query($pdo, 'SHOW INDEX FROM ' . self::TABLE)->fetchAll(PDO::FETCH_ASSOC) as $index) {
+            if ((int) $index['Non_unique'] === 0 && $index['Sub_part'] === null) {
+                $keys[$index['Key_name']][(int) $index['Seq_in_index']] = $index['Column_name'];
+            }
+        }
+        foreach (['PRIMARY' => ['owner_kind','owner_id'], 'uniq_rac_alias' => ['panel_id','alias'],
+            'uniq_rac_account' => ['panel_id','provider_id']] as $name => $columns) {
+            $parts = $keys[$name] ?? [];
+            ksort($parts);
+            if (array_values($parts) !== $columns) {
+                throw new RuntimeException('rebecca_claim_schema_incompatible');
+            }
+        }
+        return true;
+    }
+
+    /** Absence preserves compatibility for legacy paths. Present staging requires an exact local panel. */
+    public static function forPanel(PDO $pdo, array $candidate): ?self
+    {
+        if (($candidate['type'] ?? null) !== 'rebecca' || !self::available($pdo)) {
+            return null;
+        }
+        $url = Rebecca::rebeccaGetBaseUrl($candidate['url_panel'] ?? null);
+        if (!preg_match('~\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}\z~', $url) || PanelHttp::faoxima_panel_timeout() > 30) {
+            throw new InvalidArgumentException('rebecca_claim_panel_unavailable');
+        }
+        $panel = self::query($pdo, "SELECT * FROM marzban_panel
+            WHERE code_panel=? OR name_panel=? OR (type='rebecca' AND TRIM(TRAILING '/' FROM url_panel)=?) LIMIT 2",
+            [$candidate['code_panel'], $candidate['name_panel'], $url])->fetchAll(PDO::FETCH_ASSOC);
+        $row = $panel[0] ?? [];
+        if (count($panel) !== 1 || ($row['type'] ?? null) !== 'rebecca' || ($row['status'] ?? null) !== 'active'
+            || ($row['national_net_status'] ?? null) === 'on_national_net'
+            || ((string) $row['id']) !== ((string) $candidate['id']) || Rebecca::canonicalUserId($row['id']) === null
+            || $row['code_panel'] !== $candidate['code_panel'] || $row['name_panel'] !== $candidate['name_panel']
+            || $row['code_panel'] === '' || $row['name_panel'] === '' || Rebecca::rebeccaGetBaseUrl($row['url_panel']) !== $url
+            || !is_string($row['api_key']) || !preg_match('/\A[\x21-\x7e]+\z/', $row['api_key'])) {
+            throw new InvalidArgumentException('rebecca_claim_panel_unverified');
+        }
+        $row['url_panel'] = $url;
+        $binding = hash('sha256', json_encode([(string) $row['id'], $row['code_panel'], $row['name_panel'], $url], JSON_THROW_ON_ERROR));
+        if (self::query($pdo, 'SELECT 1 FROM ' . self::TABLE . ' WHERE panel_id=? AND binding<>? LIMIT 1', [(string) $row['id'], $binding])
+            ->fetchColumn() !== false) {
+            throw new InvalidArgumentException('rebecca_claim_binding_changed');
+        }
+        return new self($pdo, $row, $binding);
+    }
+
+    /** Reserve within the same local transaction as the invoice funding or manual intent. */
+    public function reserve(string $kind, string $owner, string $name): void
+    {
+        self::validate($kind, $owner, $name);
+        ManualSubscriptionRename::assertAliasIdle($this->pdo, $this->panel, $name);
+        $this->requireLocalAlias($kind, $owner, $name);
+        $now = time();
+        self::query($this->pdo, 'INSERT INTO ' . self::TABLE . ' (owner_kind,owner_id,panel_id,binding,alias,username,state,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,\'reserved\',?,?) ON DUPLICATE KEY UPDATE owner_id=owner_id',
+            [$kind, $owner, (string) $this->panel['id'], $this->binding, strtolower($name), $name, $now, $now]);
+        $row = $this->find($kind, $owner, $name);
+        if ($row === null || $row['state'] !== 'reserved') {
+            throw new InvalidArgumentException('rebecca_claim_conflict');
+        }
+    }
+
+    public function assertAliasAvailable(string $kind, string $owner, string $newName): void
+    {
+        self::validate($kind, $owner, $newName);
+        if (self::query($this->pdo, 'SELECT 1 FROM ' . self::TABLE . ' WHERE panel_id=? AND alias=? AND NOT (owner_kind=? AND owner_id=?)',
+            [(string) $this->panel['id'], strtolower($newName), $kind, $owner])->fetchColumn() !== false) {
+            throw new InvalidArgumentException('rebecca_claim_conflict');
+        }
+    }
+
+    /** Verify an existing local owner by canonical ID, then an authenticated read on the exact binding. */
+    public function requireConfirmed(string $kind, string $owner, string $name, string $id): array
+    {
+        self::validate($kind, $owner, $name);
+        $row = $this->find($kind, $owner, $name);
+        if ($row === null || $row['state'] !== 'confirmed' || $row['provider_id'] !== $id || ($data = $this->readId($id, $name)) === null) {
+            throw new InvalidArgumentException('rebecca_claim_unverified');
+        }
+        return $data;
+    }
+
+    public function projectRename(string $owner, string $oldName, string $newName, string $id): void
+    {
+        if (!$this->pdo->inTransaction() || ($this->find(self::MANUAL, $owner, $oldName)['provider_id'] ?? null) !== $id
+            || self::query($this->pdo, 'UPDATE ' . self::TABLE . ' SET alias=?,username=?,updated_at=?
+                WHERE owner_kind=\'manual\' AND owner_id=? AND binding=? AND username=? AND provider_id=? AND state=\'confirmed\'',
+                [strtolower($newName), $newName, time(), $owner, $this->binding, $oldName, $id])->rowCount() !== 1) {
+            throw new RuntimeException('rebecca_claim_projection_conflict');
+        }
+    }
+
+    /** A replay can only check whether the original ID is absent. */
+    public function startRemoval(string $kind, string $owner, string $name, string $id): bool
+    {
+        $row = $this->find($kind, $owner, $name);
+        if (($row['provider_id'] ?? null) === $id && in_array($row['state'], ['retiring','retired'], true)) {
+            return false;
+        }
+        $this->requireConfirmed($kind, $owner, $name, $id);
+        $changed = self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='retiring',updated_at=?
+            WHERE owner_kind=? AND owner_id=? AND binding=? AND username=? AND provider_id=? AND state='confirmed'",
+            [time(), $kind, $owner, $this->binding, $name, $id])->rowCount() === 1;
+        if ($changed) {
+            $this->request('DELETE', '/api/users/by-id/' . $id);
+        }
+        return $changed;
+    }
+
+    /** Keep the provider ID and alias reserved after retirement. */
+    public function confirmRemoval(string $kind, string $owner, string $name, string $id): bool
+    {
+        $row = $this->find($kind, $owner, $name);
+        if (($row['provider_id'] ?? null) !== $id || !in_array($row['state'], ['retiring','retired'], true)
+            || !self::isAbsence($this->request('GET', '/api/users/by-id/' . $id))) {
+            return false;
+        }
+        self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='retired',updated_at=?
+            WHERE owner_kind=? AND owner_id=? AND binding=? AND username=? AND provider_id=? AND state='retiring'",
+            [time(), $kind, $owner, $this->binding, $name, $id]);
+        return true;
+    }
+
+    /**
+     * A creation can recover only an ID obtained from the typed create response.
+     * A crash before that evidence was persisted leaves the alias in review.
+     */
+    public function provision(string $kind, string $owner, string $name, array $product, array $payload, bool $readOnly = false): ?array
+    {
+        self::validate($kind, $owner, $name);
+        if ($this->pdo->inTransaction() || Db::getDatabaseConnection() !== $this->pdo || ($GLOBALS['pdo'] ?? null) !== $this->pdo
+            || (int) self::query($this->pdo, 'SELECT @@autocommit')->fetchColumn() !== 1) {
+            throw new RuntimeException('rebecca_claim_runtime_unavailable');
+        }
+        $panelLock = PanelLimits::panel_limit_lock_acquire($this->panel['name_panel']);
+        if ($panelLock === null) {
+            return null;
+        }
+        $key = ReservationStore::serviceKey($owner, '', '');
+        $lease = bin2hex(random_bytes(16));
+        $locked = false;
+        try {
+            $locked = ReservationStore::lockAcquireExisting($this->pdo, $key, $lease, self::LEASE_SECONDS);
+            $current = $locked ? self::forPanel($this->pdo, $this->panel) : null;
+            if ($current === null || $current->binding !== $this->binding || $current->panel['api_key'] !== $this->panel['api_key']) {
+                return null;
+            }
+            $row = $this->find($kind, $owner, $name);
+            if ($row === null || $row['state'] === 'retired') {
+                return null;
+            }
+            ManualSubscriptionRename::assertAliasIdle($this->pdo, $this->panel, $name, $row['provider_id']);
+            $this->requireLocalAlias($kind, $owner, $name);
+            if (!$readOnly && $row['state'] === 'reserved') {
+                $request = $this->createPayload($name, $product, $payload);
+                $alias = $this->request('GET', '/api/user/' . rawurlencode($name));
+                if ($request === null || !self::isAbsence($alias)
+                    || !ReservationStore::lockOwned($this->pdo, $key, $lease, self::REMAINING_SECONDS)) {
+                    $this->reviewReserved($kind, $owner);
+                    return null;
+                }
+                $expected = array_intersect_key($request, array_flip(['data_limit','expire','status','on_hold_expire_duration']));
+                $now = time();
+                if (self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='attempted',expected=?,attempted_at=?,updated_at=?
+                    WHERE owner_kind=? AND owner_id=? AND binding=? AND state='reserved'",
+                    [json_encode($expected, JSON_THROW_ON_ERROR), $now, $now, $kind, $owner, $this->binding])->rowCount() !== 1) {
+                    return null;
+                }
+                $ack = $this->request('POST', '/api/v2/users', $request);
+                $id = ($ack['code'] === 201 && ($ack['body']->username ?? null) === $name)
+                    ? Rebecca::canonicalUserId($ack['body']->id ?? null) : null;
+                if ($id === null) {
+                    $state = self::isCreateRejected($ack) ? 'rejected' : 'review';
+                    self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state=?,updated_at=?
+                        WHERE owner_kind=? AND owner_id=? AND binding=? AND state='attempted'", [$state, time(), $kind, $owner, $this->binding]);
+                    return $state === 'rejected' ? ['status' => 'Unsuccessful', 'no_mutation' => true, 'msg' => 'Rebecca rejected the creation request'] : null;
+                }
+                self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='observed',provider_id=?,updated_at=?
+                    WHERE owner_kind=? AND owner_id=? AND binding=? AND state='attempted'",
+                    [$id, time(), $kind, $owner, $this->binding]);
+                $row = $this->find($kind, $owner, $name);
+            }
+
+            $id = $row['provider_id'] ?? null;
+            if (!is_string($id) || !in_array($row['state'], ['observed','confirmed'], true) || !ReservationStore::lockOwned($this->pdo, $key, $lease, 35)) {
+                return null;
+            }
+            $data = $this->readId($id, $name);
+            $expected = json_decode((string) $row['expected'], true);
+            $current = self::forPanel($this->pdo, $this->panel);
+            if ($data === null || !is_array($expected) || !$this->matchesTerms($data, $expected) || $current === null
+                || $current->binding !== $this->binding || $current->panel['api_key'] !== $this->panel['api_key']) {
+                return null;
+            }
+            if ($row['state'] === 'observed' && self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='confirmed',updated_at=?
+                WHERE owner_kind=? AND owner_id=? AND binding=? AND provider_id=? AND state='observed'",
+                [time(), $kind, $owner, $this->binding, $id])->rowCount() !== 1) {
+                return null;
+            }
+            return $this->delivery($data, $id, $kind, $owner);
+        } finally {
+            if ($locked) {
+                ReservationStore::lockRelease($this->pdo, $key, $lease);
+            }
+            PanelLimits::panel_limit_lock_release($panelLock);
+        }
+    }
+
+    private function reviewReserved(string $kind, string $owner): void
+    {
+        self::query($this->pdo, 'UPDATE ' . self::TABLE . " SET state='review',updated_at=?
+            WHERE owner_kind=? AND owner_id=? AND binding=? AND state='reserved'", [time(), $kind, $owner, $this->binding]);
+    }
+
+    private function requireLocalAlias(string $kind, string $owner, string $name): void
+    {
+        $invoice = self::query($this->pdo, 'SELECT id_invoice,username,Service_location FROM invoice
+            WHERE Service_location=? AND username=? LIMIT 2', [$this->panel['name_panel'], $name])->fetchAll(PDO::FETCH_ASSOC);
+        $ledger = self::query($this->pdo, 'SELECT id,username,panel_code,panel_name,source_invoice FROM admin_manual_subscription
+            WHERE (panel_code=? OR panel_name=?) AND username=? LIMIT 2', [$this->panel['code_panel'], $this->panel['name_panel'], $name])
+            ->fetchAll(PDO::FETCH_ASSOC);
+        if ($kind === self::INVOICE) {
+            if (count($invoice) !== 1 || $invoice[0]['id_invoice'] !== $owner || $invoice[0]['username'] !== $name
+                || $invoice[0]['Service_location'] !== $this->panel['name_panel']
+                || count($ledger) > 1 || ($ledger !== [] && ($ledger[0]['source_invoice'] !== $owner
+                    || $ledger[0]['panel_code'] !== $this->panel['code_panel'] || $ledger[0]['panel_name'] !== $this->panel['name_panel']
+                    || $ledger[0]['username'] !== $name))) {
+                throw new InvalidArgumentException('rebecca_claim_local_conflict');
+            }
+        } elseif ($invoice !== [] || count($ledger) !== 1 ||
+            $ledger[0]['id'] !== $owner || $ledger[0]['source_invoice'] !== null || $ledger[0]['username'] !== $name
+            || $ledger[0]['panel_code'] !== $this->panel['code_panel'] || $ledger[0]['panel_name'] !== $this->panel['name_panel']
+        ) {
+            throw new InvalidArgumentException('rebecca_claim_local_conflict');
+        }
+    }
+
+    private function find(string $kind, string $owner, string $name): ?array
+    {
+        $row = self::query($this->pdo, 'SELECT * FROM ' . self::TABLE . ' WHERE owner_kind=? AND owner_id=?', [$kind, $owner])
+            ->fetch(PDO::FETCH_ASSOC);
+        return $row !== false && $row['panel_id'] === (string) $this->panel['id'] && $row['binding'] === $this->binding
+            && $row['username'] === $name && $row['alias'] === strtolower($name) ? $row : null;
+    }
+
+    private function createPayload(string $name, array $product, array $payload): ?array
+    {
+        $service = ($product['inbounds'] ?? null) ?: ($this->panel['rebecca_service_id'] ?? null);
+        $service = Rebecca::canonicalUserId(is_string($service) ? trim($service) : $service);
+        if ($service === null) {
+            $response = $this->request('GET', '/api/v2/services');
+            $rows = $response['body']->services ?? $response['body']->items ?? $response['body'];
+            $service = $response['code'] === 200 && is_array($rows) ? Rebecca::canonicalUserId($rows[0]->id ?? null) : null;
+        }
+        $limit = $payload['data_limit'] ?? null;
+        $expire = $payload['expire'] ?? null;
+        if ($service === null || !is_int($limit) || $limit < 0 || !is_int($expire) || $expire < 0) {
+            return null;
+        }
+        $request = ['username' => $name, 'data_limit' => $limit, 'service_id' => (int) $service,
+            'note' => $payload['from_id'] . ' | ' . $payload['username'] . ' | ' . $payload['type'],
+            'ip_limit' => max(0, (int) ($payload['ip_limit'] ?? $product['ip_limit'] ?? 0))];
+        $onHold = ($this->panel['conecton'] ?? '') === 'onconecton' && $expire > time();
+        return $request + ($onHold ? ['status' => 'on_hold', 'on_hold_expire_duration' => $expire - time()]
+            : ['expire' => Rebecca::rebeccaNormalizeExpire($expire)]);
+    }
+
+    private function matchesTerms(array $data, array $requested): bool
+    {
+        foreach ($requested as $field => $value) {
+            $expected = $field === 'data_limit' && $value === 0 ? null : $value;
+            if (!array_key_exists($field, $data) || $data[$field] !== $expected) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private function delivery(array $data, string $id, string $kind, string $owner): array
+    {
+        $link = Rebecca::rebeccaSubscriptionUrl($data, $this->panel['url_panel']);
+        $links = array_values(array_filter(is_array($data['links'] ?? null) ? $data['links'] : [],
+            static fn ($value): bool => is_string($value) && trim($value) !== ''));
+        if ($links === [] && $link !== '') {
+            $links[] = $link;
+        }
+        if ($kind === self::INVOICE && ($this->panel['subvip'] ?? '') === 'onsubvip' && !empty($GLOBALS['domainhosts'])) {
+            $link = 'https://' . $GLOBALS['domainhosts'] . '/sub/' . $owner;
+        }
+        $remote = ['status' => 'successful', 'username' => $data['username'], 'panel_user_id' => $id,
+            'subscription_url' => $link, 'configs' => $links];
+        if ($kind === self::MANUAL) {
+            $remote['provider_state'] = array_intersect_key($data, array_flip(['status','data_limit','used_traffic','expire','on_hold_expire_duration']));
+        }
+        return $remote;
+    }
+
+    private function readId(string $id, string $name): ?array
+    {
+        if (Rebecca::canonicalUserId($id) !== $id) {
+            return null;
+        }
+        $response = $this->request('GET', '/api/users/by-id/' . $id);
+        $body = $response['body'];
+        if ($response['code'] !== 200 || Rebecca::canonicalUserId($body->id ?? null) !== $id || ($body->username ?? null) !== $name
+            || !in_array($body->status ?? null, ['active','disabled','expired','limited','on_hold'], true)) {
+            return null;
+        }
+        return json_decode($response['json'], true);
+    }
+
+    private function request(string $method, string $path, ?array $payload = null): array
+    {
+        $reply = Rebecca::rebeccaApiRequest(['status' => true, 'panel' => $this->panel, 'api_key' => $this->panel['api_key']],
+            $method, $path, $payload, redactUrl: true, timeout: PanelHttp::faoxima_panel_timeout());
+        $json = empty($reply['error']) && empty($reply['errno']) && is_string($reply['body'] ?? null) ? $reply['body'] : '';
+        return ['code' => $json !== '' ? $reply['status'] : null, 'body' => json_decode($json), 'json' => $json];
+    }
+
+    private static function isAbsence(array $reply): bool
+    {
+        return $reply['code'] === 404 && $reply['body'] instanceof stdClass
+            && get_object_vars($reply['body']) === ['detail' => 'User not found'];
+    }
+
+    private static function isCreateRejected(array $reply): bool
+    {
+        return $reply['body'] instanceof stdClass && match ($reply['code']) {
+            400 => get_object_vars($reply['body']) === ['detail' => 'invalid request body'],
+            401 => get_object_vars($reply['body']) === ['detail' => 'missing admin context'],
+            403 => get_object_vars($reply['body']) === ['detail' => "You're not allowed"],
+            default => false,
+        };
+    }
+
+    private static function validate(string $kind, string $owner, string $name): void
+    {
+        if (!in_array($kind, [self::INVOICE,self::MANUAL], true) || !preg_match('/\A[\x21-\x7e]{1,200}\z/', $owner)
+            || ($kind === self::MANUAL && !preg_match('/\A[a-f0-9]{16}\z/', $owner))
+            || !preg_match('/\A[a-zA-Z0-9._@-]{3,32}\z/', $name)) {
+            throw new InvalidArgumentException('rebecca_claim_invalid_intent');
+        }
+    }
+
+    private static function query(PDO $pdo, string $sql, array $params = []): PDOStatement
+    {
+        $query = $pdo->prepare($sql);
+        if ($query === false || !$query->execute($params)) {
+            throw new RuntimeException('rebecca_claim_database_error');
+        }
+        return $query;
+    }
+}

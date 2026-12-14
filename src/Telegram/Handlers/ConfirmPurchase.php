@@ -337,7 +337,7 @@ final class ConfirmPurchase
                             $setting, (array) \Faoxima\Core\Database\Db::select('affiliates', '*', null, null, 'select'), $user, $admin_ids, (float) $priceproduct,
                             \Faoxima\Cashback\AffiliateCommissions::affiliatePaidInvoiceCount($pdo, $from_id) + 1,
                             true, (string) ($buyreport ?? ''), $stockPurchase
-                        )
+                        ), $marzban_list_get
                     );
                 }
             } finally {
@@ -360,7 +360,7 @@ final class ConfirmPurchase
                     'panel_limit' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_panel_limit_reached', 'ظرفیت ساخت اشتراک در این پنل تکمیل شده است.'),
                     'panel_lock_unavailable' => '❌ ثبت خرید موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید.',
                     'insufficient_balance' => \Faoxima\Telegram\Support\MessageTemplates::get('wallet_transfer_insufficient_balance'),
-                    'invoice_already_claimed', 'outcome_unknown' => '⏳ وضعیت خرید نیاز به بررسی دارد. تا مشخص شدن نتیجه، پرداخت را تکرار نکنید.',
+                    'invoice_already_claimed', 'outcome_unknown', 'provider_identity_unverified' => '⏳ وضعیت خرید نیاز به بررسی دارد. تا مشخص شدن نتیجه، پرداخت را تکرار نکنید.',
                     default => $textbotlang['users']['sell']['ErrorConfig'],
                 };
                 sendmessage($from_id, $message . "\n\nکد پیگیری خطا: <code>$ref</code>", $keyboard, 'HTML');
@@ -451,7 +451,7 @@ final class ConfirmPurchase
             }
             $username_ac = \Faoxima\Services\Panels\PanelMessages::rx_adopt_created_username($dataoutput, $username_ac, $randomString);
             \Faoxima\Services\Panels\PanelMessages::rx_notify_username_renamed($from_id, $dataoutput, $marzban_list_get);
-            if (!\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice($pdo, (string) $from_id, (string) $randomString, 'active')) {
+            if (!\Faoxima\Services\Fulfillment\Purchase::finishWalletInvoice($pdo, (string) $from_id, (string) $randomString, 'active', $provision['identity'] ?? null)) {
                 $ref = \Faoxima\Services\Fulfillment\Purchase::logWalletPurchaseIssue((string) $randomString, 'activation', 'invoice_not_activated');
                 rxEndProgressMessage($from_id, $rxProgress);
                 sendmessage($from_id, $textbotlang['users']['sell']['ErrorConfig'] . "\n\nکد پیگیری خطا: <code>$ref</code>", $keyboard, 'HTML');
