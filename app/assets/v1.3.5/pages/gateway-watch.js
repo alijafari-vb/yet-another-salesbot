@@ -53,6 +53,7 @@ function _gwSetActive(fn) {
 
 
 export function startGatewayWatch(view, opts) {
+    if (!view.isConnected || (opts?.resumed && !opts.resumed.isCurrent())) return () => {};
     const _prevCleanup = _gwGetActive();
     if (typeof _prevCleanup === 'function') {
         try { _prevCleanup(); } catch (_) {}

@@ -76,6 +76,10 @@ async function direct(browser, origin, layout, baseline) {
         }
         await page.getByText('آماده‌شدن اشتراک هنوز تأیید نشده است.', { exact: false }).waitFor();
         assert.equal(await page.locator('[data-ready-service], #watch-cancel, #watch-reopen').count(), 0);
+        await page.evaluate(async () => {
+            const { startGatewayWatch } = await import('/v1.3.5/pages/gateway-watch.js?v=8');
+            startGatewayWatch(document.createElement('div'), { orderId: 'detached-prior-order' });
+        });
         const initialStorage = await storage(page);
         await page.clock.runFor(4500);
         assert.equal(statusCalls(trace).length, 2);
