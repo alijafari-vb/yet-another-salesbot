@@ -75,7 +75,7 @@ final class SubscriptionTransfer
             SubscriptionRefunds::ensureSchema($pdo);
             Statistics::rx_stats_ensure_sales_history($pdo);
         } else {
-            if ($remote['subscription_url'] === '') {
+            if ($remote['subscription_url'] === '' || $claim->unresolvedRenewal($id)) {
                 return 'لینک فعلی اشتراک تأیید نشد.';
             }
             $beforeLink = hash('sha256', $remote['subscription_url']);

@@ -335,6 +335,12 @@ trait PanelRenewal
             );
         }
         $row = is_array($registered['row'] ?? null) ? $registered['row'] : \Faoxima\Services\Renewal\ReservationRecovery::reservationFetch($pdo, (int) $registered['id']);
+        if ($staged && (!is_array($row) || ($row['id_invoice'] ?? null) !== $invoice['id_invoice']
+            || ($row['id_user'] ?? null) !== $invoice['id_user'] || ($row['username'] ?? null) !== $username
+            || ($row['name_panel'] ?? null) !== $panel['name_panel'] || ($row['code_panel'] ?? null) !== $panel['code_panel']
+            || (Claims::decode($row['fulfillment'] ?? null)['_rebecca_provider_id'] ?? null) !== $providerId)) {
+            return self::claimDenied(true);
+        }
         return $this->rxRenewalReservationResult(is_array($row) ? $row : array(
             'id' => (int) $registered['id'],
             'trigger_type' => $normalized['trigger'],
@@ -603,6 +609,9 @@ trait PanelRenewal
                 return $this->rxRenewalUncertain($opId, $plan, $before, null, 'renewal_operation_missing', $diag, false);
             }
             if ($claim !== null) {
+                if ($claim->unresolvedRenewal($owner[1], $opId)) {
+                    return ['status' => false, 'code' => 'renewal_in_progress', 'no_mutation' => true];
+                }
                 $plan['_rebecca_provider_id'] = $owner[3];
                 if (is_array($rxResumeOp)) {
                     $stored = Claims::decode($rxResumeOp['target_state'] ?? null);

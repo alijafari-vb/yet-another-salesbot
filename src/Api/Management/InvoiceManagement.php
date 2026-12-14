@@ -413,7 +413,7 @@ final class InvoiceManagement
         }
         try {
             return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $claim, $id, $desired, $failure): array {
-                if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null) {
+                if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null || $claim->unresolvedRenewal($id)) {
                     return $failure;
                 }
                 $live = $claim->invoiceUser($current);

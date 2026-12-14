@@ -101,6 +101,8 @@ try {
     $opts = ['username' => $name, 'source' => 'admin', 'op_id' => str_repeat('b', 32), 'ref' => 'reset-fixture'];
     $pending = $provider->applyRenewalPlan($panel, $before, $invoice, [], $plan, $opts);
     core043Check(!empty($pending['pending_verification']) && count(core043Writes($fixture)) === 1, 'A partial reset remains pending after a malformed acknowledgement.');
+    core043Check(!Claims::forPanel($pdo, $panel)->archiveInvoice($invoice, 'removebyadmin')
+        && count(core043Writes($fixture)) === 1, 'An unresolved renewal keeps a competing archive from sending DELETE.');
     $verifiedReset = core044Json(200, $reset);
     $verifiedAfter = core044Json(200, $after);
     $fixture->set([$path => [$verifiedReset, $verifiedReset, $verifiedReset, $verifiedAfter, $verifiedAfter],

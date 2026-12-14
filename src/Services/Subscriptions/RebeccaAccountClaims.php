@@ -289,8 +289,20 @@ final class RebeccaAccountClaims
     public function removeInvoice(array $invoice): bool
     {
         [$order, $name, $id] = $this->invoiceIdentity($invoice, ['confirmed','retiring','retired']);
+        if ($this->unresolvedRenewal($order)) {
+            return false;
+        }
         $this->startRemoval(self::INVOICE, $order, $name, $id);
         return $this->confirmRemoval(self::INVOICE, $order, $name, $id);
+    }
+
+    /** An unverified renewal can still change this account after its worker exits. */
+    public function unresolvedRenewal(string $localId, ?string $currentOperation = null): bool
+    {
+        return self::query($this->pdo, "SELECT 1 FROM renewal_operation WHERE service_key=?
+            AND state IN ('applying','uncertain','reconciling','manual_review')
+            AND (? IS NULL OR BINARY op_id<>?) LIMIT 1",
+            [ReservationStore::serviceKey($localId, '', ''), $currentOperation, $currentOperation])->fetchColumn() !== false;
     }
 
     /** Remove and archive an explicit invoice under the same change lock. */
@@ -327,6 +339,9 @@ final class RebeccaAccountClaims
     public function rotateInvoice(array $invoice, string $previous): ?string
     {
         [$order, $name, $id] = $this->invoiceIdentity($invoice);
+        if ($this->unresolvedRenewal($order)) {
+            return null;
+        }
         $before = $this->invoiceUser($invoice);
         $beforeLink = $before['subscription_url'];
         if ($beforeLink === '' || !hash_equals($previous, hash('sha256', $beforeLink))) {

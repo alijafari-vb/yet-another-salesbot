@@ -5,6 +5,7 @@ namespace Faoxima\Services\Fulfillment;
 use Faoxima\Core\Database\SelectCache;
 use Faoxima\Core\Support\Formatting;
 use Faoxima\Payments\Settlement\Refunds;
+use Faoxima\Services\Panels\ManagePanel;
 use Faoxima\Services\Panels\PanelFeatures;
 use Faoxima\Services\Subscriptions\ServiceSearch;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
@@ -139,13 +140,15 @@ final class SubscriptionRefunds
         if (self::isStock($pdo, $invoice)) {
             return ['status' => 'on_hold'];
         }
-        try {
-            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
-            if ($claim !== null) {
-                return $claim->invoiceUser($invoice, true);
+        if ($provider instanceof ManagePanel) {
+            try {
+                $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    return $claim->invoiceUser($invoice, true);
+                }
+            } catch (Throwable) {
+                return ['status' => 'Unsuccessful', 'msg' => 'staged_rebecca_identity_unverified'];
             }
-        } catch (Throwable) {
-            return ['status' => 'Unsuccessful', 'msg' => 'staged_rebecca_identity_unverified'];
         }
         $live = $provider->DataUser($invoice['Service_location'], $invoice['username'], 'links', (string) $invoice['id_invoice']);
         if (!empty($live['status']) && $live['status'] !== 'Unsuccessful') {
@@ -473,23 +476,23 @@ final class SubscriptionRefunds
 
     public static function approve(PDO $pdo, $provider, int $id, int $amount, bool $automatic = false, ?string $actor = null): array
     {
-        if ($amount < 0 || $amount > 2147483647) {
-            return ['status' => 'manual_amount_required'];
-        }
+        // Provider adapters keep the original settlement contract. The first-party
+        // facade supplies the staged capability on its configured database.
         try {
-            $request = self::request($pdo, $id);
-            $invoice = empty($request['id_invoice']) ? null : self::invoice($pdo, $request['id_invoice'], $request['id_user']);
-            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
-            if ($claim === null) {
-                self::ensureSchema($pdo);
-                \Faoxima\Admin\Reporting\Statistics::rx_stats_ensure_sales_history($pdo);
-                $request = self::request($pdo, $id);
-            } elseif (array_diff(['refund_amount','decided_by','panel_user_id','resolved_at','request_kind'], array_keys($request))) {
-                return ['status' => 'review_required'];
-            }
+            $stagedRuntime = $provider instanceof ManagePanel && RebeccaAccountClaims::available($pdo);
         } catch (Throwable) {
             return ['status' => 'review_required'];
         }
+        if (!$stagedRuntime) {
+            self::ensureSchema($pdo);
+        }
+        if ($amount < 0 || $amount > 2147483647) {
+            return ['status' => 'manual_amount_required'];
+        }
+        if (!$stagedRuntime) {
+            \Faoxima\Admin\Reporting\Statistics::rx_stats_ensure_sales_history($pdo);
+        }
+        $request = self::request($pdo, $id);
         if (empty($request['id_invoice']) || !in_array($request['status'], ['waiting', 'processing'], true)) {
             return ['status' => 'closed'];
         }
@@ -498,18 +501,26 @@ final class SubscriptionRefunds
             return ['status' => 'busy'];
         }
         try {
-            $invoice = self::invoice($pdo, $invoiceId, $request['id_user']);
-            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
-            if ($claim !== null) {
-                if (self::isStock($pdo, $invoice) || $request['username'] !== $invoice['username']) {
+            if ($stagedRuntime) {
+                try {
+                    $invoice = self::invoice($pdo, $invoiceId, $request['id_user']);
+                    $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                    if ($claim !== null) {
+                        if (array_diff(['refund_amount','decided_by','panel_user_id','resolved_at','request_kind'], array_keys($request))
+                            || self::isStock($pdo, $invoice) || $request['username'] !== $invoice['username']
+                            || $claim->unresolvedRenewal((string) $invoiceId)) {
+                            return ['status' => 'review_required'];
+                        }
+                        return $claim->withInvoiceWriter($invoice,
+                            static fn (): array => self::settle($pdo, $provider, $request, $amount, $automatic, $actor, $claim));
+                    }
+                } catch (Throwable) {
                     return ['status' => 'review_required'];
                 }
-                return $claim->withInvoiceWriter($invoice,
-                    static fn (): array => self::settle($pdo, $provider, $request, $amount, $automatic, $actor, $claim));
+                self::ensureSchema($pdo);
+                \Faoxima\Admin\Reporting\Statistics::rx_stats_ensure_sales_history($pdo);
             }
             return self::settle($pdo, $provider, $request, $amount, $automatic, $actor);
-        } catch (Throwable) {
-            return ['status' => 'review_required'];
         } finally {
             SubscriptionInvoice::releaseChange($pdo, $invoiceId);
         }
