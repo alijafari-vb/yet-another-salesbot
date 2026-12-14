@@ -106,11 +106,15 @@ final class ManualSalesPeople
     }
 
     /** Returns true on insertion and false on a same-person replay. Never transfers ownership. */
-    public static function linkSubscription(PDO $pdo, string $subscriptionId, string $personId, string $actorId): bool
+    public static function linkSubscription(PDO $pdo, string $subscriptionId, string $personId, string $actorId, ?array $preview = null): bool
     {
         self::validateBinding($personId, $subscriptionId, $actorId);
-        return self::transaction($pdo, static function () use ($pdo, $subscriptionId, $personId, $actorId): bool {
-            self::lockSubscription($pdo, $subscriptionId);
+        return self::transaction($pdo, static function () use ($pdo, $subscriptionId, $personId, $actorId, $preview): bool {
+            self::lockSubscription($pdo, $subscriptionId, $preview);
+            if ($preview !== null && self::statement($pdo, "SELECT id FROM admin_manual_sale
+                WHERE subscription_id=? AND state='delivered' LIMIT 1 FOR UPDATE", [$subscriptionId])->fetchColumn() === false) {
+                throw new DomainException('manual_person_subscription_not_delivered');
+            }
             self::lockPerson($pdo, $personId);
             $current = self::statement($pdo, 'SELECT person_id FROM admin_manual_subscription_person
                 WHERE subscription_id=? FOR UPDATE', [$subscriptionId])->fetchColumn();
@@ -129,12 +133,12 @@ final class ManualSalesPeople
 
     /** Record an explicit debtor for one delivered order and its exact subscription. */
     public static function linkOrderDebtor(
-        PDO $pdo, string $orderId, string $subscriptionId, string $personId, string $actorId
+        PDO $pdo, string $orderId, string $subscriptionId, string $personId, string $actorId, ?array $preview = null
     ): bool {
         self::validateBinding($personId, $subscriptionId, $actorId);
         self::validateId($orderId);
-        return self::transaction($pdo, static function () use ($pdo, $orderId, $subscriptionId, $personId, $actorId): bool {
-            self::lockSubscription($pdo, $subscriptionId);
+        return self::transaction($pdo, static function () use ($pdo, $orderId, $subscriptionId, $personId, $actorId, $preview): bool {
+            self::lockSubscription($pdo, $subscriptionId, $preview);
             $order = self::statement($pdo, "SELECT id, subscription_id, state='delivered' AS delivered
                 FROM admin_manual_sale WHERE id=? FOR UPDATE", [$orderId])->fetch(PDO::FETCH_ASSOC);
             if ($order === false || $order['id'] !== $orderId) {
@@ -144,6 +148,9 @@ final class ManualSalesPeople
                 throw new DomainException('manual_person_order_subscription_mismatch');
             }
             self::lockPerson($pdo, $personId);
+            if ($preview !== null && !(bool) $order['delivered']) {
+                throw new DomainException('manual_person_order_not_delivered');
+            }
             $current = self::statement($pdo, 'SELECT subscription_id, person_id FROM admin_manual_order_debtor
                 WHERE order_id=? FOR UPDATE', [$orderId])->fetch(PDO::FETCH_ASSOC);
             if ($current !== false) {
@@ -162,10 +169,18 @@ final class ManualSalesPeople
         });
     }
 
-    public static function directory(PDO $pdo, int $offset = 0, int $limit = 25): array
+    public static function directory(PDO $pdo, int $offset = 0, int $limit = 25, string $search = ''): array
     {
+        [$where, $params] = self::personSearch($search);
         return self::page($pdo, 'SELECT id, display_name, CAST(created_at AS CHAR) AS created_at
-            FROM admin_manual_person ORDER BY id', [], $offset, $limit);
+            FROM admin_manual_person ' . $where . ' ORDER BY id', $params, $offset, $limit);
+    }
+
+    public static function personSummary(PDO $pdo, string $id): ?array
+    {
+        self::validateId($id);
+        return self::statement($pdo, 'SELECT id, display_name FROM admin_manual_person WHERE id=?', [$id])
+            ->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
     /** Readiness probe only. Explicit maintenance owns installation. */
@@ -186,17 +201,7 @@ final class ManualSalesPeople
         if (!in_array($status, ['all', 'debtor', 'settled'], true)) {
             throw new InvalidArgumentException('manual_person_invalid_filter');
         }
-        $where = '';
-        $params = [];
-        if ($search !== '') {
-            $search = self::normalizeDisplayName($search);
-            $where = "WHERE display_name LIKE ? ESCAPE '!'";
-            $params = ['%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'];
-            if (ManualSales::validId($search)) {
-                $where .= ' OR id=?';
-                $params[] = $search;
-            }
-        }
+        [$where, $params] = self::personSearch($search);
         $people = "SELECT id, display_name FROM admin_manual_person $where";
         $balanceFilter = '';
         if ($status === 'all') {
@@ -288,6 +293,54 @@ final class ManualSalesPeople
             WHERE s.id=? AND m.id=? AND m.state='delivered'", [$subscriptionId, $orderId])->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    /** One exact read for ordinary detail pages. The order can only belong to the selected subscription. */
+    public static function workflowEvidence(PDO $pdo, string $subscriptionId, ?string $orderId = null): ?array
+    {
+        self::validateId($subscriptionId);
+        if ($orderId !== null) self::validateId($orderId);
+        $rows = self::statement($pdo, "SELECT s.id AS subscription_id, s.username, s.panel_code, s.panel_name, s.provider_id,
+            c.id AS current_id, c.display_name AS current_name, b.person_id IS NOT NULL AS has_current,
+            EXISTS (SELECT 1 FROM admin_manual_sale active WHERE active.subscription_id=s.id AND active.state='delivered') AS has_delivered,
+            m.id AS order_id, m.state, CAST(m.amount AS CHAR) AS amount, CAST(m.paid_at AS CHAR) AS paid_at,
+            CASE WHEN m.id IS NULL THEN NULL
+                WHEN m.state='deleted' THEN 'retired'
+                WHEN m.state<>'delivered' THEN 'unresolved'
+                WHEN d.order_id IS NULL THEN 'unassigned'
+                WHEN NOT (d.subscription_id <=> s.id) OR debtor.id IS NULL THEN 'conflict'
+                ELSE 'assigned' END AS debtor_state,
+            debtor.id AS debtor_id, debtor.display_name AS debtor_name
+            FROM admin_manual_subscription s
+            LEFT JOIN admin_manual_subscription_person b ON b.subscription_id=s.id
+            LEFT JOIN admin_manual_person c ON c.id=b.person_id
+            LEFT JOIN admin_manual_sale m ON m.id=? AND m.subscription_id=s.id
+            LEFT JOIN admin_manual_order_debtor d ON d.order_id=m.id
+            LEFT JOIN admin_manual_person debtor ON debtor.id=d.person_id
+            WHERE s.id=? LIMIT 2", [$orderId, $subscriptionId])->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) > 1) throw new RuntimeException('manual_person_ambiguous_evidence');
+        return $rows[0] ?? null;
+    }
+
+    /** Use the installed schema contract before granting the integrated binding actions. */
+    public static function requireWorkflowSchema(PDO $pdo): void
+    {
+        if (ManualSalesPeopleMigration::inspect($pdo)['state'] !== 'ready') {
+            throw new RuntimeException('manual_person_workflow_schema_unavailable');
+        }
+    }
+
+    private static function personSearch(string $search): array
+    {
+        if ($search === '') return ['', []];
+        $search = self::normalizeDisplayName($search);
+        $where = "WHERE display_name LIKE ? ESCAPE '!'";
+        $params = ['%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'];
+        if (ManualSales::validId($search)) {
+            $where .= ' OR id=?';
+            $params[] = $search;
+        }
+        return [$where, $params];
+    }
+
     /** One snapshot of the delivered ledger. Unassigned totals include all unresolved active orders. */
     public static function reconcile(PDO $pdo): array
     {
@@ -362,11 +415,19 @@ final class ManualSalesPeople
             'paid' => $row[$prefix . '_paid'], 'outstanding' => $row[$prefix . '_outstanding']];
     }
 
-    private static function lockSubscription(PDO $pdo, string $id): void
+    private static function lockSubscription(PDO $pdo, string $id, ?array $preview): void
     {
-        $found = self::statement($pdo, 'SELECT id FROM admin_manual_subscription WHERE id=? FOR UPDATE', [$id])->fetchColumn();
-        if ($found !== $id) {
+        $identity = self::statement($pdo, 'SELECT id, username, panel_code, panel_name, provider_id
+            FROM admin_manual_subscription WHERE id=? FOR UPDATE', [$id])->fetch(PDO::FETCH_ASSOC);
+        if (($identity['id'] ?? null) !== $id) {
             throw new DomainException('manual_person_subscription_missing');
+        }
+        if ($preview !== null) {
+            foreach (['username', 'panel_code', 'panel_name', 'provider_id'] as $field) {
+                if (!array_key_exists($field, $preview) || $identity[$field] !== $preview[$field]) {
+                    throw new DomainException('manual_person_subscription_changed');
+                }
+            }
         }
     }
 

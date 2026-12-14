@@ -3,6 +3,7 @@
 namespace Faoxima\Services\Renewal;
 
 use Faoxima\Core\Database\Db;
+use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use PDO;
 use Throwable;
@@ -11,18 +12,48 @@ final class ProviderRenewal
 {
     public static function apply($provider, array $panel, array $product, string $username, ?array $target, array $options)
     {
-        if (($panel['type'] ?? '') === 'rebecca') {
-            try {
+        $source = (string) ($options['source'] ?? '');
+        $wallet = in_array($source, ['wallet','miniapp'], true);
+        $rebecca = ($panel['type'] ?? '') === 'rebecca';
+        try {
+            if (!$rebecca && isset($options['_rebecca'])) {
+                return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+            }
+            if ($rebecca || $wallet) {
                 $pdo = Db::getDatabaseConnection();
-                if ($pdo instanceof PDO && RebeccaAccountClaims::available($pdo)) {
-                    $options['selected_invoice'] ??= self::stagedInvoiceReference($pdo, $panel, $username, $options);
-                    if ($options['selected_invoice'] === null) {
+                if ($pdo instanceof PDO) {
+                    $installed = RebeccaAccountClaims::available($pdo);
+                    $reference = null;
+                    if ($wallet && !$installed) {
+                        try {
+                            $reference = self::stagedInvoiceReference($pdo, $panel, $username, $options, false);
+                        } catch (\PDOException $error) {
+                            if (!in_array($error->getCode(), ['42S02', '42S22'], true)) {
+                                throw $error;
+                            }
+                        }
+                    } elseif ($installed) {
+                        $reference = self::stagedInvoiceReference($pdo, $panel, $username, $options, $rebecca);
+                    }
+                    if ((!$rebecca || !$installed) && $reference !== null) {
+                        return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+                    }
+                    if ($rebecca && $installed && ($wallet || $source === 'payment')) {
+                        if ($reference === null || (isset($options['selected_invoice']) && $options['selected_invoice'] !== $reference['invoice'])) {
+                            return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
+                        }
+                        $options['selected_invoice'] = $reference['invoice'];
+                        if ($wallet) {
+                            $options['_rebecca'] = $reference;
+                        }
+                    }
+                    if ($rebecca && $installed && !is_string($options['selected_invoice'] ?? null)) {
                         return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
                     }
                 }
-            } catch (Throwable) {
-                return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
             }
+        } catch (Throwable) {
+            return ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true];
         }
         return $provider->extend(
             $panel['Methodextend'] ?? '', $product['Volume_constraint'], $product['Service_time'],
@@ -30,7 +61,7 @@ final class ProviderRenewal
         );
     }
 
-    private static function stagedInvoiceReference(PDO $pdo, array $panel, string $username, array $options): ?string
+    private static function stagedInvoiceReference(PDO $pdo, array $panel, string $username, array $options, bool $checkPanel): ?array
     {
         $ref = (string) ($options['ref'] ?? '');
         $actor = (string) ($options['id_user'] ?? '');
@@ -43,10 +74,12 @@ final class ProviderRenewal
             $stmt->execute([$actor, $username, $ref]);
             $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
             $order = count($rows) === 1 ? json_decode($rows[0], true) : [];
-            if (($order['panel'] ?? null) !== $panel['name_panel'] || ($order['wallet_state'] ?? null) !== 'dispatching') {
+            if (($checkPanel && ($order['panel'] ?? null) !== $panel['name_panel']) || ($order['wallet_state'] ?? null) !== 'dispatching') {
                 return null;
             }
-            return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? $order['invoice_id'] : null;
+            $proof = $order['_rebecca'] ?? null;
+            return is_array($proof) && ($proof['invoice'] ?? null) === ($order['invoice_id'] ?? '')
+                && ($proof['actor'] ?? null) === $actor ? $proof : null;
         }
         if (($options['source'] ?? '') !== 'payment') {
             return null;
@@ -64,7 +97,46 @@ final class ProviderRenewal
         $stmt->execute([$actor, $username, $parts[1]]);
         $rows = $stmt->fetchAll(PDO::FETCH_COLUMN);
         $order = count($rows) === 1 ? json_decode($rows[0], true) : [];
-        return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? $order['invoice_id'] : null;
+        return is_string($order['invoice_id'] ?? null) && $order['invoice_id'] !== '' ? ['invoice' => $order['invoice_id']] : null;
+    }
+
+    public static function stagedTerms(array $plan): array
+    {
+        if (!is_int($plan['data_limit'] ?? null) || !is_int($plan['expire'] ?? null)) {
+            return [];
+        }
+        $pending = !empty($plan['target_pending']);
+        $fields = ['data_limit' => $plan['data_limit'], 'expire' => $pending ? 0 : $plan['expire']];
+        if ($pending) {
+            $fields += ['status' => 'on_hold', 'on_hold_expire_duration' => (int) $plan['target_pending_duration']];
+        } elseif (!empty($plan['enable'])) {
+            $fields['status'] = 'active';
+        }
+        return $fields;
+    }
+
+    /** Validate on the live account while its shared service lease is held. */
+    public static function verifiedStaged(array $operation, RebeccaAccountClaims $claim, array $invoice, array $live): bool
+    {
+        $target = Claims::decode($operation['target_state'] ?? null);
+        return ($operation['state'] ?? null) === 'verified' && in_array($operation['stage'] ?? '', ['done','reconciled'], true)
+            && ($operation['id_invoice'] ?? null) === $invoice['id_invoice']
+            && ($operation['name_panel'] ?? null) === $invoice['Service_location'] && ($operation['username'] ?? null) === $invoice['username']
+            && ($operation['service_key'] ?? null) === ReservationStore::serviceKey($invoice['id_invoice'], '', '')
+            && ($target['_rebecca'] ?? null) === $claim->invoiceEvidence($invoice)
+            && ($target['_rebecca_provider_id'] ?? null) === ($live['panel_user_id'] ?? null)
+            && RebeccaAccountClaims::exactTerms($live, self::stagedTerms($target));
+    }
+
+    public static function stagedQueue(PDO $pdo, string $ref, array $invoice, array $proof): ?array
+    {
+        $read = $pdo->prepare("SELECT * FROM queued_renewal WHERE BINARY payment_ref=? AND BINARY id_invoice=?
+            AND BINARY id_user=? AND BINARY username=? AND BINARY name_panel=?
+            AND status IN ('pending','processing','retry','reconciling','applied') LIMIT 2");
+        $read->execute([$ref, $invoice['id_invoice'], $invoice['id_user'], $invoice['username'], $invoice['Service_location']]);
+        $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+        return count($rows) === 1 && (Claims::decode($rows[0]['fulfillment'] ?? null)['_rebecca'] ?? null) === $proof
+            ? $rows[0] : null;
     }
 
     public static function walletRenewalOutcome(mixed $result): string

@@ -288,6 +288,12 @@ try {
         'Missing schema must be unavailable without installing tables or leaking a name');
     peopleSeed($pdo);
     peopleNative($origin, $pdo);
+    if (in_array('--serve', $argv, true)) {
+        printf("PLAT033_PEOPLE_URL=%s\n", $origin);
+        fflush(STDOUT);
+        for ($i = 0; $i < 3000; $i++) usleep(100000);
+        return;
+    }
     if (in_array('--browser', $argv, true)) {
         $source = $pdo->query('SELECT * FROM admin_manual_sale ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
         $browser = proc_open(['node', __DIR__ . '/exp-042-manual-people-workspace.cjs', $origin],

@@ -253,6 +253,17 @@ final class GiftCampaign
         $this->processed++;
         $username = $entry->username;
         $info = $this->info;
+        try {
+            // The queue contains a username and campaign reference. Existing items do not identify
+            // an immutable invoice or account, so the staged campaign cannot be dispatched.
+            if (\Faoxima\Services\Subscriptions\RebeccaAccountClaims::stagedPanel($this->pdo, (string) $info['name_panel'])) {
+                $this->logFailedUser($username);
+                return;
+            }
+        } catch (\Throwable) {
+            $this->logFailedUser($username);
+            return;
+        }
         $userData = $this->panel->DataUser($info['name_panel'], $username);
 
         $operation = $this->campaign . ':' . (string) $username;

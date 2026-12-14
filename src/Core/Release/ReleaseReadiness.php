@@ -11,11 +11,13 @@ use RuntimeException;
 final class ReleaseReadiness
 {
     public const MAINTENANCE_PLAN_LIMIT = 8192;
+    public const STAGING_REHEARSAL_LIMIT = 8192;
 
     private function __construct(
         public readonly int $exitCode,
         private readonly array $report,
         private readonly ?array $maintenancePlan = null,
+        private readonly ?array $stagingRehearsal = null,
     )
     {
     }
@@ -53,9 +55,14 @@ final class ReleaseReadiness
                 'claims_plan' => 'php scripts/rebecca-claims-maintenance.php --expected-schema=SCHEMA',
                 'claims_apply' => 'php scripts/rebecca-claims-maintenance.php --expected-schema=SCHEMA --apply',
             ],
+            'staging' => self::gate('operator_rehearsal_required',
+                'Run php scripts/v1-staging-rehearsal.php --help for the disposable rehearsal. Review the exact commit, each check and cleanup before requesting a separate target decision.'),
         ];
         if ($this->maintenancePlan !== null) {
             $checklist['supplied_maintenance_plan'] = $this->maintenancePlan;
+        }
+        if ($this->stagingRehearsal !== null) {
+            $checklist['supplied_staging_rehearsal'] = $this->stagingRehearsal;
         }
         return $this->report + ['operator_checklist' => $checklist];
     }
@@ -68,7 +75,72 @@ final class ReleaseReadiness
         if ($observed === null) {
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_maintenance_plan']));
         }
-        return new self($this->exitCode, $this->report, $observed);
+        return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal);
+    }
+
+    public function withStagingRehearsal(string $json): self
+    {
+        $input = strlen($json) <= self::STAGING_REHEARSAL_LIMIT ? json_decode($json, true, 10) : null;
+        $observed = is_array($input) ? self::stagingObservation($input) : null;
+        if ($observed === null) {
+            return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_staging_rehearsal']));
+        }
+        return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed);
+    }
+
+    private static function stagingObservation(array $input): ?array
+    {
+        if (($input['format'] ?? null) !== 'yasb-v1-staging-rehearsal-v1' || ($input['scope'] ?? null) !== 'disposable_fixture'
+            || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
+            || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
+            return null;
+        }
+        $checks = $input['checks'] ?? null;
+        $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
+        if (!is_array($checks) || count($checks) !== count($expected)) {
+            return null;
+        }
+        $states = [];
+        foreach ($expected as $name) {
+            $check = $checks[$name] ?? null;
+            if (!is_array($check) || !in_array($check['state'] ?? null, ['passed', 'failed', 'unavailable', 'not_run'], true)
+                || !array_key_exists('exit', $check) || ($check['exit'] !== null && !is_int($check['exit']))) {
+                return null;
+            }
+            if (($check['state'] === 'passed' && ($check['exit'] !== 0 || !self::rehearsalTime($check['ms'] ?? null)))
+                || (in_array($check['state'], ['unavailable', 'not_run'], true) && $check['exit'] !== null)) {
+                return null;
+            }
+            $states[$name] = ['state' => $check['state'], 'exit' => $check['exit'],
+                'ms' => self::rehearsalTime($check['ms'] ?? null) ? $check['ms'] : null];
+        }
+        $install = $input['installation'] ?? null;
+        if ($states['installation']['state'] === 'passed') {
+            if (!is_array($install) || ($install['profiles'] ?? null) !== [89, 92, 93, 94]
+                || ($install['financial_parity'] ?? null) !== true || ($install['pending_claims'] ?? null) !== 5
+                || ($install['pending_renames'] ?? null) !== 2) {
+                return null;
+            }
+            $install = array_intersect_key($install, array_flip(['profiles', 'financial_parity', 'pending_claims', 'pending_renames']));
+        } elseif ($install !== null) {
+            return null;
+        }
+        $cleanup = $input['cleanup']['status'] ?? null;
+        $status = $input['status'] ?? null;
+        $allPassed = array_column($states, 'state') === array_fill(0, count($expected), 'passed');
+        if (!in_array($cleanup, ['complete', 'failed'], true) || !self::rehearsalTime($input['elapsed_ms'] ?? null)
+            || !in_array($status, ['passed', 'incomplete', 'failed'], true)
+            || ($status === 'passed' && (!$allPassed || $cleanup !== 'complete'))
+            || ($status === 'incomplete' && ($allPassed || $cleanup !== 'complete' || in_array('failed', array_column($states, 'state'), true)))) {
+            return null;
+        }
+        return ['provenance' => 'unverified_operator_input', 'candidate' => $input['candidate'], 'status' => $status,
+            'checks' => $states, 'installation' => $install, 'cleanup' => $cleanup, 'elapsed_ms' => $input['elapsed_ms']];
+    }
+
+    private static function rehearsalTime(mixed $value): bool
+    {
+        return (is_int($value) || is_float($value)) && $value >= 0 && $value <= 900000;
     }
 
     private static function maintenanceObservation(array $plan): ?array

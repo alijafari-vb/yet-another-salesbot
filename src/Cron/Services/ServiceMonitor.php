@@ -105,6 +105,15 @@ final class ServiceMonitor
 
     private function persistProviderState(array $data, array $invoice): array
     {
+        if (isset($data['claim'])) {
+            return $data['claim']->withInvoiceWriter($invoice, function (array $current) use ($data): array {
+                $live = $data['claim']->invoiceUser($current);
+                $data['userData'] = $this->stagedMonitorData($live);
+                $data['userData']['status'] = SubscriptionStatus::providerState($data['userData'], time());
+                SubscriptionInvoice::savePanelSnapshot($this->pdo, $current, $data['userData']);
+                return $data;
+            });
+        }
         $data['userData']['status'] = SubscriptionStatus::providerState($data['userData'], time());
         $data['userData'] = ServiceSearch::preservePanelUserId($invoice, $data['userData']);
         try {
@@ -167,7 +176,20 @@ final class ServiceMonitor
         if ($user == false) return false;
 
 
-        $userData = $this->Panel->DataUser($invoice['Service_location'], $username, 'links', (string) $invoice['id_invoice']);
+        try {
+            $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice($this->pdo, $invoice);
+            if ($claim === null) {
+                $userData = $this->Panel->DataUser($invoice['Service_location'], $username, 'links', (string) $invoice['id_invoice']);
+            } else {
+                $userData = $claim->withInvoiceWriter($invoice,
+                    static fn (array $current): array => $claim->invoiceUser($current, SubscriptionCleanup::pendingAttempt($current) !== null));
+                if (($userData['http_code'] ?? null) !== 404) {
+                    $userData = $this->stagedMonitorData($userData);
+                }
+            }
+        } catch (\Throwable) {
+            return false;
+        }
         if (($userData['paused_by'] ?? '') === 'credit') return false;
         if (!is_array($userData) || ($userData['username'] ?? $username) !== $username) return;
         if (in_array($userData['status'] ?? '', ['Unsuccessful', 'deleted'], true) && SubscriptionCleanup::pendingAttempt($invoice) === null) return;
@@ -180,8 +202,17 @@ final class ServiceMonitor
             'invoice' => $invoice,
             'panel' => $panelInfo,
             'user' => $user,
-            'userData' => $userData
+            'userData' => $userData,
+            'claim' => $claim,
         ];
+    }
+
+    private function stagedMonitorData(array $live): array
+    {
+        $live['expire'] ??= 0;
+        $live['data_limit'] ??= 0;
+        $live['data_limit_reset'] = $live['data_limit_reset_strategy'] ?? null;
+        return $live;
     }
 
     private function getServiceLabel($invoice, $username)
@@ -288,6 +319,10 @@ final class ServiceMonitor
 
     private function active_inbound_expire($invoice, $userData, $panel_info)
     {
+        // A staged Rebecca account has no admitted inbound/proxy writer.
+        if (\Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice($this->pdo, $invoice) !== null) {
+            return;
+        }
         if ($invoice['uuid'] != null || $userData['data_limit_reset'] != "no_reset") return;
         $inbound = explode("*", $panel_info['inbound_deactive']);
         \Faoxima\Core\Database\Db::update("invoice", "uuid", json_encode($userData['uuid']), "id_invoice", $invoice['id_invoice']);

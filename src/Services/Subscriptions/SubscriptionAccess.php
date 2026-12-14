@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Faoxima\Services\Subscriptions;
 
 use PDO;
+use Throwable;
+use Faoxima\Payments\Fulfillment\Store;
 use PDOException;
 
 final class SubscriptionAccess
@@ -43,6 +45,21 @@ final class SubscriptionAccess
             || $current['Status'] === 'disablebyadmin' || SubscriptionInvoice::sharesPanelAccount($pdo, $current)) {
             return ['status' => 'Unsuccessful', 'msg' => 'تعویض لینک برای این اشتراک در دسترس نیست.'];
         }
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $current);
+            if ($claim !== null) {
+                try {
+                    if (($invoice['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)) {
+                        return ['status' => 'Unsuccessful', 'msg' => 'لینک این اشتراک تغییر کرده است. جزئیات را دوباره باز کنید.'];
+                    }
+                    return self::rotateStaged($pdo, $claim, $current, $panel);
+                } finally {
+                    SubscriptionInvoice::releaseChange($pdo, $id);
+                }
+            }
+        } catch (Throwable) {
+            return ['status' => 'Unsuccessful', 'msg' => 'تعویض لینک در ربکا تأیید نشد.'];
+        }
         $location = (string) $current['Service_location'];
         $name = (string) $current['username'];
         $live = $provider->DataUser($location, $name, 'links', $id);
@@ -73,6 +90,59 @@ final class SubscriptionAccess
         }
         SubscriptionStatus::invalidate($location, $name, $id);
         return $result;
+    }
+
+    private static function rotateStaged(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, array $panel): array
+    {
+        $failure = ['status' => 'Unsuccessful', 'msg' => 'تعویض لینک در ربکا تأیید نشد.'];
+        if (!self::hasTokenColumn($pdo)) {
+            return $failure;
+        }
+        return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $claim, $invoice, $panel, $failure): array {
+            $id = (string) $current['id_invoice'];
+            if (($invoice['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)
+                || $current['Status'] === 'disablebyadmin' || SubscriptionInvoice::pendingMutation($pdo, $current) !== null
+                || $claim->unresolvedRenewal($id) || $claim->unresolvedInvoiceEffects($current)
+                || $claim->pendingControl($current, 'subscription_rotate') !== null) {
+                return $failure;
+            }
+            $live = $claim->invoiceUser($current);
+            if (!in_array($live['status'], ['active','limited','expired'], true) || $live['subscription_url'] === '') {
+                return $failure;
+            }
+            $before = hash('sha256', $live['subscription_url']);
+            $operation = $claim->startControl($current, $lease, 'subscription_rotate', $before);
+            $after = $claim->rotateInvoice($current, $before);
+            if ($after === null) {
+                $claim->finishControl($operation, 'review');
+                return $failure;
+            }
+            $live = $claim->invoiceUser($current);
+            if ($after !== hash('sha256', $live['subscription_url'])) {
+                $claim->finishControl($operation, 'review');
+                return $failure;
+            }
+            $token = self::newToken();
+            Store::tx($pdo, static function () use ($pdo, $claim, $current, $live, $token, $operation, $id): void {
+                $cache = json_decode((string) $current['user_info'], true, flags: JSON_THROW_ON_ERROR);
+                $cache['subscription_url'] = $live['subscription_url'];
+                $write = $pdo->prepare('UPDATE invoice SET subscription_token=?, user_info=? WHERE BINARY id_invoice=?
+                    AND BINARY id_user=? AND BINARY username=? AND BINARY Service_location=?');
+                $write->execute([$token, json_encode($cache, JSON_THROW_ON_ERROR), $id, $current['id_user'],
+                    $current['username'], $current['Service_location']]);
+                if ($write->rowCount() !== 1) {
+                    throw new \RuntimeException('rebecca_rotation_projection_changed');
+                }
+                $claim->finishControl($operation, 'done');
+                \Faoxima\Admin\Activity\ActivityHistory::recordRotation($pdo, $current);
+            });
+            \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+            SubscriptionStatus::invalidate($current['Service_location'], $current['username'], $id);
+            $link = ($panel['subvip'] ?? '') === 'onsubvip' && !empty($GLOBALS['domainhosts'])
+                ? 'https://' . $GLOBALS['domainhosts'] . '/sub/' . $token : $live['subscription_url'];
+            return ['status' => 'successful', 'panel_user_id' => $live['panel_user_id'], 'subscription_url' => $link,
+                'configs' => $live['links'] ?? []];
+        });
     }
 
     public static function lookup(PDO $pdo, string $token, string $scope, array $params = []): ?array

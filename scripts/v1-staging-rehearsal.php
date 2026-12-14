@@ -1,0 +1,544 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Admin\Reporting\ManualSalesPeople;
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+const V1_ANCHOR = 'faoxima_rel_045_v1_staging_rehearsal';
+const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
+const V1_FIXTURES = [
+    'purchase' => ['core-044-rebecca-writer-integration', 'faoxima_core_044_rebecca_writer_integration',
+        'CORE-044 wallet writers, paid recovery and manual same-ID projection preserved exact financial effects.'],
+    'renewal' => ['core-045-rebecca-lifecycle', 'faoxima_core_045_rebecca_lifecycle', 'CORE-045 lifecycle passed'],
+    'manual_sales' => ['manual-sales', 'faoxima_manual_sales',
+        'CORE-044 staged manual sale preserves unresolved identity without a second write.'],
+    'historical_review' => ['plat-032-rebecca-claim-review', 'faoxima_plat_032_rebecca_claim_review',
+        'PLAT-032 native admitted claim schema, exact historical reconciliation, read-only isolation and failure states passed.'],
+];
+
+final class RehearsalStop extends RuntimeException
+{
+}
+
+function rehearsalRequire(bool $condition, string $reason): void
+{
+    if (!$condition) {
+        throw new RehearsalStop($reason);
+    }
+}
+
+function rehearsalEnv(string $work): array
+{
+    $env = ['HOME' => $work, 'XDG_CACHE_HOME' => $work . '/cache', 'XDG_CONFIG_HOME' => $work . '/config',
+        'TMPDIR' => $work, 'PATH' => '/usr/bin:/bin', 'LANG' => 'C.UTF-8'];
+    // Keep the installed PHP loader only. App settings, tokens, proxy and routing overrides stay out.
+    foreach (['PHPRC', 'PHP_INI_SCAN_DIR', 'LD_LIBRARY_PATH'] as $name) {
+        $value = getenv($name);
+        if ($value !== false) {
+            $env[$name] = $value;
+        }
+    }
+    return $env;
+}
+
+/** All commands are argv arrays. Capture bounded private output and kill the group on interruption. */
+function rehearsalProcess(array $command, string $cwd, array $env, int $seconds): array
+{
+    $output = tmpfile();
+    $errors = tmpfile();
+    rehearsalRequire(is_resource($output) && is_resource($errors), 'fixture_stream_unavailable');
+    $process = null;
+    $started = hrtime(true);
+    $active = false;
+    try {
+        $process = proc_open(['/usr/bin/setsid', ...$command], [0 => ['file', '/dev/null', 'r'], 1 => $output, 2 => $errors],
+            $pipes, $cwd, $env);
+        rehearsalRequire(is_resource($process), 'fixture_process_unavailable');
+        $active = true;
+        do {
+            $status = proc_get_status($process);
+            $stopped = $GLOBALS['v1RehearsalInterrupted'] ?? false;
+            $overflow = fstat($output)['size'] > 131072 || fstat($errors)['size'] > 131072;
+            $expired = hrtime(true) - $started > $seconds * 1_000_000_000;
+            if ($stopped || $overflow || $expired) {
+                return ['exit' => null, 'stdout' => '', 'error' => $stopped ? 'interrupted' : ($overflow ? 'output_limit' : 'timeout'),
+                    'ms' => round((hrtime(true) - $started) / 1e6, 1)];
+            }
+            if (!$status['running']) {
+                $active = false;
+                rewind($output);
+                return ['exit' => $status['exitcode'], 'stdout' => stream_get_contents($output, 131072),
+                    'error' => null, 'ms' => round((hrtime(true) - $started) / 1e6, 1)];
+            }
+            usleep(10000);
+        } while (true);
+    } finally {
+        if (is_resource($process)) {
+            if ($active) {
+                $pid = proc_get_status($process)['pid'];
+                $killer = proc_open(['/usr/bin/kill', '-KILL', '--', '-' . $pid], [
+                    0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w'],
+                ], $unused, $cwd, $env);
+                if (is_resource($killer)) {
+                    proc_close($killer);
+                }
+                proc_terminate($process, 9);
+            }
+            proc_close($process);
+        }
+        fclose($output);
+        fclose($errors);
+    }
+}
+
+function rehearsalArgs(array $arguments): array
+{
+    $options = ['execute' => false, 'installation-only' => false];
+    foreach ($arguments as $argument) {
+        if (in_array($argument, ['--execute', '--installation-only'], true)) {
+            $flag = substr($argument, 2);
+            rehearsalRequire(!$options[$flag], 'invalid_options');
+            $options[$flag] = true;
+            continue;
+        }
+        [$name, $value] = array_pad(explode('=', $argument, 2), 2, null);
+        rehearsalRequire(in_array($name, ['--candidate', '--schema', '--node', '--chromium', '--playwright'], true)
+            && is_string($value) && $value !== '' && !isset($options[substr($name, 2)]), 'invalid_options');
+        $options[substr($name, 2)] = $value;
+    }
+    rehearsalRequire(!isset($options['schema']) || $options['schema'] === V1_ANCHOR, 'disposable_schema_required');
+    rehearsalRequire(!isset($options['candidate']) || preg_match('/\A[0-9a-f]{40}\z/', $options['candidate']) === 1,
+        'candidate_sha_required');
+    if ($options['execute']) {
+        rehearsalRequire(isset($options['candidate']) && isset($options['schema']), 'explicit_candidate_and_schema_required');
+    }
+    return $options;
+}
+
+function rehearsalBoundary(string $root): void
+{
+    rehearsalRequire(!is_link($root . '/config.php') && @hash_file('sha256', $root . '/config.php') === V1_CONFIG_SHA
+        && array_diff(glob($root . '/.env*') ?: [], [$root . '/.env.example']) === [], 'unconfigured_checkout_required');
+    foreach (array_keys(getenv()) as $key) {
+        rehearsalRequire(!preg_match('/\A(?:DB_|DATABASE_URL\z|MYSQL_(?:HOST|TCP_PORT|DATABASE|USER|PASSWORD)\z|'
+            . 'MARIADB_(?:HOST|DATABASE|USER|PASSWORD)\z|RX_INSTALL_|FAOXIMA_PDO_|TELEGRAM_BOT_TOKEN\z|BOT_TOKEN\z|'
+            . 'FAOXIMA_TEST_(?:PANEL|PROVIDER)_|FAOXIMA_REBECCA_|NODE_OPTIONS\z|CHROMIUM_BIN\z|MINIAPP_TEST_APP_ROOT\z)/', $key),
+            'application_environment_override');
+    }
+    $dsn = getenv('FAOXIMA_TEST_DSN');
+    rehearsalRequire($dsn === false || $dsn === rehearsalDsn(V1_ANCHOR), 'disposable_loopback_dsn_required');
+}
+
+function rehearsalDsn(string $schema): string
+{
+    return "mysql:host=127.0.0.1;dbname=$schema;charset=utf8mb4";
+}
+
+function rehearsalDb(string $schema, string $user, string $password): PDO
+{
+    $pdo = new PDO(rehearsalDsn($schema), $user, $password, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5, PDO::ATTR_EMULATE_PREPARES => false,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_STRINGIFY_FETCHES => true,
+        PDO::MYSQL_ATTR_LOCAL_INFILE => false, PDO::MYSQL_ATTR_MULTI_STATEMENTS => false,
+    ]);
+    rehearsalRequire($pdo->query('SELECT DATABASE()')->fetchColumn() === $schema, 'connected_schema_mismatch');
+    $pdo->exec("SET SESSION lock_wait_timeout=5, innodb_lock_wait_timeout=5, time_zone='+00:00'");
+    return $pdo;
+}
+
+function rehearsalSchemaExists(PDO $admin, string $schema): bool
+{
+    $check = $admin->prepare('SELECT 1 FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?');
+    $check->execute([$schema]);
+    return $check->fetchColumn() !== false;
+}
+
+function rehearsalSchemaInventory(PDO $admin, string $source, bool $installationOnly): void
+{
+    $allow = ['information_schema', 'mysql', 'performance_schema', 'sys', 'test', V1_ANCHOR];
+    if ($installationOnly) {
+        // The existing CI job retains the exact anchors of earlier fixture files.
+        foreach (glob("$source/scripts/tests/*.php") ?: [] as $test) {
+            $allow[] = 'faoxima_' . str_replace('-', '_', basename($test, '.php'));
+        }
+    }
+    $visible = $admin->query('SHOW DATABASES')->fetchAll(PDO::FETCH_COLUMN);
+    rehearsalRequire(array_diff($visible, $allow) === [], 'unexpected_visible_database');
+}
+
+function rehearsalCreate(PDO $admin, string $schema, string $peer, array &$databases, array &$accounts): array
+{
+    // CREATE DATABASE without IF NOT EXISTS is the ownership boundary. Only track successful creates.
+    $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $databases[] = $schema;
+    $user = 'rel045_' . bin2hex(random_bytes(6));
+    $password = bin2hex(random_bytes(24));
+    $principal = "'$user'@" . $admin->quote($peer);
+    $admin->exec("CREATE USER $principal IDENTIFIED BY " . $admin->quote($password));
+    $accounts[] = $principal;
+    $grant = str_replace('_', '\\_', $schema);
+    $admin->exec("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON `$grant`.* TO $principal");
+    $pdo = rehearsalDb($schema, $user, $password);
+    rehearsalRequire($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_database_not_empty');
+    return ['host' => '127.0.0.1', 'name' => $schema, 'username' => $user, 'password' => $password];
+}
+
+function rehearsalStage(string $root, string $work, string $candidate, array $env): string
+{
+    $head = rehearsalProcess(['/usr/bin/git', '-C', $root, 'rev-parse', '--verify', 'HEAD^{commit}'], $work, $env, 10);
+    rehearsalRequire($head['exit'] === 0 && trim($head['stdout']) === $candidate, 'candidate_sha_mismatch');
+    $source = "$work/source";
+    rehearsalRequire(mkdir($source, 0700), 'fixture_stage_unavailable');
+    $archive = "$work/candidate.tar.gz";
+    // Archive committed source. Untracked loader files and working-tree modifications cannot reach fixtures.
+    $result = rehearsalProcess(['/usr/bin/git', '-C', $root, 'archive', '--format=tar.gz', '--output=' . $archive,
+        $candidate, '--', 'app', 'infocard_fonts', 'installer', 'lib', 'scripts', 'src', 'vendor', 'config.php', 'table.php', 'function.php',
+        'botapi.php', 'jdf.php', 'text.json'], $work, $env, 20);
+    rehearsalRequire($result['exit'] === 0 && is_file($archive) && filesize($archive) <= 16_777_216, 'candidate_archive_failed');
+    $result = rehearsalProcess(['/usr/bin/tar', '-xzf', $archive, '-C', $source, '--no-same-owner', '--no-same-permissions'], $work, $env, 20);
+    rehearsalRequire($result['exit'] === 0 && unlink($archive), 'candidate_stage_failed');
+    rehearsalBoundary($source);
+    return $source;
+}
+
+function rehearsalConfig(string $stage, array $db): void
+{
+    $source = "<?php\n";
+    foreach (['dbname' => 'name', 'usernamedb' => 'username', 'passworddb' => 'password', 'dbhost' => 'host'] as $variable => $field) {
+        $source .= '$' . $variable . ' = ' . var_export($db[$field], true) . ";\n";
+    }
+    // Prove that the actual maintenance commands parse rather than execute the staged config.
+    $source .= "throw new RuntimeException('fixture config is literal data');\n";
+    rehearsalRequire(file_put_contents($stage . '/config.php', $source) === strlen($source)
+        && chmod($stage . '/config.php', 0600), 'fixture_config_write_failed');
+}
+
+function rehearsalMaintenance(string $stage, array $env, string $script, string $schema, string $expected, bool $apply): array
+{
+    $command = [PHP_BINARY, '-d', 'open_basedir=' . $stage, '-d', 'allow_url_fopen=0', '-d', 'auto_prepend_file=',
+        '-d', 'disable_functions=curl_exec,curl_multi_exec,stream_socket_client,socket_connect,fsockopen,pfsockopen',
+        "$stage/scripts/$script.php", '--expected-schema=' . $schema];
+    if ($apply) {
+        $command[] = '--apply';
+    }
+    $result = rehearsalProcess($command, $stage, $env, 20);
+    $report = json_decode($result['stdout'], true, 12);
+    rehearsalRequire($result['exit'] === 0 && is_array($report) && ($report['status'] ?? null) === $expected,
+        'maintenance_fixture_failed');
+    return $report;
+}
+
+function rehearsalInstall(string $source, string $work, array $env, array $db): array
+{
+    require_once "$source/scripts/tests/rel-038-install-upgrade-rehearsal.php";
+    require_once "$source/installer/includes/helpers.php";
+    require_once "$source/src/bootstrap.php";
+    $stage = "$work/install";
+    rehearsalRequire(mkdir($stage, 0700), 'fixture_stage_unavailable');
+    stageInstaller($source, $stage);
+    $pristine = file_get_contents("$stage/config.php");
+    rehearsalRequire(is_string($pristine) && hash('sha256', $pristine) === V1_CONFIG_SHA && mkdir("$stage/scripts", 0700),
+        'unconfigured_checkout_required');
+    $scripts = ['manual-sales-people-migrate', 'manual-sales-rename-maintenance', 'rebecca-claims-maintenance'];
+    foreach ($scripts as $script) {
+        copyFixture("$source/scripts/$script.php", "$stage/scripts/$script.php");
+    }
+    $pdo = rehearsalDb($db['name'], $db['username'], $db['password']);
+    $runInstaller = static function (int $tables) use ($stage, $db, $pdo): array {
+        rehearsalRequire(!($GLOBALS['v1RehearsalInterrupted'] ?? false), 'interrupted');
+        $result = migrate($stage, $db);
+        rehearsalRequire($result['exit'] === 0 && $result['ok'] && count(verifySchema($pdo, $db, 'rehearsal')['tables']) === $tables,
+            'installer_fixture_failed');
+        return schemaSnapshot($pdo);
+    };
+    $runInstaller(89);
+    rehearsalConfig($stage, $db);
+    $profiles = [89];
+    foreach ($scripts as $offset => $script) {
+        rehearsalMaintenance($stage, $env, $script, $db['name'], 'applied', true);
+        $tables = [92, 93, 94][$offset];
+        rehearsalRequire(count(schemaSnapshot($pdo)['tables']) === $tables, 'unexpected_installed_profile');
+        $profiles[] = $tables;
+    }
+
+    seedFixtures($pdo);
+    seedIdentityFixtures($pdo);
+    $person = ManualSalesPeople::createPerson($pdo, 'مالک آزمایشی');
+    $pdo->exec("INSERT INTO admin_manual_sale
+        (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at,paid_at,subscription_id)
+        VALUES ('b000000000000001','fixture','fixture','نمونه','legacy-name',1,30,18446744073709551615,1,
+            'delivered',100,110,NULL,'a000000000000001')");
+    $pdo->exec("INSERT INTO admin_manual_sale_payment (sale_id,revision,actor_id,occurred_at,action,amount,reason)
+        VALUES ('b000000000000001',1,'fixture',115,'reversed',-51,'سابقه | café')");
+    $pdo->exec("INSERT INTO admin_manual_sale_price VALUES
+        ('b000000000000001',2,'fixture',120,18446744073709551614,18446744073709551615,'exact amount')");
+    rehearsalRequire(ManualSalesPeople::linkSubscription($pdo, 'a000000000000001', $person, 'fixture:operator')
+        && ManualSalesPeople::linkOrderDebtor($pdo, 'b000000000000001', 'a000000000000001', $person, 'fixture:operator'),
+        'person_fixture_failed');
+    $journal = seedRenameJournal($pdo);
+    $claimLease = seedClaimLeaseRows($pdo);
+    $totals = ManualSalesPeople::reconcile($pdo);
+    $before = schemaSnapshot($pdo);
+    $rows = readFixtureRows($pdo);
+    $readOptional = static fn (): array => [$pdo->query('SELECT * FROM admin_manual_sale ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM admin_manual_sale_payment ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM admin_manual_sale_price ORDER BY sale_id, revision')->fetchAll(),
+        $pdo->query('SELECT * FROM admin_manual_order_debtor ORDER BY order_id')->fetchAll(),
+        $pdo->query('SELECT * FROM admin_manual_subscription_person ORDER BY subscription_id')->fetchAll()];
+    $links = $readOptional();
+    $plan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
+    rehearsalRequire(file_put_contents("$stage/config.php", $pristine) === strlen($pristine), 'fixture_config_write_failed');
+    $after = $runInstaller(94);
+    rehearsalRequire($before === $after && $rows === readFixtureRows($pdo) && $links === $readOptional()
+        && claimLeaseRows($pdo) === $claimLease && $journal === $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll()
+        && ManualSalesPeople::reconcile($pdo) === $totals && $totals['active']['booked'] === '18446744073709551615'
+        && $totals['assigned'] === $totals['active'], 'installed_parity_failed');
+    rehearsalConfig($stage, $db);
+    $afterPlan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
+    rehearsalRequire($plan === $afterPlan && array_sum($plan['pending']['claims']) === 5 && array_sum($plan['pending']['renames']) === 2,
+        'pending_parity_failed');
+    return ['profiles' => $profiles, 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2];
+}
+
+function rehearsalBrowserOptions(array $options): ?array
+{
+    $paths = [];
+    foreach (['node', 'chromium', 'playwright'] as $name) {
+        if (!isset($options[$name])) {
+            continue;
+        }
+        $input = $options[$name];
+        $path = str_starts_with($input, '/') ? realpath($input) : false;
+        rehearsalRequire(is_string($path) && !preg_match('/[\x00-\x1f\x7f]/', $path)
+            && ($name === 'playwright' ? is_file($path . '/playwright/package.json') : is_file($path) && is_executable($path)),
+            'invalid_browser_dependency');
+        $paths[$name] = $path;
+    }
+    return count($paths) === 3 ? $paths : null;
+}
+
+function rehearsalBrowser(string $source, string $work, array $env, array $paths): array
+{
+    $preload = "$work/loopback-browser.cjs";
+    // The test HTTP server is loopback-only. A private rejecting proxy blocks other Chromium requests.
+    $guard = <<<'JS'
+const { createServer } = require('node:net');
+const { chromium } = require('playwright');
+const launch = chromium.launch.bind(chromium);
+chromium.launch = async options => {
+    const reject = createServer(socket => socket.destroy());
+    await new Promise((resolve, fail) => {
+        reject.once('error', fail);
+        reject.listen(0, '127.0.0.1', resolve);
+    });
+    reject.unref();
+    try {
+        return await launch({
+            ...options,
+            proxy: { server: 'http://127.0.0.1:' + reject.address().port, bypass: '127.0.0.1,localhost' },
+            args: [...(options?.args || []), '--disable-background-networking', '--disable-quic'],
+        });
+    } catch (error) {
+        reject.close();
+        throw error;
+    }
+};
+JS;
+    rehearsalRequire(file_put_contents($preload, $guard) === strlen($guard), 'browser_guard_write_failed');
+    $env += ['NODE_PATH' => $paths['playwright'], 'CHROMIUM_BIN' => $paths['chromium'], 'EXP044_RESUME_ONLY' => '1'];
+    return rehearsalProcess([$paths['node'], '--require', $preload, "$source/scripts/tests/miniapp-subscriptions.cjs"],
+        $source, $env, 90);
+}
+
+function rehearsalNative(string $source, array $env, array $db, string $script): array
+{
+    $env += ['FAOXIMA_TEST_DSN' => rehearsalDsn($db['name']), 'FAOXIMA_TEST_DB_USER' => $db['username'],
+        'FAOXIMA_TEST_DB_PASSWORD' => $db['password']];
+    return rehearsalProcess([PHP_BINARY, '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d', 'display_errors=stderr',
+        "$source/scripts/tests/$script.php"], $source, $env, 90);
+}
+
+function rehearsalFixture(array $result, string $marker): array
+{
+    $passed = $result['exit'] === 0 && in_array($marker, preg_split('/\R/', $result['stdout']), true);
+    return ['state' => $passed ? 'passed' : 'failed', 'exit' => $result['exit'], 'ms' => $result['ms'],
+        'code' => $passed ? 'verified' : ($result['error'] ?? ($result['exit'] === 0 ? 'missing_success_evidence' : 'fixture_failed'))];
+}
+
+function rehearsalCleanup(?PDO $admin, array $accounts, array $databases, ?string $work): array
+{
+    $failures = 0;
+    $dropped = 0;
+    $removed = 0;
+    foreach (array_reverse($accounts) as $account) {
+        try {
+            $admin->exec("DROP USER $account");
+            $removed++;
+        } catch (PDOException) {
+            $failures++;
+        }
+    }
+    foreach (array_reverse($databases) as $schema) {
+        try {
+            $admin->exec("DROP DATABASE `$schema`");
+            if (rehearsalSchemaExists($admin, $schema)) {
+                $failures++;
+            } else {
+                $dropped++;
+            }
+        } catch (PDOException) {
+            $failures++;
+        }
+    }
+    if ($work !== null) {
+        try {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($work, FilesystemIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
+                if (!($entry->isDir() && !$entry->isLink() ? @rmdir($entry->getPathname()) : @unlink($entry->getPathname()))) {
+                    $failures++;
+                }
+            }
+            if (!@rmdir($work)) {
+                $failures++;
+            }
+        } catch (RuntimeException) {
+            $failures++;
+        }
+    }
+    return ['status' => $failures === 0 ? 'complete' : 'failed', 'databases_removed' => $dropped, 'accounts_removed' => $removed];
+}
+
+function rehearsalExecute(string $root, array $options, array &$report): int
+{
+    $admin = null;
+    $accounts = $databases = [];
+    $work = null;
+    $started = hrtime(true);
+    $failure = null;
+    try {
+        rehearsalRequire(function_exists('pcntl_signal') && is_executable('/usr/bin/setsid') && is_executable('/usr/bin/kill'),
+            'process_isolation_unavailable');
+        pcntl_async_signals(true);
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            pcntl_signal($signal, static function (): void {
+                $GLOBALS['v1RehearsalInterrupted'] = true;
+            });
+        }
+        $browser = $options['installation-only'] ? null : rehearsalBrowserOptions($options);
+        rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn(V1_ANCHOR), 'disposable_loopback_dsn_required');
+        $user = getenv('FAOXIMA_TEST_DB_USER');
+        $password = getenv('FAOXIMA_TEST_DB_PASSWORD');
+        rehearsalRequire(is_string($user) && $user !== '' && is_string($password) && $password !== '', 'fixture_credentials_required');
+
+        $stage = sys_get_temp_dir() . '/rel045-' . bin2hex(random_bytes(6));
+        rehearsalRequire(mkdir($stage, 0700), 'fixture_stage_unavailable');
+        $work = $stage;
+        $env = rehearsalEnv($work);
+        $source = rehearsalStage($root, $work, $options['candidate'], $env);
+        $report['identity'] = 'matched_commit';
+        $admin = rehearsalDb(V1_ANCHOR, $user, $password);
+        unset($user, $password);
+        rehearsalRequire($admin->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_anchor_not_empty');
+        $peer = $admin->query("SELECT SUBSTRING_INDEX(USER(), '@', -1)")->fetchColumn();
+        rehearsalRequire(is_string($peer) && ($peer === 'localhost' || filter_var($peer, FILTER_VALIDATE_IP) !== false), 'invalid_fixture_peer');
+        $version = $admin->query('SELECT VERSION()')->fetchColumn();
+        rehearsalRequire(is_string($version) && preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+/', $version, $match) === 1,
+            'unsupported_database');
+        $report['engine'] = ['family' => str_contains(strtolower($version), 'mariadb') ? 'mariadb' : 'mysql', 'version' => $match[0]];
+        if (!$options['installation-only']) {
+            foreach (V1_FIXTURES as [, $schema]) {
+                rehearsalRequire(!rehearsalSchemaExists($admin, $schema), 'fixture_schema_in_use');
+            }
+        }
+        rehearsalSchemaInventory($admin, $source, $options['installation-only']);
+
+        $startedInstall = hrtime(true);
+        $active = 'installation';
+        $db = rehearsalCreate($admin, V1_ANCHOR . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
+        $report['installation'] = rehearsalInstall($source, $work, $env, $db);
+        $report['checks'][$active] = ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $startedInstall) / 1e6, 1), 'code' => 'verified'];
+        unset($active, $db);
+
+        if (!$options['installation-only']) {
+            foreach (V1_FIXTURES as $name => [$script, $schema, $marker]) {
+                $active = $name;
+                rehearsalRequire(!($GLOBALS['v1RehearsalInterrupted'] ?? false), 'interrupted');
+                $db = rehearsalCreate($admin, $schema, $peer, $databases, $accounts);
+                $report['checks'][$name] = rehearsalFixture(rehearsalNative($source, $env, $db, $script), $marker);
+                unset($active, $db);
+                if (($GLOBALS['v1RehearsalInterrupted'] ?? false)) {
+                    throw new RehearsalStop('interrupted');
+                }
+            }
+            if ($browser === null) {
+                $report['checks']['resumed_payment'] = ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => 'browser_dependencies_required'];
+            } else {
+                $active = 'resumed_payment';
+                $result = rehearsalBrowser($source, $work, $env, $browser);
+                $report['checks'][$active] = rehearsalFixture($result,
+                    'EXP-044 passed four payment layouts, exact purchase/renewal/recharge, crypto, re-entry and request guards');
+                unset($active);
+            }
+        }
+    } catch (Throwable $error) {
+        $failure = $error instanceof RehearsalStop ? $error->getMessage() : 'fixture_execution_failed';
+        if (isset($active)) {
+            $report['checks'][$active] = ['state' => 'failed', 'exit' => null, 'ms' => null, 'code' => $failure];
+        }
+    } finally {
+        $report['cleanup'] = rehearsalCleanup($admin, $accounts, $databases, $work);
+    }
+    $states = array_column($report['checks'], 'state');
+    $report['elapsed_ms'] = round((hrtime(true) - $started) / 1e6, 1);
+    $report['status'] = match (true) {
+        $failure !== null && $report['identity'] === 'not_checked' => 'rejected',
+        $failure !== null || in_array('failed', $states, true) || $report['cleanup']['status'] !== 'complete' => 'failed',
+        in_array('not_run', $states, true) || in_array('unavailable', $states, true) => 'incomplete',
+        default => 'passed',
+    };
+    if ($failure !== null) {
+        $report['code'] = $failure;
+    }
+    return $report['status'] === 'passed' ? 0 : ($report['status'] === 'rejected' ? 2 : 1);
+}
+
+if (array_slice($argv, 1) === ['--help']) {
+    echo <<<'HELP'
+Disposable V1 rehearsal. Default: read-only plan without DB access.
+  php scripts/v1-staging-rehearsal.php [--candidate=SHA]
+  php scripts/v1-staging-rehearsal.php --execute --candidate=SHA --schema=faoxima_rel_045_v1_staging_rehearsal
+      --node=/absolute/node --chromium=/absolute/chromium --playwright=/absolute/node_modules
+  Add --installation-only for a deliberately incomplete installation rehearsal.
+  Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
+  Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
+
+HELP;
+    exit(0);
+}
+
+$report = ['format' => 'yasb-v1-staging-rehearsal-v1', 'scope' => 'disposable_fixture', 'mode' => 'plan',
+    'status' => 'plan', 'candidate' => null, 'identity' => 'not_checked', 'php' => PHP_VERSION,
+    'engine' => null, 'checks' => array_fill_keys(['installation', ...array_keys(V1_FIXTURES), 'resumed_payment'],
+        ['state' => 'not_run', 'exit' => null, 'ms' => null, 'code' => 'not_run']),
+    'installation' => null, 'cleanup' => ['status' => 'not_needed', 'databases_removed' => 0, 'accounts_removed' => 0],
+    'elapsed_ms' => null];
+try {
+    $options = rehearsalArgs(array_slice($argv, 1));
+    $report['candidate'] = $options['candidate'] ?? null;
+    $report['mode'] = $options['execute'] ? 'execute' : 'plan';
+    $root = dirname(__DIR__);
+    rehearsalBoundary($root);
+    $exit = $options['execute'] ? rehearsalExecute($root, $options, $report) : 0;
+} catch (RehearsalStop $error) {
+    $report['status'] = 'rejected';
+    $report['code'] = $error->getMessage();
+    $exit = 2;
+}
+
+echo json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), PHP_EOL;
+exit($exit);
