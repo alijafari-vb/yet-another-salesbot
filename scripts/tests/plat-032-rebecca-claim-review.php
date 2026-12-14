@@ -122,13 +122,13 @@ try {
     $pdo->sql = [];
     $manual = Review::page($pdo, 'main', kind: 'manual', reference: CLAIM_ORDER);
     $orderReads = count($pdo->sql);
-    inventorySame($orderReads, 23, 'Bounded reads include rival bindings, exactly scoped people and migration metadata');
+    inventorySame($orderReads, 26, 'Bounded reads include rival bindings, exactly scoped people, metadata and local-order journal');
     inventorySame([$manual['order']['evidence'], $manual['order']['amount'], $manual['order']['paid_at']],
         ['verified', CLAIM_AMOUNT, '123456'], 'Manual order and exact decimal bytes match admitted evidence');
-    inventorySame($manual['people'], ['state' => 'ready', 'current' => $people['current'], 'debtor' => $people['debtor']],
+    inventorySame($manual['people'], ['state' => 'ready', 'current' => $people['current'], 'debtor' => $people['debtor'], 'debtor_conflict' => false],
         'Current and historical people are independently traced');
-    inventorySame(array_values($manual['links']), ['manual_sales.php?subscription=' . INVENTORY_LOCAL, 'manual_sales.php?order=' . CLAIM_ORDER],
-        'Only verified manual associations link to existing documents');
+    inventorySame(array_values($manual['links']), ['rebecca_inventory.php?view=claims&panel=main&claim_id=' . INVENTORY_BIG_ID,
+        'manual_sales.php?order=' . CLAIM_ORDER], 'Manual association navigates through exact local identity and order');
     $invoice = Review::page($pdo, 'main', kind: 'invoice', reference: 'bot-2');
     inventorySame([$invoice['order']['amount'], $invoice['order']['paid_at'], array_values($invoice['links'])],
         ['0009007199254740993.50', null, ['invoice.php?q=order%3Abot-2']], 'No financial casting or synthesized payment time for invoice');
@@ -136,6 +136,8 @@ try {
         'Exact case under case-insensitive legacy collation');
     $historical = Review::page($pdo, 'main', kind: 'invoice', reference: 'old-01');
     inventorySame([$historical['order']['evidence'], $historical['links']], ['historical', []], 'Unresolved local history is not absence');
+    inventorySame(array_values($historical['review']['local_links']), ['invoice.php?q=order%3Aold-01'],
+        'An exact historical order can link to its local record independently of provider ownership');
     inventorySame(Review::page($pdo, 'other', reference: CLAIM_ORDER)['order'], ['state' => 'scope_mismatch'],
         'Foreign exact order hides amount, reference and local identity');
     inventorySame(Review::page($pdo, 'main', reference: '2000000000000012')['order'], ['state' => 'absent'], 'Exact absent manual order');
@@ -149,8 +151,9 @@ try {
         $pdo->exec("UPDATE admin_manual_subscription SET provider_id='" . INVENTORY_BIG_ID . "' WHERE id='" . INVENTORY_LOCAL . "'");
         $pdo->exec("UPDATE admin_manual_subscription SET source_invoice='bot-2' WHERE id='" . INVENTORY_LOCAL . "'");
         $conflict = Review::page($pdo, 'main', reference: CLAIM_ORDER);
-        inventorySame([$conflict['order']['evidence'], $conflict['links'], $conflict['people'], array_column($conflict['rows'], 'links')],
-            ['mismatch', [], null, [[], []]], 'Rival direct and invoice claims withhold all links');
+        inventorySame([$conflict['order']['evidence'], $conflict['links'], $conflict['people'], array_column($conflict['rows'], 'links'),
+            $conflict['review']['invoice']], ['mismatch', [], null, [[]], null],
+            'A conflicting invoice pointer withholds invoice references while preserving the exact local order');
         $pdo->exec("UPDATE admin_manual_subscription SET provider_id='2' WHERE id='" . INVENTORY_LOCAL . "'");
         $pdo->exec("DELETE FROM rebecca_account_claim WHERE owner_kind='manual' AND owner_id='" . INVENTORY_LOCAL . "'");
         $associated = Review::page($pdo, 'main', reference: CLAIM_ORDER);
@@ -168,7 +171,7 @@ try {
         $pdo->exec("UPDATE admin_manual_sale SET state='deleted' WHERE id='" . CLAIM_ORDER . "'");
         $retiredOrder = Review::page($pdo, 'main', reference: CLAIM_ORDER);
         inventorySame([$retiredOrder['order']['evidence'], $retiredOrder['order']['amount'], $retiredOrder['links'], $retiredOrder['people']],
-            ['retired', CLAIM_AMOUNT, [], null], 'Locally retired order retains historical amount without an active dossier link');
+            ['retired', CLAIM_AMOUNT, [], $manual['people']], 'Locally retired order retains amount and independently recorded debtor');
     } finally {
         $pdo->rollBack();
     }

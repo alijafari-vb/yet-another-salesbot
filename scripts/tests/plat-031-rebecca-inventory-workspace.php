@@ -9,6 +9,7 @@ use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Services\Panels\Drivers\Rebecca;
 
 require_once __DIR__ . '/plat-032-rebecca-claim-review.php';
+require_once __DIR__ . '/plat-036-rebecca-effect-review.php';
 
 final class InventoryFixtureManualProvider
 {
@@ -58,6 +59,7 @@ if (PHP_SAPI === 'cli-server') {
             break;
         case '/panel/rebecca_inventory.php':
         case '/panel/manual_sales.php':
+        case '/panel/manual_sales_people.php':
             ob_start();
             register_shutdown_function(static function (): void {
                 $sql = $GLOBALS['pdo']->sql ?? [];
@@ -72,6 +74,9 @@ if (PHP_SAPI === 'cli-server') {
                 $claimReads = array_filter($sql, static fn (string $query): bool => str_starts_with($query,
                     'SELECT owner_kind, owner_id, panel_id, binding'));
                 header('X-Inventory-Claim-Reads: ' . count($claimReads));
+                header('X-Inventory-SQL-Reads: ' . count($sql));
+                $journalReads = array_filter($sql, static fn (string $query): bool => str_contains($query, 'c.TABLE_NAME, c.COLUMN_NAME'));
+                header('X-Inventory-Journal-Reads: ' . count($journalReads));
             });
             if ($path === '/panel/manual_sales.php') {
                 require $root . '/src/bootstrap.php';
@@ -99,7 +104,7 @@ function inventoryWebStart(string $root): array
     foreach (['css', 'js', 'fonts', 'logo', 'lib'] as $entry) {
         symlink($source . '/panel/' . $entry, $root . '/panel/' . $entry);
     }
-    foreach (['rebecca_inventory.php', 'manual_sales.php', 'header.php'] as $entry) {
+    foreach (['rebecca_inventory.php', 'manual_sales.php', 'manual_sales_people.php', 'header.php'] as $entry) {
         copy($source . '/panel/' . $entry, $root . '/panel/' . $entry);
     }
     touch($root . '/.inventory-fixture');
@@ -167,7 +172,7 @@ function inventoryWebNative(string $origin, InventoryFixturePdo $pdo, Core041Reb
     inventorySame(str_contains($review, 'old-01') && !str_contains($review, 'invoice.php?q='), true,
         'Unlisted legacy row appears in local evidence without an association link');
     [$status, $detail] = inventoryRequest($origin, $route . '&account=' . INVENTORY_BIG_ID, $cookie);
-    inventorySame([$status, str_contains($detail, 'جزئیات شناسهٔ حساب'), str_contains($detail, 'subscription=' . INVENTORY_LOCAL),
+    inventorySame([$status, str_contains($detail, 'جزئیات شناسهٔ حساب'), str_contains($detail, 'claim_id=' . INVENTORY_BIG_ID),
         preg_match('/synthetic-private-delivery/', $detail)], [200, true, true, 0], 'Exact detail projects only verified association');
     inventorySame($provider->calls(), [['GET', '/main/api/users/by-id/' . INVENTORY_BIG_ID]], 'Actual route calls exact ID only');
     [$status, $missing] = inventoryRequest($origin, $route . '&account=900', $cookie);
@@ -223,7 +228,7 @@ function claimReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041R
             [$expected, $expected === 200 ? '1' : '0', '0'], 'Claim reads happen only after admin access for ' . $role);
     }
     [$status, $exact] = inventoryRequest($origin, $route . '&claim_id=' . INVENTORY_BIG_ID, $cookie);
-    inventorySame([$status, str_contains($exact, INVENTORY_BIG_ID), str_contains($exact, 'subscription=' . INVENTORY_LOCAL),
+    inventorySame([$status, str_contains($exact, INVENTORY_BIG_ID), str_contains($exact, 'reference=' . CLAIM_ORDER),
         str_contains($exact, 'بازخوانی در ربکا')], [200, true, true, true], 'Exact local lookup offers explicit upstream action');
     [$status, $order] = inventoryRequest($origin, $route . '&reference=' . CLAIM_ORDER, $cookie);
     inventorySame([$status, str_contains($order, CLAIM_AMOUNT), str_contains($order, 'order=' . CLAIM_ORDER),
@@ -237,7 +242,7 @@ function claimReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041R
     [, $absent] = inventoryRequest($origin, $route . '&claim_id=7', $cookie);
     [, $ambiguous] = inventoryRequest($origin, $route . '&claim_id=901', $cookie);
     [, $retired] = inventoryRequest($origin, $route . '&claim_id=11', $cookie);
-    inventorySame([str_contains($absent, 'سابقهٔ منطبق در موقعیت انتخاب‌شده یافت نشد'), str_contains($ambiguous, 'نتیجهٔ هویت نامشخص'),
+    inventorySame([str_contains($absent, 'رکورد منطبق یافت نشد'), str_contains($ambiguous, 'نتیجهٔ هویت نامشخص'),
         str_contains($retired, 'سابقهٔ بازنشسته')], [true, true, true], 'Distinct local absent, ambiguous and retired states');
     [$status, $body] = inventoryRequest($origin, $route . '&source=invoice&reference=bot-2', $cookie, extra: ['X-Inventory-Fault: local']);
     inventorySame([$status, str_contains($body, 'synthetic private SQL detail')], [503, false], 'Neutral claim review read failure keeps its result distinct');
@@ -248,6 +253,32 @@ function claimReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041R
     inventorySame(inventoryRequest($origin, $route . '&account=' . INVENTORY_BIG_ID, $cookie)[0], 200, 'Explicit provider detail');
     inventorySame($provider->calls(), [['GET', '/main/api/users/by-id/' . INVENTORY_BIG_ID]], 'Explicit detail makes one stable-ID GET');
     inventorySame(claimReviewSnapshot($pdo), $before, 'Actual claim workspace does not alter any source table');
+}
+
+function effectReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041RebeccaFixture $provider, array $people): void
+{
+    $start = '/panel/rebecca_inventory.php?view=claims&panel=main';
+    $provider->clearCalls();
+    $snapshot = effectReviewSnapshot($pdo);
+    $cookie = '';
+    inventoryRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
+    [$status, $order, $headers] = inventoryRequest($origin, $start . '&reference=' . EFFECT_HISTORICAL_ORDER, $cookie);
+    inventorySame([$status, $headers['x-inventory-schema-writes'], $headers['x-inventory-journal-reads'],
+        str_contains($order, CLAIM_AMOUNT), str_contains($order, 'بدهکار تاریخی سفارش'), str_contains($order, 'دریافت ابطال‌شده'),
+        str_contains($order, EFFECT_PRIVATE)], [200, '0', '1', true, true, true, false], 'Historical evidence uses one metadata probe and no secret');
+    $href = 'rebecca_inventory.php?view=claims&amp;panel=main&amp;source=manual&amp;reference=' . EFFECT_HISTORICAL_ORDER;
+    foreach (['/panel/manual_sales.php?order=' . EFFECT_HISTORICAL_ORDER,
+        '/panel/manual_sales_people.php?person=' . $people['debtor'] . '&order=' . EFFECT_HISTORICAL_ORDER] as $source) {
+        [$status, $html] = inventoryRequest($origin, $source, $cookie);
+        inventorySame([$status, str_contains($html, $href)], [200, true], 'Actual order and historical debtor routes offer an exact local review');
+    }
+    [$status, $invoice, $invoiceHeaders] = inventoryRequest($origin, $start . '&source=invoice&reference=bot-2', $cookie);
+    inventorySame([$status, $invoiceHeaders['x-inventory-journal-reads'], str_contains($invoice, 'data-effect="archive"'),
+        str_contains($invoice, EFFECT_PRIVATE)], [200, '1', true, false], 'Real invoice review renders journal evidence without payloads');
+    inventorySame($provider->calls(), [], 'Actual historical order, dossier and claim routes have zero provider calls');
+    inventorySame(effectReviewSnapshot($pdo), $snapshot, 'Actual read-only workspace preserves all effect and source rows');
+    printf("PLAT-036 HTTP historical sql=%s html=%d invoice sql=%s html=%d\n",
+        $headers['x-inventory-sql-reads'], strlen($order), $invoiceHeaders['x-inventory-sql-reads'], strlen($invoice));
 }
 
 $fixture = new Core041RebeccaFixture();
@@ -267,16 +298,18 @@ try {
     $pdo->exec("CREATE TABLE support_message (id INT PRIMARY KEY, id_user VARCHAR(200), status VARCHAR(30), Tracking VARCHAR(30))");
     Adoption::install($pdo);
     $pdo->prepare("INSERT INTO admin_manual_rebecca_adoption VALUES (?,'main','90','fixture',100)")->execute([INVENTORY_STAGED]);
+    effectReviewSeed($pdo, $people);
     [$origin, $server] = inventoryWebStart($root);
     inventoryWebNative($origin, $pdo, $fixture);
     claimReviewWebNative($origin, $pdo, $fixture, $people);
+    effectReviewWebNative($origin, $pdo, $fixture, $people);
     $cookie = '';
     inventoryRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
     [$status, $manual] = inventoryRequest($origin, '/panel/manual_sales.php?subscription=' . INVENTORY_STAGED, $cookie);
     inventorySame($status, 200, 'Existing subscription detail is reachable for a staged zero-order record');
     inventorySame(str_contains($manual, 'zulu-staged') && str_contains($manual, 'tab=renew')
         && str_contains($manual, 'tab=attach'), true, 'Detail still links to existing renewal and debt navigation');
-    inventorySame((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn(), 1, 'No order was created by direct detail');
+    inventorySame((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn(), 2, 'No order was created by direct detail');
     if (($argv[1] ?? '') === '--serve') {
         echo 'PLAT031_URL=' . $origin . "\n";
         fflush(STDOUT);

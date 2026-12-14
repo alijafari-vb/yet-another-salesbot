@@ -169,14 +169,18 @@ try {
     [$status, $details] = workspaceRequest($origin, $orderDetail, $admin);
     workspaceCheck($status === 200 && str_contains($details, '?person=' . $current) && str_contains($details, '?person=' . $debtor . '&amp;order=' . $firstOrder),
         'Both independent dossiers available from the exact order');
+    $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);
+    workspaceCheck($trace['identityReads'] === 1 && $trace['schemaWrites'] === 0 && $trace['provider'] === [], 'One detail read, zero DDL and provider traffic');
     $dossier = People::dossier($pdo, $debtor);
     workspaceCheck($dossier['active']['outstanding'] === $large && $dossier['active']['paid'] === '0'
         && $dossier['settlement_review_orders'] === 1 && People::dossier($pdo, $current)['settlement_review_orders'] === 0,
         'Exact historical totals and review distinct from subscription owner');
+    [$status, $legacyDossier] = workspaceRequest($origin, $people . '?person=' . $debtor . '&order=' . $firstOrder, $admin);
+    workspaceCheck($status === 200 && !str_contains($legacyDossier, 'source=manual&amp;reference=' . $firstOrder)
+        && !str_contains($details, 'source=manual&amp;reference=' . $firstOrder),
+        'Neither a manual order nor its debtor dossier advertises Rebecca reconciliation for a legacy provider');
     workspaceCheck(workflowSnapshot($pdo) === $base && file_get_contents($root . '/fixture-accounts.json') === $provider,
         'Binding and read paths preserve source financial/provider bytes');
-    $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);
-    workspaceCheck($trace['identityReads'] === 1 && $trace['schemaWrites'] === 0 && $trace['provider'] === [], 'One detail read, zero DDL and provider traffic');
     echo "PLAT-033 native actual workflow: role/CSRF, exact links and money, conflicting/replayed/stale previews, independent bindings and source parity passed.\n";
 } catch (Throwable $failure) {
     if (is_file($root . '/server.log')) fwrite(STDERR, substr(file_get_contents($root . '/server.log'), -7000));
