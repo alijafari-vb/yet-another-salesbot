@@ -1,7 +1,9 @@
 import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, toast, copyToClipboard } from '../utils.js?v=0.0.53';
 import { icon } from '../icons.js?v=0.0.52';
-import { hapticImpact, hapticNotify } from '../telegram.js?v=0.0.52';
+import { specializedGateway } from './gateway-watch.js?v=9';
+import { paymentOrderId } from '../card-verify.js?v=0.0.9';
+import { hapticImpact, hapticNotify, showConfirm } from '../telegram.js?v=0.0.52';
 
 const POLL_INTERVAL_MS = 5000;
 const SERVICE_READY_POLL_MS = 3000;
@@ -68,22 +70,23 @@ function openOfficialApp(url) {
 }
 
 export function startAtlaspayCustom(view, orderId, opts = {}) {
-    const { mode = 'recharge', onSuccess, onFail, onCancel, initialView = null } = opts;
+    const { mode = 'recharge', onFail, onCancel, initialView = null } = opts;
+    if (!view.isConnected || !paymentOrderId(orderId)) return () => {};
 
     if (typeof window !== 'undefined' && typeof window.__faoximaAtlaspayCustomCleanup === 'function') {
         try { window.__faoximaAtlaspayCustomCleanup(); } catch (_) {}
     }
 
-    let data = initialView;
+    let data = initialView?.order_id === orderId ? initialView : null;
     let offsetSec = 0;
     let signature = '';
     let pollTimer = null;
     let tickTimer = null;
     let stopped = false;
     let polling = false;
-    let busy = false;
     let finishing = false;
-    let refreshedAtZero = false;
+    const refreshedDeadlines = new Set();
+    const gateway = specializedGateway(view, orderId, mode, cleanup);
 
     function serverNow() {
         return Math.floor(Date.now() / 1000) + offsetSec;
@@ -99,6 +102,7 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
         document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('hashchange', cleanup);
         if (typeof window !== 'undefined' && window.__faoximaAtlaspayCustomCleanup === cleanup) {
             window.__faoximaAtlaspayCustomCleanup = null;
         }
@@ -109,7 +113,7 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     }
 
     function amountRows(v) {
-        return `<section class="tpc-amount-card"><span class="pay-eyebrow">مبلغ دقیق قابل پرداخت</span><strong>${fmtNum(v.payable_rial)} <small>ریال</small></strong><div class="tpc-request-amount"><span>مبلغ ${mode === 'direct_buy' ? 'خرید' : 'شارژ'}</span><b>${fmtNum(v.request_amount)} تومان</b></div>${v.phase === 'awaiting_payment' ? actionButton('apc-copy-amount', 'copy_amount', v, `${icon('copy')}<span>کپی مبلغ به ریال</span>`) : ''}</section>`;
+        return `<section class="tpc-amount-card"><span class="pay-eyebrow">مبلغ دقیق قابل پرداخت</span><strong>${fmtNum(v.payable_rial)} <small>ریال</small></strong><div class="tpc-request-amount"><span>مبلغ ${mode === 'recharge' ? 'شارژ' : 'سفارش'}</span><b>${fmtNum(v.request_amount)} تومان</b></div>${v.phase === 'awaiting_payment' ? actionButton('apc-copy-amount', 'copy_amount', v, `${icon('copy')}<span>کپی مبلغ به ریال</span>`) : ''}</section>`;
     }
 
     function cardBlock(v) {
@@ -150,7 +154,7 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     }
 
     function render() {
-        if (stopped || !data) return;
+        if (stopped || !data || !gateway.current()) return;
         const v = data;
         view.innerHTML = frame(`
             <div class="tpc-heading">
@@ -173,29 +177,32 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
 
         const $copyAmount = $('#apc-copy-amount');
         if ($copyAmount) $copyAmount.addEventListener('click', async () => {
+            if (!gateway.current()) return;
             hapticImpact('light');
             const ok = await copyToClipboard(String(data.amount_copy_value || ''));
-            toast(ok ? 'مبلغ پرداخت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
+            if (gateway.current()) toast(ok ? 'مبلغ پرداخت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
         });
 
         const $copyCard = $('#apc-copy-card');
         if ($copyCard) $copyCard.addEventListener('click', async () => {
+            if (!gateway.current()) return;
             hapticImpact('light');
             const ok = await copyToClipboard(String(data.card_copy_value || ''));
-            toast(ok ? 'شماره کارت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
+            if (gateway.current()) toast(ok ? 'شماره کارت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
         });
 
         const $refresh = $('#apc-refresh');
         if ($refresh) $refresh.addEventListener('click', async () => {
+            if (!gateway.current() || gateway.busy()) return;
             hapticImpact('light');
             $refresh.disabled = true;
             await poll();
-            const $again = $('#apc-refresh');
-            if ($again) $again.disabled = false;
+            if (gateway.current() && $refresh.isConnected) $refresh.disabled = false;
         });
 
         const $payment = $('#apc-payment');
         if ($payment) $payment.addEventListener('click', () => {
+            if (!gateway.current() || gateway.busy()) return;
             hapticImpact('light');
             if (!openOfficialApp(data.payment_url)) {
                 toast('لینک پرداخت اطلس‌پی در دسترس نیست', 'error', 3500);
@@ -204,33 +211,26 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
 
         const $receipt = $('#apc-receipt');
         if ($receipt) $receipt.addEventListener('click', () => {
+            if (!gateway.current() || gateway.busy()) return;
             hapticImpact('light');
             if (!openOfficialApp(data.receipt_url)) {
                 toast('لینک ربات اطلس‌پی در دسترس نیست', 'error', 3500);
             }
         });
 
-        const $cancel = $('#apc-cancel');
-        if ($cancel) $cancel.addEventListener('click', async () => {
-            if (busy) return;
-            if (!window.confirm('آیا از لغو این تراکنش اطمینان دارید؟ لغو فاکتور به‌معنی بازگشت وجه واریزشده نیست و اطلس‌پی فقط تا زمانی که هیچ پرداخت یا رسیدی ثبت نشده اجازه لغو می‌دهد.')) return;
-            busy = true;
-            $cancel.disabled = true;
-            try {
-                await call('atlaspay_custom_cancel', { method: 'POST', body: { order_id: orderId } });
-                cleanup();
-                if (typeof onCancel === 'function') {
-                    onCancel();
-                } else {
-                    window.location.hash = '#/';
-                }
-            } catch (err) {
-                toast(err.message || 'لغو فاکتور انجام نشد', 'error', 4000);
-                $cancel.disabled = false;
-                busy = false;
-                await poll();
-            }
-        });
+        const cancel = $('#apc-cancel');
+        cancel?.addEventListener('click', () => gateway.command(cancel, async () => {
+            const yes = await showConfirm('از لغو این پرداخت مطمئن هستید؟ اگر مبلغ را واریز کرده‌اید، لغو نکنید.').catch(() => false);
+            if (!yes || !gateway.current() || !cancel.isConnected || !data.can_cancel) return null;
+            const response = await call('atlaspay_custom_cancel', { method: 'POST', body: { order_id: orderId } });
+            if (response?.obj?.kind !== 'cancelled' || response.obj.order_id !== orderId) throw new Error('Cancel outcome unavailable');
+            return response.obj;
+        }, () => {
+            cleanup();
+            if (onCancel) onCancel();
+            else window.location.hash = '#/account';
+        }, 'نتیجهٔ لغو پرداخت مشخص نیست'));
+
     }
 
     function signatureOf(v) {
@@ -238,11 +238,10 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     }
 
     function applyView(v, force) {
-        if (!v || stopped) return;
+        if (v?.order_id !== orderId || stopped || !gateway.current()) return;
         const prevPhase = data ? data.phase : '';
         offsetSec = Number(v.now || 0) - Math.floor(Date.now() / 1000);
         data = v;
-        refreshedAtZero = false;
         if (v.phase === 'paid') {
             finishPaid();
             return;
@@ -259,74 +258,32 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     }
 
     async function poll() {
-        if (polling || stopped) return;
+        if (polling || stopped || gateway.busy() || !gateway.current()) return;
         polling = true;
         try {
-            const res = await call('atlaspay_custom_view', { params: { order_id: orderId } });
-            if (res && res.obj && res.obj.view) applyView(res.obj.view, false);
-        } catch (err) {
-            console.warn('[atlaspay-custom] poll failed', err);
+            const response = await gateway.read('atlaspay_custom_view');
+            if (response?.view?.order_id === orderId) applyView(response.view, false);
+            else if (response) gateway.recover('اطلاعات این پرداخت دریافت نشد');
+        } catch (_) {
+            if (gateway.current()) {
+                const status = view.querySelector('#apc-status-text');
+                if (status) status.textContent = 'وضعیت تازه دریافت نشد. پیگیری ادامه دارد.';
+            }
         } finally {
             polling = false;
         }
     }
 
-    function renderDone(statusObj) {
-        const credited = fmtNum((statusObj && statusObj.amount) || (data && data.request_amount) || 0);
-        view.innerHTML = frame(`
-            <div class="payment-outcome" data-outcome="success">
-                <div style="font-size:42px;line-height:1;color:var(--green);margin:4px 0 10px">${icon('checkCircle', 'class="ico ico-xxl ico-success"')}</div>
-                <h2 style="margin:6px 0;font-size:18px">پرداخت با موفقیت تأیید شد</h2>
-                <p class="muted">${mode === 'direct_buy' ? 'اشتراک شما فعال شد.' : `مبلغ ${credited} تومان به کیف پول شما اضافه شد.`}</p>
-                <div class="kv mt-md"><span class="kv-label">شناسه پیگیری</span><span class="kv-value mono gold">${escapeHtml((data && data.tracking_code) || orderId)}</span></div>
-                <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                    <a href="#/account" class="btn btn-primary btn-block" style="flex:1">حساب من</a>
-                    <a href="#/buy" class="btn btn-ghost btn-block" style="flex:1">خرید اشتراک</a>
-                </div>
-            </div>`);
-    }
-
-    async function finishPaid() {
-        if (finishing) return;
+    function finishPaid() {
+        if (finishing || !gateway.current()) return;
         finishing = true;
         cleanup();
-        hapticNotify('success');
-        view.innerHTML = frame(`
-            <div style="text-align:center;padding:14px 0">
-                ${icon('hourglass', 'class="ico ico-xxl ico-accent"')}
-                <h2 style="margin:10px 0 4px;font-size:18px">پرداخت شما تأیید شد</h2>
-                <p class="muted" style="font-size:13px">${mode === 'direct_buy' ? 'در حال ساخت اشتراک…' : 'در حال نهایی‌سازی…'}</p>
-            </div>`);
-        let statusObj = {};
-        for (let i = 0; i < SERVICE_READY_MAX_TRIES; i++) {
-            try {
-                const res = await call('payment_status', { params: { order_id: orderId } });
-                statusObj = (res && res.obj) || {};
-            } catch (_) {}
-            if (mode !== 'direct_buy' || statusObj.is_service_ready) break;
-            await new Promise((r) => setTimeout(r, SERVICE_READY_POLL_MS));
-        }
-        if (typeof onSuccess === 'function') {
-            onSuccess(statusObj);
-            return;
-        }
-        if (statusObj.is_service_ready && statusObj.service) {
-            try {
-                const mod = await import('./service-success.js');
-                if (mod && typeof mod.renderServiceSuccess === 'function') {
-                    mod.renderServiceSuccess(view, { order_id: statusObj.order_id, service: statusObj.service }, {
-                        productName: statusObj.service.product_name || '',
-                        panelName: statusObj.service.panel_name || '',
-                    });
-                    return;
-                }
-            } catch (_) {}
-        }
-        renderDone(statusObj);
+        view.innerHTML = frame('<div class="empty" role="status"><h2>پرداخت ثبت شد</h2><p>نتیجهٔ اجرای سفارش در حال بررسی است.</p></div>');
+        void gateway.settle(mode === 'recharge' ? 1 : SERVICE_READY_MAX_TRIES, SERVICE_READY_POLL_MS);
     }
 
     function finishFail(v) {
-        if (finishing) return;
+        if (finishing || !gateway.current()) return;
         finishing = true;
         cleanup();
         hapticNotify('error');
@@ -359,20 +316,21 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     }
 
     function tick() {
-        if (stopped || !data) return;
+        if (stopped || !data || !gateway.current()) return;
         const $timer = view.querySelector('#apc-timer');
         if ($timer) {
-            const left = remaining(Number($timer.getAttribute('data-target')));
+            const target = Number($timer.getAttribute('data-target'));
+            const left = remaining(target);
             $timer.textContent = fmtClock(left);
-            if (left <= 0 && !refreshedAtZero) {
-                refreshedAtZero = true;
+            if (left <= 0 && !refreshedDeadlines.has(target)) {
+                refreshedDeadlines.add(target);
                 poll();
             }
         }
     }
 
     function onVisibility() {
-        if (stopped) return;
+        if (stopped || !gateway.current()) return;
         if (document.visibilityState === 'visible') poll();
     }
 
@@ -383,10 +341,12 @@ export function startAtlaspayCustom(view, orderId, opts = {}) {
     } else {
         view.innerHTML = frame('<div class="empty"><p class="muted">در حال دریافت اطلاعات پرداخت…</p></div>');
     }
+    if (stopped) return cleanup;
     poll();
     pollTimer = setInterval(poll, POLL_INTERVAL_MS);
     tickTimer = setInterval(tick, 1000);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('hashchange', cleanup);
 
     return cleanup;
 }

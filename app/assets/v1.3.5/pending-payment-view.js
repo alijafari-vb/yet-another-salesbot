@@ -117,7 +117,8 @@ function readRows(response) {
         const method = typeof payment.method_label === 'string' ? payment.method_label : '';
         const amount = typeof payment.amount === 'number' || (typeof payment.amount === 'string' && payment.amount.trim() !== '')
             ? fmtPrice(payment.amount) : '—';
-        rows.push({ id: payment.order_id, href, label, group, tracked, method, amount, verified: payment.verify === true });
+        rows.push({ id: payment.order_id, href, label, group, tracked, method, amount, verified: payment.verify === true,
+            specialized: ['tonpay', 'atlaspay'].includes(payment.method) });
     }
     return rows;
 }
@@ -127,7 +128,8 @@ function renderRows(rows) {
     const items = rows.map(row => {
         counts[row.group] = (counts[row.group] ?? 0) + 1;
         const guidance = row.tracked ? 'فقط مشاهدهٔ وضعیت'
-            : row.verified ? 'پیگیری کارت‌به‌کارت'
+            : row.specialized ? 'پیگیری همین پرداخت'
+                : row.verified ? 'پیگیری کارت‌به‌کارت'
                 : row.group === 'waiting' ? 'مشاهدهٔ گزینه‌های پیگیری' : 'مشاهدهٔ وضعیت';
         return `
             <li><a href="${escapeHtml(row.href)}" class="account-pending" data-payment-group="${row.group}">

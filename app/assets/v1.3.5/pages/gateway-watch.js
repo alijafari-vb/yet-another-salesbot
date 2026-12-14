@@ -3,6 +3,69 @@ import { escapeHtml, toast } from '../utils.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, isDesktopPlatform, showConfirm } from '../telegram.js?v=0.0.52';
 import { describePayment } from '../pending-payment-view.js?v=3';
+import { paymentContext, showPaymentOutcome, showRecovery } from '../card-verify.js?v=0.0.9';
+
+export function specializedGateway(view, orderId, flow, cleanup) {
+    const context = paymentContext(view);
+    let writing = false;
+    let generation = 0;
+    let ended = false;
+    function current() {
+        if (ended) return false;
+        if (context.current()) return true;
+        ended = true;
+        cleanup();
+        if (context.mounted()) showRecovery(view, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
+    }
+    function recover(title, text = 'پیش از اقدام دیگری، وضعیت همین پرداخت را بررسی کنید.') {
+        if (!current()) return;
+        ended = true;
+        cleanup();
+        showRecovery(view, orderId, title, text);
+    }
+    async function read(action) {
+        if (writing || !current()) return;
+        const epoch = generation;
+        const response = await call(action, { params: { order_id: orderId } });
+        if (current() && !writing && epoch === generation) return response?.obj;
+    }
+    async function command(control, request, apply, title) {
+        if (writing || !control.isConnected || !current()) return;
+        writing = true;
+        generation++;
+        control.disabled = true;
+        try {
+            const response = await request(context);
+            if (response && current() && control.isConnected) apply(response);
+        } catch (_) {
+            if (control.isConnected) recover(title);
+        } finally {
+            writing = false;
+            if (current() && control.isConnected) control.disabled = false;
+        }
+    }
+    async function settle(tries, interval) {
+        let last;
+        for (let attempt = 0; attempt < tries && current(); attempt++) {
+            try {
+                const response = await call('payment_status', { params: { order_id: orderId } });
+                if (!current()) return;
+                last = describePayment(response?.obj, orderId, flow);
+                if (!['settling', 'processing', 'waiting', 'receipt', 'unknown'].includes(last.kind)) {
+                    ended = true;
+                    showPaymentOutcome(view, orderId, last, context);
+                    return;
+                }
+            } catch (_) {
+                if (!current()) return;
+            }
+            if (attempt + 1 < tries) await new Promise(resolve => setTimeout(resolve, interval));
+        }
+        recover(last?.receipt ? 'پرداخت ثبت شده و نتیجهٔ اجرا در دست بررسی است' : 'نتیجهٔ نهایی پرداخت در دسترس نیست');
+    }
+    return { current, read, command, recover, settle, busy: () => writing };
+}
 
 function openGatewayLink(url, opts) {
     const tg = window.Telegram && window.Telegram.WebApp;
@@ -54,6 +117,7 @@ function _gwSetActive(fn) {
 
 export function startGatewayWatch(view, opts) {
     if (!view.isConnected || (opts?.resumed && !opts.resumed.isCurrent())) return () => {};
+    const context = paymentContext(view);
     const _prevCleanup = _gwGetActive();
     if (typeof _prevCleanup === 'function') {
         try { _prevCleanup(); } catch (_) {}
@@ -123,9 +187,10 @@ export function startGatewayWatch(view, opts) {
 
     function current() {
         if (stopped) return false;
-        if (view.isConnected && (!resumed || resumed.isCurrent())) return true;
+        if (context.current() && (!resumed || resumed.isCurrent())) return true;
         cleanup();
-        resumed?.onSessionChanged();
+        if (resumed) resumed.onSessionChanged();
+        else if (context.mounted()) showRecovery(view, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
         return false;
     }
 
@@ -293,6 +358,11 @@ export function startGatewayWatch(view, opts) {
             const res = await call('payment_status', { params: { order_id: orderId } });
             if (!current() || cancelling) return;
             const obj = res?.obj || {};
+            if (obj.order_id !== orderId) {
+                if (resumed) consumeResumed(obj);
+                else setSubtitle('وضعیت همین پرداخت دریافت نشد.');
+                return;
+            }
             const status = String(obj.payment_status || '');
             updateAtlaspayReceipt(obj);
             const meta = linkMeta(obj);
@@ -398,6 +468,11 @@ export function startGatewayWatch(view, opts) {
             const res = await call('payment_status', { params: { order_id: orderId } });
             if (!current() || cancelling) return;
             const obj = res?.obj || {};
+            if (obj.order_id !== orderId) {
+                if (resumed) consumeResumed(obj);
+                else setSubtitle('وضعیت همین پرداخت دریافت نشد.');
+                return;
+            }
             const status = String(obj.payment_status || '');
             updateAtlaspayReceipt(obj);
             if (consumeResumed(obj)) return;

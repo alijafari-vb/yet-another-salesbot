@@ -7,7 +7,7 @@ import {
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending, isSpecializedPayment, mountSpecializedPayment, paymentContext, showRecovery } from '../card-verify.js?v=0.0.9';
 import { renderMethodCard, renderCardToCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.77';
 import {
     writeOutcomeUnknown, writeReference, validJourneyAmount, isPaymentInstructions,
@@ -2332,7 +2332,7 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
         if (method.kind === 'crypto_offline' || cryptoOfflineIds.includes(method.id)) {
             setSelecting(true);
             try {
-                const mod = await import('./crypto-offline.js?v=6');
+                const mod = await import('./crypto-offline.js?v=7');
                 if (!current()) return;
                 if (mod && typeof mod.renderCryptoOffline === 'function') {
                     mod.renderCryptoOffline($panel, {
@@ -2371,6 +2371,10 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
                 return;
             }
             const paymentId = paymentOrderId(obj.order_id);
+            if (paymentId && isSpecializedPayment(obj)) {
+                await mountSpecializedPayment($panel, obj, 'pending_action', paymentContext($list));
+                return;
+            }
             if (paymentId && obj.kind === 'url') {
                 // The generic inline gateway assumes wallet recharge without a purchase username.
                 // The exact watch route reads the renewal flow from the payment record.
@@ -2655,6 +2659,9 @@ async function renderExtraInlinePayment($host, pay, reload, $panel, kind) {
         </div>
     `;
 
+    const owner = $host.querySelector('#extra-pay-list');
+    const context = paymentContext(owner);
+    let selecting = false;
     let methods = [];
     try {
         const r = await call('payment_methods');
@@ -2683,7 +2690,7 @@ async function renderExtraInlinePayment($host, pay, reload, $panel, kind) {
     $list.innerHTML = methods.map(renderMethodCard).join('');
     $list.addEventListener('click', async (e) => {
         const card = e.target.closest('[data-method]');
-        if (!card) return;
+        if (!card || selecting || !context.current()) return;
         $list.querySelectorAll('.pay-card').forEach((c) => c.classList.remove('is-selected'));
         card.classList.add('is-selected');
         hapticImpact('light');
@@ -2706,8 +2713,10 @@ async function renderExtraInlinePayment($host, pay, reload, $panel, kind) {
 
         const cryptoOfflineIds = ['crypto_offline', 'digitaltron'];
         if ((method.kind === 'crypto_offline' || cryptoOfflineIds.includes(method.id)) && $panel) {
+            selecting = true;
             try {
-                const mod = await import('./crypto-offline.js?v=6');
+                const mod = await import('./crypto-offline.js?v=7');
+                if (!context.current()) return;
                 if (mod && typeof mod.renderCryptoOffline === 'function') {
                     mod.renderCryptoOffline($panel, {
                         amount: amountDue,
@@ -2721,10 +2730,12 @@ async function renderExtraInlinePayment($host, pay, reload, $panel, kind) {
             } catch (loadErr) {
                 console.warn('[service] crypto-offline import failed', loadErr);
             }
+            selecting = false;
             toast('فلوی ارز آفلاین در دسترس نیست', 'error', 4000);
             return;
         }
 
+        selecting = true;
         try {
             const r = await call('payment_init', {
                 method: 'POST',
@@ -2735,13 +2746,29 @@ async function renderExtraInlinePayment($host, pay, reload, $panel, kind) {
                     checkout_id: pay.checkout_id || '',
                 },
             });
-            const obj = r?.obj || {};
+            if (!context.current()) return;
+            const obj = r?.obj;
+            if (!isPaymentInstructions(method.id, obj)) {
+                showRecovery($host.querySelector('#pay-result-host'), '', 'نتیجهٔ آغاز پرداخت مشخص نیست', 'از حساب یا تاریخچه وضعیت را بررسی کنید.');
+                return;
+            }
+            if (isSpecializedPayment(obj)) {
+                await mountSpecializedPayment($panel, obj, 'pending_action', context);
+                return;
+            }
             handleInitResult($host, method.id, obj, {
                 successText: 'پس از تأیید ادمین، خرید شما به‌صورت خودکار اعمال خواهد شد.',
                 successCta:  { href: '#/services', label: 'بازگشت به اشتراک‌ها' },
             });
         } catch (err) {
-            if (showVerifyPending($host, err)) return;
+            if (!context.current()) return;
+            if (showVerifyPending($host, err, { onCancelled: () => { selecting = false; } })) return;
+            const orderId = paymentOrderId(err.data?.obj?.order_id);
+            if (orderId || writeOutcomeUnknown(err)) {
+                showRecovery($host.querySelector('#pay-result-host'), orderId, 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را بررسی کنید.');
+                return;
+            }
+            selecting = false;
             hapticNotify('error');
             toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
         }

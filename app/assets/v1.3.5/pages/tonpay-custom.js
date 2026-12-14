@@ -1,8 +1,9 @@
 import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, toast, copyToClipboard } from '../utils.js?v=0.0.53';
 import { icon } from '../icons.js?v=0.0.52';
-import { hapticImpact, hapticNotify } from '../telegram.js?v=0.0.52';
-import { getToken } from '../state.js';
+import { specializedGateway } from './gateway-watch.js?v=9';
+import { paymentOrderId } from '../card-verify.js?v=0.0.9';
+import { hapticImpact, hapticNotify, showConfirm } from '../telegram.js?v=0.0.52';
 
 const POLL_INTERVAL_MS = 5000;
 const SERVICE_READY_POLL_MS = 3000;
@@ -71,22 +72,23 @@ function failTitle(phase) {
 }
 
 export function startTonpayCustom(view, orderId, opts = {}) {
-    const { mode = 'recharge', onSuccess, onFail, onCancel, initialView = null } = opts;
+    const { mode = 'recharge', onFail, onCancel, initialView = null } = opts;
+    if (!view.isConnected || !paymentOrderId(orderId)) return () => {};
 
     if (typeof window !== 'undefined' && typeof window.__faoximaTonpayCustomCleanup === 'function') {
         try { window.__faoximaTonpayCustomCleanup(); } catch (_) {}
     }
 
-    let data = initialView;
+    let data = initialView?.order_id === orderId ? initialView : null;
     let offsetSec = 0;
     let signature = '';
     let pollTimer = null;
     let tickTimer = null;
     let stopped = false;
     let polling = false;
-    let busy = false;
     let finishing = false;
-    let refreshedAtZero = false;
+    const refreshedDeadlines = new Set();
+    const gateway = specializedGateway(view, orderId, mode, cleanup);
 
     function serverNow() {
         return Math.floor(Date.now() / 1000) + offsetSec;
@@ -102,6 +104,7 @@ export function startTonpayCustom(view, orderId, opts = {}) {
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
         document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('hashchange', cleanup);
         if (typeof window !== 'undefined' && window.__faoximaTonpayCustomCleanup === cleanup) {
             window.__faoximaTonpayCustomCleanup = null;
         }
@@ -117,7 +120,7 @@ export function startTonpayCustom(view, orderId, opts = {}) {
         const amount = isLess ? v.remaining_payable_rial : isMore ? v.refund_amount : v.payable_rial;
         const title = isLess ? 'مبلغ باقی‌ماندهٔ قابل پرداخت' : isMore ? 'مبلغ مازاد قابل عودت' : 'مبلغ دقیق قابل پرداخت';
         const copy = OPEN_PHASES.includes(v.phase) || isLess;
-        return `<section class="tpc-amount-card"><span class="pay-eyebrow">${escapeHtml(title)}</span><strong>${fmtNum(amount)} <small>${isMore ? 'تومان' : 'ریال'}</small></strong><div class="tpc-request-amount"><span>مبلغ ${mode === 'direct_buy' ? 'خرید' : 'شارژ'}</span><b>${fmtNum(v.request_amount)} تومان</b></div>${isLess ? `<p class="muted">معادل ${fmtNum(v.remaining_amount)} تومان</p>` : ''}${copy ? actionButton('tpc-copy-amount', 'copy_amount', v, `${icon('copy')}<span>کپی مبلغ به ریال</span>`) : ''}</section>`;
+        return `<section class="tpc-amount-card"><span class="pay-eyebrow">${escapeHtml(title)}</span><strong>${fmtNum(amount)} <small>${isMore ? 'تومان' : 'ریال'}</small></strong><div class="tpc-request-amount"><span>مبلغ ${mode === 'recharge' ? 'شارژ' : 'سفارش'}</span><b>${fmtNum(v.request_amount)} تومان</b></div>${isLess ? `<p class="muted">معادل ${fmtNum(v.remaining_amount)} تومان</p>` : ''}${copy ? actionButton('tpc-copy-amount', 'copy_amount', v, `${icon('copy')}<span>کپی مبلغ به ریال</span>`) : ''}</section>`;
     }
 
     function cardBlock(v) {
@@ -204,7 +207,7 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     }
 
     function render() {
-        if (stopped || !data) return;
+        if (stopped || !data || !gateway.current()) return;
         const v = data;
         view.innerHTML = frame(`
             <div class="tpc-heading">
@@ -230,75 +233,61 @@ export function startTonpayCustom(view, orderId, opts = {}) {
 
         const $copyAmount = $('#tpc-copy-amount');
         if ($copyAmount) $copyAmount.addEventListener('click', async () => {
+            if (!gateway.current()) return;
             hapticImpact('light');
             const isLess = LESS_PHASES.includes(data.phase);
             const ok = await copyToClipboard(String(isLess ? (data.remaining_amount_copy_value || '') : (data.amount_copy_value || '')));
-            toast(ok ? 'مبلغ پرداخت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
+            if (gateway.current()) toast(ok ? 'مبلغ پرداخت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
         });
 
         const $copyCard = $('#tpc-copy-card');
         if ($copyCard) $copyCard.addEventListener('click', async () => {
+            if (!gateway.current()) return;
             hapticImpact('light');
             const isLess = LESS_PHASES.includes(data.phase);
             const ok = await copyToClipboard(String(isLess ? (data.remaining_card_copy_value || '') : (data.card_copy_value || '')));
-            toast(ok ? 'شماره کارت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
+            if (gateway.current()) toast(ok ? 'شماره کارت کپی شد' : 'کپی انجام نشد', ok ? 'success' : 'error', 2000);
         });
 
-        const $change = $('#tpc-change-card');
-        if ($change) $change.addEventListener('click', async () => {
-            if (busy || !data.can_change_card) return;
-            busy = true;
-            hapticImpact('light');
-            $change.disabled = true;
-            try {
-                const res = await call('tonpay_custom_change_card', { method: 'POST', body: { order_id: orderId } });
-                if (res && res.obj && res.obj.view) applyView(res.obj.view, true);
+        const change = $('#tpc-change-card');
+        change?.addEventListener('click', () => {
+            if (!data.can_change_card) return;
+            void gateway.command(change, async () => {
+                const response = await call('tonpay_custom_change_card', { method: 'POST', body: { order_id: orderId } });
+                return requireView(response?.obj);
+            }, result => {
+                applyView(result.view, true);
                 toast('کارت تعویض شد', 'success', 2500);
-            } catch (err) {
-                toast(err.message || 'تعویض کارت انجام نشد', 'error', 4000);
-                await poll();
-            } finally {
-                busy = false;
-            }
+            }, 'نتیجهٔ تعویض کارت مشخص نیست');
         });
 
         const $refresh = $('#tpc-refresh');
         if ($refresh) $refresh.addEventListener('click', async () => {
+            if (!gateway.current() || gateway.busy()) return;
             hapticImpact('light');
             $refresh.disabled = true;
             await poll();
-            const $again = $('#tpc-refresh');
-            if ($again) $again.disabled = false;
+            if (gateway.current() && $refresh.isConnected) $refresh.disabled = false;
         });
 
-        const $cancel = $('#tpc-cancel');
-        if ($cancel) $cancel.addEventListener('click', async () => {
-            if (busy) return;
-            if (!window.confirm('آیا از لغو این تراکنش اطمینان دارید؟ لغو فاکتور به‌معنی بازگشت وجه واریزشده نیست؛ اگر مبلغ را واریز کرده‌اید و تون‌پی آن را تأیید کند، پرداخت شما همچنان ثبت می‌شود.')) return;
-            busy = true;
-            $cancel.disabled = true;
-            try {
-                await call('tonpay_custom_cancel', { method: 'POST', body: { order_id: orderId } });
-                cleanup();
-                if (typeof onCancel === 'function') {
-                    onCancel();
-                } else {
-                    window.location.hash = '#/';
-                }
-            } catch (err) {
-                toast(err.message || 'لغو فاکتور انجام نشد', 'error', 4000);
-                busy = false;
-                await poll();
-                const $againCancel = $('#tpc-cancel');
-                if ($againCancel) $againCancel.disabled = false;
-            }
-        });
+        const cancel = $('#tpc-cancel');
+        cancel?.addEventListener('click', () => gateway.command(cancel, async () => {
+            const yes = await showConfirm('از لغو این پرداخت مطمئن هستید؟ اگر مبلغ را واریز کرده‌اید، لغو نکنید.').catch(() => false);
+            if (!yes || !gateway.current() || !cancel.isConnected || !data.can_cancel) return null;
+            const response = await call('tonpay_custom_cancel', { method: 'POST', body: { order_id: orderId } });
+            if (response?.obj?.kind !== 'cancelled' || response.obj.order_id !== orderId) throw new Error('Cancel outcome unavailable');
+            return response.obj;
+        }, () => {
+            cleanup();
+            if (onCancel) onCancel();
+            else window.location.hash = '#/account';
+        }, 'نتیجهٔ لغو پرداخت مشخص نیست'));
 
         const $file = $('#tpc-file');
         const $receipt = $('#tpc-receipt');
         if ($file && $receipt) {
             $receipt.addEventListener('click', () => {
-                if (busy) return;
+                if (!gateway.current() || gateway.busy()) return;
                 hapticImpact('light');
                 if (!data.can_submit_receipt) {
                     toast(waitMessage(remaining(data.receipt_available_at)), 'warn', 4000);
@@ -308,6 +297,7 @@ export function startTonpayCustom(view, orderId, opts = {}) {
                 $file.click();
             });
             $file.addEventListener('change', () => {
+                if (!gateway.current() || !$file.isConnected || !data.can_submit_receipt) return;
                 const f = $file.files && $file.files[0];
                 if (!f) return;
                 if (!/^image\/(jpeg|png|webp|gif)$/.test(f.type)) {
@@ -318,13 +308,13 @@ export function startTonpayCustom(view, orderId, opts = {}) {
                     toast('حجم تصویر نباید بیشتر از ۱۰ مگابایت باشد', 'error', 3500);
                     return;
                 }
-                submitReceipt(f);
+                submitReceipt($receipt, f);
             });
         }
 
         const $refundSubmit = $('#tpc-refund-submit');
         if ($refundSubmit) $refundSubmit.addEventListener('click', async () => {
-            if (busy) return;
+            if (!gateway.current() || gateway.busy()) return;
             const cardNumber = String(($('#tpc-refund-card') || {}).value || '').replace(/[\s-]/g, '');
             const cardHolder = String(($('#tpc-refund-holder') || {}).value || '').trim();
             if (!/^\d{16}$/.test(cardNumber)) {
@@ -335,61 +325,43 @@ export function startTonpayCustom(view, orderId, opts = {}) {
                 toast('نام صاحب کارت را کامل وارد کنید', 'error', 3500);
                 return;
             }
-            busy = true;
-            hapticImpact('medium');
-            $refundSubmit.disabled = true;
-            try {
-                const res = await call('tonpay_custom_refund', { method: 'POST', body: { order_id: orderId, card_number: cardNumber, card_holder: cardHolder } });
-                toast((res && res.obj && res.obj.message) || 'کارت عودت ثبت شد', 'success', 5000);
-                if (res && res.obj && res.obj.view) applyView(res.obj.view, true);
-                else await poll();
-            } catch (err) {
-                toast(err.message || 'ثبت کارت عودت انجام نشد', 'error', 5000);
-                await poll();
-            } finally {
-                busy = false;
-                const $again = $('#tpc-refund-submit');
-                if ($again) $again.disabled = false;
-            }
+            if (!data.can_refund) return;
+            void gateway.command($refundSubmit, async () => {
+                const response = await call('tonpay_custom_refund', { method: 'POST', body: {
+                    order_id: orderId, card_number: cardNumber, card_holder: cardHolder,
+                } });
+                return requireView(response?.obj);
+            }, result => {
+                applyView(result.view, true);
+                toast(result.message || 'درخواست بازگشت وجه ثبت شد', 'success', 5000);
+            }, 'نتیجهٔ ثبت درخواست بازگشت وجه مشخص نیست');
         });
     }
 
-    async function submitReceipt(file) {
-        if (busy || !file) return;
-        busy = true;
-        hapticImpact('medium');
-        const $button = view.querySelector('#tpc-receipt');
-        const $label = view.querySelector('#tpc-receipt-label');
-        const oldLabel = $label ? $label.textContent : '';
-        if ($button) $button.disabled = true;
-        if ($label) $label.textContent = 'در حال ارسال…';
-        try {
-            const fd = new FormData();
-            fd.append('order_id', orderId);
-            fd.append('file', file, file.name);
-            const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-            const res = await fetch(`${apiUrl}/miniapp.php?actions=tonpay_custom_receipt`, {
+    function requireView(result) {
+        if (result?.view?.order_id !== orderId) throw new Error('Payment response does not match');
+        return result;
+    }
+
+    function submitReceipt(control, file) {
+        void gateway.command(control, async context => {
+            const body = new FormData();
+            body.append('order_id', orderId);
+            body.append('file', file, file.name);
+            const apiUrl = window.__APP_CONFIG__?.apiUrl || '/api';
+            const response = await fetch(`${apiUrl}/miniapp.php?actions=tonpay_custom_receipt`, {
                 method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + (getToken() || ''), 'Accept': 'application/json' },
-                body: fd,
+                headers: { Authorization: `Bearer ${context.session.token}`, Accept: 'application/json' },
+                body,
             });
-            let envelope = null;
-            try { envelope = await res.json(); } catch (_) {}
-            if (!res.ok || !envelope || !envelope.status) {
-                throw new Error((envelope && envelope.msg) || `ارسال ناموفق بود (${res.status})`);
-            }
+            const envelope = await response.json();
+            if (!response.ok || envelope?.status !== true) throw new Error('Receipt outcome unavailable');
+            return requireView(envelope.obj);
+        }, result => {
+            applyView(result.view, true);
             hapticNotify('success');
-            toast((envelope.obj && envelope.obj.message) || 'رسید با موفقیت ارسال شد', 'success', 4500);
-            if (envelope.obj && envelope.obj.view) applyView(envelope.obj.view, true);
-        } catch (err) {
-            hapticNotify('error');
-            toast(err.message || 'ارسال رسید ناموفق بود', 'error', 5000);
-            if ($button) $button.disabled = false;
-            if ($label) $label.textContent = oldLabel;
-            await poll();
-        } finally {
-            busy = false;
-        }
+            toast(result.message || 'رسید برای بررسی ارسال شد', 'success', 4500);
+        }, 'نتیجهٔ ارسال رسید مشخص نیست');
     }
 
     function signatureOf(v) {
@@ -397,11 +369,10 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     }
 
     function applyView(v, force) {
-        if (!v || stopped) return;
+        if (v?.order_id !== orderId || stopped || !gateway.current()) return;
         const prevPhase = data ? data.phase : '';
         offsetSec = Number(v.now || 0) - Math.floor(Date.now() / 1000);
         data = v;
-        refreshedAtZero = false;
         if (v.phase === 'paid') {
             finishPaid();
             return;
@@ -418,98 +389,32 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     }
 
     async function poll() {
-        if (polling || stopped) return;
+        if (polling || stopped || gateway.busy() || !gateway.current()) return;
         polling = true;
         try {
-            const res = await call('tonpay_custom_view', { params: { order_id: orderId } });
-            if (res && res.obj && res.obj.view) applyView(res.obj.view, false);
-        } catch (err) {
-            console.warn('[tonpay-custom] poll failed', err);
+            const response = await gateway.read('tonpay_custom_view');
+            if (response?.view?.order_id === orderId) applyView(response.view, false);
+            else if (response) gateway.recover('اطلاعات این پرداخت دریافت نشد');
+        } catch (_) {
+            if (gateway.current()) {
+                const status = view.querySelector('#tpc-status-text');
+                if (status) status.textContent = 'وضعیت تازه دریافت نشد. پیگیری ادامه دارد.';
+            }
         } finally {
             polling = false;
         }
     }
 
-    function renderDone(statusObj) {
-        const credited = fmtNum((statusObj && statusObj.amount) || (data && data.request_amount) || 0);
-        view.innerHTML = frame(`
-            <div class="payment-outcome" data-outcome="success">
-                <div style="font-size:42px;line-height:1;color:var(--green);margin:4px 0 10px">${icon('checkCircle', 'class="ico ico-xxl ico-success"')}</div>
-                <h2 style="margin:6px 0;font-size:18px">پرداخت با موفقیت تأیید شد</h2>
-                <p class="muted">${mode === 'direct_buy' ? 'اشتراک شما فعال شد.' : `مبلغ ${credited} تومان به کیف پول شما اضافه شد.`}</p>
-                <div class="kv mt-md"><span class="kv-label">کد پیگیری</span><span class="kv-value mono gold">${escapeHtml(orderId)}</span></div>
-                <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                    <a href="#/account" class="btn btn-primary btn-block" style="flex:1">حساب من</a>
-                    <a href="#/buy" class="btn btn-ghost btn-block" style="flex:1">خرید اشتراک</a>
-                </div>
-            </div>`);
-    }
-
-    function renderPendingFulfillment(statusObj) {
-        const credited = fmtNum((statusObj && statusObj.amount) || (data && data.request_amount) || 0);
-        view.innerHTML = frame(`
-            <div style="text-align:center;padding:10px 0">
-                <div style="font-size:42px;line-height:1;color:var(--yellow);margin:4px 0 10px">${icon('hourglass', 'class="ico ico-xxl ico-warn"')}</div>
-                <h2 style="margin:6px 0;font-size:18px">پرداخت تأیید شد</h2>
-                <p class="muted">${mode === 'direct_buy' ? 'اشتراک شما در حال آماده‌سازی است و هنوز فعال‌شدن آن تأیید نشده است. نتیجه نهایی در بخش سفارش‌های شما نمایش داده می‌شود.' : `مبلغ ${credited} تومان به کیف پول شما اضافه شد.`}</p>
-                <div class="kv mt-md"><span class="kv-label">کد پیگیری</span><span class="kv-value mono gold">${escapeHtml(orderId)}</span></div>
-                <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                    <a href="#/account" class="btn btn-primary btn-block" style="flex:1">حساب من</a>
-                    <a href="#/buy" class="btn btn-ghost btn-block" style="flex:1">خرید اشتراک</a>
-                </div>
-            </div>`);
-    }
-
-    async function finishPaid() {
-        if (finishing) return;
+    function finishPaid() {
+        if (finishing || !gateway.current()) return;
         finishing = true;
         cleanup();
-        hapticNotify('success');
-        view.innerHTML = frame(`
-            <div style="text-align:center;padding:14px 0">
-                ${icon('hourglass', 'class="ico ico-xxl ico-accent"')}
-                <h2 style="margin:10px 0 4px;font-size:18px">پرداخت شما تأیید شد</h2>
-                <p class="muted" style="font-size:13px">${mode === 'direct_buy' ? 'در حال بررسی آماده‌سازی سرویس…' : 'در حال نهایی‌سازی…'}</p>
-            </div>`);
-        let statusObj = {};
-        for (let i = 0; i < SERVICE_READY_MAX_TRIES; i++) {
-            try {
-                const res = await call('payment_status', { params: { order_id: orderId } });
-                statusObj = (res && res.obj) || {};
-            } catch (_) {}
-            if (mode !== 'direct_buy' || statusObj.is_service_ready) break;
-            await new Promise((r) => setTimeout(r, SERVICE_READY_POLL_MS));
-        }
-        const serviceReady = mode !== 'direct_buy' || !!statusObj.is_service_ready;
-        if (typeof onSuccess === 'function') {
-            onSuccess(statusObj, { serviceReady });
-            return;
-        }
-        if (mode === 'direct_buy' && (!statusObj.is_service_ready || !statusObj.service)) {
-            renderPendingFulfillment(statusObj);
-            return;
-        }
-        if (statusObj.is_service_ready && statusObj.service) {
-            try {
-                const mod = await import('./service-success.js');
-                if (mod && typeof mod.renderServiceSuccess === 'function') {
-                    mod.renderServiceSuccess(view, { order_id: statusObj.order_id, service: statusObj.service }, {
-                        productName: statusObj.service.product_name || '',
-                        panelName: statusObj.service.panel_name || '',
-                    });
-                    return;
-                }
-            } catch (_) {}
-        }
-        if (!serviceReady) {
-            renderPendingFulfillment(statusObj);
-            return;
-        }
-        renderDone(statusObj);
+        view.innerHTML = frame('<div class="empty" role="status"><h2>پرداخت ثبت شد</h2><p>نتیجهٔ اجرای سفارش در حال بررسی است.</p></div>');
+        void gateway.settle(mode === 'recharge' ? 1 : SERVICE_READY_MAX_TRIES, SERVICE_READY_POLL_MS);
     }
 
     function finishFail(v) {
-        if (finishing) return;
+        if (finishing || !gateway.current()) return;
         finishing = true;
         cleanup();
         hapticNotify('error');
@@ -543,12 +448,13 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     }
 
     function tick() {
-        if (stopped || !data) return;
+        if (stopped || !data || !gateway.current() || gateway.busy()) return;
         view.querySelectorAll('#tpc-timer, #tpc-expiry-timer').forEach($timer => {
-            const left = remaining(Number($timer.getAttribute('data-target')));
+            const target = Number($timer.getAttribute('data-target'));
+            const left = remaining(target);
             $timer.textContent = fmtClock(left);
-            if (left <= 0 && !refreshedAtZero) {
-                refreshedAtZero = true;
+            if (left <= 0 && !refreshedDeadlines.has(target)) {
+                refreshedDeadlines.add(target);
                 poll();
             }
         });
@@ -566,7 +472,7 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     }
 
     function onVisibility() {
-        if (stopped) return;
+        if (stopped || !gateway.current()) return;
         if (document.visibilityState === 'visible') poll();
     }
 
@@ -577,10 +483,12 @@ export function startTonpayCustom(view, orderId, opts = {}) {
     } else {
         view.innerHTML = frame('<div class="empty"><p class="muted">در حال دریافت اطلاعات پرداخت…</p></div>');
     }
+    if (stopped) return cleanup;
     poll();
     pollTimer = setInterval(poll, POLL_INTERVAL_MS);
     tickTimer = setInterval(tick, 1000);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('hashchange', cleanup);
 
     return cleanup;
 }

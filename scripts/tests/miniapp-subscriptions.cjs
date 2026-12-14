@@ -19,6 +19,7 @@ const { testSubscriptionTimeEvidence } = require('./exp-040-subscription-time-ev
 const { testCustomerJourney } = require('./exp-043-customer-journey.cjs');
 const { testResumedPaymentJourney } = require('./exp-044-resumed-payment-journey.cjs');
 const { testVerifiedCardRecovery } = require('./exp-045-verified-card-recovery.cjs');
+const { testSpecializedGatewayRecovery } = require('./exp-046-specialized-gateway-recovery.cjs');
 
 // Keep the admitted detail/action suite's fixed Rebecca time vector positive when it
 // intercepts the HTTP response itself. EXP-040 exercises the real absence contract separately.
@@ -1558,6 +1559,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP046_GATEWAY_ONLY) {
+            await testSpecializedGatewayRecovery(browser, origin, process.env.EXP046_GATEWAY_ONLY === 'baseline');
+            return;
+        }
         if (process.env.EXP045_CARD_ONLY) {
             await testVerifiedCardRecovery(browser, origin, process.env.EXP045_CARD_ONLY === 'baseline');
             return;
@@ -1816,6 +1821,7 @@ async function captureExperience(browser, origin, folder) {
         await testCustomerJourney(browser, origin);
         await testResumedPaymentJourney(browser, origin);
         await testVerifiedCardRecovery(browser, origin);
+        await testSpecializedGatewayRecovery(browser, origin);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();

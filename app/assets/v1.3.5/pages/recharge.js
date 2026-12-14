@@ -3,7 +3,7 @@ import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, fmtPrice, skeletonList, toast, wireAmountInput, amountValue } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, isDesktopPlatform } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { paymentContext, paymentOrderId, showRecovery, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { paymentContext, paymentOrderId, showRecovery, showVerifyPending, isSpecializedPayment, mountSpecializedPayment } from '../card-verify.js?v=0.0.9';
 import { handleInitResult as showCardInstructions } from '../payment-ui.js?v=0.0.77';
 
 function iconForMethod(m) {
@@ -272,14 +272,18 @@ function renderCryptoOfflineForm(view, limits, randomWallet) {
     const $amtWrap = $host.querySelector('#crypto-amount-wrap');
     wireAmountInput($amt);
     wirePresetAmountGrid($host, randomWallet, $amt, $amtWrap);
+    const context = paymentContext($btn);
     $btn.addEventListener('click', async () => {
+        if ($btn.disabled || !context.current()) return;
         const amount = parseInt(amountValue($amt) || '0', 10);
         if (!amount || amount < limits.min || amount > limits.max) {
             toast(`مبلغ باید بین ${fmtNum(limits.min)} و ${fmtNum(limits.max)} باشد`, 'warn', 4000);
             return;
         }
+        $btn.disabled = true;
         try {
-            const mod = await import( './crypto-offline.js?v=6');
+            const mod = await import( './crypto-offline.js?v=7');
+            if (!context.current()) return;
             if (mod && typeof mod.renderCryptoOffline === 'function') {
                 mod.renderCryptoOffline(view, {
                     amount,
@@ -290,6 +294,8 @@ function renderCryptoOfflineForm(view, limits, randomWallet) {
         } catch (loadErr) {
             console.warn('[recharge] crypto-offline import failed', loadErr);
         }
+        if (!context.current()) return;
+        $btn.disabled = false;
         toast('فلوی ارز آفلاین در دسترس نیست', 'error', 4000);
     });
 }
@@ -434,6 +440,15 @@ function renderForm(view, methodId, method, limits, randomWallet, charge) {
                 showRecovery($result, '', 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را از حساب بررسی کنید.');
                 return;
             }
+            if (isSpecializedPayment(obj)) {
+                const orderId = paymentOrderId(obj.order_id);
+                if (!orderId) {
+                    showRecovery($result, '', 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را از حساب بررسی کنید.');
+                    return;
+                }
+                await mountSpecializedPayment(view, obj, 'recharge', context);
+                return;
+            }
             release();
             handleInitResult(view, methodId, obj);
         } catch (err) {
@@ -507,18 +522,6 @@ function handleInitResult(view, methodId, obj) {
         return;
     }
 
-    if (obj.kind === 'tonpay_custom') {
-        if ($form) $form.innerHTML = '';
-        startTonpayCustomForRecharge(view, obj);
-        return;
-    }
-
-    if (obj.kind === 'atlaspay_custom') {
-        if ($form) $form.innerHTML = '';
-        startAtlaspayCustomForRecharge(view, obj);
-        return;
-    }
-
     if (obj.kind === 'carttocart') {
         showCardInstructions(view, methodId, obj, { flow: 'recharge' });
         return;
@@ -567,32 +570,6 @@ function openLink(url, opts) {
         tg.openLink(u);
     } else {
         window.open(u, '_blank', 'noopener');
-    }
-}
-
-async function startTonpayCustomForRecharge(view, obj) {
-    try {
-        const mod = await import('./tonpay-custom.js?v=0.0.11');
-        mod.startTonpayCustom(view, String(obj.order_id || ''), {
-            mode: 'recharge',
-            initialView: obj.view || null,
-        });
-    } catch (err) {
-        console.warn('[recharge] tonpay-custom load failed', err);
-        toast('بارگذاری صفحه پرداخت ناموفق بود. صفحه را رفرش کنید.', 'error', 4000);
-    }
-}
-
-async function startAtlaspayCustomForRecharge(view, obj) {
-    try {
-        const mod = await import('./atlaspay-custom.js?v=0.0.4');
-        mod.startAtlaspayCustom(view, String(obj.order_id || ''), {
-            mode: 'recharge',
-            initialView: obj.view || null,
-        });
-    } catch (err) {
-        console.warn('[recharge] atlaspay-custom load failed', err);
-        toast('بارگذاری صفحه پرداخت ناموفق بود. صفحه را رفرش کنید.', 'error', 4000);
     }
 }
 

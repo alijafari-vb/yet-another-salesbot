@@ -139,7 +139,7 @@ function renderAccount($body, info) {
 
         <section class="account-pending-section journey-panel" aria-labelledby="account-pending-title">
             <h2 id="account-pending-title" tabindex="-1">پیگیری پرداخت‌ها</h2>
-            <p class="account-pending-note">این فهرست تا سقف ۳۰ مورد از پاسخ فعلی را نشان می‌دهد. در جزئیات، وضعیت پرداخت و نتیجهٔ اجرای سفارش جدا هستند.</p>
+            <p class="account-pending-note">این فهرست تا سقف ۳۰ مورد از پاسخ فعلی را نشان می‌دهد. برای پیگیری، پرداخت را با شناسهٔ خودش باز کنید یا تاریخچهٔ تراکنش‌ها را ببینید.</p>
             <p class="account-pending-status" role="status">در حال آماده‌سازی پیگیری پرداخت‌ها…</p>
             <div class="account-pending-results" aria-busy="false"></div>
             <button type="button" class="btn btn-ghost account-pending-retry" hidden>${icon('refresh')} تلاش مجدد دریافت پرداخت‌ها</button>
