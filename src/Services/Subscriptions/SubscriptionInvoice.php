@@ -312,27 +312,98 @@ final class SubscriptionInvoice
     /** Observe and store the same by-ID result under one writer lease. */
     public static function observeStagedSnapshot(PDO $pdo, array $invoice, RebeccaAccountClaims $claim): ?array
     {
-        return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $invoice, $claim): ?array {
-            if ($current['Status'] !== $invoice['Status'] || self::stagedPending($pdo, $current) !== null) {
+        return self::observeStaged($pdo, $invoice, $claim, false, false)['live'] ?? null;
+    }
+
+    public static function usesStagedPresentation(PDO $pdo, array $invoice, array $panel): bool
+    {
+        try {
+            return self::presentationClaim($pdo, $invoice, $panel) !== null;
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
+    public static function stagedQueueSummary(PDO $pdo, array $invoice): ?array
+    {
+        try {
+            return ReservationStore::withExistingSchema($pdo, static function () use ($pdo, $invoice): ?array {
+                $summary = \Faoxima\Services\Renewal\ReservationOrders::reservationSummaryForService(
+                    $pdo, $invoice['username'], $invoice['Service_location'], (string) $invoice['id_invoice']
+                );
+                if ($summary === null) {
+                    return null;
+                }
+                $read = $pdo->prepare('SELECT 1 FROM queued_renewal WHERE id=? AND BINARY id_invoice=? AND BINARY id_user=?
+                    AND BINARY name_panel=? AND BINARY username=?');
+                $read->execute([$summary['id'], $invoice['id_invoice'], $invoice['id_user'], $invoice['Service_location'], $invoice['username']]);
+                return $read->fetchColumn() === false ? null : $summary;
+            });
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** A null result selects the legacy route. A staged failure only carries freshly scoped local state. */
+    public static function stagedPresentation(PDO $pdo, array $invoice, array $panel, bool $usageOnly = false): ?array
+    {
+        try {
+            $claim = self::presentationClaim($pdo, $invoice, $panel);
+            if ($claim === null) {
+                return null;
+            }
+            $answer = self::observeStaged($pdo, $invoice, $claim, true, $usageOnly);
+            if ($answer !== null) {
+                return $answer;
+            }
+        } catch (\Throwable) {
+            // Disable remote output when the current identity or lease cannot be established.
+        }
+        $local = self::find($pdo, (string) $invoice['id_user'], $invoice['username'], (string) $invoice['id_invoice']);
+        return ['live' => null, 'invoice_status' => ($local['Service_location'] ?? null) === $invoice['Service_location']
+            && (string) $local['id_user'] === (string) $invoice['id_user']
+            ? $local['Status'] : null];
+    }
+
+    private static function presentationClaim(PDO $pdo, array $invoice, array $panel): ?RebeccaAccountClaims
+    {
+        if (($panel['type'] ?? '') !== 'rebecca' && ServiceSearch::cachedPanelUserId($invoice) === null
+            && !RebeccaAccountClaims::hasPresentationProof($invoice)) {
+            return null;
+        }
+        return RebeccaAccountClaims::forInvoice($pdo, $invoice);
+    }
+
+    private static function observeStaged(PDO $pdo, array $invoice, RebeccaAccountClaims $claim, bool $presentation, bool $usageOnly): ?array
+    {
+        return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $invoice, $claim, $presentation, $usageOnly): ?array {
+            if ($current['Status'] !== $invoice['Status'] || self::stagedPending($pdo, $current) !== null
+                || ($presentation && ($current['subscription_token'] ?? null) !== ($invoice['subscription_token'] ?? null))) {
                 return null;
             }
             $proof = $claim->invoiceEvidence($current);
-            $live = $claim->invoiceUser($current);
+            $live = $presentation ? $claim->presentationUser($current) : $claim->invoiceUser($current);
             if (($live['paused_by'] ?? '') === 'credit') {
-                return $live;
+                return $presentation ? null : ['live' => $live, 'invoice_status' => $current['Status']];
             }
             $claim->requireInvoiceWriter($current, $lease, $proof);
             $live['expire'] ??= 0;
             $live['data_limit'] ??= 0;
             $live['data_limit_reset'] = $live['data_limit_reset_strategy'] ?? null;
             $live['status'] = SubscriptionStatus::providerState($live, time());
-            $expected = SubscriptionStatus::observed($current['Status'], $live['status']);
-            return self::storePanelSnapshot($pdo, $current, $live, false, false) === $expected ? $live : null;
+            $preserveStatus = $usageOnly && !in_array($current['Status'], ['send_on_hold','on_hold'], true);
+            $cached = array_intersect_key($live, array_flip(['status','panel_user_id','username','expire','used_traffic','data_limit',
+                'online_at','on_hold_expire_duration','data_limit_reset','subscription_url','links','ip_limit','rebecca_refund_evidence']));
+            $cached['_rebecca_invoice_binding'] = $proof['binding'];
+            $saved = self::storePanelSnapshot($pdo, $current, $cached, false, $preserveStatus, $matched);
+            return $matched ? ['live' => $live, 'invoice_status' => $saved] : null;
         });
     }
 
-    private static function storePanelSnapshot(PDO $pdo, array $invoice, array $panelData, bool $usageOnly, bool $preserveStatus): string
+    private static function storePanelSnapshot(PDO $pdo, array $invoice, array $panelData, bool $usageOnly, bool $preserveStatus,
+        ?bool &$matched = null): string
     {
+        $matched = false;
         $current = $invoice['Status'];
         if (($panelData['username'] ?? $invoice['username']) !== $invoice['username']
             || !isset($panelData['status']) || $panelData['status'] === 'Unsuccessful') {
@@ -351,6 +422,7 @@ final class SubscriptionInvoice
         if ($usageOnly) {
             $panelData = array_intersect_key($panelData, array_flip([
                 'status', 'panel_user_id', 'username', 'expire', 'used_traffic', 'data_limit', 'online_at', 'on_hold_expire_duration',
+                '_rebecca_invoice_binding',
             ])) + $cached;
         }
         unset($panelData['admin_missing_at']);
@@ -387,8 +459,15 @@ final class SubscriptionInvoice
             $stmt->execute($params);
         }
         if ($stmt->rowCount() > 0) {
+            $matched = true;
             \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $invoice['id_invoice']);
             return $status;
+        }
+        if (isset($panelData['_rebecca_invoice_binding']) && $status === $current && $json === ($invoice['user_info'] ?? null)) {
+            // MySQL reports no changed rows for an identical observation. Verify that its original CAS still matches.
+            $read = $pdo->prepare("SELECT 1 FROM invoice WHERE $where");
+            $read->execute(array_slice($params, 2));
+            $matched = $read->fetchColumn() !== false;
         }
         return $current;
     }

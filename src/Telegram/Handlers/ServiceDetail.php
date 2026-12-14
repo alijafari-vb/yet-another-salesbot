@@ -72,7 +72,10 @@ final class ServiceDetail
                     }
                     return;
                 }
-                if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails') && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, null, $nameloc_qv)) {
+                $panel_qv = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc_qv['Service_location'], "select");
+                $stagedQuickView = SubscriptionInvoice::usesStagedPresentation($pdo, $nameloc_qv, is_array($panel_qv) ? $panel_qv : []);
+                if (!$stagedQuickView && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmMaybeShowStockInvoiceDetails')
+                    && \Faoxima\Services\Fulfillment\StockPresentation::nmMaybeShowStockInvoiceDetails($from_id, null, $nameloc_qv)) {
                     if (isset($callback_query_id)) telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'cache_time' => 1]);
                     \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                     return;
@@ -82,9 +85,9 @@ final class ServiceDetail
                     \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                     return;
                 }
-                $panel_qv = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc_qv['Service_location'], "select");
                 $cardPath_qv = null;
-                if (is_array($panel_qv) && method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_renderInfoCardForInvoice')) {
+                if (!$stagedQuickView && is_array($panel_qv)
+                    && method_exists(\Faoxima\Telegram\Support\InfoCards::class, 'nm_renderInfoCardForInvoice')) {
                     $cardPath_qv = \Faoxima\Telegram\Support\InfoCards::nm_renderInfoCardForInvoice($panel_qv, $nameloc_qv['username'], $nameloc_qv['id_invoice'], $from_id);
                 }
                 if ($cardPath_qv !== null && is_file($cardPath_qv)) {
@@ -222,10 +225,16 @@ final class ServiceDetail
             if (is_array($marzban) && isset($marzban['name_panel']) && $marzban['name_panel'] != null) {
                 \Faoxima\Core\Database\Db::update("user", "Processing_value_four", $marzban['name_panel'], "id", $from_id);
             }
-            $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'], 'links', (string) $nameloc['id_invoice']);
+            $staged = SubscriptionInvoice::stagedPresentation($pdo, $nameloc, is_array($marzban) ? $marzban : []);
+            $DataUserOut = $staged === null
+                ? $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username'], 'links', (string) $nameloc['id_invoice'])
+                : $staged['live'];
             $isRebecca = ($marzban['type'] ?? '') === 'rebecca';
-            $panelUserId = $isRebecca ? ServiceSearch::cachedPanelUserId($nameloc) : null;
-            if (is_array($DataUserOut) && isset($DataUserOut['status']) && $DataUserOut['status'] !== 'Unsuccessful') {
+            $panelUserId = $staged === null && $isRebecca ? ServiceSearch::cachedPanelUserId($nameloc) : ($DataUserOut['panel_user_id'] ?? null);
+            if ($staged !== null && $staged['invoice_status'] !== null) {
+                $nameloc['Status'] = $staged['invoice_status'];
+            }
+            if ($staged === null && is_array($DataUserOut) && isset($DataUserOut['status']) && $DataUserOut['status'] !== 'Unsuccessful') {
                 if ($isRebecca) {
                     $panelUserId = ServiceSearch::detailPanelUserId($pdo, $nameloc, $DataUserOut['panel_user_id'] ?? null);
                 }
@@ -248,6 +257,17 @@ final class ServiceDetail
                 $message = $notFound
                     ? 'اشتراک در پنل پیدا نشد. دوباره تلاش کنید یا شمارهٔ سفارش را به پشتیبانی بدهید.'
                     : 'ارتباط با پنل اشتراک برقرار نشد. چند لحظه بعد دوباره تلاش کنید.';
+                if ($staged !== null && $staged['invoice_status'] !== null) {
+                    $state = match ($staged['invoice_status']) {
+                        'sendedwarn' => 'active', 'disablebyadmin' => 'disabled', 'send_on_hold' => 'on_hold',
+                        'end_of_time' => 'expired', 'end_of_volume' => 'limited',
+                        default => $staged['invoice_status'],
+                    };
+                    $localStatus = $textbotlang['users']['stateus'][$state] ?? null;
+                    if ($localStatus !== null) {
+                        $message .= "\nآخرین وضعیت ثبت‌شده: " . $localStatus;
+                    }
+                }
                 sendmessage($from_id, $message, $retry, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
@@ -311,7 +331,7 @@ final class ServiceDetail
                 $day .= " دیگر";
             }
 
-            if ($DataUserOut['sub_updated_at'] !== null) {
+            if (($DataUserOut['sub_updated_at'] ?? null) !== null) {
                 $sub_updated = $DataUserOut['sub_updated_at'];
                 $dateTime = new DateTime($sub_updated, new DateTimeZone('UTC'));
                 $dateTime->setTimezone(new DateTimeZone('Asia/Tehran'));
@@ -600,7 +620,7 @@ $nameconfig";
                 $subClientLine = $subLastUserAgent !== '' && strcasecmp($subLastUserAgent, 'Faoxima-Mini/1.0') !== 0
                     ? \Faoxima\Telegram\Support\MessageTemplates::get('service_info_client_line', ['client' => $subLastUserAgent])
                     : '';
-                if ($DataUserOut['sub_updated_at'] !== null) {
+                if (($DataUserOut['sub_updated_at'] ?? null) !== null) {
                     $textconnect = \Faoxima\Telegram\Support\MessageTemplates::get('service_info_connect_sub', [], ['last_online' => $lastonline, 'last_update' => $lastupdate, 'client_line' => $subClientLine]);
                 } elseif ($marzban['type'] == "WGDashboard") {
                     $textconnect = "";
@@ -633,7 +653,8 @@ $nameconfig";
                 $textinfo_tpl = SubscriptionText::template($textinfo_tpl);
                 $textinfo = strtr($textinfo_tpl, $textinfo_replacements);
                 $textinfo = "$textinfo\n$userpassword\n$nameconfig\n\n$textconnect\n\n$rwChangelinkHint";
-                $rxReservationSummary = is_callable([\Faoxima\Services\Renewal\ReservationOrders::class, 'reservationSummaryForService']) ? \Faoxima\Services\Renewal\ReservationOrders::reservationSummaryForService($pdo, (string) $nameloc['username'], (string) $nameloc['Service_location'], (string) $nameloc['id_invoice']) : null;
+                $rxReservationSummary = $staged !== null ? SubscriptionInvoice::stagedQueueSummary($pdo, $nameloc)
+                    : \Faoxima\Services\Renewal\ReservationOrders::reservationSummaryForService($pdo, (string) $nameloc['username'], (string) $nameloc['Service_location'], (string) $nameloc['id_invoice']);
                 if (is_array($rxReservationSummary)) {
                     $textinfo .= "\n\n" . htmlspecialchars((string) $rxReservationSummary['text'], ENT_QUOTES, 'UTF-8');
                 }
@@ -712,8 +733,8 @@ $nameconfig";
                     $rebeccaIpLimitConfigured = intval($nameloc['ip_limit'] ?? 0);
                     $rebeccaIpLimitText = $rebeccaIpLimitConfigured > 0 ? \Faoxima\Telegram\Support\MessageTemplates::get('service_info_user_count', ['count' => $rebeccaIpLimitConfigured]) : \Faoxima\Telegram\Support\MessageTemplates::plain('service_unlimited');
                     $textinfo .= "\n" . \Faoxima\Telegram\Support\MessageTemplates::get('service_info_line_user_limit', [], ['limit' => $rebeccaIpLimitText]);
-                    $rebeccaInsightsAllowed = !method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaAccessInsightsPermissionStatus')
-                        || (\Faoxima\Services\Panels\Drivers\Rebecca::rebeccaAccessInsightsPermissionStatus($marzban['name_panel'])['status'] ?? false) === true;
+                    $rebeccaInsightsAllowed = $staged === null && (!method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaAccessInsightsPermissionStatus')
+                        || (\Faoxima\Services\Panels\Drivers\Rebecca::rebeccaAccessInsightsPermissionStatus($marzban['name_panel'])['status'] ?? false) === true);
                     if ($rebeccaInsightsAllowed && method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaClientIpSummary')) {
                         $rebeccaIpSummary = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaClientIpSummary($marzban['name_panel'], $DataUserOut['username'] ?? '');
                         if (!empty($rebeccaIpSummary['status']) && method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_cap_ip_summary')) {

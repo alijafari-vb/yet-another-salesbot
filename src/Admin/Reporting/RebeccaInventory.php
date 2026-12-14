@@ -70,34 +70,83 @@ final class RebeccaInventory
         return is_string($value) && preg_match('/\A[A-Za-z0-9._-]{1,200}\z/', $value) === 1;
     }
 
+    /** Link from an already authorized manual order or debtor dossier. No provider lookup. */
+    public static function manualReviewUrl(PDO $pdo, string $reference): ?string
+    {
+        if (!ManualSales::validId($reference)) return null;
+        $rows = self::select($pdo, "SELECT m.panel_code, m.panel_name FROM admin_manual_sale m
+            JOIN marzban_panel p ON LOWER(p.code_panel)=LOWER(m.panel_code) AND p.type='rebecca' AND p.status='active'
+            WHERE m.id=? LIMIT 2", [$reference]);
+        $code = $rows[0]['panel_code'] ?? '';
+        if (count($rows) !== 1 || !Rebecca::validInventoryPanelCode($code)) return null;
+        $panel = Rebecca::rebeccaInventoryScope($pdo, $code);
+        return $panel !== null && $panel['panel_name'] === $rows[0]['panel_name']
+            ? self::reviewUrl($code, 'manual', $reference) : null;
+    }
+
+    public static function reviewUrl(string $code, string $kind, string $reference): string
+    {
+        return 'rebecca_inventory.php?' . http_build_query(['view' => 'claims', 'panel' => $code, 'source' => $kind, 'reference' => $reference]);
+    }
+
+    /** Match the existing ServiceSearch exact order syntax so a link cannot fall back to a text search. */
+    public static function invoiceDocument(string $reference): ?string
+    {
+        return preg_match('/\A[A-Za-z0-9_-]{1,200}\z/', $reference) === 1
+            ? 'invoice.php?q=' . rawurlencode('order:' . $reference) : null;
+    }
+
+    /** Most recent local orders for one exact subscription and panel, with no names or delivery data. */
+    public static function accountOrders(PDO $pdo, string $code, string $name, string $subscription): array
+    {
+        $rows = self::select($pdo, "SELECT id, order_kind, state, CAST(amount AS CHAR) AS amount, CAST(paid_at AS CHAR) AS paid_at
+            FROM admin_manual_sale WHERE subscription_id=? AND BINARY panel_code=? AND BINARY panel_name=?
+            ORDER BY created_at DESC, id LIMIT 9", [$subscription, $code, $name]);
+        $orders = [];
+        foreach (array_slice($rows, 0, 8) as $row) {
+            if (!ManualSales::validId($row['id'])) continue;
+            $orders[] = ['reference' => $row['id'], 'phase' => self::recordedState($row['state']),
+                'amount' => self::recordedAmount($row['amount']), 'paid_at' => $row['paid_at'],
+                'kind' => self::recordedState($row['order_kind']), 'href' => self::reviewUrl($code, 'manual', $row['id'])];
+        }
+        return ['rows' => $orders, 'more' => count($rows) > 8];
+    }
+
     /** Existing order evidence on precisely the requested panel. Amounts are read as decimal text. */
     public static function orderEvidence(PDO $pdo, string $code, string $name, string $kind, string $reference): array
     {
         if ($kind === 'invoice') {
-            $row = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . ', price_product FROM invoice
-                WHERE id_invoice=? AND BINARY id_invoice=BINARY ? LIMIT 2', [$reference, $reference])[0] ?? null;
-            if ($row === null) return ['state' => 'absent'];
+            $rows = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . ', price_product FROM invoice
+                WHERE id_invoice=? AND BINARY id_invoice=BINARY ? LIMIT 2', [$reference, $reference]);
+            if ($rows === []) return ['state' => 'absent'];
+            if (count($rows) !== 1) return ['state' => 'conflict'];
+            $row = $rows[0];
             if ($row['Service_location'] !== $name) return ['state' => 'scope_mismatch'];
             $provider = Rebecca::canonicalUserId($row['provider_id']);
-            $valid = $provider !== null && self::claimOwnerMatches($row, $kind, $code, $name, $provider);
+            $valid = $provider !== null && self::validLocalRecord($row, $kind, $code, $name, $provider);
             return ['state' => 'found', 'reference' => $reference, 'kind' => $kind, 'phase' => self::recordedState($row['Status']),
                 'amount' => self::recordedAmount($row['price_product']), 'paid_at' => null, 'subscription_id' => null,
-                'invoice_id' => $row['bottype'] === ManualSales::INVOICE_TYPE ? null : $reference,
+                'invoice_id' => $row['bottype'] === ManualSales::INVOICE_TYPE ? null : $reference, 'recorded_subscription' => null,
                 'provider_id' => $valid ? $provider : null];
         }
 
         $row = self::select($pdo, 'SELECT m.panel_code AS order_code, m.panel_name AS order_panel, m.state, CAST(m.amount AS CHAR) AS amount,
-            CAST(m.paid_at AS CHAR) AS paid_at, m.subscription_id, s.id, s.panel_code, s.panel_name, s.provider_id,
+            CAST(m.paid_at AS CHAR) AS paid_at, m.order_kind, m.subscription_id, s.id, s.panel_code, s.panel_name, s.provider_id,
             s.source_invoice, s.identity_hash FROM admin_manual_sale m LEFT JOIN admin_manual_subscription s ON s.id=m.subscription_id
             WHERE m.id=? LIMIT 2', [$reference])[0] ?? null;
         if ($row === null) return ['state' => 'absent'];
         if ($row['order_code'] !== $code || $row['order_panel'] !== $name) return ['state' => 'scope_mismatch'];
         $provider = Rebecca::canonicalUserId($row['provider_id']);
-        $hasSubscription = $row['id'] === $row['subscription_id'] && $row['panel_code'] === $code && $row['panel_name'] === $name;
+        $validSubscription = is_string($row['subscription_id']) && ManualSales::validId($row['subscription_id']);
+        $hasSubscription = $validSubscription && $row['id'] === $row['subscription_id']
+            && $row['panel_code'] === $code && $row['panel_name'] === $name;
         $valid = $hasSubscription && $provider !== null && self::validLocalRecord($row, $kind, $code, $name, $provider);
         return ['state' => 'found', 'reference' => $reference, 'kind' => $kind, 'phase' => self::recordedState($row['state']),
-            'amount' => $row['amount'], 'paid_at' => $row['paid_at'],
+            'amount' => $row['amount'], 'paid_at' => $row['paid_at'], 'order_kind' => self::recordedState($row['order_kind']),
             'subscription_id' => $hasSubscription ? $row['id'] : null,
+            'recorded_subscription' => ($hasSubscription || $row['id'] === null) && $validSubscription
+                ? $row['subscription_id'] : null,
+            'subscription_conflict' => !$hasSubscription && $row['id'] !== null,
             'invoice_id' => $hasSubscription && self::reviewReference($row['source_invoice']) ? $row['source_invoice'] : null,
             'provider_id' => $valid ? $provider : null];
     }
@@ -136,7 +185,7 @@ final class RebeccaInventory
 
     public static function isRetiredPhase(?string $phase): bool
     {
-        return in_array(strtolower($phase ?? ''), ['deleted', 'removebyadmin'], true);
+        return in_array(strtolower($phase ?? ''), ['deleted', 'removebyadmin', 'removedbyadmin', 'removebyuser', 'refunded'], true);
     }
 
     private static function recordedState(mixed $value): ?string
@@ -273,9 +322,7 @@ final class RebeccaInventory
         foreach ($invoices as $row) {
             if ($row['provider_id'] !== $id && ($username === '' || strtolower((string) $row['username']) !== $username)
                 && !in_array($row['id_invoice'], $source, true)) continue;
-            $state = strtolower((string) $row['Status']);
-            $removed = in_array($state, ['removebyadmin', 'deleted'], true);
-            $retired = $retired || $removed;
+            $retired = $retired || self::isRetiredPhase($row['Status']);
             if (!self::validLocalRecord($row, 'invoice', $code, $name, $id)) {
                 $reason ??= 'incomplete_local_evidence';
                 continue;
@@ -321,7 +368,7 @@ final class RebeccaInventory
             && in_array($row['id_type'], ['STRING', 'INTEGER'], true)
             && (in_array($row['name_type'], [null, 'NULL'], true)
                 || ($row['name_type'] === 'STRING' && $row['cached_name'] === $row['username']))
-            && in_array(strtolower((string) $row['Status']), [...self::INVOICE_CURRENT, 'removebyadmin', 'deleted'], true);
+            && (in_array(strtolower((string) $row['Status']), self::INVOICE_CURRENT, true) || self::isRetiredPhase($row['Status']));
     }
 
     private static function validLocalUsername(mixed $name): bool

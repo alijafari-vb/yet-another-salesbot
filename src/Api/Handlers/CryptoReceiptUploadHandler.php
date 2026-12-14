@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Handlers;
 
 use CURLFile;
+use Faoxima\Payments\Crypto\ManualCrypto;
 use Throwable;
 
 final class CryptoReceiptUploadHandler extends \Faoxima\Api\Handlers\BaseHandler
@@ -33,18 +34,15 @@ final class CryptoReceiptUploadHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('photo not accessible on server');
         }
 
-        $payment = \Faoxima\Api\Runtime\Db::fetchOne(
-            "SELECT * FROM Payment_report
-              WHERE id_order = :o AND id_user = :u AND source = 'miniapp'
-              LIMIT 1",
-            [':o' => $orderId, ':u' => (string)$this->user['id']]
-        );
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        $payment = ManualCrypto::findMiniAppInvoice($pdo, $orderId, (string) $this->user['id']);
         if ($payment === null) {
             \Faoxima\Api\Runtime\Response::notFound('Payment not found');
         }
 
         $currency = (string)($payment['crypto_currency'] ?? '');
-        if (!\Faoxima\Payments\Crypto\ManualCrypto::crypto_invoice_is_manual($payment)) {
+        $eligibility = ManualCrypto::miniAppContinuation($payment);
+        if (($payment['Payment_Method'] ?? '') !== ManualCrypto::METHOD || !ManualCrypto::crypto_invoice_is_manual($payment)) {
             \Faoxima\Api\Runtime\Response::fail(422, 'این فاکتور نیاز به آپلود رسید ندارد.');
         }
 
@@ -55,6 +53,9 @@ final class CryptoReceiptUploadHandler extends \Faoxima\Api\Handlers\BaseHandler
         $hash = trim((string)($payment['crypto_tx_hash'] ?? ''));
         if ($hash === '') {
             \Faoxima\Api\Runtime\Response::fail(422, 'ابتدا باید هش تراکنش را ثبت کنید.');
+        }
+        if (!$eligibility['can_upload_receipt']) {
+            \Faoxima\Api\Runtime\Response::fail(409, 'پیش از ارسال رسید، وضعیت همین فاکتور را بررسی کنید.');
         }
 
         global $APIKEY;
@@ -130,12 +131,12 @@ final class CryptoReceiptUploadHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
         try {
-            $pdo = \Faoxima\Api\Runtime\Db::pdo();
             $stmt = $pdo->prepare(
                 "UPDATE Payment_report SET card_photo_file_id = :fid
-                  WHERE id_order = :o AND id_user = :u"
+                  WHERE id = :id AND id_user = :u AND BINARY crypto_tx_hash = :hash
+                    AND (card_photo_file_id IS NULL OR card_photo_file_id = '')"
             );
-            $stmt->execute([':fid' => $receiptFileId, ':o' => $orderId, ':u' => $userId]);
+            $stmt->execute([':fid' => $receiptFileId, ':id' => $payment['id'], ':u' => $userId, ':hash' => $hash]);
         } catch (Throwable $e) {
             \Faoxima\Api\Runtime\Logger::warn('crypto receipt card_photo_file_id save failed', ['err' => $e->getMessage()]);
         }

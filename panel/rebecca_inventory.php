@@ -48,6 +48,20 @@ $claimEvidence = [
     'retired' => 'سابقهٔ بازنشسته',
     'historical' => 'سابقهٔ قدیمی بدون ثبت هویت قابل تطبیق',
 ];
+$effectState = [
+    'observed' => 'ثبت‌شده در دادهٔ محلی', 'absent' => 'رکورد منطبق یافت نشد',
+    'unverified' => 'شواهد ناکافی یا در دسترس نیست', 'conflict' => 'شواهد متعارض',
+    'retired' => 'سابقهٔ بازنشسته', 'pending' => 'تعیین تکلیف نشده',
+    'failed' => 'نتیجهٔ ناموفق ثبت شده', 'received' => 'دریافت ثبت‌شده', 'reversed' => 'دریافت ابطال‌شده',
+];
+$effectLabel = [
+    'manual_payment' => 'ثبت دریافت و ابطال در دفتر دستی', 'manual_order' => 'سفارش‌های باز دفتر دستی',
+    'order_renewal' => 'تمدید همین سفارش', 'renewal' => 'تمدیدهای باز اشتراک', 'rename' => 'تغییر نام اشتراک',
+    'queue' => 'تمدیدهای باز در صف ربات', 'payment' => 'اعمال پرداخت‌های باز ربات', 'refund' => 'درخواست‌های باز بازپرداخت',
+    'paid_renewal' => 'اعمال ثبت‌شدهٔ پرداخت تمدید',
+    'service' => 'عملیات باز خدمات ربات', 'archive' => 'بایگانی سرویس', 'cleanup' => 'پاک‌سازی خودکار',
+];
+$manualKind = ['sale' => 'فروش', 'renew' => 'تمدید', 'debt' => 'ثبت بدهی'];
 $schemaLabel = ['ready' => 'در دسترس', 'absent' => 'نصب نشده', 'incompatible' => 'ساختار ناسازگار', 'partial' => 'ساختار ناقص'];
 $orderPhase = [
     'delivered' => 'تحویل‌شده', 'deleted' => 'حذف‌شده', 'removebyadmin' => 'حذف‌شده به‌دست مدیر',
@@ -174,10 +188,14 @@ $visible = $filter === 'all' ? $rows : array_values(array_filter($rows, static f
 $records = $local['records'] ?? [];
 $visibleRecords = $filter === 'all' ? $records : array_values(array_filter($records, static fn (array $row): bool => $row['state'] === $filter));
 $more = $claims['more'] ?? $local['more'] ?? ($result !== null && $result['offset'] + $result['limit'] < $result['total']);
-$localLinks = static function (array $account): array {
+$localLinks = static function (array $account) use ($url, $panel): array {
     $links = [];
-    if ($account['manual_id'] !== null) $links['پروندهٔ دستی'] = 'manual_sales.php?subscription=' . rawurlencode($account['manual_id']);
-    if ($account['invoice_id'] !== null) $links['سفارش ربات'] = 'invoice.php?q=' . rawurlencode('order:' . $account['invoice_id']);
+    if ($account['review_reason'] !== 'provider_duplicate') {
+        $links['بازبینی هویت و عملیات محلی'] = $url(['view' => 'claims', 'panel' => $panel, 'claim_id' => $account['id']]);
+    }
+    if (RebeccaInventory::reviewReference($account['invoice_id'])) {
+        $links['بازبینی سفارش ربات'] = RebeccaInventory::reviewUrl($panel, 'invoice', $account['invoice_id']);
+    }
     return $links;
 };
 ?>
@@ -338,6 +356,7 @@ $localLinks = static function (array $account): array {
                 <dt>شناسهٔ ربکا</dt><dd><bdi class="inventory-id"><?= $esc($account['id']) ?></bdi></dd>
                 <dt>وضعیت در ربکا</dt><dd><?= $esc($statusText[$account['status']]) ?></dd>
                 <dt>وضعیت اتصال</dt><dd><?= $esc(RebeccaInventory::CLASSIFICATIONS[$account['classification']]) ?></dd>
+                <?php if ($account['manual_id'] !== null): ?><dt>مرجع اشتراک دستی</dt><dd><bdi><?= $esc($account['manual_id']) ?></bdi></dd><?php endif; ?>
                 <?php if ($account['review_reason'] !== null): ?><dt>دلیل بازبینی</dt>
                     <dd><?= $esc(RebeccaInventory::REVIEW_REASONS[$account['review_reason']]) ?></dd><?php endif; ?>
             </dl>
@@ -382,9 +401,65 @@ $localLinks = static function (array $account): array {
                     </div><?php endif; ?>
                 </section>
             <?php elseif ($order !== null): ?>
-                <p class="aw-notice"><?= $order['state'] === 'absent' ? 'سفارش با این مرجع یافت نشد.' : $esc($claimEvidence['scope_mismatch']) ?></p>
-            <?php elseif ($claims['schema'] === 'ready' && $claims['rows'] === []): ?>
+                <p class="aw-notice"><?= $esc(match ($order['state']) {
+                    'absent' => 'سفارش با این مرجع یافت نشد.',
+                    'conflict' => $effectState['conflict'],
+                    default => $claimEvidence['scope_mismatch'],
+                }) ?></p>
+            <?php elseif ($claims['schema'] === 'ready' && $claims['rows'] === [] && $claims['review'] === null): ?>
                 <p class="aw-notice">سابقهٔ منطبق در موقعیت انتخاب‌شده یافت نشد.</p>
+            <?php endif; ?>
+            <?php if ($claims['review'] !== null): $reconcile = $claims['review']; ?>
+                <section class="aw-card inventory-detail" aria-labelledby="inventory-reconcile">
+                    <h3 id="inventory-reconcile">بازبینی هویت و عملیات محلی</h3>
+                    <dl>
+                        <dt>شواهد محلی هویت</dt><dd><?= $esc($effectState[$reconcile['state']]) ?></dd>
+                        <dt>شناسهٔ دقیق حساب</dt><dd><bdi><?= $esc($reconcile['provider_id'] ?? 'نامشخص') ?></bdi></dd>
+                        <?php if ($reconcile['subscription'] !== null): ?>
+                            <dt>مرجع اشتراک دستی</dt><dd><bdi><?= $esc($reconcile['subscription']) ?></bdi></dd>
+                        <?php endif; ?>
+                        <?php if ($reconcile['invoice'] !== null): ?>
+                            <dt>مرجع سفارش ربات</dt><dd><bdi><?= $esc($reconcile['invoice']) ?></bdi></dd>
+                        <?php endif; ?>
+                        <?php if ($reconcile['subscription'] !== null): ?>
+                            <dt>نشانگر ثبت در دفتر</dt><dd><?= $esc($effectState[$reconcile['marker']['state']]) ?>
+                                <?php if ($reconcile['marker']['at'] !== null): ?><bdi><?= $esc($reconcile['marker']['at']) ?></bdi><?php endif; ?></dd>
+                        <?php endif; ?>
+                    </dl>
+                    <?php $extraLinks = array_diff($reconcile['local_links'], $claims['links']); ?>
+                    <?php if ($extraLinks !== []): ?><div class="inventory-actions">
+                        <?php foreach ($extraLinks as $label => $href): ?>
+                            <a class="btn btn-outline" href="<?= $esc($href) ?>"><?= $esc($label) ?></a>
+                        <?php endforeach; ?>
+                    </div><?php endif; ?>
+                    <?php if ($reconcile['effects'] !== []): ?>
+                        <h4>سوابق عملیات</h4>
+                        <dl>
+                            <?php foreach ($reconcile['effects'] as $name => $effect): ?>
+                                <dt><?= $esc($effectLabel[$name]) ?></dt><dd data-effect="<?= $esc($name) ?>">
+                                    <?= $esc($effectState[$effect['state']]) ?>
+                                    <?php foreach ($effect['counts'] as $status => $count): ?>
+                                        <span class="aw-note">· <?php if ($status !== $effect['state']): ?><?= $esc($effectState[$status]) ?> <?php endif; ?><bdi><?= $count ?></bdi></span>
+                                    <?php endforeach; ?>
+                                    <?php if ($effect['more']): ?><span class="aw-note">· رکوردهای بیشتری موجود است</span><?php endif; ?>
+                                </dd>
+                            <?php endforeach; ?>
+                        </dl>
+                    <?php endif; ?>
+                    <?php if ($reconcile['orders'] !== null && $reconcile['orders']['rows'] !== []): ?>
+                        <h4>سفارش‌های اخیر دفتر دستی</h4>
+                        <ul>
+                            <?php foreach ($reconcile['orders']['rows'] as $linked): ?>
+                                <li><a href="<?= $esc($linked['href']) ?>">بازبینی سفارش <bdi><?= $esc($linked['reference']) ?></bdi></a>
+                                    <?php if (isset($manualKind[$linked['kind']])): ?>· <?= $esc($manualKind[$linked['kind']]) ?><?php endif; ?>
+                                    · <bdi><?= $esc($orderPhase[strtolower($linked['phase'] ?? '')] ?? 'وضعیت نامشخص') ?></bdi>
+                                    · <bdi><?= $esc($linked['amount'] ?? 'نامشخص') ?></bdi>
+                                    · <?= $linked['paid_at'] === null ? 'دریافت ثبت نشده' : 'دارای دریافت ثبت‌شده' ?></li>
+                            <?php endforeach; ?>
+                        </ul>
+                        <?php if ($reconcile['orders']['more']): ?><p class="aw-note">برای سفارش‌های قدیمی‌تر، مرجع دقیق را در جست‌وجوی سفارش وارد کنید.</p><?php endif; ?>
+                    <?php endif; ?>
+                </section>
             <?php endif; ?>
             <?php if ($claims['people'] !== null): $people = $claims['people']; ?>
                 <section class="aw-card inventory-detail">
@@ -401,7 +476,7 @@ $localLinks = static function (array $account): array {
                                 <dt>بدهکار تاریخی سفارش</dt>
                                 <dd><?php if ($people['debtor'] !== null): ?>
                                     <a href="manual_sales_people.php?person=<?= rawurlencode($people['debtor']) ?>&amp;order=<?= rawurlencode($order['reference']) ?>"><bdi><?= $esc($people['debtor']) ?></bdi></a>
-                                <?php else: ?>ثبت نشده<?php endif; ?></dd>
+                                <?php else: ?><?= $people['debtor_conflict'] ? 'انتساب بدهکار متعارض است' : 'ثبت نشده' ?><?php endif; ?></dd>
                             <?php endif; ?>
                         </dl>
                     <?php endif; ?>
@@ -421,7 +496,7 @@ $localLinks = static function (array $account): array {
                         <?php if ($record['marker'] !== null): ?><span class="aw-note"><?= $record['marker'] === 'recorded' ? 'نشانگر محلی منطبق' : 'نشانگر محلی متعارض' ?></span><?php endif; ?>
                     </div>
                     <div class="inventory-actions">
-                        <?php foreach ($order === null ? $record['links'] : [] as $label => $href): ?>
+                        <?php foreach ($order === null && $claimId === '' ? $record['links'] : [] as $label => $href): ?>
                             <a class="btn btn-outline" href="<?= $esc($href) ?>"><?= $esc($label) ?></a>
                         <?php endforeach; ?>
                         <?php if ($record['can_probe']): ?>
@@ -456,6 +531,11 @@ $localLinks = static function (array $account): array {
                     <?php if ($record['can_verify']): ?>
                         <a class="btn btn-outline" href="<?= $esc($url(['account' => $record['provider_id']] + $query)) ?>">جزئیات در ربکا</a>
                     <?php endif; ?>
+                    <?php if ($source === 'invoice' && $record['reference'] !== null): ?>
+                        <a class="btn btn-outline" href="<?= $esc(RebeccaInventory::reviewUrl($panel, 'invoice', $record['reference'])) ?>">بازبینی سفارش محلی</a>
+                    <?php elseif ($record['can_verify']): ?>
+                        <a class="btn btn-outline" href="<?= $esc($url(['view' => 'claims', 'panel' => $panel, 'claim_id' => $record['provider_id']])) ?>">بازبینی هویت و عملیات محلی</a>
+                    <?php endif; ?>
                 </article>
             <?php endforeach; ?>
         </section>
@@ -480,6 +560,9 @@ $localLinks = static function (array $account): array {
                     <div class="inventory-meta">
                         <span class="badge"><?= $esc(RebeccaInventory::CLASSIFICATIONS[$account['classification']]) ?></span>
                         <span class="aw-note"><?= $esc($statusText[$account['status']]) ?></span>
+                        <?php if ($account['manual_id'] !== null): ?>
+                            <span class="aw-note">اشتراک دستی <bdi><?= $esc($account['manual_id']) ?></bdi></span>
+                        <?php endif; ?>
                         <?php if ($account['review_reason'] !== null): ?>
                             <span class="aw-note"><?= $esc(RebeccaInventory::REVIEW_REASONS[$account['review_reason']]) ?></span>
                         <?php endif; ?>

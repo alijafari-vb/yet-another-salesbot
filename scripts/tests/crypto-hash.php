@@ -46,6 +46,12 @@ final class HashFixtureRates
 $tx = str_repeat('c', 64);
 $to = 'TJRabPrwbZy45sbavfcjinPJC18kjpRTv8';
 $now = time();
+$attached = ['payment_Status' => 'AwaitingHash', 'crypto_currency' => 'TRX',
+    'time' => (string) ($now - ManualCrypto::HASH_TTL - 60), 'crypto_hash_at' => $now - ManualCrypto::HASH_TTL];
+checkHash(ManualCrypto::crypto_hash_can_submit($attached, $now), 'The automated replacement window includes its final second');
+checkHash(!ManualCrypto::crypto_hash_can_submit($attached, $now + 1), 'After the automated hash window there is no replacement');
+checkHash(ManualCrypto::crypto_hash_can_submit(['crypto_verification_mode' => 'manual'] + $attached, $now + 1),
+    'The existing manual replacement window is governed by invoice age, not the automated hash timer');
 $tron = ['hash'=>$tx, 'confirmed'=>true, 'contractRet'=>'SUCCESS', 'contractType'=>1, 'timestamp'=>$now * 1000,
     'toAddress'=>$to, 'contractData'=>['amount'=>1200001]];
 checkHash(ManualCrypto::crypto_verify_tron_response($tron, $tx, $to, '1.200001')['ok'], 'TRX checks exact SUN and destination');

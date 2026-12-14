@@ -209,7 +209,8 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         rehearsalArchive($root, "$work/prior", V1_PRIOR_REVISION, $env,
             ['src', 'lib', 'vendor', 'config.php', 'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version']);
     }
-    rel047Worker($source, $work, $env, $runtime, '--prepare-rollback', 'prepared');
+    $preparation = rel047Worker($source, $work, $env, $runtime, '--prepare-rollback', 'prepared');
+    rehearsalRequire($preparation === ['authenticated_entrypoint' => '/api/miniapp.php'], 'rollback_authenticated_preparation');
     $before = rel047Snapshot($pdo);
     $GLOBALS['logFilePath'] = "$work/rollback-backup.log";
     $observer = rehearsalDb($runtime['name'], $runtime['username'], $runtime['password']);
@@ -273,7 +274,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         'rows_compared' => array_sum(array_column($before['data'], 'count')),
         'signature_verified' => true, 'update_failure_detected' => true, 'schema_parity' => true,
         'data_parity' => true, 'trigger_parity' => true, 'trigger_events' => 1,
-        'wallet_balance' => '17200', 'recovery' => $recovery,
+        'wallet_balance' => '17200', 'recovery' => $recovery, 'authenticated_entrypoint' => $preparation['authenticated_entrypoint'],
         'negative_controls' => ['signature', 'definer', 'collation', 'trigger_visibility', 'partial_update'],
         'artifact_bytes' => $size, 'backup_ms' => $backupMs, 'update_ms' => $update['ms'], 'restore_ms' => $restoreMs,
     ];
@@ -307,6 +308,7 @@ try {
     } else {
         $evidence = $report['installed_rollback'];
         rehearsalRequire(($evidence['data_restore'] ?? null) === 'verified'
+            && ($evidence['authenticated_entrypoint'] ?? null) === '/api/miniapp.php'
             && ($evidence['recovery'] ?? null) === ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0]
             && $report['cleanup'] === ['status' => 'complete', 'databases_removed' => 2, 'accounts_removed' => 3]
             && (($result['state'] === 'passed' && $evidence['code_rollback'] === 'verified'

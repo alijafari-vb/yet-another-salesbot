@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesPeople as People;
+use Faoxima\Admin\Reporting\RebeccaInventory;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -246,11 +247,13 @@ try {
         : 'باز کردن اطلاعات فروش دستی ممکن نشد.';
 }
 
+$identityReview = null;
 try {
     if ($ready) {
         if ($order !== null) {
             $readSection = 'history';
             $events = ManualSales::history($pdo, $order['id'], $eventPage);
+            $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['id']);
         } elseif ($tab === 'subscriptions' && $sub !== null) {
             $readSection = 'subscription';
             $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
@@ -543,6 +546,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
             <div class="aw-filter__actions">
                 <?php if ($sub !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['subscription' => $sub['id'], 'from_order' => $order['id']])) ?>">📦 جزئیات اشتراک</a><?php endif; ?>
                 <a class="btn btn-outline" href="#financial-history">سوابق مالی سفارش</a>
+                <?php if ($identityReview !== null): ?><a class="btn btn-outline" href="<?= $escape($identityReview) ?>">بازبینی هویت و عملیات ربکا</a><?php endif; ?>
                 <?php if (in_array($order['state'], ['review', 'provisioning'], true)): ?>
                     <?php if (!ManualSaleProvisioning::needsRecoveryAmountReview($order)): ?>
                         <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>

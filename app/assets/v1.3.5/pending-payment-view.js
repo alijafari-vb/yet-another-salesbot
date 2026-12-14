@@ -25,6 +25,30 @@ export function serviceRecoveryHref(username, orderId) {
 }
 
 const paymentFlows = new Set(['direct_buy', 'pending_action', 'recharge']);
+export const OFFLINE_CRYPTO_METHOD = 'arze digital offline';
+
+export function offlineCryptoContinuation(info, orderId, expectedFlow) {
+    if (!paymentOrderId(orderId) || info?.order_id !== orderId || info.method !== OFFLINE_CRYPTO_METHOD
+        || info.read_only !== false || !paymentFlows.has(info.flow) || (expectedFlow && info.flow !== expectedFlow)
+        || ![null, 'pending'].includes(info.operation_status)) return null;
+    const proof = info.crypto_resume_v1;
+    const mode = proof?.verification_mode;
+    const status = info.payment_status;
+    if (!['manual', 'automated'].includes(mode)
+        || !['can_submit_hash', 'can_upload_receipt', 'receipt_received'].every(key => typeof proof[key] === 'boolean')) return null;
+    if (proof.receipt_received) {
+        return mode === 'manual' && status === 'AwaitingHash' && !proof.can_upload_receipt && !proof.can_submit_hash
+            ? { mode, action: null, receiptReceived: true } : null;
+    }
+    if (proof.can_upload_receipt) {
+        return mode === 'manual' && status === 'AwaitingHash' ? { mode, action: 'receipt' } : null;
+    }
+    if (proof.can_submit_hash && (status === 'Unpaid' || (mode === 'automated' && ['AwaitingHash', 'reject'].includes(status)))) {
+        return { mode, action: 'hash' };
+    }
+    return { mode, action: null };
+}
+
 const closed = {
     reject: ['rejected', 'پرداخت ناموفق بود'],
     cancelled: ['canceled', 'این فاکتور لغو شده است'],
@@ -65,6 +89,18 @@ export function describePayment(info, orderId, expectedFlow) {
         return result('tracking', statusLabels.get(status)[0], 'برای ادامهٔ این پرداخت، به بات تلگرام برگردید.');
     }
     if (!knownFlow || info.order_id !== orderId) return unknown;
+    if (method === OFFLINE_CRYPTO_METHOD && ['Unpaid', 'AwaitingHash'].includes(status)) {
+        const resume = offlineCryptoContinuation(info, orderId, expectedFlow);
+        if (resume?.receiptReceived) return result('receipt', 'رسید در انتظار بررسی است', 'نتیجهٔ پرداخت پس از بررسی مشخص می‌شود.');
+        if (resume?.action === 'receipt') return result('waiting', 'هش ثبت شده است', 'برای بررسی دستی این پرداخت، تصویر رسید را ارسال کنید.');
+        if (resume?.action === 'hash' && status === 'Unpaid') {
+            return result('waiting', 'در انتظار پرداخت', 'اگر مبلغ را واریز کرده‌اید، هش همان تراکنش را ثبت کنید.');
+        }
+        if (resume?.mode === 'automated' && status === 'AwaitingHash') {
+            return result('waiting', 'تراکنش در انتظار بررسی است', 'وضعیت همین تراکنش را بررسی کنید.');
+        }
+        if (!resume?.action) return result('review', 'ادامهٔ پرداخت در دسترس نیست', 'وضعیت همین پرداخت را بررسی کنید یا کد پیگیری را به پشتیبانی بدهید.');
+    }
     if (!receipt && info.verify) {
         if (info.verify.verify_status === 'expired') return result('expired', closed.expire[1], 'مهلت این پرداخت پایان یافته است.');
         if (info.verify.verify_status === 'closed') return result('tracking', 'پرداخت در انتظار نتیجه است', 'وضعیت پرداخت را دوباره بررسی کنید.');

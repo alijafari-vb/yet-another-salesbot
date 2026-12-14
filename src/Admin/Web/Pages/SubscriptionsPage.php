@@ -141,7 +141,12 @@ final class SubscriptionsPage
             return ['state' => 'ambiguous'];
         }
         try {
-            $live = $provider->DataUser($invoice['Service_location'], $invoice['username'], 'links', (string) $invoice['id_invoice']);
+            $staged = SubscriptionInvoice::stagedPresentation($pdo, $invoice, $panel, usageOnly: true);
+            if ($staged !== null && $staged['live'] === null) {
+                return ['state' => 'unavailable', 'invoice_status' => $staged['invoice_status']];
+            }
+            $live = $staged === null ? $provider->DataUser($invoice['Service_location'], $invoice['username'], 'links', (string) $invoice['id_invoice'])
+                : $staged['live'];
             $snapshot = ProviderState::snapshotFromDatauser($live, (string) $panel['type']);
         } catch (Throwable $error) {
             return ['state' => 'unavailable'];
@@ -149,7 +154,7 @@ final class SubscriptionsPage
         if (empty($snapshot['exists'])) {
             $httpCode = (int) ($live['http_code'] ?? 0);
             $missing = $httpCode === 404 || ($httpCode < 400 && !empty($snapshot['ok']));
-            if ($missing) {
+            if ($missing && $staged === null) {
                 try {
                     SubscriptionInvoice::recordObservedMissing($pdo, $invoice, time());
                 } catch (Throwable $error) {
@@ -161,13 +166,14 @@ final class SubscriptionsPage
         if ($snapshot['username'] !== $invoice['username']) {
             return ['state' => 'unavailable'];
         }
-        $invoiceStatus = $invoice['Status'];
+        $invoiceStatus = $staged['invoice_status'] ?? $invoice['Status'];
         $cached = json_decode((string) ($invoice['user_info'] ?? ''), true);
         $cachedId = ServiceSearch::cachedPanelUserId($invoice);
         $panelId = ServiceSearch::numericId($live['panel_user_id'] ?? null);
         $oldSample = (int) ($cached['traffic_sample']['checked_at'] ?? 0);
         $started = in_array($invoiceStatus, ['send_on_hold', 'on_hold'], true) && !$snapshot['pending'];
-        if (($cachedId === null || $panelId === $cachedId) && ($started || !empty($cached['admin_missing_at']) || $oldSample < time() - 60)) {
+        if ($staged === null && ($cachedId === null || $panelId === $cachedId)
+            && ($started || !empty($cached['admin_missing_at']) || $oldSample < time() - 60)) {
             try {
                 $invoiceStatus = SubscriptionInvoice::savePanelSnapshot($pdo, $invoice, $live, usageOnly: true, preserveStatus: !$started);
             } catch (Throwable $error) {

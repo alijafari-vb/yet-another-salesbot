@@ -384,6 +384,9 @@ $online = ServiceSearch::invoicePage($pdo, $onlineScope, $onlineParams, 10, 0, '
 same(2, $unavailable, 'unsupported and failed panels are reported separately from online matches');
 same(['legacy-online', 'later-order', 'token-online', 'e123'], array_column($online, 'id_invoice'), 'Rebecca and both 3x-ui modes match exactly by panel and username');
 same([null, null, null, null], array_column($online, 'remaining_bytes'), 'global list sorting uses cached quota and does not fan out for live usage');
+$legacyPage = ServiceSearch::invoicePage($pdo, $onlineScope, $onlineParams, 2, 1, 'username', true, liveUsage: false, enrichPage: false);
+same(['later-order', 'token-online'], array_column($legacyPage, 'id_invoice'),
+    'legacy online scope and SQL page offsets stay intact without live enrichment');
 $pdo->exec("INSERT INTO invoice (id_invoice, username, Service_location, Status, user_info) VALUES
     ('usage-hours', 'hours', 'manual', 'active', '{\"expire\":" . (time() + 1800) . ",\"data_limit\":1024,\"used_traffic\":1025}'),
     ('usage-expired', 'expired', 'manual', 'end_of_time', NULL),

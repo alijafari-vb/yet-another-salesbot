@@ -41,8 +41,8 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
         $payload['order_id'] = $invoice['id_invoice'];
-        $payload['traffic_forecast'] = \Faoxima\Services\Subscriptions\TrafficTrend::forecast($invoice, time());
-        if (!isset($payload['panel_user_id'])) {
+        $payload += ['traffic_forecast' => \Faoxima\Services\Subscriptions\TrafficTrend::forecast($invoice, time())];
+        if (!isset($payload['panel_user_id']) && (empty($payload['data_stale']) || !array_key_exists('panel_user_id', $payload))) {
             $payload['panel_user_id'] = \Faoxima\Services\Subscriptions\ServiceSearch::detailPanelUserId(\Faoxima\Api\Runtime\Db::pdo(), $invoice);
         }
         $payload['subscription_url'] = \Faoxima\Services\Delivery\ServiceDelivery::rxNormalizeSubscriptionUrl((string) ($payload['subscription_url'] ?? ''));
@@ -115,12 +115,12 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         $plans = new \Faoxima\Telegram\Support\ServiceProductIdentity(\Faoxima\Api\Runtime\Db::pdo(), (string) $invoice['id_user']);
         $invoice = $plans->displayInvoice($invoice);
         $clientType = self::normalizeClientType($clientType);
-        $stock = $this->resolveStockRow($invoice);
-        if ($stock !== null) {
+        $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
+        $db = \Faoxima\Api\Runtime\Db::pdo();
+        $staged = SubscriptionInvoice::stagedPresentation($db, $invoice, is_array($panel) ? $panel : []);
+        if ($staged === null && ($stock = $this->resolveStockRow($invoice)) !== null) {
             return $this->buildStockPayload($invoice, $stock);
         }
-
-        $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
         if (empty($panel)) {
             return null;
         }
@@ -137,8 +137,17 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         if ($clientType !== 'links') {
             $rxPanelCacheKey .= ':fmt:' . $clientType;
         }
-        $remote = null;
-        if (method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_is_active') && \Faoxima\Core\Cache\RedisCache::rx_redis_is_active()) {
+        $remote = $staged['live'] ?? null;
+        if ($staged !== null) {
+            if ($staged['invoice_status'] === null) {
+                return null;
+            }
+            $invoice['Status'] = $staged['invoice_status'];
+            if ($remote === null) {
+                return $this->staleStagedPayload($invoice, $includeTrafficEvidence);
+            }
+        }
+        if ($staged === null && method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_is_active') && \Faoxima\Core\Cache\RedisCache::rx_redis_is_active()) {
             $rxPanelCached = \Faoxima\Core\Cache\RedisCache::rx_redis_get($rxPanelCacheKey);
             if ($rxPanelCached !== null) {
                 $rxPanelDecoded = json_decode($rxPanelCached, true);
@@ -172,7 +181,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
         $includeRebeccaEvidence = $includeTrafficEvidence && $isRebecca;
-        $savedLink = \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($invoice, $panel);
+        $savedLink = $staged === null ? \Faoxima\Services\Delivery\ServiceDelivery::rxSavedSubscriptionUrl($invoice, $panel) : '';
         if (!is_array($remote) || !array_key_exists('data_limit', $remote) || !array_key_exists('used_traffic', $remote)) {
             $remoteStatus = is_array($remote) ? strtolower((string) ($remote['status'] ?? '')) : '';
             if ($savedLink !== '' && !in_array($remoteStatus, ['disabled', 'expired', 'limited'], true)) {
@@ -210,8 +219,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
         unset($remote['_rebecca_traffic_evidence'], $remote['_rebecca_time_evidence']);
         $remoteStatus = $remote['status'] = SubscriptionStatus::providerState($remote, time());
         $effectiveClientType = self::normalizeClientType($remote['client_type'] ?? 'links');
-        $db = \Faoxima\Api\Runtime\Db::pdo();
-        if ($isRebecca) {
+        if ($isRebecca && $staged === null) {
             $remote['panel_user_id'] = ServiceSearch::detailPanelUserId($db, $invoice, $remote['panel_user_id'] ?? null);
         }
         if ($fresh) {
@@ -395,8 +403,8 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             $ipLimitConfigured = (int)($invoice['ip_limit'] ?? 0);
             $allowedUsers = $ipLimitConfigured > 0 ? "{$ipLimitConfigured} کاربر" : 'نامحدود';
 
-            $rebeccaInsightsAllowed = !method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaAccessInsightsPermissionStatus')
-                || (\Faoxima\Services\Panels\Drivers\Rebecca::rebeccaAccessInsightsPermissionStatus($panel['name_panel'])['status'] ?? false) === true;
+            $rebeccaInsightsAllowed = $staged === null && (!method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaAccessInsightsPermissionStatus')
+                || (\Faoxima\Services\Panels\Drivers\Rebecca::rebeccaAccessInsightsPermissionStatus($panel['name_panel'])['status'] ?? false) === true);
             if ($rebeccaInsightsAllowed && method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaClientIpSummary')) {
                 $rebeccaIpSummary = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaClientIpSummary($panel['name_panel'], $remote['username'] ?? $invoice['username']);
                 if (!empty($rebeccaIpSummary['status']) && method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_cap_ip_summary')) {
@@ -545,6 +553,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
+        $queue = $staged === null ? $this->queuedRenewalSummary($invoice) : SubscriptionInvoice::stagedQueueSummary($db, $invoice);
         return [
             'status'                   => $remote['status'] ?? 'unknown',
             'username'                 => $remote['username'] ?? $invoice['username'],
@@ -575,12 +584,30 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             'allowed_users'            => $allowedUsers,
             'ip_summary'               => $ipSummary,
             'hwid_info'                => $hwidInfo,
-            'has_queued_renewal'       => $this->hasQueuedRenewal($invoice['username']),
-            'queued_renewal'           => $this->queuedRenewalSummary($invoice),
+            'has_queued_renewal'       => $staged === null ? $this->hasQueuedRenewal($invoice['username']) : $queue !== null,
+            'queued_renewal'           => $queue,
             'client_type'              => $effectiveClientType,
             'requested_client_type'    => $clientType,
             'client_documents'         => (($panel['config'] ?? '') === 'onconfig' && \Faoxima\Services\Panels\PanelFeatures::panel_feature_enabled($panel, 'configbtn')) ? $clientDocuments : [],
         ] + $displayEvidence;
+    }
+
+    private function staleStagedPayload(array $invoice, bool $includeEvidence): array
+    {
+        $status = match ($invoice['Status']) {
+            'send_on_hold', 'on_hold' => 'on_hold',
+            'end_of_time', 'expired' => 'expired',
+            'end_of_volume', 'limited' => 'limited',
+            'disabled', 'disablebyadmin' => 'disabled',
+            'active', 'sendedwarn' => 'active',
+            default => 'unknown',
+        };
+        return [
+            'status' => $status, 'invoice_status' => $invoice['Status'], 'username' => $invoice['username'],
+            'product_name' => $invoice['name_product'], 'plan_label' => \Faoxima\Services\Subscriptions\PlanLabel::display($invoice),
+            'panel_type' => 'rebecca', 'panel_user_id' => null, 'subscription_url' => '', 'service_output' => [],
+            'client_type' => 'links', 'client_documents' => [], 'data_stale' => true, 'traffic_forecast' => null,
+        ] + ($includeEvidence ? self::rebeccaDisplayEvidence($invoice) : []);
     }
 
     private static function rebeccaDisplayEvidence(array $invoice, array $remote = []): array
