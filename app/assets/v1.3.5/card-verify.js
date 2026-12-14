@@ -242,15 +242,17 @@ function createTracker(orderId, context, opts) {
             const outcome = describePayment(info, orderId, opts.flow);
             const { kind } = outcome;
             deadline = Number(info?.verify?.expires_at) || deadline;
-            if (kind === 'settling' || kind === 'processing' || kind === 'receipt') settlingSince ??= Date.now();
-            if ((settlingSince !== null && Date.now() - settlingSince > SETTLE_LIMIT_MS)
-                || (deadline > 0 && Date.now() / 1000 > deadline + AFTER_DEADLINE_SEC)) {
+            const settling = kind === 'settling' || kind === 'processing';
+            const awaitingReceipt = kind === 'waiting' || kind === 'receipt';
+            if (settling && lastKind !== kind) settlingSince = Date.now();
+            if ((settling && Date.now() - settlingSince > SETTLE_LIMIT_MS)
+                || (awaitingReceipt && deadline > 0 && Date.now() / 1000 > deadline + AFTER_DEADLINE_SEC)) {
                 stop();
                 opts.finish(null, 'پیگیری خودکار متوقف شد', 'برای دریافت نتیجه، وضعیت همین پرداخت را بررسی کنید.');
                 return;
             }
-            if (['waiting', 'settling', 'processing', 'receipt'].includes(kind)) {
-                opts.update(outcome, info, lastKind !== kind);
+            if (settling || awaitingReceipt) {
+                opts.update(outcome, lastKind !== kind);
                 lastKind = kind;
                 return;
             }
@@ -456,7 +458,7 @@ export function wireVerify(view, d, opts = {}) {
     stopTracker = createTracker(orderId, context, {
         flow: opts.flow || (opts.purchaseUsername ? 'direct_buy' : undefined), expiresAt: v.expires_at,
         checkSession, busy: () => busy,
-        update(outcome, _info, changed) {
+        update(outcome, changed) {
             if (outcome.kind === 'waiting' && evidenceLocked) return;
             if (outcome.kind !== 'waiting') {
                 evidenceLocked = true;

@@ -178,6 +178,18 @@ async function fileRecovery(browser, origin) {
         assert.equal(commands.length, 0);
         assert.equal(await page.locator('#receipt-preview-img').count(), 0);
     });
+
+    const lateReceipt = hold();
+    await browserFixture(browser, origin, { writes: () => lateReceipt.promise }, async (page, trace, commands) => {
+        await resume(page);
+        await page.locator('#receipt-file').setInputFiles(image);
+        await page.locator('#receipt-submit:enabled').press('Enter');
+        await waitCommands(commands, 1);
+        await page.evaluate(async () => (await import('/v1.3.5/state.js')).setToken('buyer'));
+        lateReceipt.release(ok({ order_id: orderId }));
+        await page.getByRole('heading', { name: 'نشست تغییر کرده است' }).waitFor();
+        assert.equal(await page.getByText('رسید ارسال شد').count(), 0);
+    });
 }
 
 async function checkoutFlows(browser, origin) {
@@ -245,6 +257,16 @@ async function trackerEvidence(browser, origin) {
         assert.equal(await ready.getAttribute('href'),
             `#/services/${encodeURIComponent(subscription.username)}/${encodeURIComponent(subscription.order_id)}`);
         assert.equal(commands.length, 0);
+    });
+
+    await browserFixture(browser, origin, {
+        flow: 'recharge', status: trace => ok(byAction(trace, 'payment_status').length <= 2
+            ? { ...waiting, flow: 'recharge' } : { ...paid, flow: 'recharge', operation_status: null }),
+    }, async page => {
+        await resume(page);
+        await page.getByText('در انتظار پرداخت', { exact: true }).waitFor();
+        await page.clock.fastForward((verify.expires_at - now + 16 * 60) * 1000);
+        await page.getByRole('heading', { name: 'شارژ کیف پول تأیید شد' }).waitFor();
     });
 }
 
