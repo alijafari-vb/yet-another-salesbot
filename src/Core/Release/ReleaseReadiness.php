@@ -91,20 +91,25 @@ final class ReleaseReadiness
     private static function stagingObservation(array $input): ?array
     {
         $format = $input['format'] ?? null;
-        if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2'], true)
+        if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2', 'yasb-v1-staging-rehearsal-v3'], true)
             || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
             || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
             return null;
         }
-        $versionTwo = $format === 'yasb-v1-staging-rehearsal-v2';
+        $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';
+        $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3';
         $profile = $input['profile'] ?? null;
         $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
-        if ($versionTwo) {
-            if (!in_array($profile, ['full', 'installed_only', 'installation_only'], true)) {
+        if ($hasWorkflow) {
+            $profiles = $hasRollback ? ['rollback_only'] : ['full', 'installed_only', 'installation_only'];
+            if (!in_array($profile, $profiles, true)) {
                 return null;
             }
             array_splice($expected, 1, 0, 'installed_workflow');
+        }
+        if ($hasRollback) {
+            $expected[] = 'installed_rollback';
         }
         $checks = $input['checks'] ?? null;
         if (!is_array($checks) || count($checks) !== count($expected)) {
@@ -136,8 +141,8 @@ final class ReleaseReadiness
             return null;
         }
         $workflow = $input['installed_workflow'] ?? null;
-        if ($versionTwo) {
-            if (($profile !== 'full' && array_column(array_slice($states, 2), 'state') !== array_fill(0, 5, 'not_run'))
+        if ($hasWorkflow) {
+            if (($profile !== 'full' && array_column(array_slice($states, 2, 5), 'state') !== array_fill(0, 5, 'not_run'))
                 || ($profile === 'installation_only' && $states['installed_workflow']['state'] !== 'not_run')) {
                 return null;
             }
@@ -146,6 +151,19 @@ final class ReleaseReadiness
                     return null;
                 }
             } elseif ($workflow !== null) {
+                return null;
+            }
+        }
+        $rollback = null;
+        if ($hasRollback) {
+            $check = $states['installed_rollback']['state'];
+            $rollback = $input['installed_rollback'] ?? null;
+            if ($rollback !== null) {
+                if ($workflow === null || !is_array($rollback)
+                    || ($rollback = self::installedRollbackObservation($rollback, $check)) === null) {
+                    return null;
+                }
+            } elseif ($check === 'passed') {
                 return null;
             }
         }
@@ -160,7 +178,45 @@ final class ReleaseReadiness
         }
         $observed = ['provenance' => 'unverified_operator_input', 'candidate' => $input['candidate'], 'status' => $status,
             'checks' => $states, 'installation' => $install, 'cleanup' => $cleanup, 'elapsed_ms' => $input['elapsed_ms']];
-        return $versionTwo ? $observed + ['profile' => $profile, 'installed_workflow' => $workflow] : $observed;
+        if ($hasWorkflow) {
+            $observed += ['profile' => $profile, 'installed_workflow' => $workflow];
+        }
+        return $hasRollback ? $observed + ['installed_rollback' => $rollback] : $observed;
+    }
+
+    private static function installedRollbackObservation(array $rollback, string $check): ?array
+    {
+        $prior = '11f3399cb6561b5e3c7787a46c18169b579d884d';
+        if (!in_array($check, ['passed', 'unavailable'], true)) {
+            return null;
+        }
+        $expected = [
+            'data_restore' => 'verified', 'code_rollback' => $check === 'passed' ? 'verified' : 'unavailable',
+            'prior_revision' => $check === 'passed' ? $prior : null, 'tables' => 94, 'triggers' => 41,
+            'signature_verified' => true, 'update_failure_detected' => true, 'schema_parity' => true,
+            'data_parity' => true, 'trigger_parity' => true, 'trigger_events' => 1, 'wallet_balance' => '17200',
+            'recovery' => ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0],
+            'negative_controls' => ['signature', 'definer', 'collation', 'trigger_visibility', 'partial_update'],
+        ];
+        foreach ($expected as $field => $value) {
+            if (!array_key_exists($field, $rollback) || $rollback[$field] !== $value) {
+                return null;
+            }
+        }
+        foreach (['rows_compared' => 100000, 'artifact_bytes' => 8388608] as $field => $limit) {
+            $value = $rollback[$field] ?? null;
+            if (!is_int($value) || $value < 1 || $value > $limit) {
+                return null;
+            }
+            $expected[$field] = $value;
+        }
+        foreach (['backup_ms', 'update_ms', 'restore_ms'] as $field) {
+            if (!self::rehearsalTime($rollback[$field] ?? null)) {
+                return null;
+            }
+            $expected[$field] = $rollback[$field];
+        }
+        return $expected;
     }
 
     private static function installedWorkflowObservation(array $workflow): ?array

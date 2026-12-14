@@ -11,6 +11,9 @@ if (PHP_SAPI !== 'cli') {
 
 const V1_ANCHOR = 'faoxima_rel_045_v1_staging_rehearsal';
 const V1_WORKFLOW_ANCHOR = 'faoxima_rel_046_installed_v1_workflow';
+const V1_ROLLBACK_ANCHOR = 'faoxima_rel_047_installed_v1_rollback';
+// BATCH-042 admitted the real installed workflow and same-ID renewal recovery.
+const V1_PRIOR_REVISION = '11f3399cb6561b5e3c7787a46c18169b579d884d';
 const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
 const V1_FIXTURES = [
     'purchase' => ['core-044-rebecca-writer-integration', 'faoxima_core_044_rebecca_writer_integration',
@@ -99,9 +102,11 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds)
 
 function rehearsalArgs(array $arguments): array
 {
-    $options = ['execute' => false, 'installation-only' => false, 'installed-only' => false];
+    $profiles = ['installation-only', 'installed-only', 'rollback-only'];
+    $options = array_fill_keys(['execute', ...$profiles], false);
     foreach ($arguments as $argument) {
-        if (in_array($argument, ['--execute', '--installation-only', '--installed-only'], true)) {
+        if (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options)
+            && is_bool($options[substr($argument, 2)])) {
             $flag = substr($argument, 2);
             rehearsalRequire(!$options[$flag], 'invalid_options');
             $options[$flag] = true;
@@ -112,8 +117,9 @@ function rehearsalArgs(array $arguments): array
             && is_string($value) && $value !== '' && !isset($options[substr($name, 2)]), 'invalid_options');
         $options[substr($name, 2)] = $value;
     }
-    rehearsalRequire(!($options['installation-only'] && $options['installed-only']), 'invalid_options');
-    rehearsalRequire(!isset($options['schema']) || in_array($options['schema'], [V1_ANCHOR, V1_WORKFLOW_ANCHOR], true),
+    rehearsalRequire(count(array_filter(array_intersect_key($options, array_flip($profiles)))) <= 1, 'invalid_options');
+    $allowed = $options['rollback-only'] ? [V1_ROLLBACK_ANCHOR] : [V1_ANCHOR, V1_WORKFLOW_ANCHOR];
+    rehearsalRequire(!isset($options['schema']) || in_array($options['schema'], $allowed, true),
         'disposable_schema_required');
     rehearsalRequire(!isset($options['candidate']) || preg_match('/\A[0-9a-f]{40}\z/', $options['candidate']) === 1,
         'candidate_sha_required');
@@ -134,7 +140,7 @@ function rehearsalBoundary(string $root): void
             'application_environment_override');
     }
     $dsn = getenv('FAOXIMA_TEST_DSN');
-    rehearsalRequire($dsn === false || in_array($dsn, [rehearsalDsn(V1_ANCHOR), rehearsalDsn(V1_WORKFLOW_ANCHOR)], true),
+    rehearsalRequire($dsn === false || in_array($dsn, array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR]), true),
         'disposable_loopback_dsn_required');
 }
 
@@ -177,13 +183,18 @@ function rehearsalSchemaInventory(PDO $admin, string $source, string $anchor, bo
 
 function rehearsalCreate(PDO $admin, string $schema, string $peer, array &$databases, array &$accounts): array
 {
-    // CREATE DATABASE without IF NOT EXISTS is the ownership boundary. Only track successful creates.
-    $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-    $databases[] = $schema;
+    rehearsalCreateSchema($admin, $schema, $databases);
     $db = rehearsalAccount($admin, $schema, $peer, $accounts, true);
     $pdo = rehearsalDb($schema, $db['username'], $db['password']);
     rehearsalRequire($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_database_not_empty');
     return $db;
+}
+
+function rehearsalCreateSchema(PDO $admin, string $schema, array &$databases): void
+{
+    // CREATE DATABASE without IF NOT EXISTS is the ownership boundary. Only track successful creates.
+    $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+    $databases[] = $schema;
 }
 
 function rehearsalAccount(PDO $admin, string $schema, string $peer, array &$accounts, bool $installer): array
@@ -193,23 +204,49 @@ function rehearsalAccount(PDO $admin, string $schema, string $peer, array &$acco
     $principal = "'$user'@" . $admin->quote($peer);
     $admin->exec("CREATE USER $principal IDENTIFIED BY " . $admin->quote($password));
     $accounts[] = $principal;
-    $grant = str_replace('_', '\\_', $schema);
-    $privileges = 'SELECT, INSERT, UPDATE, DELETE' . ($installer ? ', CREATE, ALTER, INDEX, DROP, REFERENCES' : '');
-    $admin->exec("GRANT $privileges ON `$grant`.* TO $principal");
+    rehearsalGrant($admin, $schema, $principal, $installer, false);
     return ['host' => '127.0.0.1', 'name' => $schema, 'username' => $user, 'password' => $password];
+}
+
+function rehearsalGrant(PDO $admin, string $schema, string $principal, bool $installer, bool $triggers): void
+{
+    $grant = str_replace('_', '\\_', $schema);
+    $privileges = 'SELECT, INSERT, UPDATE, DELETE' . ($installer ? ', CREATE, ALTER, INDEX, DROP, REFERENCES' : '')
+        . ($triggers ? ', TRIGGER' : '');
+    $admin->exec("GRANT $privileges ON `$grant`.* TO $principal");
+}
+
+function rehearsalGrantTriggerContext(PDO $admin, array $installer, string $schema, string $peer): bool
+{
+    $principal = $admin->quote($installer['username']) . '@' . $admin->quote($peer);
+    try {
+        rehearsalGrant($admin, $schema, $principal, true, true);
+        return true;
+    } catch (PDOException $denied) {
+        if (!in_array((int) ($denied->errorInfo[1] ?? 0), [1044, 1045, 1142, 1227], true)) {
+            throw $denied;
+        }
+        return false;
+    }
 }
 
 function rehearsalStage(string $root, string $work, string $candidate, array $env): string
 {
     $head = rehearsalProcess(['/usr/bin/git', '-C', $root, 'rev-parse', '--verify', 'HEAD^{commit}'], $work, $env, 10);
     rehearsalRequire($head['exit'] === 0 && trim($head['stdout']) === $candidate, 'candidate_sha_mismatch');
-    $source = "$work/source";
+    return rehearsalArchive($root, "$work/source", $candidate, $env,
+        ['app', 'infocard_fonts', 'installer', 'lib', 'panel', 'scripts', 'src', 'vendor', 'config.php', 'table.php',
+            'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version']);
+}
+
+function rehearsalArchive(string $root, string $source, string $revision, array $env, array $paths): string
+{
+    $work = dirname($source);
     rehearsalRequire(mkdir($source, 0700), 'fixture_stage_unavailable');
-    $archive = "$work/candidate.tar.gz";
+    $archive = "$source.tar.gz";
     // Archive committed source. Untracked loader files and working-tree modifications cannot reach fixtures.
     $result = rehearsalProcess(['/usr/bin/git', '-C', $root, 'archive', '--format=tar.gz', '--output=' . $archive,
-        $candidate, '--', 'app', 'infocard_fonts', 'installer', 'lib', 'panel', 'scripts', 'src', 'vendor', 'config.php', 'table.php',
-        'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version'], $work, $env, 20);
+        $revision, '--', ...$paths], $work, $env, 20);
     rehearsalRequire($result['exit'] === 0 && is_file($archive) && filesize($archive) <= 16_777_216, 'candidate_archive_failed');
     $result = rehearsalProcess(['/usr/bin/tar', '-xzf', $archive, '-C', $source, '--no-same-owner', '--no-same-permissions'], $work, $env, 20);
     rehearsalRequire($result['exit'] === 0 && unlink($archive), 'candidate_stage_failed');
@@ -427,14 +464,7 @@ function rehearsalCleanup(?PDO $admin, array $accounts, array $databases, ?strin
     $failures = 0;
     $dropped = 0;
     $removed = 0;
-    foreach (array_reverse($accounts) as $account) {
-        try {
-            $admin->exec("DROP USER $account");
-            $removed++;
-        } catch (PDOException) {
-            $failures++;
-        }
-    }
+    // MySQL prevents deleting a principal while it still defines a trigger.
     foreach (array_reverse($databases) as $schema) {
         try {
             $admin->exec("DROP DATABASE `$schema`");
@@ -443,6 +473,14 @@ function rehearsalCleanup(?PDO $admin, array $accounts, array $databases, ?strin
             } else {
                 $dropped++;
             }
+        } catch (PDOException) {
+            $failures++;
+        }
+    }
+    foreach (array_reverse($accounts) as $account) {
+        try {
+            $admin->exec("DROP USER $account");
+            $removed++;
         } catch (PDOException) {
             $failures++;
         }
@@ -481,7 +519,8 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 $GLOBALS['v1RehearsalInterrupted'] = true;
             });
         }
-        $boundedProfile = $options['installation-only'] || $options['installed-only'];
+        $rollback = $options['rollback-only'];
+        $boundedProfile = $options['installation-only'] || $options['installed-only'] || $rollback;
         $browser = $boundedProfile ? null : rehearsalBrowserOptions($options);
         $anchor = $options['schema'];
         rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn($anchor), 'disposable_loopback_dsn_required');
@@ -514,6 +553,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
         $startedInstall = hrtime(true);
         $active = 'installation';
         $db = rehearsalCreate($admin, $anchor . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
+        $triggerContext = !$rollback || rehearsalGrantTriggerContext($admin, $db, $db['name'], $peer);
         $report['installation'] = rehearsalInstall($source, $work, $env, $db);
         $report['checks'][$active] = ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $startedInstall) / 1e6, 1), 'code' => 'verified'];
         unset($active);
@@ -522,9 +562,23 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             $active = 'installed_workflow';
             $runtime = rehearsalAccount($admin, $db['name'], $peer, $accounts, false);
             [$report['checks'][$active], $report['installed_workflow']] = rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime);
-            unset($active, $runtime);
+            unset($active);
         }
-        unset($db);
+        if ($rollback && $report['checks']['installed_workflow']['state'] === 'passed') {
+            $active = 'installed_rollback';
+            $test = "$source/scripts/tests/rel-047-installed-v1-rollback.php";
+            rehearsalRequire(is_file($test), 'rollback_worker_missing_from_candidate');
+            require_once $test;
+            if (!$triggerContext) {
+                $report['checks'][$active] = ['state' => 'unavailable', 'exit' => null, 'ms' => null,
+                    'code' => 'rollback_controller_trigger_grant_unavailable'];
+            } else {
+                [$report['checks'][$active], $report['installed_rollback']] =
+                    rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts);
+            }
+            unset($active);
+        }
+        unset($db, $runtime);
         if (!$boundedProfile) {
             foreach (V1_FIXTURES as $name => [$script, $schema, $marker]) {
                 $active = $name;
@@ -581,6 +635,7 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   Add --installed-only to execute the shared installed workflow without the separate suites.
   The empty faoxima_rel_045_v1_staging_rehearsal anchor is also supported.
   Add --installation-only to check just installation and explicit optional setup.
+  Add --rollback-only with --schema=faoxima_rel_047_installed_v1_rollback to exercise signed rollback.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
   Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
 
@@ -600,6 +655,12 @@ try {
     $report['candidate'] = $options['candidate'] ?? null;
     $report['mode'] = $options['execute'] ? 'execute' : 'plan';
     $report['profile'] = $options['installed-only'] ? 'installed_only' : ($options['installation-only'] ? 'installation_only' : 'full');
+    if ($options['rollback-only']) {
+        $report['format'] = 'yasb-v1-staging-rehearsal-v3';
+        $report['profile'] = 'rollback_only';
+        $report['checks']['installed_rollback'] = $report['checks']['installation'];
+        $report['installed_rollback'] = null;
+    }
     $root = dirname(__DIR__);
     rehearsalBoundary($root);
     $exit = $options['execute'] ? rehearsalExecute($root, $options, $report) : 0;

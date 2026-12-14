@@ -330,6 +330,50 @@ try {
             && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
             'Reject contradictory installed evidence or inexact provider IDs.');
     }
+    $rollback = $installed;
+    $rollback['format'] = 'yasb-v1-staging-rehearsal-v3';
+    $rollback['profile'] = 'rollback_only';
+    $rollback['checks']['installed_rollback'] = ['state' => 'passed', 'exit' => 0, 'ms' => 1920.2];
+    $rollback['installed_rollback'] = [
+        'data_restore' => 'verified', 'code_rollback' => 'verified', 'prior_revision' => '11f3399cb6561b5e3c7787a46c18169b579d884d',
+        'tables' => 94, 'triggers' => 41, 'rows_compared' => 1462, 'signature_verified' => true,
+        'update_failure_detected' => true, 'schema_parity' => true, 'data_parity' => true, 'trigger_parity' => true,
+        'trigger_events' => 1, 'wallet_balance' => '17200',
+        'recovery' => ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0],
+        'negative_controls' => ['signature', 'definer', 'collation', 'trigger_visibility', 'partial_update'],
+        'artifact_bytes' => 63000, 'backup_ms' => 150.1, 'update_ms' => 310.2, 'restore_ms' => 1200.3,
+        'operator_note' => 'SECRET_DIAGNOSTIC',
+    ];
+    $partial = $rollback;
+    $partial['checks']['installed_rollback'] = ['state' => 'unavailable', 'exit' => null, 'ms' => null];
+    $partial['installed_rollback']['prior_revision'] = null;
+    $partial['installed_rollback']['code_rollback'] = 'unavailable';
+    foreach ([$rollback, $partial] as $supplied) {
+        releaseEvidenceWrite($planFile, json_encode($supplied, JSON_THROW_ON_ERROR));
+        [$exit, $withRollback, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        $view = json_decode($withRollback, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+        $observation = $view['supplied_staging_rehearsal'];
+        releaseEvidenceAssert($exit === 0 && $error === '' && $observation['provenance'] === 'unverified_operator_input'
+            && $observation['installed_rollback']['code_rollback'] === $supplied['installed_rollback']['code_rollback']
+            && $observation['installed_rollback']['data_restore'] === 'verified'
+            && $view['target'] === $checklist['target'] && !str_contains($withRollback, 'SECRET_DIAGNOSTIC'),
+            'Record data and code observations independently without approving deployment or restore.');
+    }
+    foreach ([
+        ['installed_rollback' => $partial['installed_rollback']],
+        ['installed_rollback' => null],
+        ['installed_rollback' => array_replace($rollback['installed_rollback'], ['trigger_parity' => false])],
+        ['installed_rollback' => array_replace($rollback['installed_rollback'], ['triggers' => 40])],
+        ['installed_rollback' => array_replace($rollback['installed_rollback'], ['recovery' => [
+            'provider_id' => '9007199254740993', 'new_debits' => 1, 'new_provider_writes' => 0,
+        ]])],
+    ] as $contradiction) {
+        releaseEvidenceWrite($planFile, json_encode(array_replace($rollback, $contradiction), JSON_THROW_ON_ERROR));
+        [$exit, $invalid, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        releaseEvidenceAssert($exit === 2 && $error === ''
+            && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
+            'Reject a successful rollback report with missing, partial or contradictory evidence.');
+    }
     [$exit, $invalidStdin, $error] = releaseEvidenceCli($work, 'release-readiness.php',
         [...$stagingArgs, '--maintenance-plan-stdin'], [], $planFile);
     releaseEvidenceAssert($exit === 2 && $error === ''
