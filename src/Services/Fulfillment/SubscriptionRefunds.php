@@ -18,6 +18,7 @@ use Throwable;
 final class SubscriptionRefunds
 {
     private const OPEN_STATUS = ['active', 'sendedwarn', 'send_on_hold', 'end_of_time', 'end_of_volume', 'disabled', 'disablebyadmin', 'limited', 'expired', 'on_hold'];
+    public const EXACT_APPROVAL = 'rebecca_by_id:';
 
     public static function ensureSchema(PDO $pdo): void
     {
@@ -77,6 +78,11 @@ final class SubscriptionRefunds
     public static function register(PDO $pdo, string $order, string $owner, string $reason, ?string $panelUserId): array
     {
         self::ensureSchema($pdo);
+        return self::registerExisting($pdo, $order, $owner, $reason, $panelUserId);
+    }
+
+    private static function registerExisting(PDO $pdo, string $order, string $owner, string $reason, ?string $panelUserId): array
+    {
         $pdo->beginTransaction();
         try {
             $invoice = self::invoice($pdo, $order, $owner, true);
@@ -183,6 +189,37 @@ final class SubscriptionRefunds
             || !PanelFeatures::panel_feature_enabled($invoice['Service_location'], 'refund')) {
             return ['status' => 'unavailable'];
         }
+        try {
+            $claim = $provider instanceof ManagePanel ? RebeccaAccountClaims::forInvoice($pdo, $invoice) : null;
+            $registered = $claim === null ? self::submitObserved($pdo, $provider, $invoice, $owner, $reason)
+                : $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $owner, $reason): array {
+                    if (!self::eligible($current) || self::isStock($pdo, $current)) {
+                        return ['status' => 'unavailable'];
+                    }
+                    $existing = $pdo->prepare("SELECT id FROM cancel_service WHERE BINARY id_invoice=? AND BINARY id_user=?
+                        AND BINARY username=? AND status IN ('waiting','processing') LIMIT 2");
+                    $existing->execute([$current['id_invoice'], $owner, $current['username']]);
+                    $requests = $existing->fetchAll(PDO::FETCH_COLUMN);
+                    if (count($requests) > 1 || SubscriptionInvoice::stagedPending($pdo, $current, ['refund' => $requests[0] ?? 0]) !== null) {
+                        return ['status' => 'review_required'];
+                    }
+                    $live = $claim->invoiceUser($current);
+                    if (!in_array($live['status'], ['active','on_hold'], true)) {
+                        return ['status' => 'unavailable'];
+                    }
+                    return self::registerExisting($pdo, $current['id_invoice'], $owner, $reason, $live['panel_user_id']);
+                });
+        } catch (Throwable) {
+            return ['status' => 'review_required'];
+        }
+        if ($registered['status'] !== 'notify') {
+            return $registered;
+        }
+        return self::notifySubmitted($pdo, $invoice, $registered['id'], $token);
+    }
+
+    private static function submitObserved(PDO $pdo, object $provider, array $invoice, string $owner, string $reason): array
+    {
         $live = self::panelState($pdo, $provider, $invoice);
         if (!in_array($live['status'] ?? '', ['active', 'on_hold'], true)) {
             return ['status' => ($live['status'] ?? '') === 'Unsuccessful' ? 'panel_unavailable' : 'unavailable'];
@@ -192,17 +229,18 @@ final class SubscriptionRefunds
         if ($savedId !== null && $liveId !== null && $liveId !== $savedId) {
             return ['status' => 'review_required'];
         }
-        $registered = self::register($pdo, $invoice['id_invoice'], $owner, $reason, $liveId);
-        if ($registered['status'] !== 'notify') {
-            return $registered;
-        }
-        $request = self::request($pdo, $registered['id']);
+        return self::register($pdo, $invoice['id_invoice'], $owner, $reason, $liveId);
+    }
+
+    private static function notifySubmitted(PDO $pdo, array $invoice, int $id, ?string $token): array
+    {
+        $request = self::request($pdo, $id);
         $sent = false;
         foreach ($pdo->query("SELECT DISTINCT id_admin FROM admin WHERE rule = 'administrator'")->fetchAll(PDO::FETCH_COLUMN) as $admin) {
             try {
                 $message = telegram('sendMessage', [
                     'chat_id' => $admin, 'parse_mode' => 'HTML', '_rx_curl_timeout' => 8,
-                    'text' => self::summary($request, $invoice), 'reply_markup' => self::keyboard($registered['id']),
+                    'text' => self::summary($request, $invoice), 'reply_markup' => self::keyboard($id),
                 ], $token);
                 $sent = !empty($message['ok']) || $sent;
             } catch (Throwable $error) {
@@ -210,9 +248,9 @@ final class SubscriptionRefunds
             }
         }
         if ($sent) {
-            $pdo->prepare('UPDATE cancel_service SET notified_at = ? WHERE id = ?')->execute([time(), $registered['id']]);
+            $pdo->prepare('UPDATE cancel_service SET notified_at = ? WHERE id = ?')->execute([time(), $id]);
         }
-        return ['status' => $sent ? 'submitted' : 'delivery_failed', 'id' => $registered['id']];
+        return ['status' => $sent ? 'submitted' : 'delivery_failed', 'id' => $id];
     }
 
     public static function message(string $status): string
@@ -483,6 +521,19 @@ final class SubscriptionRefunds
         } catch (Throwable) {
             return ['status' => 'review_required'];
         }
+        if (!$stagedRuntime && $provider instanceof ManagePanel) {
+            try {
+                $withdrawnRequest = self::request($pdo, $id);
+                if (!empty($withdrawnRequest['id_invoice']) && (self::exactApproval($withdrawnRequest)
+                    || SubscriptionInvoice::hasStagedAttempt($pdo, $withdrawnRequest))) {
+                    return ['status' => 'review_required'];
+                }
+            } catch (PDOException $error) {
+                if ($error->getCode() !== '42S02') {
+                    return ['status' => 'review_required'];
+                }
+            }
+        }
         if (!$stagedRuntime) {
             self::ensureSchema($pdo);
         }
@@ -506,13 +557,17 @@ final class SubscriptionRefunds
                     $invoice = self::invoice($pdo, $invoiceId, $request['id_user']);
                     $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
                     if ($claim !== null) {
-                        if (array_diff(['refund_amount','decided_by','panel_user_id','resolved_at','request_kind'], array_keys($request))
-                            || self::isStock($pdo, $invoice) || $request['username'] !== $invoice['username']
-                            || $claim->unresolvedRenewal((string) $invoiceId)) {
+                        if (array_diff(['refund_amount','decided_by','panel_user_id','resolved_at','request_kind','decision_reason'], array_keys($request))
+                            || self::isStock($pdo, $invoice) || $request['username'] !== $invoice['username']) {
                             return ['status' => 'review_required'];
                         }
                         return $claim->withInvoiceWriter($invoice,
-                            static fn (): array => self::settle($pdo, $provider, $request, $amount, $automatic, $actor, $claim));
+                            static fn (array $current): array => SubscriptionInvoice::stagedPending($pdo, $current, ['refund' => $id]) !== null
+                                ? ['status' => 'review_required']
+                                : self::settle($pdo, $provider, $request, $amount, $automatic, $actor, $claim));
+                    }
+                    if (self::exactApproval($request)) {
+                        return ['status' => 'review_required'];
                     }
                 } catch (Throwable) {
                     return ['status' => 'review_required'];
@@ -526,6 +581,11 @@ final class SubscriptionRefunds
         }
     }
 
+    private static function exactApproval(array $request): bool
+    {
+        return str_starts_with((string) ($request['decision_reason'] ?? ''), self::EXACT_APPROVAL);
+    }
+
     private static function settle(PDO $pdo, object $provider, array $request, int $amount, bool $automatic, ?string $actor, ?RebeccaAccountClaims $stagedClaim = null): array
     {
         $id = (int) $request['id'];
@@ -535,6 +595,7 @@ final class SubscriptionRefunds
         $freshRebeccaAutomatic = false;
         $approvedPanel = null;
         $claimPanelUserId = null;
+        $approval = null;
         $open = $national ? ['nm_refund_pending'] : self::OPEN_STATUS;
         if (SubscriptionInvoice::hasOpenTransfer($pdo, $invoiceId)) {
             return ['status' => 'busy'];
@@ -582,10 +643,26 @@ final class SubscriptionRefunds
                 }
             }
         }
-        $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?,
-            panel_user_id = COALESCE(panel_user_id, ?)
-            WHERE id = ? AND status = 'waiting'");
-        $claim->execute([$amount, $actor, $claimPanelUserId, $id]);
+        if ($stagedClaim !== null) {
+            $exact = $invoice ?? self::invoice($pdo, $invoiceId, $request['id_user']);
+            if ($exact === null) {
+                return ['status' => 'review_required'];
+            }
+            $identity = $stagedClaim->invoiceEvidence($exact, removal: $resuming);
+            $approval = self::EXACT_APPROVAL . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+            if ($resuming && self::exactApproval($request) && !hash_equals($approval, $request['decision_reason'])) {
+                return ['status' => 'review_required'];
+            }
+            $claimPanelUserId = $identity['id'];
+            $claim = $pdo->prepare("UPDATE cancel_service SET status='processing', refund_amount=?, decided_by=?,
+                panel_user_id=COALESCE(panel_user_id,?), decision_reason=? WHERE id=? AND status='waiting'");
+            $claim->execute([$amount, $actor, $claimPanelUserId, $approval, $id]);
+        } else {
+            $claim = $pdo->prepare("UPDATE cancel_service SET status = 'processing', refund_amount = ?, decided_by = ?,"
+                . "\n            panel_user_id = COALESCE(panel_user_id, ?)"
+                . "\n            WHERE id = ? AND status = 'waiting'");
+            $claim->execute([$amount, $actor, $claimPanelUserId, $id]);
+        }
         if ($request['status'] === 'waiting' && $claim->rowCount() !== 1) return ['status' => 'closed'];
 
         if ($stagedClaim !== null) {
@@ -609,7 +686,7 @@ final class SubscriptionRefunds
             if ($expected === null || ($live['panel_user_id'] ?? '') !== $expected) {
                 return ['status' => 'review_required'];
             }
-            if (!$stagedClaim->removeInvoice($stagedInvoice)) {
+            if (!$stagedClaim->removeInvoice($stagedInvoice, ['refund' => $id])) {
                 return ['status' => 'processing'];
             }
         }
@@ -697,7 +774,12 @@ final class SubscriptionRefunds
             ) !== 'refunded') {
                 throw new RuntimeException('subscription refund could not be settled');
             }
-            $pdo->prepare("UPDATE cancel_service SET status = 'accept', resolved_at = ? WHERE id = ?")->execute([time(), $id]);
+            if ($approval !== null && self::exactApproval($request)) {
+                $pdo->prepare("UPDATE cancel_service SET status='accept', resolved_at=?, decision_reason=NULL WHERE id=?")
+                    ->execute([time(), $id]);
+            } else {
+                $pdo->prepare("UPDATE cancel_service SET status = 'accept', resolved_at = ? WHERE id = ?")->execute([time(), $id]);
+            }
             $pdo->commit();
             SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $invoiceId);
             try {

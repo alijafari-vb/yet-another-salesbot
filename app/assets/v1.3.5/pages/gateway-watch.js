@@ -137,7 +137,7 @@ export function startGatewayWatch(view, opts) {
     function consumeResumed(obj) {
         if (!resumed) return false;
         const result = describePayment(obj, orderId, flow);
-        if (obj.read_only === true || !['settling', 'processing', 'waiting'].includes(result.kind)) {
+        if (obj.read_only === true || !['settling', 'processing', 'waiting', 'receipt'].includes(result.kind)) {
             endResumed(result);
         } else if (result.receipt || obj.payment_status === 'paid') {
             seenPaid = true;

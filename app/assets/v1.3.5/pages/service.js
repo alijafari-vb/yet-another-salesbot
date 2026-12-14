@@ -7,10 +7,10 @@ import {
 } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, showConfirm, openLink, supportsNativeDownload, downloadFileNative } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
-import { renderMethodCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.76';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { renderMethodCard, renderCardToCard, handleInitResult, openLink as openPaymentLink, resolveWalletChoice, walletBreakdownHtml } from '../payment-ui.js?v=0.0.77';
 import {
-    writeOutcomeUnknown, writeReference, paymentOrderId, validJourneyAmount, isPaymentInstructions,
+    writeOutcomeUnknown, writeReference, validJourneyAmount, isPaymentInstructions,
     renderJourneyOutcome, resolveJourneyWalletChoice,
 } from './buy.js?v=0.0.79';
 
@@ -2385,6 +2385,10 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
             $host.querySelector('[data-payment-followup]').hidden = receiptRequired;
             const instructions = obj.kind === 'manual' && !obj.message
                 ? { ...obj, message: 'وضعیت درخواست تمدید را با کد پیگیری بررسی کنید.' } : obj;
+            if (mountVerifiedCard($host, instructions, renderCardToCard, { flow: 'pending_action' })) {
+                renderJourneyOutcome(recovery, { kind: 'pending', paymentId, focus: false });
+                return;
+            }
             handleInitResult($host, method.id, instructions, {
                 successText: 'پس از تأیید ادمین، اشتراک شما به‌صورت خودکار تمدید خواهد شد.',
                 successCta:  { href: '#/services', label: 'بازگشت به اشتراک‌ها' },
@@ -2406,7 +2410,9 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
                 renderJourneyOutcome(recovery, { kind: 'unknown' });
                 return;
             }
-            if (showVerifyPending($host, err)) return;
+            if (showVerifyPending($host, err, { onCancelled: () => {
+                if (current()) setSelecting(false);
+            } })) return;
             hapticNotify('error');
             const paymentId = paymentOrderId(err.data?.obj?.order_id);
             if (err.data?.obj?.code === 'gateway_payment_pending' && paymentId) {

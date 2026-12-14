@@ -5,6 +5,7 @@ namespace Faoxima\Services\Renewal;
 use Faoxima\Services\Fulfillment\WalletExtensions;
 use Faoxima\Services\Fulfillment\SubscriptionRefunds;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use Throwable;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
@@ -85,20 +86,23 @@ final class WalletRenewal
             }
             return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $funding, $order, $state, $activate, $result): bool {
                 $claim->requireInvoiceEvidence($current, $order['_rebecca']);
-                $live = $claim->invoiceUser($current);
+                $owned = ['service' => $funding['id']];
                 if ($activate !== false) {
                     $read = $pdo->prepare("SELECT * FROM renewal_operation WHERE BINARY ref=? AND BINARY id_invoice=?
                         AND source IN ('wallet','miniapp') AND state='verified' LIMIT 2");
                     $read->execute([$order['operation_id'], $order['invoice_id']]);
                     $rows = $read->fetchAll(PDO::FETCH_ASSOC);
-                    if (count($rows) === 1 && ProviderRenewal::verifiedStaged($rows[0], $claim, $current, $live)) {
+                    if (count($rows) === 1 && SubscriptionInvoice::stagedPending($pdo, $current, $owned) === null
+                        && ProviderRenewal::verifiedStaged($rows[0], $claim, $current, $claim->invoiceUser($current))) {
                         return self::complete($pdo, $funding, $state, true, $result + ['status' => true, 'operation_id' => $rows[0]['op_id']]);
                     }
                     if ($activate === true) {
                         return false;
                     }
                 }
-                return ProviderRenewal::stagedQueue($pdo, $order['operation_id'], $current, $order['_rebecca']) !== null
+                $queue = ProviderRenewal::stagedQueue($pdo, $order['operation_id'], $current, $order['_rebecca']);
+                return $queue !== null && SubscriptionInvoice::stagedPending($pdo, $current, $owned + ['queue' => $queue['id']]) === null
+                    && $claim->invoiceUser($current)['panel_user_id'] === $order['_rebecca']['id']
                     && self::complete($pdo, $funding, $state, false, $result + ['status' => true, 'queued' => true]);
             });
         } catch (Throwable) {

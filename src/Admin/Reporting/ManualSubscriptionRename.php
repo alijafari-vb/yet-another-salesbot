@@ -109,6 +109,16 @@ final class ManualSubscriptionRename
         }
     }
 
+    /** Existing manual writers call this under the subscription's service lease. */
+    public static function assertNoManualEffects(PDO $pdo, string $subscription, string $ownedOrder = '', string $ownedRenewal = ''): void
+    {
+        self::requireNoRows($pdo, "SELECT 1 FROM admin_manual_sale WHERE subscription_id=? AND BINARY id<>?
+            AND state IN ('provisioning','review') LIMIT 1", [$subscription, $ownedOrder]);
+        self::requireNoRows($pdo, "SELECT 1 FROM renewal_operation WHERE service_key=? AND BINARY op_id<>?
+            AND (state IN ('applying','uncertain','reconciling','manual_review') OR (state='verified' AND finalize_state='pending')) LIMIT 1",
+            [ReservationStore::serviceKey($subscription, '', ''), $ownedRenewal]);
+    }
+
     /** Existing panel-lock holders use this before matching or creating a local subscription. */
     public static function assertAliasIdle(PDO $pdo, array $panel, string $username, ?string $providerId = null): void
     {
@@ -190,7 +200,8 @@ final class ManualSubscriptionRename
             $now = time();
             self::query($pdo, 'INSERT INTO ' . self::TABLE . ' (id,subscription_id,actor_id,panel_id,panel_code,panel_name,
                 binding,provider_id,old_name,new_name,state,outcome,updated_by,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,\'attempted\',\'pending\',?,?,?)', [...array_values($intent), $intent['actor_id'], $now, $now]);
+                VALUES (?,?,?,?,?,?,?,?,?,?,\'attempted\',?,?,?,?)',
+                [...array_values($intent), $identity === null ? 'pending' : 'staged_pending', $intent['actor_id'], $now, $now]);
             return self::verifyOrWrite($pdo, $intent, $intent['actor_id'], $serviceKey, $owner, true);
         });
     }
@@ -218,6 +229,7 @@ final class ManualSubscriptionRename
 
     private static function verifyOrWrite(PDO $pdo, array $intent, string $actor, string $serviceKey, string $owner, bool $write): string
     {
+        $staged = str_starts_with(self::operation($pdo, $intent['id'])['outcome'] ?? '', 'staged_');
         if (!$pdo->beginTransaction()) {
             throw new RuntimeException('rename_transaction_unavailable');
         }
@@ -226,6 +238,10 @@ final class ManualSubscriptionRename
             self::requireCleanReferences($pdo, $sub, $panel, $intent);
             self::requireCapability($pdo, $panel);
             $identity = RebeccaAccountClaims::forPanel($pdo, $panel);
+            if ($staged && $identity === null) {
+                throw new RuntimeException('rename_claim_schema_withdrawn');
+            }
+            $identity?->manualOwner($sub);
             $identity?->assertAliasAvailable(RebeccaAccountClaims::MANUAL, $sub['id'], $intent['new_name']);
             self::requireLease($pdo, $serviceKey, $owner);
             $result = $write ? Rebecca::rebeccaRenameUserById($panel['name_panel'], $intent['provider_id'], $intent['old_name'], $intent['new_name'])
@@ -250,7 +266,7 @@ final class ManualSubscriptionRename
                 self::finish($pdo, $intent['id'], $actor, $state, $write ? 'observed' : 'recovered');
             } else {
                 $state = 'review';
-                self::finish($pdo, $intent['id'], $actor, $state, 'unverified');
+                self::finish($pdo, $intent['id'], $actor, $state, $staged ? 'staged_unverified' : 'unverified');
             }
             if (!$pdo->commit()) {
                 throw new RuntimeException('rename_commit_unverified');
@@ -261,7 +277,7 @@ final class ManualSubscriptionRename
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            self::finish($pdo, $intent['id'], $actor, 'review', 'verification_failed');
+            self::finish($pdo, $intent['id'], $actor, 'review', $staged ? 'staged_verification_failed' : 'verification_failed');
             return 'review';
         }
     }
@@ -349,10 +365,9 @@ final class ManualSubscriptionRename
     private static function requireCleanReferences(PDO $pdo, array $sub, array $panel, array $intent): void
     {
         $names = [$intent['old_name'], $intent['new_name']];
-        self::requireNoRows($pdo, "SELECT 1 FROM admin_manual_sale WHERE subscription_id=? AND state IN ('provisioning','review') LIMIT 1", [$sub['id']]);
-        self::requireNoRows($pdo, "SELECT 1 FROM renewal_operation WHERE service_key IN (?,?,?) AND state IN
+        self::assertNoManualEffects($pdo, $sub['id']);
+        self::requireNoRows($pdo, "SELECT 1 FROM renewal_operation WHERE service_key IN (?,?) AND state IN
             ('applying','uncertain','reconciling','manual_review') LIMIT 1", [
-            ReservationStore::serviceKey($sub['id'], '', ''),
             ReservationStore::serviceKey(null, $panel['code_panel'], $names[0]),
             ReservationStore::serviceKey(null, $panel['code_panel'], $names[1]),
         ]);

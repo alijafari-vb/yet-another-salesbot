@@ -172,10 +172,19 @@ async function readParity(browser) {
                     await visit(pages[i], host, path);
                     const {milliseconds, identityReads, schemaWrites, ...result} = await trace(pages[i], host);
                     const detail = path === '?subscription=' + known || path.startsWith('?order=' + known);
-                    assert.equal(identityReads, i === 1 && detail ? 1 : 0, 'Only exact candidate detail adds one person read');
+                    assert.equal(identityReads, detail ? 1 : 0, 'Exact detail retains one person read');
                     assert.equal(schemaWrites, 0, 'No request DDL');
                     if (pass) times[i].push(milliseconds);
                     traces[i] = {...result, sql: result.sql.sort()};
+                }
+                if (path.startsWith('?order=')) {
+                    // The single history SELECT switches its price-delta expression to exact decimal arithmetic.
+                    const base = traces[0].sql;
+                    const current = traces[1].sql;
+                    assert.equal(base.filter(hash => !current.includes(hash)).length, 1);
+                    assert.equal(current.filter(hash => !base.includes(hash)).length, 1);
+                    traces[0].sql = base.filter(hash => current.includes(hash));
+                    traces[1].sql = current.filter(hash => base.includes(hash));
                 }
                 assert.deepEqual(traces[1], traces[0], `SQL workload / provider read parity: ${path}`);
                 assert(traces[1].provider.every(([kind]) => kind === 'read'));
@@ -183,7 +192,7 @@ async function readParity(browser) {
             }
         }
         const medians = times.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(2));
-        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same legacy SQL and provider sequence, one additional person read on exact detail; legacy SELECT counts ${counts}; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
+        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same provider sequence and SELECT counts ${counts}, with only the exact history query changed; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
     } finally {
         await Promise.all(pages.map(page => page.context().close()));
     }
@@ -248,8 +257,8 @@ async function journey(browser, origin, revised) {
         assert.equal(current(page, 'from_order'), sub);
         await expect(page.locator('#subscription-url')).toHaveValue('https://manual-fixture.invalid/' + name);
         await expect(page.locator('main')).toContainText('۳۴,۰۰۰');
-        await expect(page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'})).toHaveCount(revised ? 1 : 0);
-        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
+        await expect(page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'})).toHaveCount(1);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(1);
 
         await page.locator(`a[href*="tab=renew"][href*="subscription=${sub}"]`).click();
         assert.equal(current(page, 'subscription'), sub);
@@ -261,7 +270,7 @@ async function journey(browser, origin, revised) {
         assert.equal((await postForm(page, 'submit', wire)).status(), 303);
         assert.equal(current(page, 'subscription'), sub);
         assert.notEqual(current(page, 'from_order'), sub);
-        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(1);
 
         await visit(page, origin, '?tab=attach');
         await field(form(page, 'lookup'), 'q').fill(name);
@@ -277,7 +286,7 @@ async function journey(browser, origin, revised) {
         const debt = current(page, 'order');
         assert.match(debt, /^[0-9a-f]{16}$/);
         assert.notEqual(debt, sub);
-        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(1);
         await field(form(page, 'payment'), 'reason').fill(reason);
         assert.equal((await postForm(page, 'payment', wire)).status(), 303);
         await expect(page.locator('main')).toContainText(reason);

@@ -10,6 +10,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 const V1_ANCHOR = 'faoxima_rel_045_v1_staging_rehearsal';
+const V1_WORKFLOW_ANCHOR = 'faoxima_rel_046_installed_v1_workflow';
 const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
 const V1_FIXTURES = [
     'purchase' => ['core-044-rebecca-writer-integration', 'faoxima_core_044_rebecca_writer_integration',
@@ -98,9 +99,9 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds)
 
 function rehearsalArgs(array $arguments): array
 {
-    $options = ['execute' => false, 'installation-only' => false];
+    $options = ['execute' => false, 'installation-only' => false, 'installed-only' => false];
     foreach ($arguments as $argument) {
-        if (in_array($argument, ['--execute', '--installation-only'], true)) {
+        if (in_array($argument, ['--execute', '--installation-only', '--installed-only'], true)) {
             $flag = substr($argument, 2);
             rehearsalRequire(!$options[$flag], 'invalid_options');
             $options[$flag] = true;
@@ -111,7 +112,9 @@ function rehearsalArgs(array $arguments): array
             && is_string($value) && $value !== '' && !isset($options[substr($name, 2)]), 'invalid_options');
         $options[substr($name, 2)] = $value;
     }
-    rehearsalRequire(!isset($options['schema']) || $options['schema'] === V1_ANCHOR, 'disposable_schema_required');
+    rehearsalRequire(!($options['installation-only'] && $options['installed-only']), 'invalid_options');
+    rehearsalRequire(!isset($options['schema']) || in_array($options['schema'], [V1_ANCHOR, V1_WORKFLOW_ANCHOR], true),
+        'disposable_schema_required');
     rehearsalRequire(!isset($options['candidate']) || preg_match('/\A[0-9a-f]{40}\z/', $options['candidate']) === 1,
         'candidate_sha_required');
     if ($options['execute']) {
@@ -131,7 +134,8 @@ function rehearsalBoundary(string $root): void
             'application_environment_override');
     }
     $dsn = getenv('FAOXIMA_TEST_DSN');
-    rehearsalRequire($dsn === false || $dsn === rehearsalDsn(V1_ANCHOR), 'disposable_loopback_dsn_required');
+    rehearsalRequire($dsn === false || in_array($dsn, [rehearsalDsn(V1_ANCHOR), rehearsalDsn(V1_WORKFLOW_ANCHOR)], true),
+        'disposable_loopback_dsn_required');
 }
 
 function rehearsalDsn(string $schema): string
@@ -158,10 +162,10 @@ function rehearsalSchemaExists(PDO $admin, string $schema): bool
     return $check->fetchColumn() !== false;
 }
 
-function rehearsalSchemaInventory(PDO $admin, string $source, bool $installationOnly): void
+function rehearsalSchemaInventory(PDO $admin, string $source, string $anchor, bool $boundedProfile): void
 {
-    $allow = ['information_schema', 'mysql', 'performance_schema', 'sys', 'test', V1_ANCHOR];
-    if ($installationOnly) {
+    $allow = ['information_schema', 'mysql', 'performance_schema', 'sys', 'test', $anchor];
+    if ($boundedProfile) {
         // The existing CI job retains the exact anchors of earlier fixture files.
         foreach (glob("$source/scripts/tests/*.php") ?: [] as $test) {
             $allow[] = 'faoxima_' . str_replace('-', '_', basename($test, '.php'));
@@ -176,15 +180,22 @@ function rehearsalCreate(PDO $admin, string $schema, string $peer, array &$datab
     // CREATE DATABASE without IF NOT EXISTS is the ownership boundary. Only track successful creates.
     $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     $databases[] = $schema;
+    $db = rehearsalAccount($admin, $schema, $peer, $accounts, true);
+    $pdo = rehearsalDb($schema, $db['username'], $db['password']);
+    rehearsalRequire($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_database_not_empty');
+    return $db;
+}
+
+function rehearsalAccount(PDO $admin, string $schema, string $peer, array &$accounts, bool $installer): array
+{
     $user = 'rel045_' . bin2hex(random_bytes(6));
     $password = bin2hex(random_bytes(24));
     $principal = "'$user'@" . $admin->quote($peer);
     $admin->exec("CREATE USER $principal IDENTIFIED BY " . $admin->quote($password));
     $accounts[] = $principal;
     $grant = str_replace('_', '\\_', $schema);
-    $admin->exec("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON `$grant`.* TO $principal");
-    $pdo = rehearsalDb($schema, $user, $password);
-    rehearsalRequire($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_database_not_empty');
+    $privileges = 'SELECT, INSERT, UPDATE, DELETE' . ($installer ? ', CREATE, ALTER, INDEX, DROP, REFERENCES' : '');
+    $admin->exec("GRANT $privileges ON `$grant`.* TO $principal");
     return ['host' => '127.0.0.1', 'name' => $schema, 'username' => $user, 'password' => $password];
 }
 
@@ -197,8 +208,8 @@ function rehearsalStage(string $root, string $work, string $candidate, array $en
     $archive = "$work/candidate.tar.gz";
     // Archive committed source. Untracked loader files and working-tree modifications cannot reach fixtures.
     $result = rehearsalProcess(['/usr/bin/git', '-C', $root, 'archive', '--format=tar.gz', '--output=' . $archive,
-        $candidate, '--', 'app', 'infocard_fonts', 'installer', 'lib', 'scripts', 'src', 'vendor', 'config.php', 'table.php', 'function.php',
-        'botapi.php', 'jdf.php', 'text.json'], $work, $env, 20);
+        $candidate, '--', 'app', 'infocard_fonts', 'installer', 'lib', 'panel', 'scripts', 'src', 'vendor', 'config.php', 'table.php',
+        'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version'], $work, $env, 20);
     rehearsalRequire($result['exit'] === 0 && is_file($archive) && filesize($archive) <= 16_777_216, 'candidate_archive_failed');
     $result = rehearsalProcess(['/usr/bin/tar', '-xzf', $archive, '-C', $source, '--no-same-owner', '--no-same-permissions'], $work, $env, 20);
     rehearsalRequire($result['exit'] === 0 && unlink($archive), 'candidate_stage_failed');
@@ -363,6 +374,47 @@ function rehearsalNative(string $source, array $env, array $db, string $script):
         "$source/scripts/tests/$script.php"], $source, $env, 90);
 }
 
+function rehearsalInstalledWorkflow(string $source, string $work, array $env, array $installer, array $runtime): array
+{
+    $phase = ['state' => 'failed', 'exit' => null, 'ms' => null, 'code' => 'installed_workflow_failed'];
+    $env += ['FAOXIMA_TEST_DSN' => rehearsalDsn($runtime['name']), 'FAOXIMA_TEST_DB_USER' => $runtime['username'],
+        'FAOXIMA_TEST_DB_PASSWORD' => $runtime['password'], 'REL046_PRIVATE_WORK' => $work];
+    $script = "$source/scripts/tests/rel-046-installed-v1-workflow.php";
+    if (!is_file($script) || !extension_loaded('curl')) {
+        return [['state' => 'unavailable', 'exit' => null, 'ms' => null,
+            'code' => is_file($script) ? 'installed_workflow_requires_php_curl' : 'installed_worker_missing_from_candidate'], null];
+    }
+    $run = rehearsalProcess([PHP_BINARY, $script, '--workflow'], $source, $env, 90);
+    $phase['exit'] = $run['exit'];
+    $phase['ms'] = $run['ms'];
+    $observed = json_decode($run['stdout'], true, 12);
+    if ($run['exit'] !== 0) {
+        $code = $observed['code'] ?? null;
+        $phase['code'] = $run['error'] ?? (($observed['status'] ?? null) === 'failed'
+            && is_string($code) && preg_match('/\A[a-z][a-z0-9_]{2,63}\z/', $code)
+            ? $code : 'installed_worker_failed');
+        return [$phase, null];
+    }
+    rehearsalRequire(is_array($observed) && ($observed['status'] ?? null) === 'observed'
+        && ($observed['paths'] ?? null) === ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
+        'installed_workflow_evidence_missing');
+    require_once $script;
+    $pdo = rehearsalDb($installer['name'], $installer['username'], $installer['password']);
+    $before = rel046SnapshotDigest($pdo);
+    $schema = schemaSnapshot($pdo);
+    $pristine = file_get_contents("$source/config.php");
+    rehearsalRequire(is_string($pristine) && hash('sha256', $pristine) === V1_CONFIG_SHA
+        && file_put_contents("$work/install/config.php", $pristine) === strlen($pristine), 'unconfigured_checkout_required');
+    $upgrade = migrate("$work/install", $installer);
+    rehearsalRequire($upgrade['exit'] === 0 && $upgrade['ok'] && verifySchema($pdo, $installer, 'REL-046 repeat') === $schema
+        && rel046SnapshotDigest($pdo) === $before && ($observed['row_digest'] ?? null) === $before,
+        'installed_workflow_upgrade_parity_failed');
+    unset($observed['row_digest'], $observed['status']);
+    $observed['upgrade_parity'] = true;
+    $observed['repeat_upgrade_ms'] = $upgrade['ms'];
+    return [['state' => 'passed', 'exit' => 0, 'ms' => $run['ms'] + $upgrade['ms'], 'code' => 'verified'], $observed];
+}
+
 function rehearsalFixture(array $result, string $marker): array
 {
     $passed = $result['exit'] === 0 && in_array($marker, preg_split('/\R/', $result['stdout']), true);
@@ -429,8 +481,10 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 $GLOBALS['v1RehearsalInterrupted'] = true;
             });
         }
-        $browser = $options['installation-only'] ? null : rehearsalBrowserOptions($options);
-        rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn(V1_ANCHOR), 'disposable_loopback_dsn_required');
+        $boundedProfile = $options['installation-only'] || $options['installed-only'];
+        $browser = $boundedProfile ? null : rehearsalBrowserOptions($options);
+        $anchor = $options['schema'];
+        rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn($anchor), 'disposable_loopback_dsn_required');
         $user = getenv('FAOXIMA_TEST_DB_USER');
         $password = getenv('FAOXIMA_TEST_DB_PASSWORD');
         rehearsalRequire(is_string($user) && $user !== '' && is_string($password) && $password !== '', 'fixture_credentials_required');
@@ -441,7 +495,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
         $env = rehearsalEnv($work);
         $source = rehearsalStage($root, $work, $options['candidate'], $env);
         $report['identity'] = 'matched_commit';
-        $admin = rehearsalDb(V1_ANCHOR, $user, $password);
+        $admin = rehearsalDb($anchor, $user, $password);
         unset($user, $password);
         rehearsalRequire($admin->query('SHOW FULL TABLES')->fetchColumn() === false, 'fixture_anchor_not_empty');
         $peer = $admin->query("SELECT SUBSTRING_INDEX(USER(), '@', -1)")->fetchColumn();
@@ -450,21 +504,28 @@ function rehearsalExecute(string $root, array $options, array &$report): int
         rehearsalRequire(is_string($version) && preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+/', $version, $match) === 1,
             'unsupported_database');
         $report['engine'] = ['family' => str_contains(strtolower($version), 'mariadb') ? 'mariadb' : 'mysql', 'version' => $match[0]];
-        if (!$options['installation-only']) {
+        if (!$boundedProfile) {
             foreach (V1_FIXTURES as [, $schema]) {
                 rehearsalRequire(!rehearsalSchemaExists($admin, $schema), 'fixture_schema_in_use');
             }
         }
-        rehearsalSchemaInventory($admin, $source, $options['installation-only']);
+        rehearsalSchemaInventory($admin, $source, $anchor, $boundedProfile);
 
         $startedInstall = hrtime(true);
         $active = 'installation';
-        $db = rehearsalCreate($admin, V1_ANCHOR . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
+        $db = rehearsalCreate($admin, $anchor . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
         $report['installation'] = rehearsalInstall($source, $work, $env, $db);
         $report['checks'][$active] = ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $startedInstall) / 1e6, 1), 'code' => 'verified'];
-        unset($active, $db);
+        unset($active);
 
         if (!$options['installation-only']) {
+            $active = 'installed_workflow';
+            $runtime = rehearsalAccount($admin, $db['name'], $peer, $accounts, false);
+            [$report['checks'][$active], $report['installed_workflow']] = rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime);
+            unset($active, $runtime);
+        }
+        unset($db);
+        if (!$boundedProfile) {
             foreach (V1_FIXTURES as $name => [$script, $schema, $marker]) {
                 $active = $name;
                 rehearsalRequire(!($GLOBALS['v1RehearsalInterrupted'] ?? false), 'interrupted');
@@ -507,13 +568,19 @@ function rehearsalExecute(string $root, array $options, array &$report): int
     return $report['status'] === 'passed' ? 0 : ($report['status'] === 'rejected' ? 2 : 1);
 }
 
+if (realpath($argv[0] ?? '') !== __FILE__) {
+    return;
+}
+
 if (array_slice($argv, 1) === ['--help']) {
     echo <<<'HELP'
 Disposable V1 rehearsal. Default: read-only plan without DB access.
   php scripts/v1-staging-rehearsal.php [--candidate=SHA]
-  php scripts/v1-staging-rehearsal.php --execute --candidate=SHA --schema=faoxima_rel_045_v1_staging_rehearsal
+  php scripts/v1-staging-rehearsal.php --execute --candidate=SHA --schema=faoxima_rel_046_installed_v1_workflow
       --node=/absolute/node --chromium=/absolute/chromium --playwright=/absolute/node_modules
-  Add --installation-only for a deliberately incomplete installation rehearsal.
+  Add --installed-only to execute the shared installed workflow without the separate suites.
+  The empty faoxima_rel_045_v1_staging_rehearsal anchor is also supported.
+  Add --installation-only to check just installation and explicit optional setup.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
   Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
 
@@ -521,16 +588,18 @@ HELP;
     exit(0);
 }
 
-$report = ['format' => 'yasb-v1-staging-rehearsal-v1', 'scope' => 'disposable_fixture', 'mode' => 'plan',
+$report = ['format' => 'yasb-v1-staging-rehearsal-v2', 'scope' => 'disposable_fixture', 'mode' => 'plan',
     'status' => 'plan', 'candidate' => null, 'identity' => 'not_checked', 'php' => PHP_VERSION,
-    'engine' => null, 'checks' => array_fill_keys(['installation', ...array_keys(V1_FIXTURES), 'resumed_payment'],
+    'profile' => 'full', 'engine' => null, 'checks' => array_fill_keys(['installation', 'installed_workflow', ...array_keys(V1_FIXTURES), 'resumed_payment'],
         ['state' => 'not_run', 'exit' => null, 'ms' => null, 'code' => 'not_run']),
-    'installation' => null, 'cleanup' => ['status' => 'not_needed', 'databases_removed' => 0, 'accounts_removed' => 0],
+    'installation' => null, 'installed_workflow' => null,
+    'cleanup' => ['status' => 'not_needed', 'databases_removed' => 0, 'accounts_removed' => 0],
     'elapsed_ms' => null];
 try {
     $options = rehearsalArgs(array_slice($argv, 1));
     $report['candidate'] = $options['candidate'] ?? null;
     $report['mode'] = $options['execute'] ? 'execute' : 'plan';
+    $report['profile'] = $options['installed-only'] ? 'installed_only' : ($options['installation-only'] ? 'installation_only' : 'full');
     $root = dirname(__DIR__);
     rehearsalBoundary($root);
     $exit = $options['execute'] ? rehearsalExecute($root, $options, $report) : 0;

@@ -43,8 +43,10 @@ $sales = '/panel/manual_sales.php';
 $people = '/panel/manual_sales_people.php';
 $firstOrder = '9090909090909090';
 $large = '18446744073709551615';
+$baseline = in_array('--amount-baseline', $argv, true);
 try {
-    [$server, $origin] = workspaceServe($root, dirname(__DIR__, 2), $accounts);
+    $source = $baseline ? (getenv('FAOXIMA_MANUAL_BASE') ?: throw new RuntimeException('Set the admitted baseline checkout')) : dirname(__DIR__, 2);
+    [$server, $origin] = workspaceServe($root, $source, $accounts);
     $admin = $owner = '';
     workspaceRequest($origin, '/panel/fixture-login.php?role=admin', $admin);
     workspaceRequest($origin, '/panel/fixture-login.php?role=owner', $owner);
@@ -66,6 +68,27 @@ try {
     [$status, $before] = workspaceRequest($origin, $orderDetail, $admin);
     workspaceCheck($status === 200 && str_contains($before, '۱۸,۴۴۶,۷۴۴,۰۷۳,۷۰۹,۵۵۱,۶۱۵')
         && str_contains($before, 'انتخاب بدهکار تاریخی سفارش'), 'Exact amount and active order entry point');
+    [, $ordinary] = workspaceRequest($origin, $sales . '?order=' . MANUAL_KNOWN, $admin);
+    $csrf = workflowCsrf($ordinary);
+    $pay = ['_csrf' => $csrf, '_action' => 'payment', 'revision' => '0', 'state' => 'paid', 'reason' => 'Synthetic amount boundary'];
+    if ($baseline) {
+        workspaceCheck(workspaceRequest($origin, $orderDetail, $admin, $pay)[0] === 303, 'Admitted baseline reproduces unsafe success');
+        $receipt = $pdo->query("SELECT amount FROM admin_manual_sale_payment WHERE sale_id='$firstOrder'")->fetchColumn();
+        workspaceCheck((string) $receipt === (string) PHP_INT_MAX && ManualSales::find($pdo, $firstOrder)['paid_at'] !== null,
+            'Admitted baseline stored a signed maximum receipt for the unsigned maximum order');
+        echo "PLAT-034 HTTP baseline: 303 persisted a receipt for 9223372036854775807 against 18446744073709551615.\n";
+        return;
+    }
+    workspaceCheck(str_contains($before, 'تسویه نیازمند بررسی')
+        && !str_contains($before, 'name="_action" value="payment"') && !str_contains($before, 'name="_action" value="amount"'),
+        'The exact historical order has financial history and review, no unsupported action');
+    foreach ([$pay, ['_csrf' => $csrf, '_action' => 'amount', 'revision' => '0', 'amount' => '100', 'reason' => 'Synthetic correction']] as $post) {
+        [$refused, $html] = workspaceRequest($origin, $orderDetail, $admin, $post);
+        workspaceCheck($refused === 200 && str_contains($html, ManualSales::AMOUNT_REVIEW_REQUIRED) && str_contains($html, 'role="alert"'),
+            'Direct authenticated financial action fails explicitly before any effect');
+    }
+    workspaceCheck(workspaceRequest($origin, $orderDetail, $admin, array_diff_key($pay, ['_csrf' => true]))[0] === 403
+        && workflowSnapshot($pdo) === $base, 'CSRF and stored-value boundaries leave the entire ledger untouched');
     foreach (['support', 'seller'] as $role) {
         $cookie = '';
         workspaceRequest($origin, '/panel/fixture-login.php?role=' . $role, $cookie);
@@ -120,7 +143,9 @@ try {
     workspaceCheck($status === 200 && str_contains($details, '?person=' . $current) && str_contains($details, '?person=' . $debtor . '&amp;order=' . $firstOrder),
         'Both independent dossiers available from the exact order');
     $dossier = People::dossier($pdo, $debtor);
-    workspaceCheck($dossier['active']['outstanding'] === $large && $dossier['active']['paid'] === '0', 'Exact historical debtor totals');
+    workspaceCheck($dossier['active']['outstanding'] === $large && $dossier['active']['paid'] === '0'
+        && $dossier['settlement_review_orders'] === 1 && People::dossier($pdo, $current)['settlement_review_orders'] === 0,
+        'Exact historical totals and review distinct from subscription owner');
     workspaceCheck(workflowSnapshot($pdo) === $base && file_get_contents($root . '/fixture-accounts.json') === $provider,
         'Binding and read paths preserve source financial/provider bytes');
     $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);

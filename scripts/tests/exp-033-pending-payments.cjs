@@ -14,7 +14,7 @@ const accountInfo = balance => ({ balance, group_type: 'کاربر آزمایش�
     time_join: '۱۴۰۵/۰۱/۱۲', phone: '09120000000' });
 const payment = (id, status, extra = {}) => ({ order_id: id, status, amount: 12500, method_label: methodLabel, ...extra });
 const first = payment(trackingId, 'manual_review', { read_only: true, tracking_only: true });
-const three = [first, payment(expiredId, 'expire'), payment(readOnlyId, 'Unpaid', { read_only: true })];
+const three = [first, payment(expiredId, 'expire'), payment(readOnlyId, 'Unpaid', { read_only: true, verify: true })];
 const thirty = [...three, payment('unknown-prototype', 'constructor', { method_label: hostile }),
     payment('bad-label-shape', 'pending', { method_label: { hidden: hostile }, amount: null }),
     ...Array.from({ length: 25 }, (_, index) => payment(`bounded-${index}-${'پ'.repeat(index === 0 ? 75 : 0)}`,
@@ -136,6 +136,7 @@ async function actionParity(browser, origin, baseline) {
             .filter(node => !node.matches('.account-pending-section')).map(node => node.outerHTML));
         for (const [index, title] of ['نیازمند بررسی', 'فاکتور منقضی شده است', 'در انتظار پرداخت'].entries()) {
             const anchor = items(page).nth(index);
+            if (!baseline && index === 2) assert.match(await anchor.innerText(), /فقط مشاهدهٔ وضعیت/);
             const text = await anchor.innerText();
             assert.ok(text.includes(three[index].order_id));
             assert.ok(text.includes('12,500 تومان'));

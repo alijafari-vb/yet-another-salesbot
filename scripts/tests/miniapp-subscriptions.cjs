@@ -18,6 +18,7 @@ const { testServiceDetailEvidence } = require('./exp-038-service-detail-evidence
 const { testSubscriptionTimeEvidence } = require('./exp-040-subscription-time-evidence.cjs');
 const { testCustomerJourney } = require('./exp-043-customer-journey.cjs');
 const { testResumedPaymentJourney } = require('./exp-044-resumed-payment-journey.cjs');
+const { testVerifiedCardRecovery } = require('./exp-045-verified-card-recovery.cjs');
 
 // Keep the admitted detail/action suite's fixed Rebecca time vector positive when it
 // intercepts the HTTP response itself. EXP-040 exercises the real absence contract separately.
@@ -201,9 +202,15 @@ const server = createServer(async (request, response) => {
         const brandCase = scenario.get('brand-preview');
         const discoveryCase = scenario.get('catalog-discovery');
         const catalogCase = scenario.get('catalog-compare') || discoveryCase;
-        const data = action === 'brand_upload_logo'
-            ? { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') }
-            : raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
+        let data;
+        if (action === 'brand_upload_logo') {
+            data = { clear: raw.includes('name="clear"'), logo: raw.includes('name="logo"; filename="fixture.png"') };
+        } else if (action === 'payment_reset' && request.headers['content-type']?.startsWith('multipart/form-data')) {
+            const form = await new Request(url, { method: 'POST', headers: { 'content-type': request.headers['content-type'] }, body: raw }).formData();
+            data = Object.fromEntries(form);
+        } else {
+            data = raw ? JSON.parse(raw) : Object.fromEntries(url.searchParams);
+        }
         calls.push({ action, method: request.method, search: url.search, data });
         const requestedFailure = scenario.get('experience-failure');
         const failureKey = `${scenario.get('experience-package')}:${requestedFailure}`;
@@ -379,6 +386,8 @@ const server = createServer(async (request, response) => {
             }
         } else if (action === 'payment_init' && data.method === 'carttocart') {
             payload = { kind: 'carttocart', amount: data.amount, card_number_last4: '0000', order_id: 'focus-card' };
+        } else if (action === 'payment_reset') {
+            payload = { order_id: data.order_id };
         } else if (action === 'crypto_currencies') {
             payload = { currencies: [{ code: 'fixture-coin', name: 'ارز آزمایشی', network: 'Fixture' }] };
         } else if (action === 'crypto_invoice_init') {
@@ -1549,6 +1558,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP045_CARD_ONLY) {
+            await testVerifiedCardRecovery(browser, origin, process.env.EXP045_CARD_ONLY === 'baseline');
+            return;
+        }
         if (process.env.EXP044_RESUME_ONLY) {
             await testResumedPaymentJourney(browser, origin, process.env.EXP044_RESUME_ONLY === 'baseline');
             return;
@@ -1802,6 +1815,7 @@ async function captureExperience(browser, origin, folder) {
         await testPurchaseReview(browser, origin);
         await testCustomerJourney(browser, origin);
         await testResumedPaymentJourney(browser, origin);
+        await testVerifiedCardRecovery(browser, origin);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();

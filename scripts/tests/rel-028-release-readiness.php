@@ -292,6 +292,44 @@ try {
     releaseEvidenceAssert($exit === 0 && $error === '' && $checklistIncomplete['target'] === $checklist['target']
         && $checklistIncomplete['supplied_staging_rehearsal']['status'] === 'incomplete',
         'Expose incomplete rehearsal separately from the prior offline evidence exit code.');
+    $installed = $staging;
+    $installed['format'] = 'yasb-v1-staging-rehearsal-v2';
+    $installed['profile'] = 'installed_only';
+    $installed['checks'] = ['installation' => $staging['checks']['installation'],
+        'installed_workflow' => ['state' => 'passed', 'exit' => 0, 'ms' => 206.1]] + array_fill_keys(
+        ['purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'],
+        ['state' => 'not_run', 'exit' => null, 'ms' => null]);
+    $installed['installed_workflow'] = [
+        'paths' => ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
+        'table_count' => 94, 'wallet_balances' => ['20000', '18800', '17900'], 'wallet_debits' => ['1200', '900'],
+        'purchase_settlement' => '1200', 'manual_receipt' => '34000', 'manual_outstanding' => ['34000', '0'],
+        'owner_debtor_distinct' => true,
+        'provider_ids' => ['9007199254740993', '9007199254740994'],
+        'provider_writes' => ['create' => 2, 'reset' => 1, 'update' => 1], 'upgrade_parity' => true,
+        'repeat_upgrade_ms' => 112.6, 'untrusted_note' => 'SECRET_DIAGNOSTIC',
+    ];
+    releaseEvidenceWrite($planFile, json_encode($installed, JSON_THROW_ON_ERROR));
+    [$exit, $withInstalled, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    $view = json_decode($withInstalled, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    $evidence = $view['supplied_staging_rehearsal'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $evidence['profile'] === 'installed_only'
+        && $evidence['installed_workflow']['manual_receipt'] === '34000'
+        && $evidence['installed_workflow']['provider_ids'] === ['9007199254740993', '9007199254740994']
+        && $evidence['provenance'] === 'unverified_operator_input' && $view['target'] === $checklist['target']
+        && !str_contains($withInstalled, 'SECRET_DIAGNOSTIC'), 'Bound the installed evidence and preserve its provenance.');
+    foreach ([
+        ['status' => 'passed'],
+        ['profile' => 'installation_only'],
+        ['checks' => array_replace($installed['checks'], ['installed_workflow' => ['state' => 'not_run', 'exit' => null, 'ms' => null]])],
+        ['installed_workflow' => array_replace($installed['installed_workflow'], ['provider_ids' => [9007199254740993, 9007199254740994]])],
+        ['installed_workflow' => array_replace($installed['installed_workflow'], ['upgrade_parity' => false])],
+    ] as $contradiction) {
+        releaseEvidenceWrite($planFile, json_encode(array_replace($installed, $contradiction), JSON_THROW_ON_ERROR));
+        [$exit, $invalid, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        releaseEvidenceAssert($exit === 2 && $error === ''
+            && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
+            'Reject contradictory installed evidence or inexact provider IDs.');
+    }
     [$exit, $invalidStdin, $error] = releaseEvidenceCli($work, 'release-readiness.php',
         [...$stagingArgs, '--maintenance-plan-stdin'], [], $planFile);
     releaseEvidenceAssert($exit === 2 && $error === ''

@@ -401,6 +401,8 @@ $formatKind = ManualSales::kindLabel(...);
 $operation = static fn (array $row): string => $row['state'] !== 'delivered' ? ManualSales::status($row)
     : ($row['order_kind'] === 'debt' ? 'ثبت‌شده در دفتر دستی' : 'تحویل تأییدشده');
 $payment = static fn (array $row): string => $row['state'] === 'delivered' ? ManualSales::status($row) : 'هنوز قطعی نیست';
+$settlementAmount = $order === null ? null : ManualSales::settlementAmount($order['amount']);
+$settlementReview = $order !== null && $order['state'] === 'delivered' && $settlementAmount === null;
 $providerId = static fn (?array $row): string => (string) ($row['provider_id'] ?? '') !== ''
     ? '<bdi>' . $escape($row['provider_id']) . '</bdi>' : 'نامشخص';
 $previewContext = $previews[$previewKey]['display'] ?? [];
@@ -534,7 +536,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 <div><dt>👤 مدیر ثبت‌کننده</dt><dd><bdi><?= $escape($order['admin_id']) ?></bdi></dd></div>
                 <div><dt>🗓 زمان ثبت</dt><dd><bdi><?= $escape($date($order['created_at'])) ?></bdi></dd></div>
                 <?php if ($order['order_kind'] !== 'debt'): ?><div><dt>📦 تأیید تحویل</dt><dd><bdi><?= $escape($date($order['delivery_at'])) ?></bdi></dd></div><?php endif; ?>
-                <?php if ($order['state'] === 'delivered' && (int) $order['amount'] > 0): ?>
+                <?php if ($order['state'] === 'delivered' && $settlementAmount !== 0): ?>
                     <div><dt>زمان ثبت دریافت</dt><dd><bdi><?= $escape($date($order['paid_at'])) ?></bdi></dd></div>
                 <?php endif; ?>
             </dl>
@@ -550,17 +552,22 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
             </div>
         </section>
         <?php $personLinks($personEvidence, true); ?>
-        <?php if ($order['state'] === 'delivered'): ?>
+        <?php if ($settlementReview): ?>
+            <section class="aw-card" aria-labelledby="settlement-review">
+                <h2 id="settlement-review">تسویه نیازمند بررسی</h2>
+                <p><?= $escape(ManualSales::AMOUNT_REVIEW_REQUIRED) ?></p>
+            </section>
+        <?php elseif ($order['state'] === 'delivered'): ?>
             <div class="aw-report-grid">
                 <form class="aw-card aw-form" method="post" action="<?= $escape($url($orderHref)) ?>">
                     <?= $csrf ?><input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
                     <h2>اصلاح مبلغ</h2>
                     <label class="aw-field">مبلغ جدید (تومان)<input name="amount" inputmode="numeric" value="<?= $escape($order['amount']) ?>" required></label>
                     <label class="aw-field">دلیل اصلاح<input name="reason" maxlength="250" required></label>
-                    <?php if ($order['paid_at'] !== null && (int) $order['amount'] > 0): ?><p class="aw-note">با تغییر مبلغ، ثبت دریافت قبلی با سند اصلاحی باطل می‌شود.</p><?php endif; ?>
+                    <?php if ($order['paid_at'] !== null && $settlementAmount > 0): ?><p class="aw-note">با تغییر مبلغ، ثبت دریافت قبلی با سند اصلاحی باطل می‌شود.</p><?php endif; ?>
                     <footer><button class="btn btn-outline" type="submit" name="_action" value="amount">✏️ ثبت اصلاح مبلغ</button></footer>
                 </form>
-                <?php if ((int) $order['amount'] > 0): $paid = $order['paid_at'] !== null; ?>
+                <?php if ($settlementAmount > 0): $paid = $order['paid_at'] !== null; ?>
                     <form class="aw-card aw-form" method="post" action="<?= $escape($url($orderHref)) ?>">
                         <?= $csrf ?><input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
                         <input type="hidden" name="state" value="<?= $paid ? 'unpaid' : 'paid' ?>">
@@ -746,7 +753,8 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                         <tr><td><a href="<?= $escape($url(['order' => $row['id'], 'from' => $sub !== null ? 'sub' : '', 'page' => $page] + $args)) ?>">
                             <?= $formatKind($row) ?> · <bdi><?= $escape($row['username']) ?></bdi><br><bdi><?= $escape($row['id']) ?></bdi></a></td>
                             <td><bdi><?= $ledgerAmount($row['amount']) ?></bdi></td>
-                            <td><?= $operation($row) ?><br><?= $payment($row) ?></td></tr>
+                            <td><?= $operation($row) ?><br><?= $payment($row) ?>
+                            <?php if (ManualSales::needsSettlementReview($row)): ?><br>تسویه نیازمند بررسی<?php endif; ?></td></tr>
                     <?php else: $usage = ManualSales::remaining($row); ?>
                         <tr><td><a href="<?= $escape($url(['subscription' => $row['id'], 'page' => $page] + $args)) ?>">
                             <span role="img" title="<?= $usage['description'] ?>" aria-label="<?= $usage['description'] ?>"><?= $usage['badge'] ?></span> <bdi><?= $escape($row['username']) ?></bdi><br><bdi><?= $escape($row['id']) ?></bdi></a></td>

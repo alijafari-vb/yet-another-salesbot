@@ -504,6 +504,26 @@ try {
     checkSale((int) ManualSales::subscription($pdo, $id)['debt'] === 680000, 'Stale finance entries cannot overwrite later revisions');
 }
 
+$historical = 'a0a0a0a0a0a0a034';
+$pdo->prepare("INSERT INTO admin_manual_sale
+    (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at)
+    VALUES (?,?,'10','r1','Synthetic','historical-fixture',1,30,'9223372036854775808',0,'delivered',100,100)")
+    ->execute([$historical, $id]);
+try {
+    $historyBefore = ManualSales::find($pdo, $historical);
+    $walletBefore = $pdo->query("SELECT Balance FROM user WHERE id='20'")->fetchColumn();
+    $command('adminsale:pay:' . $historical);
+    $command('Synthetic boundary note', false);
+    $command('adminsale:amount:' . $historical);
+    $command('500', false);
+    $command('Synthetic boundary change', false);
+    checkSale(ManualSales::find($pdo, $historical) === $historyBefore && ManualSales::history($pdo, $historical) === []
+        && $pdo->query("SELECT Balance FROM user WHERE id='20'")->fetchColumn() === $walletBefore,
+        'Telegram settlement and correction reject the original out-of-range amount without changing the order, receipts or wallet');
+} finally {
+    $pdo->prepare('DELETE FROM admin_manual_sale WHERE id=?')->execute([$historical]);
+}
+
 $ManagePanel->uncertain = true;
 $reviewSale = str_repeat('b', 16);
 $saleDraft = ['id' => $reviewSale, 'username' => 'timeout-user', 'volume' => 3, 'days' => 15, 'price' => 100000, 'paid' => true, 'panel' => 'r1'];
