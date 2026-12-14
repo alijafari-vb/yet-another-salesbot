@@ -44,13 +44,32 @@ try {
     $path = '/api/users/by-id/' . $id;
     $readBefore = core044Json(200, $before);
     $readAfter = core044Json(200, $after);
-    $fixture->set([$path => [$readBefore, $readBefore, $readBefore, $readAfter, $readAfter],
+    $fixture->set([$path => [$readBefore, $readBefore, $readBefore, $readBefore, $readAfter, $readAfter, $readAfter],
         'PUT ' . $path => $readAfter]);
     $ref = str_repeat('a', 32);
     $funding = WalletRenewal::reserve($pdo, ['id' => '101', 'agent' => 'f', 'maxbuyagent' => '0'], $invoice, $ref, 900, '', 'fixture');
     core043Check($funding['ok'] && WalletRenewal::claim($pdo, $funding), 'Actual wallet reserve and claim established.');
+    core043Check(($funding['order']['_rebecca']['id'] ?? null) === (string) $id
+        && ($funding['order']['_rebecca']['actor'] ?? null) === '101', 'Wallet reserve keeps exact durable provider and actor proof.');
     $options = ['source' => 'wallet', 'ref' => $ref, 'op_id' => $ref, 'id_user' => '101'];
     $product = ['code_product' => 'custom_volume', 'Volume_constraint' => 1, 'Service_time' => 15];
+    $changedPanel = array_replace($panel, ['type' => 'marzban']);
+    $callsBeforeChange = $fixture->calls();
+    $change = ProviderRenewal::apply($provider, $changedPanel, $product, $name, $plan, $options);
+    core043Check(!empty($change['no_mutation']) && $fixture->calls() === $callsBeforeChange,
+        'A staged wallet reservation cannot dispatch through a substituted provider type.');
+    $pdo->denyDdl = false;
+    $pdo->exec('RENAME TABLE rebecca_account_claim TO withdrawn_rebecca_fixture');
+    $pdo->denyDdl = true;
+    try {
+        $withdrawn = ProviderRenewal::apply($provider, $panel, $product, $name, $plan, $options);
+        core043Check(!empty($withdrawn['no_mutation']) && $fixture->calls() === $callsBeforeChange,
+            'An admitted wallet intent stays fenced if the optional claim table is withdrawn.');
+    } finally {
+        $pdo->denyDdl = false;
+        $pdo->exec('RENAME TABLE withdrawn_rebecca_fixture TO rebecca_account_claim');
+        $pdo->denyDdl = true;
+    }
     $result = ProviderRenewal::apply($provider, $panel, $product, $name, $plan, $options);
     core043Check(!empty($result['rx_renewal']['verified']), 'A real wallet renewal verified on the original ID. ' . json_encode($result));
     core043Check(WalletRenewal::result($pdo, $funding, ProviderRenewal::walletRenewalOutcome($result), true, $result), 'Wallet outcome settled.');

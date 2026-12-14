@@ -32,10 +32,11 @@ function sendmessage(...$args): array
     return ['ok' => true];
 }
 
-function core045Db(string $suffix): Core044Db
+function core045Db(string $suffix, string $task = '045'): Core044Db
 {
     $dsn = (string) getenv('FAOXIMA_TEST_DSN');
-    core043Check(preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=faoxima_core_045_rebecca_' . $suffix . ';charset=utf8mb4\z/', $dsn) === 1,
+    core043Check(in_array($task, ['045','046'], true)
+        && preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=faoxima_core_' . $task . '_rebecca_' . preg_quote($suffix, '/') . ';charset=utf8mb4\z/', $dsn) === 1,
         'Use the exact isolated CORE-045 loopback database.');
     return new Core044Db($dsn, (string) getenv('FAOXIMA_TEST_DB_USER'), (string) getenv('FAOXIMA_TEST_DB_PASSWORD'),
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
@@ -137,6 +138,8 @@ try {
         $provider->Change_status('unclaimed', $location, false),
         $provider->ResetUserDataUsage('unclaimed', $location),
         $provider->Revoke_sub($location, 'unclaimed'),
+        $provider->extra_volume('unclaimed', $panel['code_panel'], 1),
+        $provider->extra_time('unclaimed', $panel['code_panel'], 1),
         $provider->extend($panel['Methodextend'], 1, 2, 'unclaimed', 'custom_volume', $panel['code_panel']),
     ] as $denial) {
         core043Check(($denial['code'] ?? null) === 'rebecca_claim_unverified' && !empty($denial['no_mutation']), 'Alias-only writer must refuse.');

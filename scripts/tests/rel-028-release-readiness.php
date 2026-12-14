@@ -265,6 +265,37 @@ try {
             && !isset($rejection['operator_checklist']['supplied_maintenance_plan'])
             && $rejection['operator_checklist']['target'] === $checklist['target'], 'Reject invalid, apply and oversized plans');
     }
+    $stagingArgs = [...releaseEvidenceArgs($all), '--operator-checklist', '--staging-rehearsal-stdin'];
+    $checks = array_fill_keys(['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'],
+        ['state' => 'passed', 'exit' => 0, 'ms' => 10.1, 'code' => 'SECRET_DIAGNOSTIC']);
+    $staging = ['format' => 'yasb-v1-staging-rehearsal-v1', 'scope' => 'disposable_fixture', 'mode' => 'execute',
+        'identity' => 'matched_commit', 'candidate' => str_repeat('a', 40), 'status' => 'passed', 'checks' => $checks,
+        'installation' => ['profiles' => [89, 92, 93, 94], 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2],
+        'cleanup' => ['status' => 'complete'], 'elapsed_ms' => 65, 'owner_approval' => 'forged'];
+    releaseEvidenceWrite($planFile, json_encode($staging, JSON_THROW_ON_ERROR));
+    [$exit, $withStaging, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    $display = json_decode($withStaging, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $display['target'] === $checklist['target']
+        && $display['supplied_staging_rehearsal']['candidate'] === $staging['candidate']
+        && $display['supplied_staging_rehearsal']['provenance'] === 'unverified_operator_input'
+        && !str_contains($withStaging, 'SECRET_DIAGNOSTIC') && !str_contains($withStaging, 'forged'),
+        'Even a complete synthetic rehearsal may only add a redacted offline observation.');
+    $staging['checks']['resumed_payment'] = ['state' => 'unavailable', 'exit' => null, 'ms' => null];
+    releaseEvidenceWrite($planFile, json_encode($staging, JSON_THROW_ON_ERROR));
+    [$exit, $rejected, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    releaseEvidenceAssert($exit === 2 && $error === '' && json_decode($rejected, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
+        'Reject claimed success without completed browser evidence.');
+    $staging['status'] = 'incomplete';
+    releaseEvidenceWrite($planFile, json_encode($staging, JSON_THROW_ON_ERROR));
+    [$exit, $incomplete, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+    $checklistIncomplete = json_decode($incomplete, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $checklistIncomplete['target'] === $checklist['target']
+        && $checklistIncomplete['supplied_staging_rehearsal']['status'] === 'incomplete',
+        'Expose incomplete rehearsal separately from the prior offline evidence exit code.');
+    [$exit, $invalidStdin, $error] = releaseEvidenceCli($work, 'release-readiness.php',
+        [...$stagingArgs, '--maintenance-plan-stdin'], [], $planFile);
+    releaseEvidenceAssert($exit === 2 && $error === ''
+        && json_decode($invalidStdin, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_options', 'Stdin carries at most one report.');
     [$exit, $legacyJson, $error] = releaseEvidenceCli($work, 'release-review.php', [
         ...releaseEvidenceArgs($source + array_diff_key($backup, ['expect-archive' => true])), '--json',
     ]);

@@ -3,6 +3,9 @@
 namespace Faoxima\Services\Renewal;
 
 use Faoxima\Services\Fulfillment\WalletExtensions;
+use Faoxima\Services\Fulfillment\SubscriptionRefunds;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Throwable;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
@@ -27,7 +30,9 @@ final class WalletRenewal
     public static function result(PDO $pdo, array $funding, string $outcome, bool $activate = true, array $providerResult = []): bool
     {
         if ($outcome === 'applied') {
-            return self::complete($pdo, $funding, 'dispatching', $activate, $providerResult);
+            return isset($funding['order']['_rebecca'])
+                ? self::completeStaged($pdo, $funding, 'dispatching', $activate, $providerResult)
+                : self::complete($pdo, $funding, 'dispatching', $activate, $providerResult);
         }
         return self::write($pdo, $funding, 'dispatching', $outcome === 'pending' ? 'uncertain' : $outcome);
     }
@@ -53,6 +58,10 @@ final class WalletRenewal
         if (!in_array($state, ['dispatching', 'uncertain'], true)) {
             return false;
         }
+        if (isset($order['_rebecca']) || (RebeccaAccountClaims::available($pdo)
+            && RebeccaAccountClaims::stagedPanel($pdo, (string) ($order['panel'] ?? '')))) {
+            return self::completeStaged($pdo, $funding, $state, null, []);
+        }
         $proof = $pdo->prepare("SELECT 1 FROM renewal_operation WHERE ref = ? AND id_invoice = ? AND username = ?
             AND source IN ('wallet', 'miniapp') AND state = 'verified' LIMIT 1");
         $proof->execute([$order['operation_id'], $order['invoice_id'], $row['username']]);
@@ -62,6 +71,39 @@ final class WalletRenewal
         $queued = $pdo->prepare('SELECT 1 FROM queued_renewal WHERE payment_ref = ? AND id_invoice = ? AND id_user = ? AND username = ? LIMIT 1');
         $queued->execute([$order['operation_id'], $order['invoice_id'], $row['id_user'], $row['username']]);
         return $queued->fetchColumn() !== false && self::complete($pdo, $funding, $state, false, ['status' => true, 'queued' => true, 'operation_id' => $order['operation_id']]);
+    }
+
+    private static function completeStaged(PDO $pdo, array $funding, string $state, ?bool $activate, array $result): bool
+    {
+        try {
+            $order = $funding['order'];
+            $actor = (string) ($order['_rebecca']['actor'] ?? '');
+            $invoice = SubscriptionRefunds::invoice($pdo, (string) $order['invoice_id'], $actor);
+            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim === null) {
+                return false;
+            }
+            return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $funding, $order, $state, $activate, $result): bool {
+                $claim->requireInvoiceEvidence($current, $order['_rebecca']);
+                $live = $claim->invoiceUser($current);
+                if ($activate !== false) {
+                    $read = $pdo->prepare("SELECT * FROM renewal_operation WHERE BINARY ref=? AND BINARY id_invoice=?
+                        AND source IN ('wallet','miniapp') AND state='verified' LIMIT 2");
+                    $read->execute([$order['operation_id'], $order['invoice_id']]);
+                    $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+                    if (count($rows) === 1 && ProviderRenewal::verifiedStaged($rows[0], $claim, $current, $live)) {
+                        return self::complete($pdo, $funding, $state, true, $result + ['status' => true, 'operation_id' => $rows[0]['op_id']]);
+                    }
+                    if ($activate === true) {
+                        return false;
+                    }
+                }
+                return ProviderRenewal::stagedQueue($pdo, $order['operation_id'], $current, $order['_rebecca']) !== null
+                    && self::complete($pdo, $funding, $state, false, $result + ['status' => true, 'queued' => true]);
+            });
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private static function complete(PDO $pdo, array $funding, string $state, bool $activate, array $providerResult): bool

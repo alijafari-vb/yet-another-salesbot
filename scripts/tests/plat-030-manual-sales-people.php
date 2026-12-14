@@ -110,12 +110,13 @@ function legacyTotals(PDO $pdo): array
 
 function contend(PeopleFixturePdo $pdo, string $kind, string $first, string $second): void
 {
+    $target = People::workflowEvidence($pdo, stableSubscription(4), $kind === 'order' ? stableOrder(20) : null);
     $command = [PHP_BINARY, __FILE__, '--writer', $kind, $first];
     $child = proc_open($command, [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
     if (!is_resource($child)) throw new RuntimeException('Fixture writer unavailable');
     $call = $kind === 'subscription'
-        ? static fn (string $person): bool => People::linkSubscription($pdo, stableSubscription(4), $person, 'web:main')
-        : static fn (string $person): bool => People::linkOrderDebtor($pdo, stableOrder(20), stableSubscription(4), $person, 'web:main');
+        ? static fn (string $person): bool => People::linkSubscription($pdo, stableSubscription(4), $person, 'web:main', $target)
+        : static fn (string $person): bool => People::linkOrderDebtor($pdo, stableOrder(20), stableSubscription(4), $person, 'web:main', $target);
     try {
         same(fgets($pipes[1]), "locked\n", 'First writer obtains native transaction locks');
         $pdo->exec('SET SESSION innodb_lock_wait_timeout=1');
@@ -139,9 +140,10 @@ function contend(PeopleFixturePdo $pdo, string $kind, string $first, string $sec
 $pdo = fixturePdo();
 if (($argv[1] ?? '') === '--writer') {
     $pdo->pauseBindingInsert = true;
+    $target = People::workflowEvidence($pdo, stableSubscription(4), $argv[2] === 'order' ? stableOrder(20) : null);
     $inserted = $argv[2] === 'subscription'
-        ? People::linkSubscription($pdo, stableSubscription(4), $argv[3], 'web:other')
-        : People::linkOrderDebtor($pdo, stableOrder(20), stableSubscription(4), $argv[3], 'web:other');
+        ? People::linkSubscription($pdo, stableSubscription(4), $argv[3], 'web:other', $target)
+        : People::linkOrderDebtor($pdo, stableOrder(20), stableSubscription(4), $argv[3], 'web:other', $target);
     echo $inserted ? "inserted\n" : "replayed\n";
     exit;
 }
@@ -342,6 +344,15 @@ People::reviewOrders($pdo, 'orphan');
 People::missingOrderBindings($pdo);
 same(count($pdo->statements), 7, 'Each public read uses one prepared SELECT');
 same(count(array_filter($pdo->statements, static fn (string $sql): bool => str_starts_with($sql, 'SELECT '))), 7, 'Read calls issue only SELECTs');
+$pdo->statements = [];
+$workflow = People::workflowEvidence($pdo, stableSubscription(1), stableOrder(1));
+same([$workflow['current_id'], $workflow['state'], $workflow['amount'], count($pdo->statements)],
+    [$person, 'delivered', $maximum, 1], 'Operational evidence reads exact ledger and complete amount in one query');
+$foreign = People::workflowEvidence($pdo, stableSubscription(2), stableOrder(1));
+same([$foreign['order_id'], $foreign['debtor_id'], $foreign['amount']], [null, null, null], 'Foreign order facts cannot cross subscription');
+$notDelivered = People::workflowEvidence($pdo, stableSubscription(4));
+throws(DomainException::class, 'manual_person_subscription_not_delivered',
+    static fn () => People::linkSubscription($pdo, stableSubscription(4), $person, 'web:preview', $notDelivered));
 $order->execute([stableOrder(20), $person, '25', 'delivered', 100, null, stableSubscription(4)]);
 $source = sourceSnapshot($pdo);
 contend($pdo, 'order', $other, $person);

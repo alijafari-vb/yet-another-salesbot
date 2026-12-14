@@ -71,6 +71,11 @@ async function responsive(browser, width, dir, theme) {
         await page.locator(`main a[href*="order=${orderA}"]`).click();
         await expect(page.getByRole('heading', {name: 'بدهکار تاریخی سفارش'})).toBeFocused();
         await expect(page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveAttribute('href', 'manual_sales.php?order=' + orderA);
+        await page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'}).click();
+        const links = page.getByRole('region', {name: 'اتصال اشتراک و بدهکار تاریخی'});
+        await expect(links.locator(`a[href="manual_sales_people.php?person=${alice}"]`)).toHaveCount(1);
+        await expect(links.locator(`a[href="manual_sales_people.php?person=${bob}&order=${orderA}"]`)).toHaveCount(1);
+        await expect(page.locator('main')).toContainText('۱۸,۴۴۶,۷۴۴,۰۷۳,۷۰۹,۵۵۱,۶۱۵');
         await fits(page);
     } finally { await page.context().close(); }
 }
