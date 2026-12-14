@@ -6,6 +6,7 @@ namespace Faoxima\Api\Handlers;
 
 use CURLFile;
 use Faoxima\Orders\Pricing\PurchasePriceStages;
+use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use InvalidArgumentException;
 use ManagePanel;
 use PDOException;
@@ -24,6 +25,22 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('شناسه عملیات نامعتبر است');
         }
         $confirmation = $requestId === '' ? null : 'miniapp:' . strtolower($requestId);
+        $codePanel = $this->resolveCountryId();
+        $panel = $codePanel === '' ? null : \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $codePanel, 'select');
+        if (is_array($panel) && InventoryProvisioning::stockPurchaseBlocked(\Faoxima\Api\Runtime\Db::pdo(), $panel)) {
+            $original = null;
+            if ($confirmation !== null) {
+                try {
+                    $original = \Faoxima\Services\Fulfillment\Purchase::walletInvoiceForConfirmation(
+                        \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $confirmation
+                    );
+                } catch (Throwable) {
+                    // Report the refusal even when the optional order reference cannot be read.
+                }
+            }
+            \Faoxima\Api\Runtime\Response::fail(409, InventoryProvisioning::PURCHASE_UNAVAILABLE,
+                $original === null ? null : ['operation_id' => $original]);
+        }
         $paymentMeta = $confirmation === null ? [] : [
             'confirmation_id' => $confirmation,
             'intent' => hash('sha256', json_encode(array_intersect_key($this->data, array_flip([
@@ -64,11 +81,9 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         $buyReport     = (string)(\Faoxima\Core\Database\Db::select('topicid', 'idreport', 'report', 'buyreport',     'select')['idreport'] ?? '');
 
 
-        $codePanel = $this->resolveCountryId();
         if ($codePanel === '') {
             \Faoxima\Api\Runtime\Response::badRequest('country_id is required');
         }
-        $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $codePanel, 'select');
         if (empty($panel)) {
             \Faoxima\Api\Runtime\Response::fail(404, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_panel_not_found', 'پنل انتخابی موجود نیست.'));
         }
@@ -264,6 +279,12 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                     throw new \RuntimeException('checkout_schema_unavailable');
                 }
                 $checkoutDb->beginTransaction();
+                $current = InventoryProvisioning::currentPanel($checkoutDb, (string) $panel['name_panel'], $panel);
+                $stockMode = \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($panel);
+                if ($current === null || \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($current) !== $stockMode
+                    || ($stockMode && !InventoryProvisioning::permitsStock($checkoutDb, $current))) {
+                    throw new \RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
+                }
                 \Faoxima\Api\Runtime\Db::execute(
                     "INSERT INTO invoice
                         (id_user, id_invoice, username, time_sell, Service_location, name_product,
@@ -316,6 +337,9 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             } catch (Throwable $e) {
                 if ($checkoutDb->inTransaction()) {
                     $checkoutDb->rollBack();
+                }
+                if ($e->getMessage() === InventoryProvisioning::REVIEW_REQUIRED) {
+                    \Faoxima\Api\Runtime\Response::fail(409, InventoryProvisioning::PURCHASE_UNAVAILABLE);
                 }
                 if ($e instanceof PDOException && (string)$e->getCode() === '23000') {
                     \Faoxima\Api\Runtime\Response::fail(409, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_username_already_taken', 'این نام کاربری قبلاً ثبت شده است، لطفاً دوباره تلاش کنید.'));
@@ -415,7 +439,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'price'    => $priceToCharge,
                 'reason'   => $charge['reason'] ?? 'unknown',
             ]);
-            if (in_array($charge['reason'] ?? '', ['outcome_unknown', 'invoice_already_claimed', 'invoice_mismatch'], true)) {
+            if (in_array($charge['reason'] ?? '', ['outcome_unknown', 'invoice_already_claimed', 'invoice_mismatch', InventoryProvisioning::REVIEW_REQUIRED], true)) {
                 \Faoxima\Api\Runtime\Response::fail(503, 'وضعیت برداشت مشخص نیست؛ با شناسه سفارش با پشتیبانی در ارتباط باشید.', ['operation_id' => $charge['existing_invoice'] ?? (string) $orderId]);
             }
             try { \Faoxima\Api\Runtime\Db::execute('DELETE FROM invoice WHERE id_invoice = :o AND id_user = :u', [':o' => $orderId, ':u' => $this->user['id']]); } catch (Throwable $_) {}
@@ -440,7 +464,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 );
             } catch (Throwable $error) {
                 \Faoxima\Api\Runtime\Logger::exception($error, 'Wallet purchase inventory needs review', ['order_id' => $orderId]);
-                \Faoxima\Api\Runtime\Response::serverError(\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_create_user_failed_customer', 'خطایی در ساخت اشتراک رخ داده است با پشتیبانی در ارتباط باشید'));
+                \Faoxima\Api\Runtime\Response::fail(503, 'وضعیت این سفارش نیاز به بررسی دارد. با شناسهٔ سفارش پیگیری کنید.', ['operation_id' => (string) $orderId]);
                 return;
             }
             if ($stock === null) {
