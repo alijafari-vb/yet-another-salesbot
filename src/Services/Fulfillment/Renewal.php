@@ -10,6 +10,8 @@ use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
 use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Payments\Fulfillment\Settlement;
+use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Payments\Settlement\Refunds;
 use Faoxima\Services\Renewal\ProviderRenewal;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
@@ -68,9 +70,13 @@ final class Renewal
         if ($nameloc === null) {
             return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'renewal_subscription_unresolved');
         }
-        if (!SubscriptionInvoice::holdChange($pdo, (string) $nameloc['id_invoice'])
-            || SubscriptionInvoice::hasOpenTransfer($pdo, (string) $nameloc['id_invoice'])) {
+        $lockedInvoice = (string) $nameloc['id_invoice'];
+        if (!SubscriptionInvoice::holdChange($pdo, $lockedInvoice)) {
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'subscription_change_in_progress', true);
+        }
+        try {
+        if (SubscriptionInvoice::hasOpenTransfer($pdo, $lockedInvoice)) {
+            return Settlement::abort($pdo, $order_id, $rxToken, 'subscription_change_in_progress', true);
         }
         $latest = SubscriptionInvoice::forPayment($pdo, (string) $Payment_report['id_user'], $usernamepanel, SubscriptionInvoice::paymentReference($nameloc));
         if ($latest === null) {
@@ -83,8 +89,8 @@ final class Renewal
         $stageLease = null;
         $stageProof = null;
         try {
-            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
-            if ($claim === null && isset($rxTargetState['_rebecca'])) {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $nameloc);
+            if ($claim === null && (isset($rxTargetState['_rebecca']) || isset($rxTargetState['_rebecca_provider_id']))) {
                 return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
             }
             if ($claim !== null) {
@@ -101,6 +107,10 @@ final class Renewal
             return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_renewal_unverified');
         }
         try {
+        $nationalStock = method_exists(StockPresentation::class, 'nmPanelNationalEnabled') && Inventory::nmPanelNationalEnabled($marzban_list_get);
+        if ($claim !== null && ($nationalStock || !empty($nameloc['source_panel_code']))) {
+            return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_stock_renewal_unverified');
+        }
         if ($codeproduct == "custom_volume") {
             $prodcut['code_product'] = "custom_volume";
             $prodcut['name_product'] = $nameloc['name_product'];
@@ -113,13 +123,21 @@ final class Renewal
             );
         }
         if (!is_array($prodcut)) {
-            $__refundPr = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - محصول تمدید در دسترس نیست', (string)($nameloc['id_invoice'] ?? ''));
-            if ($__refundPr === 'refunded') {
+            $reason = 'بازگشت وجه - محصول تمدید در دسترس نیست';
+            $refund = $claim === null
+                ? Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], $reason, (string) ($nameloc['id_invoice'] ?? ''))
+                : self::refundUnavailableProduct($pdo, $claim, $nameloc, $stageLease, $stageProof, $context, $data_order, $codeproduct, $reason);
+            if ($refund === null) {
+                return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_product_unavailable_unverified');
+            }
+            if ($refund === 'refunded') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_renewal_product_unavailable_refunded'), $keyboard, 'HTML');
-            } elseif ($__refundPr === 'failed') {
+            } elseif ($refund === 'failed') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_renewal_product_unavailable_refund_failed'), $keyboard, 'HTML');
             }
-            return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'renewal_product_unavailable', $__refundPr);
+            return $claim !== null && $rxCk === null
+                ? Claims::result($refund === 'refunded' ? 'refunded' : 'failed', 'renewal_product_unavailable', ['refund' => $refund])
+                : Settlement::fail($pdo, $order_id, $rxToken, 'renewal_product_unavailable', $refund);
         }
         if ($rxCk !== null) {
             $prodcut['price_product'] = (int) $rxCk['final_price'];
@@ -134,7 +152,7 @@ final class Renewal
         $rxWasTestService = $nameloc['name_product'] == "سرویس تست";
         $dateacc = date('Y/m/d H:i:s');
         $rxStatements = [];
-        if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmPanelNationalEnabled') && \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($marzban_list_get)) {
+        if ($nationalStock) {
             if ($rxPhase === 'reconcile') {
                 return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'national_stock_renewal_unverifiable', ['username' => (string) $nameloc['username']]);
             }
@@ -533,5 +551,115 @@ final class Renewal
                 $claim->releaseInvoiceWriter($nameloc, $stageLease);
             }
         }
+        } finally {
+            SubscriptionInvoice::releaseChange($pdo, $lockedInvoice);
+        }
+    }
+
+    private static function refundUnavailableProduct(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, string $lease,
+        array $proof, array $context, array $funding, string $code, string $reason): ?string
+    {
+        $payment = $context['payment'];
+        $fulfillment = $context['fulfillment'];
+        $id = (string) $payment['order_id'];
+        $actor = (string) $invoice['id_user'];
+        $fundingValue = Claims::decode($funding['value']);
+        $tag = 'getextenduser|' . $invoice['username'] . '%' . ($fundingValue['id_order'] ?? '');
+        if ($fulfillment['phase'] !== 'apply' || ($fulfillment['target'] ?? null) !== null || ($fulfillment['before'] ?? null) !== null
+            || $code === '' || ($fundingValue['invoice_id'] ?? null) !== $invoice['id_invoice'] || empty($fundingValue['id_order'])
+            || (string) $payment['customer']['id'] !== $actor || (string) $payment['report']['id_order'] !== $id) {
+            return null;
+        }
+        try {
+            $read = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order=? LIMIT 2');
+            $read->execute([$id]);
+            $reports = $read->fetchAll(PDO::FETCH_ASSOC);
+            if (count($reports) !== 1 || !self::freshRefundClaim($reports[0], Store::fetch($pdo, $id), $payment, $fulfillment, $actor, $tag)) {
+                return null;
+            }
+            if (SubscriptionInvoice::stagedPending($pdo, $invoice) !== null) {
+                return null;
+            }
+            // A prior operation or reservation for this payment may already have changed the provider.
+            foreach ([
+                "SELECT 1 FROM renewal_operation WHERE source='payment' AND BINARY ref=? LIMIT 1",
+                "SELECT 1 FROM queued_renewal WHERE BINARY payment_ref=? LIMIT 1",
+            ] as $sql) {
+                $read = $pdo->prepare($sql);
+                $read->execute([$id]);
+                if ($read->fetchColumn() !== false) {
+                    return null;
+                }
+            }
+            $claim->invoiceUser($invoice);
+            $claim->requireInvoiceWriter($invoice, $lease, $proof);
+
+            return Store::tx($pdo, static function (PDO $pdo) use ($invoice, $payment, $fulfillment, $funding, $id, $actor, $tag, $code, $reason): ?string {
+                $record = Store::lockRecord($pdo, $id);
+                $report = Store::lockPayment($pdo, $id);
+                if (!self::freshRefundClaim($report, $record, $payment, $fulfillment, $actor, $tag)) {
+                    return null;
+                }
+                if ($payment['checkout'] !== null) {
+                    if (!\Faoxima\Orders\Checkout\Schema::ensureSchema($pdo)) {
+                        return null;
+                    }
+                    $read = $pdo->prepare('SELECT * FROM checkout_order WHERE checkout_id=? FOR UPDATE');
+                    $read->execute([$payment['checkout']['checkout_id']]);
+                    $checkout = $read->fetch(PDO::FETCH_ASSOC);
+                    $meta = Checkout::meta($checkout ?: null);
+                    if ($checkout === false || $checkout['settle_order_id'] !== $id || $checkout['id_user'] !== $actor
+                        || $checkout['operation'] !== 'getextenduser' || $checkout['op_key'] !== $tag
+                        || $checkout['checkout_id'] !== $payment['checkout']['checkout_id']
+                        || ($meta['invoice_id'] ?? null) !== $invoice['id_invoice']
+                        || ($meta['invoice_panel'] ?? null) !== $invoice['Service_location']) {
+                        return null;
+                    }
+                }
+                $read = $pdo->prepare("SELECT value FROM service_other WHERE id=? AND BINARY id_user=? AND BINARY username=?
+                    AND type='extend_user' AND status='pending' FOR UPDATE");
+                $read->execute([$funding['id'], $actor, $invoice['username']]);
+                if ($read->fetchColumn() !== $funding['value'] || SubscriptionInvoice::stagedPending($pdo, $invoice) !== null) {
+                    return null;
+                }
+                // The catalog helper also returns false on SQL failure. Confirm absence with the same eligibility predicates.
+                $agent = trim((string) ($payment['customer']['agent'] ?? ''));
+                $scope = $agent === '' ? '' : " AND (FIND_IN_SET(?, REPLACE(agent, ' ', '')) > 0 OR agent IN ('all', 'allusers'))";
+                $catalog = $pdo->prepare("SELECT 1 FROM product WHERE code_product=?
+                    AND (FIND_IN_SET(?, Location) > 0 OR Location='/all')$scope LIMIT 1");
+                $params = [$code, trim($invoice['Service_location'])];
+                if ($agent !== '') {
+                    $params[] = $agent;
+                }
+                $catalog->execute($params);
+                if ($catalog->fetchColumn() !== false) {
+                    return null;
+                }
+                $refund = Refunds::paymentOnce($pdo, $id, $actor, $report['price'], $reason, $invoice['id_invoice']);
+                $finish = $pdo->prepare("UPDATE payment_fulfillment SET state='failed',last_error='renewal_product_unavailable',
+                    lease_expires_at=NULL, updated_at=? WHERE BINARY id_order=? AND state='claimed' AND BINARY processing_token=?");
+                $finish->execute([time(), $id, $fulfillment['token']]);
+                if ($finish->rowCount() !== 1) {
+                    throw new RuntimeException('rebecca_refund_claim_changed');
+                }
+                return $refund;
+            });
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private static function freshRefundClaim(?array $report, ?array $record, array $payment, array $fulfillment,
+        string $actor, string $tag): bool
+    {
+        $id = (string) $payment['order_id'];
+        return $report !== null && $record !== null && (string) $report['id_order'] === $id
+            && (string) $report['id_user'] === $actor && $report['id_invoice'] === $tag
+            && (string) $report['price'] === (string) $payment['report']['price']
+            && $report['payment_Status'] === 'processing' && empty($report['direct_payment_done'])
+            && $record['id_order'] === $id && $record['operation_type'] === 'getextenduser' && $record['state'] === 'claimed'
+            && $record['processing_token'] === $fulfillment['token'] && (int) $record['lease_expires_at'] > time()
+            && $record['before_state'] === null && $record['target_state'] === null
+            && (!isset($record['payment_report_id']) || (string) $record['payment_report_id'] === (string) $report['id']);
     }
 }

@@ -290,6 +290,7 @@ namespace {
             && !array_key_exists('_rebecca_traffic_evidence', $trace['snapshot'])
             && !array_key_exists('traffic_evidence_v1', $trace['snapshot'])
             && !array_key_exists('_rebecca_time_evidence', $trace['snapshot'])
+            && !array_key_exists('_rebecca_invoice_binding', $trace['snapshot'])
             && !array_key_exists('subscription_time_evidence_v1', $trace['snapshot']), "$name unexpected snapshot effect.");
         return [$code[1], $wire, $trace, $provider, $elapsed];
     }

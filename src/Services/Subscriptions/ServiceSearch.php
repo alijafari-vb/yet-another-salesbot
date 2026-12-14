@@ -129,14 +129,32 @@ final class ServiceSearch
                 SELECT CONVERT(name_panel USING utf8mb4) COLLATE utf8mb4_unicode_ci FROM marzban_panel WHERE type = 'rebecca'
             )");
         $panels->execute($scopeParams);
-        foreach ($panels->fetchAll(PDO::FETCH_COLUMN) as $panel) {
+        $panelNames = $panels->fetchAll(PDO::FETCH_COLUMN);
+        $stagedPanels = self::presentationPanels($pdo, $panelNames);
+        foreach ($panelNames as $panel) {
+            if (array_key_exists($panel, $stagedPanels)) {
+                try {
+                    $owner = $number === null ? null : $stagedPanels[$panel]?->presentationInvoice($number);
+                } catch (\Throwable) {
+                    $owner = null;
+                }
+                if ($owner !== null) {
+                    $index = count($exact);
+                    $exact[] = "(BINARY Service_location=:svc_panel_$index AND BINARY id_invoice=:svc_id_$index AND BINARY username=:svc_user_$index)";
+                    $exactParams[":svc_panel_$index"] = $panel;
+                    $exactParams[":svc_id_$index"] = $owner['owner_id'];
+                    $exactParams[":svc_user_$index"] = $owner['username'];
+                }
+                continue;
+            }
             $matches = array_column(iterator_to_array(self::rebeccaMatchingUsers($panel, $query, $url, $number, $uuid), false), 'username');
             if ($number !== null && $matches === []) {
                 $matches = self::rebeccaIdFromScopedNames($pdo, $panel, $number, $scope, $scopeParams);
             }
             foreach (array_unique($matches) as $username) {
                 $index = count($exact);
-                $exact[] = "(Service_location = :svc_panel_$index AND BINARY username = :svc_user_$index)";
+                $exact[] = "(Service_location = :svc_panel_$index AND BINARY username = :svc_user_$index
+                    AND JSON_EXTRACT(IF(JSON_VALID(user_info),user_info,NULL),'$._rebecca_invoice_binding') IS NULL)";
                 $exactParams[":svc_panel_$index"] = $panel;
                 $exactParams[":svc_user_$index"] = $username;
             }
@@ -410,12 +428,18 @@ final class ServiceSearch
             FROM invoice WHERE Status IN ('active', 'sendedwarn') AND ($scope))");
         $select->execute($params);
         $panels = $select->fetchAll(PDO::FETCH_ASSOC);
+        $stagedPanels = self::presentationPanels($pdo, array_column(array_filter($panels,
+            static fn (array $panel): bool => $panel['type'] === 'rebecca'), 'name_panel'));
         $conditions = [];
         $params = [];
         $unavailable = 0;
         $unsupported = 0;
         $deadline = microtime(true) + 5;
         foreach ($panels as $index => $panel) {
+            if (array_key_exists($panel['name_panel'], $stagedPanels)) {
+                $unavailable++;
+                continue;
+            }
             if (!in_array($panel['type'], ['rebecca', 'x-ui_single'], true)) {
                 $unsupported++;
                 continue;
@@ -497,14 +521,14 @@ final class ServiceSearch
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         if ($liveUsage) {
             $rows = self::addPanelIds($pdo, $rows, includeUsage: $sort !== null);
+        } else {
+            $rows = self::addPanelIds($pdo, $rows,
+                useCachedId: $enrichPage || $sort === 'panel_user_id', stagedOnly: !$enrichPage || $sort === 'panel_user_id');
         }
         if ($sort !== null) {
             $now = time();
             foreach ($rows as &$row) {
                 $row += self::usage($row, $now);
-                if (!$liveUsage && $sort === 'panel_user_id') {
-                    $row['panel_user_id'] = self::cachedPanelUserId($row);
-                }
             }
             unset($row);
             if ($sortInPhp) {
@@ -512,7 +536,7 @@ final class ServiceSearch
                 $rows = array_slice($rows, $offset, $limit);
             }
         }
-        return !$enrichPage || $liveUsage || $sort === 'panel_user_id' ? $rows : self::addPanelIds($pdo, $rows);
+        return $rows;
     }
 
     public static function cachedListStateSql(): string
@@ -649,7 +673,11 @@ final class ServiceSearch
 
     public static function detailPanelUserId(PDO $pdo, array $invoice, mixed $liveId = null): ?string
     {
-        return self::livePanelUserId($pdo, $invoice, $liveId) ?? self::cachedPanelUserId($invoice);
+        if ($liveId !== null) {
+            return self::livePanelUserId($pdo, $invoice, $liveId) ?? self::cachedPanelUserId($invoice);
+        }
+        [$row] = self::addPanelIds($pdo, [$invoice]);
+        return $row['panel_user_id'] ?? null;
     }
 
     public static function livePanelUserId(PDO $pdo, array $invoice, mixed $liveId = null): ?string
@@ -665,12 +693,16 @@ final class ServiceSearch
     }
 
     /** Load numeric IDs by exact username in batches grouped by panel. */
-    public static function addPanelIds(PDO $pdo, array $rows, bool $includeUsage = false, bool $useCachedId = true): array
+    public static function addPanelIds(PDO $pdo, array $rows, bool $includeUsage = false, bool $useCachedId = true, bool $stagedOnly = false): array
     {
         $byPanel = [];
+        $legacyNames = [];
         foreach ($rows as $row) {
             if (!empty($row['Service_location']) && isset($row['username']) && $row['username'] !== '') {
-                $byPanel[$row['Service_location']][] = (string) $row['username'];
+                $byPanel[$row['Service_location']] = true;
+                if (!$stagedOnly && !RebeccaAccountClaims::hasPresentationProof($row)) {
+                    $legacyNames[$row['Service_location']][] = (string) $row['username'];
+                }
             }
         }
         if ($byPanel === []) {
@@ -680,9 +712,29 @@ final class ServiceSearch
         $marks = implode(',', array_fill(0, count($byPanel), '?'));
         $stmt = $pdo->prepare("SELECT name_panel FROM marzban_panel WHERE type = 'rebecca' AND name_panel IN ($marks)");
         $stmt->execute(array_keys($byPanel));
+        $panels = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $stagedPanels = self::presentationPanels($pdo, $panels);
         $accounts = [];
-        foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $panel) {
-            foreach (array_chunk(array_values(array_unique($byPanel[$panel] ?? [])), 25) as $usernames) {
+        $claimIds = [];
+        $stagedRows = [];
+        foreach ($rows as $row) {
+            if (array_key_exists($row['Service_location'] ?? '', $stagedPanels)) {
+                $stagedRows[$row['Service_location']][] = $row;
+            }
+        }
+        foreach ($panels as $panel) {
+            if (array_key_exists($panel, $stagedPanels)) {
+                try {
+                    $claimIds[$panel] = $stagedPanels[$panel]?->presentationIds($stagedRows[$panel] ?? []) ?? [];
+                } catch (\Throwable) {
+                    $claimIds[$panel] = [];
+                }
+                continue;
+            }
+            if ($stagedOnly) {
+                continue;
+            }
+            foreach (array_chunk(array_values(array_unique($legacyNames[$panel] ?? [])), 25) as $usernames) {
                 foreach (Rebecca::rebeccaListUsers($panel, usernames: $usernames) as $user) {
                     $account = ['panel_user_id' => self::numericId($user['id'] ?? null)];
                     if ($includeUsage) {
@@ -693,6 +745,20 @@ final class ServiceSearch
             }
         }
         foreach ($rows as &$row) {
+            if (array_key_exists($row['Service_location'] ?? '', $stagedPanels) || RebeccaAccountClaims::hasPresentationProof($row)) {
+                $id = $claimIds[$row['Service_location'] ?? ''][$row['id_invoice'] ?? ''] ?? null;
+                $cache = $id === null ? [] : json_decode((string) $row['user_info'], true);
+                $row['panel_user_id'] = $id;
+                $row['panel_usage'] = array_intersect_key($cache, ['expire' => true, 'data_limit' => true, 'used_traffic' => true]);
+                unset($row['cached_list_state']);
+                continue;
+            }
+            if ($stagedOnly) {
+                if ($useCachedId) {
+                    $row['panel_user_id'] = self::cachedPanelUserId($row);
+                }
+                continue;
+            }
             $account = $accounts[$row['Service_location'] ?? ''][$row['username'] ?? ''] ?? [];
             if (!isset($account['panel_user_id'])) {
                 $account['panel_user_id'] = $useCachedId ? self::cachedPanelUserId($row) : null;
@@ -716,5 +782,32 @@ final class ServiceSearch
         }
         unset($row);
         return $rows;
+    }
+
+    /** A staged panel with an invalid binding stays present with no usable claim. */
+    private static function presentationPanels(PDO $pdo, array $panels): array
+    {
+        if ($panels === []) {
+            return [];
+        }
+        try {
+            if (!RebeccaAccountClaims::available($pdo)) {
+                return [];
+            }
+            $marks = implode(',', array_fill(0, count($panels), '?'));
+            $stmt = $pdo->prepare("SELECT * FROM marzban_panel WHERE type='rebecca' AND name_panel IN ($marks)");
+            $stmt->execute($panels);
+            $staged = array_fill_keys($panels, null);
+            foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $panel) {
+                try {
+                    $staged[$panel['name_panel']] = RebeccaAccountClaims::forPanel($pdo, $panel);
+                } catch (\Throwable) {
+                    $staged[$panel['name_panel']] = null;
+                }
+            }
+            return $staged;
+        } catch (\Throwable) {
+            return array_fill_keys($panels, null);
+        }
     }
 }

@@ -154,13 +154,14 @@ final class RebeccaAccountClaims
         $panel = $rows[0] ?? null;
         if (($panel['type'] ?? null) === 'rebecca') {
             if (count($rows) !== 1 || $panel['name_panel'] !== $location) {
-                if (self::available($pdo)) {
+                if (self::available($pdo) || self::hasPresentationProof($invoice)) {
                     throw new InvalidArgumentException('rebecca_claim_panel_unverified');
                 }
                 return null;
             }
             $claim = self::forPanel($pdo, $panel);
-            if ($claim === null && isset($invoice['id_invoice']) && SubscriptionInvoice::hasStagedAttempt($pdo, $invoice)) {
+            if ($claim === null && isset($invoice['id_invoice']) && (self::hasPresentationProof($invoice)
+                || SubscriptionInvoice::hasStagedAttempt($pdo, $invoice))) {
                 throw new InvalidArgumentException('rebecca_claim_schema_withdrawn');
             }
             return $claim;
@@ -170,11 +171,93 @@ final class RebeccaAccountClaims
                 [(string) $invoice['id_invoice']])->fetchColumn() !== false) {
             throw new InvalidArgumentException('rebecca_claim_binding_changed');
         }
-        if (isset($invoice['id_invoice']) && ServiceSearch::cachedPanelUserId($invoice) !== null
-            && SubscriptionInvoice::hasStagedAttempt($pdo, $invoice)) {
+        if (isset($invoice['id_invoice']) && (self::hasPresentationProof($invoice)
+            || (ServiceSearch::cachedPanelUserId($invoice) !== null && SubscriptionInvoice::hasStagedAttempt($pdo, $invoice)))) {
             throw new InvalidArgumentException('rebecca_claim_binding_changed');
         }
         return null;
+    }
+
+    public static function hasPresentationProof(array $invoice): bool
+    {
+        $info = json_decode((string) ($invoice['user_info'] ?? ''), true);
+        return isset($info['_rebecca_invoice_binding']);
+    }
+
+    /** Page rows use persisted observations and a batched exact claim check. */
+    public function presentationIds(array $invoices): array
+    {
+        $ids = array_values(array_unique(array_filter(array_column($invoices, 'id_invoice'), 'is_string')));
+        $claims = [];
+        foreach (array_chunk($ids, 100) as $batch) {
+            $marks = implode(',', array_fill(0, count($batch), '?'));
+            $rows = self::query($this->pdo, "SELECT owner_id,username,provider_id FROM " . self::TABLE . "
+                WHERE binding=? AND owner_kind='invoice' AND state='confirmed' AND owner_id IN ($marks)", [$this->binding, ...$batch]);
+            foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $claims[$row['owner_id']] = $row;
+            }
+        }
+        $result = [];
+        foreach ($invoices as $invoice) {
+            $order = $invoice['id_invoice'] ?? '';
+            $recorded = $claims[$order] ?? [];
+            $id = ServiceSearch::cachedPanelUserId($invoice);
+            $cache = json_decode((string) ($invoice['user_info'] ?? ''), true);
+            if ($id !== null && $id === ($recorded['provider_id'] ?? null) && $invoice['username'] === $recorded['username']
+                && ($cache['_rebecca_invoice_binding'] ?? $this->binding) === $this->binding) {
+                $result[$order] = $id;
+            }
+        }
+        return $result;
+    }
+
+    public function presentationInvoice(string $id): ?array
+    {
+        $row = self::query($this->pdo, "SELECT owner_id,username FROM " . self::TABLE . "
+            WHERE binding=? AND owner_kind='invoice' AND state='confirmed' AND provider_id=?", [$this->binding, $id])->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? $row : null;
+    }
+
+    /** Render from the original authenticated by-ID response without additional alias lookups. */
+    public function presentationUser(array $invoice): array
+    {
+        $live = $this->invoiceUser($invoice);
+        foreach (['expire', 'data_limit', 'used_traffic'] as $field) {
+            if (!array_key_exists($field, $live)
+                || ($live[$field] === null ? $field === 'used_traffic' : !is_int($live[$field]) || $live[$field] < 0)) {
+                throw new InvalidArgumentException('rebecca_claim_presentation_unverified');
+            }
+        }
+        $traffic = ['usage_bytes' => is_int($live['used_traffic'] ?? null) && $live['used_traffic'] > 0 ? $live['used_traffic'] : null];
+        $quota = $live['data_limit'] ?? null;
+        if (array_key_exists('data_limit', $live) && ($quota === null || (is_int($quota) && $quota > 0))) {
+            $traffic['quota_bytes'] = $quota;
+        }
+        $time = [];
+        $expiry = $live['expire'] ?? null;
+        if (($live['on_hold_expire_duration'] ?? null) === null && ($live['on_hold_timeout'] ?? null) === null
+            && array_key_exists('expire', $live) && $live['status'] !== 'on_hold'
+            && (is_int($expiry) || ($expiry === null && (in_array($live['status'], ['active','limited'], true)
+                || ($live['status'] === 'disabled' && array_key_exists('on_hold_expire_duration', $live) && array_key_exists('on_hold_timeout', $live)))))) {
+            $time['expire'] = $expiry;
+        }
+        if (is_string($live['online_at'] ?? null) && strlen($live['online_at']) <= 30) {
+            $time['online_at'] = $live['online_at'];
+        }
+        $link = $live['subscription_url'];
+        if (($this->panel['subvip'] ?? '') === 'onsubvip' && !empty($GLOBALS['domainhosts'])) {
+            $link = 'https://' . $GLOBALS['domainhosts'] . '/sub/' . ($invoice['subscription_token'] ?? $invoice['id_invoice']);
+        }
+        $links = array_values(array_filter(is_array($live['links'] ?? null) ? $live['links'] : [],
+            static fn ($value): bool => is_string($value) && trim($value) !== ''));
+        if ($links === [] && $link !== '') {
+            $links[] = $link;
+        }
+        return array_replace($live, [
+            'subscription_url' => $link, 'links' => $links, 'data_limit' => (int) $quota, 'expire' => (int) $expiry,
+            'used_traffic' => (int) ($live['used_traffic'] ?? 0), 'data_limit_reset' => $live['data_limit_reset_strategy'] ?? null,
+            '_rebecca_traffic_evidence' => $traffic, '_rebecca_time_evidence' => $time,
+        ]);
     }
 
     /** Insert and reserve together. The callback must insert exactly the supplied invoice and owner. */
@@ -204,7 +287,7 @@ final class RebeccaAccountClaims
             $success = ($output['status'] ?? '') === 'successful';
             $state = $success ? 'active' : (!empty($output['no_mutation']) ? 'Unsuccessful' : 'manual_review');
             $cache = $success ? json_encode(array_intersect_key($output,
-                array_flip(['username','panel_user_id','subscription_url'])), JSON_THROW_ON_ERROR) : null;
+                array_flip(['username','panel_user_id','subscription_url'])) + ['_rebecca_invoice_binding' => $this->binding], JSON_THROW_ON_ERROR) : null;
             if (self::query($this->pdo, "UPDATE invoice SET Status=?,user_info=? WHERE BINARY id_invoice=?
                 AND BINARY id_user=? AND BINARY Service_location=? AND BINARY username=? AND Status='processing'
                 AND (user_info IS NULL OR user_info='')", [$state, $cache, $order, $actor, $this->panel['name_panel'], $name])->rowCount() === 1
