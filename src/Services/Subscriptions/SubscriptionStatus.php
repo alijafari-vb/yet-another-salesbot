@@ -19,10 +19,21 @@ final class SubscriptionStatus
         if (!in_array($desired, ['active', 'disabled'], true)) {
             return ['code' => 409, 'message' => 'وضعیت موردنظر معتبر نیست.'];
         }
-        if (!SubscriptionInvoice::holdChange($pdo, $id) || SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
+        if (!SubscriptionInvoice::holdChange($pdo, $id)) {
             return ['code' => 409, 'message' => 'تغییر دیگری برای این اشتراک در حال انجام است. چند لحظه بعد دوباره تلاش کنید.'];
         }
+        try {
+            return self::changeLocked($pdo, $provider, $invoice, $id, $desired, $asAdmin);
+        } finally {
+            SubscriptionInvoice::releaseChange($pdo, $id);
+        }
+    }
 
+    private static function changeLocked(PDO $pdo, object $provider, array $invoice, string $id, string $desired, bool $asAdmin): array
+    {
+        if (SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
+            return ['code' => 409, 'message' => 'تغییر دیگری برای این اشتراک در حال انجام است. چند لحظه بعد دوباره تلاش کنید.'];
+        }
         $previousPanel = $invoice['Service_location'];
         $invoice = SubscriptionInvoice::find($pdo, (string) $invoice['id_user'], (string) $invoice['username'], $id);
         if ($invoice === null || $invoice['Service_location'] !== $previousPanel || SubscriptionInvoice::sharesPanelAccount($pdo, $invoice)) {
@@ -37,12 +48,8 @@ final class SubscriptionStatus
         try {
             $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
             if ($claim !== null) {
-                try {
-                    $status = $asAdmin && $desired === 'disabled' ? 'disablebyadmin' : $desired;
-                    return self::changeStaged($pdo, $provider, $claim, $invoice, $desired, $status);
-                } finally {
-                    SubscriptionInvoice::releaseChange($pdo, $id);
-                }
+                $status = $asAdmin && $desired === 'disabled' ? 'disablebyadmin' : $desired;
+                return self::changeStaged($pdo, $provider, $claim, $invoice, $desired, $status);
             }
         } catch (Throwable) {
             return ['code' => 409, 'message' => 'هویت اشتراک در ربکا تأیید نشد.'];
@@ -82,18 +89,19 @@ final class SubscriptionStatus
 
     /** Caller holds the invoice change lock. This method also owns the shared provider lease. */
     public static function changeStaged(PDO $pdo, object $provider, RebeccaAccountClaims $claim, array $invoice,
-        string $desired, ?string $localStatus, ?string $expectedBefore = null, ?string $bulkRequest = null): array
+        string $desired, ?string $localStatus, ?string $expectedBefore = null, ?string $bulkRequest = null, bool $management = false): array
     {
-        $failure = ['code' => 409, 'message' => 'وضعیت اشتراک در ربکا تأیید نشد.'];
+        $failure = ['code' => 409, 'message' => $management
+            ? 'Rebecca account status could not be verified' : 'وضعیت اشتراک در ربکا تأیید نشد.'];
         if (!in_array($desired, ['active','disabled'], true)) {
             return $failure;
         }
         return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $claim,
-            $invoice, $desired, $localStatus, $expectedBefore, $bulkRequest, $failure): array {
+            $invoice, $desired, $localStatus, $expectedBefore, $bulkRequest, $management, $failure): array {
             $id = (string) $current['id_invoice'];
-            if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null || $claim->unresolvedRenewal($id)
-                || $claim->unresolvedInvoiceEffects($current, allowedControl: 'subscription_status')
-                || (!SubscriptionInvoice::canExtend($current) && !in_array($current['Status'], ['disabled','disablebyadmin','disablebyuser'], true))) {
+            $disabledStates = $management ? ['disabled', 'disablebyadmin'] : ['disabled', 'disablebyadmin', 'disablebyuser'];
+            if ($current['Status'] !== $invoice['Status']
+                || (!SubscriptionInvoice::canExtend($current) && !in_array($current['Status'], $disabledStates, true))) {
                 return $failure;
             }
             if ($bulkRequest !== null) {
@@ -104,10 +112,19 @@ final class SubscriptionStatus
                 }
             }
             $pending = $claim->pendingControl($current, 'subscription_status');
+            $operation = (int) ($pending['id'] ?? 0);
+            $context = ['local_status' => $localStatus, 'before_status' => $current['Status'], 'bulk_request' => $bulkRequest];
+            if (SubscriptionInvoice::stagedPending($pdo, $current, ['service' => $operation]) !== null) {
+                return $failure;
+            }
+            if ($pending !== null && (($pending['meta']['target'] ?? '') !== $desired
+                || (array_key_exists('local_status', $pending['meta'])
+                    ? array_intersect_key($pending['meta'], $context) !== $context : $management))) {
+                return $failure;
+            }
             $live = $claim->invoiceUser($current);
             $state = $live['status'];
-            $operation = (int) ($pending['id'] ?? 0);
-            if ($pending !== null && (($pending['meta']['target'] ?? '') !== $desired || $state !== $desired)) {
+            if ($pending !== null && $state !== $desired) {
                 return $failure;
             }
             if ($state !== $desired) {
@@ -116,16 +133,17 @@ final class SubscriptionStatus
                     || ($desired === 'disabled' && $state === 'active' && !$provider->HasLiveConnectionHistory(['type' => 'rebecca'], $live))) {
                     return $failure;
                 }
-                $operation = $claim->startControl($current, $lease, 'subscription_status', $desired);
+                $operation = $claim->startControl($current, $lease, 'subscription_status', $desired, $context);
                 $write = $claim->updateOwner($claim->renewalOwner($current), $lease, ['status' => $desired]);
                 if (($write['state'] ?? '') !== 'confirmed') {
                     $claim->finishControl($operation, ($write['state'] ?? '') === 'rejected' ? 'failed' : 'review');
                     return $failure;
                 }
             }
-            Store::tx($pdo, static function () use ($pdo, $claim, $operation, $current, $localStatus, $id): void {
+            Store::tx($pdo, static function () use ($pdo, $claim, $operation, $current, $localStatus, $id, $management): void {
                 if ($localStatus !== null && $localStatus !== $current['Status']) {
-                    $invalidation = $localStatus === 'active' && array_key_exists('invalidated_at', $current) ? ', invalidated_at=NULL' : '';
+                    $invalidation = !$management && $localStatus === 'active' && array_key_exists('invalidated_at', $current)
+                        ? ', invalidated_at=NULL' : '';
                     $mark = $pdo->prepare('UPDATE invoice SET Status=?' . $invalidation . ' WHERE BINARY id_invoice=? AND BINARY id_user=?
                         AND BINARY Service_location=? AND BINARY username=? AND Status=?');
                     $mark->execute([$localStatus, $id, $current['id_user'], $current['Service_location'], $current['username'], $current['Status']]);

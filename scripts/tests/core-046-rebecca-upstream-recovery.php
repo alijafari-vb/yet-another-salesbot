@@ -136,6 +136,13 @@ try {
     $fixture->set([$path => $after]);
     $results = ReservationRecovery::renewalOpsReconcile($pdo, $provider, time());
     $row = $pdo->query("SELECT * FROM service_other WHERE id=" . (int) $funding['id'])->fetch(PDO::FETCH_ASSOC);
+    $pdo->prepare("INSERT INTO cancel_service (id_invoice,id_user,username,status) VALUES (?,'101',?,'waiting')")
+        ->execute([$invoice['id_invoice'], $invoice['username']]);
+    $refund = $pdo->lastInsertId();
+    core043Check(!WalletRenewal::recover($pdo, $row)
+        && $pdo->query('SELECT status FROM service_other WHERE id=' . (int) $funding['id'])->fetchColumn() === 'pending',
+        'An unrelated refund holds a verified renewal pending without financial effects.');
+    $pdo->prepare("UPDATE cancel_service SET status='reject' WHERE id=?")->execute([$refund]);
     core043Check(count($results) === 1 && $results[0]['outcome'] === 'verified'
         && WalletRenewal::recover($pdo, $row) && count(core043Writes($fixture)) === 1
         && (int) $pdo->query("SELECT Balance FROM user WHERE id='101'")->fetchColumn() === 98800,

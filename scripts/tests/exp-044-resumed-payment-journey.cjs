@@ -203,7 +203,7 @@ async function linkedGateways(browser, origin) {
 }
 
 async function cardReentry(browser, origin) {
-    const verify = { verify_status: 'waiting', payable_rial: 240031, principal_toman: 24000,
+    const verify = { state: 'open', verify_status: 'waiting', payable_rial: 240031, principal_toman: 24000,
         expires_at: 1797225300, receipt_after: 1797224500, server_now: 1797224401 };
     const response = { ...waiting, method: 'cart to cart', payment_status: 'Unpaid', verify };
     const init = hold();

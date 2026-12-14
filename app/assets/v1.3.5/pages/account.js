@@ -30,6 +30,7 @@ export async function account(view) {
 
     const $body = view.querySelector('#account-body');
     const status = view.querySelector('#account-status');
+    const focusPayments = new URLSearchParams(location.hash.split('?')[1] || '').get('payments') === '1';
     const sessionChanged = 'نشست تغییر کرده است. اطلاعات حساب را دوباره دریافت کنید.';
     let revision = 0;
 
@@ -74,6 +75,7 @@ export async function account(view) {
             status.textContent = '';
             renderAccount($body, info);
             const section = $body.querySelector('.account-pending-section');
+            if (focusPayments && document.activeElement === document.body) section.querySelector('h2').focus();
             if (pendingView) {
                 const pendingResponse = pendingRead && isCurrentSession(pendingRead.session) ? pendingRead.response : null;
                 pendingView.mountPendingPayments(section, pendingResponse, async () => {

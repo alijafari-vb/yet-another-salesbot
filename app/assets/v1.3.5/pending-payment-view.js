@@ -1,5 +1,6 @@
 import { escapeHtml, fmtNumber, fmtPrice } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
+import { paymentOrderId } from './card-verify.js?v=0.0.9';
 
 const MAX_RETURNED = 30;
 const statusLabels = new Map([
@@ -17,10 +18,6 @@ const groupLabels = {
     waiting: 'در انتظار اقدام', review: 'در حال بررسی یا انتظار نتیجه',
     tracking: 'فقط پیگیری', expired: 'منقضی‌شده', canceled: 'لغوشده', unknown: 'وضعیت نامشخص',
 };
-
-export function paymentOrderId(value) {
-    return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
-}
 
 export function serviceRecoveryHref(username, orderId) {
     return paymentOrderId(username) && paymentOrderId(orderId)
@@ -68,6 +65,16 @@ export function describePayment(info, orderId, expectedFlow) {
         return result('tracking', statusLabels.get(status)[0], 'برای ادامهٔ این پرداخت، به بات تلگرام برگردید.');
     }
     if (!knownFlow || info.order_id !== orderId) return unknown;
+    if (!receipt && info.verify) {
+        if (info.verify.verify_status === 'expired') return result('expired', closed.expire[1], 'مهلت این پرداخت پایان یافته است.');
+        if (info.verify.verify_status === 'closed') return result('tracking', 'پرداخت در انتظار نتیجه است', 'وضعیت پرداخت را دوباره بررسی کنید.');
+        if (fulfillment?.outcome === 'processing' || info.verify.verify_status === 'detected') {
+            return result('processing', 'واریز شناسایی شد', 'نتیجهٔ نهایی در حال بررسی است.');
+        }
+        if (['waiting', 'pending'].includes(status)) {
+            return result('receipt', 'رسید در انتظار بررسی است', 'نتیجهٔ پرداخت پس از بررسی مشخص می‌شود.');
+        }
+    }
     if (receipt) {
         const linkMeta = method === 'rialit' ? info.rialit : method === 'tetraminator' ? info.tetraminator : null;
         const settling = info.crypto_delivery_pending === true || (linkMeta && linkMeta.fulfillment_done !== true);
@@ -110,7 +117,7 @@ function readRows(response) {
         const method = typeof payment.method_label === 'string' ? payment.method_label : '';
         const amount = typeof payment.amount === 'number' || (typeof payment.amount === 'string' && payment.amount.trim() !== '')
             ? fmtPrice(payment.amount) : '—';
-        rows.push({ id: payment.order_id, href, label, group, tracked, method, amount });
+        rows.push({ id: payment.order_id, href, label, group, tracked, method, amount, verified: payment.verify === true });
     }
     return rows;
 }
@@ -119,7 +126,9 @@ function renderRows(rows) {
     const counts = {};
     const items = rows.map(row => {
         counts[row.group] = (counts[row.group] ?? 0) + 1;
-        const guidance = row.tracked ? 'فقط مشاهدهٔ وضعیت' : row.group === 'waiting' ? 'مشاهدهٔ گزینه‌های پیگیری' : 'مشاهدهٔ وضعیت';
+        const guidance = row.tracked ? 'فقط مشاهدهٔ وضعیت'
+            : row.verified ? 'پیگیری کارت‌به‌کارت'
+                : row.group === 'waiting' ? 'مشاهدهٔ گزینه‌های پیگیری' : 'مشاهدهٔ وضعیت';
         return `
             <li><a href="${escapeHtml(row.href)}" class="account-pending" data-payment-group="${row.group}">
                 <span class="account-pending-copy">

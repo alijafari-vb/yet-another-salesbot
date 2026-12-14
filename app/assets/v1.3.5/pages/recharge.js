@@ -1,9 +1,10 @@
-import { bankDestinationHtml, paymentAmountHtml, paymentResultHtml } from '../payment-view.js?v=2';
-import { call, ApiError } from '../api.js?v=0.0.53';
-import { escapeHtml, fmtPrice, skeletonList, toast, copyToClipboard, wireAmountInput, amountValue, blobToDataUrl, rialCopyValue } from '../utils.js?v=0.0.53';
+import { paymentResultHtml } from '../payment-view.js?v=2';
+import { call } from '../api.js?v=0.0.53';
+import { escapeHtml, fmtPrice, skeletonList, toast, wireAmountInput, amountValue } from '../utils.js?v=0.0.53';
 import { hapticImpact, hapticNotify, isDesktopPlatform } from '../telegram.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, verifyAmountHtml, verifyReceiptNoteHtml, wireVerify, showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { paymentContext, paymentOrderId, showRecovery, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { handleInitResult as showCardInstructions } from '../payment-ui.js?v=0.0.77';
 
 function iconForMethod(m) {
     const id = String(m.id || '').toLowerCase();
@@ -68,12 +69,16 @@ export async function recharge(view) {
     `;
 
     const $host = view.querySelector('#recharge-host');
+    const pageContext = paymentContext($host);
+    const charge = { locked: false };
 
     let data = null;
     try {
         const res = await call('payment_methods');
+        if (!pageContext.current()) return;
         data = res?.obj;
     } catch (err) {
+        if (!pageContext.current()) return;
         $host.innerHTML = `
             <div class="empty">
                 ${icon('alert', 'class="ico ico-xxl ico-warn"')}
@@ -153,7 +158,7 @@ export async function recharge(view) {
     const $list = view.querySelector('#pay-list');
     $list.addEventListener('click', async (e) => {
         const card = e.target.closest('[data-method]');
-        if (!card) return;
+        if (!card || charge.locked || !pageContext.current()) return;
         $list.querySelectorAll('.pay-card').forEach((c) => c.classList.remove('is-selected'));
         card.classList.add('is-selected');
         hapticImpact('light');
@@ -175,7 +180,7 @@ export async function recharge(view) {
             return;
         }
 
-        renderForm(view, method.id, method, methodLimits, data.randomWallet);
+        renderForm(view, method.id, method, methodLimits, data.randomWallet, charge);
     });
 }
 
@@ -298,7 +303,7 @@ function renderMethodCard(m) {
         </button>`;
 }
 
-function renderForm(view, methodId, method, limits, randomWallet) {
+function renderForm(view, methodId, method, limits, randomWallet, charge) {
     const $host = view.querySelector('#pay-form-host');
     const $result = view.querySelector('#pay-result-host');
     if (!$host) return;
@@ -336,6 +341,16 @@ function renderForm(view, methodId, method, limits, randomWallet) {
     wireAmountInput($amt);
     wirePresetAmountGrid($host, randomWallet, $amt, $amtWrap);
     const $btn = $host.querySelector('#pay-submit');
+    const context = paymentContext($btn);
+    const checkSession = () => {
+        if (context.current()) return true;
+        if (context.mounted()) {
+            charge.locked = true;
+            $btn.disabled = true;
+            showRecovery($result, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        }
+        return false;
+    };
     const $btnLabel = $btn.querySelector('.pay-submit-label');
 
     let appliedChargeCode = '';
@@ -350,6 +365,7 @@ function renderForm(view, methodId, method, limits, randomWallet) {
     }
     if ($discApply && $disc) {
         $discApply.addEventListener('click', async () => {
+            if (charge.locked || !checkSession()) return;
             const code = String($disc.value || '').trim();
             const amount = parseInt(amountValue($amt) || '0', 10);
             if (!code) { toast('کد تخفیف را وارد کنید', 'warn'); return; }
@@ -362,23 +378,26 @@ function renderForm(view, methodId, method, limits, randomWallet) {
                     method: 'POST',
                     body: { code, context: 'charge', base_price: amount },
                 });
+                if (!checkSession()) return;
                 const obj = r?.obj || {};
                 appliedChargeCode = code;
                 $discMsg.style.display = 'block';
                 $discMsg.textContent = obj.message || 'کد تخفیف اعمال شد';
                 hapticNotify('success');
             } catch (err) {
+                if (!checkSession()) return;
                 appliedChargeCode = '';
                 $discMsg.style.display = 'block';
                 $discMsg.textContent = err.message || 'کد تخفیف نامعتبر است';
                 hapticNotify('error');
             } finally {
-                $discApply.disabled = false;
+                if (context.current()) $discApply.disabled = false;
             }
         });
     }
 
     $btn.addEventListener('click', async () => {
+        if (charge.locked || !checkSession()) return;
         const amount = parseInt(amountValue($amt) || '0', 10);
         if (!amount || amount <= 0) {
             toast('مبلغ را وارد کنید', 'warn');
@@ -390,10 +409,18 @@ function renderForm(view, methodId, method, limits, randomWallet) {
             return;
         }
 
+        charge.locked = true;
         $btn.disabled = true;
         const oldLabel = $btnLabel.textContent;
         $btnLabel.textContent = 'در حال آماده‌سازی…';
 
+        const release = () => {
+            charge.locked = false;
+            if (context.current()) {
+                $btn.disabled = false;
+                $btnLabel.textContent = oldLabel;
+            }
+        };
         try {
             const res = await call('payment_init', {
                 method: 'POST',
@@ -401,15 +428,27 @@ function renderForm(view, methodId, method, limits, randomWallet) {
                     ? { method: methodId, amount, discount_code: appliedChargeCode }
                     : { method: methodId, amount },
             });
-            const obj = res?.obj || {};
+            if (!checkSession()) return;
+            const obj = res?.obj;
+            if (!obj?.kind || (obj.kind === 'carttocart' && !paymentOrderId(obj.order_id))) {
+                showRecovery($result, '', 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را از حساب بررسی کنید.');
+                return;
+            }
+            release();
             handleInitResult(view, methodId, obj);
         } catch (err) {
-            if (showVerifyPending(view, err)) return;
+            if (!checkSession()) return;
+            if (showVerifyPending(view, err, { onCancelled: release })) return;
+            const orderId = paymentOrderId(err.data?.obj?.order_id);
+            const uncertain = !err.status || err.status >= 500 || err.status === 408
+                || ['NETWORK', 'TIMEOUT', 'BAD_JSON', 'EMPTY_BODY'].includes(err.code);
+            if (orderId || uncertain) {
+                showRecovery($result, orderId, 'نتیجهٔ آغاز پرداخت مشخص نیست', 'وضعیت پرداخت را بررسی کنید.');
+                return;
+            }
             hapticNotify('error');
             toast(err.message || 'خطا در آغاز پرداخت', 'error', 4000);
-        } finally {
-            $btn.disabled = false;
-            $btnLabel.textContent = oldLabel;
+            release();
         }
     });
 }
@@ -481,19 +520,7 @@ function handleInitResult(view, methodId, obj) {
     }
 
     if (obj.kind === 'carttocart') {
-        if ($form) $form.innerHTML = '';
-        if (obj.card_verify_required) {
-            if (Array.isArray(obj.verified_cards) && obj.verified_cards.length > 0) {
-                $result.innerHTML = renderCardSelectStep(obj);
-                wireCardSelectStep(view, obj);
-            } else {
-                $result.innerHTML = renderCardVerifyStep(obj);
-                wireCardVerifyStep(view, obj);
-            }
-            return;
-        }
-        $result.innerHTML = renderCardToCard(obj);
-        wireCardToCard(view, obj);
+        showCardInstructions(view, methodId, obj, { flow: 'recharge' });
         return;
     }
 
@@ -518,448 +545,6 @@ function handleInitResult(view, methodId, obj) {
                 <h3>${escapeHtml(obj.message || 'انجام شد')}</h3>
             </div>
         </div>`;
-}
-
-function renderCardSelectStep(d) {
-    const cards = d.verified_cards || [];
-    const rows = cards.map(l4 => `
-        <button type="button" class="btn btn-ghost btn-block mt-sm cv-select-btn" aria-pressed="false" data-last4="${escapeHtml(l4)}"
-            style="display:flex;align-items:center;gap:10px;justify-content:flex-start;text-align:right">
-            <span class="cv-radio" style="font-size:16px;min-width:20px">◯</span>
-            <span class="identity-card-number" dir="ltr">**** **** **** ${escapeHtml(l4)}</span>
-        </button>`).join('');
-    return `
-        <div class="card-section cart-info-card payment-detail identity-page" id="card-select-zone">
-            <div class="cart-banner">
-                ${icon('creditCard', 'class="ico ico-xxl ico-accent"')}
-                <h3>با کدام کارت پرداخت می‌کنی؟</h3>
-            </div>
-            <div class="callout mt-md" style="flex-direction:column;align-items:flex-start;gap:8px">
-                <p style="margin:0;font-weight:600">کارت‌های تأییدشدهٔ تو</p>
-                <p style="margin:0;font-size:12px;color:var(--text-muted)">یکی از کارت‌های زیر را انتخاب کنید یا با کارت جدید پرداخت کنید.</p>
-            </div>
-            ${rows}
-            <button type="button" id="cv-continue-btn" disabled
-                class="btn btn-primary btn-block mt-md"
-                style="opacity:.45;transition:opacity .2s">
-                ${icon('send', 'class="ico ico-leading"')}
-                <span>ادامه با کارت انتخابی</span>
-            </button>
-            <button type="button" class="btn btn-ghost btn-block mt-sm" id="cv-new-card-btn">
-                ${icon('download', 'class="ico ico-leading"')}
-                <span>تأیید کارت جدید</span>
-            </button>
-            <p class="muted mono mt-md" style="font-size:11px">کد پیگیری: ${escapeHtml(d.order_id)}</p>
-        </div>`;
-}
-
-function wireCardSelectStep(view, d) {
-    let selectedLast4 = null;
-    const $continueBtn = view.querySelector('#cv-continue-btn');
-
-    view.querySelectorAll('.cv-select-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            view.querySelectorAll('.cv-select-btn').forEach(b => {
-                b.querySelector('.cv-radio').textContent = '◯';
-                b.style.borderColor = '';
-                b.style.color = '';
-            });
-            btn.querySelector('.cv-radio').textContent = '✓';
-            view.querySelectorAll('.cv-select-btn').forEach(card => card.setAttribute('aria-pressed', card === btn ? 'true' : 'false'));
-            btn.style.borderColor = 'var(--accent)';
-            btn.style.color = 'var(--accent)';
-            selectedLast4 = btn.dataset.last4;
-            if ($continueBtn) {
-                $continueBtn.disabled = false;
-                $continueBtn.style.opacity = '1';
-            }
-            hapticImpact('light');
-        });
-    });
-
-    if ($continueBtn) {
-        $continueBtn.addEventListener('click', async () => {
-            if (!selectedLast4) return;
-            $continueBtn.disabled = true;
-            $continueBtn.style.opacity = '.45';
-            const $span = $continueBtn.querySelector('span');
-            const oldLabel = $span ? $span.textContent : '';
-            if ($span) $span.textContent = 'در حال پردازش…';
-            try {
-                const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-                const tok = (await import('../state.js')).getToken();
-                const fd = new FormData();
-                fd.append('order_id', d.order_id);
-                fd.append('last4', selectedLast4);
-                const res = await fetch(`${apiUrl}/miniapp.php?actions=card_select`, {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + (tok || '') },
-                    body: fd,
-                });
-                let envelope = null;
-                try { envelope = await res.json(); } catch (_) {}
-                if (!res.ok || !envelope || !envelope.status) {
-                    throw new Error((envelope && envelope.msg) || `خطا (${res.status})`);
-                }
-                hapticNotify('success');
-                const cardData = { ...d, ...envelope.obj, card_verify_required: false };
-                const $result = view.querySelector('#pay-result-host');
-                $result.innerHTML = renderCardToCard(cardData);
-                wireCardToCard(view, cardData, { card_last4: selectedLast4 });
-            } catch (err) {
-                hapticNotify('error');
-                toast(err.message || 'خطا در انتخاب کارت', 'error', 5000);
-                $continueBtn.disabled = false;
-                $continueBtn.style.opacity = '1';
-                if ($span) $span.textContent = oldLabel;
-            }
-        });
-    }
-
-    const $newBtn = view.querySelector('#cv-new-card-btn');
-    if ($newBtn) {
-        $newBtn.addEventListener('click', () => {
-            const $result = view.querySelector('#pay-result-host');
-            $result.innerHTML = renderCardVerifyStep(d);
-            wireCardVerifyStep(view, d);
-        });
-    }
-}
-
-function renderCardVerifyStep(d) {
-    const cardNumber = String(d.card_number || '').replace(/\s+/g, '');
-    const formatted  = cardNumber.replace(/(\d{4})(?=\d)/g, '$1 ');
-    const amount     = Number(d.amount || 0);
-    return `
-        <div class="card-section cart-info-card payment-detail identity-page" id="card-verify-zone">
-            <div class="cart-banner">
-                ${icon('creditCard', 'class="ico ico-xxl ico-accent"')}
-                <h3>تأیید کارت پرداخت</h3>
-            </div>
-
-            <div class="callout mt-md" style="flex-direction:column;align-items:flex-start;gap:10px">
-                <p style="margin:0;font-weight:600">برای ادامه، کارت پرداخت را تأیید کن</p>
-                <p style="margin:0">تصویر کارت بانکی‌ای را انتخاب کن که با آن واریز می‌کنی؛ بعد ۴ رقم آخرش را وارد کن.</p>
-            </div>
-
-            <input type="file" id="card-photo-file" accept="image/*" style="display:none" />
-
-            <div id="card-photo-drop" class="identity-upload" role="button" tabindex="0" aria-label="انتخاب تصویر کارت بانکی"
-                style="border:2px dashed var(--accent);border-radius:12px;padding:28px 16px;text-align:center;cursor:pointer;margin-top:14px;transition:background .2s"
-                >
-                ${icon('download', 'style="width:30px;height:30px;color:var(--accent)"')}
-                <p style="margin:8px 0 0;font-size:13px;font-weight:600">انتخاب تصویر کارت بانکی</p>
-                <p style="margin:4px 0 0;font-size:11px;color:var(--text-muted)">روی این ناحیه کلیک کنید</p>
-            </div>
-
-            <div class="mt-md">
-                <label style="font-size:13px;font-weight:600;display:block;margin-bottom:6px">۴ رقم آخر کارت پرداخت</label>
-                <input type="tel" id="card-last4-input" maxlength="4" pattern="\\d{4}" inputmode="numeric" aria-label="چهار رقم آخر کارت پرداخت"
-                    placeholder="مثال: ۱۲۳۴"
-                    style="width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font-size:20px;text-align:center;letter-spacing:6px;font-weight:700" />
-            </div>
-
-            <div class="callout mt-sm" style="font-size:12px;color:var(--text-muted)">
-                جهت حفظ حریم خصوصی، می‌توانید به جز نام و ۴ رقم آخر کارت، مابقی اطلاعات را بپوشانید.
-            </div>
-
-            <div id="card-dest-section" class="hidden" style="margin-top:16px;border-top:1px solid var(--border);padding-top:16px">
-                <div class="callout" style="background:rgba(76,175,80,.08)">
-                    ${icon('checkCircle', 'style="width:18px;height:18px;color:#4caf50;flex-shrink:0"')}
-                    <span style="font-weight:600;font-size:13px">اطلاعات واریز:</span>
-                </div>
-                ${bankDestinationHtml(formatted || '—', d.name_card, cardNumber)}
-                ${isVerifyPayment(d) ? verifyAmountHtml(d) : `<div class="kv mt-sm">
-                    <span class="kv-label">مبلغ دقیق</span>
-                    <span class="kv-value mono accent" style="font-size:18px;font-weight:700">${fmtNum(amount)} تومان</span>
-                </div>
-                <button type="button" class="btn btn-ghost btn-block mt-sm copy-btn-amount" data-copy="${rialCopyValue(d)}">
-                    ${icon('copy', 'class="ico ico-leading"')}<span>کپی مبلغ به ریال</span>
-                </button>`}
-
-                <div class="card-section mt-md receipt-upload-zone">
-                    <p class="section-title">${icon('fileText')} ارسال رسید پرداخت</p>
-                    <p class="muted" style="font-size:13px">پس از واریز، عکس رسید را آپلود کنید تا برای ادمین ارسال شود.</p>${isVerifyPayment(d) ? verifyReceiptNoteHtml(d) : ''}
-                    <input type="file" id="receipt-file" accept="image/*" style="display:none" />
-                    <button type="button" id="receipt-pick" class="btn btn-primary btn-block mt-sm">
-                        ${icon('download', 'class="ico ico-leading"')}<span>انتخاب عکس رسید</span>
-                    </button>
-                    <div id="receipt-preview" class="hidden mt-sm">
-                        <img id="receipt-preview-img" alt="پیش‌نمایش" class="receipt-preview-img" />
-                        <button type="button" id="receipt-submit" class="btn btn-primary btn-block mt-sm">
-                            ${icon('send', 'class="ico ico-leading"')}<span class="receipt-submit-label">ارسال رسید برای ادمین</span>
-                        </button>
-                    </div>
-                    <p class="muted mono mt-md" style="font-size:11px">کد پیگیری: ${escapeHtml(d.order_id)}</p>
-                </div>
-            </div>
-        </div>`;
-}
-
-function wireCardVerifyStep(view, d) {
-    const $file       = view.querySelector('#card-photo-file');
-    const $drop       = view.querySelector('#card-photo-drop');
-    const $last4Input = view.querySelector('#card-last4-input');
-    const $cardDest   = view.querySelector('#card-dest-section');
-    if (!$file || !$last4Input || !$cardDest) return;
-    $drop?.addEventListener('keydown', event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            $file.click();
-        }
-    });
-
-    let receiptWired = false;
-
-    function checkReveal() {
-        const last4    = $last4Input.value.trim();
-        const hasPhoto = $file.files && $file.files[0];
-        if (/^\d{4}$/.test(last4) && hasPhoto) {
-            $cardDest.classList.remove('hidden');
-            if (!receiptWired) {
-                receiptWired = true;
-                wireCardToCard(view, d, {
-                    card_photo: () => $file.files && $file.files[0],
-                    card_last4: () => $last4Input.value.trim(),
-                });
-            }
-        }
-    }
-
-    if ($drop) $drop.addEventListener('click', () => $file.click());
-
-    $file.addEventListener('change', async () => {
-        const file = $file.files && $file.files[0];
-        if (!file) return;
-        if (file.size > 8 * 1024 * 1024) {
-            toast('حجم فایل نباید بیشتر از ۸ مگابایت باشد', 'error', 4000);
-            $file.value = '';
-            return;
-        }
-        try {
-            const dataUrl = await blobToDataUrl(file);
-            $drop.innerHTML = `
-                <img src="${dataUrl}" style="width:100%;max-height:220px;border-radius:8px;object-fit:contain;display:block" />
-                <p style="margin:8px 0 0;font-size:12px;color:#4caf50;font-weight:600">✅ عکس کارت انتخاب شد — برای تغییر کلیک کنید</p>
-            `;
-        } catch (_) {
-            toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
-            return;
-        }
-        $drop.style.padding = '12px';
-        $drop.style.borderColor = '#4caf50';
-        checkReveal();
-    });
-
-    $last4Input.addEventListener('input', checkReveal);
-}
-
-function renderCardToCard(d) {
-    const fmtCard = (full, last4) => {
-        const raw = String(full || '').replace(/\s+/g, '');
-        if (raw) return raw.replace(/(\d{4})(?=\d)/g, '$1 ');
-        return last4 ? '**** **** **** ' + String(last4) : '—';
-    };
-    const copyVal = (full, last4) => String(full || '').replace(/\s+/g, '') || String(last4 || '');
-
-    const ordinals = ['اول', 'دوم', 'سوم', 'چهارم', 'پنجم', 'ششم', 'هفتم', 'هشتم', 'نهم', 'دهم'];
-    const cardLabel = (i) => 'کارت ' + (ordinals[i] || String(i + 1));
-
-    const isDirect = d.display_mode === 'direct';
-
-    let cards = Array.isArray(d.cards) ? d.cards.filter((c) => c && (c.number || c.last4)) : [];
-    if (!cards.length) {
-        cards = [{ number: d.card_number, last4: d.card_number_last4, name: d.name_card }];
-    }
-    const isMulti = isDirect && cards.length >= 2;
-
-    const cardBlock = isMulti
-        ? `<div class="pay-bank-stack">${cards.map((c, i) => bankDestinationHtml(fmtCard(c.number, c.last4), c.name, copyVal(c.number, c.last4), cardLabel(i))).join('')}</div>`
-        : bankDestinationHtml(fmtCard(cards[0].number, cards[0].last4), cards[0].name, copyVal(cards[0].number, cards[0].last4), 'کارت مقصد', 'card-num-display');
-
-    return `
-        <div class="card-section cart-info-card payment-detail">
-            <div class="cart-banner">
-                ${icon('creditCard', 'class="ico ico-xxl ico-accent"')}
-                <h3>کارت‌به‌کارت — اطلاعات واریز</h3>
-                <p class="muted center" style="font-size:12px">${escapeHtml(d.message || 'مبلغ را به کارت زیر واریز کنید.')}</p>
-            </div>
-
-            ${cardBlock}
-
-            ${isVerifyPayment(d) ? verifyAmountHtml(d) : `
-            ${paymentAmountHtml(d)}
-
-            ${d.auto_confirm ? `
-                <div class="callout mt-md">
-                    ${icon('info', 'class="ico ico-leading"')}
-                    <span>مبلغ دقیقاً همانطور که نمایش داده شده واریز شود — تأیید خودکار است.</span>
-                </div>` : ''}`}
-
-            <div class="card-section mt-md receipt-upload-zone">
-                <p class="section-title">${icon('fileText')} ارسال رسید پرداخت</p>
-                <p class="muted" style="font-size:13px">پس از واریز، عکس رسید را آپلود کنید تا برای ادمین ارسال شود.</p>${isVerifyPayment(d) ? verifyReceiptNoteHtml(d) : ''}
-
-                <input type="file" id="receipt-file" accept="image/*" style="display:none" />
-                <button type="button" id="receipt-pick" class="btn btn-primary btn-block mt-sm">
-                    ${icon('download', 'class="ico ico-leading"')}
-                    <span>انتخاب عکس رسید</span>
-                </button>
-
-                <div id="receipt-preview" class="hidden mt-sm">
-                    <img id="receipt-preview-img" alt="پیش‌نمایش" class="receipt-preview-img" />
-                    <button type="button" id="receipt-submit" class="btn btn-primary btn-block mt-sm">
-                        ${icon('send', 'class="ico ico-leading"')}
-                        <span class="receipt-submit-label">ارسال رسید برای ادمین</span>
-                    </button>
-                </div>
-
-                <p class="muted mono mt-md" style="font-size:11px">کد پیگیری: ${escapeHtml(d.order_id)}</p>
-            </div>
-        </div>`;
-}
-
-async function resetPendingCartPayment(orderId) {
-    const cleanOrderId = String(orderId || '').trim();
-    if (!cleanOrderId) return;
-    const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-    const tok = (await import('../state.js')).getToken();
-    const fd = new FormData();
-    fd.append('order_id', cleanOrderId);
-    const res = await fetch(`${apiUrl}/miniapp.php?actions=payment_reset`, {
-        method: 'POST',
-        headers: { 'Authorization': 'Bearer ' + (tok || '') },
-        body: fd,
-        keepalive: true,
-    });
-    if (!res.ok) {
-        let envelope = null;
-        try { envelope = await res.json(); } catch (_) {}
-        const msg = (envelope && envelope.msg) || `Reset failed (${res.status})`;
-        throw new Error(msg);
-    }
-}
-
-function wireCardToCard(view, d, extraFields = {}) {
-    const orderId = String(d.order_id || '').trim();
-    let shouldResetOnLeave = orderId !== '' && !isVerifyPayment(d);
-    let resetPromise = null;
-
-    const stopLeaveReset = () => {
-        shouldResetOnLeave = false;
-        window.removeEventListener('hashchange', onLeaveReset);
-        window.removeEventListener('pagehide', onLeaveReset);
-    };
-    const requestLeaveReset = () => {
-        if (!shouldResetOnLeave || resetPromise) return resetPromise;
-        resetPromise = resetPendingCartPayment(orderId).catch(() => null);
-        return resetPromise;
-    };
-    function onLeaveReset() {
-        void requestLeaveReset();
-    }
-
-    window.addEventListener('hashchange', onLeaveReset);
-    window.addEventListener('pagehide', onLeaveReset);
-
-    view.querySelectorAll('.copy-btn-cart').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const txt = btn.dataset.copy || '';
-            const ok = await copyToClipboard(txt);
-            toast(ok ? 'کپی شد' : 'خطا در کپی', ok ? 'success' : 'error');
-            hapticImpact('light');
-        });
-    });
-
-    view.querySelectorAll('.copy-btn-amount').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const txt = String(btn.dataset.copy || '');
-            const ok = await copyToClipboard(txt);
-            toast(ok ? 'مبلغ به ریال کپی شد' : 'خطا در کپی', ok ? 'success' : 'error');
-            hapticImpact('light');
-        });
-    });
-
-    if (isVerifyPayment(d)) {
-        wireVerify(view, d, { successHref: '#/account', successLabel: 'بازگشت به حساب' });
-    }
-
-    const $file = view.querySelector('#receipt-file');
-    const $pick = view.querySelector('#receipt-pick');
-    const $preview = view.querySelector('#receipt-preview');
-    const $previewImg = view.querySelector('#receipt-preview-img');
-    const $submit = view.querySelector('#receipt-submit');
-    if (!$file || !$pick) return stopLeaveReset;
-
-    $pick.addEventListener('click', () => $file.click());
-
-    $file.addEventListener('change', async () => {
-        const file = $file.files && $file.files[0];
-        if (!file) return;
-        if (file.size > 8 * 1024 * 1024) {
-            toast('حجم فایل نباید بیشتر از 8 مگابایت باشد', 'error', 4000);
-            $file.value = '';
-            return;
-        }
-        try {
-            $previewImg.src = await blobToDataUrl(file);
-            $preview.classList.remove('hidden');
-        } catch (_) {
-            toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
-        }
-    });
-
-    $submit.addEventListener('click', async () => {
-        const file = $file.files && $file.files[0];
-        if (!file) {
-            toast('ابتدا عکس رسید را انتخاب کنید', 'warn');
-            return;
-        }
-
-        const $label = $submit.querySelector('.receipt-submit-label');
-        const oldLabel = $label.textContent;
-        $submit.disabled = true;
-        $pick.disabled = true;
-        $label.textContent = 'در حال ارسال…';
-
-        try {
-            const fd = new FormData();
-            fd.append('order_id', d.order_id);
-            fd.append('photo', file);
-            Object.entries(extraFields).forEach(([k, v]) => {
-                const val = typeof v === 'function' ? v() : v;
-                if (val instanceof File) { fd.append(k, val); }
-                else if (val !== undefined && val !== null && val !== '') { fd.append(k, String(val)); }
-            });
-
-            const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-            const tok = (await import('../state.js')).getToken();
-            const res = await fetch(`${apiUrl}/miniapp.php?actions=payment_receipt`, {
-                method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + (tok || '') },
-                body: fd,
-            });
-            let envelope = null;
-            try { envelope = await res.json(); } catch (_) {}
-            if (!res.ok || !envelope || !envelope.status) {
-                const msg = (envelope && envelope.msg) || `Upload failed (${res.status})`;
-                throw new Error(msg);
-            }
-
-            hapticNotify('success');
-            stopLeaveReset();
-            const $result = view.querySelector('#pay-result-host');
-            $result.innerHTML = paymentResultHtml({ tone: 'receipt', title: 'رسیدت با موفقیت ارسال شد', text: envelope.obj?.message || 'رسید در انتظار بررسی است؛ پس از تأیید، کیف پولت شارژ می‌شود.', orderId: d.order_id, actions: [{ href: '#/account', label: 'بازگشت به حساب' }, { href: '#/', label: 'خانه' }] });
-        } catch (err) {
-            hapticNotify('error');
-            toast(err.message || 'خطا در ارسال رسید', 'error', 5000);
-            $submit.disabled = false;
-            $pick.disabled = false;
-            $label.textContent = oldLabel;
-        }
-    });
-
-    return stopLeaveReset;
 }
 
 function openLink(url, opts) {

@@ -198,6 +198,13 @@ final class ReservationRecovery
             return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $op,
                 $opId, $id, $target, $proof, $claim, $back): array {
                 $claim->requireInvoiceEvidence($current, $proof);
+                $owned = ['renewal' => $opId];
+                if (in_array($op['source'], ['wallet', 'miniapp'], true)) {
+                    $owned['wallet'] = (string) $op['ref'];
+                }
+                if (SubscriptionInvoice::stagedPending($pdo, $current, $owned) !== null) {
+                    return $back('rebecca_recovery_effect_pending');
+                }
                 $result = $provider->applyStoredRenewalPlan($current['Service_location'], $current['username'], $target, [
                     'lock_owner' => $lease, 'service_key' => $op['service_key'], 'op_id' => $opId, 'resume' => true,
                     'source' => $op['source'], 'ref' => (string) $op['ref'], 'method' => (string) $op['method'],

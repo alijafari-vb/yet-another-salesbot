@@ -245,9 +245,11 @@ final class ManualSalesPeople
     public static function dossier(PDO $pdo, string $personId, ?string $subscriptionId = null): ?array
     {
         [$filter, $params] = self::debtorFilter($personId, $subscriptionId);
+        $limit = PHP_INT_MAX;
         $row = self::statement($pdo, "SELECT person.id, person.display_name, CAST(person.created_at AS CHAR) AS created_at, ledger.*
             FROM admin_manual_person person CROSS JOIN (
-                SELECT COUNT(*) AS active_orders, CAST(COALESCE(SUM(m.amount),0) AS CHAR) AS active_booked,
+                SELECT COUNT(*) AS active_orders, COUNT(CASE WHEN m.amount>$limit THEN 1 END) AS settlement_review_orders,
+                    CAST(COALESCE(SUM(m.amount),0) AS CHAR) AS active_booked,
                     CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount END),0) AS CHAR) AS active_paid,
                     CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount END),0) AS CHAR) AS active_outstanding
                 " . self::DEBTORS . " WHERE $filter AND (" . self::EVIDENCE . ")='assigned'
@@ -256,6 +258,7 @@ final class ManualSalesPeople
             return null;
         }
         return ['id' => $row['id'], 'display_name' => $row['display_name'], 'created_at' => $row['created_at'],
+            'settlement_review_orders' => (int) $row['settlement_review_orders'],
             'active' => self::totals($row, 'active')];
     }
 

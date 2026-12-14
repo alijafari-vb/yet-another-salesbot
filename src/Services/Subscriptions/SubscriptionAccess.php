@@ -37,7 +37,19 @@ final class SubscriptionAccess
     public static function rotate(PDO $pdo, object $provider, array $invoice, array $panel): array
     {
         $id = (string) $invoice['id_invoice'];
-        if (!SubscriptionInvoice::holdChange($pdo, $id) || SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
+        if (!SubscriptionInvoice::holdChange($pdo, $id)) {
+            return ['status' => 'Unsuccessful', 'msg' => 'عملیات دیگری روی این اشتراک در حال انجام است.'];
+        }
+        try {
+            return self::rotateLocked($pdo, $provider, $invoice, $panel, $id);
+        } finally {
+            SubscriptionInvoice::releaseChange($pdo, $id);
+        }
+    }
+
+    private static function rotateLocked(PDO $pdo, object $provider, array $invoice, array $panel, string $id): array
+    {
+        if (SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
             return ['status' => 'Unsuccessful', 'msg' => 'عملیات دیگری روی این اشتراک در حال انجام است.'];
         }
         $current = SubscriptionInvoice::find($pdo, (string) $invoice['id_user'], (string) $invoice['username'], $id);
@@ -48,14 +60,10 @@ final class SubscriptionAccess
         try {
             $claim = RebeccaAccountClaims::forInvoice($pdo, $current);
             if ($claim !== null) {
-                try {
-                    if (($invoice['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)) {
-                        return ['status' => 'Unsuccessful', 'msg' => 'لینک این اشتراک تغییر کرده است. جزئیات را دوباره باز کنید.'];
-                    }
-                    return self::rotateStaged($pdo, $claim, $current, $panel);
-                } finally {
-                    SubscriptionInvoice::releaseChange($pdo, $id);
+                if (($invoice['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)) {
+                    return ['status' => 'Unsuccessful', 'msg' => 'لینک این اشتراک تغییر کرده است. جزئیات را دوباره باز کنید.'];
                 }
+                return self::rotateStaged($pdo, $claim, $current, $panel);
             }
         } catch (Throwable) {
             return ['status' => 'Unsuccessful', 'msg' => 'تعویض لینک در ربکا تأیید نشد.'];
@@ -101,9 +109,7 @@ final class SubscriptionAccess
         return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $claim, $invoice, $panel, $failure): array {
             $id = (string) $current['id_invoice'];
             if (($invoice['subscription_token'] ?? null) !== ($current['subscription_token'] ?? null)
-                || $current['Status'] === 'disablebyadmin' || SubscriptionInvoice::pendingMutation($pdo, $current) !== null
-                || $claim->unresolvedRenewal($id) || $claim->unresolvedInvoiceEffects($current)
-                || $claim->pendingControl($current, 'subscription_rotate') !== null) {
+                || $current['Status'] === 'disablebyadmin' || SubscriptionInvoice::stagedPending($pdo, $current) !== null) {
                 return $failure;
             }
             $live = $claim->invoiceUser($current);
@@ -112,7 +118,7 @@ final class SubscriptionAccess
             }
             $before = hash('sha256', $live['subscription_url']);
             $operation = $claim->startControl($current, $lease, 'subscription_rotate', $before);
-            $after = $claim->rotateInvoice($current, $before);
+            $after = $claim->rotateInvoice($current, $before, $operation);
             if ($after === null) {
                 $claim->finishControl($operation, 'review');
                 return $failure;

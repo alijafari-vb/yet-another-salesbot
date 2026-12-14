@@ -4,8 +4,8 @@ import { setUser } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, showConfirm, getInitDataUnsafe } from '../telegram.js?v=0.0.52';
 import { mountHomeBell } from '../notifications.js?v=0.0.52';
-import { methodLabel } from '../payment-ui.js?v=0.0.76';
-import { cancelVerifyPayment } from '../card-verify.js?v=0.0.7';
+import { methodLabel } from '../payment-ui.js?v=0.0.77';
+import { paymentContext, paymentOrderId, wireCardCancellation, watchHref } from '../card-verify.js?v=0.0.9';
 
 function greetingName() {
     try {
@@ -281,12 +281,15 @@ function renderServiceItem(it) {
 async function loadPendingBanner(view) {
     const host = view.querySelector('#home-pending-host');
     if (!host) return () => {};
+    const context = paymentContext(host);
 
     let pending = [];
     try {
         const res = await call('pending_payments');
+        if (!context.current()) return () => {};
         const all = Array.isArray(res?.obj?.pending) ? res.obj.pending : [];
-        pending = all.filter(p => (p.method !== 'cart to cart' && p.method !== 'carttocart_pv') || p.verify);
+        pending = all.filter(p => paymentOrderId(p?.order_id)
+            && ((p.method !== 'cart to cart' && p.method !== 'carttocart_pv') || p.verify));
     } catch (_) { return () => {}; }
     if (!pending.length) return () => {};
 
@@ -306,33 +309,44 @@ async function loadPendingBanner(view) {
 
     host.querySelectorAll('[data-resume]').forEach((btn) => {
         btn.addEventListener('click', () => {
+            if (!context.current() || !btn.isConnected) return;
             hapticImpact('light');
             const order = btn.getAttribute('data-resume');
-            if (order) window.location.hash = '#/watch/' + encodeURIComponent(order);
+            if (order) window.location.hash = watchHref(order);
         });
     });
 
     host.querySelectorAll('[data-cancel]').forEach((btn) => {
+        const order = btn.dataset.cancel;
+        if (btn.dataset.verify === '1') {
+            const card = btn.closest('.pending-payment');
+            wireCardCancellation(btn, card, order, paymentContext(card), () => {
+                toast('فاکتور لغو شد', 'success', 2500);
+                home(view);
+            });
+            return;
+        }
         btn.addEventListener('click', async () => {
+            if (!context.current() || !btn.isConnected || btn.disabled) return;
+            btn.disabled = true;
             hapticImpact('light');
-            const order = btn.getAttribute('data-cancel');
-            if (!order) return;
             const ok = await showConfirm(btn.getAttribute('data-method') === 'rialit'
                 ? 'از این پرداخت انصراف می‌دهید؟ می‌توانید پرداخت جدید بسازید. لینک قبلی در ریالیت باطل نمی‌شود؛ اگر بعداً تأیید شود، مبلغ سفارش به کیف پول اضافه می‌شود.'
                 : (btn.getAttribute('data-method') === 'tetraminator'
                     ? 'از این پرداخت انصراف می‌دهید؟ می‌توانید پرداخت جدید بسازید. لینک قبلی در تترامیناتور باطل نمی‌شود؛ اگر بعداً تأیید شود، مبلغ سفارش به کیف پول اضافه می‌شود.'
-                    : 'این فاکتور لغو شود؟'));
-            if (!ok) return;
+                    : 'این فاکتور لغو شود؟')).catch(() => false);
+            if (!context.current() || !btn.isConnected) return;
+            if (!ok) { btn.disabled = false; return; }
             try {
-                if (btn.getAttribute('data-verify') === '1') {
-                    await cancelVerifyPayment(order);
-                } else {
-                    await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: order } });
-                }
+                await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: order } });
+                if (!context.current() || !btn.isConnected) return;
                 toast('فاکتور لغو شد', 'success', 2500);
                 home(view);
             } catch (err) {
-                toast(err.message || 'خطا در لغو فاکتور', 'error', 4000);
+                if (context.current() && btn.isConnected) {
+                    btn.disabled = false;
+                    toast(err.message || 'خطا در لغو فاکتور', 'error', 4000);
+                }
             }
         });
     });
