@@ -6,10 +6,10 @@ import {
 import { hapticImpact, hapticNotify, showConfirm, getInitDataUnsafe } from '../telegram.js?v=0.0.52';
 import { getBuyDraft, setBuyDraft, clearBuyDraft, getSession, isCurrentSession } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, showVerifyPending } from '../card-verify.js?v=0.0.8';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.8';
 import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=2';
 import {
-    renderMethodCard, handleInitResult, inlinePaymentSummaryHtml, resolveWalletChoice,
+    renderMethodCard, renderCardToCard, handleInitResult, inlinePaymentSummaryHtml, resolveWalletChoice,
 } from '../payment-ui.js?v=0.0.76';
 
 const planNumber = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
@@ -52,10 +52,6 @@ export function writeOutcomeUnknown(error) {
 
 export function writeReference(error) {
     return typeof error?.data?.obj?.operation_id === 'string' ? error.data.obj.operation_id : '';
-}
-
-export function paymentOrderId(value) {
-    return typeof value === 'string' && value.trim() !== '' && !/[\uD800-\uDFFF]/u.test(value) ? value : '';
 }
 
 export function validJourneyAmount(value) {
@@ -1142,7 +1138,7 @@ export async function buy(view) {
                         checkout_id: pay.checkout_id || '',
                     },
                 });
-                if (!current()) return;
+                if (!current() || !isCurrentSession(paymentSession)) return;
                 const obj = r?.obj;
                 if (!isPaymentInstructions(method.id, obj)) {
                     renderJourneyOutcome($recovery, { kind: 'unknown' });
@@ -1154,6 +1150,10 @@ export async function buy(view) {
                 $inline.querySelector('[data-payment-followup]').hidden = receiptRequired;
                 const instructions = obj.kind === 'manual' && !obj.message
                     ? { ...obj, message: 'وضعیت درخواست خرید را با کد پیگیری بررسی کنید.' } : obj;
+                if (mountVerifiedCard($inline, instructions, renderCardToCard, { flow: 'direct_buy', onSuccess: clearBuyDraft })) {
+                    if (paymentId) renderJourneyOutcome($recovery, { kind: 'pending', paymentId, focus: false });
+                    return;
+                }
                 handleInitResult($inline, method.id, instructions, {
                     rootView: view,
                     purchaseUsername: username,
@@ -1172,8 +1172,12 @@ export async function buy(view) {
                     if (target) { target.tabIndex = -1; target.focus(); }
                 }
             } catch (err) {
-                if (!current()) return;
-                if (showVerifyPending($inline, err)) return;
+                if (!current() || !isCurrentSession(paymentSession)) return;
+                if (showVerifyPending($inline, err, { onCancelled: () => {
+                    if (!current() || !isCurrentSession(paymentSession)) return;
+                    markPending('checkout');
+                    setSelecting(false);
+                } })) return;
                 hapticNotify('error');
                 const paymentId = paymentOrderId(err.data?.obj?.order_id);
                 if (err.data?.obj?.code === 'gateway_payment_pending' && paymentId) {

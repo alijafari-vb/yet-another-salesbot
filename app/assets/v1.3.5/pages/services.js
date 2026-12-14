@@ -181,7 +181,7 @@ export async function services(view) {
                 <h2>${query ? 'نتیجه‌ای پیدا نشد' : filtered ? 'اشتراکی با این وضعیت پیدا نشد' : 'اولین اشتراک را بسازید'}</h2>
                 <p>${filtered ? 'عبارت جستجو یا فیلترها را تغییر دهید.' : 'اشتراک‌های آماده در این فهرست نمایش داده می‌شوند.'}</p>
                 ${filtered ? '' : `<div class="journey-links"><a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اشتراک</a>
-                    <a href="#/account" class="btn btn-ghost">پیگیری پرداخت‌ها</a></div>`}
+                    <a href="#/account?payments=1" class="btn btn-ghost">پیگیری پرداخت‌ها</a></div>`}
             </div>`;
         } else {
             $list.innerHTML = items.map(renderItem).join('');
@@ -243,7 +243,7 @@ export async function services(view) {
                     ${hasFilters() ? '<p class="muted">می‌توانید فیلترها را بازنشانی کنید.</p>' : ''}
                     <div class="journey-links">
                         <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
-                        <a href="#/account" class="btn btn-ghost">پیگیری پرداخت‌ها</a>
+                        <a href="#/account?payments=1" class="btn btn-ghost">پیگیری پرداخت‌ها</a>
                     </div>
                 </div>
             `;

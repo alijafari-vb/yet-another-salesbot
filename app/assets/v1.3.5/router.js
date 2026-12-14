@@ -7,8 +7,8 @@ import { settings as settingsPage } from './pages/settings.js?v=0.0.53';
 import { recharge as rechargePage } from './pages/recharge.js?v=0.0.75';
 import { escapeHtml } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
-import { methodLabel, handleInitResult } from './payment-ui.js?v=0.0.76';
-import { isVerifyPayment } from './card-verify.js?v=0.0.8';
+import { methodLabel, handleInitResult, renderCardToCard } from './payment-ui.js?v=0.0.76';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId } from './card-verify.js?v=0.0.8';
 import { call } from './api.js?v=0.0.53';
 import { getSession, isCurrentSession } from './state.js';
 
@@ -78,7 +78,7 @@ async function watchResumePage(view, encodedOrderId) {
     let orderId;
     try { orderId = decodeURIComponent(encodedOrderId || ''); }
     catch (_) { orderId = ''; }
-    if (!orderId.trim()) {
+    if (!paymentOrderId(orderId)) {
         watchOutcome(view, '', { kind: 'unknown', title: 'نشانی پرداخت معتبر نیست', text: 'پرداخت را از حساب باز کنید.' });
         return;
     }
@@ -100,7 +100,7 @@ async function watchResumePage(view, encodedOrderId) {
         return;
     }
     const outcome = describePayment(status, orderId);
-    if (!['waiting', 'settling'].includes(outcome.kind) || status.read_only === true) {
+    if (!['waiting', 'settling', 'receipt'].includes(outcome.kind) || status.read_only === true) {
         watchOutcome(view, orderId, outcome, refresh);
         return;
     }
@@ -119,6 +119,7 @@ async function watchResumePage(view, encodedOrderId) {
                 if (payment?.order_id !== orderId || payment.kind !== 'carttocart' || !isVerifyPayment(payment)) {
                     throw new Error('Invalid verified payment');
                 }
+                if (mountVerifiedCard(view, payment, renderCardToCard, { flow })) return;
                 handleInitResult(view, 'carttocart', payment, {
                     successCta: { href: '#/account', label: 'بازگشت به حساب' },
                     onSuccess: info => {
