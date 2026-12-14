@@ -81,6 +81,14 @@ async function layouts(browser) {
             assert.equal(await page.getByRole('link', {name: 'بعدی', exact: true}).count(), 0);
             const detail = await byName(page, 'zulu-staged').getByRole('link', {name: 'پروندهٔ دستی'}).getAttribute('href');
             assert.equal(detail, 'manual_sales.php?subscription=1000000000000090');
+            await page.getByRole('link', {name: 'سوابق هویت', exact: true}).click();
+            const exact = page.getByLabel('مرجع دقیق سفارش');
+            await exact.fill('2000000000000001');
+            await Promise.all([page.waitForURL(url => url.searchParams.has('reference')), exact.press('Enter')]);
+            assert.match(await page.getByRole('heading', {name: /سوابق هویت ربکای آزمایشی/}).innerText(), /سوابق هویت/);
+            assert.match(await page.locator('main').innerText(), /18446744073709551615/);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            await capture(page.locator('.inventory'), `claims-order-${width}-${dir}-${theme}`);
             assert.deepEqual(external, []);
             assert.deepEqual(errors, []);
         } finally {
@@ -93,9 +101,12 @@ async function accessAndReview(browser) {
     for (const [role, code] of [['guest', 303], ['support', 403], ['seller', 403]]) {
         const {page, context} = await open(browser, {role});
         try {
-            const response = await page.request.get(entry + '?panel=main', {maxRedirects: 0});
-            assert.equal(response.status(), code);
-            assert.equal(response.headers()['x-inventory-catalog-reads'], '0');
+            for (const search of ['?panel=main', '?panel=main&view=claims&claim_id=9007199254740993']) {
+                const response = await page.request.get(entry + search, {maxRedirects: 0});
+                assert.equal(response.status(), code);
+                assert.equal(response.headers()['x-inventory-catalog-reads'], '0');
+                assert.equal(response.headers()['x-inventory-claim-reads'], '0');
+            }
         } finally {
             await context.close();
         }
@@ -186,6 +197,38 @@ async function reconcile(browser) {
         const ambiguous = await page.goto(entry + '?panel=main&account=901');
         assert.equal(ambiguous.status(), 503);
         assert.equal(await page.getByRole('alert').count(), 1);
+        const claims = await page.goto(entry + '?panel=main&view=claims');
+        assert.equal(claims.headers()['x-inventory-claim-reads'], '1');
+        assert.equal(claims.headers()['x-inventory-schema-writes'], '0');
+        assert.equal(await cards(page).count(), 25);
+        await page.getByRole('button', {name: /^وضعیت ثبت هویت،/}).click();
+        await page.getByRole('option', {name: 'نیازمند بازبینی', exact: true}).click();
+        await page.getByRole('button', {name: 'نمایش سوابق'}).click();
+        await page.getByRole('link', {name: 'بعدی', exact: true}).click();
+        assert.equal(new URL(page.url()).searchParams.get('filter'), 'review');
+        assert.equal(await cards(page).count(), 1);
+        const claim = page.getByLabel('شناسهٔ دقیق حساب در سوابق هویت');
+        await claim.fill('9007199254740993');
+        await Promise.all([page.waitForURL(url => url.searchParams.has('claim_id')), claim.press('Enter')]);
+        assert.match(await cards(page).innerText(), /تأیید ثبت‌شده.*تطبیق با ثبت محلی/s);
+        assert.equal(await cards(page).locator('.inventory-id').innerText(), '9007199254740993');
+        assert.equal(await page.getByRole('button', {name: 'ثبت بدون هزینه', exact: true}).count(), 0);
+        await page.getByRole('link', {name: 'بازخوانی در ربکا'}).click();
+        assert.equal(new URL(page.url()).searchParams.get('account'), '9007199254740993');
+        assert.match(await page.getByRole('heading', {name: 'جزئیات شناسهٔ حساب'}).innerText(), /جزئیات/);
+
+        await page.goto(entry + '?panel=main&view=claims&reference=2000000000000001');
+        const people = page.locator('section.inventory-detail').filter({has: page.getByRole('heading', {name: 'شواهد دفتر اشخاص'})});
+        assert.match(await people.innerText(), /شخص فعلی اشتراک.*بدهکار تاریخی سفارش/s);
+        const paths = await people.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')));
+        assert.equal(paths.length, 2);
+        assert.match(paths[0], /^manual_sales_people\.php\?person=[a-f0-9]{16}$/);
+        assert.match(paths[1], /^manual_sales_people\.php\?person=[a-f0-9]{16}&order=2000000000000001$/);
+        assert.notEqual(new URL(paths[0], origin).searchParams.get('person'), new URL(paths[1], origin).searchParams.get('person'));
+        const other = await page.goto(entry + '?panel=other&view=claims&reference=2000000000000001');
+        assert.equal(other.status(), 200);
+        assert.match(await page.locator('main').innerText(), /مرجع با موقعیت انتخاب‌شده منطبق نیست/);
+        assert.doesNotMatch(await other.text(), /18446744073709551615|manual_sales_people\.php\?person/);
         assert.deepEqual(external, []);
         assert.deepEqual(errors, []);
     } finally {
@@ -199,7 +242,7 @@ async function reconcile(browser) {
         await layouts(browser);
         await accessAndReview(browser);
         await reconcile(browser);
-        console.log('PLAT-031 Chromium passed four layouts, exact ID detail, local reconciliation and paging, role/CSRF, refused confirmation and distinct read failures.');
+        console.log('PLAT-031/032 Chromium passed four layouts, exact ID and order searches, claim filters and paging, split dossiers, role/CSRF, refused confirmation and distinct read failures.');
     } finally {
         await browser.close();
     }

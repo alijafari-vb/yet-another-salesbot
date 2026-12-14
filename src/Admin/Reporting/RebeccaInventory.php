@@ -65,6 +65,91 @@ final class RebeccaInventory
         return self::classify($pdo, Rebecca::rebeccaInventoryAccount($pdo, $panelCode, $id));
     }
 
+    public static function reviewReference(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[A-Za-z0-9._-]{1,200}\z/', $value) === 1;
+    }
+
+    /** Existing order evidence on precisely the requested panel. Amounts are read as decimal text. */
+    public static function orderEvidence(PDO $pdo, string $code, string $name, string $kind, string $reference): array
+    {
+        if ($kind === 'invoice') {
+            $row = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . ', price_product FROM invoice
+                WHERE id_invoice=? AND BINARY id_invoice=BINARY ? LIMIT 2', [$reference, $reference])[0] ?? null;
+            if ($row === null) return ['state' => 'absent'];
+            if ($row['Service_location'] !== $name) return ['state' => 'scope_mismatch'];
+            $provider = Rebecca::canonicalUserId($row['provider_id']);
+            $valid = $provider !== null && self::claimOwnerMatches($row, $kind, $code, $name, $provider);
+            return ['state' => 'found', 'reference' => $reference, 'kind' => $kind, 'phase' => self::recordedState($row['Status']),
+                'amount' => self::recordedAmount($row['price_product']), 'paid_at' => null, 'subscription_id' => null,
+                'invoice_id' => $row['bottype'] === ManualSales::INVOICE_TYPE ? null : $reference,
+                'provider_id' => $valid ? $provider : null];
+        }
+
+        $row = self::select($pdo, 'SELECT m.panel_code AS order_code, m.panel_name AS order_panel, m.state, CAST(m.amount AS CHAR) AS amount,
+            CAST(m.paid_at AS CHAR) AS paid_at, m.subscription_id, s.id, s.panel_code, s.panel_name, s.provider_id,
+            s.source_invoice, s.identity_hash FROM admin_manual_sale m LEFT JOIN admin_manual_subscription s ON s.id=m.subscription_id
+            WHERE m.id=? LIMIT 2', [$reference])[0] ?? null;
+        if ($row === null) return ['state' => 'absent'];
+        if ($row['order_code'] !== $code || $row['order_panel'] !== $name) return ['state' => 'scope_mismatch'];
+        $provider = Rebecca::canonicalUserId($row['provider_id']);
+        $hasSubscription = $row['id'] === $row['subscription_id'] && $row['panel_code'] === $code && $row['panel_name'] === $name;
+        $valid = $hasSubscription && $provider !== null && self::validLocalRecord($row, $kind, $code, $name, $provider);
+        return ['state' => 'found', 'reference' => $reference, 'kind' => $kind, 'phase' => self::recordedState($row['state']),
+            'amount' => $row['amount'], 'paid_at' => $row['paid_at'],
+            'subscription_id' => $hasSubscription ? $row['id'] : null,
+            'invoice_id' => $hasSubscription && self::reviewReference($row['source_invoice']) ? $row['source_invoice'] : null,
+            'provider_id' => $valid ? $provider : null];
+    }
+
+    /** Exact owner rows for bounded claim pages. Internal projection; cache and names are never exposed. */
+    public static function claimOwners(PDO $pdo, array $manualIds, array $invoiceIds): array
+    {
+        $manual = $manualIds === [] ? [] : self::select($pdo, 'SELECT id, panel_code, panel_name, username, provider_id, source_invoice,
+            identity_hash FROM admin_manual_subscription WHERE id IN (' . self::markers($manualIds) . ')', $manualIds);
+        $invoices = $invoiceIds === [] ? [] : self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS
+            . ' FROM invoice WHERE id_invoice IN (' . self::markers($invoiceIds) . ')', $invoiceIds);
+        return ['manual' => array_column($manual, null, 'id'), 'invoice' => array_column($invoices, null, 'id_invoice')];
+    }
+
+    public static function claimOwnerMatches(array $row, string $kind, string $code, string $name, string $id): bool
+    {
+        return self::validLocalRecord($row, $kind, $code, $name, $id)
+            && ($kind === 'manual' ? $row['source_invoice'] === null
+                : $row['bottype'] !== ManualSales::INVOICE_TYPE
+                    && in_array(strtolower((string) $row['Status']), self::INVOICE_CURRENT, true));
+    }
+
+    /** Check known rival local bindings in the same bounded batch without looking up by username. */
+    public static function claimCorroboration(PDO $pdo, string $code, string $name, array $ids): ?array
+    {
+        if ($ids === []) return [];
+        $candidates = self::candidates($pdo, $code, $name, $ids, []);
+        if ($candidates === null) return null;
+        [$manual, $invoices] = $candidates;
+        $result = [];
+        foreach ($ids as $id) {
+            $result[$id] = self::localEvidence(['id' => $id, 'username' => '', 'status' => null], $manual, $invoices, $code, $name, false);
+        }
+        return $result;
+    }
+
+    public static function isRetiredPhase(?string $phase): bool
+    {
+        return in_array(strtolower($phase ?? ''), ['deleted', 'removebyadmin'], true);
+    }
+
+    private static function recordedState(mixed $value): ?string
+    {
+        return is_string($value) && preg_match('/\A[A-Za-z_]{1,24}\z/', $value) === 1 ? $value : null;
+    }
+
+    private static function recordedAmount(mixed $value): ?string
+    {
+        return is_string($value) && strlen($value) <= 200 && preg_match('/\A-?[0-9]+(?:\.[0-9]+)?\z/', $value) === 1
+            ? $value : null;
+    }
+
     /** Page through scoped local records. Recorded IDs remain unverified at the provider in this view. */
     public static function localPage(PDO $pdo, string $panelCode, string $source, int $offset = 0): array
     {

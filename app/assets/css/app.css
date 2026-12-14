@@ -4533,6 +4533,15 @@ p.sd-read-notice{ margin:0; padding-inline-start:12px; }
 .payment-outcome .btn{ display:flex; align-items:center; justify-content:center; min-height:46px; gap:7px; padding:11px 13px; border-radius:13px; font-size:12px; }
 .payment-outcome .btn .ico{ width:17px; height:17px; padding:0; margin:0; border:0; background:transparent; color:inherit; }
 .payment-outcome .btn-ghost{ color:var(--text-muted); background:var(--surface); border-color:var(--border); }
+.payment-recovery .payment-result-tracking bdi, .watch-card .gateway-tracking bdi{ min-width:0; overflow-wrap:anywhere; }
+.payment-recovery .payment-recovery-evidence{ margin-block:0 12px; color:var(--text); font-weight:600; }
+.payment-recovery .payment-result-actions{ text-align:center; }
+.payment-recovery::before{ left:50%; transform:translateX(-50%); width:min(300px, 100%); box-sizing:border-box; }
+.payment-recovery h2:focus-visible{
+    outline:var(--ui-focus-width) solid var(--ui-focus-color);
+    outline-offset:var(--ui-focus-offset);
+    border-radius:6px;
+}
 .payment-outcome > .card-body, .payment-outcome > .crypto-body{ padding:0 !important; background:transparent; }
 .payment-outcome > .crypto-heading{ display:none; }
 .payment-receipt-status{ display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:7px; padding:12px; margin:18px 0 0; border:1px solid var(--border); border-radius:12px; color:var(--text-muted); background:var(--surface); font-size:10px; }

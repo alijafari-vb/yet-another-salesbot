@@ -10,7 +10,13 @@ use RuntimeException;
 /** Combines offline evidence for manual review without accepting attestations for operational gates. */
 final class ReleaseReadiness
 {
-    private function __construct(public readonly int $exitCode, private readonly array $report)
+    public const MAINTENANCE_PLAN_LIMIT = 8192;
+
+    private function __construct(
+        public readonly int $exitCode,
+        private readonly array $report,
+        private readonly ?array $maintenancePlan = null,
+    )
     {
     }
 
@@ -19,7 +25,7 @@ final class ReleaseReadiness
         if (!$includeOperatorChecklist) {
             return $this->report;
         }
-        return $this->report + ['operator_checklist' => [
+        $checklist = [
             'scope' => 'offline_manual_review',
             'observed_offline' => [
                 'candidate_inventory' => $this->report['source']['candidate'],
@@ -30,7 +36,8 @@ final class ReleaseReadiness
                 'inspection' => 'not_attempted',
                 'person_schema' => self::gate('unknown', 'Record absent, ready, partial or incompatible from the person ledger plan.'),
                 'rename_schema' => self::gate('unknown', 'Record absent, ready or incompatible from the rename maintenance plan.'),
-                'pending_operations' => self::gate('unknown', 'Review attempted and review journal entries with the operator before any update or rollback. Retain the guards until each attempt is reconciled.'),
+                'claim_schema' => self::gate('unknown', 'Inspect the optional Rebecca claim table and the installed renewal lease with a fresh read-only plan.'),
+                'pending_operations' => self::gate('unknown', 'Independently review unresolved claim and rename journal entries before update or rollback. Preserve the guards and reservations until operations are reconciled.'),
                 'runtime_and_schema' => self::gate('unknown', 'Rehearse the update with the exact candidate and representative isolated stack. Confirm CLI output, binary identities and financial parity.'),
                 'restore_execution' => $this->report['gates']['restore_execution'],
                 'blocker_disposition' => self::gate('unknown', 'Record reviewed disposition of named V1 blockers, including CORE-008 and REL-008, outside this offline report.'),
@@ -43,8 +50,71 @@ final class ReleaseReadiness
                 'person_apply' => 'php scripts/manual-sales-people-migrate.php --expected-schema=SCHEMA --apply',
                 'rename_plan' => 'php scripts/manual-sales-rename-maintenance.php --expected-schema=SCHEMA',
                 'rename_apply' => 'php scripts/manual-sales-rename-maintenance.php --expected-schema=SCHEMA --apply',
+                'claims_plan' => 'php scripts/rebecca-claims-maintenance.php --expected-schema=SCHEMA',
+                'claims_apply' => 'php scripts/rebecca-claims-maintenance.php --expected-schema=SCHEMA --apply',
             ],
-        ]];
+        ];
+        if ($this->maintenancePlan !== null) {
+            $checklist['supplied_maintenance_plan'] = $this->maintenancePlan;
+        }
+        return $this->report + ['operator_checklist' => $checklist];
+    }
+
+    /** A supplied plan has no provenance or target authority. Preserve only bounded, typed observations. */
+    public function withMaintenancePlan(string $json): self
+    {
+        $plan = strlen($json) <= self::MAINTENANCE_PLAN_LIMIT ? json_decode($json, true, 8) : null;
+        $observed = is_array($plan) ? self::maintenanceObservation($plan) : null;
+        if ($observed === null) {
+            return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_maintenance_plan']));
+        }
+        return new self($this->exitCode, $this->report, $observed);
+    }
+
+    private static function maintenanceObservation(array $plan): ?array
+    {
+        if (($plan['format'] ?? null) !== 'yasb-rebecca-claim-maintenance-v1' || ($plan['mode'] ?? null) !== 'plan'
+            || ($plan['observation'] ?? null) !== 'selected_installation_only') {
+            return null;
+        }
+        $schemas = [];
+        foreach (['claim_schema', 'lease_schema', 'rename_schema'] as $name) {
+            $schema = $plan[$name] ?? null;
+            if (!is_array($schema) || !in_array($schema['state'] ?? null, ['absent', 'ready', 'incompatible'], true)) {
+                return null;
+            }
+            $schemas[$name] = $schema['state'];
+        }
+        $ok = $schemas['lease_schema'] === 'ready' && !in_array('incompatible', $schemas, true);
+        $status = $ok ? 'plan' : 'incompatible';
+        if (($plan['status'] ?? null) !== $status || !is_array($plan['pending'] ?? null)) {
+            return null;
+        }
+        $pending = [];
+        foreach (['claims' => ['claim_schema', ['reserved', 'attempted', 'observed', 'review', 'retiring']],
+            'renames' => ['rename_schema', ['attempted', 'review']]] as $group => [$schema, $states]) {
+            if (!array_key_exists($group, $plan['pending'])) {
+                return null;
+            }
+            $counts = $plan['pending'][$group];
+            if ($schemas[$schema] !== 'ready') {
+                if ($counts !== null) {
+                    return null;
+                }
+                $pending[$group] = null;
+                continue;
+            }
+            if (!is_array($counts) || count($counts) !== count($states)) {
+                return null;
+            }
+            foreach ($states as $state) {
+                if (!is_int($counts[$state] ?? null) || $counts[$state] < 0) {
+                    return null;
+                }
+                $pending[$group][$state] = $counts[$state];
+            }
+        }
+        return ['provenance' => 'unverified_operator_input', 'plan_result' => $status, 'schemas' => $schemas, 'pending' => $pending];
     }
 
     public static function invalidOptions(): self

@@ -18,7 +18,7 @@ function releaseEvidenceWrite(string $path, string $bytes): void
     releaseEvidenceAssert(file_put_contents($path, $bytes) === strlen($bytes), 'Write owned fixture');
 }
 
-function releaseEvidenceCli(string $work, string $script, array $args, array $ini = []): array
+function releaseEvidenceCli(string $work, string $script, array $args, array $ini = [], string $stdinFile = '/dev/null'): array
 {
     $stdout = tmpfile();
     $stderr = tmpfile();
@@ -27,7 +27,7 @@ function releaseEvidenceCli(string $work, string $script, array $args, array $in
     unset($env['FAOXIMA_TEST_DSN'], $env['FAOXIMA_TEST_DB_USER'], $env['FAOXIMA_TEST_DB_PASSWORD']);
     $start = hrtime(true);
     $process = proc_open([PHP_BINARY, ...$ini, dirname(__DIR__) . '/' . $script, ...$args],
-        [0 => ['file', '/dev/null', 'r'], 1 => $stdout, 2 => $stderr], $pipes, $work, $env);
+        [0 => ['file', $stdinFile, 'r'], 1 => $stdout, 2 => $stderr], $pipes, $work, $env);
     releaseEvidenceAssert(is_resource($process), 'Run actual offline CLI');
     $running = true;
     try {
@@ -213,12 +213,13 @@ try {
         && $checklist['observed_offline']['candidate_inventory']['expected_sha256'] === $source['expect-candidate']
         && $checklist['observed_offline']['signature'] === 'verified_against_supplied_key'
         && $checklist['target']['inspection'] === 'not_attempted', 'Checklist preserves old evidence and binds only the offline inventory');
-    foreach (['person_schema' => 'unknown', 'rename_schema' => 'unknown', 'pending_operations' => 'unknown',
+    foreach (['person_schema' => 'unknown', 'rename_schema' => 'unknown', 'claim_schema' => 'unknown', 'pending_operations' => 'unknown',
         'runtime_and_schema' => 'unknown', 'restore_execution' => 'not_attempted', 'blocker_disposition' => 'unknown',
         'rollback_decision' => 'not_recorded', 'owner_approval' => 'not_recorded'] as $gate => $status) {
         releaseEvidenceAssert($checklist['target'][$gate]['status'] === $status, "Even signed synthetic evidence cannot satisfy $gate");
     }
     releaseEvidenceAssert($checklist['maintenance']['rename_plan'] === 'php scripts/manual-sales-rename-maintenance.php --expected-schema=SCHEMA'
+        && $checklist['maintenance']['claims_plan'] === 'php scripts/rebecca-claims-maintenance.php --expected-schema=SCHEMA'
         && !str_contains($checklist['maintenance']['person_plan'], '--apply')
         && str_ends_with($checklist['maintenance']['rename_apply'], ' --apply'), 'Plan and apply are distinct operator commands');
     [$exit, $mismatchJson, $error] = releaseEvidenceCli($work, 'release-readiness.php', [
@@ -229,12 +230,40 @@ try {
         && $mismatchChecklist['target'] === $checklist['target'], 'Candidate mismatch is reported independently of target evidence');
     releaseEvidenceWrite("$work/forged-target.json", '{"schema_runtime":"verified","restore_execution":"verified","owner_approval":"approved"}');
     foreach ([['--operator-checklist', '--operator-checklist'],
+        ['--maintenance-plan-stdin'],
+        ['--operator-checklist', '--maintenance-plan-stdin', '--maintenance-plan-stdin'],
         ['--operator-checklist', '--target-evidence', 'forged-target.json'],
         ['--operator-checklist', '--owner-approval', 'approved']] as $arguments) {
         [$exit, $rejected, $error] = releaseEvidenceCli($work, 'release-readiness.php', $arguments);
         $rejection = json_decode($rejected, true, 12, JSON_THROW_ON_ERROR);
         releaseEvidenceAssert($exit === 2 && $error === '' && $rejection['code'] === 'invalid_options'
-            && $rejection['operator_checklist']['target'] === $checklist['target'], 'Reject duplicate flag and evidence or approval overrides');
+            && (!isset($rejection['operator_checklist']) || $rejection['operator_checklist']['target'] === $checklist['target']),
+            'Reject duplicate flag and evidence or approval overrides');
+    }
+    $plan = ['format' => 'yasb-rebecca-claim-maintenance-v1', 'mode' => 'plan', 'observation' => 'selected_installation_only',
+        'status' => 'plan', 'claim_schema' => ['state' => 'ready', 'problems' => ['SECRET_FIXTURE_TEXT']],
+        'lease_schema' => ['state' => 'ready'], 'rename_schema' => ['state' => 'ready'],
+        'pending' => ['claims' => ['reserved' => 1, 'attempted' => 2, 'observed' => 0, 'review' => 1, 'retiring' => 0],
+            'renames' => ['attempted' => 1, 'review' => 3]],
+        'target' => ['schema_runtime' => 'verified', 'restore_execution' => 'verified', 'owner_approval' => 'approved']];
+    $planFile = "$work/claims-plan.json";
+    $args = [...releaseEvidenceArgs($all), '--operator-checklist', '--maintenance-plan-stdin'];
+    releaseEvidenceWrite($planFile, json_encode($plan, JSON_THROW_ON_ERROR));
+    [$exit, $withPlan, $error] = releaseEvidenceCli($work, 'release-readiness.php', $args, [], $planFile);
+    $import = json_decode($withPlan, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $import['target'] === $checklist['target']
+        && $import['supplied_maintenance_plan']['provenance'] === 'unverified_operator_input'
+        && $import['supplied_maintenance_plan']['pending'] === $plan['pending']
+        && !str_contains($withPlan, 'SECRET_FIXTURE_TEXT'), 'Keep typed plan observations separate and redact supplied metadata.');
+    foreach ([json_encode(array_replace($plan, ['mode' => 'apply']), JSON_THROW_ON_ERROR),
+        json_encode(array_replace($plan, ['pending' => ['claims' => [], 'renames' => null]]), JSON_THROW_ON_ERROR),
+        'not valid JSON', str_repeat('x', 8193)] as $invalidPlan) {
+        releaseEvidenceWrite($planFile, $invalidPlan);
+        [$exit, $output, $error] = releaseEvidenceCli($work, 'release-readiness.php', $args, [], $planFile);
+        $rejection = json_decode($output, true, 12, JSON_THROW_ON_ERROR);
+        releaseEvidenceAssert($exit === 2 && $error === '' && $rejection['code'] === 'invalid_maintenance_plan'
+            && !isset($rejection['operator_checklist']['supplied_maintenance_plan'])
+            && $rejection['operator_checklist']['target'] === $checklist['target'], 'Reject invalid, apply and oversized plans');
     }
     [$exit, $legacyJson, $error] = releaseEvidenceCli($work, 'release-review.php', [
         ...releaseEvidenceArgs($source + array_diff_key($backup, ['expect-archive' => true])), '--json',

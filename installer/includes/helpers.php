@@ -623,7 +623,7 @@ function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = 
 {
     $diagnostics = ['missing_tables' => [], 'missing_columns' => [], 'charset_columns' => [], 'missing_indexes' => [],
         'non_transactional_tables' => [], 'wallet_schema' => [], 'identity_schema' => [], 'card_whitelist_schema' => [],
-        'person_ledger_schema' => [], 'rename_schema' => [], 'database_error' => ''];
+        'person_ledger_schema' => [], 'rename_schema' => [], 'claim_schema' => [], 'database_error' => ''];
     $requiredTables = [
         'user', 'setting', 'channels', 'marzban_panel', 'product', 'invoice',
         'Payment_report', 'textbot', 'shopSetting', 'support_message', 'crypto_wallets',
@@ -683,6 +683,7 @@ function rx_table_migrations_verify_ready(array $dbInfo, ?array &$diagnostics = 
         $diagnostics['card_whitelist_schema'] = RxInstallerSchema::cardProblems($pdo);
         $diagnostics['person_ledger_schema'] = \Faoxima\Admin\Reporting\ManualSalesPeopleMigration::installerProblems($pdo);
         $diagnostics['rename_schema'] = RxInstallerSchema::inspectRename($pdo)['problems'];
+        $diagnostics['claim_schema'] = RxInstallerSchema::claimProblems($pdo);
         $requiredTablesLower = array_map('strtolower', $requiredTables);
         $tablePlaceholders = implode(',', array_fill(0, count($requiredTables), '?'));
         $tableQuery = $pdo->prepare("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND LOWER(TABLE_NAME) IN ({$tablePlaceholders})");
@@ -807,6 +808,7 @@ function rx_run_table_migrations(string $rootDirectory, array $dbInfo): array
         'card_whitelist_schema' => 'ساختار ناسازگار فهرست مجاز کارت',
         'person_ledger_schema' => 'ساختار ناقص یا ناسازگار دفتر اشخاص',
         'rename_schema' => 'ساختار ناقص یا ناسازگار دفتر تغییر نام',
+        'claim_schema' => 'ساختار ناقص یا ناسازگار مالکیت حساب Rebecca یا قفل تمدید',
     ];
     foreach ($labels as $key => $label) {
         if (!empty($diagnostics[$key])) {

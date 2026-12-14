@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\RebeccaClaimReview;
 use Faoxima\Admin\Reporting\RebeccaInventory;
 use Faoxima\Admin\Reporting\RebeccaInventoryAdoption;
 use Faoxima\Admin\Web\Support\Csrf;
@@ -23,6 +24,8 @@ $page = $_GET['p'] ?? '0';
 $view = $_GET['view'] ?? 'inventory';
 $source = $_GET['source'] ?? 'manual';
 $accountId = $_GET['account'] ?? '';
+$claimId = $_GET['claim_id'] ?? '';
+$reference = $_GET['reference'] ?? '';
 $reviewKey = $_GET['review'] ?? '';
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
 $errors = [
@@ -35,17 +38,40 @@ $errors = [
 ];
 $noWrite = 'ثبت بدون هزینه در این موقعیت در دسترس نیست. جدایی این حساب از مسیرهای ثبت قدیمی ربات قابل اثبات نیست.';
 $statusText = ['active' => 'فعال', 'disabled' => 'غیرفعال', 'expired' => 'منقضی', 'limited' => 'محدود', 'on_hold' => 'آماده‌به‌کار', 'deleted' => 'حذف‌شده'];
+$claimEvidence = [
+    'verified' => 'تطبیق با ثبت محلی',
+    'unresolved' => 'نتیجهٔ هویت نامشخص',
+    'owner_absent' => 'مرجع محلی ثبت‌شده یافت نشد',
+    'mismatch' => 'مغایرت هویت یا مرجع',
+    'local_limit' => 'تعداد شواهد محلی از حد بررسی بیشتر است',
+    'scope_mismatch' => 'مرجع با موقعیت انتخاب‌شده منطبق نیست',
+    'retired' => 'سابقهٔ بازنشسته',
+    'historical' => 'سابقهٔ قدیمی بدون ثبت هویت قابل تطبیق',
+];
+$schemaLabel = ['ready' => 'در دسترس', 'absent' => 'نصب نشده', 'incompatible' => 'ساختار ناسازگار', 'partial' => 'ساختار ناقص'];
+$orderPhase = [
+    'delivered' => 'تحویل‌شده', 'deleted' => 'حذف‌شده', 'removebyadmin' => 'حذف‌شده به‌دست مدیر',
+    'processing' => 'در حال پردازش', 'cancelled' => 'لغوشده',
+] + $statusText;
 $error = null;
 $retry = false;
-$result = $preview = $detail = $local = null;
+$result = $preview = $detail = $local = $claims = null;
 $missing = false;
 $panels = [];
 $pageLimit = intdiv(Rebecca::INVENTORY_MAX_OFFSET, Rebecca::INVENTORY_PAGE_SIZE);
-$statuses = $view === 'local' ? RebeccaInventory::LOCAL_STATES : RebeccaInventory::CLASSIFICATIONS;
-$valid = in_array($view, ['inventory', 'local'], true) && in_array($source, ['manual', 'invoice'], true)
+$statuses = match ($view) {
+    'local' => RebeccaInventory::LOCAL_STATES,
+    'claims' => RebeccaClaimReview::STATES,
+    default => RebeccaInventory::CLASSIFICATIONS,
+};
+$valid = in_array($view, ['inventory', 'local', 'claims'], true) && in_array($source, ['manual', 'invoice'], true)
     && is_string($filter) && ($filter === 'all' || isset($statuses[$filter]))
     && is_string($panel) && ($panel === '' || Rebecca::validInventoryPanelCode($panel))
     && is_string($accountId) && ($accountId === '' || ($panel !== '' && Rebecca::canonicalUserId($accountId) === $accountId))
+    && is_string($claimId) && is_string($reference)
+    && ($claimId === '' || ($view === 'claims' && $panel !== '' && $accountId === '' && Rebecca::canonicalUserId($claimId) === $claimId))
+    && ($reference === '' || ($view === 'claims' && $panel !== '' && $claimId === '' && $accountId === ''
+        && RebeccaInventory::reviewReference($reference) && ($source !== 'manual' || preg_match('/\A[0-9a-f]{16}\z/', $reference) === 1)))
     && is_string($page) && preg_match('/\A(?:0|[1-9][0-9]{0,2})\z/', $page) && (int) $page <= $pageLimit
     && is_string($reviewKey) && ($reviewKey === '' || preg_match('/\A[0-9a-f]{32}\z/', $reviewKey));
 if ($isPost) Csrf::fx_csrf_guard();
@@ -55,6 +81,7 @@ if (!$valid) {
     $page = 0;
     $view = 'inventory';
     $source = 'manual';
+    $claimId = $reference = '';
     $error = 'موقعیت، فیلتر یا شمارهٔ صفحه معتبر نیست.';
     http_response_code(422);
 } else {
@@ -112,14 +139,20 @@ if (!$valid) {
             if ($panel === '' && $panels !== []) $panel = $panels[0]['code_panel'];
             if ($panel !== '') {
                 $offset = $page * Rebecca::INVENTORY_PAGE_SIZE;
-                $read = $view === 'local' ? RebeccaInventory::localPage($pdo, $panel, $source, $offset)
-                    : RebeccaInventory::page($pdo, $panel, $offset);
+                $read = match ($view) {
+                    'local' => RebeccaInventory::localPage($pdo, $panel, $source, $offset),
+                    'claims' => RebeccaClaimReview::page($pdo, $panel, $offset, $filter,
+                        $claimId !== '' ? $claimId : null, $source, $reference !== '' ? $reference : null),
+                    default => RebeccaInventory::page($pdo, $panel, $offset),
+                };
                 if (!$read['ok']) {
                     http_response_code(503);
                     $error = $errors[$read['reason']] ?? 'شواهد فهرست قابل بررسی نیست.';
                     $retry = true;
                 } elseif ($view === 'local') {
                     $local = $read;
+                } elseif ($view === 'claims') {
+                    $claims = $read;
                 } else {
                     $result = $read;
                 }
@@ -133,13 +166,14 @@ if (!$valid) {
     }
 }
 $query = ['panel' => $panel, 'filter' => $filter, 'p' => $page];
-if ($view === 'local') $query += ['view' => $view, 'source' => $source];
-$retryQuery = is_string($accountId) && $accountId !== '' ? ['account' => $accountId] + $query : $query;
+if ($view !== 'inventory') $query += ['view' => $view, 'source' => $source];
+$retryQuery = array_filter(['account' => $accountId, 'claim_id' => $claimId, 'reference' => $reference],
+    static fn (mixed $value): bool => is_string($value) && $value !== '') + $query;
 $rows = $result['accounts'] ?? [];
 $visible = $filter === 'all' ? $rows : array_values(array_filter($rows, static fn (array $row): bool => $row['classification'] === $filter));
 $records = $local['records'] ?? [];
 $visibleRecords = $filter === 'all' ? $records : array_values(array_filter($records, static fn (array $row): bool => $row['state'] === $filter));
-$more = $local['more'] ?? ($result !== null && $result['offset'] + $result['limit'] < $result['total']);
+$more = $claims['more'] ?? $local['more'] ?? ($result !== null && $result['offset'] + $result['limit'] < $result['total']);
 $localLinks = static function (array $account): array {
     $links = [];
     if ($account['manual_id'] !== null) $links['پروندهٔ دستی'] = 'manual_sales.php?subscription=' . rawurlencode($account['manual_id']);
@@ -177,12 +211,16 @@ $localLinks = static function (array $account): array {
         .inventory-detail dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.4rem 1rem; }
         .inventory-detail dt { color:var(--text-muted); }
         .inventory-detail dd { overflow-wrap:anywhere; }
-        .inventory .btn, .inventory select, .inventory .fx-select__trigger { min-block-size:44px; }
-        .inventory :is(a,button,select):focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
+        .inventory .btn, .inventory select, .inventory input[type=text], .inventory .fx-select__trigger { min-block-size:44px; }
+        .inventory :is(a,button,select,input):focus-visible { outline:2px solid var(--accent-ink); outline-offset:3px; }
         .inventory-meta { display:flex; flex-wrap:wrap; gap:.375rem; align-items:center; }
         @media (max-width:640px) {
             .inventory-filter, .inventory-filter--local, .inventory-search, .inventory-row { grid-template-columns:minmax(0,1fr); }
             .inventory-actions { padding-block-start:.25rem; }
+        }
+        @media (max-width:380px) {
+            .inventory-claims .inventory-detail dl { grid-template-columns:minmax(0,1fr); gap:.25rem; }
+            .inventory-claims .inventory-detail dd { margin:0 0 .45rem; }
         }
     </style>
 </head>
@@ -197,6 +235,7 @@ $localLinks = static function (array $account): array {
     <nav class="aw-tabs" aria-label="نماهای تطبیق ربکا">
         <a href="<?= $esc($url(['panel' => $panel])) ?>"<?= $view === 'inventory' ? ' aria-current="page"' : '' ?>>حساب‌های ربکا</a>
         <a href="<?= $esc($url(['panel' => $panel, 'view' => 'local'])) ?>"<?= $view === 'local' ? ' aria-current="page"' : '' ?>>شواهد محلی</a>
+        <a href="<?= $esc($url(['panel' => $panel, 'view' => 'claims'])) ?>"<?= $view === 'claims' ? ' aria-current="page"' : '' ?>>سوابق هویت</a>
     </nav>
     <form class="aw-card inventory-filter<?= $view === 'local' ? ' inventory-filter--local' : '' ?>" method="get" action="rebecca_inventory.php">
         <div class="inventory-field">
@@ -207,6 +246,7 @@ $localLinks = static function (array $account): array {
                 <?php endforeach; ?>
             </select>
         </div>
+        <?php if ($view === 'claims'): ?><input type="hidden" name="view" value="claims"><?php endif; ?>
         <?php if ($view === 'local'): ?>
         <input type="hidden" name="view" value="local">
         <div class="inventory-field">
@@ -218,7 +258,11 @@ $localLinks = static function (array $account): array {
         </div>
         <?php endif; ?>
         <div class="inventory-field">
-            <label for="inventory-filter"><?= $view === 'local' ? 'وضعیت شواهد در این صفحه' : 'وضعیت اتصال در این صفحه' ?></label>
+            <label for="inventory-filter"><?= match ($view) {
+                'claims' => 'وضعیت ثبت هویت',
+                'local' => 'وضعیت شواهد در این صفحه',
+                default => 'وضعیت اتصال در این صفحه',
+            } ?></label>
             <select id="inventory-filter" class="form-control" name="filter">
                 <option value="all">همهٔ وضعیت‌ها</option>
                 <?php foreach ($statuses as $key => $label): ?>
@@ -226,9 +270,39 @@ $localLinks = static function (array $account): array {
                 <?php endforeach; ?>
             </select>
         </div>
-        <button class="btn btn-primary" type="submit"><?= $view === 'local' ? 'نمایش شواهد' : 'نمایش حساب‌ها' ?></button>
+        <button class="btn btn-primary" type="submit"><?= match ($view) {
+            'claims' => 'نمایش سوابق',
+            'local' => 'نمایش شواهد',
+            default => 'نمایش حساب‌ها',
+        } ?></button>
     </form>
-    <?php if ($panel !== ''): ?>
+    <?php if ($panel !== '' && $view === 'claims'): ?>
+        <form class="aw-card inventory-search" method="get" action="rebecca_inventory.php">
+            <input type="hidden" name="view" value="claims"><input type="hidden" name="panel" value="<?= $esc($panel) ?>">
+            <div class="inventory-field">
+                <label for="claim-id">شناسهٔ دقیق حساب در سوابق هویت</label>
+                <input id="claim-id" dir="ltr" name="claim_id" type="text" inputmode="numeric" pattern="[1-9][0-9]{0,18}"
+                       maxlength="19" required autocomplete="off" value="<?= $esc($claimId) ?>">
+            </div>
+            <button type="submit" class="btn btn-outline">جست‌وجوی سابقهٔ هویت</button>
+        </form>
+        <form class="aw-card inventory-filter" method="get" action="rebecca_inventory.php">
+            <input type="hidden" name="view" value="claims"><input type="hidden" name="panel" value="<?= $esc($panel) ?>">
+            <div class="inventory-field">
+                <label for="claim-order-source">منبع سفارش</label>
+                <select id="claim-order-source" name="source">
+                    <option value="manual"<?= $source === 'manual' ? ' selected' : '' ?>>دفتر دستی</option>
+                    <option value="invoice"<?= $source === 'invoice' ? ' selected' : '' ?>>سفارش ربات</option>
+                </select>
+            </div>
+            <div class="inventory-field">
+                <label for="claim-order">مرجع دقیق سفارش</label>
+                <input id="claim-order" dir="ltr" name="reference" type="text" maxlength="200" required autocomplete="off"
+                       value="<?= $esc($reference) ?>">
+            </div>
+            <button type="submit" class="btn btn-outline">تطبیق سفارش</button>
+        </form>
+    <?php elseif ($panel !== ''): ?>
         <form class="aw-card inventory-search" method="get" action="rebecca_inventory.php">
             <?php foreach ($query as $key => $value): ?>
                 <input type="hidden" name="<?= $esc($key) ?>" value="<?= $esc($value) ?>">
@@ -278,6 +352,84 @@ $localLinks = static function (array $account): array {
                 <?php endforeach; ?>
                 <a class="btn btn-outline" href="<?= $esc($url($query)) ?>">بازگشت به فهرست</a>
             </div>
+        </section>
+    <?php elseif ($claims !== null): $order = $claims['order']; ?>
+        <section aria-labelledby="inventory-claims" class="inventory-results inventory-claims"<?= $claimId !== '' || $reference !== '' ? ' tabindex="-1" autofocus' : '' ?>>
+            <header class="inventory-header"><h2 id="inventory-claims">سوابق هویت <?= $esc($claims['panel_name']) ?></h2></header>
+            <p class="aw-note">منبع این نما جدول ثبت هویت و دفتر محلی است. بازخوانی ربکا فقط با پیوند «بازخوانی در ربکا» انجام می‌شود.</p>
+            <?php if ($claims['schema'] !== 'ready'): ?>
+                <p class="aw-notice">جدول ثبت هویت در دسترس نیست (<?= $esc($schemaLabel[$claims['schema']]) ?>).</p>
+            <?php endif; ?>
+            <?php if ($claims['marker_schema'] !== 'ready'): ?>
+                <p class="aw-note">شواهد نشانگر ثبت در دسترس نیست (<?= $esc($schemaLabel[$claims['marker_schema']]) ?>).</p>
+            <?php endif; ?>
+            <?php if ($order !== null && $order['state'] === 'found'): ?>
+                <section class="aw-card inventory-detail">
+                    <h3>شواهد سفارش محلی</h3>
+                    <dl>
+                        <dt>مرجع سفارش</dt><dd><bdi><?= $esc($order['reference']) ?></bdi></dd>
+                        <dt>وضعیت ثبت‌شده</dt><dd><bdi><?= $esc($orderPhase[strtolower($order['phase'] ?? '')] ?? $order['phase'] ?? 'نامشخص') ?></bdi></dd>
+                        <dt>مبلغ ثبت‌شده</dt><dd><bdi><?= $esc($order['amount'] ?? 'نامشخص') ?></bdi></dd>
+                        <?php if ($order['kind'] === 'manual'): ?>
+                            <dt>زمان پرداخت در دفتر</dt><dd><bdi><?= $esc($order['paid_at'] ?? 'ثبت نشده') ?></bdi></dd>
+                        <?php endif; ?>
+                        <dt>نتیجهٔ تطبیق</dt><dd><?= $esc($claimEvidence[$order['evidence']]) ?></dd>
+                    </dl>
+                    <?php if ($claims['links'] !== []): ?><div class="inventory-actions">
+                        <?php foreach ($claims['links'] as $label => $href): ?>
+                            <a class="btn btn-outline" href="<?= $esc($href) ?>"><?= $esc($label) ?></a>
+                        <?php endforeach; ?>
+                    </div><?php endif; ?>
+                </section>
+            <?php elseif ($order !== null): ?>
+                <p class="aw-notice"><?= $order['state'] === 'absent' ? 'سفارش با این مرجع یافت نشد.' : $esc($claimEvidence['scope_mismatch']) ?></p>
+            <?php elseif ($claims['schema'] === 'ready' && $claims['rows'] === []): ?>
+                <p class="aw-notice">سابقهٔ منطبق در موقعیت انتخاب‌شده یافت نشد.</p>
+            <?php endif; ?>
+            <?php if ($claims['people'] !== null): $people = $claims['people']; ?>
+                <section class="aw-card inventory-detail">
+                    <h3>شواهد دفتر اشخاص</h3>
+                    <?php if ($people['state'] !== 'ready'): ?>
+                        <p>شواهد اشخاص در دسترس نیست (<?= $esc($schemaLabel[$people['state']]) ?>).</p>
+                    <?php else: ?>
+                        <dl>
+                            <dt>شخص فعلی اشتراک</dt>
+                            <dd><?php if ($people['current'] !== null): ?>
+                                <a href="manual_sales_people.php?person=<?= rawurlencode($people['current']) ?>"><bdi><?= $esc($people['current']) ?></bdi></a>
+                            <?php else: ?>ثبت نشده<?php endif; ?></dd>
+                            <?php if ($order !== null): ?>
+                                <dt>بدهکار تاریخی سفارش</dt>
+                                <dd><?php if ($people['debtor'] !== null): ?>
+                                    <a href="manual_sales_people.php?person=<?= rawurlencode($people['debtor']) ?>&amp;order=<?= rawurlencode($order['reference']) ?>"><bdi><?= $esc($people['debtor']) ?></bdi></a>
+                                <?php else: ?>ثبت نشده<?php endif; ?></dd>
+                            <?php endif; ?>
+                        </dl>
+                    <?php endif; ?>
+                </section>
+            <?php endif; ?>
+            <?php foreach ($claims['rows'] as $record): ?>
+                <article class="aw-card inventory-row">
+                    <header>
+                        <h3><?= $record['owner_kind'] === 'manual' ? 'اشتراک دستی' : 'سفارش ربات' ?> <bdi><?= $esc($record['reference'] ?? '—') ?></bdi></h3>
+                        <span class="aw-note">شناسهٔ ثبت‌شده <bdi class="inventory-id"><?= $esc($record['provider_id'] ?? 'نامشخص') ?></bdi></span>
+                    </header>
+                    <div class="inventory-meta">
+                        <?php if ($record['state'] !== null): ?><span class="badge"><?= $esc(RebeccaClaimReview::STATES[$record['state']] ?? 'وضعیت نامشخص') ?></span><?php endif; ?>
+                        <span class="aw-note"><?= $esc($claimEvidence[$record['evidence']]) ?></span>
+                        <?php if ($record['attempted_at'] !== null): ?><span class="aw-note">زمان تلاش (یونیکس) <bdi><?= $esc($record['attempted_at']) ?></bdi></span><?php endif; ?>
+                        <?php if ($record['updated_at'] !== null): ?><span class="aw-note">آخرین تغییر ثبت (یونیکس) <bdi><?= $esc($record['updated_at']) ?></bdi></span><?php endif; ?>
+                        <?php if ($record['marker'] !== null): ?><span class="aw-note"><?= $record['marker'] === 'recorded' ? 'نشانگر محلی منطبق' : 'نشانگر محلی متعارض' ?></span><?php endif; ?>
+                    </div>
+                    <div class="inventory-actions">
+                        <?php foreach ($order === null ? $record['links'] : [] as $label => $href): ?>
+                            <a class="btn btn-outline" href="<?= $esc($href) ?>"><?= $esc($label) ?></a>
+                        <?php endforeach; ?>
+                        <?php if ($record['can_probe']): ?>
+                            <a class="btn btn-outline" href="<?= $esc($url(['account' => $record['provider_id']] + $query)) ?>">بازخوانی در ربکا</a>
+                        <?php endif; ?>
+                    </div>
+                </article>
+            <?php endforeach; ?>
         </section>
     <?php elseif ($local !== null): ?>
         <section aria-labelledby="inventory-local" class="inventory-results">
@@ -358,7 +510,7 @@ $localLinks = static function (array $account): array {
     <?php else: ?>
         <p class="aw-notice">موقعیت فعال ربکا برای نمایش وجود ندارد.</p>
     <?php endif; ?>
-    <?php if ($result !== null || $local !== null): ?>
+    <?php if ($result !== null || $local !== null || ($claims !== null && $claimId === '' && $reference === '')): ?>
         <nav class="inventory-nav" aria-label="صفحه‌بندی حساب‌های ربکا">
             <?php if ($page > 0): ?><a class="btn btn-outline" href="<?= $esc($url(['p' => $page - 1] + $query)) ?>">قبلی</a><?php endif; ?>
             <span aria-current="page">صفحهٔ <?= $esc($page + 1) ?></span>
