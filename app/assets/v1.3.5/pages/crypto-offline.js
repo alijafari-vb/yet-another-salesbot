@@ -2,8 +2,8 @@ import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, copyToClipboard, toast, blobToDataUrl } from '../utils.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, showConfirm } from '../telegram.js?v=0.0.52';
-import { startGatewayWatch } from './gateway-watch.js?v=7';
-import { getToken } from '../state.js';
+import { startGatewayWatch } from './gateway-watch.js?v=9';
+import { paymentContext, paymentOrderId, postCardForm, showPaymentOutcome, showRecovery, validCardImage, watchHref } from '../card-verify.js?v=0.0.9';
 
 
 function iconForCurrency(code) {
@@ -37,30 +37,27 @@ function exchangeIcon(extraClass = '') {
 }
 
 
-let _successModulePromise = null;
-function loadSuccessModule() {
-    if (_successModulePromise) return _successModulePromise;
-    const cfg = (typeof window !== 'undefined' && window.__APP_CONFIG__) || {};
-    const ver = (cfg.version || cfg.cacheBust || Date.now()).toString();
-    try {
-        const url = new URL('./service-success.js', import.meta.url);
-        url.searchParams.set('v', ver);
-        _successModulePromise = import(url.href).catch(() => {
-            _successModulePromise = null;
-            return import('./service-success.js');
-        });
-    } catch (e) {
-        _successModulePromise = import('./service-success.js');
-    }
-    return _successModulePromise;
-}
-
-
 function cryptoHeading(title, stage = '') {
     return `<header class="crypto-heading"><span class="crypto-heading-icon">${icon('globe')}</span><div><span class="pay-eyebrow">پرداخت با رمزارز${stage ? ' · ' + escapeHtml(stage) : ''}</span><h1>${escapeHtml(title)}</h1></div></header>`;
 }
 
 export function renderCryptoOffline(view, opts = {}) {
+
+    const context = paymentContext(view);
+    if (!context.current()) return;
+    let writing = false;
+    function current(control = view) {
+        if (!control.isConnected || !context.mounted()) return false;
+        if (context.current()) return true;
+        state.cleanup?.();
+        showRecovery(view, '', 'نشست تغییر کرده است', 'پرداخت را از حساب فعلی باز کنید.');
+        return false;
+    }
+
+    function unknown(title, orderId = '') {
+        state.cleanup?.();
+        showRecovery(view, orderId, title, 'پیش از اقدام دیگری وضعیت پرداخت را بررسی کنید.');
+    }
 
     const state = {
         amount: Number(opts.amount || 0),
@@ -75,7 +72,7 @@ export function renderCryptoOffline(view, opts = {}) {
 
     function setupBack(onClick) {
         const $back = view.querySelector('#crypto-back');
-        if ($back) $back.addEventListener('click', (e) => { e.preventDefault(); onClick(); });
+        if ($back) $back.addEventListener('click', (e) => { e.preventDefault(); if (!writing && current($back)) onClick(); });
     }
 
 
@@ -98,12 +95,15 @@ export function renderCryptoOffline(view, opts = {}) {
             </article>`;
         setupBack(() => opts.onBack && opts.onBack());
 
+        const currenciesHost = view.querySelector('#crypto-list');
         let data;
         try {
             const res = await call('crypto_currencies');
+            if (!current(currenciesHost)) return;
             data = res?.obj || {};
         } catch (err) {
-            view.querySelector('#crypto-list').innerHTML = `
+            if (!current(currenciesHost)) return;
+            currenciesHost.innerHTML = `
                 <div class="empty">
                     ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                     <h3>دریافت ارزها ناموفق بود</h3>
@@ -150,6 +150,7 @@ export function renderCryptoOffline(view, opts = {}) {
 
         $list.querySelectorAll('.pay-card').forEach((btn) => {
             btn.addEventListener('click', () => {
+                if (writing || !current(btn)) return;
                 hapticImpact('light');
                 const code = btn.dataset.code;
                 state.currency = currencies.find((c) => c.code === code) || null;
@@ -160,6 +161,9 @@ export function renderCryptoOffline(view, opts = {}) {
 
 
     async function step3Invoice() {
+        if (writing || !current()) return;
+        writing = true;
+        opts.onInvoiceStart?.();
         view.innerHTML = `
             <a href="#" class="page-back" id="crypto-back">
                 ${icon('chevronRight', 'class="ico"')}
@@ -173,7 +177,8 @@ export function renderCryptoOffline(view, opts = {}) {
                     <div class="skeleton skeleton-row"></div>
                 </div>
             </article>`;
-        setupBack(() => step1Currencies());
+        const anchor = view.querySelector('.crypto-page');
+        view.querySelector('#crypto-back').addEventListener('click', event => event.preventDefault());
 
         try {
             const body = {
@@ -187,8 +192,14 @@ export function renderCryptoOffline(view, opts = {}) {
                 body.pending_one = state.pendingOne;
             }
             const res = await call('crypto_invoice_init', { method: 'POST', body });
+            if (!current(anchor)) return;
             state.invoice = res?.obj || null;
-            if (!state.invoice) throw new Error('پاسخ سرور خالی بود');
+            if (!paymentOrderId(state.invoice?.order_id)
+                || (state.invoice.kind !== 'active_invoice' && (!state.invoice.wallet_to || state.invoice.crypto_amount == null))) {
+                unknown('نتیجهٔ ساخت فاکتور مشخص نیست', paymentOrderId(state.invoice?.order_id));
+                return;
+            }
+            opts.onInvoiceKnown?.();
             if (state.invoice.verification_mode) {
                 state.currency.is_manual = state.invoice.verification_mode === 'manual';
             }
@@ -205,19 +216,22 @@ export function renderCryptoOffline(view, opts = {}) {
             }
             renderInvoiceView();
         } catch (err) {
-            view.innerHTML = `
-                <a href="#" class="page-back" id="crypto-back">
-                    ${icon('chevronRight', 'class="ico"')}
-                    <span>بازگشت</span>
-                </a>
-                <div class="empty">
-                    ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-                    <h3>ساخت فاکتور ناموفق بود</h3>
-                    <p class="muted">${escapeHtml(err.message || '')}</p>
-                    <button class="btn btn-primary mt-md" id="retry-invoice">تلاش مجدد</button>
-                </div>`;
-            setupBack(() => step1Currencies());
-            view.querySelector('#retry-invoice').addEventListener('click', () => step3Invoice());
+            if (!current(anchor)) return;
+            const orderId = paymentOrderId(err.data?.obj?.order_id);
+            const definitive = typeof err.status === 'number' && [400, 422].includes(err.status)
+                && !err.code && err.data?.status === false && !orderId;
+            if (!definitive) {
+                unknown('نتیجهٔ ساخت فاکتور مشخص نیست', orderId);
+                return;
+            }
+            opts.onInvoiceRejected?.();
+            view.innerHTML = `<div class="empty">
+                <h3>ساخت فاکتور پذیرفته نشد</h3><p>${escapeHtml(err.message || '')}</p>
+                <button type="button" class="btn btn-primary" id="retry-invoice">انتخاب ارز</button></div>`;
+            const retry = view.querySelector('#retry-invoice');
+            retry.addEventListener('click', () => { if (current(retry)) step1Currencies(); });
+        } finally {
+            writing = false;
         }
     }
 
@@ -294,18 +308,26 @@ export function renderCryptoOffline(view, opts = {}) {
                     </button>
                 </div>
             </article>`;
-        setupBack(() => {
-            (async () => {
-                const ok = await showConfirm('فاکتور لغو شود؟ این فاکتور به‌صورت خودکار باطل می‌شود و نمی‌توانید با همان مبلغ مجدداً پرداخت کنید.');
-                if (!ok) return;
-                try {
-                    await call('crypto_cancel_invoice', {
-                        method: 'POST',
-                        body: { order_id: inv.order_id },
-                    });
-                } catch (_) {  }
+        setupBack(async () => {
+            const anchor = view.querySelector('#crypto-back');
+            writing = true;
+            try {
+                const ok = await showConfirm('فاکتور لغو شود؟ این فاکتور به‌صورت خودکار باطل می‌شود و نمی‌توانید با همان مبلغ مجدداً پرداخت کنید.').catch(() => false);
+                if (!ok || !current(anchor)) return;
+                const response = await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: inv.order_id } });
+                if (!current(anchor)) return;
+                if (response?.obj?.kind !== 'cancelled'
+                    || (response.obj.order_id != null && response.obj.order_id !== inv.order_id)) {
+                    unknown('نتیجهٔ لغو پرداخت مشخص نیست', inv.order_id);
+                    return;
+                }
+                opts.onInvoiceRejected?.();
                 step1Currencies();
-            })();
+            } catch (_) {
+                if (current(anchor)) unknown('نتیجهٔ لغو پرداخت مشخص نیست', inv.order_id);
+            } finally {
+                writing = false;
+            }
         });
 
         const $qrImg = view.querySelector('#crypto-qr-img');
@@ -316,8 +338,8 @@ export function renderCryptoOffline(view, opts = {}) {
                     return res.blob();
                 })
                 .then(blobToDataUrl)
-                .then((dataUrl) => { $qrImg.src = dataUrl; })
-                .catch(() => { const panel = $qrImg.closest('.crypto-qr-details'); if (panel) panel.remove(); });
+                .then(dataUrl => { if (current($qrImg)) $qrImg.src = dataUrl; })
+                .catch(() => { const panel = $qrImg.closest('.crypto-qr-details'); if (panel && current($qrImg)) panel.remove(); });
         }
 
 
@@ -331,13 +353,16 @@ export function renderCryptoOffline(view, opts = {}) {
             const $el = view.querySelector(sel);
             if (!$el) return;
             $el.addEventListener('click', async () => {
+                if (!current($el)) return;
                 const ok = await copyToClipboard(String(val));
+                if (!current($el)) return;
                 hapticImpact('light');
                 toast(ok ? 'کپی شد' : 'خطا در کپی', ok ? 'success' : 'error');
             });
         });
 
-        view.querySelector('#goto-hash').addEventListener('click', () => step4Hash());
+        const hash = view.querySelector('#goto-hash');
+        hash.addEventListener('click', () => { if (!writing && current(hash)) step4Hash(); });
     }
 
 
@@ -379,32 +404,44 @@ export function renderCryptoOffline(view, opts = {}) {
         const $label = $btn.querySelector('span:last-child');
 
         $btn.addEventListener('click', async () => {
+            if (writing || !current($btn)) return;
             const val = ($input.value || '').trim();
-            if (val === '') {
+            if (!val) {
                 toast('لطفاً هش تراکنش را وارد کنید', 'warn');
                 return;
             }
+            writing = true;
             const old = $label.textContent;
             $btn.disabled = true;
             $label.textContent = 'در حال ثبت…';
-
             try {
-                const res = await call('crypto_submit_hash', {
-                    method: 'POST',
-                    body: { order_id: inv.order_id, hash: val },
+                const response = await call('crypto_submit_hash', {
+                    method: 'POST', body: { order_id: inv.order_id, hash: val },
                 });
-                hapticNotify('success');
-                const receiptRequired = !!(res && res.obj && res.obj.receipt_required);
-                if (receiptRequired) {
+                if (!current($btn)) return;
+                const result = response?.obj;
+                if (result?.order_id != null && result.order_id !== inv.order_id) {
+                    unknown('نتیجهٔ ثبت هش مشخص نیست', inv.order_id);
+                    return;
+                }
+                if (result?.kind === 'hash_submitted_receipt_required' && result.receipt_required === true) {
                     step5bReceiptUpload();
-                } else {
+                } else if (result?.kind === 'hash_submitted' && result.receipt_required === false) {
                     step5Watch();
+                } else {
+                    unknown('نتیجهٔ ثبت هش مشخص نیست', inv.order_id);
                 }
             } catch (err) {
-                hapticNotify('error');
-                toast(err.message || 'خطا در ثبت هش', 'error', 5000);
-                $btn.disabled = false;
-                $label.textContent = old;
+                if (!current($btn)) return;
+                if (err.status === 422 && err.data?.status === false) {
+                    toast(err.message || 'هش پذیرفته نشد', 'error', 5000);
+                    $btn.disabled = false;
+                    $label.textContent = old;
+                } else {
+                    unknown('نتیجهٔ ثبت هش مشخص نیست', inv.order_id);
+                }
+            } finally {
+                writing = false;
             }
         });
     }
@@ -445,65 +482,52 @@ export function renderCryptoOffline(view, opts = {}) {
         const $previewImg = view.querySelector('#crypto-receipt-preview-img');
         const $submit = view.querySelector('#crypto-receipt-submit');
 
-        $pick.addEventListener('click', () => $file.click());
-
+        let selected = null;
+        $submit.disabled = true;
+        $pick.addEventListener('click', () => { if (!writing && current($pick)) $file.click(); });
         $file.addEventListener('change', async () => {
-            const file = $file.files && $file.files[0];
+            if (writing || !current($file)) return;
+            const file = $file.files[0];
+            selected = null;
+            $submit.disabled = true;
+            $preview.classList.add('hidden');
+            $previewImg.removeAttribute('src');
             if (!file) return;
-            if (file.size > 8 * 1024 * 1024) {
-                toast('حجم فایل نباید بیشتر از 8 مگابایت باشد', 'error', 4000);
+            if (!validCardImage(file)) {
+                toast('یک تصویر معتبر تا حجم ۸ مگابایت انتخاب کنید.', 'warn', 4000);
                 $file.value = '';
                 return;
             }
             try {
-                $previewImg.src = await blobToDataUrl(file);
+                const url = await blobToDataUrl(file);
+                if (!current($file) || $file.files[0] !== file || writing) return;
+                selected = file;
+                $previewImg.src = url;
                 $preview.classList.remove('hidden');
+                $submit.disabled = false;
             } catch (_) {
-                toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
+                if (current($file) && $file.files[0] === file) toast('نمایش پیش‌نمایش تصویر ممکن نیست', 'error', 3000);
             }
         });
 
         $submit.addEventListener('click', async () => {
-            const file = $file.files && $file.files[0];
-            if (!file) {
-                toast('ابتدا عکس رسید را انتخاب کنید', 'warn');
-                return;
-            }
-
-            const $label = $submit.querySelector('.crypto-receipt-submit-label');
-            const oldLabel = $label.textContent;
+            if (writing || !current($submit) || !selected || $file.files[0] !== selected) return;
+            writing = true;
             $submit.disabled = true;
             $pick.disabled = true;
-            $label.textContent = 'در حال ارسال…';
-
+            $submit.querySelector('.crypto-receipt-submit-label').textContent = 'در حال ارسال…';
+            const body = new FormData();
+            body.append('order_id', inv.order_id);
+            body.append('photo', selected);
             try {
-                const fd = new FormData();
-                fd.append('order_id', inv.order_id);
-                fd.append('photo', file);
-
-                const apiUrl = (window.__APP_CONFIG__ || {}).apiUrl || '';
-                const tok = getToken();
-                const res = await fetch(`${apiUrl}/miniapp.php?actions=crypto_upload_receipt`, {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + (tok || '') },
-                    body: fd,
-                });
-                let envelope = null;
-                try { envelope = await res.json(); } catch (_) {}
-                if (!res.ok || !envelope || !envelope.status) {
-                    const msg = (envelope && envelope.msg) || `Upload failed (${res.status})`;
-                    throw new Error(msg);
-                }
-
+                await postCardForm('crypto_upload_receipt', body, context, inv.order_id);
+                if (!current($submit)) return;
                 hapticNotify('success');
-                const serverMsg = (envelope.obj && envelope.obj.message) || 'رسید شما برای ادمین ارسال شد. پس از تأیید، حساب شما شارژ می‌شود.';
-                step6ManualPending(serverMsg);
-            } catch (err) {
-                hapticNotify('error');
-                toast(err.message || 'خطا در ارسال رسید', 'error', 5000);
-                $submit.disabled = false;
-                $pick.disabled = false;
-                $label.textContent = oldLabel;
+                step6ManualPending('رسید برای بررسی ارسال شد. نتیجهٔ پرداخت جداگانه بررسی می‌شود.');
+            } catch (_) {
+                if (current($submit)) unknown('نتیجهٔ ارسال رسید مشخص نیست', inv.order_id);
+            } finally {
+                writing = false;
             }
         });
     }
@@ -522,119 +546,48 @@ export function renderCryptoOffline(view, opts = {}) {
                     <p class="muted">${escapeHtml(message)}</p>
                     <div class="kv mt-md"><span class="kv-label">کد فاکتور</span><span class="kv-value mono gold">${escapeHtml(inv.order_id)}</span></div>
                     <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
+                        <a href="${watchHref(inv.order_id)}" class="btn btn-primary" data-crypto-status>بررسی همین پرداخت</a>
                         <a href="#/account" class="btn btn-primary btn-block" style="flex:1">حساب من</a>
                         <a href="#/" class="btn btn-ghost btn-block" style="flex:1">بازگشت به خانه</a>
                     </div>
                 </div>
             </article>`;
+        const statusLink = view.querySelector('[data-crypto-status]');
+        statusLink.addEventListener('click', event => { if (!current(statusLink)) event.preventDefault(); });
     }
 
 
     function step5Watch() {
-        const inv = state.invoice;
-        if (state.cleanup) { try { state.cleanup(); } catch (_) {} state.cleanup = null; }
-
-        const watchMode = state.purchaseUsername ? 'direct_buy' : (state.pendingKind ? 'pending_action' : 'recharge');
-
+        const orderId = state.invoice.order_id;
+        const flow = state.purchaseUsername ? 'direct_buy' : state.pendingKind ? 'pending_action' : 'recharge';
+        state.cleanup?.();
         state.cleanup = startGatewayWatch(view, {
-            orderId: inv.order_id,
+            orderId,
             title: 'در حال بررسی هش تراکنش…',
             subtitle: 'ربات هر ۱-۲ دقیقه یک‌بار شبکه را چک می‌کند. تا تایید شدن منتظر بمانید.',
-            isCrypto: true,
-            mode: watchMode,
-            timeoutSec: 1800,
-            pollEverySec: 5,
-            onSuccess: async (statusObj) => {
-
-                if (state.purchaseUsername && statusObj.service) {
-                    try {
-                        const mod = await loadSuccessModule();
-                        if (mod && typeof mod.renderServiceSuccess === 'function') {
-                            mod.renderServiceSuccess(view, {
-                                order_id: statusObj.order_id,
-                                service: statusObj.service,
-                            }, {
-                                productName: statusObj.service.product_name || '',
-                                panelName: statusObj.service.panel_name || '',
-                            });
-                            return;
+            isCrypto: true, mode: flow, timeoutSec: 1800, pollEverySec: 5,
+            resumed: {
+                initialStatus: { flow },
+                isCurrent: context.current,
+                onSessionChanged: () => { if (context.mounted()) current(); },
+                onOutcome: outcome => {
+                    if (!current()) return;
+                    if (outcome.kind === 'unknown') {
+                        unknown('نتیجهٔ پرداخت مشخص نیست', orderId);
+                    } else {
+                        showPaymentOutcome(view, orderId, outcome, context);
+                        if (outcome.kind === 'rejected') {
+                            const retry = document.createElement('button');
+                            retry.type = 'button';
+                            retry.className = 'btn btn-ghost';
+                            retry.textContent = 'ارسال هش جدید';
+                            retry.addEventListener('click', () => { if (current(retry)) step4Hash(); }, { once: true });
+                            view.querySelector('.payment-result-actions')?.append(retry);
                         }
-                    } catch (_) {}
-                }
-
-                const pendingTitles = {
-                    renew: 'سرویس با موفقیت تمدید شد',
-                    extra_time: 'زمان اضافه با موفقیت اعمال شد',
-                    extra_volume: 'حجم اضافه با موفقیت اعمال شد',
-                };
-                const isPendingAction = !!state.pendingKind;
-                const title = isPendingAction
-                    ? (pendingTitles[state.pendingKind] || 'عملیات با موفقیت انجام شد')
-                    : 'پرداخت ارزی تایید شد';
-                const bodyMsg = isPendingAction
-                    ? `مبلغ ${escapeHtml(Number(statusObj.amount || 0).toLocaleString('en-US'))} تومان پرداخت و اعمال شد.`
-                    : `مبلغ ${escapeHtml(Number(statusObj.amount || 0).toLocaleString('en-US'))} تومان به حساب شما اضافه شد.`;
-                const ctaHref = isPendingAction ? '#/services' : '#/buy';
-                const ctaLabel = isPendingAction ? 'اشتراک‌های من' : 'خرید اشتراک';
-
-                view.innerHTML = `
-                    <article class="payment-flow crypto-page payment-outcome" data-outcome="success">
-                        ${cryptoHeading('پرداخت تکمیل شد', '')}
-                        <div class="crypto-body" style="text-align:center;padding:22px">
-                            <div style="font-size:42px;line-height:1;color:var(--green);margin:4px 0 10px">
-                                ${icon('checkCircle', 'class="ico ico-xxl ico-success"')}
-                            </div>
-                            <h2 style="margin:6px 0;font-size:18px">${escapeHtml(title)}</h2>
-                            <p class="muted">${bodyMsg}</p>
-                            <div class="kv mt-md"><span class="kv-label">کد فاکتور</span><span class="kv-value mono gold">${escapeHtml(statusObj.order_id)}</span></div>
-                            <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                                <a href="#/account" class="btn btn-primary btn-block" style="flex:1">حساب من</a>
-                                <a href="${ctaHref}" class="btn btn-ghost btn-block" style="flex:1">${escapeHtml(ctaLabel)}</a>
-                            </div>
-                        </div>
-                    </article>`;
+                    }
+                },
             },
-            onFail: (statusObj) => {
-                const reason = statusObj.reason || 'تراکنش تایید نشد';
-                view.innerHTML = `
-                    <article class="payment-flow crypto-page payment-outcome" data-outcome="danger">
-                        ${cryptoHeading('نیاز به بررسی دوباره', '')}
-                        <div class="crypto-body" style="text-align:center;padding:22px">
-                            <div style="font-size:42px;line-height:1;color:var(--red);margin:4px 0 10px">
-                                ${icon('xCircle', 'class="ico ico-xxl ico-warn"')}
-                            </div>
-                            <h2 style="margin:6px 0;font-size:18px">تراکنش تایید نشد</h2>
-                            <p class="muted">${escapeHtml(reason)}</p>
-                            <p class="muted mt-sm" style="font-size:12px">
-                                کد فاکتور: <span class="mono">${escapeHtml(statusObj.order_id)}</span>
-                            </p>
-                            <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                                <button type="button" class="btn btn-primary btn-block" id="retry-hash" style="flex:1">ارسال هش جدید</button>
-                                <a href="#/" class="btn btn-ghost btn-block" style="flex:1">بازگشت به خانه</a>
-                            </div>
-                        </div>
-                    </article>`;
-                const $r = view.querySelector('#retry-hash');
-                if ($r) $r.addEventListener('click', () => step4Hash());
-            },
-            onTimeout: () => {
-                view.innerHTML = `
-                    <article class="payment-flow crypto-page payment-outcome" data-outcome="warning">
-                        ${cryptoHeading('مهلت بررسی پایان یافت', '')}
-                        <div class="crypto-body" style="text-align:center;padding:22px">
-                            <div style="font-size:42px;line-height:1;color:var(--yellow);margin:4px 0 10px">
-                                ${icon('clock', 'class="ico ico-xxl ico-warn"')}
-                            </div>
-                            <h2 style="margin:6px 0;font-size:18px">زمان انتظار تمام شد</h2>
-                            <p class="muted">۳۰ دقیقه گذشت و تراکنش تایید نشد. اگر مبلغ از حساب شما کسر شده، با پشتیبانی تماس بگیرید.</p>
-                            <p class="muted mt-sm" style="font-size:12px">کد فاکتور: <span class="mono">${escapeHtml(state.invoice.order_id)}</span></p>
-                            <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
-                                <a href="#/recharge" class="btn btn-primary btn-block" style="flex:1">تلاش مجدد</a>
-                                <a href="#/" class="btn btn-ghost btn-block" style="flex:1">بازگشت به خانه</a>
-                            </div>
-                        </div>
-                    </article>`;
-            },
+            onCancel: () => { if (current()) window.location.hash = '#/account'; },
         });
     }
 

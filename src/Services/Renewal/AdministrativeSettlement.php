@@ -8,6 +8,8 @@ use Exception;
 use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Services\Fulfillment\SubscriptionRefunds;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
+use PDOException;
 
 final class AdministrativeSettlement
 {
@@ -58,26 +60,50 @@ final class AdministrativeSettlement
             return $pending;
         }
         try {
-            if (RebeccaAccountClaims::available($pdo)) {
-                return ReservationStore::withExistingSchema($pdo, static function () use ($pdo, $opId, $heldLease, $pending): array {
-                    $op = ReservationStore::opFind($pdo, $opId);
-                    if (!is_array($op) || $op['source'] !== 'admin' || $op['finalize_state'] !== 'pending') {
-                        return self::finalizeOperation($pdo, $opId);
+            try {
+                $read = $pdo->prepare('SELECT * FROM renewal_operation WHERE op_id=? AND BINARY op_id=?');
+                $read->execute([$opId, $opId]);
+                $op = $read->fetch(PDO::FETCH_ASSOC);
+            } catch (PDOException $error) {
+                if ($error->getCode() !== '42S02' || RebeccaAccountClaims::available($pdo)) {
+                    return $pending;
+                }
+                $op = null;
+            }
+            if ($op && $op['source'] === 'admin' && $op['finalize_state'] !== 'pending') {
+                return self::finalizeOperation($pdo, $opId);
+            }
+            if ($op && $op['source'] === 'admin' && $op['finalize_state'] === 'pending') {
+                $target = Claims::decode($op['target_state'] ?? null);
+                $hasStagedProof = isset($target['_rebecca']) || isset($target['_rebecca_provider_id']);
+                if (!RebeccaAccountClaims::available($pdo)) {
+                    return $hasStagedProof || !ReservationStore::ensureSchema($pdo)
+                        ? $pending : self::finalizeOperation($pdo, $opId);
+                }
+                $ctx = Claims::decode($op['finalize_context'] ?? null);
+                $invoice = SubscriptionRefunds::invoice($pdo, (string) $op['id_invoice'], (string) ($ctx['uid'] ?? ''));
+                $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    if ($op['state'] !== 'verified' || ($ctx['inv'] ?? null) !== $invoice['id_invoice']
+                        || ($ctx['ref'] ?? null) !== $op['ref'] || ($ctx['u'] ?? null) !== $invoice['username']
+                        || ($ctx['pn'] ?? null) !== $invoice['Service_location'] || (string) $ctx['uid'] !== (string) $invoice['id_user']) {
+                        return $pending;
                     }
-                    $target = Claims::decode($op['target_state'] ?? null);
-                    $ctx = Claims::decode($op['finalize_context'] ?? null);
-                    $invoice = SubscriptionRefunds::invoice($pdo, (string) $op['id_invoice'], (string) ($ctx['uid'] ?? ''));
-                    $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
-                    if ($claim === null) {
-                        return isset($target['_rebecca']) || RebeccaAccountClaims::stagedPanel($pdo, (string) $op['name_panel'])
-                            ? $pending : self::finalizeOperation($pdo, $opId);
-                    }
-                    return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $op, $opId, $pending): array {
-                        $live = $claim->invoiceUser($current);
-                        return ProviderRenewal::verifiedStaged($op, $claim, $current, $live)
-                            ? self::finalizeOperation($pdo, $opId) : $pending;
+                    return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $claim, $op, $opId, $pending): array {
+                        if (SubscriptionInvoice::stagedPending($pdo, $current, ['renewal' => $opId]) !== null) {
+                            return $pending;
+                        }
+                        $proof = $claim->invoiceEvidence($current);
+                        if (!ProviderRenewal::verifiedStaged($op, $claim, $current, $claim->invoiceUser($current))) {
+                            return $pending;
+                        }
+                        $claim->requireInvoiceWriter($current, $lease, $proof);
+                        return self::finalizeOperation($pdo, $opId, $op);
                     }, $heldLease);
-                });
+                }
+                if ($hasStagedProof || RebeccaAccountClaims::stagedPanel($pdo, (string) $op['name_panel'])) {
+                    return $pending;
+                }
             }
         } catch (Throwable) {
             return $pending;
@@ -85,7 +111,7 @@ final class AdministrativeSettlement
         return ReservationStore::ensureSchema($pdo) ? self::finalizeOperation($pdo, $opId) : $pending;
     }
 
-    private static function finalizeOperation(PDO $pdo, string $opId): array
+    private static function finalizeOperation(PDO $pdo, string $opId, ?array $expected = null): array
     {
         $status = 'pending';
         try {
@@ -93,6 +119,10 @@ final class AdministrativeSettlement
             $stmt = $pdo->prepare("SELECT * FROM renewal_operation WHERE op_id = ? FOR UPDATE");
             $stmt->execute([$opId]);
             $op = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($expected !== null && $op !== $expected) {
+                $pdo->rollBack();
+                return ['status' => 'pending', 'notify' => 'none'];
+            }
             $ctx = is_array($op) ? \Faoxima\Payments\Fulfillment\Claims::decode($op['finalize_context'] ?? null) : null;
             if (!is_array($op) || (string) $op['source'] !== 'admin' || !is_array($ctx) || $op['finalize_state'] === null) {
                 $pdo->rollBack();
@@ -204,10 +234,20 @@ final class AdministrativeSettlement
     public static function arFinalizePending($runtimePdo, int $now, int $limit = 10): array
     {
         $pdo = $runtimePdo;
-        $results = [];
-        if (!($pdo instanceof PDO) || !\Faoxima\Services\Renewal\ReservationStore::ensureSchema($runtimePdo)) {
-            return $results;
+        if (!$pdo instanceof PDO) {
+            return [];
         }
+        try {
+            return ReservationStore::withExistingSchema($pdo, static fn (): array => self::finalizePendingRows($pdo, $now, $limit));
+        } catch (Throwable $error) {
+            \Faoxima\Payments\Fulfillment\PaymentPolicy::log('ADMIN_RENEWAL_FINALIZE_SWEEP_FAILED', $error->getMessage());
+        }
+        return [];
+    }
+
+    private static function finalizePendingRows(PDO $pdo, int $now, int $limit): array
+    {
+        $results = [];
         try {
             $exhausted = $pdo->prepare("UPDATE renewal_operation SET notify_state = 'dead', notify_error = 'attempts_exhausted_delivery_unknown', notify_token = NULL, updated_at = ? WHERE source = 'admin' AND finalize_state = 'done' AND notify_state = 'sending' AND notify_claimed_at <= ? AND notify_attempts >= ?");
             $exhausted->execute([$now, $now - RX_AR_NOTIFY_STALE_SECONDS, RX_AR_NOTIFY_MAX_ATTEMPTS]);
@@ -222,7 +262,7 @@ final class AdministrativeSettlement
             );
             $stmt->execute([$now, RX_AR_NOTIFY_MAX_ATTEMPTS, $now, $now - RX_AR_NOTIFY_STALE_SECONDS]);
             foreach ($stmt->fetchAll(PDO::FETCH_COLUMN) as $opId) {
-                $results[(string) $opId] = self::arFinalizeOperation($runtimePdo, (string) $opId);
+                $results[(string) $opId] = self::arFinalizeOperation($pdo, (string) $opId);
             }
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('ADMIN_RENEWAL_FINALIZE_SWEEP_FAILED', \Faoxima\Services\Renewal\RenewalLog::rx_renewal_log_clean($e->getMessage(), 200));

@@ -6,8 +6,10 @@ use Faoxima\Core\Database\Db;
 use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Services\Fulfillment\ProviderState;
 use Faoxima\Services\Renewal\Plans;
+use Faoxima\Services\Renewal\ProviderRenewal;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use PDO;
 use Throwable;
 
@@ -89,6 +91,10 @@ trait PanelRenewal
         $rxLogBase['invoice_id'] = is_array($invoice) ? (string) ($invoice['id_invoice'] ?? '') : '';
         $rxLogBase['invoice_status'] = is_array($invoice) ? ($invoice['Status'] ?? null) : null;
         try {
+            if ($claim === null && is_string($selectedInvoice) && $invoice !== null
+                && (RebeccaAccountClaims::forInvoice($pdo, $invoice) !== null)) {
+                return self::claimDenied(true);
+            }
             $data_user = $claim !== null ? $claim->invoiceUser($invoice) : ($selectedInvoice === null
             ? $this->DataUser($panel['name_panel'], $username)
             : $this->DataUser($panel['name_panel'], $username, 'links', $selectedInvoice));
@@ -139,9 +145,9 @@ trait PanelRenewal
                 try {
                     $rxRegistered = ReservationStore::withExistingSchema($pdo,
                         fn () => $claim->withInvoiceWriter($invoice,
-                            fn (array $current) => $this->rxRenewalRegisterReservation($panel, $current, $product, $code_product,
+                            fn (array $current, string $lease) => $this->rxRenewalRegisterReservation($panel, $current, $product, $code_product,
                                 $new_limit, $time_day, $username, ProviderState::snapshotFromDatauser($claim->invoiceUser($current), 'rebecca'),
-                                $rxOptions + ['_rebecca_queue' => $claim->invoiceEvidence($current)], true),
+                                array_replace($rxOptions, ['_rebecca_queue' => $claim->invoiceEvidence($current), 'lock_owner' => $lease]), true),
                             $rxOptions['lock_owner'] ?? null));
                 } catch (Throwable) {
                     return self::claimDenied(true);
@@ -263,14 +269,8 @@ trait PanelRenewal
             || !\Faoxima\Services\Subscriptions\SubscriptionInvoice::canExtend($invoice))) {
             return self::claimDenied(true);
         }
-        $existing = $paymentRef !== '' ? \Faoxima\Services\Renewal\ReservationOrders::reservationByPaymentRef($pdo, $paymentRef) : null;
+        $existing = !$staged && $paymentRef !== '' ? \Faoxima\Services\Renewal\ReservationOrders::reservationByPaymentRef($pdo, $paymentRef) : null;
         if (is_array($existing)) {
-            if ($staged && ((string) $existing['id_invoice'] !== (string) $invoice['id_invoice']
-                || (string) $existing['id_user'] !== (string) $invoice['id_user'] || $existing['username'] !== $username
-                || $existing['name_panel'] !== $panel['name_panel'] || $existing['code_panel'] !== $panel['code_panel']
-                || (Claims::decode($existing['fulfillment'] ?? null)['_rebecca_provider_id'] ?? null) !== $providerId)) {
-                return self::claimDenied(true);
-            }
             return $this->rxRenewalReservationResult($existing);
         }
         $isManual = $panel['type'] == "Manualsale";
@@ -325,7 +325,7 @@ trait PanelRenewal
                 'panel_type' => (string) $panel['type'],
                 'source' => (string) ($rxOptions['source'] ?? ''),
             ) + ($staged ? ['_rebecca_provider_id' => $providerId, '_rebecca' => $rxOptions['_rebecca_queue']] : []),
-        ));
+        ), $staged ? $rxOptions['lock_owner'] : null);
         if (empty($registered['ok'])) {
             return array(
                 'status' => false,
@@ -429,6 +429,9 @@ trait PanelRenewal
         }
         $staged = $this->renewalRequiresClaim($panel);
         $invoice = !empty($opts['id_invoice']) ? \Faoxima\Core\Database\Db::select("invoice", "*", "id_invoice", $opts['id_invoice'], "select") : null;
+        if (!$staged && (isset($opts['_rebecca']) || isset($plan['_rebecca']) || isset($plan['_rebecca_provider_id']))) {
+            return self::claimDenied(true);
+        }
         if ($staged) {
             if (!is_array($invoice) || (string) $invoice['id_invoice'] !== (string) $opts['id_invoice']
                 || $invoice['username'] !== $username || $invoice['Service_location'] !== $panel['name_panel']
@@ -615,26 +618,36 @@ trait PanelRenewal
                 return $this->rxRenewalUncertain($opId, $plan, $before, null, 'renewal_operation_missing', $diag, false);
             }
             if ($claim !== null) {
-                if ($claim->unresolvedRenewal($owner[1], $opId)
-                    || ($owner[0] === RebeccaAccountClaims::INVOICE && $claim->unresolvedInvoiceEffects($invoice, $diag['ref']))) {
-                    return ['status' => false, 'code' => 'renewal_in_progress', 'no_mutation' => true];
-                }
                 $plan['_rebecca_provider_id'] = $owner[3];
                 if ($owner[0] === RebeccaAccountClaims::INVOICE) {
                     $plan['_rebecca'] = $claim->invoiceEvidence($invoice);
+                    $owned = ProviderRenewal::stagedOwned($pdo, $invoice, $plan['_rebecca'], $opts);
+                    if ($owned === null) {
+                        return self::claimDenied(true);
+                    }
+                    $plan['_renewal_source_record'] = $owned;
                 }
                 if (is_array($rxResumeOp)) {
                     $stored = Claims::decode($rxResumeOp['target_state'] ?? null);
-                    if (($stored['_rebecca_provider_id'] ?? null) !== $owner[3]
+                    if ($rxResumeOp['op_id'] !== $opId || ($stored['_rebecca_provider_id'] ?? null) !== $owner[3]
                         || (isset($plan['_rebecca']) && ($stored['_rebecca'] ?? null) !== $plan['_rebecca'])
                         || ($rxResumeOp['id_invoice'] ?? '') !== $idInvoice
                         || ($rxResumeOp['username'] ?? null) !== $username
                         || ($rxResumeOp['name_panel'] ?? null) !== $panel['name_panel']
                         || ($rxResumeOp['service_key'] ?? null) !== $serviceKey
                         || ($rxResumeOp['source'] ?? null) !== $source
-                        || (string) ($rxResumeOp['ref'] ?? '') !== $diag['ref']) {
+                        || (string) ($rxResumeOp['ref'] ?? '') !== $diag['ref']
+                        || (isset($stored['_renewal_source_record']) && $stored['_renewal_source_record'] !== ($owned ?? []))) {
                         return $this->rxRenewalUncertain($opId, $plan, $before, null, 'renewal_claim_changed', $diag, false);
                     }
+                }
+                if ($owner[0] === RebeccaAccountClaims::INVOICE
+                    ? SubscriptionInvoice::stagedPending($pdo, $invoice, $owned + ['renewal' => $rxResumeOp === null ? '' : $opId]) !== null
+                    : $claim->unresolvedRenewal($owner[1], $rxResumeOp === null ? null : $opId)) {
+                    return ['status' => false, 'code' => 'renewal_in_progress', 'no_mutation' => $rxResumeOp === null,
+                        'pending_verification' => $rxResumeOp !== null];
+                }
+                if (is_array($rxResumeOp)) {
                     $plan = $stored;
                     if (($rxResumeOp['state'] ?? '') === 'verified') {
                         if (!RebeccaAccountClaims::exactTerms($data_user,

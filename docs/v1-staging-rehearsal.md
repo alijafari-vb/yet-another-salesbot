@@ -56,3 +56,22 @@ Compare the reported candidate and all stage exits with the chosen commit. Inspe
 Pass the same JSON as stdin to `scripts/release-readiness.php --operator-checklist --staging-rehearsal-stdin` together with the existing offline inventory and signed artifact arguments. The reader accepts both report versions and displays V2 installed evidence under `supplied_staging_rehearsal` as unverified operator input. The report leaves target compatibility, target restore, rollback decisions and owner approval to independent operational evidence.
 
 An upgrade rehearsal must stop on schema drift, unresolved postconditions, mismatched balances, missing process evidence or uncertain cleanup. For a separate target decision, retain the previous bundle, durable claim and rename journals, and a verified artifact. Rehearse restoring to a separate empty destination and reconcile selected bytes and exact balances. DDL can commit before a later step fails. Keeping the guards until outstanding attempts are reconciled prevents blind provider retries during rollback. [Explicit schema maintenance](coordination/handoffs/REL-044.md) · [Restore acceptance](coordination/handoffs/REL-041.md)
+
+## Populated update and rollback
+
+Prepare the empty `faoxima_rel_047_installed_v1_rollback` anchor on a separate disposable loopback instance. Use the same pristine checkout, explicit candidate and controller credential variables. Allow the controller to grant table privileges including `TRIGGER` within this one anchor prefix. The rehearsal grants that privilege to its generated installer/restore account on the two owned schemas. It uses separate DML accounts for requests and recovery. The rehearsal treats server settings as read-only.
+
+```sh
+export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_047_installed_v1_rollback;charset=utf8mb4'
+
+php scripts/v1-staging-rehearsal.php --execute --rollback-only \
+  --candidate=EXPECTED_COMMIT_SHA --schema=faoxima_rel_047_installed_v1_rollback > rollback.json
+```
+
+The V3 rollback profile first runs the shared 94-table installed workflow. It makes a second renewal request for the same wallet subscription and interrupts verification after Rebecca applies the write. The wallet intent and renewal journal stay pending. The fixture retains the provider state outside the database restore, as a real separate provider would.
+
+The signed SQL artifact captures all 94 tables, their rows, schema and trigger definitions before the simulated failure. The candidate installer runs again against the populated source. A test-only post-update fault changes the synthetic balance and fails the financial gate. Restoration starts in a fresh schema using the exact original trigger definer and database collation. The test checks the detached signature, SQL digest, trigger metadata, one audit event, and exact data parity. It then runs renewal reconciliation and wallet recovery on the restored destination. Reconciliation must read the original provider ID and leave the ledger and provider write counts unchanged.
+
+A local checkout with the admitted BATCH-042 revision `11f3399cb6561b5e3c7787a46c18169b579d884d` in its history also runs recovery under an archive of that prior code. A shallow checkout can use current code for the data-restore recovery check. Its report shows `data_restore: verified` and `code_rollback: unavailable`, with the exact missing-local-revision code. MySQL with binary logging enabled and untrusted routine/trigger creators can instead stop at the documented 1419 prerequisite. The restore stage is unavailable in that report. Use the existing isolated trigger-enabled environment for the positive case. The rehearsal only inspects server settings.
+
+The `rollback_only` profile returns exit 1 and overall `incomplete` because the complementary fixtures were skipped. Read the `installed_rollback` check for the precise result. A successful check covers signed restore and one recovery operation under prior code on disposable data. Verify `cleanup`, review the existing stop conditions, and keep the previous bundle, signed artifact and durable provider journals available for independent target validation. Readiness accepts V3 receipts as unverified operator input.

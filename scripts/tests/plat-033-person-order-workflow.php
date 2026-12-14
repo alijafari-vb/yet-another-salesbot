@@ -50,6 +50,33 @@ try {
     $admin = $owner = '';
     workspaceRequest($origin, '/panel/fixture-login.php?role=admin', $admin);
     workspaceRequest($origin, '/panel/fixture-login.php?role=owner', $owner);
+    if (!$baseline) {
+        $pdo->prepare('UPDATE admin_manual_sale SET amount=?, paid_requested=1 WHERE id=?')->execute([$large, MANUAL_REVIEW]);
+        $reviewUrl = $sales . '?order=' . MANUAL_REVIEW;
+        [$status, $review] = workspaceRequest($origin, $reviewUrl, $admin);
+        workspaceCheck($status === 200 && str_contains($review, '۱۸,۴۴۶,۷۴۴,۰۷۳,۷۰۹,۵۵۱,۶۱۵')
+            && str_contains($review, 'تأیید تحویلِ این سفارش نیازمند بررسی مالی است')
+            && !str_contains($review, 'name="_action" value="verify"'), 'Web explains explicit review before any provider check');
+        $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);
+        workspaceCheck($trace['provider'] === [], 'Review page is provider-silent');
+        [, $ordinary] = workspaceRequest($origin, $sales . '?order=' . MANUAL_KNOWN, $admin);
+        $paidHistory = workflowSnapshot($pdo);
+        $verify = ['_csrf' => workflowCsrf($ordinary), '_action' => 'verify'];
+        workspaceCheck(workspaceRequest($origin, $reviewUrl, $admin, $verify)[0] === 303 && workflowSnapshot($pdo) === $paidHistory,
+            'Old authorized verification POST preserves the order and history with normal redirect');
+        $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);
+        workspaceCheck($trace['provider'] === [] && $trace['schemaWrites'] === 0, 'Recovery refusal uses no provider or DDL');
+        if (in_array('--serve-historical', $argv, true)) {
+            $pdo->prepare("INSERT INTO admin_manual_sale
+                (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,paid_requested,created_at,paid_at)
+                SELECT '7777555533331111',subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,1,created_at,100
+                FROM admin_manual_sale WHERE id=?")->execute([MANUAL_REVIEW]);
+            printf("PLAT035_HISTORICAL_URL=%s\n", $origin);
+            fflush(STDOUT);
+            for ($i = 0; $i < 3000; $i++) usleep(100000);
+            return;
+        }
+    }
     $bindFirst = $people . '?assign=subscription&subscription=' . MANUAL_KNOWN;
     workspaceCheck(workspaceRequest($origin, $bindFirst, $admin)[0] === 503, 'Absent optional schema is unavailable');
     workspaceCheck($pdo->query("SHOW TABLES LIKE 'admin_manual_person'")->fetchColumn() === false, 'No request-installed schema');

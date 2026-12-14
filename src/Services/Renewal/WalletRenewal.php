@@ -25,6 +25,21 @@ final class WalletRenewal
 
     public static function claim(PDO $pdo, array $funding): bool
     {
+        $order = $funding['order'];
+        if (isset($order['_rebecca'])) {
+            try {
+                $invoice = SubscriptionRefunds::invoice($pdo, $order['invoice_id'], $order['_rebecca']['actor']);
+                $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                return $claim !== null && $claim->withInvoiceWriter($invoice,
+                    static function (array $current) use ($pdo, $claim, $order, $funding): bool {
+                        $claim->requireInvoiceEvidence($current, $order['_rebecca']);
+                        return SubscriptionInvoice::stagedPending($pdo, $current, ['service' => $funding['id']]) === null
+                            && self::write($pdo, $funding, 'charged', 'dispatching');
+                    });
+            } catch (Throwable) {
+                return false;
+            }
+        }
         return self::write($pdo, $funding, 'charged', 'dispatching');
     }
 
@@ -87,12 +102,16 @@ final class WalletRenewal
             return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $funding, $order, $state, $activate, $result): bool {
                 $claim->requireInvoiceEvidence($current, $order['_rebecca']);
                 $owned = ['service' => $funding['id']];
+                if (ProviderRenewal::walletRecord($pdo, $current, $order['_rebecca'], $order['operation_id']) !== $funding['id']) {
+                    return false;
+                }
                 if ($activate !== false) {
                     $read = $pdo->prepare("SELECT * FROM renewal_operation WHERE BINARY ref=? AND BINARY id_invoice=?
                         AND source IN ('wallet','miniapp') AND state='verified' LIMIT 2");
                     $read->execute([$order['operation_id'], $order['invoice_id']]);
                     $rows = $read->fetchAll(PDO::FETCH_ASSOC);
                     if (count($rows) === 1 && SubscriptionInvoice::stagedPending($pdo, $current, $owned) === null
+                        && (\Faoxima\Payments\Fulfillment\Claims::decode($rows[0]['target_state'])['_renewal_source_record'] ?? $owned) === $owned
                         && ProviderRenewal::verifiedStaged($rows[0], $claim, $current, $claim->invoiceUser($current))) {
                         return self::complete($pdo, $funding, $state, true, $result + ['status' => true, 'operation_id' => $rows[0]['op_id']]);
                     }
@@ -100,8 +119,8 @@ final class WalletRenewal
                         return false;
                     }
                 }
-                $queue = ProviderRenewal::stagedQueue($pdo, $order['operation_id'], $current, $order['_rebecca']);
-                return $queue !== null && SubscriptionInvoice::stagedPending($pdo, $current, $owned + ['queue' => $queue['id']]) === null
+                $queue = ProviderRenewal::stagedQueue($pdo, $order['operation_id'], $current, $order['_rebecca'], 'wallet');
+                return $queue !== null
                     && $claim->invoiceUser($current)['panel_user_id'] === $order['_rebecca']['id']
                     && self::complete($pdo, $funding, $state, false, $result + ['status' => true, 'queued' => true]);
             });

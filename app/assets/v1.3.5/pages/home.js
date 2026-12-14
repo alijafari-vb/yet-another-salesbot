@@ -293,18 +293,6 @@ async function loadPendingBanner(view) {
     } catch (_) { return () => {}; }
     if (!pending.length) return () => {};
 
-    const externalGatewayPending = pending.find(p => p.method === 'iranpay2' || p.method === 'tonpay' || p.method === 'rialit' || p.method === 'tetraminator' || p.method === 'cubepay' || p.method === 'blupal' || p.method === 'variza' || p.method === 'abangateway' || p.method === 'atlaspay');
-    if (externalGatewayPending) {
-        const autoJumpKey = 'faoxima_extgw_autojump_' + externalGatewayPending.order_id;
-        let alreadyJumped = false;
-        try { alreadyJumped = sessionStorage.getItem(autoJumpKey) === '1'; } catch (_) {  }
-        if (!alreadyJumped) {
-            try { sessionStorage.setItem(autoJumpKey, '1'); } catch (_) {  }
-            window.location.hash = '#/watch/' + encodeURIComponent(externalGatewayPending.order_id);
-            return () => {};
-        }
-    }
-
     host.innerHTML = pending.map(renderPendingCard).join('');
 
     host.querySelectorAll('[data-resume]').forEach((btn) => {

@@ -313,7 +313,10 @@ final class ManualSaleConversation
             return;
         }
         if ($operation === 'pay' || $operation === 'amount') {
-            if ($order['state'] !== 'delivered' || ($operation === 'pay' && (int) $order['amount'] === 0)) {
+            if (ManualSales::needsSettlementReview($order)) {
+                throw new InvalidArgumentException(ManualSales::AMOUNT_REVIEW_REQUIRED);
+            }
+            if ($order['state'] !== 'delivered' || ($operation === 'pay' && ManualSales::settlementAmount($order['amount']) === 0)) {
                 throw new InvalidArgumentException('این سفارش قابل اصلاح نیست.');
             }
             $edit = array_replace($draft, ['stage' => $operation === 'pay' ? 'pay_note' : 'edit_amount', 'order' => $id,
@@ -665,6 +668,9 @@ final class ManualSaleConversation
         $delivered = $order['state'] === 'delivered';
         $debt = $order['order_kind'] === 'debt';
         $paid = $order['paid_at'] !== null;
+        $recordedPayment = ManualSales::recordedPayment($order);
+        $settlementReview = ManualSales::needsSettlementReview($order);
+        $recoveryReview = ManualSaleProvisioning::needsRecoveryAmountReview($order);
         $kind = ManualSales::kindIcon($order) . ' ' . ManualSales::kindLabel($order);
         $text = "<b>$kind</b>\n\n👤 نام اشتراک <code>" . self::escape($order['username']) . '</code>'
             . self::subscriptionIdLine($sub) . "\n📋 کد سفارش <code>$id</code>\n📍 موقعیت " . self::escape($order['panel_name']);
@@ -680,16 +686,27 @@ final class ManualSaleConversation
         if ($review !== null) {
             $text .= "\n\nℹ️ " . $review;
         }
+        if ($settlementReview) {
+            $text .= "\n\nℹ️ " . ManualSales::AMOUNT_REVIEW_REQUIRED;
+        }
+        if (!$delivered && $recordedPayment !== null) {
+            $text .= "\n\n💵 " . $recordedPayment;
+        }
         $rows = [];
         if (in_array($order['state'], ['review', 'provisioning'], true)) {
-            $rows[] = [['🔍 بررسی نتیجه از پنل', 'verify:' . $id]];
+            if (!$recoveryReview) $rows[] = [['🔍 بررسی نتیجه از پنل', 'verify:' . $id]];
+            if ($recoveryReview || $recordedPayment !== null || (int) $order['payment_revision'] > 0) {
+                $rows[] = [['📜 سوابق مالی', 'history:' . $id . ':0']];
+            }
         }
         if ($delivered) {
-            $changes = [['✏️ تغییر مبلغ', 'amount:' . $id]];
-            if ((int) $order['amount'] > 0) {
-                $changes[] = [$paid ? '↪️ ابطال دریافت' : '💵 ثبت دریافت وجه', 'pay:' . $id];
+            if (!$settlementReview) {
+                $changes = [['✏️ تغییر مبلغ', 'amount:' . $id]];
+                if (ManualSales::settlementAmount($order['amount']) > 0) {
+                    $changes[] = [$paid ? '↪️ ابطال دریافت' : '💵 ثبت دریافت وجه', 'pay:' . $id];
+                }
+                $rows[] = $changes;
             }
-            $rows[] = $changes;
             $rows[] = [['📜 سوابق مالی', 'history:' . $id . ':0'], ['📦 جزئیات اشتراک', 'sub:' . $sub['id'] . ':' . $id]];
         }
         if (in_array($order['state'], ['delivered', 'failed'], true)) {
@@ -732,7 +749,7 @@ final class ManualSaleConversation
     {
         $title = match ($event['action']) {
             'received' => 'ثبت دریافت ' . self::money($event['amount']),
-            'reversed' => 'ابطال دریافت ' . self::money(abs((int) $event['amount'])),
+            'reversed' => 'ابطال دریافت ' . self::money(ltrim((string) $event['amount'], '-')),
             default => 'اصلاح مبلغ از ' . self::money($event['old_amount']) . ' به ' . self::money($event['new_amount']),
         };
         return $title . ' تومان · مدیر <code>' . self::escape($event['actor_id']) . '</code> · ' . date('Y/m/d H:i', (int) $event['occurred_at'])
@@ -763,7 +780,7 @@ final class ManualSaleConversation
 
     private static function money(int|string $amount): string
     {
-        return number_format((int) $amount);
+        return ManualSales::formatAmount($amount);
     }
 
     private static function escape(string $text): string

@@ -122,6 +122,7 @@ final class SubscriptionStatus
                     ? array_intersect_key($pending['meta'], $context) !== $context : $management))) {
                 return $failure;
             }
+            $proof = $claim->invoiceEvidence($current);
             $live = $claim->invoiceUser($current);
             $state = $live['status'];
             if ($pending !== null && $state !== $desired) {
@@ -140,6 +141,7 @@ final class SubscriptionStatus
                     return $failure;
                 }
             }
+            $claim->requireInvoiceWriter($current, $lease, $proof);
             Store::tx($pdo, static function () use ($pdo, $claim, $operation, $current, $localStatus, $id, $management): void {
                 if ($localStatus !== null && $localStatus !== $current['Status']) {
                     $invalidation = !$management && $localStatus === 'active' && array_key_exists('invalidated_at', $current)

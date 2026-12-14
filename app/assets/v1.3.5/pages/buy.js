@@ -6,7 +6,7 @@ import {
 import { hapticImpact, hapticNotify, showConfirm, getInitDataUnsafe } from '../telegram.js?v=0.0.52';
 import { getBuyDraft, setBuyDraft, clearBuyDraft, getSession, isCurrentSession } from '../state.js';
 import { icon } from '../icons.js?v=0.0.52';
-import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending } from '../card-verify.js?v=0.0.9';
+import { isVerifyPayment, mountVerifiedCard, paymentOrderId, showVerifyPending, isSpecializedPayment, mountSpecializedPayment, paymentContext } from '../card-verify.js?v=0.0.9';
 import { mountPurchaseReview, purchaseReviewActionHtml, purchaseReviewHtml } from '../purchase-review.js?v=2';
 import {
     renderMethodCard, renderCardToCard, handleInitResult, inlinePaymentSummaryHtml, resolveWalletChoice,
@@ -86,7 +86,8 @@ export function renderJourneyOutcome(host, { kind, reference = '', paymentId = '
             ${order ? `<button type="button" class="btn btn-primary">بررسی همین پرداخت</button>
                 <a class="btn btn-primary" data-ready-service hidden>مشاهدهٔ اشتراک</a>
                 <a href="#/watch/${encodeURIComponent(order)}" class="btn btn-ghost" data-resume-payment>بازکردن پیگیری این پرداخت</a>` : ''}
-            <a href="#/account" class="btn btn-ghost">وضعیت پرداخت‌ها</a>
+            <a href="#/account?payments=1" class="btn btn-ghost">وضعیت پرداخت‌ها</a>
+            ${kind === 'unknown' && !order ? '<a href="#/history" class="btn btn-ghost">تاریخچهٔ تراکنش‌ها</a>' : ''}
             <a href="#/tickets" class="btn btn-ghost">پشتیبانی</a>
         </div>
     </section>`;
@@ -1102,13 +1103,16 @@ export async function buy(view) {
             if (method.kind === 'crypto_offline' || cryptoOfflineIds.includes(method.id)) {
                 setSelecting(true);
                 try {
-                    const mod = await import( './crypto-offline.js?v=6');
-                    if (!current()) return;
+                    const mod = await import( './crypto-offline.js?v=7');
+                    if (!current() || !isCurrentSession(paymentSession)) return;
                     if (mod && typeof mod.renderCryptoOffline === 'function') {
                         mod.renderCryptoOffline(view, {
                             amount: amountDue,
                             checkoutId: pay.checkout_id || '',
                             purchaseUsername: username,
+                            onInvoiceStart: () => markPending('unknown'),
+                            onInvoiceKnown: () => markPending('payment'),
+                            onInvoiceRejected: () => markPending('checkout'),
                             onBack: () => {
                                 render('payment');
                                 const nextHost = view.querySelector('#buy-step-host');
@@ -1146,6 +1150,10 @@ export async function buy(view) {
                 }
                 const paymentId = paymentOrderId(obj.order_id);
                 if (paymentId) markPending('payment');
+                if (isSpecializedPayment(obj)) {
+                    await mountSpecializedPayment(view, obj, 'direct_buy', paymentContext($list));
+                    return;
+                }
                 const receiptRequired = obj.kind === 'carttocart' && !isVerifyPayment(obj);
                 $inline.querySelector('[data-payment-followup]').hidden = receiptRequired;
                 const instructions = obj.kind === 'manual' && !obj.message

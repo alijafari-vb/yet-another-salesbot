@@ -7,6 +7,8 @@ use Faoxima\Admin\Security\WebAccess;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Api\Runtime\MiniApp;
+use Faoxima\Services\Renewal\ReservationRecovery;
+use Faoxima\Services\Renewal\WalletRenewal;
 
 const REL046_BUYER = '46000101';
 const REL046_PANEL = 'workflow-panel';
@@ -33,7 +35,7 @@ function rel046Boundary(): array
     $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
     rel046Check(realpath($work) === $work && preg_match('~/rel045-[a-f0-9]{12}\z~D', $work) === 1
         && (fileperms($work) & 0777) === 0700 && dirname(__DIR__, 2) === "$work/source"
-        && preg_match('/\Amysql:host=127\.0\.0\.1;dbname=(faoxima_rel_(?:045_v1_staging_rehearsal|046_installed_v1_workflow)_[a-f0-9]{10});charset=utf8mb4\z/', $dsn, $match) === 1
+        && preg_match('/\Amysql:host=127\.0\.0\.1;dbname=(faoxima_rel_(?:045_v1_staging_rehearsal|046_installed_v1_workflow|047_installed_v1_rollback)_[a-f0-9]{10});charset=utf8mb4\z/', $dsn, $match) === 1
         && preg_match('/\Arel045_[a-f0-9]{12}\z/', $user) === 1
         && preg_match('/\A[a-f0-9]{48}\z/', $password) === 1, 'fixture_boundary');
     return [$work, $dsn, $match[1], $user, $password];
@@ -126,7 +128,7 @@ function rel046Provider(string $work, string $method, string $path): void
         $username = $match[1] === (string) REL046_WALLET_ID ? 'workflow-wallet' : 'workflow-manual';
         $record = $state['accounts'][$username] ?? null;
         if ($record !== null && $method === 'GET' && !isset($match[2])) {
-            $code = 200;
+            $code = !empty($state['hide_interrupted_account']) && $record['id'] === REL046_WALLET_ID ? 503 : 200;
         } elseif ($record !== null && $method === 'PUT' && !isset($match[2])
             && is_int($body['expire'] ?? null) && is_int($body['data_limit'] ?? null)
             && ($body['status'] ?? 'active') === 'active') {
@@ -134,6 +136,11 @@ function rel046Provider(string $work, string $method, string $path): void
             $state['accounts'][$username] = $record;
             $state['writes'][] = ['update', $record['id'], $record['data_limit'], $record['expire']];
             $code = 200;
+            if (($state['interrupt_update'] ?? false) === true && $record['id'] === REL046_WALLET_ID) {
+                $state['interrupt_update'] = false;
+                $state['hide_interrupted_account'] = true;
+                $record = []; // The write reached Rebecca, but its acknowledgement was unusable.
+            }
         } elseif ($record !== null && $method === 'POST' && ($match[2] ?? '') === '/reset') {
             $record['used_traffic'] = 0;
             $state['accounts'][$username] = $record;
@@ -259,12 +266,15 @@ final class Rel046Http
     }
 }
 
-function rel046Serve(string $work, string $role, string $key, array &$processes, ?string $proxy = null): string
+function rel046Serve(string $work, string $role, string $key, array &$processes, ?string $proxy = null, ?string $address = null): string
 {
-    $socket = stream_socket_server('tcp://127.0.0.1:0');
-    rel046Check(is_resource($socket), 'fixture_socket');
-    $address = stream_socket_get_name($socket, false);
-    fclose($socket);
+    if ($address === null) {
+        $socket = stream_socket_server('tcp://127.0.0.1:0');
+        rel046Check(is_resource($socket), 'fixture_socket');
+        $address = stream_socket_get_name($socket, false);
+        fclose($socket);
+    }
+    rel046Check(is_string($address) && preg_match('/\A127\.0\.0\.1:[1-9][0-9]{0,4}\z/', $address) === 1, 'fixture_address');
     $env = getenv();
     $env['REL046_ROLE'] = $role;
     $env['REL046_HTTP_KEY'] = $key;
@@ -471,6 +481,113 @@ function rel046Person(Rel046Http $http, string $path, array $fields): array
         ['_action' => 'confirm', 'intent' => $preview['preview']], 'person_confirm');
 }
 
+function rel046RollbackOperation(PDO $pdo): array
+{
+    $operations = $pdo->query("SELECT * FROM service_other WHERE id_user='" . REL046_BUYER . "'
+        AND type='wallet_renewal' AND status='pending'")->fetchAll();
+    rel046Check(count($operations) === 1, 'rollback_pending_wallet_operation');
+    $intent = json_decode($operations[0]['value'], true, 12, JSON_THROW_ON_ERROR);
+    rel046Check(($intent['wallet_state'] ?? null) === 'uncertain'
+        && ($intent['_rebecca']['id'] ?? null) === (string) REL046_WALLET_ID, 'rollback_pending_identity');
+    $query = $pdo->prepare("SELECT * FROM renewal_operation WHERE BINARY ref=? AND BINARY id_invoice=? AND state='uncertain'");
+    $query->execute([$intent['operation_id'], $intent['invoice_id']]);
+    $journal = $query->fetchAll();
+    rel046Check(count($journal) === 1, 'rollback_pending_journal');
+    return [$operations[0], $journal[0]];
+}
+
+function rel046RollbackBalance(PDO $pdo): array
+{
+    $balance = $pdo->query("SELECT Balance FROM user WHERE id='" . REL046_BUYER . "'")->fetchColumn();
+    $ledger = $pdo->query("SELECT direction,amount,balance_after FROM wallet_ledger WHERE id_user='" . REL046_BUYER . "' ORDER BY id")->fetchAll();
+    rel046Check($balance === '17200' && array_column($ledger, 'direction') === ['debit', 'debit', 'debit']
+        && array_column($ledger, 'amount') === ['1200', '900', '700']
+        && array_column($ledger, 'balance_after') === ['18800', '17900', '17200'], 'rollback_exact_balance');
+    return [$balance, $ledger];
+}
+
+function rel046RollbackStage(string $mode): array
+{
+    global $pdo, $connect, $adminnumber;
+    [$work, , $schema] = rel046Boundary();
+    rel046Check(str_starts_with($schema, 'faoxima_rel_047_installed_v1_rollback_'), 'fixture_boundary');
+    $pdo = rel046Db();
+    $origin = $pdo->query("SELECT url_panel FROM marzban_panel WHERE id=46000104 AND code_panel='" . REL046_PANEL . "'")->fetchColumn();
+    rel046Check(is_string($origin) && preg_match('~\Ahttp://(127\.0\.0\.1:[1-9][0-9]{0,4})\z~', $origin, $address) === 1, 'rollback_provider_origin');
+    $source = $mode === '--resume-prior' ? "$work/prior" : "$work/source";
+    $config = "$source/config.php";
+    $original = file_get_contents($config);
+    rel046Check(is_string($original) && hash('sha256', $original) === '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994', 'fixture_config');
+    $setup = <<<'CONFIG'
+<?php
+$pdo ??= rel046Db();
+$connect = rel046Mysqli();
+$adminnumber = '46000102';
+CONFIG;
+    $key = bin2hex(random_bytes(24));
+    $processes = [];
+    $wire = "$work/provider.json";
+    try {
+        rel046Check(file_put_contents($config, $setup) === strlen($setup), 'fixture_stage');
+        $state = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
+        rel046Serve($work, 'provider', $key, $processes, null, $address[1]);
+        if ($mode === '--prepare-rollback') {
+            $pdo->exec("INSERT INTO product (code_product,name_product,price_product,Volume_constraint,Service_time,Location,agent,one_buy_status,hide_panel)
+                VALUES ('workflow-rollback','Fixture Pending Renew','700','3','21','Fixture Workflow','all','0','')");
+            $id = $pdo->query("SELECT id_invoice FROM invoice WHERE id_user='" . REL046_BUYER . "'")->fetchColumn();
+            $state['interrupt_update'] = true;
+            rel046Check(file_put_contents($wire, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX) !== false, 'rollback_provider_fault');
+            $app = new Rel046Http(rel046Serve($work, 'app', $key, $processes, $origin), $key);
+            [$status, $body] = $app->request('/fixture-renew', ['username' => 'workflow-wallet', 'order_id' => $id,
+                'product_code' => 'workflow-rollback', 'operation_id' => 'workflow-rollback-renew-001'], true);
+            rel046Check($status === 200 && (json_decode($body, true)['obj']['state'] ?? null) === 'pending_verification',
+                'rollback_pending_response_' . $status);
+            rel046RollbackOperation($pdo);
+            rel046RollbackBalance($pdo);
+            $after = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
+            $writes = $after['writes'];
+            rel046Check(count($state['writes']) === 4 && count($writes) === 5 && array_slice($writes[4], 0, 3)
+                === ['update', REL046_WALLET_ID, 3 * REL046_GIB] && $after['interrupt_update'] === false, 'rollback_single_uncertain_write');
+            return ['state' => 'prepared'];
+        }
+
+        [$wallet, $journal] = rel046RollbackOperation($pdo);
+        rel046Check(($state['hide_interrupted_account'] ?? false) === true, 'rollback_interrupted_readback');
+        $state['hide_interrupted_account'] = false;
+        rel046Check(file_put_contents($wire, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX) !== false, 'rollback_provider_reconnect');
+        $balances = rel046RollbackBalance($pdo);
+        foreach (['http_proxy', 'https_proxy', 'all_proxy'] as $name) {
+            putenv("$name=$origin");
+        }
+        putenv('no_proxy=127.0.0.1');
+        require "$source/panels.php";
+        $now = max(time(), (int) $journal['next_attempt_at']);
+        rel046Check($now <= time() + 3600, 'rollback_retry_window');
+        $result = ReservationRecovery::renewalOpsReconcile($pdo, new ManagePanel(), $now);
+        rel046Check(count($result) === 1 && ($result[0]['outcome'] ?? null) === 'verified'
+            && ($result[0]['op_id'] ?? null) === $journal['op_id'] && WalletRenewal::recover($pdo, $wallet), 'rollback_recovery');
+        $completed = $pdo->prepare('SELECT * FROM service_other WHERE id=?');
+        $completed->execute([$wallet['id']]);
+        $row = $completed->fetch();
+        $proof = json_decode($row['value'], true, 12, JSON_THROW_ON_ERROR);
+        rel046Check($row['status'] === 'done' && ($proof['wallet_state'] ?? null) === 'applied'
+            && ($proof['_rebecca']['id'] ?? null) === (string) REL046_WALLET_ID && !WalletRenewal::recover($pdo, $row)
+            && rel046RollbackBalance($pdo) === $balances, 'rollback_replay_effects');
+        $after = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
+        $reads = array_slice($after['calls'], count($state['calls']));
+        $identity = ['GET', '/api/users/by-id/' . REL046_WALLET_ID];
+        rel046Check(count($reads) > 0 && $reads === array_fill(0, count($reads), $identity)
+            && $after['writes'] === $state['writes'], 'rollback_exact_provider_readback');
+        return ['state' => 'resumed', 'provider_id' => (string) REL046_WALLET_ID, 'new_debits' => 0, 'new_provider_writes' => 0];
+    } finally {
+        foreach (array_reverse($processes) as $process) {
+            proc_terminate($process, 9);
+            proc_close($process);
+        }
+        rel046Check(file_put_contents($config, $original) === strlen($original), 'fixture_config_restore');
+    }
+}
+
 if (PHP_SAPI === 'cli-server') {
     rel046Router();
     return;
@@ -480,6 +597,10 @@ if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
 }
 
 try {
+    if (count($argv) === 2 && in_array($argv[1], ['--prepare-rollback', '--resume-candidate', '--resume-prior'], true)) {
+        echo json_encode(rel046RollbackStage($argv[1]), JSON_THROW_ON_ERROR), PHP_EOL;
+        exit(0);
+    }
     if (array_slice($argv, 1) === ['--workflow']) {
         [$work] = rel046Boundary();
         echo json_encode(rel046Workflow($work), JSON_THROW_ON_ERROR), PHP_EOL;

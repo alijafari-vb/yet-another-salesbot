@@ -12,6 +12,7 @@ use Faoxima\Services\Renewal\AdministrativeSettlement;
 use Faoxima\Services\Renewal\Plans;
 use Faoxima\Services\Renewal\ProviderRenewal;
 use Faoxima\Services\Renewal\ReservationRecovery;
+use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Renewal\WalletRenewal;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 
@@ -110,6 +111,9 @@ try {
     $context = core046Payment($pdo, 'paid-renewal', $token, $invoice, 'getextenduser', 'pricing-quote');
     $fixture->set([$path => [$before, $before, $before, $before, $after, $after, $after], 'PUT ' . $path => $after]);
     $result = Renewal::renew($context);
+    $paidOp = ReservationStore::opFindByRef($pdo, 'payment', 'paid-renewal', 'inv:paid-renewal-invoice');
+    core043Check((json_decode($paidOp['target_state'] ?? '', true)['_renewal_source_record'] ?? null) === ['payment' => 'paid-renewal'],
+        'The paid renewal binds only its own fulfillment record.');
     core043Check(($result['status'] ?? '') === 'completed' && core046PaymentState($pdo, 'paid-renewal')['state'] === 'completed'
         && count(core043Writes($fixture)) === 1 && core043Writes($fixture)[0][1] === $path,
         'Paid renewal writes the bound account and settles its real payment operation. ' . json_encode($result));
