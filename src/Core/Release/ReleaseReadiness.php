@@ -92,14 +92,15 @@ final class ReleaseReadiness
     {
         $format = $input['format'] ?? null;
         if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2', 'yasb-v1-staging-rehearsal-v3',
-            'yasb-v1-staging-rehearsal-v4'], true)
+            'yasb-v1-staging-rehearsal-v4', 'yasb-v1-staging-rehearsal-v5'], true)
             || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
             || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
             return null;
         }
         $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';
-        $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3';
+        $hasPriorEvidence = $format === 'yasb-v1-staging-rehearsal-v5';
+        $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3' || $hasPriorEvidence;
         $hasAuthentication = $format === 'yasb-v1-staging-rehearsal-v4';
         $profile = $input['profile'] ?? null;
         $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
@@ -201,7 +202,75 @@ final class ReleaseReadiness
         if ($hasRollback) {
             $observed['installed_rollback'] = $rollback;
         }
+        if ($hasPriorEvidence) {
+            $prior = $input['prior_revision_evidence'] ?? null;
+            if (!is_array($prior) || ($prior = self::priorRevisionObservation($prior, $checks['installed_rollback'], $rollback, $input)) === null) {
+                return null;
+            }
+            $observed['prior_revision_evidence'] = $prior;
+            if ($states['installed_rollback']['state'] === 'unavailable') {
+                $observed['checks']['installed_rollback']['code'] = $checks['installed_rollback']['code'];
+            }
+        }
         return $hasAuthentication ? $observed + ['authentication' => $authentication] : $observed;
+    }
+
+    private static function priorRevisionObservation(array $prior, array $check, ?array $rollback, array $input): ?array
+    {
+        $pin = '11f3399cb6561b5e3c7787a46c18169b579d884d';
+        $requested = $prior['requested'] ?? null;
+        $state = $prior['state'] ?? null;
+        $code = $prior['code'] ?? null;
+        if (!array_key_exists('requested', $prior) || !in_array($requested, [null, $pin], true)) {
+            return null;
+        }
+        $observed = ['requested' => $requested, 'state' => $state, 'code' => $code];
+        if ($state === 'not_run') {
+            $prerequisite = $check['code'] ?? null;
+            if ($rollback !== null || $code !== 'not_run' || $check['state'] === 'passed'
+                || ($check['state'] === 'unavailable' && ($input['checks']['installed_workflow']['state'] !== 'passed'
+                    || !in_array($prerequisite, [
+                    'rollback_requires_php_zip_and_sodium', 'rollback_mysql_trigger_privilege_1419',
+                    'rollback_controller_trigger_grant_unavailable', 'rollback_destination_trigger_grant_unavailable',
+                ], true)))) {
+                return null;
+            }
+            if ($prerequisite === 'rollback_mysql_trigger_privilege_1419'
+                && (($input['engine']['family'] ?? null) !== 'mysql'
+                    || !self::rehearsalCleanupCounts($input['cleanup'], 1, 2))) {
+                return null;
+            }
+            return $observed;
+        }
+        if (($rollback['authenticated_entrypoint'] ?? null) !== '/api/miniapp.php'
+            || ($check['code'] ?? null) !== $code || !self::rehearsalCleanupCounts($input['cleanup'], 2, 3)) {
+            return null;
+        }
+        if ($state === 'unavailable') {
+            $isUnavailable = $requested === null
+                ? $code === 'rollback_prior_revision_not_selected'
+                : in_array($code, ['rollback_prior_checkout_shallow', 'rollback_prior_revision_missing'], true);
+            return $check['state'] === 'unavailable' && $isUnavailable ? $observed : null;
+        }
+        $archiveHash = $prior['archive_sha256'] ?? null;
+        $archiveBytes = $prior['archive_bytes'] ?? null;
+        if ($state !== 'verified' || $code !== 'verified' || $requested !== $pin || $check['state'] !== 'passed'
+            || ($prior['tree_sha'] ?? null) !== '3a2742841827e5000479d40f18598f3ed30bf02e'
+            || ($prior['manifest_sha256'] ?? null) !== '852ba72f7e615ca73120c11304853dffb5d847ca082c9059a6bf8ea2cb0fc8c4'
+            || ($prior['files_verified'] ?? null) !== 1967
+            || !is_string($archiveHash) || preg_match('/\A[0-9a-f]{64}\z/', $archiveHash) !== 1
+            || !is_int($archiveBytes) || $archiveBytes < 1 || $archiveBytes > 16777216
+            || !self::rehearsalTime($prior['archive_ms'] ?? null) || !self::rehearsalTime($prior['compatibility_ms'] ?? null)) {
+            return null;
+        }
+        return $observed + array_intersect_key($prior, array_flip(['tree_sha', 'manifest_sha256', 'files_verified',
+            'archive_sha256', 'archive_bytes', 'archive_ms', 'compatibility_ms']));
+    }
+
+    private static function rehearsalCleanupCounts(array $cleanup, int $databases, int $accounts): bool
+    {
+        return $cleanup['status'] === 'failed'
+            || (($cleanup['databases_removed'] ?? null) === $databases && ($cleanup['accounts_removed'] ?? null) === $accounts);
     }
 
     private static function installedAuthenticationObservation(array $authentication): ?array
