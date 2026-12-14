@@ -19,8 +19,8 @@ The same fixture was run against the admitted runtime and candidate with PHP 8.4
 
 | Scenario | Admitted base | Candidate |
 | --- | --- | --- |
-| Prior uncertain renewal with missing product | 25 credits, zero HTTP requests, 323.69 ms total | Zero credits, zero HTTP requests, 263.62 ms total |
-| API details where the alias resolves to a different account | 25 alias GETs, incorrect link, 9.11 ms median | 25 by-ID GETs, exact link, 19.52 ms median |
+| Prior uncertain renewal with missing product | 25 credits, zero HTTP requests, 344.85 ms total | Zero credits, zero HTTP requests, 534.78 ms total |
+| API details where the alias resolves to a different account | 25 alias GETs, incorrect link, 5.85 ms median | 25 by-ID GETs, exact link, 18.47 ms median |
 
 ## Remaining boundaries and rollback
 

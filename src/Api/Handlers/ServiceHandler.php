@@ -42,7 +42,7 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
 
         $payload['order_id'] = $invoice['id_invoice'];
         $payload += ['traffic_forecast' => \Faoxima\Services\Subscriptions\TrafficTrend::forecast($invoice, time())];
-        if (!array_key_exists('panel_user_id', $payload)) {
+        if (!isset($payload['panel_user_id']) && (empty($payload['data_stale']) || !array_key_exists('panel_user_id', $payload))) {
             $payload['panel_user_id'] = \Faoxima\Services\Subscriptions\ServiceSearch::detailPanelUserId(\Faoxima\Api\Runtime\Db::pdo(), $invoice);
         }
         $payload['subscription_url'] = \Faoxima\Services\Delivery\ServiceDelivery::rxNormalizeSubscriptionUrl((string) ($payload['subscription_url'] ?? ''));

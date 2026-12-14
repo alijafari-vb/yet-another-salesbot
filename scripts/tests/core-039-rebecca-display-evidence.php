@@ -286,6 +286,10 @@ namespace {
             core039Check(array_key_exists('online_at', $response['obj']) && $response['obj']['online_at'] === $scenario['legacy_online'],
                 "$name unexpected legacy online display.");
         }
+        if (array_key_exists('legacy_panel_id', $scenario)) {
+            core039Check(($response['obj']['panel_user_id'] ?? null) === $scenario['legacy_panel_id'],
+                "$name lost its persisted legacy ID.");
+        }
         core039Check($trace['snapshotChanged'] === ($scenario['snapshot'] ?? true)
             && !array_key_exists('_rebecca_traffic_evidence', $trace['snapshot'])
             && !array_key_exists('traffic_evidence_v1', $trace['snapshot'])
@@ -399,7 +403,7 @@ namespace {
         $capture('stock', ['stock' => true, 'list' => true] + $denied);
         $manual = ['username' => 'alice', 'status' => 'active', 'used_traffic' => 123, 'data_limit' => 500,
             'subscription_url' => 'https://fixture.invalid/sub/manual', '_local_access_token' => 'fixture-token'];
-        $capture('manual-cache', ['manual' => true, 'cache' => $manual] + $denied);
+        $capture('manual-cache', ['manual' => true, 'cache' => $manual, 'legacy_panel_id' => '46'] + $denied);
 
         $knownExpiry = static fn (string $seconds): array => ['state' => 'known', 'unix_seconds' => $seconds];
         $unboundedExpiry = ['state' => 'unbounded', 'unix_seconds' => null];
