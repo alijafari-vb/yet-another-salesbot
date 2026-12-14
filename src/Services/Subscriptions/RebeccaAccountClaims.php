@@ -139,6 +139,263 @@ final class RebeccaAccountClaims
         return new self($pdo, $row, $binding);
     }
 
+    /** Classify a writer even when the binding itself can no longer be verified. */
+    public static function stagedPanel(PDO $pdo, string $namePanel): bool
+    {
+        return self::query($pdo, "SELECT 1 FROM marzban_panel WHERE name_panel=? AND type='rebecca' LIMIT 1", [$namePanel])
+            ->fetchColumn() !== false && self::available($pdo);
+    }
+
+    public static function forInvoice(PDO $pdo, array $invoice): ?self
+    {
+        $location = (string) ($invoice['Service_location'] ?? '');
+        if (!self::stagedPanel($pdo, $location)) {
+            if (isset($invoice['id_invoice']) && self::available($pdo)
+                && self::query($pdo, 'SELECT 1 FROM ' . self::TABLE . " WHERE owner_kind='invoice' AND owner_id=?",
+                    [(string) $invoice['id_invoice']])->fetchColumn() !== false) {
+                throw new InvalidArgumentException('rebecca_claim_binding_changed');
+            }
+            return null;
+        }
+        $panel = self::query($pdo, 'SELECT * FROM marzban_panel WHERE BINARY name_panel=? LIMIT 2', [$location])
+            ->fetchAll(PDO::FETCH_ASSOC);
+        if (count($panel) !== 1 || ($claim = self::forPanel($pdo, $panel[0])) === null) {
+            throw new InvalidArgumentException('rebecca_claim_panel_unverified');
+        }
+        return $claim;
+    }
+
+    /** Insert and reserve together. The callback must insert exactly the supplied invoice and owner. */
+    public function createInvoice(string $order, string $actor, string $name, array $product, array $payload, callable $insert): array
+    {
+        if ($this->pdo->inTransaction()) {
+            throw new RuntimeException('rebecca_claim_runtime_unavailable');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $insert('processing');
+            $invoice = $this->invoiceRow(['id_invoice' => $order, 'id_user' => $actor, 'username' => $name]);
+            if ($invoice['Status'] !== 'processing' || !empty($invoice['user_info'])) {
+                throw new InvalidArgumentException('rebecca_claim_projection_conflict');
+            }
+            $this->reserve(self::INVOICE, $order, $name);
+            $this->pdo->commit();
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        try {
+            $output = $this->provision(self::INVOICE, $order, $name, $product, $payload);
+            $success = ($output['status'] ?? '') === 'successful';
+            $state = $success ? 'active' : (!empty($output['no_mutation']) ? 'Unsuccessful' : 'manual_review');
+            $cache = $success ? json_encode(array_intersect_key($output,
+                array_flip(['username','panel_user_id','subscription_url'])), JSON_THROW_ON_ERROR) : null;
+            if (self::query($this->pdo, "UPDATE invoice SET Status=?,user_info=? WHERE BINARY id_invoice=?
+                AND BINARY id_user=? AND BINARY Service_location=? AND BINARY username=? AND Status='processing'
+                AND (user_info IS NULL OR user_info='')", [$state, $cache, $order, $actor, $this->panel['name_panel'], $name])->rowCount() === 1
+                && $output !== null) {
+                \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $order);
+                return $output;
+            }
+        } catch (Throwable $e) {
+            error_log('[rebecca_claim] invoice provisioning requires review: ' . $e::class);
+        }
+        self::query($this->pdo, "UPDATE invoice SET Status='manual_review' WHERE BINARY id_invoice=?
+            AND BINARY id_user=? AND BINARY Service_location=? AND BINARY username=? AND Status='processing'",
+            [$order, $actor, $this->panel['name_panel'], $name]);
+        return ['status' => 'Unsuccessful', 'code' => 'uncertain', 'msg' => 'Rebecca account requires review'];
+    }
+
+    private function invoiceRow(array $invoice): array
+    {
+        $row = self::query($this->pdo, 'SELECT * FROM invoice WHERE BINARY id_invoice=? AND BINARY id_user=?
+            AND BINARY username=? AND BINARY Service_location=?',
+            [(string) $invoice['id_invoice'], (string) $invoice['id_user'], (string) $invoice['username'], $this->panel['name_panel']])
+            ->fetch(PDO::FETCH_ASSOC);
+        if ($row === false || (isset($invoice['Service_location']) && $invoice['Service_location'] !== $row['Service_location'])) {
+            throw new InvalidArgumentException('rebecca_claim_invoice_changed');
+        }
+        return $row;
+    }
+
+    private function invoiceIdentity(array $invoice, array $states = ['confirmed']): array
+    {
+        $row = $this->invoiceRow($invoice);
+        $order = (string) $row['id_invoice'];
+        $name = $row['username'];
+        self::validate(self::INVOICE, $order, $name);
+        $cache = json_decode((string) $row['user_info'], true);
+        $id = Rebecca::canonicalUserId($cache['panel_user_id'] ?? null);
+        $claim = $this->find(self::INVOICE, $order, $name);
+        if ($id === null || ($cache['username'] ?? $name) !== $name || ($claim['provider_id'] ?? null) !== $id
+            || !in_array($claim['state'], $states, true)) {
+            throw new InvalidArgumentException('rebecca_claim_unverified');
+        }
+        $this->requireLocalAlias(self::INVOICE, $order, $name);
+        return [$order, $name, $id, $claim['state']];
+    }
+
+    /** Read exclusively on the verified ID and the bound panel. */
+    public function invoiceUser(array $invoice, bool $checkRemoval = false): array
+    {
+        [$order, $name, $id, $state] = $this->invoiceIdentity($invoice, $checkRemoval ? ['confirmed','retiring','retired'] : ['confirmed']);
+        if ($state !== 'confirmed' && self::isAbsence($this->request('GET', '/api/users/by-id/' . $id))) {
+            return ['status' => 'Unsuccessful', 'http_code' => 404, 'panel_user_id' => $id];
+        }
+        $data = $this->readId($id, $name);
+        if ($data === null) {
+            throw new InvalidArgumentException('rebecca_claim_unverified');
+        }
+        $data['panel_user_id'] = $id;
+        $data['subscription_url'] = Rebecca::rebeccaSubscriptionUrl($data, $this->panel['url_panel']);
+        $data['rebecca_refund_evidence'] = [
+            'username' => $name, 'status' => $data['status'],
+            'usage_bytes' => is_int($data['used_traffic'] ?? null) && $data['used_traffic'] >= 0 ? $data['used_traffic'] : null,
+            'data_limit' => array_key_exists('data_limit', $data) ? $data['data_limit'] ?? 0 : null,
+            'expire' => array_key_exists('expire', $data) ? $data['expire'] ?? 0 : null,
+        ];
+        return $data;
+    }
+
+    /** Use a caller's existing renewal lease or hold our own across the entire action. */
+    public function withInvoiceWriter(array $invoice, callable $action, ?string $heldLease = null): mixed
+    {
+        $order = (string) $invoice['id_invoice'];
+        self::validate(self::INVOICE, $order, (string) $invoice['username']);
+        $key = ReservationStore::serviceKey($order, '', '');
+        $lease = $heldLease ?? bin2hex(random_bytes(16));
+        if ($this->pdo->inTransaction() || (int) self::query($this->pdo, 'SELECT @@autocommit')->fetchColumn() !== 1
+            || ($heldLease === null && !ReservationStore::lockAcquireExisting($this->pdo, $key, $lease, self::LEASE_SECONDS))) {
+            throw new RuntimeException('rebecca_claim_service_busy');
+        }
+        try {
+            $current = self::forPanel($this->pdo, $this->panel);
+            if ($current === null || $current->binding !== $this->binding || $current->panel['api_key'] !== $this->panel['api_key']
+                || !ReservationStore::lockOwned($this->pdo, $key, $lease, self::REMAINING_SECONDS)) {
+                throw new RuntimeException('rebecca_claim_service_busy');
+            }
+            return $action($this->invoiceRow($invoice), $lease);
+        } finally {
+            if ($heldLease === null) {
+                ReservationStore::lockRelease($this->pdo, $key, $lease);
+            }
+        }
+    }
+
+    /** Invoke inside withInvoiceWriter. Retrying a removal can only verify absence. */
+    public function removeInvoice(array $invoice): bool
+    {
+        [$order, $name, $id] = $this->invoiceIdentity($invoice, ['confirmed','retiring','retired']);
+        $this->startRemoval(self::INVOICE, $order, $name, $id);
+        return $this->confirmRemoval(self::INVOICE, $order, $name, $id);
+    }
+
+    /** Remove and archive an explicit invoice under the same change lock. */
+    public function archiveInvoice(array $invoice, string $status, ?int $refund = null): bool
+    {
+        $id = (string) $invoice['id_invoice'];
+        if (!SubscriptionInvoice::holdChange($this->pdo, $id)) {
+            return false;
+        }
+        try {
+            return $this->withInvoiceWriter($invoice, function (array $current) use ($id, $status, $refund): bool {
+                if (in_array($current['Status'], ['removebyadmin','removedbyadmin','removebyuser','refunded'], true)
+                    || SubscriptionInvoice::pendingMutation($this->pdo, $current) !== null || !$this->removeInvoice($current)) {
+                    return false;
+                }
+                $sql = "UPDATE invoice SET Status=? WHERE BINARY id_invoice=? AND BINARY id_user=? AND BINARY username=?
+                    AND BINARY Service_location=? AND Status=?";
+                $params = [$status, $id, $current['id_user'], $current['username'], $current['Service_location'], $current['Status']];
+                $saved = $refund === null ? self::query($this->pdo, $sql, $params)->rowCount() === 1
+                    : \Faoxima\Payments\Settlement\Refunds::invoiceOnce($this->pdo, $id, $sql, $params,
+                        $current['id_user'], $refund, 'بازگشت وجه لغو سرویس') === 'refunded';
+                if ($saved) {
+                    \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+                    SubscriptionStatus::invalidate($current['Service_location'], $current['username'], $id);
+                }
+                return $saved;
+            });
+        } finally {
+            SubscriptionInvoice::releaseChange($this->pdo, $id);
+        }
+    }
+
+    /** The transfer journal must mark this attempt before calling. */
+    public function rotateInvoice(array $invoice, string $previous): ?string
+    {
+        [$order, $name, $id] = $this->invoiceIdentity($invoice);
+        $before = $this->invoiceUser($invoice);
+        $beforeLink = $before['subscription_url'];
+        if ($beforeLink === '' || !hash_equals($previous, hash('sha256', $beforeLink))) {
+            return null;
+        }
+        $reply = $this->request('POST', '/api/users/by-id/' . $id . '/revoke_sub');
+        $ack = Rebecca::canonicalUserId($reply['body']->id ?? null);
+        $data = $this->requireConfirmed(self::INVOICE, $order, $name, $id);
+        $link = Rebecca::rebeccaSubscriptionUrl($data, $this->panel['url_panel']);
+        return $reply['code'] === 200 && $ack === $id && ($reply['body']->username ?? null) === $name
+            && $link !== '' && $link !== $beforeLink ? hash('sha256', $link) : null;
+    }
+
+    /** Resolve manual renewal only from the committed manual-sale journal. */
+    public function manualRenewalOwner(string $operation, string $name, string $key): array
+    {
+        $row = self::query($this->pdo, "SELECT s.id,s.provider_id FROM admin_manual_sale o
+            JOIN admin_manual_subscription s ON s.id=o.subscription_id
+            WHERE BINARY o.id=? AND o.order_kind='renew' AND o.state IN ('provisioning','review')
+            AND BINARY o.panel_code=? AND BINARY o.panel_name=? AND BINARY o.username=? AND s.source_invoice IS NULL",
+            [$operation, $this->panel['code_panel'], $this->panel['name_panel'], $name])->fetch(PDO::FETCH_ASSOC);
+        $id = Rebecca::canonicalUserId($row['provider_id'] ?? null);
+        if ($id === null || ReservationStore::serviceKey($row['id'], '', '') !== $key) {
+            throw new InvalidArgumentException('rebecca_claim_unverified');
+        }
+        $this->requireLocalAlias(self::MANUAL, $row['id'], $name);
+        return [self::MANUAL, $row['id'], $name, $id];
+    }
+
+    /** The caller holds the shared lease and an operation journal for any mutation. */
+    public function renewalOwner(array $invoice): array
+    {
+        [$owner, $name, $id] = $this->invoiceIdentity($invoice);
+        return [self::INVOICE, $owner, $name, $id];
+    }
+
+    public function renewalUser(array $owner): array
+    {
+        $account = $this->requireConfirmed(...$owner);
+        $account['panel_user_id'] = $owner[3];
+        return $account;
+    }
+
+    public function updateOwner(array $owner, string $lease, array $changes): array
+    {
+        $this->requireWriterLease($owner, $lease);
+        return Rebecca::rebeccaUpdateUserById($this->panel['name_panel'], $owner[3], $owner[2], $changes);
+    }
+
+    public function resetOwner(array $owner, string $lease): array
+    {
+        $this->requireWriterLease($owner, $lease);
+        return Rebecca::rebeccaResetUsageById($this->panel['name_panel'], $owner[3], $owner[2]);
+    }
+
+    private function requireWriterLease(array $owner, string $lease): void
+    {
+        [$kind, $localId, $name, $providerId] = $owner;
+        self::validate($kind, $localId, $name);
+        $claim = $this->find($kind, $localId, $name);
+        $current = self::forPanel($this->pdo, $this->panel);
+        if ($current === null || $current->binding !== $this->binding || $current->panel['api_key'] !== $this->panel['api_key']
+            || ($claim['provider_id'] ?? null) !== $providerId || ($claim['state'] ?? null) !== 'confirmed'
+            || !ReservationStore::lockOwned($this->pdo, ReservationStore::serviceKey($localId, '', ''), $lease, self::REMAINING_SECONDS)) {
+            throw new InvalidArgumentException('rebecca_claim_unverified');
+        }
+        $this->requireLocalAlias($kind, $localId, $name);
+    }
+
     /** Reserve within the same local transaction as the invoice funding or manual intent. */
     public function reserve(string $kind, string $owner, string $name): void
     {
@@ -188,6 +445,9 @@ final class RebeccaAccountClaims
     /** A replay can only check whether the original ID is absent. */
     public function startRemoval(string $kind, string $owner, string $name, string $id): bool
     {
+        if ($this->pdo->inTransaction() || (int) self::query($this->pdo, 'SELECT @@autocommit')->fetchColumn() !== 1) {
+            throw new RuntimeException('rebecca_claim_runtime_unavailable');
+        }
         $row = $this->find($kind, $owner, $name);
         if (($row['provider_id'] ?? null) === $id && in_array($row['state'], ['retiring','retired'], true)) {
             return false;
@@ -355,8 +615,12 @@ final class RebeccaAccountClaims
         $request = ['username' => $name, 'data_limit' => $limit, 'service_id' => (int) $service,
             'note' => $payload['from_id'] . ' | ' . $payload['username'] . ' | ' . $payload['type'],
             'ip_limit' => max(0, (int) ($payload['ip_limit'] ?? $product['ip_limit'] ?? 0))];
-        $onHold = ($this->panel['conecton'] ?? '') === 'onconecton' && $expire > time();
-        return $request + ($onHold ? ['status' => 'on_hold', 'on_hold_expire_duration' => $expire - time()]
+        $holdEnabled = ($product['code_product'] ?? '') === 'usertest'
+            ? ($this->panel['on_hold_test'] ?? '0') !== '0'
+            : ($this->panel['conecton'] ?? '') === 'onconecton';
+        $now = time();
+        $onHold = $holdEnabled && ($payload['type'] ?? '') !== 'relocation' && $expire > $now;
+        return $request + ($onHold ? ['status' => 'on_hold', 'on_hold_expire_duration' => $expire - $now]
             : ['expire' => Rebecca::rebeccaNormalizeExpire($expire)]);
     }
 

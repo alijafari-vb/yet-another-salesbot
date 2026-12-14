@@ -7,6 +7,7 @@ use Faoxima\Core\Support\Formatting;
 use Faoxima\Payments\Settlement\Refunds;
 use Faoxima\Services\Panels\PanelFeatures;
 use Faoxima\Services\Subscriptions\ServiceSearch;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use PDO;
 use PDOException;
@@ -137,6 +138,14 @@ final class SubscriptionRefunds
     {
         if (self::isStock($pdo, $invoice)) {
             return ['status' => 'on_hold'];
+        }
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null) {
+                return $claim->invoiceUser($invoice, true);
+            }
+        } catch (Throwable) {
+            return ['status' => 'Unsuccessful', 'msg' => 'staged_rebecca_identity_unverified'];
         }
         $live = $provider->DataUser($invoice['Service_location'], $invoice['username'], 'links', (string) $invoice['id_invoice']);
         if (!empty($live['status']) && $live['status'] !== 'Unsuccessful') {
@@ -464,12 +473,23 @@ final class SubscriptionRefunds
 
     public static function approve(PDO $pdo, $provider, int $id, int $amount, bool $automatic = false, ?string $actor = null): array
     {
-        self::ensureSchema($pdo);
         if ($amount < 0 || $amount > 2147483647) {
             return ['status' => 'manual_amount_required'];
         }
-        \Faoxima\Admin\Reporting\Statistics::rx_stats_ensure_sales_history($pdo);
-        $request = self::request($pdo, $id);
+        try {
+            $request = self::request($pdo, $id);
+            $invoice = empty($request['id_invoice']) ? null : self::invoice($pdo, $request['id_invoice'], $request['id_user']);
+            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim === null) {
+                self::ensureSchema($pdo);
+                \Faoxima\Admin\Reporting\Statistics::rx_stats_ensure_sales_history($pdo);
+                $request = self::request($pdo, $id);
+            } elseif (array_diff(['refund_amount','decided_by','panel_user_id','resolved_at','request_kind'], array_keys($request))) {
+                return ['status' => 'review_required'];
+            }
+        } catch (Throwable) {
+            return ['status' => 'review_required'];
+        }
         if (empty($request['id_invoice']) || !in_array($request['status'], ['waiting', 'processing'], true)) {
             return ['status' => 'closed'];
         }
@@ -478,13 +498,24 @@ final class SubscriptionRefunds
             return ['status' => 'busy'];
         }
         try {
+            $invoice = self::invoice($pdo, $invoiceId, $request['id_user']);
+            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null) {
+                if (self::isStock($pdo, $invoice) || $request['username'] !== $invoice['username']) {
+                    return ['status' => 'review_required'];
+                }
+                return $claim->withInvoiceWriter($invoice,
+                    static fn (): array => self::settle($pdo, $provider, $request, $amount, $automatic, $actor, $claim));
+            }
             return self::settle($pdo, $provider, $request, $amount, $automatic, $actor);
+        } catch (Throwable) {
+            return ['status' => 'review_required'];
         } finally {
             SubscriptionInvoice::releaseChange($pdo, $invoiceId);
         }
     }
 
-    private static function settle(PDO $pdo, object $provider, array $request, int $amount, bool $automatic, ?string $actor): array
+    private static function settle(PDO $pdo, object $provider, array $request, int $amount, bool $automatic, ?string $actor, ?RebeccaAccountClaims $stagedClaim = null): array
     {
         $id = (int) $request['id'];
         $invoiceId = $request['id_invoice'];
@@ -546,6 +577,32 @@ final class SubscriptionRefunds
         $claim->execute([$amount, $actor, $claimPanelUserId, $id]);
         if ($request['status'] === 'waiting' && $claim->rowCount() !== 1) return ['status' => 'closed'];
 
+        if ($stagedClaim !== null) {
+            if ($resuming && filter_var($request['refund_amount'], FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 0, 'max_range' => 2147483647]]) === false) {
+                return ['status' => 'review_required'];
+            }
+            // Verify that the existing sales snapshot is writable without bootstrap DDL.
+            $history = $pdo->query("SHOW COLUMNS FROM invoice_sales_history LIKE 'settled_at'");
+            if ($history === false || $history->fetchColumn() === false) {
+                return ['status' => 'review_required'];
+            }
+            $stagedInvoice = self::invoice($pdo, $invoiceId, $request['id_user']);
+            if ($stagedInvoice === null || $stagedInvoice['username'] !== $request['username']
+                || !in_array($stagedInvoice['Status'], $open, true) || self::isStock($pdo, $stagedInvoice)) {
+                return ['status' => 'review_required'];
+            }
+            $live = $stagedClaim->invoiceUser($stagedInvoice, true);
+            $expected = $resuming ? ServiceSearch::numericId($request['panel_user_id'] ?? null)
+                : ServiceSearch::cachedPanelUserId($stagedInvoice);
+            if ($expected === null || ($live['panel_user_id'] ?? '') !== $expected) {
+                return ['status' => 'review_required'];
+            }
+            if (!$stagedClaim->removeInvoice($stagedInvoice)) {
+                return ['status' => 'processing'];
+            }
+        }
+
         $previousRequest = $request;
         $pdo->beginTransaction();
         try {
@@ -564,7 +621,7 @@ final class SubscriptionRefunds
                 self::restoreUnstartedRequest($pdo, $previousRequest);
                 return ['status' => 'review_required'];
             }
-            if (!$stock) {
+            if (!$stock && $stagedClaim === null) {
                 $other = $pdo->prepare('SELECT 1 FROM invoice WHERE Service_location = ? AND BINARY username = ?
                     AND id_invoice <> ? AND Status IN (' . implode(',', array_map($pdo->quote(...), [...self::OPEN_STATUS, 'nm_refund_pending'])) . ') LIMIT 1');
                 $other->execute([$panel, $name, $invoiceId]);
@@ -616,7 +673,12 @@ final class SubscriptionRefunds
                 }
             }
 
-            \Faoxima\Admin\Reporting\Statistics::snapshotPurchase($pdo, (string) $invoiceId);
+            if ($stagedClaim === null) {
+                \Faoxima\Admin\Reporting\Statistics::snapshotPurchase($pdo, (string) $invoiceId);
+            } else {
+                [$sql, $params] = \Faoxima\Admin\Reporting\Statistics::snapshotStatement((string) $invoiceId);
+                $pdo->prepare($sql)->execute($params);
+            }
             $amount = (int) $request['refund_amount'];
             if (Refunds::invoiceOnce($pdo, $invoiceId,
                 "UPDATE invoice SET Status = 'removedbyadmin' WHERE id_invoice = ? AND id_user = ? AND " . $openInvoice,

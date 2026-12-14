@@ -33,16 +33,23 @@ final class SubscriptionTransfer
             return 'عملیات دیگری روی این اشتراک در حال انجام است.';
         }
         try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null) {
+                return $claim->withInvoiceWriter($invoice,
+                    static fn (array $current): string => self::moveLocked($pdo, $provider, $current, $owner, $target, $panel, $name, $id, $claim));
+            }
             return self::moveLocked($pdo, $provider, $invoice, $owner, $target, $panel, $name, $id);
+        } catch (Throwable) {
+            return 'هویت اشتراک برای انتقال تأیید نشد.';
         } finally {
             SubscriptionInvoice::releaseChange($pdo, $id);
         }
     }
 
     private static function moveLocked(PDO $pdo, object $provider, array $invoice, string $owner, string $target,
-        string $panel, string $name, string $id): string
+        string $panel, string $name, string $id, ?RebeccaAccountClaims $claim = null): string
     {
-        $remote = $provider->DataUser($panel, $name, 'links', $id);
+        $remote = $claim === null ? $provider->DataUser($panel, $name, 'links', $id) : $claim->invoiceUser($invoice);
         if (!in_array($remote['status'] ?? '', ['active', 'on_hold'], true)
             || ($remote['username'] ?? $name) !== $name) {
             return 'وضعیت اشتراک روی پنل اجازهٔ انتقال نمی‌دهد.';
@@ -56,12 +63,25 @@ final class SubscriptionTransfer
             if ($panelId === null || ($expected !== null && $expected !== $panelId)) {
                 return 'هویت اشتراک در ربکا تأیید نشد. از پشتیبانی پیگیری کنید.';
             }
-            SubscriptionAccess::ensureTokenColumn($pdo);
+            if ($claim !== null && !SubscriptionAccess::hasTokenColumn($pdo)) {
+                return 'ثبت تغییر دسترسی برای این اشتراک در دسترس نیست.';
+            }
+            if ($claim === null) {
+                SubscriptionAccess::ensureTokenColumn($pdo);
+            }
         }
-        SubscriptionRefunds::ensureSchema($pdo);
-        Statistics::rx_stats_ensure_sales_history($pdo);
+        $beforeLink = null;
+        if ($claim === null) {
+            SubscriptionRefunds::ensureSchema($pdo);
+            Statistics::rx_stats_ensure_sales_history($pdo);
+        } else {
+            if ($remote['subscription_url'] === '') {
+                return 'لینک فعلی اشتراک تأیید نشد.';
+            }
+            $beforeLink = hash('sha256', $remote['subscription_url']);
+        }
 
-        $entry = Store::tx($pdo, static function (PDO $pdo) use ($id, $owner, $target, $panel, $name, $rotateAccess, $panelId): array {
+        $entry = Store::tx($pdo, static function (PDO $pdo) use ($id, $owner, $target, $panel, $name, $rotateAccess, $panelId, $beforeLink): array {
             $current = SubscriptionRefunds::invoice($pdo, $id, $owner, true);
             if ($current === null || !SubscriptionRefunds::eligible($current)
                 || $current['Service_location'] !== $panel || $current['username'] !== $name) {
@@ -93,18 +113,26 @@ final class SubscriptionTransfer
             }
 
             if ($prior !== null) {
-                return ['reference' => (int) $prior['id'], 'phase' => $prior['output']];
+                return ['reference' => (int) $prior['id'], 'phase' => $prior['output'], 'meta' => $meta];
             }
-            Statistics::snapshotPurchase($pdo, $id);
+            if ($beforeLink === null) {
+                Statistics::snapshotPurchase($pdo, $id);
+            } else {
+                [$sql, $params] = Statistics::snapshotStatement($id);
+                $pdo->prepare($sql)->execute($params);
+            }
             if (!$rotateAccess) {
                 self::writeOwner($pdo, $current, $target, false);
             }
             $history = $pdo->prepare("INSERT INTO service_other (id_user, username, value, type, time, price, output, status)
                 VALUES (?, ?, ?, 'transfertouser', ?, '0', ?, ?)");
-            $history->execute([$owner, $name, json_encode([
-                'invoice_id' => $id, 'recipient' => $target, 'panel' => $panel, 'panel_user_id' => $panelId,
-            ], JSON_THROW_ON_ERROR), date('Y/m/d H:i:s'), $rotateAccess ? 'rotation_requested' : '', $rotateAccess ? 'pending' : 'done']);
-            return ['reference' => (int) $pdo->lastInsertId()];
+            $meta = ['invoice_id' => $id, 'recipient' => $target, 'panel' => $panel, 'panel_user_id' => $panelId];
+            if ($beforeLink !== null) {
+                $meta['rebecca_before_link'] = $beforeLink;
+            }
+            $history->execute([$owner, $name, json_encode($meta, JSON_THROW_ON_ERROR),
+                date('Y/m/d H:i:s'), $rotateAccess ? 'rotation_requested' : '', $rotateAccess ? 'pending' : 'done']);
+            return ['reference' => (int) $pdo->lastInsertId(), 'meta' => $meta];
         });
         if (isset($entry['error'])) {
             return $entry['error'];
@@ -114,7 +142,9 @@ final class SubscriptionTransfer
             $reference = $entry['reference'];
             $phase = $entry['phase'] ?? 'rotation_requested';
             try {
-                if ($phase !== 'rotation_confirmed') {
+                if ($claim !== null) {
+                    self::rotateOrVerify($pdo, $claim, $invoice, $reference, $phase, $entry['meta']);
+                } elseif ($phase !== 'rotation_confirmed') {
                     $revoke = $provider->Revoke_sub($panel, $name);
                     if (($revoke['status'] ?? '') !== 'successful') {
                         $phase = 'rotation_unconfirmed';
@@ -126,8 +156,12 @@ final class SubscriptionTransfer
                 }
                 self::finalize($pdo, $id, $owner, $target, $panel, $name, $reference);
             } catch (Throwable $error) {
-                $pdo->prepare("UPDATE service_other SET status = 'review', output = ? WHERE id = ? AND status = 'pending'")
-                    ->execute([$phase, $reference]);
+                if ($claim === null) {
+                    $pdo->prepare("UPDATE service_other SET status = 'review', output = ? WHERE id = ? AND status = 'pending'")
+                        ->execute([$phase, $reference]);
+                } else {
+                    $pdo->prepare("UPDATE service_other SET status='review' WHERE id=? AND status='pending'")->execute([$reference]);
+                }
                 return 'تکمیل انتقال نیاز به بررسی دارد. شمارهٔ پیگیری FXT-' . $reference . ' را به پشتیبانی بدهید.';
             }
         }
@@ -138,7 +172,7 @@ final class SubscriptionTransfer
 
     public static function reconcile(PDO $pdo, object $provider, int $reference): string
     {
-        $select = $pdo->prepare("SELECT id_user, username, value FROM service_other
+        $select = $pdo->prepare("SELECT id_user, username, value, output FROM service_other
             WHERE id = ? AND type = 'transfertouser' AND status IN ('pending', 'review') AND output = 'rotation_confirmed'");
         $select->execute([$reference]);
         $entry = $select->fetch(PDO::FETCH_ASSOC);
@@ -152,6 +186,20 @@ final class SubscriptionTransfer
             return 'عملیات دیگری روی این اشتراک در حال انجام است.';
         }
         try {
+            $invoice = SubscriptionRefunds::invoice($pdo, $id, $entry['id_user']);
+            $claim = RebeccaAccountClaims::forInvoice($pdo, ['Service_location' => $meta['panel']]);
+            if ($claim !== null) {
+                if ($invoice === null || $invoice['username'] !== $entry['username']) {
+                    return 'هویت اشتراک روی پنل تأیید نشد.';
+                }
+                $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $entry, $meta, $id, $reference): void {
+                    self::rotateOrVerify($pdo, $claim, $current, $reference, $entry['output'], $meta);
+                    self::finalize($pdo, $id, $entry['id_user'], $meta['recipient'], $meta['panel'], $entry['username'], $reference);
+                });
+                SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+                SubscriptionStatus::invalidate($meta['panel'], $entry['username'], $id);
+                return 'انتقال اشتراک به گیرندهٔ ثبت‌شده تکمیل شد.';
+            }
             $remote = $provider->DataUser($meta['panel'], $entry['username'], 'links', $id);
             if (!in_array($remote['status'] ?? '', ['active', 'on_hold'], true)
                 || ($remote['username'] ?? '') !== $entry['username']
@@ -167,6 +215,39 @@ final class SubscriptionTransfer
             return 'تکمیل انتقال تأیید نشد. وضعیت مالک و گیرنده را بررسی کنید.';
         } finally {
             SubscriptionInvoice::releaseChange($pdo, $id);
+        }
+    }
+
+    private static function rotateOrVerify(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, int $reference,
+        string $phase, array $meta): void
+    {
+        $current = $claim->invoiceUser($invoice);
+        $before = $meta['rebecca_before_link'] ?? '';
+        if ($current['panel_user_id'] !== ($meta['panel_user_id'] ?? null) || $before === '' || $current['subscription_url'] === '') {
+            throw new RuntimeException('transfer_identity_changed');
+        }
+        if ($phase === 'rotation_confirmed' && ($meta['rebecca_after_link'] ?? null) === hash('sha256', $current['subscription_url'])) {
+            return;
+        }
+        if ($phase !== 'rotation_requested' || !hash_equals($before, hash('sha256', $current['subscription_url']))) {
+            throw new RuntimeException('transfer_rotation_unconfirmed');
+        }
+        $write = $pdo->prepare("UPDATE service_other SET output='rotation_sent'
+            WHERE id=? AND type='transfertouser' AND status='pending' AND output='rotation_requested'");
+        $write->execute([$reference]);
+        if ($write->rowCount() !== 1) {
+            throw new RuntimeException('transfer_state_changed');
+        }
+        $after = $claim->rotateInvoice($invoice, $before);
+        if ($after === null) {
+            throw new RuntimeException('transfer_rotation_unconfirmed');
+        }
+        $meta['rebecca_after_link'] = $after;
+        $write = $pdo->prepare("UPDATE service_other SET output='rotation_confirmed',value=?
+            WHERE id=? AND type='transfertouser' AND status='pending' AND output='rotation_sent'");
+        $write->execute([json_encode($meta, JSON_THROW_ON_ERROR), $reference]);
+        if ($write->rowCount() !== 1) {
+            throw new RuntimeException('transfer_state_changed');
         }
     }
 

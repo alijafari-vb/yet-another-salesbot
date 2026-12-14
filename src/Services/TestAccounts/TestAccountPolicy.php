@@ -920,7 +920,11 @@ final class TestAccountPolicy
             $result['error'] = 'invoice_failed';
             return $result;
         }
-        try {
+        $datac = [
+            'expire' => $expire, 'data_limit' => $dataLimit, 'id_invoice' => $orderId,
+            'from_id' => $user['id'], 'username' => (string) $usernameAc, 'type' => 'usertest',
+        ];
+        $insertInvoice = static function (string $status) use ($pdo, $user, $orderId, $usernameAc, $panel, $result): void {
             $stmt = $pdo->prepare("INSERT IGNORE INTO invoice (id_user, id_invoice, username, time_sell, Service_location, name_product, price_product, Volume, Volume_unit, Service_time, Status, notifctions) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
             $stmt->execute([
                 (string) $user['id'],
@@ -933,15 +937,24 @@ final class TestAccountPolicy
                 (string) $result['volume_mb'],
                 'MB',
                 (string) $result['hours'],
-                'active',
+                $status,
                 json_encode(['volume' => false, 'time' => false]),
             ]);
             if ($stmt->rowCount() !== 1) {
                 throw new RuntimeException('test invoice was not inserted');
             }
-            if (method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCache')) {
-                \Faoxima\Core\Database\SelectCache::clearSelectCache('invoice');
+        };
+        $output = null;
+        try {
+            $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forPanel($pdo, $panel);
+            if ($claim === null) {
+                $insertInvoice('active');
+            } else {
+                self::rx_test_reservation_update($reservation, 'reserved', $orderId, (string) $usernameAc);
+                $output = $claim->createInvoice($orderId, (string) $user['id'], (string) $usernameAc,
+                    ['code_product' => 'usertest'], $datac, $insertInvoice);
             }
+            \Faoxima\Core\Database\SelectCache::clearSelectCache('invoice');
         } catch (Throwable $e) {
             error_log('[test_account_policy] invoice insert: ' . $e->getMessage());
             self::rx_test_reservation_update($reservation, 'failed');
@@ -969,26 +982,20 @@ final class TestAccountPolicy
             }
         }
         self::rx_test_reservation_update($reservation, 'reserved', $orderId, (string) $usernameAc);
-        $datac = [
-            'expire'     => $expire,
-            'data_limit' => $dataLimit,
-            'id_invoice' => (string) $orderId,
-            'from_id'    => $user['id'],
-            'username'   => (string) $usernameAc,
-            'type'       => 'usertest',
-        ];
-        try {
-            $managePanel = new ManagePanel();
-            $output = $managePanel->createUser($panel['name_panel'], 'usertest', (string) $usernameAc, $datac, true);
-        } catch (Throwable $e) {
-            $output = ['status' => 'Unsuccessful', 'msg' => $e->getMessage()];
+        if ($output === null) {
+            try {
+                $managePanel = new ManagePanel();
+                $output = $managePanel->createUser($panel['name_panel'], 'usertest', (string) $usernameAc, $datac, true);
+            } catch (Throwable $e) {
+                $output = ['status' => 'Unsuccessful', 'msg' => $e->getMessage()];
+            }
         }
         $result['output'] = $output;
-        if (($panel['type'] ?? '') === 'jovadpanel' && ($output['code'] ?? '') === 'uncertain') {
+        if (($claim !== null || ($panel['type'] ?? '') === 'jovadpanel') && ($output['code'] ?? '') === 'uncertain') {
             $pdo->prepare("UPDATE invoice SET Status = 'manual_review' WHERE id_invoice = ? AND id_user = ?")->execute([$orderId, (string) $user['id']]);
             self::rx_test_reservation_update($reservation, 'reserved', $orderId, (string) $usernameAc);
             if (is_callable([\Faoxima\Payments\Fulfillment\Settlement::class, 'alertAdmin'])) {
-                \Faoxima\Payments\Fulfillment\Settlement::alertAdmin('jovad-test:' . $orderId, 'نتیجه ساخت سرویس تست نامشخص است؛ پیش از آزاد کردن سهمیه یا ساخت مجدد بررسی شود.', ['username' => $usernameAc, 'invoice' => $orderId]);
+                \Faoxima\Payments\Fulfillment\Settlement::alertAdmin(($claim === null ? 'jovad-test:' : 'rebecca-test:') . $orderId, 'نتیجه ساخت سرویس تست نامشخص است؛ پیش از آزاد کردن سهمیه یا ساخت مجدد بررسی شود.', ['username' => $usernameAc, 'invoice' => $orderId]);
             }
             $result['error'] = 'create_failed';
             $result['msg'] = 'نتیجه ساخت سرویس تست نامشخص است و برای بررسی پشتیبانی ثبت شد؛ دوباره درخواست ندهید.';

@@ -2,12 +2,22 @@
 
 namespace Faoxima\Services\Fulfillment;
 
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use Throwable;
 
 final class InventoryProvisioning
 {
     public static function nmStockConvertInvoiceToPanelService($runtimeManagePanel, $runtimeErrorreport, $runtimeKeyboard, $runtimePdo, $runtimeSetting, $chatId, array $userRow, array $invoice, array $panel, array $product)
     {
+        try {
+            $blocked = ($panel['type'] ?? '') === 'rebecca' && RebeccaAccountClaims::available($runtimePdo);
+        } catch (Throwable) {
+            $blocked = true;
+        }
+        if ($blocked) {
+            sendmessage($chatId, 'تبدیل اشتراک انباری به حساب این پنل در دسترس نیست.', null, 'HTML');
+            return false;
+        }
         $ManagePanel = $runtimeManagePanel; $setting = $runtimeSetting; $errorreport = $runtimeErrorreport; $keyboard = $runtimeKeyboard;
         $price = (float)($product['price_product'] ?? 0);
         if ((float)($userRow['Balance'] ?? 0) < $price && ($userRow['agent'] ?? '') !== 'n2') { sendmessage($chatId, '❌ موجودی کیف پول برای تمدید کافی نیست.', null, 'HTML'); return false; }
@@ -79,6 +89,13 @@ final class InventoryProvisioning
 
     public static function nmStockFallbackForInvoice($runtimePdo, array $invoice, ?array $product = null, $mode = 'panel_fallback')
     {
+        try {
+            if (RebeccaAccountClaims::stagedPanel($runtimePdo, (string) $invoice['Service_location'])) {
+                return false;
+            }
+        } catch (Throwable) {
+            return false;
+        }
         $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'] ?? '', 'select');
         if (!$product) $product = \Faoxima\Services\Fulfillment\Inventory::nmStockProductForInvoice($runtimePdo, $invoice);
         if (is_array($panel) && $panel) {
@@ -138,6 +155,13 @@ final class InventoryProvisioning
 
     public static function nmStockCompleteBuyFromInventory($runtimePdo, $userId, array $userRow, array $panel, array $product, $invoiceId, $usernameAc = '', $chargeBalance = true, $mode = 'national_buy')
     {
+        try {
+            if (($panel['type'] ?? '') === 'rebecca' && RebeccaAccountClaims::available($runtimePdo)) {
+                return false;
+            }
+        } catch (Throwable) {
+            return false;
+        }
         $stock = \Faoxima\Services\Fulfillment\Inventory::nmStockReserveForProduct($runtimePdo, $panel, $product, $userId, $invoiceId, $mode);
         if (!$stock) return false;
         try {

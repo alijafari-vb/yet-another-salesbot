@@ -55,6 +55,9 @@ trait PanelProvisioning
 
     function createUser($name_panel, $code_product, $usernameC, array $Data_Config, $allowRename = false)
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied();
+        }
         $requested = (string) $usernameC;
         $Output = $this->createUserOnce($name_panel, $code_product, $requested, $Data_Config, $requested);
         if (!$allowRename || !$this->isDuplicateUsernameFailure($Output) || !$this->supportsUsernameRename($name_panel)) {

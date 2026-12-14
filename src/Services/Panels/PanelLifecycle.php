@@ -11,6 +11,9 @@ trait PanelLifecycle
 {
     function Revoke_sub($name_panel, $username)
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied();
+        }
         $Output = array();
         $ManagePanel = new ManagePanel();
         $Get_Data_Panel = $this->loadPanel($name_panel, "name_panel");
@@ -166,6 +169,9 @@ trait PanelLifecycle
 
     function RemoveUser($name_panel, $username)
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied();
+        }
         $Output = array();
         $Get_Data_Panel = $this->loadPanel($name_panel, "name_panel");
         if ($Get_Data_Panel['type'] == "marzban") {
@@ -324,6 +330,9 @@ trait PanelLifecycle
 
     function Modifyuser($username, $name_panel, $config = array())
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied(true);
+        }
 
         $Output = array();
         $Get_Data_Panel = $this->loadPanel($name_panel, "name_panel");
@@ -577,6 +586,9 @@ trait PanelLifecycle
 
     function Change_status($username, $name_panel, ?bool $enable = null)
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied();
+        }
         $ManagePanel = new ManagePanel();
         $DataUserOut = $ManagePanel->DataUser($name_panel, $username);
         $Get_Data_Panel = $this->loadPanel($name_panel, "name_panel");
@@ -701,6 +713,9 @@ trait PanelLifecycle
 
     function ResetUserDataUsage($username, $name_panel)
     {
+        if ($this->blocksAliasWriter((string) $name_panel)) {
+            return self::claimDenied(true);
+        }
         $panel = $this->loadPanel($name_panel, "name_panel");
         if ($panel == false) {
             return array(

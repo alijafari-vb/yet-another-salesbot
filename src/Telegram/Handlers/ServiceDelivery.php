@@ -244,8 +244,21 @@ final class ServiceDelivery
                 return;
             }
             $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $nameloc['Service_location'], "select");
-            $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
-            \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyuser', 'id_invoice', $id_invoice);
+            try {
+                $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice(\Faoxima\Core\Database\Db::getDatabaseConnection(), $nameloc);
+                $removed = $claim === null || ((string) $nameloc['id_invoice'] === (string) $id_invoice
+                    && $claim->archiveInvoice($nameloc, 'removebyuser'));
+            } catch (\Throwable) {
+                $removed = false;
+            }
+            if (!$removed) {
+                sendmessage($from_id, 'حذف اشتراک تأیید نشد. از پشتیبانی پیگیری کنید.', null, 'HTML');
+                return;
+            }
+            if ($claim === null) {
+                $ManagePanel->RemoveUser($nameloc['Service_location'], $nameloc['username']);
+                \Faoxima\Core\Database\Db::update('invoice', 'status', 'removebyuser', 'id_invoice', $id_invoice);
+            }
             $tetremove = "ادمین عزیز یک کاربر سرویس خود را پس از پایان حجم یا زمان حدف کرده است
 نام کاربری کانفیک : {$nameloc['username']}";
             if (strlen($setting['Channel_Report'] ?? '') > 0) {

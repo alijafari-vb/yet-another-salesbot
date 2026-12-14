@@ -8,6 +8,7 @@ use Faoxima\Admin\Activity\ActivityActor;
 use Faoxima\Core\Database\SelectCache;
 use Faoxima\Services\Renewal\ReservationStore;
 use PDO;
+use Throwable;
 
 final class SubscriptionCleanup
 {
@@ -74,7 +75,9 @@ final class SubscriptionCleanup
         $token = bin2hex(random_bytes(16));
         $reserved = false;
         try {
-            $reserved = ReservationStore::lockAcquire($pdo, $serviceKey, $token);
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            $reserved = $claim !== null ? ReservationStore::lockAcquireExisting($pdo, $serviceKey, $token)
+                : ReservationStore::lockAcquire($pdo, $serviceKey, $token);
             if (!$reserved) {
                 return 'retry';
             }
@@ -99,7 +102,7 @@ final class SubscriptionCleanup
             $providerScope = hash('sha256', serialize($matchedPanels[0]));
 
             SubscriptionStatus::invalidate($panel, $name, $id);
-            $live = $provider->DataUser($panel, $name, 'links', $id);
+            $live = $claim === null ? $provider->DataUser($panel, $name, 'links', $id) : $claim->invoiceUser($fresh, true);
             if (!is_array($live) || ($live['username'] ?? $name) !== $name) {
                 return 'retry';
             }
@@ -113,7 +116,11 @@ final class SubscriptionCleanup
             }
             $now = time();
             if ((int) ($live['http_code'] ?? 0) === 404) {
-                return $pending === null ? 'skipped' : self::archive($pdo, $fresh, $pending['status']);
+                if ($pending === null || ($claim !== null && !$claim->withInvoiceWriter($fresh,
+                    static fn (array $current): bool => $claim->removeInvoice($current), $token))) {
+                    return 'skipped';
+                }
+                return self::archive($pdo, $fresh, $pending['status']);
             }
             if (($live['status'] ?? '') === 'Unsuccessful' || ($live['paused_by'] ?? '') === 'credit') {
                 return 'retry';
@@ -145,6 +152,11 @@ final class SubscriptionCleanup
                 return 'retry';
             }
             $fresh['notifctions'] = $currentState;
+            if ($claim !== null) {
+                return $claim->withInvoiceWriter($fresh, static function (array $current) use ($pdo, $claim, $status): string {
+                    return $claim->removeInvoice($current) ? self::archive($pdo, $current, $status) : 'retry';
+                }, $token);
+            }
             $removed = $provider->RemoveUser($panel, $name);
             if (($removed['status'] ?? '') !== 'successful') {
                 return 'remove_failed';
@@ -160,6 +172,8 @@ final class SubscriptionCleanup
                 }
             }
             return self::archive($pdo, $fresh, $status);
+        } catch (Throwable) {
+            return 'retry';
         } finally {
             if ($reserved) {
                 ReservationStore::lockRelease($pdo, $serviceKey, $token);

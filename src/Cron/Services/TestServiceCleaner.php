@@ -6,6 +6,7 @@ use Faoxima\Core\Database\Db;
 use Faoxima\Cron\Runtime\CronBatches;
 use Faoxima\Cron\Runtime\CronRuntime;
 use Faoxima\Cron\Runtime\TaskState;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use PDO;
 use Throwable;
 
@@ -61,14 +62,17 @@ final class TestServiceCleaner
         }
         $user = Db::select("user", "*", "id", $invoice['id_user'], "select");
         $GLOBALS['user'] = $user;
-        $state = $this->panel->DataUser($invoice['Service_location'], $invoice['username']);
+        $claim = RebeccaAccountClaims::forInvoice($this->pdo, $invoice);
+        $state = $claim === null ? $this->panel->DataUser($invoice['Service_location'], $invoice['username'])
+            : $claim->invoiceUser($invoice, true);
         if (($state['paused_by'] ?? '') === 'credit') {
             return;
         }
         if (!is_array($state) || empty($state['status'])) {
             return;
         }
-        if (in_array($state['status'], ['active', 'on_hold', "Unsuccessful", "disabled"])) {
+        if (in_array($state['status'], ['active', 'on_hold', 'disabled'], true)
+            || ($state['status'] === 'Unsuccessful' && ($claim === null || ($state['http_code'] ?? null) !== 404))) {
             return;
         }
         try {
@@ -83,11 +87,17 @@ final class TestServiceCleaner
         if (CronRuntime::rx_cron_time_up()) {
             return;
         }
-        $removed = $this->panel->RemoveUser($invoice['Service_location'], $username);
-        if (empty($removed['status']) || $removed['status'] !== 'successful') {
-            return;
+        if ($claim !== null) {
+            if (!$claim->archiveInvoice($invoice, 'disabled')) {
+                return;
+            }
+        } else {
+            $removed = $this->panel->RemoveUser($invoice['Service_location'], $username);
+            if (empty($removed['status']) || $removed['status'] !== 'successful') {
+                return;
+            }
+            Db::update("invoice", "status", "disabled", "id_invoice", $invoice['id_invoice']);
         }
-        Db::update("invoice", "status", "disabled", "id_invoice", $invoice['id_invoice']);
         if (intval($user['status_cron']) != 0) {
             $markup = json_encode([
                 'inline_keyboard' => [
