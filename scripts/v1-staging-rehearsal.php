@@ -52,7 +52,7 @@ function rehearsalEnv(string $work): array
 }
 
 /** All commands are argv arrays. Capture bounded private output and kill the group on interruption. */
-function rehearsalProcess(array $command, string $cwd, array $env, int $seconds): array
+function rehearsalProcess(array $command, string $cwd, array $env, int $seconds, int $stdoutLimit = 131072): array
 {
     $output = tmpfile();
     $errors = tmpfile();
@@ -68,7 +68,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds)
         do {
             $status = proc_get_status($process);
             $stopped = $GLOBALS['v1RehearsalInterrupted'] ?? false;
-            $overflow = fstat($output)['size'] > 131072 || fstat($errors)['size'] > 131072;
+            $overflow = fstat($output)['size'] > $stdoutLimit || fstat($errors)['size'] > 131072;
             $expired = hrtime(true) - $started > $seconds * 1_000_000_000;
             if ($stopped || $overflow || $expired) {
                 return ['exit' => null, 'stdout' => '', 'error' => $stopped ? 'interrupted' : ($overflow ? 'output_limit' : 'timeout'),
@@ -77,7 +77,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds)
             if (!$status['running']) {
                 $active = false;
                 rewind($output);
-                return ['exit' => $status['exitcode'], 'stdout' => stream_get_contents($output, 131072),
+                return ['exit' => $status['exitcode'], 'stdout' => stream_get_contents($output, $stdoutLimit),
                     'error' => null, 'ms' => round((hrtime(true) - $started) / 1e6, 1)];
             }
             usleep(10000);
@@ -114,7 +114,7 @@ function rehearsalArgs(array $arguments): array
             continue;
         }
         [$name, $value] = array_pad(explode('=', $argument, 2), 2, null);
-        rehearsalRequire(in_array($name, ['--candidate', '--schema', '--node', '--chromium', '--playwright'], true)
+        rehearsalRequire(in_array($name, ['--candidate', '--schema', '--node', '--chromium', '--playwright', '--prior-revision'], true)
             && is_string($value) && $value !== '' && !isset($options[substr($name, 2)]), 'invalid_options');
         $options[substr($name, 2)] = $value;
     }
@@ -128,6 +128,10 @@ function rehearsalArgs(array $arguments): array
         'disposable_schema_required');
     rehearsalRequire(!isset($options['candidate']) || preg_match('/\A[0-9a-f]{40}\z/', $options['candidate']) === 1,
         'candidate_sha_required');
+    if (isset($options['prior-revision'])) {
+        rehearsalRequire($options['rollback-only'], 'invalid_options');
+        rehearsalRequire($options['prior-revision'] === V1_PRIOR_REVISION, 'rollback_prior_revision_not_admitted');
+    }
     if ($options['execute']) {
         rehearsalRequire(isset($options['candidate']) && isset($options['schema']), 'explicit_candidate_and_schema_required');
     }
@@ -592,7 +596,8 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                     'code' => 'rollback_controller_trigger_grant_unavailable'];
             } else {
                 [$report['checks'][$active], $report['installed_rollback']] =
-                    rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts);
+                    rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts,
+                        $report['prior_revision_evidence']);
             }
             unset($active);
         }
@@ -654,6 +659,7 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   The empty faoxima_rel_045_v1_staging_rehearsal anchor is also supported.
   Add --installation-only to check just installation and explicit optional setup.
   Add --rollback-only with --schema=faoxima_rel_047_installed_v1_rollback to exercise signed rollback.
+  Add --prior-revision=11f3399cb6561b5e3c7787a46c18169b579d884d to verify prior code in a full checkout.
   Add --authenticated-only with --schema=faoxima_rel_048_installed_auth_workflow for the signed login and protected paths.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
   Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
@@ -675,10 +681,11 @@ try {
     $report['mode'] = $options['execute'] ? 'execute' : 'plan';
     $report['profile'] = $options['installed-only'] ? 'installed_only' : ($options['installation-only'] ? 'installation_only' : 'full');
     if ($options['rollback-only']) {
-        $report['format'] = 'yasb-v1-staging-rehearsal-v3';
+        $report['format'] = 'yasb-v1-staging-rehearsal-v5';
         $report['profile'] = 'rollback_only';
         $report['checks']['installed_rollback'] = $report['checks']['installation'];
         $report['installed_rollback'] = null;
+        $report['prior_revision_evidence'] = ['requested' => $options['prior-revision'] ?? null, 'state' => 'not_run', 'code' => 'not_run'];
     }
     if ($options['authenticated-only']) {
         $report['format'] = 'yasb-v1-staging-rehearsal-v4';

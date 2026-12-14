@@ -374,6 +374,68 @@ try {
             && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
             'Reject a successful rollback report with missing, partial or contradictory evidence.');
     }
+    $priorProof = [
+        'requested' => $rollback['installed_rollback']['prior_revision'], 'state' => 'verified', 'code' => 'verified',
+        'tree_sha' => '3a2742841827e5000479d40f18598f3ed30bf02e',
+        'manifest_sha256' => '852ba72f7e615ca73120c11304853dffb5d847ca082c9059a6bf8ea2cb0fc8c4',
+        'archive_sha256' => str_repeat('b', 64), 'archive_bytes' => 3635147, 'files_verified' => 1967,
+        'archive_ms' => 654.3, 'compatibility_ms' => 173.0,
+    ];
+    $v5 = $rollback;
+    $v5['format'] = 'yasb-v1-staging-rehearsal-v5';
+    $v5['installed_rollback']['authenticated_entrypoint'] = '/api/miniapp.php';
+    $v5['prior_revision_evidence'] = $priorProof + ['private_path' => 'SECRET_DIAGNOSTIC'];
+    $v5['checks']['installed_rollback']['code'] = 'verified';
+    $v5['cleanup'] += ['databases_removed' => 2, 'accounts_removed' => 3];
+    $v5Shallow = $v5;
+    $v5Shallow['installed_rollback'] = $partial['installed_rollback'] + ['authenticated_entrypoint' => '/api/miniapp.php'];
+    $v5Shallow['checks']['installed_rollback'] = $partial['checks']['installed_rollback'] + ['code' => 'rollback_prior_checkout_shallow'];
+    $v5Shallow['prior_revision_evidence'] = ['requested' => $priorProof['requested'], 'state' => 'unavailable',
+        'code' => 'rollback_prior_checkout_shallow'];
+    $v5Unselected = $v5Shallow;
+    $v5Unselected['prior_revision_evidence']['requested'] = null;
+    $v5Unselected['prior_revision_evidence']['code'] = $v5Unselected['checks']['installed_rollback']['code'] = 'rollback_prior_revision_not_selected';
+    $v5Missing = $v5Shallow;
+    $v5Missing['prior_revision_evidence']['code'] = $v5Missing['checks']['installed_rollback']['code'] = 'rollback_prior_revision_missing';
+    $v5Restricted = $v5Shallow;
+    $v5Restricted['engine'] = ['family' => 'mysql'];
+    $v5Restricted['installed_rollback'] = null;
+    $v5Restricted['prior_revision_evidence'] = ['requested' => $priorProof['requested'], 'state' => 'not_run', 'code' => 'not_run'];
+    $v5Restricted['checks']['installed_rollback']['code'] = 'rollback_mysql_trigger_privilege_1419';
+    $v5Restricted['cleanup'] = ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 2];
+    foreach ([$v5, $v5Shallow, $v5Unselected, $v5Missing, $v5Restricted] as $supplied) {
+        releaseEvidenceWrite($planFile, json_encode($supplied, JSON_THROW_ON_ERROR));
+        [$exit, $withPrior, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        $view = json_decode($withPrior, true, 12, JSON_THROW_ON_ERROR)['operator_checklist'];
+        $observation = $view['supplied_staging_rehearsal'];
+        $expectedPrior = $supplied['prior_revision_evidence'];
+        unset($expectedPrior['private_path']);
+        releaseEvidenceAssert($exit === 0 && $error === '' && $observation['prior_revision_evidence'] == $expectedPrior
+            && ($observation['installed_rollback']['code_rollback'] ?? null) === ($supplied['installed_rollback']['code_rollback'] ?? null)
+            && ($supplied['checks']['installed_rollback']['state'] === 'passed'
+                || $observation['checks']['installed_rollback']['code'] === $supplied['checks']['installed_rollback']['code'])
+            && $observation['provenance'] === 'unverified_operator_input' && $view['target'] === $checklist['target']
+            && !str_contains($withPrior, 'SECRET_DIAGNOSTIC'), 'Accept bounded V5 evidence without changing target gates.');
+    }
+    $contradictions = [
+        array_replace($v5, ['prior_revision_evidence' => null]),
+        array_replace($v5, ['prior_revision_evidence' => $v5Shallow['prior_revision_evidence']]),
+        array_replace($v5, ['installed_rollback' => $rollback['installed_rollback']]),
+        array_replace($v5, ['cleanup' => $v5Restricted['cleanup']]),
+        array_replace($v5Shallow, ['prior_revision_evidence' => $v5Unselected['prior_revision_evidence']]),
+        array_replace($v5Restricted, ['engine' => ['family' => 'mariadb']]),
+    ];
+    foreach (['requested' => null, 'tree_sha' => str_repeat('1', 40), 'manifest_sha256' => str_repeat('1', 64),
+        'archive_sha256' => 'invalid', 'archive_bytes' => 16777217, 'files_verified' => 1966, 'compatibility_ms' => -1] as $field => $value) {
+        $contradictions[] = array_replace($v5, ['prior_revision_evidence' => array_replace($priorProof, [$field => $value])]);
+    }
+    foreach ($contradictions as $invalidPrior) {
+        releaseEvidenceWrite($planFile, json_encode($invalidPrior, JSON_THROW_ON_ERROR));
+        [$exit, $invalid, $error] = releaseEvidenceCli($work, 'release-readiness.php', $stagingArgs, [], $planFile);
+        releaseEvidenceAssert($exit === 2 && $error === ''
+            && json_decode($invalid, true, 12, JSON_THROW_ON_ERROR)['code'] === 'invalid_staging_rehearsal',
+            'Reject contradictory V5 rollback provenance or cleanup claims.');
+    }
     $auth = $installed;
     $auth['format'] = 'yasb-v1-staging-rehearsal-v4';
     $auth['profile'] = 'authenticated_only';
