@@ -17,6 +17,7 @@ const { testPurchaseReview } = require('./exp-027-purchase-review.cjs');
 const { testServiceDetailEvidence } = require('./exp-038-service-detail-evidence.cjs');
 const { testSubscriptionTimeEvidence } = require('./exp-040-subscription-time-evidence.cjs');
 const { testCustomerJourney } = require('./exp-043-customer-journey.cjs');
+const { testResumedPaymentJourney } = require('./exp-044-resumed-payment-journey.cjs');
 
 // Keep the admitted detail/action suite's fixed Rebecca time vector positive when it
 // intercepts the HTTP response itself. EXP-040 exercises the real absence contract separately.
@@ -361,13 +362,13 @@ const server = createServer(async (request, response) => {
             payload = { pending: [{ order_id: 'tracking-order', status: 'manual_review', amount: 10000, method_label: 'درگاه آزمایشی' }] };
         } else if (action === 'payment_status') {
             if (data.order_id === 'focus-pending') {
-                payload = { payment_status: 'pending', order_id: data.order_id, method: 'plisio' };
+                payload = { payment_status: 'pending', order_id: data.order_id, method: 'plisio', flow: 'recharge' };
             } else if (data.order_id === 'focus-outcome') {
-                payload = { payment_status: 'reject', order_id: data.order_id, method: 'plisio' };
+                payload = { payment_status: 'reject', order_id: data.order_id, method: 'plisio', flow: 'recharge' };
             } else if (data.order_id === 'failed-gateway-order') {
                 const statusChecks = calls.filter(call => call.action === 'payment_status' && call.data.order_id === data.order_id).length;
                 payload = { payment_status: statusChecks === 1 ? 'pending' : 'reject', order_id: data.order_id,
-                    method: 'plisio', reason: paymentFailureReason };
+                    method: 'plisio', flow: 'recharge', reason: paymentFailureReason };
             } else {
                 payload = { payment_status: 'manual_review', operation_status: 'manual_review', order_id: data.order_id, method: 'plisio' };
             }
@@ -1548,6 +1549,10 @@ async function captureExperience(browser, origin, folder) {
     const origin = `http://127.0.0.1:${server.address().port}`;
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN } : {});
     try {
+        if (process.env.EXP044_RESUME_ONLY) {
+            await testResumedPaymentJourney(browser, origin, process.env.EXP044_RESUME_ONLY === 'baseline');
+            return;
+        }
         if (process.env.EXP043_JOURNEY_ONLY) {
             await testCustomerJourney(browser, origin, process.env.EXP043_JOURNEY_ONLY === 'baseline');
             return;
@@ -1796,6 +1801,7 @@ async function captureExperience(browser, origin, folder) {
         await testTrialReadContext(browser, origin, calls);
         await testPurchaseReview(browser, origin);
         await testCustomerJourney(browser, origin);
+        await testResumedPaymentJourney(browser, origin);
         if (process.env.MINIAPP_TEST_SCREENSHOTS) await captureExperience(browser, origin, process.env.MINIAPP_TEST_SCREENSHOTS);
     } finally {
         await browser.close();
