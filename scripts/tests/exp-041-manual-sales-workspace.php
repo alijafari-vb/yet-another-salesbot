@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSalesPeople as People;
 use Faoxima\Admin\Security\WebAccess;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\PanelAccess;
@@ -122,9 +123,8 @@ function workspaceCheck(bool $valid, string $message): void
 function workspaceDb(): WorkspaceFixtureDb
 {
     $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
-    $database = 'faoxima_exp_041_manual_sales_workspace';
-    workspaceCheck(preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=\d+;)?dbname=' . $database . '(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn) === 1,
-        'Use an isolated, empty loopback database named ' . $database . ' (an optional lowercase suffix is supported)');
+    workspaceCheck(preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=\d+;)?dbname=faoxima_(?:exp_041_manual_sales_workspace|plat_033_person_order_workflow)(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn) === 1,
+        'Use an isolated, empty loopback manual sales or PLAT-033 fixture database');
     return new WorkspaceFixtureDb($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '',
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 }
@@ -150,17 +150,22 @@ if (PHP_SAPI === 'cli-server') {
             http_response_code(204);
             break;
         case '/panel/manual_sales.php':
+        case '/panel/manual_sales_people.php':
             $GLOBALS['fixtureProviderCalls'] = [];
             $started = hrtime(true);
             register_shutdown_function(static function () use ($root, $started): void {
                 $sql = $GLOBALS['pdo']->sql ?? [];
+                $identityReads = array_filter($sql, static fn (string $query): bool => str_contains($query, 'AS debtor_state'));
+                $sql = array_values(array_diff_key($sql, $identityReads));
+                $schemaWrites = array_filter($sql, static fn (string $query): bool => preg_match('/\A(?:CREATE|ALTER|DROP)\b/i', trim($query)) === 1);
                 file_put_contents($root . '/fixture-last.json', json_encode([
                     'sql' => array_map('sha1', $sql),
                     'reads' => count(array_filter($sql, static fn (string $query): bool => str_starts_with($query, 'SELECT '))),
+                    'identityReads' => count($identityReads), 'schemaWrites' => count($schemaWrites),
                     'provider' => $GLOBALS['fixtureProviderCalls'], 'milliseconds' => (hrtime(true) - $started) / 1e6,
                 ], JSON_THROW_ON_ERROR));
             });
-            require $root . '/panel/manual_sales.php';
+            require $root . $path;
             break;
         case '/fixture-last.json':
             header('Content-Type: application/json');
@@ -245,7 +250,7 @@ function workspaceServe(string $root, string $source, array $accounts): array
     foreach (['css', 'js', 'fonts', 'logo', 'lib'] as $entry) {
         workspaceCheck(symlink($source . '/panel/' . $entry, $root . '/panel/' . $entry), 'Cannot stage panel/' . $entry);
     }
-    foreach (['manual_sales.php', 'header.php'] as $entry) {
+    foreach (['manual_sales.php', 'manual_sales_people.php', 'header.php'] as $entry) {
         workspaceCheck(copy($source . '/panel/' . $entry, $root . '/panel/' . $entry), 'Cannot stage panel/' . $entry);
     }
     file_put_contents($root . '/config.php', "<?php\n\$pdo = workspaceDb();\n\$adminnumber = '101';\n");
@@ -316,6 +321,8 @@ function workspaceNative(string $url, PDO $pdo): void
     [$status, $body] = workspaceRequest($url, $path . '?order=' . MANUAL_KNOWN, $cookie);
     workspaceCheck($status === 200 && str_contains($body, MANUAL_PROVIDER) && str_contains($body, '&lt;img&gt;'), 'Known ID or escaped financial note missing');
     workspaceCheck(str_contains($body, 'پرداخت‌نشده') && str_contains($body, 'تحویل تأییدشده'), 'Financial and operation states must be distinct');
+    workspaceCheck(str_contains($body, 'شواهد دفتر اشخاص در دسترس نیست') && !str_contains($body, 'assign=debtor'),
+        'The optional person ledger cannot remove existing order controls or offer unready assignment');
     preg_match('/name="_csrf" value="([^"]+)"/', $body, $csrf);
     workspaceCheck(isset($csrf[1]), 'Missing CSRF field');
     [$status, $body] = workspaceRequest($url, $path . '?order=' . MANUAL_KNOWN . '&events=1', $cookie, fault: 'history');
@@ -357,6 +364,7 @@ function workspaceLedgerDelete(string $url, PDO $pdo, string $fixture): void
     echo "Ledger-only deletion preserved the fixture provider account and its ordinary invoice.\n";
 }
 
+if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) return;
 $pdo = workspaceDb();
 $accounts = workspaceSeed($pdo);
 $root = sys_get_temp_dir() . '/yasb-exp041-' . bin2hex(random_bytes(6));
@@ -365,9 +373,16 @@ $servers = [];
 try {
     [$servers[], $url] = workspaceServe($root . '/candidate', dirname(__DIR__, 2), $accounts);
     workspaceNative($url, $pdo);
-    if (in_array('--browser', $argv, true)) {
+    if (in_array('--browser', $argv, true) || in_array('--serve', $argv, true)) {
         $base = getenv('FAOXIMA_MANUAL_BASE') ?: throw new RuntimeException('Set FAOXIMA_MANUAL_BASE to the pinned base checkout');
         [$servers[], $baseUrl] = workspaceServe($root . '/base', $base, $accounts);
+        People::install($pdo);
+        if (in_array('--serve', $argv, true)) {
+            printf("PLAT033_MANUAL_URL=%s\nPLAT033_BASE_URL=%s\n", $url, $baseUrl);
+            fflush(STDOUT);
+            for ($i = 0; $i < 3000; $i++) usleep(100000);
+            return;
+        }
         $browser = proc_open(['node', __DIR__ . '/exp-041-manual-sales-workspace.cjs', $url, $baseUrl],
             [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
         workspaceCheck(is_resource($browser) && proc_close($browser) === 0, 'Browser suite failed');

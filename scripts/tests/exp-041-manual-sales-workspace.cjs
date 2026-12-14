@@ -170,7 +170,10 @@ async function readParity(browser) {
                 for (const i of pass % 2 ? [1, 0] : [0, 1]) {
                     const host = [baseline, candidate][i];
                     await visit(pages[i], host, path);
-                    const {milliseconds, ...result} = await trace(pages[i], host);
+                    const {milliseconds, identityReads, schemaWrites, ...result} = await trace(pages[i], host);
+                    const detail = path === '?subscription=' + known || path.startsWith('?order=' + known);
+                    assert.equal(identityReads, i === 1 && detail ? 1 : 0, 'Only exact candidate detail adds one person read');
+                    assert.equal(schemaWrites, 0, 'No request DDL');
                     if (pass) times[i].push(milliseconds);
                     traces[i] = {...result, sql: result.sql.sort()};
                 }
@@ -180,7 +183,7 @@ async function readParity(browser) {
             }
         }
         const medians = times.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(2));
-        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same SQL workload and provider sequence; SELECT counts ${counts}; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
+        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same legacy SQL and provider sequence, one additional person read on exact detail; legacy SELECT counts ${counts}; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
     } finally {
         await Promise.all(pages.map(page => page.context().close()));
     }
@@ -245,6 +248,8 @@ async function journey(browser, origin, revised) {
         assert.equal(current(page, 'from_order'), sub);
         await expect(page.locator('#subscription-url')).toHaveValue('https://manual-fixture.invalid/' + name);
         await expect(page.locator('main')).toContainText('۳۴,۰۰۰');
+        await expect(page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'})).toHaveCount(revised ? 1 : 0);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
 
         await page.locator(`a[href*="tab=renew"][href*="subscription=${sub}"]`).click();
         assert.equal(current(page, 'subscription'), sub);
@@ -256,6 +261,7 @@ async function journey(browser, origin, revised) {
         assert.equal((await postForm(page, 'submit', wire)).status(), 303);
         assert.equal(current(page, 'subscription'), sub);
         assert.notEqual(current(page, 'from_order'), sub);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
 
         await visit(page, origin, '?tab=attach');
         await field(form(page, 'lookup'), 'q').fill(name);
@@ -271,6 +277,7 @@ async function journey(browser, origin, revised) {
         const debt = current(page, 'order');
         assert.match(debt, /^[0-9a-f]{16}$/);
         assert.notEqual(debt, sub);
+        await expect(page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'})).toHaveCount(revised ? 1 : 0);
         await field(form(page, 'payment'), 'reason').fill(reason);
         assert.equal((await postForm(page, 'payment', wire)).status(), 303);
         await expect(page.locator('main')).toContainText(reason);
@@ -304,6 +311,84 @@ async function journey(browser, origin, revised) {
     } finally {
         await page.context().close();
     }
+}
+
+async function personJourney(browser) {
+    const page = await fixturePage(browser, candidate, {width: 320, role: 'admin'});
+    const currentName = 'شخص فعلی مرورگر';
+    const debtorName = 'بدهکار تاریخی مرورگر';
+    const submit = async name => {
+        await Promise.all([page.waitForNavigation(), page.getByRole('button', {name, exact: true}).click()]);
+    };
+    const create = async name => {
+        await page.getByRole('textbox', {name: 'نام شخص', exact: true}).fill(name);
+        await submit('بازبینی ایجاد شخص');
+        await expect(page.getByRole('heading', {level: 1})).toBeFocused();
+        await submit('تأیید ایجاد شخص');
+        const id = current(page, 'selected');
+        assert.match(id, /^[0-9a-f]{16}$/);
+        await expect(page.getByRole('status')).toContainText('شخص ایجاد شد');
+        await expect(page.locator('select[name="person"]')).toHaveValue(id);
+        return id;
+    };
+    const bind = async (label, destination, id) => {
+        await submit('بازبینی انتساب');
+        await expect(page.getByRole('heading', {level: 1})).toBeFocused();
+        await fits(page);
+        await submit(label);
+        assert.equal(current(page, destination), id);
+        await expect(page.getByRole('status')).toContainText('انتساب ثبت شد');
+    };
+    try {
+        await visit(page, candidate, '?subscription=' + known);
+        await page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'}).click();
+        await expect(page.getByRole('heading', {name: 'انتخاب شخص برای اشتراک'})).toBeFocused();
+        const id = await create(currentName);
+        await bind('تأیید اتصال اولیهٔ اشتراک', 'subscription', known);
+        await page.getByRole('link', {name: currentName, exact: true}).click();
+        assert.equal(current(page, 'person'), id);
+        await expect(page.getByRole('region', {name: 'اتصال‌های جاری اشتراک'})).toContainText(known);
+        await page.getByRole('link', {name: 'انتخاب اشتراک از دفتر دستی'}).click();
+        await page.locator(`main a[href*="subscription=${free}"]`).click();
+        await page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'}).click();
+        await page.getByRole('textbox', {name: 'جست‌وجو با نام یا شناسهٔ شخص'}).fill(id);
+        await submit('جست‌وجو');
+        await page.locator('select[name="person"]').selectOption(id);
+        await bind('تأیید اتصال اولیهٔ اشتراک', 'subscription', free);
+        await page.getByRole('link', {name: currentName, exact: true}).click();
+        let subscriptions = page.getByRole('region', {name: 'اتصال‌های جاری اشتراک'});
+        await expect(subscriptions).toContainText(free);
+        await subscriptions.locator(`a[href*="subscription=${known}"]`).click();
+        await page.locator(`main a[href*="order=${known}"][href*="from=sub"]`).click();
+        await expect(page.getByRole('region', {name: 'اتصال اشتراک و بدهکار تاریخی'})).toContainText('بدون بدهکار ثبت‌شده');
+        await page.getByRole('link', {name: 'انتخاب بدهکار تاریخی سفارش'}).click();
+        const debtor = await create(debtorName);
+        assert.notEqual(debtor, id);
+        await bind('تأیید ثبت بدهکار تاریخی سفارش', 'order', known);
+        await expect(page.getByRole('link', {name: currentName, exact: true})).toHaveAttribute('href', 'manual_sales_people.php?person=' + id);
+        await page.getByRole('link', {name: debtorName, exact: true}).click();
+        assert.equal(current(page, 'person'), debtor);
+        assert.equal(current(page, 'order'), known);
+        await expect(page.locator('main')).toContainText('مانده دارد');
+        await page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'}).click();
+        const payment = form(page, 'payment');
+        await field(payment, 'reason').fill('تسویهٔ آزمایشی پرونده');
+        await payment.getByRole('button').click();
+        await expect(page.locator('#financial-history')).toContainText('تسویهٔ آزمایشی پرونده');
+        await page.getByRole('link', {name: debtorName, exact: true}).click();
+        assert.equal(current(page, 'person'), debtor);
+        await expect(page.locator('main')).toContainText('دریافت ثبت‌شده');
+        await page.getByRole('link', {name: 'پروندهٔ شخص', exact: true}).click();
+        await expect(page.locator('main')).toContainText('۱۲۰٬۰۰۰');
+        await page.getByRole('region', {name: 'سفارش‌های دارای بدهکار تاریخی'}).locator(`a[href*="order=${known}"]`).click();
+        await page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'}).click();
+        await field(form(page, 'payment'), 'reason').fill('ابطال آزمایشی پرونده');
+        await form(page, 'payment').getByRole('button').click();
+        await page.getByRole('link', {name: debtorName, exact: true}).click();
+        await expect(page.locator('main')).toContainText('مانده دارد');
+        await fits(page);
+        console.log('PLAT-033 Chromium: two independent subscription bindings, distinct historical debtor, exact order settlement/reversal and dossier return.');
+    } finally { await page.context().close(); }
 }
 
 async function lookupTarget(browser) {
@@ -344,6 +429,7 @@ async function lookupTarget(browser) {
         const after = await journey(browser, candidate, true);
         assert.deepEqual(after, before, 'Existing form and redirect wire shapes must match baseline');
         await lookupTarget(browser);
+        await personJourney(browser);
         console.log(`EXP-041 Chromium ${browser.version()}: four layouts, keyboard, role/CSRF parity, errors, duplicate-name target and ${after.length} identical POST/redirect shapes across sale, renewal, debt, payment, amount and delete.`);
     } finally {
         await browser.close();
