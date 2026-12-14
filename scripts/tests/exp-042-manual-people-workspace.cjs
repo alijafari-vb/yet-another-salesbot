@@ -66,6 +66,7 @@ async function responsive(browser, width, dir, theme) {
         await page.keyboard.press('Enter');
         await expect(page.getByRole('heading', {name: 'پروندهٔ شخص'})).toBeFocused();
         await expect(page.locator('main')).toContainText('۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۳۰');
+        await expect(page.getByRole('link', {name: /۲ سفارش نیازمند بررسی تسویه/})).toHaveAttribute('href', '#orders-title');
         await expect(page.locator('main img')).toHaveCount(0);
         await fits(page);
         await page.locator(`main a[href*="order=${orderA}"]`).click();
@@ -76,6 +77,8 @@ async function responsive(browser, width, dir, theme) {
         await expect(links.locator(`a[href="manual_sales_people.php?person=${alice}"]`)).toHaveCount(1);
         await expect(links.locator(`a[href="manual_sales_people.php?person=${bob}&order=${orderA}"]`)).toHaveCount(1);
         await expect(page.locator('main')).toContainText('۱۸,۴۴۶,۷۴۴,۰۷۳,۷۰۹,۵۵۱,۶۱۵');
+        await expect(page.getByRole('heading', {name: 'تسویه نیازمند بررسی'})).toHaveCount(1);
+        await expect(page.locator('main form:has([name="_action"][value="payment"]), main form:has([name="_action"][value="amount"])')).toHaveCount(0);
         await fits(page);
     } finally { await page.context().close(); }
 }
@@ -133,10 +136,20 @@ async function views(browser) {
         await page.locator(`main a[href*="order=${free}"]`).click();
         await expect(page.locator('main')).toContainText('تسویهٔ بدون دریافت');
 
+        await visit(page, '?person=' + bob);
+        const csrf = await forms(page, 'subscription').locator('[name="_csrf"]').inputValue();
         await page.goto(origin + '/panel/manual_sales.php?order=' + orderA);
         await expect(page.locator('#order-title')).toContainText('فروش دستی');
-        await expect(page.locator('main form').filter({has: page.locator('[name="_action"][value="payment"]')})).toHaveCount(1);
-        // Keep the existing settlement action contract. This person workspace never executes it.
+        await expect(page.getByRole('heading', {name: 'تسویه نیازمند بررسی'})).toHaveCount(1);
+        for (const fields of [{_action: 'payment', state: 'paid'}, {_action: 'amount', amount: '500'}]) {
+            const denied = await page.context().request.post(origin + '/panel/manual_sales.php?order=' + orderA, {
+                form: {_csrf: csrf, revision: '0', reason: 'Synthetic refusal', ...fields}, headers: {Origin: origin}, maxRedirects: 0,
+            });
+            assert.equal(denied.status(), 200);
+            assert.match(await denied.text(), /role="alert"[^>]*>\s*<p>مبلغ ثبت‌شده در دفتر فعلی قابل تسویه یا اصلاح نیست/);
+        }
+        await page.reload();
+        await expect(page.locator('#financial-history')).toContainText('سابقه‌ای ثبت نشده است');
         await expect(page.getByRole('link', {name: 'اشخاص فروش دستی', exact: true})).toHaveAttribute('href', 'manual_sales_people.php');
         await page.getByRole('link', {name: 'اشخاص فروش دستی', exact: true}).click();
         await expect(page.getByRole('heading', {level: 1})).toHaveText('اشخاص فروش دستی');

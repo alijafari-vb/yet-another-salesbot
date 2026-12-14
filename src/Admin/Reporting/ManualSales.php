@@ -15,6 +15,7 @@ final class ManualSales
 {
     public const INVOICE_TYPE = 'admin_manual_sale'; // Legacy sales only.
     public const MAX_PRICE = 999999999999;
+    public const AMOUNT_REVIEW_REQUIRED = 'مبلغ ثبت‌شده در دفتر فعلی قابل تسویه یا اصلاح نیست. سوابق مالی را بررسی کنید.';
     public const SORTS = ['recent', 'name', 'name_desc', 'debt', 'debt_asc', 'quota', 'quota_desc'];
     public const ORDER_SORTS = ['recent', 'name', 'name_desc', 'amount', 'amount_asc', 'status', 'status_desc'];
     public const FILTERS = ['all' => 'همهٔ سفارش‌ها', 'unpaid' => 'پرداخت‌نشده‌ها', 'paid' => 'پرداخت‌شده‌ها',
@@ -246,7 +247,7 @@ final class ManualSales
     public static function status(array $order): string
     {
         return $order['state'] === 'delivered'
-            ? ($order['paid_at'] === null ? 'پرداخت‌نشده' : ((int) $order['amount'] === 0 ? 'رایگان' : 'پرداخت‌شده'))
+            ? ($order['paid_at'] === null ? 'پرداخت‌نشده' : (self::settlementAmount($order['amount']) === 0 ? 'رایگان' : 'پرداخت‌شده'))
             : (self::ORDER_STATES[$order['state']] ?? 'نامشخص');
     }
 
@@ -309,15 +310,36 @@ final class ManualSales
         return preg_match('/\A[a-z0-9][a-z0-9_-]{1,30}[a-z0-9]\z/', $input) ? $input : null;
     }
 
+    /** Native PDO returns either an exact integer or decimal text for the unsigned ledger column. */
+    public static function settlementAmount(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value < 0 ? null : $value;
+        }
+        $max = (string) PHP_INT_MAX;
+        if (!is_string($value) || strlen($value) > strlen($max)
+            || preg_match('/\A(?:0|[1-9][0-9]*)\z/', $value) !== 1
+            || (strlen($value) === strlen($max) && strcmp($value, $max) > 0)) {
+            return null;
+        }
+        return (int) $value;
+    }
+
+    public static function needsSettlementReview(array $order): bool
+    {
+        return $order['state'] === 'delivered' && self::settlementAmount($order['amount']) === null;
+    }
+
     public static function changePayment(PDO $pdo, string $id, string $admin, int $revision, bool $paid, string $reason = ''): array
     {
         $reason = self::reason($reason, !$paid);
         return Store::tx($pdo, static function () use ($pdo, $id, $admin, $revision, $paid, $reason): array {
             $row = self::editable($pdo, $id, $revision);
-            if ((int) $row['amount'] === 0 || $paid === ($row['paid_at'] !== null)) {
+            $amount = self::settlementAmount($row['amount']) ?? throw new InvalidArgumentException(self::AMOUNT_REVIEW_REQUIRED);
+            if ($amount === 0 || $paid === ($row['paid_at'] !== null)) {
                 return $row;
             }
-            self::writePayment($pdo, $id, $admin, $revision + 1, (int) $row['amount'], time(), $paid,
+            self::writePayment($pdo, $id, $admin, $revision + 1, $amount, time(), $paid,
                 $reason !== '' ? $reason : 'ثبت دریافت وجه');
             return self::find($pdo, $id);
         });
@@ -331,7 +353,7 @@ final class ManualSales
         }
         return Store::tx($pdo, static function () use ($pdo, $id, $admin, $revision, $amount, $reason): array {
             $row = self::editable($pdo, $id, $revision);
-            $old = (int) $row['amount'];
+            $old = self::settlementAmount($row['amount']) ?? throw new InvalidArgumentException(self::AMOUNT_REVIEW_REQUIRED);
             if ($amount === $old) {
                 return $row;
             }
@@ -414,8 +436,16 @@ final class ManualSales
 
     public static function writePayment(PDO $pdo, string $id, string $admin, int $revision, int $amount, int $now, bool $paid, string $reason): void
     {
-        $pdo->prepare('INSERT INTO admin_manual_sale_payment (sale_id, revision, actor_id, occurred_at, action, amount, reason)
-            VALUES (?,?,?,?,?,?,?)')->execute([$id, $revision, $admin, $now, $paid ? 'received' : 'reversed', $paid ? $amount : -$amount, $reason]);
+        if ($amount < 0) {
+            throw new InvalidArgumentException(self::AMOUNT_REVIEW_REQUIRED);
+        }
+        // Finalization can also call this writer. Compare the stored amount as text to avoid a rounded SQL numeric comparison.
+        $receipt = $pdo->prepare('INSERT INTO admin_manual_sale_payment (sale_id, revision, actor_id, occurred_at, action, amount, reason)
+            SELECT id, ?, ?, ?, ?, ?, ? FROM admin_manual_sale WHERE id=? AND CAST(amount AS CHAR)=?');
+        if (!$receipt->execute([$revision, $admin, $now, $paid ? 'received' : 'reversed', $paid ? $amount : -$amount,
+            $reason, $id, (string) $amount]) || $receipt->rowCount() !== 1) {
+            throw new InvalidArgumentException(self::AMOUNT_REVIEW_REQUIRED);
+        }
         $pdo->prepare('UPDATE admin_manual_sale SET paid_at=?, payment_revision=? WHERE id=?')->execute([$paid ? $now : null, $revision, $id]);
     }
 
@@ -426,7 +456,7 @@ final class ManualSales
             SELECT revision, actor_id, occurred_at, action, amount, reason, NULL AS old_amount, NULL AS new_amount
                 FROM admin_manual_sale_payment WHERE sale_id=?
             UNION ALL
-            SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS SIGNED)-CAST(old_amount AS SIGNED), reason, old_amount, new_amount
+            SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS DECIMAL(20,0))-CAST(old_amount AS DECIMAL(20,0)), reason, old_amount, new_amount
                 FROM admin_manual_sale_price WHERE sale_id=?
             ) events ORDER BY revision DESC LIMIT 9 OFFSET $offset");
         $query->execute([$id, $id]);

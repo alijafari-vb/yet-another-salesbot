@@ -424,6 +424,9 @@ $title = match (true) {
                 <div><dt>مبلغ سفارش</dt><dd><?= $order['amount'] !== null ? $amount($order['amount']) : 'نامشخص' ?></dd></div>
                 <div><dt>وضعیت پرداخت سفارش منبع</dt><dd><?= $payment($order) ?></dd></div>
             </dl>
+            <?php if (ManualSales::needsSettlementReview($order)): ?>
+                <p class="aw-notice"><?= $e(ManualSales::AMOUNT_REVIEW_REQUIRED) ?></p>
+            <?php endif; ?>
             <?php if ($canOpenOrder($order)): ?><p><a class="btn btn-outline" href="<?= $e($legacy(['order' => $order['order_id']])) ?>">مشاهدهٔ سفارش و سوابق مالی</a></p><?php endif; ?>
         </section>
     <?php elseif ($person !== null): ?>
@@ -432,6 +435,9 @@ $title = match (true) {
             <p>شناسهٔ شخص <bdi><?= $e($personId) ?></bdi></p>
             <h3>جمع سفارش‌های فعال با بدهکار ثبت‌شده</h3>
             <?php $totals($person['active']); ?>
+            <?php if ($person['settlement_review_orders'] > 0): ?>
+                <p class="aw-notice"><a href="#orders-title"><?= $number($person['settlement_review_orders']) ?> سفارش نیازمند بررسی تسویه</a></p>
+            <?php endif; ?>
         </section>
         <div class="aw-report-grid">
             <form method="post" action="<?= $e($url(['person' => $personId])) ?>" class="aw-card aw-form" aria-labelledby="link-title">
@@ -470,6 +476,7 @@ $title = match (true) {
                 <ul><?php foreach (array_slice($orders, 0, $size) as $row): ?>
                     <li><a href="<?= $e($url(['person' => $personId, 'order' => $row['order_id']])) ?>">سفارش <bdi><?= $e($row['order_id']) ?></bdi></a>
                         · <?= $labels[$row['evidence']] ?? $payment($row) ?>
+                        <?php if (ManualSales::needsSettlementReview($row)): ?> · تسویه نیازمند بررسی<?php endif; ?>
                         <?php if ($row['amount'] !== null): ?> · <?= $amount($row['amount']) ?><?php endif; ?></li>
                 <?php endforeach; ?></ul>
             <?php endif; ?>
