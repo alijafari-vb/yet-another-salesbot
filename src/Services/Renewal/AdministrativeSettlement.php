@@ -5,6 +5,9 @@ namespace Faoxima\Services\Renewal;
 use PDO;
 use Throwable;
 use Exception;
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Services\Fulfillment\SubscriptionRefunds;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 
 final class AdministrativeSettlement
 {
@@ -47,15 +50,43 @@ final class AdministrativeSettlement
         ];
     }
 
-    public static function arFinalizeOperation($runtimePdo, string $opId): array
+    public static function arFinalizeOperation($runtimePdo, string $opId, ?string $heldLease = null): array
     {
         $pdo = $runtimePdo;
-        if (!($pdo instanceof PDO) || !\Faoxima\Services\Renewal\ReservationStore::ensureSchema($runtimePdo)) {
-            return ['status' => 'pending', 'notify' => 'none'];
+        $pending = ['status' => 'pending', 'notify' => 'none'];
+        if (!$pdo instanceof PDO || $pdo->inTransaction()) {
+            return $pending;
         }
-        if ($pdo->inTransaction()) {
-            return ['status' => 'pending', 'notify' => 'none'];
+        try {
+            if (RebeccaAccountClaims::available($pdo)) {
+                return ReservationStore::withExistingSchema($pdo, static function () use ($pdo, $opId, $heldLease, $pending): array {
+                    $op = ReservationStore::opFind($pdo, $opId);
+                    if (!is_array($op) || $op['source'] !== 'admin' || $op['finalize_state'] !== 'pending') {
+                        return self::finalizeOperation($pdo, $opId);
+                    }
+                    $target = Claims::decode($op['target_state'] ?? null);
+                    $ctx = Claims::decode($op['finalize_context'] ?? null);
+                    $invoice = SubscriptionRefunds::invoice($pdo, (string) $op['id_invoice'], (string) ($ctx['uid'] ?? ''));
+                    $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                    if ($claim === null) {
+                        return isset($target['_rebecca']) || RebeccaAccountClaims::stagedPanel($pdo, (string) $op['name_panel'])
+                            ? $pending : self::finalizeOperation($pdo, $opId);
+                    }
+                    return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $op, $opId, $pending): array {
+                        $live = $claim->invoiceUser($current);
+                        return ProviderRenewal::verifiedStaged($op, $claim, $current, $live)
+                            ? self::finalizeOperation($pdo, $opId) : $pending;
+                    }, $heldLease);
+                });
+            }
+        } catch (Throwable) {
+            return $pending;
         }
+        return ReservationStore::ensureSchema($pdo) ? self::finalizeOperation($pdo, $opId) : $pending;
+    }
+
+    private static function finalizeOperation(PDO $pdo, string $opId): array
+    {
         $status = 'pending';
         try {
             $pdo->beginTransaction();
@@ -215,6 +246,20 @@ final class AdministrativeSettlement
             $options['op_id'] = $lockOwner;
             $options['selected_invoice'] = (string) $invoice['id_invoice'];
             $options['expected_state'] = array_intersect_key($built['snapshot'], array_flip(['status', 'data_limit', 'expire', 'pending_duration']));
+        }
+        if (($panel['type'] ?? null) === 'rebecca') {
+            try {
+                $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
+                if ($pdo instanceof PDO && ($claim = RebeccaAccountClaims::forInvoice($pdo, $invoice)) !== null) {
+                    if ($invoice['username'] !== (string) $d['u'] || $panel['name_panel'] !== $invoice['Service_location']) {
+                        throw new \RuntimeException('rebecca_admin_renewal_changed');
+                    }
+                    $options['selected_invoice'] = (string) $invoice['id_invoice'];
+                    $options['_rebecca'] = $claim->invoiceEvidence($invoice);
+                }
+            } catch (Throwable) {
+                return ['state' => 'failed', 'extend' => ['status' => false, 'code' => 'rebecca_claim_unverified', 'no_mutation' => true], 'revisable' => true];
+            }
         }
         try {
             $extend = $managePanel->extend($built['method_label'], $q['gb'], $q['days'], (string) $d['u'], $q['code'], $panel['code_panel'], null, $options);

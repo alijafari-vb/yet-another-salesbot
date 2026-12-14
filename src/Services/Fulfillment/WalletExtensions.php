@@ -3,6 +3,9 @@
 namespace Faoxima\Services\Fulfillment;
 
 use Faoxima\Orders\Discounts\SellDiscounts;
+use Faoxima\Services\Subscriptions\ExtraPurchase;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use Faoxima\Wallet\Balance\Balances;
 use Faoxima\Wallet\Ledger\Ledger;
 use PDO;
@@ -14,6 +17,54 @@ final class WalletExtensions
     public static function reserve(
         PDO $pdo, array $user, string $username, array $order, string $type,
         float $price, string $agent, string $ledgerNote, array $initialOutput = []
+    ): array {
+        try {
+            if (RebeccaAccountClaims::available($pdo)) {
+                $invoice = SubscriptionRefunds::invoice($pdo, (string) $order['invoice_id'], (string) $user['id']);
+                if ($invoice === null || $invoice['username'] !== $username
+                    || (isset($order['panel']) && $order['panel'] !== $invoice['Service_location'])) {
+                    throw new RuntimeException('subscription_changed');
+                }
+                $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    $claim->invoiceEvidence($invoice);
+                    return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $user, $username,
+                        $order, $type, $price, $agent, $ledgerNote, $initialOutput): array {
+                        if (!SubscriptionInvoice::canExtend($current) || SubscriptionInvoice::hasOpenTransfer($pdo, (string) $current['id_invoice'])
+                            || $claim->unresolvedRenewal((string) $current['id_invoice'])) {
+                            throw new RuntimeException('rebecca_subscription_busy');
+                        }
+                        $existing = self::existingOperation($pdo, (string) $user['id'], $username, $type, $order, false);
+                        if ($existing !== null) {
+                            return ['ok' => false, 'unknown' => false, 'blocking_operation' => $existing,
+                                'reason' => $existing === $order['operation_id'] ? 'operation_already_recorded' : 'operation_pending'];
+                        }
+                        if ($claim->unresolvedInvoiceEffects($current)) {
+                            throw new RuntimeException('rebecca_subscription_busy');
+                        }
+                        $live = $claim->invoiceUser($current);
+                        if ($type === 'wallet_renewal') {
+                            if ($live['status'] === 'disabled') {
+                                throw new RuntimeException('admin_blocked');
+                            }
+                        } else {
+                            ExtraPurchase::stagedPlan($live, $order['kind'], $order['amount'], time());
+                        }
+                        $order['_rebecca'] = $claim->invoiceEvidence($current);
+                        return self::reserveTransaction($pdo, $user, $username, $order, $type, $price, $agent, $ledgerNote, $initialOutput)
+                            + ['order' => $order];
+                    });
+                }
+            }
+        } catch (Throwable $e) {
+            return ['ok' => false, 'reason' => $e->getMessage(), 'unknown' => false, 'blocking_operation' => null];
+        }
+        return self::reserveTransaction($pdo, $user, $username, $order, $type, $price, $agent, $ledgerNote, $initialOutput);
+    }
+
+    private static function reserveTransaction(
+        PDO $pdo, array $user, string $username, array $order, string $type,
+        float $price, string $agent, string $ledgerNote, array $initialOutput
     ): array {
         $own = !$pdo->inTransaction();
         $savepoint = 'rx_extra_' . bin2hex(random_bytes(4));
@@ -203,6 +254,10 @@ final class WalletExtensions
             || (isset($order['amount']) && (float) $order['amount'] !== (float) $amount)) {
             throw new RuntimeException('extension_operation_mismatch');
         }
+        if (RebeccaAccountClaims::available($pdo) && (($panel['type'] ?? '') === 'rebecca'
+            || RebeccaAccountClaims::stagedPanel($pdo, (string) ($order['panel'] ?? '')))) {
+            return self::applyStaged($pdo, $rowId, $userId, $order, $username, $amount);
+        }
         $applying = ['wallet_state' => 'applying'] + $order;
         $guard = $pdo->prepare("UPDATE service_other SET value = ? WHERE id = ? AND id_user = ? AND username = ? AND status = 'pending' AND value = ?");
         $guard->execute([
@@ -261,10 +316,102 @@ final class WalletExtensions
         return ['outcome' => $outcome, 'result' => $result, 'order' => $order];
     }
 
+    private static function applyStaged(PDO $pdo, int $rowId, string $actor, array $requested, string $name, mixed $amount): array
+    {
+        $order = $requested;
+        $dispatched = false;
+        try {
+            $read = $pdo->prepare("SELECT value FROM service_other WHERE id=? AND BINARY id_user=? AND BINARY username=?
+                AND type IN ('extra_user','extra_time_user','extra_not_user') AND status='pending'");
+            $read->execute([$rowId, $actor, $name]);
+            $original = $read->fetchColumn();
+            $order = is_string($original) ? json_decode($original, true, flags: JSON_THROW_ON_ERROR) : null;
+            if (!is_array($order) || ($order['wallet_state'] ?? null) !== 'charged'
+                || self::encode(array_diff_key($order, ['_rebecca' => true])) !== self::encode(array_diff_key($requested, ['_rebecca' => true]))) {
+                return self::stagedResult('uncertain', $requested, 'extension_claim_unavailable');
+            }
+            $invoice = SubscriptionRefunds::invoice($pdo, $order['invoice_id'], $actor);
+            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim === null || $invoice['username'] !== $name || $invoice['Service_location'] !== $order['panel']) {
+                return self::stagedResult('refundable', $order, 'rebecca_operation_identity_changed');
+            }
+            return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $rowId, $actor,
+                $order, $claim, $amount, $original, &$dispatched): array {
+                if ($claim->unresolvedRenewal((string) $current['id_invoice'])
+                    || $claim->unresolvedInvoiceEffects($current, (string) $order['operation_id'])
+                    || SubscriptionInvoice::hasOpenTransfer($pdo, (string) $current['id_invoice'])) {
+                    throw new RuntimeException('rebecca_subscription_busy');
+                }
+                $claim->requireInvoiceEvidence($current, $order['_rebecca'] ?? null);
+                $plan = ExtraPurchase::stagedPlan($claim->invoiceUser($current), $order['kind'], $amount, time());
+                $order = array_replace($order, $plan, ['dispatched_at' => time()]);
+                $pending = self::encode(['wallet_state' => 'applying'] + $order);
+                $write = $pdo->prepare("UPDATE service_other SET value=? WHERE id=? AND BINARY id_user=?
+                    AND status='pending' AND BINARY value=?");
+                $write->execute([$pending, $rowId, $actor, $original]);
+                if ($write->rowCount() !== 1) {
+                    return self::stagedResult('uncertain', $order, 'extension_claim_unavailable');
+                }
+                $dispatched = true;
+                $updated = $claim->updateOwner($claim->renewalOwner($current), $lease, $order['target']);
+                $outcome = match ($updated['state'] ?? '') {
+                    'confirmed' => 'applied', 'rejected' => 'refundable', default => 'uncertain',
+                };
+                $execution = self::stagedResult($outcome, $order, $updated['reason'] ?? '');
+                $save = $pdo->prepare("UPDATE service_other SET value=?, output=? WHERE id=? AND BINARY id_user=?
+                    AND status='pending' AND BINARY value=?");
+                $save->execute([self::encode(['wallet_state' => $outcome] + $order), self::encode($execution['result']),
+                    $rowId, $actor, $pending]);
+                return $save->rowCount() === 1 ? $execution : self::stagedResult('uncertain', $order, 'extension_outcome_not_saved');
+            });
+        } catch (Throwable) {
+            return self::stagedResult($dispatched ? 'uncertain' : 'refundable', is_array($order) ? $order : $requested,
+                'rebecca_extension_unverified');
+        }
+    }
+
+    private static function stagedResult(string $outcome, array $order, string $reason): array
+    {
+        return ['outcome' => $outcome, 'result' => ['status' => $outcome === 'applied', 'msg' => $reason,
+            'no_mutation' => $outcome === 'refundable'], 'order' => $order];
+    }
+
+    private static function encode(array $state): string
+    {
+        return json_encode($state, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+
     public static function complete(PDO $pdo, int $rowId, string $userId, array $order, array $history, array $result): bool
     {
+        if (isset($order['_rebecca'])) {
+            return self::finishStaged($pdo, $rowId, $userId, $order + $history, $result,
+                self::encode(['wallet_state' => 'applied'] + $order));
+        }
+        if (RebeccaAccountClaims::available($pdo) && RebeccaAccountClaims::stagedPanel($pdo, (string) ($order['panel'] ?? ''))) {
+            return false;
+        }
         return self::finish($pdo, $rowId, $userId, $order + $history, $result,
             json_encode(['wallet_state' => 'applied'] + $order, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    private static function finishStaged(PDO $pdo, int $id, string $actor, array $order, array $result, string $expected): bool
+    {
+        try {
+            $invoice = SubscriptionRefunds::invoice($pdo, $order['invoice_id'], $actor);
+            $claim = $invoice === null ? null : RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim === null) {
+                return false;
+            }
+            return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $id, $actor, $order, $result, $expected): bool {
+                $claim->requireInvoiceEvidence($current, $order['_rebecca'] ?? null);
+                if (!RebeccaAccountClaims::exactTerms($claim->invoiceUser($current), $order['target'])) {
+                    return false;
+                }
+                return self::finish($pdo, $id, $actor, $order, $result, $expected);
+            });
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     private static function finish(PDO $pdo, int $row, string $user, array $order, array $result, string $expected): bool
@@ -277,6 +424,10 @@ final class WalletExtensions
                 json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $row, $user, $expected,
             ]) || $settle->rowCount() !== 1) {
                 return false;
+            }
+            if (isset($order['_rebecca'])) {
+                ExtraPurchase::projectStaged($pdo, $order['invoice_id'], $user, $order['panel'], $order['kind']);
+                return true;
             }
             if (($order['kind'] ?? '') === 'time' && !empty($order['invoice_id'])) {
                 $reactivate = $pdo->prepare("UPDATE invoice i JOIN service_other o ON o.id = ? AND o.username = i.username
@@ -306,6 +457,9 @@ final class WalletExtensions
             && (int) $order['dispatched_at'] < time() - 300;
         if (($order['wallet_state'] ?? '') !== 'uncertain' && !$interrupted) {
             return false;
+        }
+        if (isset($order['_rebecca']) || (($panel['type'] ?? '') === 'rebecca' && RebeccaAccountClaims::available($pdo))) {
+            return self::finishStaged($pdo, (int) $row['id'], $userId, $order, ['status' => true, 'reconciled' => true], $row['value']);
         }
         $snapshot = ProviderState::panelSnapshot($provider, (string) $panel['name_panel'], (string) $row['username'], (string) ($panel['type'] ?? ''));
         $column = $order['kind'] === 'time' ? 'expire' : 'data_limit';

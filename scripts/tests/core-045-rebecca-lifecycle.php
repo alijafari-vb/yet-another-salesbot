@@ -44,11 +44,13 @@ try {
     $path = '/api/users/by-id/' . $id;
     $readBefore = core044Json(200, $before);
     $readAfter = core044Json(200, $after);
-    $fixture->set([$path => [$readBefore, $readBefore, $readBefore, $readAfter, $readAfter],
+    $fixture->set([$path => [$readBefore, $readBefore, $readBefore, $readBefore, $readAfter, $readAfter, $readAfter],
         'PUT ' . $path => $readAfter]);
     $ref = str_repeat('a', 32);
     $funding = WalletRenewal::reserve($pdo, ['id' => '101', 'agent' => 'f', 'maxbuyagent' => '0'], $invoice, $ref, 900, '', 'fixture');
     core043Check($funding['ok'] && WalletRenewal::claim($pdo, $funding), 'Actual wallet reserve and claim established.');
+    core043Check(($funding['order']['_rebecca']['id'] ?? null) === (string) $id
+        && ($funding['order']['_rebecca']['actor'] ?? null) === '101', 'Wallet reserve keeps exact durable provider and actor proof.');
     $options = ['source' => 'wallet', 'ref' => $ref, 'op_id' => $ref, 'id_user' => '101'];
     $product = ['code_product' => 'custom_volume', 'Volume_constraint' => 1, 'Service_time' => 15];
     $result = ProviderRenewal::apply($provider, $panel, $product, $name, $plan, $options);

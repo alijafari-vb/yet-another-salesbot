@@ -7,6 +7,10 @@ use Throwable;
 use RuntimeException;
 
 use Faoxima\Orders\Checkout\Checkout;
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Payments\Fulfillment\Settlement;
+use Faoxima\Services\Subscriptions\ExtraPurchase;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
 final class ServiceExtensions
@@ -91,6 +95,56 @@ final class ServiceExtensions
         return ['result' => $result];
     }
 
+    private static function prepareStaged(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, array $reference, string $order, string $token,
+        string $phase, ?array &$before, ?array &$target, string $kind, mixed $amount): array
+    {
+        try {
+            if ((string) ($reference['invoice_id'] ?? '') !== $invoice['id_invoice']
+                || ($reference['invoice_panel'] ?? null) !== $invoice['Service_location']
+                || !SubscriptionInvoice::canExtend($invoice) || $claim->unresolvedRenewal((string) $invoice['id_invoice'])
+                || $claim->unresolvedInvoiceEffects($invoice, $order)) {
+                throw new RuntimeException('rebecca_paid_extension_identity_missing');
+            }
+            $live = $claim->invoiceUser($invoice);
+            if ($phase === 'reconcile') {
+                $claim->requireInvoiceEvidence($invoice, $target['_rebecca'] ?? null);
+                $field = $kind === 'time' ? 'expire' : 'data_limit';
+                if (!is_int($target[$field] ?? null) || !is_array($before)
+                    || !RebeccaAccountClaims::exactTerms($live, [$field => $target[$field]])) {
+                    return ['stop' => Settlement::manualReview($pdo, $order, $token, 'rebecca_extension_attempt_unverified')];
+                }
+                return ['apply' => false, 'result' => ['status' => true, 'reconciled' => true], 'before_data' => $before];
+            }
+            $plan = ExtraPurchase::stagedPlan($live, $kind, $amount, time());
+            $before = $plan['before'];
+            $target = $plan['target'] + ['_rebecca' => $claim->invoiceEvidence($invoice)];
+            if (!Settlement::prepare($pdo, $order, $token, $before, $target)) {
+                return ['stop' => Claims::result('already_processing', 'ownership_lost')];
+            }
+            return ['apply' => true, 'result' => null, 'before_data' => $before];
+        } catch (Throwable) {
+            return ['stop' => Settlement::manualReview($pdo, $order, $token, 'rebecca_paid_extension_unverified')];
+        }
+    }
+
+    private static function applyStaged(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, string $lease, string $order, string $token,
+        array $target, array $prepared): array
+    {
+        if (!$prepared['apply']) {
+            return ['result' => $prepared['result']];
+        }
+        try {
+            $claim->requireInvoiceEvidence($invoice, $target['_rebecca']);
+            $write = $claim->updateOwner($claim->renewalOwner($invoice), $lease, array_diff_key($target, ['_rebecca' => true]));
+            if (in_array($write['state'] ?? null, ['confirmed','rejected'], true)) {
+                return ['result' => ['status' => $write['state'] === 'confirmed', 'msg' => $write['reason'] ?? '']];
+            }
+        } catch (Throwable) {
+            // The payment operation is already in its write-ahead phase.
+        }
+        return ['stop' => Settlement::reconcileLater($pdo, $order, $token, 'rebecca_extension_attempt_unverified')];
+    }
+
     public static function addVolume(array $context)
     {
         $order_id = $context['payment']['order_id'];
@@ -144,102 +198,117 @@ final class ServiceExtensions
             }
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'manage_panel_unavailable', true);
         }
-        $prepared = self::prepareExtension(
-            $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken,
-            $rxPhase, $rxBeforeState, $rxTargetState, 'extra_volume', static fn($before) => \Faoxima\Services\Fulfillment\Adjustments::extraVolumeTarget($before, $volume)
-        );
-        if (array_key_exists('stop', $prepared)) {
-            return $prepared['stop'];
-        }
-        $DataUserOut = $prepared['before_data'];
-        $data_for_database = json_encode(array(
-            'volume_value' => $volume,
-            'invoice_id' => (string) $nameloc['id_invoice'],
-            'payment_order_id' => $order_id,
-            'old_volume' => $DataUserOut['data_limit'],
-            'expire_old' => $DataUserOut['expire']
-        ));
-        $dateacc = date('Y/m/d H:i:s');
-        $type = "extra_user";
-        $applied = self::applyExtension(
-            $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken, $rxBeforeState,
-            $rxTargetState, 'extra_volume', $volume, $prepared['apply'], $prepared['result']
-        );
-        if (array_key_exists('stop', $applied)) {
-            return $applied['stop'];
-        }
-        $extra_volume = $applied['result'];
-        if ($extra_volume['status'] == false) {
-            $__refundVx = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در خرید حجم اضافه', (string)($nameloc['id_invoice'] ?? ''));
-            if ($__refundVx === 'duplicate') {
-                return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_volume_failed', $__refundVx);
+        $stageLease = null;
+        try {
+            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim !== null) {
+                [$nameloc, $stageLease] = $claim->acquireInvoiceWriter($nameloc);
             }
-            $extra_volume['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extra_volume['msg'] ?? null, $extra_volume['detail'] ?? null);
-            $textreports = "خطای خرید حجم اضافه
+        } catch (Throwable) {
+            return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_extension_unverified');
+        }
+        try {
+            $prepared = $claim === null ? self::prepareExtension(
+                $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken,
+                $rxPhase, $rxBeforeState, $rxTargetState, 'extra_volume', static fn($before) => \Faoxima\Services\Fulfillment\Adjustments::extraVolumeTarget($before, $volume)
+            ) : self::prepareStaged($pdo, $claim, $nameloc, $reference, $order_id, $rxToken,
+                $rxPhase, $rxBeforeState, $rxTargetState, 'volume', $volume);
+            if (array_key_exists('stop', $prepared)) {
+                return $prepared['stop'];
+            }
+            $DataUserOut = $prepared['before_data'];
+            $data_for_database = json_encode(array(
+                'volume_value' => $volume,
+                'invoice_id' => (string) $nameloc['id_invoice'],
+                'payment_order_id' => $order_id,
+                'old_volume' => $DataUserOut['data_limit'],
+                'expire_old' => $DataUserOut['expire']
+            ));
+            $dateacc = date('Y/m/d H:i:s');
+            $type = "extra_user";
+            $applied = $claim === null ? self::applyExtension(
+                $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken, $rxBeforeState,
+                $rxTargetState, 'extra_volume', $volume, $prepared['apply'], $prepared['result']
+            ) : self::applyStaged($pdo, $claim, $nameloc, $stageLease, $order_id, $rxToken, $rxTargetState, $prepared);
+            if (array_key_exists('stop', $applied)) {
+                return $applied['stop'];
+            }
+            $extra_volume = $applied['result'];
+            if ($extra_volume['status'] == false) {
+                $__refundVx = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در خرید حجم اضافه', (string)($nameloc['id_invoice'] ?? ''));
+                if ($__refundVx === 'duplicate') {
+                    return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_volume_failed', $__refundVx);
+                }
+                $extra_volume['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extra_volume['msg'] ?? null, $extra_volume['detail'] ?? null);
+                $textreports = "خطای خرید حجم اضافه
 <blockquote>نام پنل : {$marzban_list_get['name_panel']}</blockquote>
 <blockquote>نام اشتراک : {$nameloc['username']}</blockquote>
 <blockquote>دلیل خطا : {$extra_volume['msg']}</blockquote>";
-            sendmessage($nameloc['id_user'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_extra_volume_purchase_error', "❌خطایی در خرید حجم اضافه سرویس رخ داده با پشتیبانی در ارتباط باشید"), null, 'HTML');
-            if ($__refundVx === 'refunded') {
-                sendmessage($nameloc['id_user'], \Faoxima\Telegram\Support\MessageTemplates::get('service_extra_traffic_failed_refunded', ['amount' => \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price'])]), null, 'HTML');
+                sendmessage($nameloc['id_user'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_extra_volume_purchase_error', "❌خطایی در خرید حجم اضافه سرویس رخ داده با پشتیبانی در ارتباط باشید"), null, 'HTML');
+                if ($__refundVx === 'refunded') {
+                    sendmessage($nameloc['id_user'], \Faoxima\Telegram\Support\MessageTemplates::get('service_extra_traffic_failed_refunded', ['amount' => \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price'])]), null, 'HTML');
+                }
+                if (strlen($setting['Channel_Report']) > 0) {
+                    telegram('sendmessage', [
+                        'chat_id' => $setting['Channel_Report'],
+                        'message_thread_id' => $errorreport,
+                        'text' => $textreports,
+                        'parse_mode' => "HTML"
+                    ]);
+                }
+                return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_volume_failed', $__refundVx);
             }
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $textreports,
-                    'parse_mode' => "HTML"
-                ]);
+            $paidAmount = (int) ($rxCk['final_price'] ?? $Payment_report['price']);
+            $statements = \Faoxima\Orders\Checkout\Settlement::settlementStatements($rxCk, $order_id, $Balance_id['id'], -1, 'خرید حجم اضافه');
+            $statements[] = [
+                "INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'done')",
+                [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_volume)],
+            ];
+            if ($claim !== null) {
+                $statements[] = ExtraPurchase::stagedProjection((string) $nameloc['id_invoice'], (string) $nameloc['id_user'],
+                    $nameloc['Service_location'], 'volume');
             }
-            return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_volume_failed', $__refundVx);
-        }
-        $paidAmount = (int) ($rxCk['final_price'] ?? $Payment_report['price']);
-        $statements = \Faoxima\Orders\Checkout\Settlement::settlementStatements($rxCk, $order_id, $Balance_id['id'], -1, 'خرید حجم اضافه');
-        $statements[] = [
-            "INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'done')",
-            [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_volume)],
-        ];
-        $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
-            $pdo, $order_id, $rxToken, ['operation' => 'getextravolumeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_volume, 'target' => $rxTargetState], $statements
-        );
-        if ($rxCompletion !== 'completed') {
-            return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
-        }
-        \Faoxima\Orders\Discounts\DiscountRules::logSale($pdo, [
-            'id_user' => $Balance_id['id'],
-            'id_invoice' => $nameloc['id_invoice'] ?? null,
-            'Service_location' => $nameloc['Service_location'],
-            'kind' => 'volume',
-            'name_product' => $nameloc['name_product'] ?? null,
-            'amount' => $paidAmount,
-            'source' => (string) ($rxCk['source'] ?? 'bot'),
-        ]);
-        \Faoxima\Orders\Checkout\Settlement::recordDiscount($pdo, (string) $Balance_id['id'], $order_id,
-            (string) ($reference['discount_code'] ?? ''), $rxCk);
-        $keyboardextrafnished = json_encode([
-            'inline_keyboard' => [
-                [
-                    ['text' => $textbotlang['users']['stateus']['backservice'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+            $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
+                $pdo, $order_id, $rxToken, ['operation' => 'getextravolumeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_volume, 'target' => $rxTargetState], $statements
+            );
+            if ($rxCompletion !== 'completed') {
+                return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
+            }
+            \Faoxima\Orders\Discounts\DiscountRules::logSale($pdo, [
+                'id_user' => $Balance_id['id'],
+                'id_invoice' => $nameloc['id_invoice'] ?? null,
+                'Service_location' => $nameloc['Service_location'],
+                'kind' => 'volume',
+                'name_product' => $nameloc['name_product'] ?? null,
+                'amount' => $paidAmount,
+                'source' => (string) ($rxCk['source'] ?? 'bot'),
+            ]);
+            \Faoxima\Orders\Checkout\Settlement::recordDiscount($pdo, (string) $Balance_id['id'], $order_id,
+                (string) ($reference['discount_code'] ?? ''), $rxCk);
+            $keyboardextrafnished = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['users']['stateus']['backservice'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+                    ]
                 ]
-            ]
-        ]);
-        $volumesformat = number_format($Payment_report['price'], 0);
-        $rxFmtBalanceBeforeVolume = \Faoxima\Core\Support\Formatting::rxFormatToman($Balance_id['Balance']);
-        if (intval($setting['scorestatus']) == 1 and !in_array($Balance_id['id'], $admin_ids)) {
-            sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_score_earned_1', "📌شما 1 امتیاز جدید کسب کردید."), null, 'html');
-            $scorenew = $Balance_id['score'] + 1;
-            \Faoxima\Core\Database\Db::update("user", "score", $scorenew, "id", $Balance_id['id']);
-        }
-        $textvolume = "✅ افزایش حجم برای اشتراک شما با موفقیت صورت گرفت
- 
-▫️نام اشتراک  : {$steppay[0]}
-▫️حجم اضافه : $volume گیگ
+            ]);
+            $volumesformat = number_format($Payment_report['price'], 0);
+            $rxFmtBalanceBeforeVolume = \Faoxima\Core\Support\Formatting::rxFormatToman($Balance_id['Balance']);
+            if (intval($setting['scorestatus']) == 1 and !in_array($Balance_id['id'], $admin_ids)) {
+                sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_score_earned_1', "📌شما 1 امتیاز جدید کسب کردید."), null, 'html');
+                $scorenew = $Balance_id['score'] + 1;
+                \Faoxima\Core\Database\Db::update("user", "score", $scorenew, "id", $Balance_id['id']);
+            }
+            $textvolume = "✅ افزایش حجم برای اشتراک شما با موفقیت صورت گرفت
 
-▫️مبلغ افزایش حجم : $volumesformat تومان";
-        sendmessage($Balance_id['id'], $textvolume, $keyboardextrafnished, 'HTML');
-        $volumes = $volume;
-        if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
-            $textconfrom = "✅ پرداخت تایید شده
+    ▫️نام اشتراک  : {$steppay[0]}
+    ▫️حجم اضافه : $volume گیگ
+
+    ▫️مبلغ افزایش حجم : $volumesformat تومان";
+            sendmessage($Balance_id['id'], $textvolume, $keyboardextrafnished, 'HTML');
+            $volumes = $volume;
+            if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
+                $textconfrom = "✅ پرداخت تایید شده
 🔋 خرید حجم اضافه
 🛍 حجم خریداری شده  : $volumes گیگ
 👤 نام اشتراک {$steppay[0]}
@@ -249,32 +318,39 @@ final class ServiceExtensions
 💎 موجودی قبل ازافزایش موجودی : {$rxFmtBalanceBeforeVolume}
 💸 مبلغ پرداختی: $format_price_cart تومان
 ";
-            ReceiptMessage::updateReceipt($receipt, $textconfrom);
-        }
-        \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
-        $text_report = "⭕️ یک کاربر حجم اضافه خریده است
+                ReceiptMessage::updateReceipt($receipt, $textconfrom);
+            }
+            if ($claim === null) {
+                \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
+            }
+            $text_report = "⭕️ یک کاربر حجم اضافه خریده است
 
-<blockquote>🪪 آیدی عددی : {$Balance_id['id']}</blockquote>
-<blockquote>🛍 حجم خریداری شده  : $volumes گیگ</blockquote>
-<blockquote>💰 مبلغ پرداختی : " . \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price']) . " تومان</blockquote>
-<blockquote>👤 نام اشتراک {$steppay[0]}</blockquote>
-<blockquote>موجودی کاربر قبل خرید : {$rxFmtBalanceBeforeVolume}</blockquote>";
-        if (strlen($setting['Channel_Report']) > 0) {
-            telegram('sendmessage', [
-                'chat_id' => $setting['Channel_Report'],
-                'message_thread_id' => $otherservice,
-                'text' => $text_report,
-                'parse_mode' => "HTML"
-            ]);
+    <blockquote>🪪 آیدی عددی : {$Balance_id['id']}</blockquote>
+    <blockquote>🛍 حجم خریداری شده  : $volumes گیگ</blockquote>
+    <blockquote>💰 مبلغ پرداختی : " . \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price']) . " تومان</blockquote>
+    <blockquote>👤 نام اشتراک {$steppay[0]}</blockquote>
+    <blockquote>موجودی کاربر قبل خرید : {$rxFmtBalanceBeforeVolume}</blockquote>";
+            if (strlen($setting['Channel_Report']) > 0) {
+                telegram('sendmessage', [
+                    'chat_id' => $setting['Channel_Report'],
+                    'message_thread_id' => $otherservice,
+                    'text' => $text_report,
+                    'parse_mode' => "HTML"
+                ]);
+            }
+            if (method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_public_purchase_log_event')) {
+                \Faoxima\Telegram\Support\Texts::faoxima_public_purchase_log_event('volume_topup', [
+                    'user_id' => $Balance_id['id'],
+                    'amount'  => $volumes,
+                    'price'   => $volumesformat,
+                ], $setting);
+            }
+            return \Faoxima\Payments\Fulfillment\Claims::result('completed');
+        } finally {
+            if ($stageLease !== null) {
+                $claim->releaseInvoiceWriter($nameloc, $stageLease);
+            }
         }
-        if (method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_public_purchase_log_event')) {
-            \Faoxima\Telegram\Support\Texts::faoxima_public_purchase_log_event('volume_topup', [
-                'user_id' => $Balance_id['id'],
-                'amount'  => $volumes,
-                'price'   => $volumesformat,
-            ], $setting);
-        }
-        return \Faoxima\Payments\Fulfillment\Claims::result('completed');
     }
 
     public static function addTime(array $context)
@@ -330,104 +406,119 @@ final class ServiceExtensions
             }
             return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'manage_panel_unavailable', true);
         }
-        $prepared = self::prepareExtension(
-            $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken,
-            $rxPhase, $rxBeforeState, $rxTargetState, 'extra_time', static fn($before) => \Faoxima\Services\Fulfillment\Adjustments::extraTimeTarget($before, $tmieextra, time())
-        );
-        if (array_key_exists('stop', $prepared)) {
-            return $prepared['stop'];
-        }
-        $DataUserOut = $prepared['before_data'];
-        $data_for_database = json_encode(array(
-            'day' => $tmieextra,
-            'invoice_id' => (string) $nameloc['id_invoice'],
-            'payment_order_id' => $order_id,
-            'old_volume' => $DataUserOut['data_limit'],
-            'expire_old' => $DataUserOut['expire']
-        ));
-        $dateacc = date('Y/m/d H:i:s');
-        $type = "extra_time_user";
-        $timeservice = $DataUserOut['expire'] - time();
-        $day = floor($timeservice / 86400);
-        $applied = self::applyExtension(
-            $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken, $rxBeforeState,
-            $rxTargetState, 'extra_time', $tmieextra, $prepared['apply'], $prepared['result']
-        );
-        if (array_key_exists('stop', $applied)) {
-            return $applied['stop'];
-        }
-        $extra_time = $applied['result'];
-        if ($extra_time['status'] == false) {
-            $__refundEt = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Payment_report['id_user'], $Payment_report['price'], 'بازگشت وجه - خطا در خرید زمان اضافه', (string)($nameloc['id_invoice'] ?? ''));
-            if ($__refundEt === 'duplicate') {
-                return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_time_failed', $__refundEt);
+        $stageLease = null;
+        try {
+            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            if ($claim !== null) {
+                [$nameloc, $stageLease] = $claim->acquireInvoiceWriter($nameloc);
             }
-            if ($__refundEt === 'refunded') {
-                sendmessage($Payment_report['id_user'], \Faoxima\Telegram\Support\MessageTemplates::get('service_extra_time_failed_refunded', ['amount' => \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price'])]), null, 'HTML');
+        } catch (Throwable) {
+            return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_extension_unverified');
+        }
+        try {
+            $prepared = $claim === null ? self::prepareExtension(
+                $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken,
+                $rxPhase, $rxBeforeState, $rxTargetState, 'extra_time', static fn($before) => \Faoxima\Services\Fulfillment\Adjustments::extraTimeTarget($before, $tmieextra, time())
+            ) : self::prepareStaged($pdo, $claim, $nameloc, $reference, $order_id, $rxToken,
+                $rxPhase, $rxBeforeState, $rxTargetState, 'time', $tmieextra);
+            if (array_key_exists('stop', $prepared)) {
+                return $prepared['stop'];
             }
-            $extra_time['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extra_time['msg'] ?? null, $extra_time['detail'] ?? null);
-            $textreports = "خطای خرید حجم اضافه
+            $DataUserOut = $prepared['before_data'];
+            $data_for_database = json_encode(array(
+                'day' => $tmieextra,
+                'invoice_id' => (string) $nameloc['id_invoice'],
+                'payment_order_id' => $order_id,
+                'old_volume' => $DataUserOut['data_limit'],
+                'expire_old' => $DataUserOut['expire']
+            ));
+            $dateacc = date('Y/m/d H:i:s');
+            $type = "extra_time_user";
+            $timeservice = $DataUserOut['expire'] - time();
+            $day = floor($timeservice / 86400);
+            $applied = $claim === null ? self::applyExtension(
+                $pdo, $ManagePanel, $nameloc, $marzban_list_get, $steppay[0], $order_id, $rxToken, $rxBeforeState,
+                $rxTargetState, 'extra_time', $tmieextra, $prepared['apply'], $prepared['result']
+            ) : self::applyStaged($pdo, $claim, $nameloc, $stageLease, $order_id, $rxToken, $rxTargetState, $prepared);
+            if (array_key_exists('stop', $applied)) {
+                return $applied['stop'];
+            }
+            $extra_time = $applied['result'];
+            if ($extra_time['status'] == false) {
+                $__refundEt = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Payment_report['id_user'], $Payment_report['price'], 'بازگشت وجه - خطا در خرید زمان اضافه', (string)($nameloc['id_invoice'] ?? ''));
+                if ($__refundEt === 'duplicate') {
+                    return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_time_failed', $__refundEt);
+                }
+                if ($__refundEt === 'refunded') {
+                    sendmessage($Payment_report['id_user'], \Faoxima\Telegram\Support\MessageTemplates::get('service_extra_time_failed_refunded', ['amount' => \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price'])]), null, 'HTML');
+                }
+                $extra_time['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extra_time['msg'] ?? null, $extra_time['detail'] ?? null);
+                $textreports = "خطای خرید حجم اضافه
 <blockquote>نام پنل : {$marzban_list_get['name_panel']}</blockquote>
 <blockquote>نام اشتراک : {$nameloc['username']}</blockquote>
 <blockquote>دلیل خطا : {$extra_time['msg']}</blockquote>";
-            sendmessage($context['presentation']['request_user'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_extra_volume_purchase_error', "❌خطایی در خرید حجم اضافه سرویس رخ داده با پشتیبانی در ارتباط باشید"), null, 'HTML');
-            if (strlen($setting['Channel_Report']) > 0) {
-                telegram('sendmessage', [
-                    'chat_id' => $setting['Channel_Report'],
-                    'message_thread_id' => $errorreport,
-                    'text' => $textreports,
-                    'parse_mode' => "HTML"
-                ]);
+                sendmessage($context['presentation']['request_user'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_extra_volume_purchase_error', "❌خطایی در خرید حجم اضافه سرویس رخ داده با پشتیبانی در ارتباط باشید"), null, 'HTML');
+                if (strlen($setting['Channel_Report']) > 0) {
+                    telegram('sendmessage', [
+                        'chat_id' => $setting['Channel_Report'],
+                        'message_thread_id' => $errorreport,
+                        'text' => $textreports,
+                        'parse_mode' => "HTML"
+                    ]);
+                }
+                return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_time_failed', $__refundEt);
             }
-            return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'extra_time_failed', $__refundEt);
-        }
-        $paidAmount = (int) ($rxCk['final_price'] ?? $Payment_report['price']);
-        $statements = \Faoxima\Orders\Checkout\Settlement::settlementStatements($rxCk, $order_id, $Balance_id['id'], -1, 'خرید زمان اضافه');
-        $statements[] = [
-            "INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'done')",
-            [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_time)],
-        ];
-        $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
-            $pdo, $order_id, $rxToken, ['operation' => 'getextratimeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_time, 'target' => $rxTargetState], $statements
-        );
-        if ($rxCompletion !== 'completed') {
-            return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
-        }
-        \Faoxima\Orders\Discounts\DiscountRules::logSale($pdo, [
-            'id_user' => $Balance_id['id'],
-            'id_invoice' => $nameloc['id_invoice'] ?? null,
-            'Service_location' => $nameloc['Service_location'],
-            'kind' => 'time',
-            'name_product' => $nameloc['name_product'] ?? null,
-            'amount' => $paidAmount,
-            'source' => (string) ($rxCk['source'] ?? 'bot'),
-        ]);
-        \Faoxima\Orders\Checkout\Settlement::recordDiscount($pdo, (string) $Balance_id['id'], $order_id,
-            (string) ($reference['discount_code'] ?? ''), $rxCk);
-        $keyboardextrafnished = json_encode([
-            'inline_keyboard' => [
-                [
-                    ['text' => $textbotlang['users']['stateus']['backservice'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+            $paidAmount = (int) ($rxCk['final_price'] ?? $Payment_report['price']);
+            $statements = \Faoxima\Orders\Checkout\Settlement::settlementStatements($rxCk, $order_id, $Balance_id['id'], -1, 'خرید زمان اضافه');
+            $statements[] = [
+                "INSERT INTO service_other (id_user, username, value, type, time, price, output, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'done')",
+                [$Balance_id['id'], $nameloc['username'], $data_for_database, $type, $dateacc, $paidAmount, json_encode($extra_time)],
+            ];
+            if ($claim !== null) {
+                $statements[] = ExtraPurchase::stagedProjection((string) $nameloc['id_invoice'], (string) $nameloc['id_user'],
+                    $nameloc['Service_location'], 'time');
+            }
+            $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete(
+                $pdo, $order_id, $rxToken, ['operation' => 'getextratimeuser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extra_time, 'target' => $rxTargetState], $statements
+            );
+            if ($rxCompletion !== 'completed') {
+                return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
+            }
+            \Faoxima\Orders\Discounts\DiscountRules::logSale($pdo, [
+                'id_user' => $Balance_id['id'],
+                'id_invoice' => $nameloc['id_invoice'] ?? null,
+                'Service_location' => $nameloc['Service_location'],
+                'kind' => 'time',
+                'name_product' => $nameloc['name_product'] ?? null,
+                'amount' => $paidAmount,
+                'source' => (string) ($rxCk['source'] ?? 'bot'),
+            ]);
+            \Faoxima\Orders\Checkout\Settlement::recordDiscount($pdo, (string) $Balance_id['id'], $order_id,
+                (string) ($reference['discount_code'] ?? ''), $rxCk);
+            $keyboardextrafnished = json_encode([
+                'inline_keyboard' => [
+                    [
+                        ['text' => $textbotlang['users']['stateus']['backservice'], 'callback_data' => "product_" . $nameloc['id_invoice']],
+                    ]
                 ]
-            ]
-        ]);
-        $volumesformat = number_format($Payment_report['price']);
-        $rxFmtBalanceBeforeTime = \Faoxima\Core\Support\Formatting::rxFormatToman($Balance_id['Balance']);
-        if (intval($setting['scorestatus']) == 1 and !in_array($Balance_id['id'], $admin_ids)) {
-            sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_score_earned_1', "📌شما 1 امتیاز جدید کسب کردید."), null, 'html');
-            $scorenew = $Balance_id['score'] + 1;
-            \Faoxima\Core\Database\Db::update("user", "score", $scorenew, "id", $Balance_id['id']);
-        }
-        $textextratime = "✅ افزایش زمان برای اشتراک شما با موفقیت صورت گرفت
+            ]);
+            $volumesformat = number_format($Payment_report['price']);
+            $rxFmtBalanceBeforeTime = \Faoxima\Core\Support\Formatting::rxFormatToman($Balance_id['Balance']);
+            if (intval($setting['scorestatus']) == 1 and !in_array($Balance_id['id'], $admin_ids)) {
+                sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_score_earned_1', "📌شما 1 امتیاز جدید کسب کردید."), null, 'html');
+                $scorenew = $Balance_id['score'] + 1;
+                \Faoxima\Core\Database\Db::update("user", "score", $scorenew, "id", $Balance_id['id']);
+            }
+            $textextratime = "✅ افزایش زمان برای اشتراک شما با موفقیت صورت گرفت
 
-▫️نام اشتراک : {$steppay[0]}
-▫️زمان اضافه : $tmieextra روز
+    ▫️نام اشتراک : {$steppay[0]}
+    ▫️زمان اضافه : $tmieextra روز
 
-▫️مبلغ افزایش زمان : $volumesformat تومان";
-        sendmessage($Balance_id['id'], $textextratime, $keyboardextrafnished, 'HTML');
-        if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
-            $volumes = $tmieextra;
-            $textconfrom = "✅ پرداخت تایید شده
+    ▫️مبلغ افزایش زمان : $volumesformat تومان";
+            sendmessage($Balance_id['id'], $textextratime, $keyboardextrafnished, 'HTML');
+            if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
+                $volumes = $tmieextra;
+                $textconfrom = "✅ پرداخت تایید شده
 🔋 خرید زمان اضافه
 🛍 زمان خریداری شده  : $volumes روز
 👤 نام اشتراک {$steppay[0]}
@@ -437,30 +528,37 @@ final class ServiceExtensions
 💎 موجودی قبل ازافزایش موجودی : {$rxFmtBalanceBeforeTime}
 💸 مبلغ پرداختی: $format_price_cart تومان
 ";
-            ReceiptMessage::updateReceipt($receipt, $textconfrom);
-        }
-        \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
-        $text_report = "⭕️ یک کاربر زمان اضافه خریده است
+                ReceiptMessage::updateReceipt($receipt, $textconfrom);
+            }
+            if ($claim === null) {
+                \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
+            }
+            $text_report = "⭕️ یک کاربر زمان اضافه خریده است
 
-<blockquote>🪪 آیدی عددی : {$Balance_id['id']}</blockquote>
-<blockquote>🛍 زمان خریداری شده  : $volumes روز</blockquote>
-<blockquote>💰 مبلغ پرداختی : " . \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price']) . " تومان</blockquote>
-<blockquote>👤 نام اشتراک {$steppay[0]}</blockquote>";
-        if (strlen($setting['Channel_Report']) > 0) {
-            telegram('sendmessage', [
-                'chat_id' => $setting['Channel_Report'],
-                'parse_mode' => 'HTML',
-                'message_thread_id' => $otherservice,
-                'text' => $text_report,
-            ]);
+    <blockquote>🪪 آیدی عددی : {$Balance_id['id']}</blockquote>
+    <blockquote>🛍 زمان خریداری شده  : $volumes روز</blockquote>
+    <blockquote>💰 مبلغ پرداختی : " . \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price']) . " تومان</blockquote>
+    <blockquote>👤 نام اشتراک {$steppay[0]}</blockquote>";
+            if (strlen($setting['Channel_Report']) > 0) {
+                telegram('sendmessage', [
+                    'chat_id' => $setting['Channel_Report'],
+                    'parse_mode' => 'HTML',
+                    'message_thread_id' => $otherservice,
+                    'text' => $text_report,
+                ]);
+            }
+            if (method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_public_purchase_log_event')) {
+                \Faoxima\Telegram\Support\Texts::faoxima_public_purchase_log_event('time_extra', [
+                    'user_id' => $Balance_id['id'],
+                    'amount'  => $tmieextra,
+                    'price'   => $volumesformat,
+                ], $setting);
+            }
+            return \Faoxima\Payments\Fulfillment\Claims::result('completed');
+        } finally {
+            if ($stageLease !== null) {
+                $claim->releaseInvoiceWriter($nameloc, $stageLease);
+            }
         }
-        if (method_exists(\Faoxima\Telegram\Support\Texts::class, 'faoxima_public_purchase_log_event')) {
-            \Faoxima\Telegram\Support\Texts::faoxima_public_purchase_log_event('time_extra', [
-                'user_id' => $Balance_id['id'],
-                'amount'  => $tmieextra,
-                'price'   => $volumesformat,
-            ], $setting);
-        }
-        return \Faoxima\Payments\Fulfillment\Claims::result('completed');
     }
 }

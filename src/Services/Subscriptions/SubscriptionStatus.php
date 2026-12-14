@@ -8,6 +8,8 @@ use Faoxima\Core\Cache\RedisCache;
 use Faoxima\Core\Database\Db;
 use Faoxima\Services\Panels\PanelFeatures;
 use PDO;
+use Throwable;
+use Faoxima\Payments\Fulfillment\Store;
 
 final class SubscriptionStatus
 {
@@ -32,6 +34,19 @@ final class SubscriptionStatus
             return ['code' => 409, 'message' => 'تغییر وضعیت این اشتراک در دسترس نیست.'];
         }
 
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null) {
+                try {
+                    $status = $asAdmin && $desired === 'disabled' ? 'disablebyadmin' : $desired;
+                    return self::changeStaged($pdo, $provider, $claim, $invoice, $desired, $status);
+                } finally {
+                    SubscriptionInvoice::releaseChange($pdo, $id);
+                }
+            }
+        } catch (Throwable) {
+            return ['code' => 409, 'message' => 'هویت اشتراک در ربکا تأیید نشد.'];
+        }
         $location = (string) $invoice['Service_location'];
         $name = (string) $invoice['username'];
         $live = $provider->DataUser($location, $name, 'links', $id);
@@ -63,6 +78,68 @@ final class SubscriptionStatus
             Db::update('invoice', 'Status', $localStatus, 'id_invoice', $id);
         }
         return ['code' => 200, 'message' => $desired === 'active' ? '✅ اشتراک فعال شد' : '✅ اشتراک غیرفعال شد'];
+    }
+
+    /** Caller holds the invoice change lock. This method also owns the shared provider lease. */
+    public static function changeStaged(PDO $pdo, object $provider, RebeccaAccountClaims $claim, array $invoice,
+        string $desired, ?string $localStatus, ?string $expectedBefore = null, ?string $bulkRequest = null): array
+    {
+        $failure = ['code' => 409, 'message' => 'وضعیت اشتراک در ربکا تأیید نشد.'];
+        if (!in_array($desired, ['active','disabled'], true)) {
+            return $failure;
+        }
+        return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $claim,
+            $invoice, $desired, $localStatus, $expectedBefore, $bulkRequest, $failure): array {
+            $id = (string) $current['id_invoice'];
+            if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null || $claim->unresolvedRenewal($id)
+                || $claim->unresolvedInvoiceEffects($current, allowedControl: 'subscription_status')
+                || (!SubscriptionInvoice::canExtend($current) && !in_array($current['Status'], ['disabled','disablebyadmin','disablebyuser'], true))) {
+                return $failure;
+            }
+            if ($bulkRequest !== null) {
+                $read = $pdo->prepare('SELECT checkstatus FROM user WHERE BINARY id=?');
+                $read->execute([$current['id_user']]);
+                if ((string) $read->fetchColumn() !== $bulkRequest || $invoice['Status'] !== $current['Status']) {
+                    return $failure;
+                }
+            }
+            $pending = $claim->pendingControl($current, 'subscription_status');
+            $live = $claim->invoiceUser($current);
+            $state = $live['status'];
+            $operation = (int) ($pending['id'] ?? 0);
+            if ($pending !== null && (($pending['meta']['target'] ?? '') !== $desired || $state !== $desired)) {
+                return $failure;
+            }
+            if ($state !== $desired) {
+                if (!in_array($state, ['active','disabled','expired','limited'], true)
+                    || ($expectedBefore !== null && $state !== $expectedBefore)
+                    || ($desired === 'disabled' && $state === 'active' && !$provider->HasLiveConnectionHistory(['type' => 'rebecca'], $live))) {
+                    return $failure;
+                }
+                $operation = $claim->startControl($current, $lease, 'subscription_status', $desired);
+                $write = $claim->updateOwner($claim->renewalOwner($current), $lease, ['status' => $desired]);
+                if (($write['state'] ?? '') !== 'confirmed') {
+                    $claim->finishControl($operation, ($write['state'] ?? '') === 'rejected' ? 'failed' : 'review');
+                    return $failure;
+                }
+            }
+            Store::tx($pdo, static function () use ($pdo, $claim, $operation, $current, $localStatus, $id): void {
+                if ($localStatus !== null && $localStatus !== $current['Status']) {
+                    $mark = $pdo->prepare('UPDATE invoice SET Status=? WHERE BINARY id_invoice=? AND BINARY id_user=?
+                        AND BINARY Service_location=? AND BINARY username=? AND Status=?');
+                    $mark->execute([$localStatus, $id, $current['id_user'], $current['Service_location'], $current['username'], $current['Status']]);
+                    if ($mark->rowCount() !== 1) {
+                        throw new \RuntimeException('rebecca_status_projection_changed');
+                    }
+                }
+                if ($operation > 0) {
+                    $claim->finishControl($operation, 'done');
+                }
+            });
+            \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
+            self::invalidate($current['Service_location'], $current['username'], $id);
+            return ['code' => 200, 'message' => $desired === 'active' ? '✅ اشتراک فعال شد' : '✅ اشتراک غیرفعال شد'];
+        });
     }
 
     public static function providerState(array $data, int $now): string

@@ -337,7 +337,11 @@ final class CronBatches
                 if ((string) $requested->fetchColumn() !== $request) {
                     return;
                 }
-                if (self::rx_cron_service_target_reached($managePanel, $invoice, $providerBefore, $providerAfter)) {
+                $claim = \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    self::rx_cron_service_target_reached($managePanel, $invoice, $providerBefore, $providerAfter,
+                        $pdo, $claim, $invoiceAfter, $request);
+                } elseif (self::rx_cron_service_target_reached($managePanel, $invoice, $providerBefore, $providerAfter)) {
                     \Faoxima\Core\Database\Db::update('invoice', 'Status', $invoiceAfter, 'id_invoice', $invoice['id_invoice']);
                 }
             },
@@ -351,8 +355,31 @@ final class CronBatches
         return true;
     }
 
-    public static function rx_cron_service_target_reached(ManagePanel $managePanel, array $invoice, string $before, string $after): bool
+    public static function rx_cron_service_target_reached(ManagePanel $managePanel, array $invoice, string $before, string $after,
+        ?PDO $pdo = null, ?\Faoxima\Services\Subscriptions\RebeccaAccountClaims $claim = null,
+        ?string $invoiceAfter = null, ?string $request = null): bool
     {
+        $pdo ??= \Faoxima\Core\Database\Db::getDatabaseConnection();
+        if ($pdo instanceof PDO) {
+            try {
+                $claim ??= \Faoxima\Services\Subscriptions\RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null) {
+                    $id = (string) $invoice['id_invoice'];
+                    if (CronRuntime::rx_cron_time_up() || !\Faoxima\Services\Subscriptions\SubscriptionInvoice::holdChange($pdo, $id)) {
+                        return false;
+                    }
+                    try {
+                        return \Faoxima\Services\Subscriptions\SubscriptionStatus::changeStaged(
+                            $pdo, $managePanel, $claim, $invoice, $after, $invoiceAfter, $before, $request
+                        )['code'] === 200;
+                    } finally {
+                        \Faoxima\Services\Subscriptions\SubscriptionInvoice::releaseChange($pdo, $id);
+                    }
+                }
+            } catch (Throwable) {
+                return false;
+            }
+        }
         $current = $managePanel->DataUser($invoice['Service_location'], $invoice['username']);
         if (($current['paused_by'] ?? '') === 'credit') {
             return false;
