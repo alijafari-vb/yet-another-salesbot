@@ -1,7 +1,7 @@
 import { escapeHtml } from './utils.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
 
-const proceed = 'پرداخت و ساخت اشتراک';
+const proceed = 'بازبینی و تأیید خرید';
 const phases = {
     ready: [proceed, 'اگر موجودی کیف پول کافی باشد، مبلغ از کیف پول کسر می‌شود.', false],
     quoting: [proceed, 'در حال بررسی مبلغ سفارش…', true],
@@ -9,9 +9,11 @@ const phases = {
     submitting: [proceed, 'در حال ثبت سفارش…', true],
     'quote-error': ['تلاش دوباره', 'مبلغ سفارش دریافت نشد. برای بررسی دوباره تلاش کنید.', false],
     'price-changed': [proceed, 'مبلغ برآوردی به‌روز شد. پیش از ادامه دوباره آن را بررسی کنید.', false],
-    'purchase-error': [proceed, 'ثبت سفارش کامل نشد. پیش از ادامه، وضعیت سفارش را بررسی کنید.', false],
-    'payment-needed': [proceed, 'در حال انتقال به افزایش موجودی…', true],
+    'purchase-error': [proceed, 'درخواست رد شد. پس از بررسی پیام سرور دوباره اقدام کنید.', false],
+    'payment-needed': [proceed, 'موجودی برای این خرید کافی نیست.', true],
+    'wallet-choice': [proceed, 'سهم کیف پول و مبلغ پرداخت خارجی را بررسی کنید.', true],
     payment: [proceed, 'برای ادامه، روش پرداخت را انتخاب کنید.', true],
+    recovery: [proceed, 'نتیجهٔ سفارش را در حساب کاربری یا پشتیبانی پیگیری کنید.', true],
 };
 
 function term(label, value, glyph, dynamic) {

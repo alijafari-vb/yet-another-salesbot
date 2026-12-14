@@ -4,10 +4,15 @@ namespace Faoxima\Services\Panels\Drivers;
 
 use Faoxima\Core\Http\CurlRequest;
 use Faoxima\Services\Panels\PanelHttp;
+use PDO;
 use stdClass;
 
 final class Rebecca
 {
+    public const INVENTORY_PAGE_SIZE = 25;
+    public const INVENTORY_MAX_OFFSET = 9975;
+    public const INVENTORY_STATUSES = ['active', 'disabled', 'expired', 'limited', 'on_hold', 'deleted'];
+
     public static function rebeccaGetBaseUrl($panelUrl = null)
 {
     return rtrim((string) $panelUrl, '/');
@@ -532,6 +537,134 @@ final class Rebecca
     private static function validUsername(mixed $value): bool
     {
         return is_string($value) && preg_match('/\A[a-zA-Z0-9._@-]{3,32}\z/', $value) === 1;
+    }
+
+    public static function validInventoryPanelCode(string $code): bool
+    {
+        return preg_match('/\A[A-Za-z0-9._-]{1,64}\z/', $code) === 1;
+    }
+
+    private static function inventoryConfig(PDO $pdo, string $code): ?array
+    {
+        if (!self::validInventoryPanelCode($code)) {
+            return null;
+        }
+        $stmt = $pdo->prepare('SELECT id, code_panel, name_panel, url_panel, api_key, type, status FROM marzban_panel
+            WHERE LOWER(code_panel)=LOWER(?) LIMIT 2');
+        if ($stmt === false || !$stmt->execute([$code])) return null;
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $panel = $rows[0] ?? null;
+        if (count($rows) !== 1 || $panel['code_panel'] !== $code || $panel['type'] !== 'rebecca'
+            || $panel['status'] !== 'active' || !is_string($panel['name_panel']) || trim($panel['name_panel']) === ''
+            || strlen($panel['name_panel']) > 1020 || preg_match('/[\x00-\x1f\x7f]/', $panel['name_panel'])
+            || !is_string($panel['url_panel'])) {
+            return null;
+        }
+        $panel['url_panel'] = self::rebeccaGetBaseUrl($panel['url_panel']);
+        $config = ['panel' => $panel, 'api_key' => $panel['api_key']];
+        if (!self::authenticatedMutationOrigin($config)) {
+            return null;
+        }
+        $stmt = $pdo->prepare("SELECT id FROM marzban_panel WHERE id<>? AND
+            (LOWER(name_panel)=LOWER(?) OR (type='rebecca' AND LOWER(TRIM(TRAILING '/' FROM url_panel))=LOWER(?))) LIMIT 1");
+        if ($stmt === false || !$stmt->execute([$panel['id'], $panel['name_panel'], $panel['url_panel']])
+            || $stmt->fetchColumn() !== false) {
+            return null;
+        }
+        return $config;
+    }
+
+    /** One authenticated read, with a projection containing neither configuration nor delivery data. */
+    public static function rebeccaInventoryPage(PDO $pdo, string $panelCode, int $offset = 0, int $limit = self::INVENTORY_PAGE_SIZE): array
+    {
+        if ($offset < 0 || $offset > self::INVENTORY_MAX_OFFSET || $limit < 1 || $limit > self::INVENTORY_PAGE_SIZE) {
+            return ['ok' => false, 'reason' => 'invalid_page'];
+        }
+        $config = self::inventoryConfig($pdo, $panelCode);
+        if ($config === null) return ['ok' => false, 'reason' => 'panel_unavailable'];
+        $endpoint = '/api/users?limit=' . $limit . '&offset=' . $offset . '&links=false&sort=username';
+        $status = null;
+        $response = self::inventoryResponse($config, $endpoint, $status);
+        $users = $response->users ?? null;
+        $total = $response->total ?? null;
+        if ($status !== 200 || !is_int($total) || $total < 0 || !is_array($users)
+            || count($users) !== min($limit, max(0, $total - $offset))) {
+            return ['ok' => false, 'reason' => 'provider_unavailable'];
+        }
+        $accounts = [];
+        foreach ($users as $user) {
+            $row = self::inventoryAccountFields($user);
+            if ($row === null) return ['ok' => false, 'reason' => 'provider_unavailable'];
+            $accounts[] = $row;
+        }
+        return ['ok' => true, 'panel_code' => $panelCode, 'panel_name' => $config['panel']['name_panel'],
+            'offset' => $offset, 'limit' => $limit, 'total' => $total, 'accounts' => $accounts];
+    }
+
+    public static function rebeccaInventoryAccount(PDO $pdo, string $panelCode, string $id): array
+    {
+        if (self::canonicalUserId($id) !== $id) return ['ok' => false, 'reason' => 'invalid_id'];
+        $config = self::inventoryConfig($pdo, $panelCode);
+        if ($config === null) return ['ok' => false, 'reason' => 'panel_unavailable'];
+        $status = null;
+        $response = self::inventoryResponse($config, '/api/users/by-id/' . $id, $status);
+        $message = $response->detail ?? $response->message ?? null;
+        if ($status === 404 && is_string($message) && preg_match('/\AUser (?:not found|does not exist)[.!]?\z/i', trim($message)) === 1) {
+            return ['ok' => false, 'reason' => 'account_missing'];
+        }
+        $row = $status === 200 ? self::inventoryAccountFields($response) : null;
+        if ($row === null || $row['id'] !== $id) return ['ok' => false, 'reason' => 'provider_unavailable'];
+        return ['ok' => true, 'panel_code' => $panelCode, 'panel_name' => $config['panel']['name_panel'], 'accounts' => [$row]];
+    }
+
+    /** Resolve the same stable scope for local evidence without calling Rebecca. */
+    public static function rebeccaInventoryScope(PDO $pdo, string $panelCode): ?array
+    {
+        $config = self::inventoryConfig($pdo, $panelCode);
+        return $config === null ? null : ['panel_code' => $panelCode, 'panel_name' => $config['panel']['name_panel']];
+    }
+
+    private static function inventoryResponse(array $config, string $path, ?int &$status = null): ?stdClass
+    {
+        $body = '';
+        $curl = curl_init($config['panel']['url_panel'] . $path);
+        if ($curl === false) return null;
+        try {
+            if (!curl_setopt_array($curl, [
+                CURLOPT_HTTPHEADER => ['Accept: application/json', 'Authorization: Bearer ' . $config['api_key']],
+                CURLOPT_CONNECTTIMEOUT => PanelHttp::faoxima_panel_connect_timeout(2),
+                CURLOPT_TIMEOUT => 2,
+                CURLOPT_ENCODING => '',
+                CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+                CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use (&$body): int {
+                    if (strlen($body) + strlen($chunk) > 1048576) return 0;
+                    $body .= $chunk;
+                    return strlen($chunk);
+                },
+            ] + PanelHttp::faoxima_curl_tls_options())) return null;
+            if (function_exists('faoxima_apply_curl_proxy')) faoxima_apply_curl_proxy($curl, 'panel');
+            curl_setopt($curl, CURLOPT_FOLLOWLOCATION, false);
+            curl_setopt($curl, CURLOPT_HTTPGET, true);
+            if (curl_exec($curl) !== true) return null;
+            $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        } finally {
+            curl_close($curl);
+        }
+        if ($status !== 200 && $status !== 404) {
+            return null;
+        }
+        $value = json_decode($body, false, 32, JSON_BIGINT_AS_STRING);
+        return $value instanceof stdClass ? $value : null;
+    }
+
+    private static function inventoryAccountFields(mixed $row): ?array
+    {
+        if (!$row instanceof stdClass || !self::validUsername($row->username ?? null)
+            || !in_array($row->status ?? null, self::INVENTORY_STATUSES, true)) {
+            return null;
+        }
+        $id = self::canonicalUserId($row->id ?? null);
+        return $id === null ? null : ['id' => $id, 'username' => $row->username, 'status' => $row->status];
     }
 
     /** Update renewal terms without accepting names, credentials or other account changes. */

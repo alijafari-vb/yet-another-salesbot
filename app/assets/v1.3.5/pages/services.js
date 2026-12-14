@@ -179,8 +179,9 @@ export async function services(view) {
             $list.innerHTML = `<div class="services-empty">
                 <span class="services-empty-icon">${icon(filtered ? 'search' : 'box')}</span>
                 <h2>${query ? 'نتیجه‌ای پیدا نشد' : filtered ? 'اشتراکی با این وضعیت پیدا نشد' : 'اولین اشتراک را بسازید'}</h2>
-                <p>${filtered ? 'عبارت جستجو یا فیلترها را تغییر دهید.' : 'پس از خرید، اشتراک شما در این فهرست نمایش داده می‌شود.'}</p>
-                ${filtered ? '' : `<a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اولین اشتراک</a>`}
+                <p>${filtered ? 'عبارت جستجو یا فیلترها را تغییر دهید.' : 'اشتراک‌های آماده در این فهرست نمایش داده می‌شوند.'}</p>
+                ${filtered ? '' : `<div class="journey-links"><a href="#/buy" class="btn btn-primary">${icon('plus')} خرید اشتراک</a>
+                    <a href="#/account" class="btn btn-ghost">پیگیری پرداخت‌ها</a></div>`}
             </div>`;
         } else {
             $list.innerHTML = items.map(renderItem).join('');
@@ -238,6 +239,7 @@ export async function services(view) {
                 <div class="empty">
                     ${icon('alert', 'class="ico ico-xxl ico-warn"')}
                     <h3>خطا در دریافت لیست</h3>
+                    <p class="muted">وضعیت فعلی اشتراک‌ها در دسترس نیست.</p>
                     ${hasFilters() ? '<p class="muted">می‌توانید فیلترها را بازنشانی کنید.</p>' : ''}
                     <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
                 </div>
@@ -266,7 +268,10 @@ export async function services(view) {
                 : await call('invoices', { params });
             if (!current()) return;
 
-            const { items = [], page: responsePage, total, total_pages: pages, cached_usage: cached, can_search_all: allowed } = res?.obj ?? {};
+            if (!Array.isArray(res?.obj?.items) || res.obj.items.some(row => !row || Array.isArray(row) || typeof row !== 'object')) {
+                throw new Error('Invalid invoice list');
+            }
+            const { items, page: responsePage, total, total_pages: pages, cached_usage: cached, can_search_all: allowed } = res.obj;
             $scope.hidden = allowed !== true;
             page = Number(responsePage) || page;
             totalPages = Number(pages) || 1;
@@ -288,14 +293,16 @@ export async function services(view) {
         const displayUsername = it.display_username || username;
         const productName = it.plan_label || it.name_product || '';
         const location = it.Service_location || '';
-        const href = `#/services/${encodeURIComponent(username)}/${encodeURIComponent(it.id_invoice)}`;
+        const exactOrder = typeof it.id_invoice === 'string' && it.id_invoice.trim() !== '';
+        const canOpen = !searchAll && exactOrder && typeof it.username === 'string' && it.username.trim() !== '';
+        const href = canOpen ? `#/services/${encodeURIComponent(username)}/${encodeURIComponent(it.id_invoice)}` : '';
         const days = metric(it.days_remaining, value => value === 0 ? 'منقضی' : fmtNumber(value));
         const traffic = metric(it.remaining_bytes, value => value === 0 ? 'تمام' : fmtBytes(value));
         const expiry = it.expires_at == null ? '—' : Number(it.expires_at) === 0 ? '∞'
             : new Intl.DateTimeFormat('fa-IR', { dateStyle: 'short', timeZone: 'Asia/Tehran' }).format(it.expires_at * 1000);
-        const tag = searchAll ? 'article' : 'a';
+        const tag = canOpen ? 'a' : 'article';
         return `
-            <${tag} ${searchAll ? '' : `href="${href}"`} class="service-preview ${badge}">
+            <${tag} ${canOpen ? `href="${href}"` : ''} class="service-preview ${badge}">
                 <div class="service-preview-head">
                     <span class="service-preview-icon">${icon('globe')}</span>
                     <h2><bdi>${escapeHtml(displayUsername)}</bdi></h2>
@@ -316,7 +323,7 @@ export async function services(view) {
                         ${productName ? `<span>${escapeHtml(productName)}</span>` : ''}
                         ${it.has_queued_renewal ? `<span class="service-queued">${icon('clock')} رزرو اشتراک</span>` : ''}
                     </div>
-                    ${searchAll ? '' : `<span class="service-details-link">جزئیات ${icon('arrowLeft')}</span>`}
+                    ${canOpen ? `<span class="service-details-link">جزئیات ${icon('arrowLeft')}</span>` : ''}
                 </div>
             </${tag}>`;
     }

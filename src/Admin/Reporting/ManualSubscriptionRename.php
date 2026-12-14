@@ -10,6 +10,7 @@ use Faoxima\Services\Panels\PanelHttp;
 use Faoxima\Services\Panels\PanelLimits;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\ServiceSearch;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use InvalidArgumentException;
 use PDO;
 use PDOStatement;
@@ -153,6 +154,9 @@ final class ManualSubscriptionRename
         self::assertIdle($pdo, $subscription);
         self::requireCleanReferences($pdo, $sub, $panel, $intent);
         self::requireCapability($pdo, $panel);
+        $identity = RebeccaAccountClaims::forPanel($pdo, $panel);
+        $identity?->assertAliasAvailable(RebeccaAccountClaims::MANUAL, $subscription, $newName);
+        $identity?->requireConfirmed(RebeccaAccountClaims::MANUAL, $subscription, $sub['username'], $sub['provider_id']);
         if (self::observe($panel, $intent['provider_id'], $intent['old_name']) === null) {
             throw new InvalidArgumentException('rename_account_unverified');
         }
@@ -175,6 +179,9 @@ final class ManualSubscriptionRename
             self::assertIdle($pdo, $sub['id']);
             self::requireCleanReferences($pdo, $sub, $panel, $intent);
             self::requireCapability($pdo, $panel);
+            $identity = RebeccaAccountClaims::forPanel($pdo, $panel);
+            $identity?->assertAliasAvailable(RebeccaAccountClaims::MANUAL, $sub['id'], $intent['new_name']);
+            $identity?->requireConfirmed(RebeccaAccountClaims::MANUAL, $sub['id'], $intent['old_name'], $intent['provider_id']);
             if (self::observe($panel, $intent['provider_id'], $intent['old_name']) === null) {
                 throw new InvalidArgumentException('rename_account_unverified');
             }
@@ -218,6 +225,8 @@ final class ManualSubscriptionRename
             [$sub, $panel] = self::exactTarget($pdo, $intent, lock: true);
             self::requireCleanReferences($pdo, $sub, $panel, $intent);
             self::requireCapability($pdo, $panel);
+            $identity = RebeccaAccountClaims::forPanel($pdo, $panel);
+            $identity?->assertAliasAvailable(RebeccaAccountClaims::MANUAL, $sub['id'], $intent['new_name']);
             self::requireLease($pdo, $serviceKey, $owner);
             $result = $write ? Rebecca::rebeccaRenameUserById($panel['name_panel'], $intent['provider_id'], $intent['old_name'], $intent['new_name'])
                 : ['account' => self::observe($panel, $intent['provider_id'], $intent['new_name'])];
@@ -226,6 +235,7 @@ final class ManualSubscriptionRename
                 $state = 'rejected';
                 self::finish($pdo, $intent['id'], $actor, $state, $result['reason']);
             } elseif ($account !== null && $account['id'] === $intent['provider_id'] && $account['username'] === $intent['new_name']) {
+                $identity?->projectRename($sub['id'], $intent['old_name'], $intent['new_name'], $intent['provider_id']);
                 $link = ManualSales::remoteLink($account);
                 $changed = self::query($pdo, 'UPDATE admin_manual_subscription SET username=?, link=?, link_hash=?, identity_hash=?
                     WHERE id=? AND BINARY username=? AND source_invoice IS NULL AND BINARY provider_id=?
@@ -280,13 +290,7 @@ final class ManualSubscriptionRename
         $owner = bin2hex(random_bytes(16));
         $acquired = false;
         try {
-            // Use the existing reservation row and lease protocol without its lazy installer on a page request.
-            $now = time();
-            self::query($pdo, 'INSERT INTO renewal_lock (service_key,owner,lease_expires_at,updated_at) VALUES (?,?,?,?)
-                ON DUPLICATE KEY UPDATE owner=IF(lease_expires_at < VALUES(updated_at),VALUES(owner),owner),
-                lease_expires_at=IF(owner=VALUES(owner),VALUES(lease_expires_at),lease_expires_at),
-                updated_at=IF(owner=VALUES(owner),VALUES(updated_at),updated_at)', [$serviceKey, $owner, $now + self::LOCK_SECONDS, $now]);
-            $acquired = self::query($pdo, 'SELECT owner FROM renewal_lock WHERE service_key=?', [$serviceKey])->fetchColumn() === $owner;
+            $acquired = ReservationStore::lockAcquireExisting($pdo, $serviceKey, $owner, self::LOCK_SECONDS);
             if (!$acquired) {
                 throw new InvalidArgumentException('rename_busy');
             }
@@ -301,8 +305,7 @@ final class ManualSubscriptionRename
 
     private static function requireLease(PDO $pdo, string $key, string $owner): void
     {
-        if (self::query($pdo, 'SELECT 1 FROM renewal_lock WHERE service_key=? AND owner=? AND lease_expires_at>=?',
-            [$key, $owner, time() + self::MIN_WRITE_LEASE_SECONDS])->fetchColumn() === false) {
+        if (!ReservationStore::lockOwned($pdo, $key, $owner, self::MIN_WRITE_LEASE_SECONDS)) {
             throw new InvalidArgumentException('rename_busy');
         }
     }

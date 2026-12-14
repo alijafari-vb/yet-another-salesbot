@@ -20,10 +20,12 @@ Usage:
   php scripts/release-readiness.php --baseline FILE.json --candidate FILE.json
       --expect-baseline SHA256 --expect-candidate SHA256 --archive FILE.zip
       --manifest FILE.json --signature FILE.sig --public-key FILE.pub --expect-archive SHA256
+      [--operator-checklist]
 
 Use canonical inventories from release-compare.php and stable local files.
 Supply the three expected lowercase SHA-256 digests and raw Ed25519 public key
 from trusted independent sources. Missing evidence is reported explicitly.
+--operator-checklist adds offline observations and unverified target gates for manual review.
 
 Exit 0: offline evidence verified, manual review required.
 Exit 1: evidence missing, unverified or mismatched.
@@ -42,9 +44,14 @@ $inputs = [
 ];
 $evidence = ['source' => [], 'backup' => [], 'expected' => []];
 $valid = true;
-for ($index = 0; $index < count($arguments); $index += 2) {
-    $option = $arguments[$index];
-    $value = $arguments[$index + 1] ?? '';
+$checklist = false;
+for ($index = 0; $index < count($arguments);) {
+    $option = $arguments[$index++];
+    if ($option === '--operator-checklist' && !$checklist) {
+        $checklist = true;
+        continue;
+    }
+    $value = $arguments[$index++] ?? '';
     if (!isset($inputs[$option]) || $value === '' || str_starts_with($value, '--')) {
         $valid = false;
         break;
@@ -59,5 +66,5 @@ for ($index = 0; $index < count($arguments); $index += 2) {
 $report = $valid
     ? ReleaseReadiness::inspect($evidence['source'], $evidence['backup'], $evidence['expected'])
     : ReleaseReadiness::invalidOptions();
-echo json_encode($report->toArray(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
+echo json_encode($report->toArray($checklist), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
 exit($report->exitCode);

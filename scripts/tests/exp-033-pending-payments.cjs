@@ -383,6 +383,22 @@ async function invalidAndEmpty(browser, origin) {
     }
 }
 
+async function canceledPaymentEvidence(browser, origin) {
+    const canceled = payment('cancelled-fixture', 'cancelled');
+    await fixture(browser, origin, ({ query }) => query.actions === info ? ok(accountInfo(45000)) : list([canceled]),
+        async ({ page, trace }) => {
+            await state(page, 'ready');
+            const row = items(page).first();
+            assert.equal(await row.getAttribute('data-payment-group'), 'canceled');
+            assert.equal(await row.getByText('لغو شده', { exact: true }).count(), 1);
+            assert.equal(await row.getAttribute('href'), href(canceled.order_id));
+            const history = section(page).getByRole('link', { name: 'مشاهدهٔ تاریخچهٔ تراکنش‌ها' });
+            assert.equal(await history.getAttribute('href'), '#/history');
+            await page.clock.runFor(60000);
+            assert.deepEqual(trace, [get(info), get(pending)]);
+        });
+}
+
 async function layouts(browser, origin, baseline) {
     const measurements = [];
     for (const [width, height, dir, theme] of [[320, 650, 'rtl', 'dark'], [390, 844, 'ltr', 'light'], [1280, 900, 'rtl', 'light'], [1280, 900, 'ltr', 'dark']]) {
@@ -471,6 +487,7 @@ async function testPendingPayments(browser, origin, baseline = false) {
     let cost;
     if (!baseline) {
         await invalidAndEmpty(browser, origin);
+        await canceledPaymentEvidence(browser, origin);
         await retryEvidence(browser, origin);
         await staleRetry(browser, origin);
         await replacedSession(browser, origin);
