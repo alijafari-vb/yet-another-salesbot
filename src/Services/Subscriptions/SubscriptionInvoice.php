@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Faoxima\Services\Subscriptions;
 
 use PDO;
+use PDOException;
+use Faoxima\Services\Fulfillment\SubscriptionRefunds;
+use Faoxima\Services\Renewal\ReservationStore;
 
 final class SubscriptionInvoice
 {
@@ -122,6 +125,117 @@ final class SubscriptionInvoice
         return null;
     }
 
+    /**
+     * Call under the staged service lease. Exclusions name a record already
+     * selected by the caller through its own journal and identity checks.
+     */
+    public static function stagedPending(PDO $pdo, array $invoice, array $owned = []): ?string
+    {
+        $id = (string) $invoice['id_invoice'];
+        $archive = self::archiveAttempt($invoice);
+        if ($archive !== null && $archive !== ($owned['archive'] ?? null)) {
+            return 'archive';
+        }
+        $cleanup = SubscriptionCleanup::pendingAttempt($invoice);
+        if (($cleanup !== null && (empty($owned['cleanup']) || $owned['cleanup'] !== ($cleanup['token'] ?? null)))
+            || ($cleanup === null && isset(SubscriptionCleanup::recordedAttempt($invoice)['_rebecca']))) {
+            return 'cleanup';
+        }
+        $value = 'IF(JSON_VALID(value),value,NULL)';
+        $localInvoice = "COALESCE(JSON_UNQUOTE(JSON_EXTRACT($value,'$._rebecca.invoice')),
+            JSON_UNQUOTE(JSON_EXTRACT($value,'$.invoice_id')), JSON_UNQUOTE(JSON_EXTRACT($value,'$.invoice')))";
+        $walletRef = "JSON_UNQUOTE(JSON_EXTRACT($value,'$.operation_id'))";
+        $queueStates = ReservationStore::unresolvedSql() . ",'uncertain','manual_review'";
+        $checks = [
+            ['refund', "SELECT 1 FROM cancel_service WHERE BINARY id_invoice=? AND status IN ('waiting','processing')
+                AND id<>? LIMIT 1", [$id, $owned['refund'] ?? 0], true],
+            ['service', "SELECT 1 FROM service_other WHERE status IN ('pending','review','processing')
+                AND type IN ('wallet_renewal','extra_user','extra_time_user','extra_not_user','change_location','transfertouser',
+                    'subscription_status','subscription_rotate')
+                AND (BINARY $localInvoice=? OR ($localInvoice IS NULL AND BINARY id_user=? AND BINARY username=?))
+                AND id<>? AND NOT (type='wallet_renewal' AND BINARY $walletRef <=> ?)
+                LIMIT 1", [$id, $invoice['id_user'], $invoice['username'], $owned['service'] ?? 0, $owned['wallet'] ?? '']],
+            ['payment', "SELECT 1 FROM payment_fulfillment WHERE state IN ('applying','reconciling','manual_review')
+                AND BINARY id_order<>?
+                AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice'))=?
+                LIMIT 1", [$owned['payment'] ?? '', $id], true],
+            ['queue', "SELECT 1 FROM queued_renewal WHERE BINARY id_invoice=? AND status IN ($queueStates)
+                AND id<>? LIMIT 1", [$id, $owned['queue'] ?? 0]],
+            ['renewal', "SELECT 1 FROM renewal_operation WHERE service_key=?
+                AND (state IN ('applying','uncertain','reconciling','manual_review') OR (state='verified' AND finalize_state='pending'))
+                AND BINARY op_id<>? LIMIT 1", [ReservationStore::serviceKey($id, '', ''), $owned['renewal'] ?? '']],
+            ['manual sale', "SELECT 1 FROM admin_manual_subscription s JOIN admin_manual_sale o ON o.subscription_id=s.id
+                WHERE BINARY s.source_invoice=? AND o.state IN ('provisioning','review') AND BINARY o.id<>? LIMIT 1",
+                [$id, $owned['manual'] ?? '']],
+            ['rename', "SELECT 1 FROM admin_manual_subscription s JOIN admin_manual_subscription_rename r ON r.subscription_id=s.id
+                WHERE BINARY s.source_invoice=? AND r.state IN ('attempted','review') LIMIT 1", [$id], true],
+        ];
+        foreach ($checks as $check) {
+            [$kind, $sql, $params, $optional] = $check + [3 => false];
+            if ($kind === 'renewal' && !empty($owned['renewal_already_checked'])) {
+                continue;
+            }
+            if (self::hasJournalRow($pdo, $sql, $params, $optional)) {
+                return $kind;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Durable attempt evidence remains readable without the optional claim table.
+     * This probe is only used when an entry point would otherwise fall back.
+     */
+    public static function hasStagedAttempt(PDO $pdo, array $invoice): bool
+    {
+        $id = (string) $invoice['id_invoice'];
+        $value = 'IF(JSON_VALID(value),value,NULL)';
+        return self::archiveAttempt($invoice) !== null || isset(SubscriptionCleanup::recordedAttempt($invoice)['_rebecca'])
+            || self::hasJournalRow($pdo, "SELECT 1 FROM service_other WHERE status IN ('pending','review','processing')
+                AND BINARY COALESCE(JSON_UNQUOTE(JSON_EXTRACT($value,'$._rebecca.invoice')),
+                    JSON_UNQUOTE(JSON_EXTRACT($value,'$.identity.invoice')),
+                    IF(JSON_EXTRACT($value,'$.rebecca_before_link') IS NOT NULL,
+                        JSON_UNQUOTE(JSON_EXTRACT($value,'$.invoice_id')),NULL))=? LIMIT 1", [$id], true, true)
+            || self::hasJournalRow($pdo, "SELECT 1 FROM payment_fulfillment WHERE state IN ('applying','reconciling','manual_review')
+                AND BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice'))=?
+                LIMIT 1", [$id], true, true)
+            || self::hasJournalRow($pdo, "SELECT 1 FROM renewal_operation WHERE service_key=?
+                AND (state IN ('applying','uncertain','reconciling','manual_review') OR (state='verified' AND finalize_state='pending'))
+                AND JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice') IS NOT NULL LIMIT 1",
+                [ReservationStore::serviceKey($id, '', '')], true, true)
+            || self::hasJournalRow($pdo, "SELECT 1 FROM queued_renewal WHERE BINARY id_invoice=?
+                AND status IN (" . ReservationStore::unresolvedSql() . ",'uncertain','manual_review')
+                AND JSON_EXTRACT(IF(JSON_VALID(fulfillment),fulfillment,NULL),'$._rebecca.invoice') IS NOT NULL LIMIT 1",
+                [$id], true, true)
+            || self::hasJournalRow($pdo, "SELECT 1 FROM admin_manual_subscription s JOIN admin_manual_sale o ON o.subscription_id=s.id
+                WHERE BINARY s.source_invoice=? AND o.state IN ('provisioning','review')
+                AND JSON_EXTRACT(IF(JSON_VALID(o.evidence),o.evidence,NULL),'$._rebecca.invoice') IS NOT NULL LIMIT 1",
+                [$id], true, true)
+            || self::hasJournalRow($pdo, "SELECT 1 FROM cancel_service WHERE BINARY id_invoice=? AND status='processing'
+                AND INSTR(BINARY decision_reason,?)=1 LIMIT 1", [$id, SubscriptionRefunds::EXACT_APPROVAL], true, true);
+    }
+
+    public static function archiveAttempt(array $invoice): ?array
+    {
+        $state = json_decode((string) ($invoice['notifctions'] ?? ''), true);
+        $attempt = $state['rebecca_archive'] ?? null;
+        return is_array($attempt) ? $attempt : null;
+    }
+
+    private static function hasJournalRow(PDO $pdo, string $sql, array $params, bool $optional, bool $legacyShape = false): bool
+    {
+        try {
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->fetchColumn() !== false;
+        } catch (PDOException $error) {
+            if (($optional && $error->getCode() === '42S02') || ($legacyShape && $error->getCode() === '42S22')) {
+                return false;
+            }
+            throw $error;
+        }
+    }
+
     public static function forPayment(
         PDO $pdo, string $owner, string $username, array $reference, ?int $paymentCreatedAt = null
     ): ?array {
@@ -197,6 +311,17 @@ final class SubscriptionInvoice
         }
         $panelData['status'] = SubscriptionStatus::providerState($panelData, time());
         $status = $preserveStatus ? $current : SubscriptionStatus::observed($current, $panelData['status']);
+        if ($status !== $current && $knownId !== null) {
+            try {
+                $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+                if ($claim !== null && ($claim->invoiceEvidence($invoice)['id'] !== $liveId
+                    || self::stagedPending($pdo, $invoice) !== null)) {
+                    return $current;
+                }
+            } catch (\Throwable) {
+                return $current;
+            }
+        }
         $panelData = ServiceSearch::preservePanelUserId($invoice, $panelData);
         $cached = json_decode((string) ($invoice['user_info'] ?? ''), true);
         $cached = is_array($cached) && ($cached['username'] ?? $invoice['username']) === $invoice['username'] ? $cached : [];

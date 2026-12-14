@@ -8,6 +8,7 @@ use Faoxima\Services\Panels\ManagePanel;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use Faoxima\Services\Subscriptions\SubscriptionAccess;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use Faoxima\Services\Subscriptions\SubscriptionStatus;
 
 require_once __DIR__ . '/core-045-rebecca-writer-boundaries.php';
@@ -88,6 +89,13 @@ try {
     core043Check(!WalletExtensions::reconcileUncertain($pdo, '101', $order['operation_id'], $provider, $panel),
         'Recovery cannot settle from an alias or a different provider account.');
     $fixture->set([$path => $after]);
+    $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+    $blocked = $claim->withInvoiceWriter($invoice,
+        static fn (array $current, string $lease): int => $claim->startControl($current, $lease, 'subscription_status', 'disabled'));
+    core043Check(!WalletExtensions::reconcileUncertain($pdo, '101', $order['operation_id'], $provider, $panel)
+        && SubscriptionInvoice::stagedPending($pdo, $invoice, ['service' => $funding['id']]) === 'service'
+        && count(core043Writes($fixture)) === 1 && $balance() === 99100, 'An unrelated control journal blocks add-on readback completion.');
+    $claim->finishControl($blocked, 'failed');
     core043Check(WalletExtensions::reconcileUncertain($pdo, '101', $order['operation_id'], $provider, $panel)
         && !WalletExtensions::reconcileUncertain($pdo, '101', $order['operation_id'], $provider, $panel)
         && count(core043Writes($fixture)) === 1 && $balance() === 99100

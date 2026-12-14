@@ -221,6 +221,11 @@ try {
     $writes = core043Writes($fixture);
     core043Check($result['status'] && count($writes) === 1 && $writes[0][1] === $path
         && core045Invoice($pdo, $managed['id_invoice'])['Status'] === 'disablebyadmin', 'Management status confirms the original ID before local projection.');
+    $audit = $pdo->query("SELECT value,status FROM service_other WHERE type='subscription_status' AND username='managed-fixture'")
+        ->fetch(PDO::FETCH_ASSOC);
+    core043Check(($audit['status'] ?? '') === 'done'
+        && (json_decode($audit['value'], true)['identity']['id'] ?? '') === (string) $managedId,
+        'Management uses the durable same-ID subscription status journal.');
     $fixture->clearCalls();
 
     $fixture->set([$path => [$disabled, [404, '{"detail":"User not found"}']], 'DELETE ' . $path => [200, '{}']]);

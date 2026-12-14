@@ -30,8 +30,7 @@ final class WalletExtensions
                     $claim->invoiceEvidence($invoice);
                     return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $user, $username,
                         $order, $type, $price, $agent, $ledgerNote, $initialOutput): array {
-                        if (!SubscriptionInvoice::canExtend($current) || SubscriptionInvoice::hasOpenTransfer($pdo, (string) $current['id_invoice'])
-                            || $claim->unresolvedRenewal((string) $current['id_invoice'])) {
+                        if (!SubscriptionInvoice::canExtend($current)) {
                             throw new RuntimeException('rebecca_subscription_busy');
                         }
                         $existing = self::existingOperation($pdo, (string) $user['id'], $username, $type, $order, false);
@@ -39,7 +38,7 @@ final class WalletExtensions
                             return ['ok' => false, 'unknown' => false, 'blocking_operation' => $existing,
                                 'reason' => $existing === $order['operation_id'] ? 'operation_already_recorded' : 'operation_pending'];
                         }
-                        if ($claim->unresolvedInvoiceEffects($current)) {
+                        if (SubscriptionInvoice::stagedPending($pdo, $current) !== null) {
                             throw new RuntimeException('rebecca_subscription_busy');
                         }
                         $live = $claim->invoiceUser($current);
@@ -55,6 +54,8 @@ final class WalletExtensions
                             + ['order' => $order];
                     });
                 }
+            } elseif (SubscriptionInvoice::hasStagedAttempt($pdo, ['id_invoice' => $order['invoice_id']])) {
+                throw new RuntimeException('rebecca_claim_schema_withdrawn');
             }
         } catch (Throwable $e) {
             return ['ok' => false, 'reason' => $e->getMessage(), 'unknown' => false, 'blocking_operation' => null];
@@ -337,9 +338,7 @@ final class WalletExtensions
             }
             return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $rowId, $actor,
                 $order, $claim, $amount, $original, &$dispatched): array {
-                if ($claim->unresolvedRenewal((string) $current['id_invoice'])
-                    || $claim->unresolvedInvoiceEffects($current, (string) $order['operation_id'])
-                    || SubscriptionInvoice::hasOpenTransfer($pdo, (string) $current['id_invoice'])) {
+                if (SubscriptionInvoice::stagedPending($pdo, $current, ['service' => $rowId]) !== null) {
                     throw new RuntimeException('rebecca_subscription_busy');
                 }
                 $claim->requireInvoiceEvidence($current, $order['_rebecca'] ?? null);
@@ -404,7 +403,8 @@ final class WalletExtensions
             }
             return $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $id, $actor, $order, $result, $expected): bool {
                 $claim->requireInvoiceEvidence($current, $order['_rebecca'] ?? null);
-                if (!RebeccaAccountClaims::exactTerms($claim->invoiceUser($current), $order['target'])) {
+                if (SubscriptionInvoice::stagedPending($pdo, $current, ['service' => $id]) !== null
+                    || !RebeccaAccountClaims::exactTerms($claim->invoiceUser($current), $order['target'])) {
                     return false;
                 }
                 return self::finish($pdo, $id, $actor, $order, $result, $expected, $current);

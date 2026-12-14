@@ -75,13 +75,14 @@ final class SubscriptionTransfer
             SubscriptionRefunds::ensureSchema($pdo);
             Statistics::rx_stats_ensure_sales_history($pdo);
         } else {
-            if ($remote['subscription_url'] === '' || $claim->unresolvedRenewal($id)) {
+            if ($remote['subscription_url'] === '') {
                 return 'لینک فعلی اشتراک تأیید نشد.';
             }
             $beforeLink = hash('sha256', $remote['subscription_url']);
         }
 
-        $entry = Store::tx($pdo, static function (PDO $pdo) use ($id, $owner, $target, $panel, $name, $rotateAccess, $panelId, $beforeLink): array {
+        $identity = $claim?->invoiceEvidence($invoice);
+        $entry = Store::tx($pdo, static function (PDO $pdo) use ($id, $owner, $target, $panel, $name, $rotateAccess, $panelId, $beforeLink, $identity): array {
             $current = SubscriptionRefunds::invoice($pdo, $id, $owner, true);
             if ($current === null || !SubscriptionRefunds::eligible($current)
                 || $current['Service_location'] !== $panel || $current['username'] !== $name) {
@@ -107,7 +108,10 @@ final class SubscriptionTransfer
                     }
                 }
             }
-            $reason = SubscriptionInvoice::pendingMutation($pdo, $current, $prior === null ? null : (int) $prior['id']);
+            $priorId = $prior === null ? null : (int) $prior['id'];
+            $reason = $beforeLink === null ? SubscriptionInvoice::pendingMutation($pdo, $current, $priorId)
+                : (SubscriptionInvoice::stagedPending($pdo, $current, ['service' => $priorId]) === null ? null
+                    : 'عملیات قبلی این اشتراک هنوز در حال بررسی است.');
             if ($reason !== null) {
                 return ['error' => $reason];
             }
@@ -129,6 +133,7 @@ final class SubscriptionTransfer
             $meta = ['invoice_id' => $id, 'recipient' => $target, 'panel' => $panel, 'panel_user_id' => $panelId];
             if ($beforeLink !== null) {
                 $meta['rebecca_before_link'] = $beforeLink;
+                $meta['rebecca_identity'] = $identity;
             }
             $history->execute([$owner, $name, json_encode($meta, JSON_THROW_ON_ERROR),
                 date('Y/m/d H:i:s'), $rotateAccess ? 'rotation_requested' : '', $rotateAccess ? 'pending' : 'done']);
@@ -187,11 +192,11 @@ final class SubscriptionTransfer
         }
         try {
             $invoice = SubscriptionRefunds::invoice($pdo, $id, $entry['id_user']);
-            $claim = RebeccaAccountClaims::forInvoice($pdo, ['Service_location' => $meta['panel']]);
+            if ($invoice === null || $invoice['username'] !== $entry['username'] || $invoice['Service_location'] !== $meta['panel']) {
+                return 'هویت اشتراک روی پنل تأیید نشد.';
+            }
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
             if ($claim !== null) {
-                if ($invoice === null || $invoice['username'] !== $entry['username']) {
-                    return 'هویت اشتراک روی پنل تأیید نشد.';
-                }
                 $claim->withInvoiceWriter($invoice, static function (array $current) use ($pdo, $claim, $entry, $meta, $id, $reference): void {
                     self::rotateOrVerify($pdo, $claim, $current, $reference, $entry['output'], $meta);
                     self::finalize($pdo, $id, $entry['id_user'], $meta['recipient'], $meta['panel'], $entry['username'], $reference);
@@ -221,6 +226,12 @@ final class SubscriptionTransfer
     private static function rotateOrVerify(PDO $pdo, RebeccaAccountClaims $claim, array $invoice, int $reference,
         string $phase, array $meta): void
     {
+        if (SubscriptionInvoice::stagedPending($pdo, $invoice, ['service' => $reference]) !== null) {
+            throw new RuntimeException('transfer_effect_pending');
+        }
+        if (isset($meta['rebecca_identity'])) {
+            $claim->requireInvoiceEvidence($invoice, $meta['rebecca_identity']);
+        }
         $current = $claim->invoiceUser($invoice);
         $before = $meta['rebecca_before_link'] ?? '';
         if ($current['panel_user_id'] !== ($meta['panel_user_id'] ?? null) || $before === '' || $current['subscription_url'] === '') {
@@ -238,7 +249,7 @@ final class SubscriptionTransfer
         if ($write->rowCount() !== 1) {
             throw new RuntimeException('transfer_state_changed');
         }
-        $after = $claim->rotateInvoice($invoice, $before);
+        $after = $claim->rotateInvoice($invoice, $before, $reference);
         if ($after === null) {
             throw new RuntimeException('transfer_rotation_unconfirmed');
         }

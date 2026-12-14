@@ -101,8 +101,7 @@ final class ServiceExtensions
         try {
             if ((string) ($reference['invoice_id'] ?? '') !== $invoice['id_invoice']
                 || ($reference['invoice_panel'] ?? null) !== $invoice['Service_location']
-                || !SubscriptionInvoice::canExtend($invoice) || $claim->unresolvedRenewal((string) $invoice['id_invoice'])
-                || $claim->unresolvedInvoiceEffects($invoice, $order)) {
+                || !SubscriptionInvoice::canExtend($invoice) || SubscriptionInvoice::stagedPending($pdo, $invoice, ['payment' => $order]) !== null) {
                 throw new RuntimeException('rebecca_paid_extension_identity_missing');
             }
             $live = $claim->invoiceUser($invoice);
@@ -200,7 +199,7 @@ final class ServiceExtensions
         }
         $stageLease = null;
         try {
-            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $nameloc);
             if ($claim === null && isset($rxTargetState['_rebecca'])) {
                 return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
             }
@@ -410,7 +409,7 @@ final class ServiceExtensions
         }
         $stageLease = null;
         try {
-            $claim = RebeccaAccountClaims::available($pdo) ? RebeccaAccountClaims::forInvoice($pdo, $nameloc) : null;
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $nameloc);
             if ($claim === null && isset($rxTargetState['_rebecca'])) {
                 return Settlement::manualReview($pdo, $order_id, $rxToken, 'rebecca_paid_binding_unavailable');
             }

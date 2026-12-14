@@ -412,28 +412,8 @@ final class InvoiceManagement
             return $failure;
         }
         try {
-            return $claim->withInvoiceWriter($invoice, static function (array $current, string $lease) use ($pdo, $provider, $claim, $id, $desired, $failure): array {
-                if (SubscriptionInvoice::pendingMutation($pdo, $current) !== null || $claim->unresolvedRenewal($id)) {
-                    return $failure;
-                }
-                $live = $claim->invoiceUser($current);
-                if (($live['status'] ?? '') === 'on_hold'
-                    || ($desired === 'disabled' && $live['status'] === 'active'
-                        && !$provider->HasLiveConnectionHistory(['type' => 'rebecca'], $live))
-                    || (!SubscriptionInvoice::canExtend($current) && !in_array($current['Status'], ['disabled','disablebyadmin'], true))) {
-                    return $failure;
-                }
-                if ($live['status'] !== $desired && ($claim->updateOwner($claim->renewalOwner($current), $lease, ['status' => $desired])['state'] ?? '') !== 'confirmed') {
-                    return $failure;
-                }
-                $statement = $pdo->prepare('UPDATE invoice SET Status=? WHERE BINARY id_invoice=? AND BINARY id_user=?
-                    AND BINARY Service_location=? AND BINARY username=?');
-                $statement->execute([$desired === 'disabled' ? 'disablebyadmin' : 'active',
-                    $id, $current['id_user'], $current['Service_location'], $current['username']]);
-                \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $id);
-                SubscriptionStatus::invalidate($current['Service_location'], $current['username'], $id);
-                return ['code' => 200, 'message' => $desired === 'active' ? '✅ اشتراک فعال شد' : '✅ اشتراک غیرفعال شد'];
-            });
+            return SubscriptionStatus::changeStaged($pdo, $provider, $claim, $invoice, $desired,
+                $desired === 'disabled' ? 'disablebyadmin' : 'active', management: true);
         } finally {
             SubscriptionInvoice::releaseChange($pdo, $id);
         }

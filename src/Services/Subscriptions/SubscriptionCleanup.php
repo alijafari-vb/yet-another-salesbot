@@ -53,13 +53,19 @@ final class SubscriptionCleanup
 
     public static function pendingAttempt(array $invoice): ?array
     {
-        $state = json_decode((string) ($invoice['notifctions'] ?? ''), true);
-        $attempt = $state[self::ATTEMPT] ?? null;
-        if (!is_array($attempt) || ($attempt['scope'] ?? '') !== self::scope($invoice)
+        $attempt = self::recordedAttempt($invoice);
+        if ($attempt === null || ($attempt['scope'] ?? '') !== self::scope($invoice)
             || !in_array($attempt['status'] ?? '', ['removeTime', 'removevolume'], true)) {
             return null;
         }
         return $attempt;
+    }
+
+    public static function recordedAttempt(array $invoice): ?array
+    {
+        $state = json_decode((string) ($invoice['notifctions'] ?? ''), true);
+        $attempt = $state[self::ATTEMPT] ?? null;
+        return is_array($attempt) ? $attempt : null;
     }
 
     public static function process(PDO $pdo, object $provider, array $invoice, string $panelType, array $flags, array $settings): string
@@ -83,14 +89,18 @@ final class SubscriptionCleanup
             }
             $fresh = SubscriptionInvoice::find($pdo, $owner, $name, $id);
             if ($fresh === null || $fresh['Service_location'] !== $panel || ($fresh['name_product'] ?? '') === 'سرویس تست'
-                || !in_array($fresh['Status'], self::CANDIDATES, true) || SubscriptionInvoice::sharesPanelAccount($pdo, $fresh)
-                || SubscriptionInvoice::pendingMutation($pdo, $fresh) !== null) {
+                || !in_array($fresh['Status'], self::CANDIDATES, true) || SubscriptionInvoice::sharesPanelAccount($pdo, $fresh)) {
                 return 'skipped';
             }
-            $inFlight = $pdo->prepare("SELECT 1 FROM renewal_operation WHERE service_key = ?
-                AND state IN ('applying', 'uncertain', 'reconciling', 'manual_review') LIMIT 1");
-            $inFlight->execute([$serviceKey]);
-            if ($inFlight->fetchColumn() !== false) {
+            $pending = self::pendingAttempt($fresh);
+            if ($claim === null) {
+                $inFlight = $pdo->prepare("SELECT 1 FROM renewal_operation WHERE service_key = ?
+                    AND state IN ('applying', 'uncertain', 'reconciling', 'manual_review') LIMIT 1");
+                $inFlight->execute([$serviceKey]);
+                if ($inFlight->fetchColumn() !== false || SubscriptionInvoice::pendingMutation($pdo, $fresh) !== null) {
+                    return 'skipped';
+                }
+            } elseif (SubscriptionInvoice::stagedPending($pdo, $fresh, ['cleanup' => $pending['token'] ?? null]) !== null) {
                 return 'skipped';
             }
             $panelRow = $pdo->prepare('SELECT code_panel, type, url_panel FROM marzban_panel WHERE BINARY name_panel = ? LIMIT 2');
@@ -106,7 +116,6 @@ final class SubscriptionCleanup
             if (!is_array($live) || ($live['username'] ?? $name) !== $name) {
                 return 'retry';
             }
-            $pending = self::pendingAttempt($fresh);
             if ($pending !== null && ($pending['provider'] ?? null) !== $providerScope) {
                 return 'skipped';
             }
@@ -117,7 +126,7 @@ final class SubscriptionCleanup
             $now = time();
             if ((int) ($live['http_code'] ?? 0) === 404) {
                 if ($pending === null || ($claim !== null && !$claim->withInvoiceWriter($fresh,
-                    static fn (array $current): bool => $claim->removeInvoice($current), $token))) {
+                    static fn (array $current): bool => $claim->removeInvoice($current, ['cleanup' => $pending['token'] ?? null]), $token))) {
                     return 'skipped';
                 }
                 return self::archive($pdo, $fresh, $pending['status']);
@@ -147,14 +156,17 @@ final class SubscriptionCleanup
                 'scope' => self::scope($fresh), 'provider' => $providerScope, 'status' => $status,
                 'panel_user_id' => $live['panel_user_id'] ?? null, 'token' => $token,
             ];
+            if ($claim !== null) {
+                $attempt['_rebecca'] = $claim->invoiceEvidence($fresh);
+            }
             $currentState = self::setAttempt($pdo, $fresh, $attempt);
             if ($currentState === null) {
                 return 'retry';
             }
             $fresh['notifctions'] = $currentState;
             if ($claim !== null) {
-                return $claim->withInvoiceWriter($fresh, static function (array $current) use ($pdo, $claim, $status): string {
-                    return $claim->removeInvoice($current) ? self::archive($pdo, $current, $status) : 'retry';
+                return $claim->withInvoiceWriter($fresh, static function (array $current) use ($pdo, $claim, $status, $token): string {
+                    return $claim->removeInvoice($current, ['cleanup' => $token]) ? self::archive($pdo, $current, $status) : 'retry';
                 }, $token);
             }
             $removed = $provider->RemoveUser($panel, $name);
