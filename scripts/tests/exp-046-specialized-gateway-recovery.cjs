@@ -36,6 +36,20 @@ async function scenario(browser, origin, options, execute) {
         gateway = () => ok({ view: viewData }), deferPreview = false, ...variants } = options;
     const [width, dir, theme] = layout;
     const events = [];
+    if (variants.payment_methods?.json?.obj?.methods?.[0]?.id === 'crypto_offline') {
+        const terminal = variants.payment_status;
+        variants.payment_status = () => {
+            const submitted = events.some(event => event.action === 'crypto_submit_hash');
+            if (submitted && !cryptoManual && terminal) return terminal;
+            const received = events.some(event => event.action === 'crypto_upload_receipt');
+            return ok(status(mode, {
+                method: 'arze digital offline', read_only: false, operation_status: mode === 'recharge' ? null : 'pending',
+                payment_status: submitted ? 'AwaitingHash' : 'Unpaid',
+                crypto_resume_v1: { verification_mode: cryptoManual ? 'manual' : 'automated',
+                    can_submit_hash: !received, can_upload_receipt: cryptoManual && submitted && !received, receipt_received: received },
+            }));
+        };
+    }
     let evidence;
     await fixture(browser, origin, variants, async (page, trace) => {
         await page.evaluate(async ({ dir, theme }) => {

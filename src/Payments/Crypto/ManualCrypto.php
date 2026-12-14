@@ -2,6 +2,7 @@
 
 namespace Faoxima\Payments\Crypto;
 
+use Faoxima\Core\Database\PdoQueries;
 use Faoxima\Payments\Fulfillment\PaymentPolicy;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
@@ -9,6 +10,7 @@ use Throwable;
 
 final class ManualCrypto
 {
+    public const METHOD = 'arze digital offline';
     public const INVOICE_TTL = 14400;
     public const HASH_TTL = 1800;
     public static function crypto_supported_currencies(): array
@@ -949,7 +951,7 @@ final class ManualCrypto
         return [$hash, $hash];
     }
 
-    public static function crypto_attach_hash(string $orderId, string $hashOrUrl, string $userId): array
+    public static function crypto_attach_hash(string $orderId, string $hashOrUrl, string $userId, bool $miniApp = false): array
     {
         $input = self::crypto_extract_hash($hashOrUrl);
         if ($input === null) {
@@ -963,10 +965,11 @@ final class ManualCrypto
         // A concurrent replacement or confirmation can take the row locks in a different order.
         for ($attempt = 0; $attempt < 3; $attempt++) {
             try {
-                return Store::tx($pdo, static function () use ($pdo, $orderId, $input, $userId): array {
+                return Store::tx($pdo, static function () use ($pdo, $orderId, $input, $userId, $miniApp): array {
                     $report = Store::lockPayment($pdo, $orderId);
-                    if (!$report || (string) $report['id_user'] !== $userId || $report['Payment_Method'] !== 'arze digital offline'
-                        || !self::crypto_hash_can_submit($report)) {
+                    if (!$report || (string) $report['id_user'] !== $userId || $report['Payment_Method'] !== self::METHOD
+                        || ($miniApp ? ((string) $report['id_order'] !== $orderId || !self::miniAppContinuation($report)['can_submit_hash'])
+                            : !self::crypto_hash_can_submit($report))) {
                         return ['ok' => false, 'error' => 'order-not-pending'];
                     }
                     [$hash, $alias] = self::hashVariants($input);
@@ -1009,7 +1012,11 @@ final class ManualCrypto
                             crypto_check_count=0, crypto_last_error=NULL WHERE id=?");
                         $stmt->execute([$hash, time(), $report['id']]);
                     }
-                    return ['ok' => true, 'hash' => $bep20 ? $alias : $hash];
+                    $result = ['ok' => true, 'hash' => $bep20 ? $alias : $hash];
+                    if ($miniApp) {
+                        $result['receipt_required'] = self::crypto_invoice_is_manual($report);
+                    }
+                    return $result;
                 });
             } catch (\PDOException $e) {
                 $driverCode = (int) ($e->errorInfo[1] ?? 0);
@@ -1029,9 +1036,9 @@ final class ManualCrypto
         return ['ok' => false, 'error' => 'db-update-failed'];
     }
 
-    public static function crypto_hash_can_submit(array $report): bool
+    public static function crypto_hash_can_submit(array $report, ?int $now = null): bool
     {
-        $now = time();
+        $now ??= time();
         $created = PaymentPolicy::paymentCreatedAt((string) ($report['time'] ?? ''));
         if ($created === null || $created > $now || $created <= $now - self::INVOICE_TTL
             || (int) ($report['direct_payment_done'] ?? 0) !== 0) {
@@ -1046,6 +1053,59 @@ final class ManualCrypto
         }
         $hashAt = (int) ($report['crypto_hash_at'] ?? 0);
         return in_array($status, ['AwaitingHash', 'reject'], true) && $hashAt >= $now - self::HASH_TTL && $hashAt <= $now;
+    }
+
+    public static function findMiniAppInvoice(PDO $pdo, string $orderId, string $owner): ?array
+    {
+        $report = (new PdoQueries($pdo))->fetchOne(
+            "SELECT p.* FROM Payment_report p
+             WHERE p.id_order = :o AND p.id_user = :u AND p.source = 'miniapp'
+               AND NOT EXISTS (SELECT 1 FROM Payment_report d WHERE d.id_order = p.id_order AND d.id <> p.id)
+             LIMIT 1",
+            [':o' => $orderId, ':u' => $owner]
+        );
+        return $report !== null && (string) $report['id_order'] === $orderId && (string) $report['id_user'] === $owner
+            ? $report : null;
+    }
+
+    /** Eligibility for the owned Mini App row. This does not reserve a command or expose proof. */
+    public static function miniAppContinuation(array $report): array
+    {
+        $view = ['verification_mode' => null, 'can_submit_hash' => false, 'can_upload_receipt' => false, 'receipt_received' => false];
+        $currency = trim((string) ($report['crypto_currency'] ?? ''));
+        $amount = (string) ($report['crypto_amount'] ?? '');
+        $mode = $report['crypto_verification_mode'] ?? '';
+        if (($report['Payment_Method'] ?? '') !== self::METHOD || ($report['source'] ?? '') !== 'miniapp'
+            || $currency === '' || trim((string) ($report['crypto_wallet_to'] ?? '')) === ''
+            || !preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $amount) || strspn($amount, '0.') === strlen($amount)
+            || !in_array($mode, ['', 'manual', 'automated'], true)
+            || !array_key_exists('direct_payment_done', $report) || !in_array($report['direct_payment_done'], [null, 0, '0'], true)
+            || !array_key_exists('card_photo_file_id', $report)) {
+            return $view;
+        }
+
+        $now = time();
+        $created = PaymentPolicy::paymentCreatedAt((string) ($report['time'] ?? ''));
+        $status = $report['payment_Status'] ?? '';
+        $hash = (string) ($report['crypto_tx_hash'] ?? '');
+        $hashAt = (int) ($report['crypto_hash_at'] ?? 0);
+        $hasReceipt = trim((string) ($report['card_photo_file_id'] ?? '')) !== '';
+        $isManual = self::crypto_invoice_is_manual($report);
+        if ($created === null || $created <= 0 || $created > $now
+            || (!$isManual && !isset(self::crypto_supported_currencies()[$currency]))
+            || ($status === 'Unpaid' && ($hash !== '' || $hashAt !== 0 || $hasReceipt))
+            || (in_array($status, ['AwaitingHash', 'reject'], true)
+                && (!in_array(self::crypto_extract_hash($hash), [$hash, strtolower($hash)], true)
+                    || $hashAt < $created || $hashAt > $now))) {
+            return $view;
+        }
+
+        $view['verification_mode'] = $isManual ? 'manual' : 'automated';
+        $view['can_submit_hash'] = !$hasReceipt && self::crypto_hash_can_submit($report, $now);
+        $awaitsReceipt = $isManual && $status === 'AwaitingHash';
+        $view['can_upload_receipt'] = $awaitsReceipt && !$hasReceipt;
+        $view['receipt_received'] = $awaitsReceipt && $hasReceipt;
+        return $view;
     }
 
     public static function crypto_http_get_json(string $url, array $headers = [], int $timeoutMs = 7000): ?array

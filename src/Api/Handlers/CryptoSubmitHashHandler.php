@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
+use Faoxima\Payments\Crypto\ManualCrypto;
 use Throwable;
 
 final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
@@ -21,7 +22,7 @@ final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
     {
         $this->requireMethod('POST');
 
-        if (!method_exists(\Faoxima\Payments\Crypto\ManualCrypto::class, 'crypto_attach_hash')) {
+        if (!method_exists(ManualCrypto::class, 'crypto_attach_hash')) {
             \Faoxima\Api\Runtime\Response::fail(503, 'فلوی ارز آفلاین روی سرور تنظیم نشده است');
         }
 
@@ -36,23 +37,20 @@ final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
 
-        $report = \Faoxima\Api\Runtime\Db::fetchOne(
-            'SELECT * FROM Payment_report WHERE id_order = :o AND id_user = :u AND source = \'miniapp\' LIMIT 1',
-            [':o' => $orderId, ':u' => (string)$this->user['id']]
-        );
+        $report = ManualCrypto::findMiniAppInvoice(\Faoxima\Api\Runtime\Db::pdo(), $orderId, (string) $this->user['id']);
         if ($report === null) {
             \Faoxima\Api\Runtime\Response::notFound('Payment not found');
         }
-        if (trim((string)($report['Payment_Method'] ?? '')) !== 'arze digital offline') {
+        if (($report['Payment_Method'] ?? '') !== ManualCrypto::METHOD) {
             \Faoxima\Api\Runtime\Response::fail(422, 'این فاکتور از نوع ارز آفلاین نیست');
         }
         $currentStatus = (string)($report['payment_Status'] ?? '');
-        if (!\Faoxima\Payments\Crypto\ManualCrypto::crypto_hash_can_submit($report)) {
+        if (!ManualCrypto::miniAppContinuation($report)['can_submit_hash']) {
             \Faoxima\Api\Runtime\Response::fail(409, 'این فاکتور قابل ثبت هش جدید نیست (وضعیت فعلی: ' . $currentStatus . ')');
         }
 
         try {
-            $result = \Faoxima\Payments\Crypto\ManualCrypto::crypto_attach_hash($orderId, $hashIn, (string) $this->user['id']);
+            $result = ManualCrypto::crypto_attach_hash($orderId, $hashIn, (string) $this->user['id'], miniApp: true);
         } catch (Throwable $e) {
             \Faoxima\Api\Runtime\Logger::exception($e, 'crypto_attach_hash threw', [
                 'user' => $this->user['id'], 'order' => $orderId,
@@ -75,9 +73,7 @@ final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
             'hash'  => substr((string)$result['hash'], 0, 10) . '...',
         ]);
 
-        $isManual = \Faoxima\Payments\Crypto\ManualCrypto::crypto_invoice_is_manual($report);
-
-        if ($isManual) {
+        if ($result['receipt_required']) {
             \Faoxima\Api\Runtime\Response::ok([
                 'kind'            => 'hash_submitted_receipt_required',
                 'message'         => '⚠️ این شبکه به‌صورت خودکار بررسی نمی‌شود. برای ثبت درخواست بررسی توسط ادمین، حالا عکس رسید تراکنش را نیز آپلود کنید (اجباری).',

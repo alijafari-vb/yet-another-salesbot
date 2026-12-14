@@ -3,7 +3,8 @@ import { escapeHtml, copyToClipboard, toast, blobToDataUrl } from '../utils.js?v
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, showConfirm } from '../telegram.js?v=0.0.52';
 import { startGatewayWatch } from './gateway-watch.js?v=9';
-import { paymentContext, paymentOrderId, postCardForm, showPaymentOutcome, showRecovery, validCardImage, watchHref } from '../card-verify.js?v=0.0.9';
+import { describePayment, offlineCryptoContinuation } from '../pending-payment-view.js?v=3';
+import { paymentContext, paymentOrderId, postCardForm, receiptForm, showPaymentOutcome, showRecovery, validCardImage, watchHref, wireStatusLink } from '../card-verify.js?v=0.0.9';
 
 
 function iconForCurrency(code) {
@@ -45,6 +46,8 @@ export function renderCryptoOffline(view, opts = {}) {
 
     const context = paymentContext(view);
     if (!context.current()) return;
+    const resumed = opts.resumedStatus;
+    const flow = resumed?.flow ?? (opts.purchaseUsername ? 'direct_buy' : opts.pendingKind ? 'pending_action' : 'recharge');
     let writing = false;
     function current(control = view) {
         if (!control.isConnected || !context.mounted()) return false;
@@ -70,9 +73,42 @@ export function renderCryptoOffline(view, opts = {}) {
         cleanup: null,
     };
 
+    async function checkAction(control, action, requiredStatus) {
+        const orderId = state.invoice.order_id;
+        const response = await call('payment_status', { params: { order_id: orderId } });
+        if (!current(control)) return null;
+        const info = response?.obj;
+        const proof = offlineCryptoContinuation(info, orderId, flow);
+        if (proof?.action === action && (!requiredStatus || info.payment_status === requiredStatus)) return proof;
+        showPaymentOutcome(view, orderId, describePayment(info, orderId, flow), context, true);
+        return null;
+    }
+
     function setupBack(onClick) {
         const $back = view.querySelector('#crypto-back');
         if ($back) $back.addEventListener('click', (e) => { e.preventDefault(); if (!writing && current($back)) onClick(); });
+    }
+
+    async function cancelInvoice(control, onCancelled, verifyUnpaid = false) {
+        if (writing || !current(control)) return;
+        const orderId = state.invoice.order_id;
+        writing = true;
+        try {
+            const ok = await showConfirm('فاکتور لغو شود؟ این فاکتور به‌صورت خودکار باطل می‌شود و نمی‌توانید با همان مبلغ مجدداً پرداخت کنید.').catch(() => false);
+            if (!ok || !current(control)) return;
+            if (verifyUnpaid && (!await checkAction(control, 'hash', 'Unpaid') || !current(control))) return;
+            const response = await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: orderId } });
+            if (!current(control)) return;
+            if (response?.obj?.kind === 'cancelled' && (response.obj.order_id == null || response.obj.order_id === orderId)) {
+                onCancelled();
+            } else {
+                unknown('نتیجهٔ لغو پرداخت مشخص نیست', orderId);
+            }
+        } catch (_) {
+            if (current(control)) unknown('نتیجهٔ لغو پرداخت مشخص نیست', orderId);
+        } finally {
+            writing = false;
+        }
     }
 
 
@@ -308,27 +344,10 @@ export function renderCryptoOffline(view, opts = {}) {
                     </button>
                 </div>
             </article>`;
-        setupBack(async () => {
-            const anchor = view.querySelector('#crypto-back');
-            writing = true;
-            try {
-                const ok = await showConfirm('فاکتور لغو شود؟ این فاکتور به‌صورت خودکار باطل می‌شود و نمی‌توانید با همان مبلغ مجدداً پرداخت کنید.').catch(() => false);
-                if (!ok || !current(anchor)) return;
-                const response = await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: inv.order_id } });
-                if (!current(anchor)) return;
-                if (response?.obj?.kind !== 'cancelled'
-                    || (response.obj.order_id != null && response.obj.order_id !== inv.order_id)) {
-                    unknown('نتیجهٔ لغو پرداخت مشخص نیست', inv.order_id);
-                    return;
-                }
-                opts.onInvoiceRejected?.();
-                step1Currencies();
-            } catch (_) {
-                if (current(anchor)) unknown('نتیجهٔ لغو پرداخت مشخص نیست', inv.order_id);
-            } finally {
-                writing = false;
-            }
-        });
+        setupBack(() => cancelInvoice(view.querySelector('#crypto-back'), () => {
+            opts.onInvoiceRejected?.();
+            step1Currencies();
+        }));
 
         const $qrImg = view.querySelector('#crypto-qr-img');
         if ($qrImg) {
@@ -368,11 +387,11 @@ export function renderCryptoOffline(view, opts = {}) {
 
     function step4Hash() {
         const inv = state.invoice;
-        const isManual = !!(state.currency && state.currency.is_manual);
+        const isManual = state.currency?.is_manual;
         view.innerHTML = `
-            <a href="#" class="page-back" id="crypto-back">
+            <a href="${resumed ? watchHref(inv.order_id) : '#'}" class="page-back" id="crypto-back">
                 ${icon('chevronRight', 'class="ico"')}
-                <span>بازگشت</span>
+                <span>${resumed ? 'بازگشت به وضعیت پرداخت' : 'بازگشت'}</span>
             </a>
             <article class="payment-flow crypto-page">
                 ${cryptoHeading('آخرین قدم؛ ثبت تراکنش', '۳ از ۳')}
@@ -395,13 +414,19 @@ export function renderCryptoOffline(view, opts = {}) {
                             ? 'پس از ثبت هش، باید عکس رسید تراکنش را نیز آپلود کنید — تایید نهایی توسط ادمین انجام می‌شود.'
                             : 'پس از ثبت، ربات هر ۱-۲ دقیقه یک‌بار شبکه را بررسی می‌کند.'}
                     </p>
+                    ${resumed ? `<p class="muted">کد پیگیری: <bdi>${escapeHtml(inv.order_id)}</bdi></p>` : ''}
+                    ${resumed?.payment_status === 'Unpaid' ? '<button type="button" class="btn btn-ghost btn-block" id="crypto-resume-cancel">لغو فاکتور</button>' : ''}
                 </div>
             </article>`;
-        setupBack(() => renderInvoiceView());
+        if (resumed) wireStatusLink(view.querySelector('#crypto-back'), () => !writing && current());
+        else setupBack(() => renderInvoiceView());
 
         const $input = view.querySelector('#hash-input');
         const $btn   = view.querySelector('#hash-submit');
         const $label = $btn.querySelector('span:last-child');
+        if (resumed) $input.focus({ preventScroll: true });
+        const cancel = view.querySelector('#crypto-resume-cancel');
+        cancel?.addEventListener('click', () => cancelInvoice(cancel, () => { window.location.hash = '#/account'; }, true));
 
         $btn.addEventListener('click', async () => {
             if (writing || !current($btn)) return;
@@ -415,6 +440,7 @@ export function renderCryptoOffline(view, opts = {}) {
             $btn.disabled = true;
             $label.textContent = 'در حال ثبت…';
             try {
+                if (!await checkAction($btn, 'hash') || !current($btn)) return;
                 const response = await call('crypto_submit_hash', {
                     method: 'POST', body: { order_id: inv.order_id, hash: val },
                 });
@@ -425,7 +451,7 @@ export function renderCryptoOffline(view, opts = {}) {
                     return;
                 }
                 if (result?.kind === 'hash_submitted_receipt_required' && result.receipt_required === true) {
-                    step5bReceiptUpload();
+                    if (await checkAction($btn, 'receipt') && current($btn)) step5bReceiptUpload();
                 } else if (result?.kind === 'hash_submitted' && result.receipt_required === false) {
                     step5Watch();
                 } else {
@@ -450,6 +476,9 @@ export function renderCryptoOffline(view, opts = {}) {
     function step5bReceiptUpload() {
         const inv = state.invoice;
         view.innerHTML = `
+            <a href="${watchHref(inv.order_id)}" class="page-back" data-crypto-status>
+                ${icon('chevronRight', 'class="ico"')}<span>بازگشت به وضعیت پرداخت</span>
+            </a>
             <article class="payment-flow crypto-page">
                 ${cryptoHeading('تصویر رسید تراکنش', '۳ از ۳')}
                 <div class="crypto-body">
@@ -471,7 +500,7 @@ export function renderCryptoOffline(view, opts = {}) {
                             </button>
                         </div>
 
-                        <p class="muted mono mt-md" style="font-size:11px">کد پیگیری: ${escapeHtml(inv.order_id)}</p>
+                        <p class="muted mono mt-md" style="font-size:11px">کد پیگیری: <bdi>${escapeHtml(inv.order_id)}</bdi></p>
                     </div>
                 </div>
             </article>`;
@@ -481,6 +510,8 @@ export function renderCryptoOffline(view, opts = {}) {
         const $preview = view.querySelector('#crypto-receipt-preview');
         const $previewImg = view.querySelector('#crypto-receipt-preview-img');
         const $submit = view.querySelector('#crypto-receipt-submit');
+        wireStatusLink(view.querySelector('[data-crypto-status]'), () => !writing && current());
+        if (resumed) $pick.focus({ preventScroll: true });
 
         let selected = null;
         $submit.disabled = true;
@@ -516,11 +547,13 @@ export function renderCryptoOffline(view, opts = {}) {
             $submit.disabled = true;
             $pick.disabled = true;
             $submit.querySelector('.crypto-receipt-submit-label').textContent = 'در حال ارسال…';
-            const body = new FormData();
-            body.append('order_id', inv.order_id);
-            body.append('photo', selected);
             try {
-                await postCardForm('crypto_upload_receipt', body, context, inv.order_id);
+                if (!await checkAction($submit, 'receipt') || !current($submit)) return;
+                if ($file.files[0] !== selected) {
+                    unknown('تصویر رسید تغییر کرده است', inv.order_id);
+                    return;
+                }
+                await postCardForm('crypto_upload_receipt', receiptForm(inv.order_id, selected), context, inv.order_id);
                 if (!current($submit)) return;
                 hapticNotify('success');
                 step6ManualPending('رسید برای بررسی ارسال شد. نتیجهٔ پرداخت جداگانه بررسی می‌شود.');
@@ -552,14 +585,12 @@ export function renderCryptoOffline(view, opts = {}) {
                     </div>
                 </div>
             </article>`;
-        const statusLink = view.querySelector('[data-crypto-status]');
-        statusLink.addEventListener('click', event => { if (!current(statusLink)) event.preventDefault(); });
+        wireStatusLink(view.querySelector('[data-crypto-status]'), () => current());
     }
 
 
     function step5Watch() {
         const orderId = state.invoice.order_id;
-        const flow = state.purchaseUsername ? 'direct_buy' : state.pendingKind ? 'pending_action' : 'recharge';
         state.cleanup?.();
         state.cleanup = startGatewayWatch(view, {
             orderId,
@@ -569,21 +600,14 @@ export function renderCryptoOffline(view, opts = {}) {
             resumed: {
                 initialStatus: { flow },
                 isCurrent: context.current,
+                statusOnly: Boolean(resumed),
                 onSessionChanged: () => { if (context.mounted()) current(); },
                 onOutcome: outcome => {
                     if (!current()) return;
                     if (outcome.kind === 'unknown') {
                         unknown('نتیجهٔ پرداخت مشخص نیست', orderId);
                     } else {
-                        showPaymentOutcome(view, orderId, outcome, context);
-                        if (outcome.kind === 'rejected') {
-                            const retry = document.createElement('button');
-                            retry.type = 'button';
-                            retry.className = 'btn btn-ghost';
-                            retry.textContent = 'ارسال هش جدید';
-                            retry.addEventListener('click', () => { if (current(retry)) step4Hash(); }, { once: true });
-                            view.querySelector('.payment-result-actions')?.append(retry);
-                        }
+                        showPaymentOutcome(view, orderId, outcome, context, true);
                     }
                 },
             },
@@ -592,6 +616,15 @@ export function renderCryptoOffline(view, opts = {}) {
     }
 
 
+    if (resumed) {
+        const proof = offlineCryptoContinuation(resumed, resumed.order_id, flow);
+        if (!proof?.action) return;
+        state.invoice = { order_id: resumed.order_id };
+        state.currency = { is_manual: proof.mode === 'manual' };
+        if (proof.action === 'hash') step4Hash();
+        else step5bReceiptUpload();
+        return () => state.cleanup?.();
+    }
     if (state.amount <= 0) {
         view.innerHTML = `
             <div class="empty">
