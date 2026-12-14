@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\Schema as CheckoutSchema;
 use Faoxima\Payments\Fulfillment\Schema as PaymentSchema;
-use Faoxima\Services\Fulfillment\Renewal;
+use Faoxima\Payments\Fulfillment\WalletSchema;
+use Faoxima\Services\Fulfillment\PaymentDelivery;
 use Faoxima\Services\Fulfillment\ServiceExtensions;
 use Faoxima\Services\Fulfillment\WalletExtensions;
 use Faoxima\Services\Panels\ManagePanel;
@@ -15,6 +16,7 @@ use Faoxima\Services\Renewal\ReservationRecovery;
 use Faoxima\Services\Renewal\ReservationStore;
 use Faoxima\Services\Renewal\WalletRenewal;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Telegram\Support\PaymentPresentation;
 
 require_once __DIR__ . '/core-046-rebecca-extension-status.php';
 
@@ -49,6 +51,33 @@ function core046PaymentState(PDO $pdo, string $ref): array
     return $read->fetch(PDO::FETCH_ASSOC);
 }
 
+function core046SetupDispatcher(PDO $pdo): void
+{
+    $pdo->exec('DROP TABLE wallet_ledger');
+    $pdo->exec(WalletSchema::walletDefinition()['table']);
+    $pdo->exec("ALTER TABLE Payment_report ADD price INT DEFAULT 1300, ADD Payment_Method VARCHAR(32) DEFAULT 'sandbox'");
+    $pdo->exec("ALTER TABLE user ADD username VARCHAR(40), ADD number VARCHAR(40)");
+    $pdo->exec("CREATE TABLE setting (Channel_Report VARCHAR(24), scorestatus INT, panel_curl_timeout INT,
+        redis_enabled VARCHAR(8), keyboard_styles_all TEXT, config_file_custom_status VARCHAR(16))");
+    $pdo->exec("INSERT INTO setting VALUES ('',0,5,'off',NULL,'off')");
+    $pdo->exec("CREATE TABLE textbot (id_text VARCHAR(100), text TEXT)");
+    $pdo->exec("CREATE TABLE admin (id_admin VARCHAR(40))");
+    $pdo->exec("CREATE TABLE topicid (report VARCHAR(30), idreport VARCHAR(24))");
+    $pdo->exec("INSERT INTO topicid VALUES ('buyreport',''),('otherservice',''),('otherreport',''),('errorreport',''),('porsantreport','')");
+    core043Check(PaymentSchema::ensureSchema($pdo), 'Install fulfillment metadata during fixture setup.');
+}
+
+function core046Dispatch(PDO $pdo, array $context): array
+{
+    $provider = $GLOBALS['ManagePanel'];
+    $presentation = $context['presentation'];
+    $confirmation = $messageId = null;
+    $telegram = new PaymentPresentation($presentation['language'], $presentation['renewal_keyboard'], $presentation['keyboard'],
+        $confirmation, $presentation['request_user'], $messageId, $presentation['templates'], []);
+    return PaymentDelivery::deliver($pdo, $provider, $telegram, $context['payment']['order_id'],
+        rxToken: $context['fulfillment']['token']);
+}
+
 if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) {
     return;
 }
@@ -61,6 +90,7 @@ try {
     $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT");
     $pdo->exec(PaymentSchema::tableDdl());
     $pdo->exec(CheckoutSchema::tableDdl());
+    core046SetupDispatcher($pdo);
     RebeccaAccountClaims::install($pdo);
     $pdo->denyDdl = true;
     $provider = new ManagePanel();
@@ -114,7 +144,7 @@ try {
         VALUES ('101',?,?,'extend_user','fixture','1300','pending')")->execute([$invoice['username'], json_encode($meta, JSON_THROW_ON_ERROR)]);
     $context = core046Payment($pdo, 'paid-renewal', $token, $invoice, 'getextenduser', 'pricing-quote');
     $fixture->set([$path => [$before, $before, $before, $before, $after, $after, $after], 'PUT ' . $path => $after]);
-    $result = Renewal::renew($context);
+    $result = core046Dispatch($pdo, $context);
     $paidOp = ReservationStore::opFindByRef($pdo, 'payment', 'paid-renewal', 'inv:paid-renewal-invoice');
     core043Check((json_decode($paidOp['target_state'] ?? '', true)['_renewal_source_record'] ?? null) === ['payment' => 'paid-renewal'],
         'The paid renewal binds only its own fulfillment record.');

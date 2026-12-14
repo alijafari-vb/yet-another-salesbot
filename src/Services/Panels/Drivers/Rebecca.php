@@ -4,6 +4,7 @@ namespace Faoxima\Services\Panels\Drivers;
 
 use Faoxima\Core\Http\CurlRequest;
 use Faoxima\Services\Panels\PanelHttp;
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
 use PDO;
 use stdClass;
 
@@ -1168,6 +1169,17 @@ final class Rebecca
     return ['url' => $urlOnly, 'kind' => $kind, 'filename' => $basename];
 }
 
+    /** Keep credentials delivered in the by-ID reply. Fetching a second file needs its own identity contract. */
+    public static function rebeccaVerifiedConfigLinks(array $links): array
+    {
+        return array_values(array_filter($links, static function (string $link): bool {
+            if (preg_match('~[\x00-\x20\x7f]~', $link) || self::rebeccaConfigDownloadInfo($link) !== null) {
+                return false;
+            }
+            return preg_match('~^(?:https?|vless|vmess|trojan|ss|ssr|wireguard|hysteria2|hy2|tuic|socks5?)://.+~iD', $link) === 1;
+        }));
+    }
+
     public static function rebeccaDownloadConfigFile(string $url, string $destPath)
 {
     $ch = curl_init($url);
@@ -1199,6 +1211,9 @@ final class Rebecca
 
     public static function rebeccaAccessInsightsPermissionStatus($namePanel)
 {
+    if (self::requiresExactCredentialEvidence((string) $namePanel)) {
+        return ['status' => false, 'reason' => 'exact_identity_unavailable'];
+    }
     $config = self::getRebeccaPanelConfig($namePanel);
     if ($config['status'] === false) {
         return ['status' => false, 'reason' => 'config_error', 'msg' => $config['msg'] ?? ''];
@@ -1225,6 +1240,9 @@ final class Rebecca
 
     public static function rebeccaClientIpIndex($namePanel): array
     {
+        if (self::requiresExactCredentialEvidence((string) $namePanel)) {
+            return ['status' => false, 'reason' => 'exact_identity_unavailable'];
+        }
         $config = self::getRebeccaPanelConfig($namePanel);
         if ($config['status'] === false) {
             return $config;
@@ -1246,6 +1264,16 @@ final class Rebecca
             }
         }
         return ['status' => true, 'users' => array_map('array_values', $users)];
+    }
+
+    private static function requiresExactCredentialEvidence(string $panelName): bool
+    {
+        $pdo = $GLOBALS['pdo'] ?? null;
+        try {
+            return $pdo instanceof PDO && RebeccaAccountClaims::stagedPanel($pdo, $panelName);
+        } catch (\Throwable) {
+            return true;
+        }
     }
 
     private static function readAccessInsights(array $config): array

@@ -12,6 +12,16 @@ function rel048Bot(): string
 
 function rel048Config(string $bot): string
 {
+    if (PHP_SAPI === 'cli' && ($GLOBALS['argv'][1] ?? null) === '--resume-prior') {
+        require_once __DIR__ . '/../v1-staging-rehearsal.php';
+        require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
+        [$work] = rel046Boundary();
+        try {
+            rel049VerifyPriorDirectory($work);
+        } catch (Throwable) {
+            rel046Check(false, 'rollback_prior_runtime_identity');
+        }
+    }
     return "<?php\n"
         . '$pdo ??= rel046Db();' . "\n"
         . '$connect = rel046Mysqli();' . "\n"
