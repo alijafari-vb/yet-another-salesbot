@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Admin\Reporting;
 
+use Faoxima\Services\Panels\Drivers\Rebecca;
 use LogicException;
 use PDO;
 use RuntimeException;
@@ -52,6 +53,25 @@ final class RebeccaInventoryAdoption
                 AND (CHAR_LENGTH(adopted.provider_id)<19 OR adopted.provider_id<='9223372036854775807')
                 AND adopted.actor_id REGEXP '^[A-Za-z0-9][A-Za-z0-9:_.-]{0,31}$'
                 AND adopted.adopted_at>0))";
+    }
+
+    /** Marker provenance only. A matching marker does not establish a claim or enable adoption. */
+    public static function reviewMarkers(PDO $pdo, array $subscriptionIds): array
+    {
+        $state = self::schema($pdo);
+        if ($state !== 'ready' || $subscriptionIds === []) return ['state' => $state, 'markers' => []];
+        $marks = implode(',', array_fill(0, count($subscriptionIds), '?'));
+        $stmt = $pdo->prepare('SELECT subscription_id, panel_code, provider_id, CAST(adopted_at AS CHAR) AS adopted_at,
+            actor_id REGEXP \'^[A-Za-z0-9][A-Za-z0-9:_.-]{0,31}$\' AS has_actor
+            FROM ' . self::TABLE . " WHERE subscription_id IN ($marks)");
+        if ($stmt === false || !$stmt->execute($subscriptionIds)) throw new RuntimeException('inventory_adoption_marker_read_failed');
+        return ['state' => $state, 'markers' => array_column($stmt->fetchAll(PDO::FETCH_ASSOC), null, 'subscription_id')];
+    }
+
+    public static function markerMatches(array $row, string $code, string $id): bool
+    {
+        return $row['panel_code'] === $code && $row['provider_id'] === $id && Rebecca::canonicalUserId($id) === $id
+            && (int) $row['has_actor'] === 1 && $row['adopted_at'] !== '0';
     }
 
     private static function schema(PDO $pdo): string
