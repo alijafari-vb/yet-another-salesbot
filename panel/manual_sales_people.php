@@ -260,9 +260,9 @@ try {
 
 $payment = static fn (array $row): string => match (true) {
     $row['state'] === null => 'نامشخص',
-    $row['state'] !== 'delivered' => 'خارج از تسویهٔ فعال',
+    $row['state'] !== 'delivered' => ManualSales::recordedPayment($row) ?? 'خارج از تسویهٔ فعال',
     $row['amount'] === '0' => 'تسویهٔ بدون دریافت',
-    $row['paid_at'] !== null => 'دریافت ثبت‌شده',
+    $row['paid_at'] !== null => ManualSales::recordedPayment($row),
     default => 'مانده دارد',
 };
 $canOpenOrder = static fn (array $row): bool => $row['state'] !== null && $row['state'] !== 'deleted'

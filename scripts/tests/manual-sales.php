@@ -507,20 +507,36 @@ try {
 $historical = 'a0a0a0a0a0a0a034';
 $pdo->prepare("INSERT INTO admin_manual_sale
     (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at)
-    VALUES (?,?,'10','r1','Synthetic','historical-fixture',1,30,'9223372036854775808',0,'delivered',100,100)")
+    VALUES (?,?,'10','r1','Synthetic','historical-fixture',1,30,'18446744073709551615',0,'delivered',100,100)")
     ->execute([$historical, $id]);
 try {
     $historyBefore = ManualSales::find($pdo, $historical);
     $walletBefore = $pdo->query("SELECT Balance FROM user WHERE id='20'")->fetchColumn();
-    $command('adminsale:pay:' . $historical);
-    $command('Synthetic boundary note', false);
-    $command('adminsale:amount:' . $historical);
-    $command('500', false);
-    $command('Synthetic boundary change', false);
+    $command('adminsale:view:' . $historical);
+    $reply = end($manualReplies);
+    $buttons = array_column(array_merge(...$reply[2]['inline_keyboard']), 'callback_data');
+    checkSale(str_contains($reply[1], '18,446,744,073,709,551,615')
+        && str_contains($reply[1], ManualSales::AMOUNT_REVIEW_REQUIRED)
+        && !in_array('adminsale:pay:' . $historical, $buttons, true)
+        && !in_array('adminsale:amount:' . $historical, $buttons, true), 'Exact Telegram order detail offers no impossible action');
+    foreach (['pay' => 'pay_note', 'amount' => 'edit_reason'] as $action => $stage) {
+        $command('adminsale:' . $action . ':' . $historical);
+        checkSale(str_contains(end($manualReplies)[1], ManualSales::AMOUNT_REVIEW_REQUIRED), 'Old callback denies before an action prompt');
+        $pdo->prepare("UPDATE user SET step='admin_manual_sale', Processing_value=? WHERE id='10'")
+            ->execute([json_encode(['stage' => $stage, 'order' => $historical, 'revision' => 0, 'paid' => true,
+                'new_amount' => 500, 'expires' => time() + 60], JSON_THROW_ON_ERROR)]);
+        $command('Synthetic boundary note', false);
+        checkSale(str_contains(end($manualReplies)[1], ManualSales::AMOUNT_REVIEW_REQUIRED), 'In-flight draft also rejects at the writer');
+    }
     checkSale(ManualSales::find($pdo, $historical) === $historyBefore && ManualSales::history($pdo, $historical) === []
         && $pdo->query("SELECT Balance FROM user WHERE id='20'")->fetchColumn() === $walletBefore,
         'Telegram settlement and correction reject the original out-of-range amount without changing the order, receipts or wallet');
+    $pdo->prepare("INSERT INTO admin_manual_sale_payment (sale_id,revision,actor_id,occurred_at,action,amount,reason)
+        VALUES (?,1,'10',100,'reversed','-9223372036854775808','Synthetic original reversal')")->execute([$historical]);
+    $command('adminsale:history:' . $historical . ':0');
+    checkSale(str_contains(end($manualReplies)[1], '9,223,372,036,854,775,808'), 'Telegram shows signed minimum reversal magnitude exactly');
 } finally {
+    $pdo->prepare('DELETE FROM admin_manual_sale_payment WHERE sale_id=?')->execute([$historical]);
     $pdo->prepare('DELETE FROM admin_manual_sale WHERE id=?')->execute([$historical]);
 }
 

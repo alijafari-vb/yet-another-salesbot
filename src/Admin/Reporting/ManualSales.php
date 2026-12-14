@@ -330,6 +330,26 @@ final class ManualSales
         return $order['state'] === 'delivered' && self::settlementAmount($order['amount']) === null;
     }
 
+    public static function shouldRecordInitialReceipt(array $order): bool
+    {
+        return (int) $order['payment_revision'] === 0 && $order['paid_at'] === null
+            && ((int) $order['paid_requested'] === 1 || self::settlementAmount($order['amount']) === 0);
+    }
+
+    /** A recorded receipt is independent of confirmation that service was delivered. */
+    public static function recordedPayment(array $order): ?string
+    {
+        if ($order['paid_at'] === null) return null;
+        return self::settlementAmount($order['amount']) === 0 ? 'تسویهٔ بدون دریافت' : 'دریافت ثبت‌شده';
+    }
+
+    public static function formatAmount(int|string $amount): string
+    {
+        $decimal = (string) $amount;
+        return preg_match('/\A-?[0-9]+\z/', $decimal) === 1
+            ? preg_replace('/(?<=\d)(?=(?:\d{3})+$)/', ',', $decimal) : 'نامشخص';
+    }
+
     public static function changePayment(PDO $pdo, string $id, string $admin, int $revision, bool $paid, string $reason = ''): array
     {
         $reason = self::reason($reason, !$paid);

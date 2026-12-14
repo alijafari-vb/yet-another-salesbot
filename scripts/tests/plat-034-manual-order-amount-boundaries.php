@@ -37,6 +37,9 @@ foreach ([null, false, 1.0, -1, '', '00', ' 0', '-0', '+5', '12e0', "123\n", $ab
 foreach ([0, '0', 120000, '120000', $signed] as $valid) {
     workspaceCheck(ManualSales::settlementAmount($valid) === (int) $valid, 'Preserve representable exact amount');
 }
+workspaceCheck(ManualSales::formatAmount('36893488147419103230') === '36,893,488,147,419,103,230'
+    && ManualSales::formatAmount('-9223372036854775808') === '-9,223,372,036,854,775,808'
+    && ManualSales::formatAmount('1e4') === 'نامشخص', 'Exact signed and aggregate display without conversion');
 
 $seed = $pdo->prepare("INSERT INTO admin_manual_sale
     (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at,paid_at,payment_revision)
@@ -96,6 +99,9 @@ $history = ManualSales::history($pdo, $unsignedOrder);
 workspaceCheck(array_map('strval', array_column($history, 'amount')) === ['-' . $unsigned, $unsigned, $signed],
     'Historical price deltas and retained receipt read without signed wraparound');
 $dossier = People::dossier($pdo, $debtor);
+workspaceCheck(ManualSales::recordedPayment(ManualSales::find($pdo, $unsignedOrder)) === 'دریافت ثبت‌شده'
+    && !ManualSales::shouldRecordInitialReceipt(ManualSales::find($pdo, $unsignedOrder)),
+    'Previously recorded payment remains visible independently of representability');
 workspaceCheck($dossier['settlement_review_orders'] === 2
     && $dossier['active']['booked'] === '36893488147419103230'
     && $dossier['active']['paid'] === $unsigned && $dossier['active']['outstanding'] === $unsigned

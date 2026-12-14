@@ -177,22 +177,13 @@ async function readParity(browser) {
                     if (pass) times[i].push(milliseconds);
                     traces[i] = {...result, sql: result.sql.sort()};
                 }
-                if (path.startsWith('?order=')) {
-                    // The single history SELECT switches its price-delta expression to exact decimal arithmetic.
-                    const base = traces[0].sql;
-                    const current = traces[1].sql;
-                    assert.equal(base.filter(hash => !current.includes(hash)).length, 1);
-                    assert.equal(current.filter(hash => !base.includes(hash)).length, 1);
-                    traces[0].sql = base.filter(hash => current.includes(hash));
-                    traces[1].sql = current.filter(hash => base.includes(hash));
-                }
                 assert.deepEqual(traces[1], traces[0], `SQL workload / provider read parity: ${path}`);
                 assert(traces[1].provider.every(([kind]) => kind === 'read'));
                 if (!pass) counts.push(traces[1].reads);
             }
         }
         const medians = times.map(values => values.sort((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(2));
-        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same provider sequence and SELECT counts ${counts}, with only the exact history query changed; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
+        console.log(`Read parity: ${paths.length} routes and ${times[0].length} measured requests per revision; same SQL and provider sequence, SELECT counts ${counts}; warm median ${medians[0]}/${medians[1]} ms (base/candidate).`);
     } finally {
         await Promise.all(pages.map(page => page.context().close()));
     }
@@ -427,7 +418,41 @@ async function lookupTarget(browser) {
     }
 }
 
+async function historicalRecovery(browser, width, dir, theme) {
+    const page = await fixturePage(browser, candidate, {width, dir, theme});
+    const order = '3333333333333333';
+    try {
+        await visit(page, candidate, '?order=' + known);
+        const csrf = await field(form(page, 'payment'), '_csrf').inputValue();
+        await visit(page, candidate, '?order=' + order);
+        await expect(page.locator('#order-title')).toBeFocused();
+        await expect(page.locator('main')).toContainText('۱۸,۴۴۶,۷۴۴,۰۷۳,۷۰۹,۵۵۱,۶۱۵');
+        await expect(page.locator('main')).toContainText('تأیید تحویلِ این سفارش نیازمند بررسی مالی است');
+        for (const action of ['verify', 'payment', 'amount']) await expect(form(page, action)).toHaveCount(0);
+        const response = await page.context().request.post(candidate + endpoint + '?order=' + order, {
+            form: {_csrf: csrf, _action: 'verify'}, headers: {Origin: candidate}, maxRedirects: 0,
+        });
+        assert.equal(response.status(), 303);
+        assert.deepEqual((await trace(page, candidate)).provider, []);
+        await fits(page);
+        await visit(page, candidate, '?order=7777555533331111');
+        await expect(fact(page.locator('main'), 'وضعیت پرداخت')).toHaveText('دریافت ثبت‌شده');
+        await expect(form(page, 'verify')).toHaveCount(1);
+        await expect(form(page, 'payment')).toHaveCount(0);
+        await fits(page);
+    } finally { await page.context().close(); }
+}
+
 (async () => {
+    if (baseline === '--historical') {
+        assert(originIsIsolated(candidate));
+        const browser = await chromium.launch(process.env.CHROMIUM_BIN ? {executablePath: process.env.CHROMIUM_BIN} : {});
+        try {
+            for (const [width, dir, theme] of layouts) await historicalRecovery(browser, width, dir, theme);
+            console.log('PLAT-035 Chromium: four layouts, exact historical amount, blocked verification, and prior payment evidence.');
+        } finally { await browser.close(); }
+        return;
+    }
     assert(originIsIsolated(candidate) && originIsIsolated(baseline) && candidate !== baseline, 'Use distinct loopback fixture servers');
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? {executablePath: process.env.CHROMIUM_BIN} : {});
     try {

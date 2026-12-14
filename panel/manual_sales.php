@@ -35,9 +35,7 @@ $targetIdentity = static function (array $candidate): array {
 };
 $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $number = static fn ($value): string => Pagination::fx_persian_num(number_format((int) $value));
-$ledgerAmount = static fn ($value): string => Pagination::fx_persian_num(
-    preg_replace('/(?<=\d)(?=(?:\d{3})+$)/', ',', (string) $value)
-);
+$ledgerAmount = static fn ($value): string => Pagination::fx_persian_num(ManualSales::formatAmount((string) $value));
 $date = static fn ($ts): string => $ts ? jdate('Y/m/d H:i', (int) $ts) : '—';
 $url = static fn (array $args = []): string => 'manual_sales.php' . ($args ? '?' . http_build_query($args) : '');
 $go = static function (array $args = []) use ($url): never {
@@ -400,7 +398,8 @@ $formatState = static fn (array $row): string => $row['state'] !== 'delivered' ?
 $formatKind = ManualSales::kindLabel(...);
 $operation = static fn (array $row): string => $row['state'] !== 'delivered' ? ManualSales::status($row)
     : ($row['order_kind'] === 'debt' ? 'ثبت‌شده در دفتر دستی' : 'تحویل تأییدشده');
-$payment = static fn (array $row): string => $row['state'] === 'delivered' ? ManualSales::status($row) : 'هنوز قطعی نیست';
+$payment = static fn (array $row): string => $row['state'] === 'delivered' ? ManualSales::status($row)
+    : (ManualSales::recordedPayment($row) ?? 'هنوز قطعی نیست');
 $settlementAmount = $order === null ? null : ManualSales::settlementAmount($order['amount']);
 $settlementReview = $order !== null && $order['state'] === 'delivered' && $settlementAmount === null;
 $providerId = static fn (?array $row): string => (string) ($row['provider_id'] ?? '') !== ''
@@ -536,7 +535,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 <div><dt>👤 مدیر ثبت‌کننده</dt><dd><bdi><?= $escape($order['admin_id']) ?></bdi></dd></div>
                 <div><dt>🗓 زمان ثبت</dt><dd><bdi><?= $escape($date($order['created_at'])) ?></bdi></dd></div>
                 <?php if ($order['order_kind'] !== 'debt'): ?><div><dt>📦 تأیید تحویل</dt><dd><bdi><?= $escape($date($order['delivery_at'])) ?></bdi></dd></div><?php endif; ?>
-                <?php if ($order['state'] === 'delivered' && $settlementAmount !== 0): ?>
+                <?php if ($settlementAmount !== 0 && ($order['state'] === 'delivered' || $order['paid_at'] !== null)): ?>
                     <div><dt>زمان ثبت دریافت</dt><dd><bdi><?= $escape($date($order['paid_at'])) ?></bdi></dd></div>
                 <?php endif; ?>
             </dl>
@@ -545,7 +544,9 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 <?php if ($sub !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['subscription' => $sub['id'], 'from_order' => $order['id']])) ?>">📦 جزئیات اشتراک</a><?php endif; ?>
                 <a class="btn btn-outline" href="#financial-history">سوابق مالی سفارش</a>
                 <?php if (in_array($order['state'], ['review', 'provisioning'], true)): ?>
-                    <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>
+                    <?php if (!ManualSaleProvisioning::needsRecoveryAmountReview($order)): ?>
+                        <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>
+                    <?php endif; ?>
                 <?php else: ?>
                     <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'order'] + $orderHref)) ?>">🗑 حذف سفارش</a>
                 <?php endif; ?>
