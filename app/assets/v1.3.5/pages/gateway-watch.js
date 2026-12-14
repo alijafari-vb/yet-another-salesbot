@@ -2,11 +2,12 @@ import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, toast } from '../utils.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, isDesktopPlatform, showConfirm } from '../telegram.js?v=0.0.52';
+import { describePayment } from '../pending-payment-view.js?v=3';
 
 function openGatewayLink(url, opts) {
     const tg = window.Telegram && window.Telegram.WebApp;
     const u = String(url || '');
-    if (!u) return;
+    if (!/^https?:\/\//i.test(u)) return;
     if (isDesktopPlatform()) {
         if (tg && typeof tg.openLink === 'function') {
             tg.openLink(u);
@@ -52,6 +53,7 @@ function _gwSetActive(fn) {
 
 
 export function startGatewayWatch(view, opts) {
+    if (!view.isConnected || (opts?.resumed && !opts.resumed.isCurrent())) return () => {};
     const _prevCleanup = _gwGetActive();
     if (typeof _prevCleanup === 'function') {
         try { _prevCleanup(); } catch (_) {}
@@ -71,8 +73,8 @@ export function startGatewayWatch(view, opts) {
         pollEverySec = 5,
         onSuccess,
         onFail,
-        onTimeout,
         onCancel,
+        resumed,
     } = opts || {};
 
     const fmtCountdown = (String(method || '').toLowerCase() === 'tonpay') ? fmtHhMmSs : fmtMmSs;
@@ -89,6 +91,7 @@ export function startGatewayWatch(view, opts) {
     const finalizingMessages = {
         direct_buy:      'پرداخت تایید شد — در حال ساخت اشتراک…',
         recharge:        'پرداخت تایید شد — در حال شارژ کیف‌پول…',
+        pending_action:  'پرداخت تایید شد — در حال اعمال درخواست اشتراک…',
         crypto_offline:  'پرداخت تایید شد — در حال نهایی‌سازی…',
     };
     const finalizingMsg = finalizingMessages[mode] || finalizingMessages.direct_buy;
@@ -114,10 +117,41 @@ export function startGatewayWatch(view, opts) {
     let stopped = false;
     let serviceBuilding = false;
     let deadlineReached = (deadline <= startedAt);
-    let finalCheckInFlight = false;
+    let cancelling = false;
+    let seenPaid = resumed?.initialStatus.payment_status === 'paid';
+    const flow = resumed?.initialStatus.flow;
+
+    function current() {
+        if (stopped) return false;
+        if (view.isConnected && (!resumed || resumed.isCurrent())) return true;
+        cleanup();
+        resumed?.onSessionChanged();
+        return false;
+    }
+
+    function endResumed(result) {
+        cleanup();
+        resumed.onOutcome(result);
+    }
+
+    function consumeResumed(obj) {
+        if (!resumed) return false;
+        const result = describePayment(obj, orderId, flow);
+        if (obj.read_only === true || !['settling', 'processing', 'waiting'].includes(result.kind)) {
+            endResumed(result);
+        } else if (result.receipt || obj.payment_status === 'paid') {
+            seenPaid = true;
+            view.querySelector('#watch-reopen')?.remove();
+            view.querySelector('#watch-cancel')?.remove();
+            setSubtitle(result.text);
+        } else if (!seenPaid) {
+            setSubtitle(result.text || result.title);
+        }
+        return true;
+    }
 
     function html() {
-        const reopenBtn = gatewayUrl
+        const reopenBtn = gatewayUrl && !seenPaid && !resumed?.statusOnly
             ? `<button type="button" class="btn btn-primary btn-block mt-sm" id="watch-reopen">
                     ${icon('arrowLeft', 'class="ico ico-leading"')}
                     <span>بازکردن مجدد صفحه پرداخت</span>
@@ -138,7 +172,7 @@ export function startGatewayWatch(view, opts) {
                         </div>
                     </div>
                     <h2 style="margin:14px 0 4px;font-size:18px" id="watch-title">${escapeHtml(title)}</h2>
-                    <p class="muted" id="watch-subtitle" style="font-size:13px">${escapeHtml(subtitle)}</p>
+                    <p class="muted" id="watch-subtitle" role="status" style="font-size:13px">${escapeHtml(subtitle)}</p>
 
                     <div class="watch-countdown mt-md" id="watch-countdown">
                         <span class="glyph">${icon('hourglass', 'class="ico"')}</span>
@@ -147,7 +181,7 @@ export function startGatewayWatch(view, opts) {
                     </div>
 
                     <p class="gateway-tracking">
-                        کد پیگیری: <span class="mono gold">${escapeHtml(orderId)}</span>
+                        کد پیگیری: <bdi class="mono gold">${escapeHtml(orderId)}</bdi>
                     </p>
 
                     <div class="gateway-actions">
@@ -162,10 +196,11 @@ export function startGatewayWatch(view, opts) {
                         <p class="muted" id="watch-atlaspay-receipt-note" style="font-size:12px;line-height:1.8;white-space:pre-line"></p>
                         <button type="button" class="btn btn-primary btn-block mt-sm" id="watch-send-receipt">📎 ارسال رسید</button>
                     </div>` : ''}
-                    <button type="button" class="btn btn-ghost btn-block mt-sm" id="watch-cancel">
+                    ${!seenPaid && !resumed?.statusOnly ? `<button type="button" class="btn btn-ghost btn-block mt-sm" id="watch-cancel">
                         ${icon('xCircle', 'class="ico ico-leading"')}
                         <span>${isRialit ? 'انصراف و پرداخت جدید' : 'انصراف'}</span>
-                    </button>
+                    </button>` : ''}
+                    ${resumed ? '<a href="#/account" class="btn btn-ghost btn-block mt-sm">بازگشت به حساب</a>' : ''}
                 </div>
             </article>`;
     }
@@ -186,6 +221,7 @@ export function startGatewayWatch(view, opts) {
     }
 
     function updateCountdown() {
+        if (!current()) return;
         if (isAtlaspay && atlaspayReceiptExpiresAt * 1000 <= Date.now()) {
             atlaspayReceiptUrl = '';
             const receiptHost = view.querySelector('#watch-atlaspay-receipt');
@@ -207,7 +243,7 @@ export function startGatewayWatch(view, opts) {
             if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
             if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
             const subR = view.querySelector('#watch-subtitle');
-            if (subR) subR.textContent = 'مهلت ورود به پرداخت تمام شده؛ در انتظار نتیجه';
+            if (subR && !seenPaid) subR.textContent = 'مهلت ورود به پرداخت تمام شده؛ در انتظار نتیجه';
             const timeR = view.querySelector('#watch-time');
             if (timeR) timeR.textContent = fmtCountdown(0);
             const reopenR = view.querySelector('#watch-reopen');
@@ -230,7 +266,7 @@ export function startGatewayWatch(view, opts) {
 
 
         const $sub = view.querySelector('#watch-subtitle');
-        if ($sub) $sub.textContent = 'زمان انتظار تمام شد — برای دریافت نتیجه قطعی روی «بررسی نهایی» بزنید.';
+        if ($sub && !seenPaid) $sub.textContent = 'زمان انتظار تمام شد — برای دریافت نتیجه قطعی روی «بررسی نهایی» بزنید.';
 
         const $time = view.querySelector('#watch-time');
         if ($time) $time.textContent = fmtCountdown(0);
@@ -247,19 +283,22 @@ export function startGatewayWatch(view, opts) {
 
     function setSubtitle(msg) {
         const $sub = view.querySelector('#watch-subtitle');
-        if ($sub) $sub.textContent = msg;
+        if ($sub && $sub.textContent !== msg) $sub.textContent = msg;
     }
 
     async function pollOnce() {
-        if (isPolling || stopped) return;
+        if (isPolling || cancelling || !current()) return;
         isPolling = true;
         try {
             const res = await call('payment_status', { params: { order_id: orderId } });
+            if (!current() || cancelling) return;
             const obj = res?.obj || {};
             const status = String(obj.payment_status || '');
             updateAtlaspayReceipt(obj);
             const meta = linkMeta(obj);
-            if (isRialit && meta && meta.link_available && obj.gateway_url) {
+            if (isRialit && meta?.link_available && obj.gateway_url && !seenPaid
+                && (!resumed || (!resumed.statusOnly && obj.flow === flow && obj.order_id === orderId
+                    && obj.read_only !== true && obj.payment_status !== 'paid'))) {
                 currentGatewayUrl = String(obj.gateway_url);
                 if (!view.querySelector('#watch-reopen')) {
                     const actions = view.querySelector('#watch-check')?.parentElement;
@@ -269,7 +308,9 @@ export function startGatewayWatch(view, opts) {
                         reopen.id = 'watch-reopen';
                         reopen.className = 'btn btn-primary btn-block mt-sm';
                         reopen.textContent = 'بازکردن مجدد صفحه پرداخت';
-                        reopen.addEventListener('click', () => openGatewayLink(currentGatewayUrl, { keepMiniAppOpen }));
+                        reopen.addEventListener('click', () => {
+                            if (current() && !cancelling) openGatewayLink(currentGatewayUrl, { keepMiniAppOpen });
+                        });
                         actions.appendChild(reopen);
                     }
                 }
@@ -280,6 +321,7 @@ export function startGatewayWatch(view, opts) {
                 if (meta.awaiting_result && !deadlineReached) enterDeadlineState();
             }
 
+            if (consumeResumed(obj)) return;
             if (obj.operation_status === 'manual_review' || obj.operation_status === 'failed' || obj.operation_status === 'wallet_credit') {
                 finishExecution(obj);
                 return;
@@ -319,7 +361,11 @@ export function startGatewayWatch(view, opts) {
                 if (typeof onFail === 'function') onFail(obj);
             }
         } catch (err) {
-            console.warn('[gateway-watch] poll failed', err);
+            if (!current()) return;
+            if (resumed) setSubtitle(seenPaid
+                ? 'پرداخت تأیید شده است. وضعیت تازهٔ اجرای سفارش دریافت نشد.'
+                : 'وضعیت تازه دریافت نشد. پیگیری این پرداخت ادامه دارد.');
+            else console.warn('[gateway-watch] poll failed', err);
         } finally {
             isPolling = false;
         }
@@ -339,8 +385,8 @@ export function startGatewayWatch(view, opts) {
 
 
     async function runFinalCheck() {
-        if (finalCheckInFlight || stopped) return;
-        finalCheckInFlight = true;
+        if (isPolling || cancelling || !current()) return;
+        isPolling = true;
 
         const $check = view.querySelector('#watch-check');
         const $label = $check ? $check.querySelector('.watch-check-label') : null;
@@ -350,9 +396,11 @@ export function startGatewayWatch(view, opts) {
 
         try {
             const res = await call('payment_status', { params: { order_id: orderId } });
+            if (!current() || cancelling) return;
             const obj = res?.obj || {};
             const status = String(obj.payment_status || '');
             updateAtlaspayReceipt(obj);
+            if (consumeResumed(obj)) return;
 
             if (obj.operation_status === 'manual_review' || obj.operation_status === 'failed' || obj.operation_status === 'wallet_credit') {
                 finishExecution(obj);
@@ -369,17 +417,11 @@ export function startGatewayWatch(view, opts) {
             }
 
             if (status === 'paid' && !isReady) {
-                finalCheckInFlight = false;
-                if ($check) $check.disabled = false;
-                if ($label) $label.textContent = oldLabel || 'بررسی نهایی';
                 toast('پرداخت تأیید شد و نتیجهٔ اجرای سفارش هنوز مشخص نیست. کد پیگیری را نگه دارید.', 'warn', 5000);
                 return;
             }
 
             if (status !== 'reject' && status !== 'cancelled' && status !== 'expire') {
-                finalCheckInFlight = false;
-                if ($check) $check.disabled = false;
-                if ($label) $label.textContent = oldLabel || 'بررسی نهایی';
                 toast('هنوز تایید نشده — ممکن است تایید نهایی از سمت درگاه کمی زمان ببرد. بعداً دوباره بررسی کنید.', 'warn', 5000);
                 return;
             }
@@ -393,19 +435,23 @@ export function startGatewayWatch(view, opts) {
             hapticNotify('error');
             if (typeof onFail === 'function') onFail(finalObj);
         } catch (err) {
+            if (!current()) return;
             console.warn('[gateway-watch] final check failed', err);
             hapticNotify('error');
-            toast(err.message || 'خطا در بررسی نهایی', 'error', 4000);
-
-
-            finalCheckInFlight = false;
-            if ($check) $check.disabled = false;
-            if ($label) $label.textContent = oldLabel || 'بررسی نهایی';
+            const text = resumed ? 'وضعیت تازه دریافت نشد. همین پرداخت را دوباره بررسی کنید.' : err.message || 'خطا در بررسی نهایی';
+            if (resumed) setSubtitle(text);
+            toast(text, 'error', 4000);
+        } finally {
+            isPolling = false;
+            if (!stopped) {
+                if ($check) $check.disabled = false;
+                if ($label) $label.textContent = oldLabel || 'بررسی نهایی';
+            }
         }
     }
 
     function handleVisibility() {
-        if (stopped) return;
+        if (!current()) return;
         if (document.visibilityState === 'visible') {
             updateCountdown();
             pollOnce();
@@ -428,7 +474,7 @@ export function startGatewayWatch(view, opts) {
     const $receipt = view.querySelector('#watch-send-receipt');
     if ($receipt) {
         $receipt.addEventListener('click', () => {
-            if (stopped || !atlaspayReceiptUrl || atlaspayReceiptExpiresAt * 1000 <= Date.now()) return;
+            if (!current() || !atlaspayReceiptUrl || atlaspayReceiptExpiresAt * 1000 <= Date.now()) return;
             hapticImpact('light');
             openGatewayLink(atlaspayReceiptUrl, { keepMiniAppOpen: false });
         });
@@ -442,6 +488,7 @@ export function startGatewayWatch(view, opts) {
     const $check = view.querySelector('#watch-check');
     if ($check) {
         $check.addEventListener('click', () => {
+            if (!current() || isPolling || cancelling) return;
             hapticImpact('light');
             if (!deadlineReached) {
                 const waitMinutes = Math.max(1, Math.round(Number(timeoutSec) / 60));
@@ -455,6 +502,7 @@ export function startGatewayWatch(view, opts) {
     const $reopen = view.querySelector('#watch-reopen');
     if ($reopen) {
         $reopen.addEventListener('click', () => {
+            if (!current() || cancelling) return;
             hapticImpact('light');
             openGatewayLink(currentGatewayUrl, { keepMiniAppOpen });
         });
@@ -462,14 +510,14 @@ export function startGatewayWatch(view, opts) {
 
     const $cancel = view.querySelector('#watch-cancel');
     if ($cancel) {
-        let cancelling = false;
         $cancel.addEventListener('click', async () => {
-            if (cancelling) return;
+            if (cancelling || seenPaid || !current()) return;
             cancelling = true;
             if (isRialit && !await showConfirm(`از این پرداخت انصراف می‌دهید؟ می‌توانید پرداخت جدید بسازید. لینک قبلی در ${gatewayFaName} باطل نمی‌شود؛ اگر بعداً تأیید شود، مبلغ سفارش به کیف پول اضافه می‌شود.`)) {
                 cancelling = false;
                 return;
             }
+            if (!current() || seenPaid) return;
             hapticImpact('light');
             const $lbl = $cancel.querySelector('span');
             const oldLbl = $lbl ? $lbl.textContent : '';
@@ -477,8 +525,15 @@ export function startGatewayWatch(view, opts) {
             $cancel.disabled = true;
 
             try {
-                await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: orderId } });
+                const response = await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: orderId } });
+                if (resumed && response?.obj?.kind !== 'cancelled') throw new Error('Cancel outcome unavailable');
             } catch (err) {
+                if (!current()) return;
+                if (resumed) {
+                    endResumed({ kind: 'unknown', title: 'نتیجهٔ لغو مشخص نیست',
+                        text: 'پیش از اقدام دیگری وضعیت همین پرداخت را بررسی کنید.', flow });
+                    return;
+                }
                 cancelling = false;
                 $cancel.disabled = false;
                 if ($lbl) $lbl.textContent = oldLbl;
@@ -486,6 +541,7 @@ export function startGatewayWatch(view, opts) {
                 return;
             }
 
+            if (!current()) return;
             cleanup();
             if (typeof onCancel === 'function') {
                 try { onCancel(); return; } catch (_) {  }
@@ -499,8 +555,10 @@ export function startGatewayWatch(view, opts) {
     if (isRialit && deadlineReached) {
         return cleanup;
     }
-    pollTimer = setInterval(pollOnce, Math.max(2, pollEverySec) * 1000);
-    countdownTimer = setInterval(updateCountdown, 500);
+    if (!deadlineReached) {
+        pollTimer = setInterval(pollOnce, Math.max(2, pollEverySec) * 1000);
+        countdownTimer = setInterval(updateCountdown, 500);
+    }
     document.addEventListener('visibilitychange', handleVisibility);
 
     return cleanup;

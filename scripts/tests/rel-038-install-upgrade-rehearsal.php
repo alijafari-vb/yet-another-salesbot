@@ -341,6 +341,35 @@ function seedRenameJournal(PDO $pdo): array
     return $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll();
 }
 
+function claimLeaseRows(PDO $pdo): array
+{
+    return [
+        'claim' => $pdo->query('SELECT * FROM rebecca_account_claim ORDER BY owner_kind, owner_id')->fetchAll(),
+        'lease' => $pdo->query('SELECT * FROM renewal_lock ORDER BY service_key')->fetchAll(),
+    ];
+}
+
+function seedClaimLeaseRows(PDO $pdo): array
+{
+    $claims = $pdo->prepare("INSERT INTO rebecca_account_claim
+        (owner_kind,owner_id,panel_id,binding,alias,username,provider_id,state,expected,attempted_at,created_at,updated_at)
+        VALUES (?, ?, '1', ?, ?, ?, ?, ?, ?, ?, 1700000100, 1700000200)");
+    foreach ([
+        ['invoice', "fixture\x00\xff", 'first', 'First', null, 'attempted', 'terms-fixture', 1700000150],
+        ['invoice', "Fixture\x00\xff", 'second', 'Second', null, 'review', null, 1700000150],
+        ['manual', 'a000000000000001', 'third', 'Third', '9223372036854775807', 'observed', 'terms-fixture', 1700000150],
+        ['manual', 'a000000000000002', 'fourth', 'Fourth', null, 'reserved', null, null],
+        ['manual', 'a000000000000003', 'last', 'Last', '9223372036854775806', 'retiring', 'terms-fixture', 1700000150],
+        ['manual', 'a000000000000004', 'done', 'Done', '9223372036854775805', 'confirmed', 'terms-fixture', 1700000150],
+    ] as [$kind, $id, $alias, $name, $providerId, $state, $expected, $attempt]) {
+        $claims->execute([$kind, $id, str_repeat('b', 64), $alias, $name, $providerId, $state, $expected, $attempt]);
+    }
+    $lease = $pdo->prepare('INSERT INTO renewal_lock (service_key,owner,lease_expires_at,updated_at) VALUES (?,?,?,?)');
+    $lease->execute(['inv:rel044-active', str_repeat('a', 32), 2100000000, 1700000100]);
+    $lease->execute(['inv:rel044-expired', str_repeat('b', 32), 1700000100, 1700000000]);
+    return claimLeaseRows($pdo);
+}
+
 function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCreate): array
 {
     $started = hrtime(true);
@@ -493,10 +522,25 @@ function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCrea
     checkIdentityFixtures($pdo, $identityRows);
     compareRows($rows, readFixtureRows($pdo), 'Both optional schemas repeat');
 
+    \Faoxima\Services\Subscriptions\RebeccaAccountClaims::install($pdo);
+    $claimLease = seedClaimLeaseRows($pdo);
+    $withClaims = verifySchema($pdo, $db, 'all optional schemas');
+    requireFixture(count($withClaims['tables']) === 94 && count($claimLease['claim']) === 6 && count($claimLease['lease']) === 2,
+        'Explicit claim installation must add exactly one table and preserve the existing lease table.');
+    $success('optional_all_repeat');
+    requireFixture(verifySchema($pdo, $db, 'all optional schemas repeat') === $withClaims && claimLeaseRows($pdo) === $claimLease
+        && $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll() === $journal
+        && $pdo->query('SELECT * FROM admin_manual_person')->fetchAll() === $people
+        && $pdo->query('SELECT * FROM admin_manual_subscription_person')->fetchAll() === $bindings,
+        'Installer rewrote claim, lease, journal or person evidence.');
+    checkIdentityFixtures($pdo, $identityRows);
+    compareRows($rows, readFixtureRows($pdo), 'All optional schemas repeat');
+
     return [
         'stages' => $steps,
         'schema_counts' => ['fresh' => array_map('count', $fresh), 'populated' => array_map('count', $stable),
-            'optional_person_ledger' => array_map('count', $optional), 'optional_people_and_rename' => array_map('count', $withRename)],
+            'optional_person_ledger' => array_map('count', $optional), 'optional_people_and_rename' => array_map('count', $withRename),
+            'optional_all' => array_map('count', $withClaims)],
         'fresh_to_populated_drift' => $drift,
         'tables' => array_keys($stable['tables']),
         'checked_index_parts' => array_map(static fn (array $index): array => keyParts($stable, $index[0], $index[1]), REL038_INDEXES),

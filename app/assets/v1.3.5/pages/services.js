@@ -241,7 +241,10 @@ export async function services(view) {
                     <h3>خطا در دریافت لیست</h3>
                     <p class="muted">وضعیت فعلی اشتراک‌ها در دسترس نیست.</p>
                     ${hasFilters() ? '<p class="muted">می‌توانید فیلترها را بازنشانی کنید.</p>' : ''}
-                    <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
+                    <div class="journey-links">
+                        <button type="button" class="btn btn-ghost" id="services-retry">تلاش مجدد</button>
+                        <a href="#/account" class="btn btn-ghost">پیگیری پرداخت‌ها</a>
+                    </div>
                 </div>
             `;
             $list.querySelector('#services-retry')?.addEventListener('click', () => {
@@ -293,9 +296,13 @@ export async function services(view) {
         const displayUsername = it.display_username || username;
         const productName = it.plan_label || it.name_product || '';
         const location = it.Service_location || '';
-        const exactOrder = typeof it.id_invoice === 'string' && it.id_invoice.trim() !== '';
-        const canOpen = !searchAll && exactOrder && typeof it.username === 'string' && it.username.trim() !== '';
-        const href = canOpen ? `#/services/${encodeURIComponent(username)}/${encodeURIComponent(it.id_invoice)}` : '';
+        let href = '';
+        if (!searchAll && typeof it.id_invoice === 'string' && it.id_invoice.trim() !== ''
+            && typeof it.username === 'string' && it.username.trim() !== '') {
+            try { href = `#/services/${encodeURIComponent(it.username)}/${encodeURIComponent(it.id_invoice)}`; }
+            catch (_) { /* A damaged identity remains visible without a detail link. */ }
+        }
+        const canOpen = Boolean(href);
         const days = metric(it.days_remaining, value => value === 0 ? 'منقضی' : fmtNumber(value));
         const traffic = metric(it.remaining_bytes, value => value === 0 ? 'تمام' : fmtBytes(value));
         const expiry = it.expires_at == null ? '—' : Number(it.expires_at) === 0 ? '∞'
