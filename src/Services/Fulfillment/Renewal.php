@@ -567,6 +567,7 @@ final class Renewal
         $tag = 'getextenduser|' . $invoice['username'] . '%' . ($fundingValue['id_order'] ?? '');
         if ($fulfillment['phase'] !== 'apply' || ($fulfillment['target'] ?? null) !== null || ($fulfillment['before'] ?? null) !== null
             || $code === '' || ($fundingValue['invoice_id'] ?? null) !== $invoice['id_invoice'] || empty($fundingValue['id_order'])
+            || !in_array($funding['status'], ['unpaid', 'pending'], true)
             || (string) $payment['customer']['id'] !== $actor || (string) $payment['report']['id_order'] !== $id) {
             return null;
         }
@@ -617,8 +618,8 @@ final class Renewal
                     }
                 }
                 $read = $pdo->prepare("SELECT value FROM service_other WHERE id=? AND BINARY id_user=? AND BINARY username=?
-                    AND type='extend_user' AND status='pending' FOR UPDATE");
-                $read->execute([$funding['id'], $actor, $invoice['username']]);
+                    AND type='extend_user' AND BINARY status=? FOR UPDATE");
+                $read->execute([$funding['id'], $actor, $invoice['username'], $funding['status']]);
                 if ($read->fetchColumn() !== $funding['value'] || SubscriptionInvoice::stagedPending($pdo, $invoice) !== null) {
                     return null;
                 }

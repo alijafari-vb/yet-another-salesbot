@@ -39,8 +39,10 @@ function core049Payment(PDO $pdo, array $invoice, string $ref): array
         'code_product' => 'removed-plan', 'volumebuy' => 1, 'Service_time' => 30,
     ];
     $pdo->prepare("INSERT INTO service_other (id_user,username,value,type,time,price,status)
-        VALUES ('101',?,?,'extend_user','fixture','1300','pending')")->execute([$invoice['username'], json_encode($quote, JSON_THROW_ON_ERROR)]);
-    return core046Payment($pdo, $ref, str_repeat('b', 32), $invoice, 'getextenduser', $quote['id_order']);
+        VALUES ('101',?,?,'extend_user','fixture','1300','unpaid')")->execute([$invoice['username'], json_encode($quote, JSON_THROW_ON_ERROR)]);
+    $context = core046Payment($pdo, $ref, str_repeat('b', 32), $invoice, 'getextenduser', $quote['id_order']);
+    $pdo->prepare("UPDATE checkout_order SET status='awaiting_payment', payment_order_id=? WHERE settle_order_id=?")->execute([$ref, $ref]);
+    return $context;
 }
 
 function core049Uncertain(PDO $pdo, array $invoice, array $context, int $id): array
