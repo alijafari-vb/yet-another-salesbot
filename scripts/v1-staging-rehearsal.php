@@ -12,6 +12,7 @@ if (PHP_SAPI !== 'cli') {
 const V1_ANCHOR = 'faoxima_rel_045_v1_staging_rehearsal';
 const V1_WORKFLOW_ANCHOR = 'faoxima_rel_046_installed_v1_workflow';
 const V1_ROLLBACK_ANCHOR = 'faoxima_rel_047_installed_v1_rollback';
+const V1_AUTH_ANCHOR = 'faoxima_rel_048_installed_auth_workflow';
 // BATCH-042 admitted the real installed workflow and same-ID renewal recovery.
 const V1_PRIOR_REVISION = '11f3399cb6561b5e3c7787a46c18169b579d884d';
 const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
@@ -102,7 +103,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds)
 
 function rehearsalArgs(array $arguments): array
 {
-    $profiles = ['installation-only', 'installed-only', 'rollback-only'];
+    $profiles = ['installation-only', 'installed-only', 'rollback-only', 'authenticated-only'];
     $options = array_fill_keys(['execute', ...$profiles], false);
     foreach ($arguments as $argument) {
         if (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options)
@@ -118,7 +119,11 @@ function rehearsalArgs(array $arguments): array
         $options[substr($name, 2)] = $value;
     }
     rehearsalRequire(count(array_filter(array_intersect_key($options, array_flip($profiles)))) <= 1, 'invalid_options');
-    $allowed = $options['rollback-only'] ? [V1_ROLLBACK_ANCHOR] : [V1_ANCHOR, V1_WORKFLOW_ANCHOR];
+    $allowed = match (true) {
+        $options['rollback-only'] => [V1_ROLLBACK_ANCHOR],
+        $options['authenticated-only'] => [V1_AUTH_ANCHOR],
+        default => [V1_ANCHOR, V1_WORKFLOW_ANCHOR],
+    };
     rehearsalRequire(!isset($options['schema']) || in_array($options['schema'], $allowed, true),
         'disposable_schema_required');
     rehearsalRequire(!isset($options['candidate']) || preg_match('/\A[0-9a-f]{40}\z/', $options['candidate']) === 1,
@@ -140,7 +145,8 @@ function rehearsalBoundary(string $root): void
             'application_environment_override');
     }
     $dsn = getenv('FAOXIMA_TEST_DSN');
-    rehearsalRequire($dsn === false || in_array($dsn, array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR]), true),
+    rehearsalRequire($dsn === false || in_array($dsn,
+        array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR, V1_AUTH_ANCHOR]), true),
         'disposable_loopback_dsn_required');
 }
 
@@ -235,8 +241,8 @@ function rehearsalStage(string $root, string $work, string $candidate, array $en
     $head = rehearsalProcess(['/usr/bin/git', '-C', $root, 'rev-parse', '--verify', 'HEAD^{commit}'], $work, $env, 10);
     rehearsalRequire($head['exit'] === 0 && trim($head['stdout']) === $candidate, 'candidate_sha_mismatch');
     return rehearsalArchive($root, "$work/source", $candidate, $env,
-        ['app', 'infocard_fonts', 'installer', 'lib', 'panel', 'scripts', 'src', 'vendor', 'config.php', 'table.php',
-            'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'text.json', 'version']);
+        ['api', 'app', 'infocard_fonts', 'installer', 'lib', 'panel', 'scripts', 'src', 'vendor', 'config.php', 'table.php',
+            'function.php', 'panels.php', 'botapi.php', 'jdf.php', 'keyboard.php', 'text.json', 'version']);
 }
 
 function rehearsalArchive(string $root, string $source, string $revision, array $env, array $paths): string
@@ -419,7 +425,12 @@ function rehearsalInstalledWorkflow(string $source, string $work, array $env, ar
     $script = "$source/scripts/tests/rel-046-installed-v1-workflow.php";
     if (!is_file($script) || !extension_loaded('curl')) {
         return [['state' => 'unavailable', 'exit' => null, 'ms' => null,
-            'code' => is_file($script) ? 'installed_workflow_requires_php_curl' : 'installed_worker_missing_from_candidate'], null];
+            'code' => is_file($script) ? 'installed_workflow_requires_php_curl' : 'installed_worker_missing_from_candidate'], null, null];
+    }
+    foreach (['api/verify.php', 'api/miniapp.php', 'panel/login.php', 'panel/logout.php', 'scripts/tests/rel-048-installed-auth-workflow.php'] as $required) {
+        if (!is_file("$source/$required")) {
+            return [['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => 'installed_auth_entrypoint_missing'], null, null];
+        }
     }
     $run = rehearsalProcess([PHP_BINARY, $script, '--workflow'], $source, $env, 90);
     $phase['exit'] = $run['exit'];
@@ -430,11 +441,14 @@ function rehearsalInstalledWorkflow(string $source, string $work, array $env, ar
         $phase['code'] = $run['error'] ?? (($observed['status'] ?? null) === 'failed'
             && is_string($code) && preg_match('/\A[a-z][a-z0-9_]{2,63}\z/', $code)
             ? $code : 'installed_worker_failed');
-        return [$phase, null];
+        return [$phase, null, null];
     }
     rehearsalRequire(is_array($observed) && ($observed['status'] ?? null) === 'observed'
         && ($observed['paths'] ?? null) === ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
         'installed_workflow_evidence_missing');
+    $authentication = $observed['authentication'] ?? null;
+    rehearsalRequire(is_array($authentication) && ($authentication['no_denied_effects'] ?? null) === true
+        && ($authentication['admin_session'] ?? null) === 'rotated_and_revoked', 'installed_auth_evidence_missing');
     require_once $script;
     $pdo = rehearsalDb($installer['name'], $installer['username'], $installer['password']);
     $before = rel046SnapshotDigest($pdo);
@@ -446,10 +460,10 @@ function rehearsalInstalledWorkflow(string $source, string $work, array $env, ar
     rehearsalRequire($upgrade['exit'] === 0 && $upgrade['ok'] && verifySchema($pdo, $installer, 'REL-046 repeat') === $schema
         && rel046SnapshotDigest($pdo) === $before && ($observed['row_digest'] ?? null) === $before,
         'installed_workflow_upgrade_parity_failed');
-    unset($observed['row_digest'], $observed['status']);
+    unset($observed['row_digest'], $observed['status'], $observed['authentication']);
     $observed['upgrade_parity'] = true;
     $observed['repeat_upgrade_ms'] = $upgrade['ms'];
-    return [['state' => 'passed', 'exit' => 0, 'ms' => $run['ms'] + $upgrade['ms'], 'code' => 'verified'], $observed];
+    return [['state' => 'passed', 'exit' => 0, 'ms' => round($run['ms'] + $upgrade['ms'], 1), 'code' => 'verified'], $observed, $authentication];
 }
 
 function rehearsalFixture(array $result, string $marker): array
@@ -520,7 +534,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             });
         }
         $rollback = $options['rollback-only'];
-        $boundedProfile = $options['installation-only'] || $options['installed-only'] || $rollback;
+        $boundedProfile = $options['installation-only'] || $options['installed-only'] || $rollback || $options['authenticated-only'];
         $browser = $boundedProfile ? null : rehearsalBrowserOptions($options);
         $anchor = $options['schema'];
         rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn($anchor), 'disposable_loopback_dsn_required');
@@ -561,7 +575,11 @@ function rehearsalExecute(string $root, array $options, array &$report): int
         if (!$options['installation-only']) {
             $active = 'installed_workflow';
             $runtime = rehearsalAccount($admin, $db['name'], $peer, $accounts, false);
-            [$report['checks'][$active], $report['installed_workflow']] = rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime);
+            [$report['checks'][$active], $report['installed_workflow'], $authentication] =
+                rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime);
+            if ($options['authenticated-only']) {
+                $report['authentication'] = $authentication;
+            }
             unset($active);
         }
         if ($rollback && $report['checks']['installed_workflow']['state'] === 'passed') {
@@ -636,6 +654,7 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   The empty faoxima_rel_045_v1_staging_rehearsal anchor is also supported.
   Add --installation-only to check just installation and explicit optional setup.
   Add --rollback-only with --schema=faoxima_rel_047_installed_v1_rollback to exercise signed rollback.
+  Add --authenticated-only with --schema=faoxima_rel_048_installed_auth_workflow for the signed login and protected paths.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
   Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
 
@@ -660,6 +679,11 @@ try {
         $report['profile'] = 'rollback_only';
         $report['checks']['installed_rollback'] = $report['checks']['installation'];
         $report['installed_rollback'] = null;
+    }
+    if ($options['authenticated-only']) {
+        $report['format'] = 'yasb-v1-staging-rehearsal-v4';
+        $report['profile'] = 'authenticated_only';
+        $report['authentication'] = null;
     }
     $root = dirname(__DIR__);
     rehearsalBoundary($root);
