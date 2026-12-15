@@ -2,40 +2,34 @@
 
 namespace Faoxima\Payments\Settlement;
 
+use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Payments\Fulfillment\Schema;
+use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 use Throwable;
 use RuntimeException;
 
 final class Confirmation
 {
-    public static function recordPaid($runtimePdo, PDO $pdo, string $orderId): array
+    public static function recordPaid($runtimePdo, PDO $pdo, string $orderId, ?callable $beforePaid = null, array $reportColumns = []): array
     {
-        if (!$pdo->inTransaction()) {
-            if (!\Faoxima\Payments\Fulfillment\Schema::ensureSchema($runtimePdo)) {
-                return ['ok' => false, 'reason' => 'schema_unavailable'];
-            }
-        }
         $report = null;
         $transitioned = false;
         $wasDelivered = false;
 
         $own = !$pdo->inTransaction();
         $savepoint = 'rx_pc_' . bin2hex(random_bytes(4));
+        $opened = false;
         try {
-            if ($own) {
-                $pdo->beginTransaction();
-            } else {
-                $pdo->exec('SAVEPOINT ' . $savepoint);
+            $opened = $own ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT ' . $savepoint) !== false;
+            if (!$opened) {
+                throw new RuntimeException('confirmation_transaction_start_failed');
             }
 
-            if (is_callable([\Faoxima\Payments\Fulfillment\Store::class, 'lockPayment'])) {
-                $report = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-            } else {
-                $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT 1 FOR UPDATE");
-                $stmt->execute([$orderId]);
-                $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                $report = $row === false ? null : $row;
+            if (!Schema::verifyInstalled($pdo, false, $reportColumns)) {
+                throw new RuntimeException('schema_unavailable');
             }
+            $report = Store::lockPayment($pdo, $orderId);
             if (!is_array($report)) {
                 throw new RuntimeException('report_missing');
             }
@@ -47,57 +41,58 @@ final class Confirmation
                 throw new RuntimeException('cancelled');
             }
 
+            $record = Store::lockRecord($pdo, $orderId);
+            if (!Store::recordMatchesPayment($record, $report)) {
+                throw new RuntimeException('payment_identity_changed');
+            }
+
             $wasDelivered = (int)($report['direct_payment_done'] ?? 0) === 1;
+            // Verification evidence can join the same locked report and commit as the claim.
+            if ($beforePaid !== null && ($wasDelivered || !$beforePaid($pdo, $report))) {
+                throw new RuntimeException('verification_not_recorded');
+            }
             if ($wasDelivered && $currentStatus !== 'paid') {
-                $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 1")
-                    ->execute([$orderId]);
+                $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id = ? AND COALESCE(direct_payment_done, 0) = 1")
+                    ->execute([$report['id']]);
             }
             if (!$wasDelivered) {
-                if (defined('RX_CRON_INIT_LOADED') && $currentStatus === 'paid') {
-                    $existing = $pdo->prepare('SELECT id FROM payment_fulfillment WHERE id_order = ? LIMIT 1 FOR UPDATE');
-                    $existing->execute([$orderId]);
-                    if ($existing->fetchColumn() === false) {
-                        throw new RuntimeException('legacy_payment_requires_review');
-                    }
+                if (defined('RX_CRON_INIT_LOADED') && $currentStatus === 'paid' && $record === null) {
+                    throw new RuntimeException('legacy_payment_requires_review');
                 }
                 $now = time();
                 $atomic = $pdo->prepare(
                     "UPDATE Payment_report SET payment_Status = 'paid' "
-                    . "WHERE id_order = ? AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled' AND COALESCE(direct_payment_done, 0) = 0"
+                    . "WHERE id = ? AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled' AND COALESCE(direct_payment_done, 0) = 0"
                 );
-                if (!$atomic->execute([$orderId])) {
+                if (!$atomic->execute([$report['id']])) {
                     throw new RuntimeException('paid_status_not_persisted');
                 }
                 $transitioned = $atomic->rowCount() > 0;
 
-                $record = $pdo->prepare("SELECT id FROM payment_fulfillment WHERE id_order = ? LIMIT 1 FOR UPDATE");
-                $record->execute([$orderId]);
-                if ($record->fetchColumn() === false) {
-                    $operationType = \Faoxima\Payments\Fulfillment\Claims::operationType($report['id_invoice'] ?? '');
-                    $paymentId = isset($report['id']) && is_numeric($report['id']) ? (int)$report['id'] : null;
+                if ($record === null) {
                     $ins = $pdo->prepare(
                         "INSERT INTO payment_fulfillment
                                 (id_order, payment_report_id, operation_type, state, processing_token, lease_expires_at, attempt_count, created_at, updated_at)
                              VALUES (?, ?, ?, 'claimed', NULL, NULL, 0, ?, ?)"
                     );
-                    if (!$ins->execute([$orderId, $paymentId, $operationType, $now, $now]) || $ins->rowCount() !== 1) {
+                    if (!$ins->execute([$report['id_order'], $report['id'], Claims::operationType($report['id_invoice']), $now, $now])
+                        || $ins->rowCount() !== 1) {
                         throw new RuntimeException('delivery_claim_not_persisted');
                     }
                 }
             }
 
-            if ($own) {
-                $pdo->commit();
-            } else {
-                $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
+            $saved = $own ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT ' . $savepoint) !== false;
+            if (!$saved) {
+                throw new RuntimeException('confirmation_transaction_commit_failed');
             }
         } catch (Throwable $e) {
-            if ($own) {
+            if ($own && $opened) {
                 if ($pdo->inTransaction()) {
                     try { $pdo->rollBack(); } catch (Throwable $rollbackError) {
                     }
                 }
-            } else {
+            } elseif ($opened && $pdo->inTransaction()) {
                 try {
                     $pdo->exec('ROLLBACK TO SAVEPOINT ' . $savepoint);
                     $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
@@ -105,7 +100,7 @@ final class Confirmation
                 }
             }
             $reason = $e->getMessage();
-            if ($reason === 'cancelled' || $reason === 'report_missing' || $reason === 'cron_window_elapsed' || $reason === 'legacy_payment_requires_review') {
+            if (in_array($reason, ['cancelled', 'report_missing', 'cron_window_elapsed', 'legacy_payment_requires_review', 'schema_unavailable', 'payment_identity_changed', 'verification_not_recorded'], true)) {
                 return ['ok' => false, 'reason' => $reason];
             }
             return ['ok' => false, 'reason' => 'db_error'];
@@ -178,7 +173,18 @@ final class Confirmation
                     'digitaltron' => 'nowpayment_ipn',
                     'arze digital offline' => 'manual_admin',
                 ];
-                \Faoxima\Payments\Crypto\ManualCrypto::crypto_record_verified_hash($orderId, $srcMap[$methodLower] ?? 'gateway_ipn');
+                try {
+                    Store::installedTx($pdo, static function (PDO $pdo) use ($orderId, $report, $srcMap, $methodLower): bool {
+                        $current = Store::lockPayment($pdo, $orderId);
+                        return $current !== null && Store::sameReport($current, $report)
+                            && Store::recordMatchesPayment(Store::lockRecord($pdo, $orderId), $current)
+                            && \Faoxima\Payments\Crypto\ManualCrypto::crypto_record_verified_hash($report['id_order'], $srcMap[$methodLower], $pdo, $current);
+                    }, false, false, ['price', 'crypto_tx_hash']);
+                } catch (Throwable $e) {
+                    if (function_exists('rx_log_event')) {
+                        rx_log_event('PAYMENT_HASH_RECORD_FAILED', $e->getMessage(), ['id_order' => $orderId]);
+                    }
+                }
             }
         }
 
@@ -190,9 +196,23 @@ final class Confirmation
             $balanceUser = ['id' => $userId, 'username' => '—', 'Balance' => 0];
         }
 
-        $cashbackAmount = $delivered
-            ? \Faoxima\Payments\Settlement\Cashback::applyCashback($runtimePdo, $report, $balanceUser, $cashbackKey)
-            : 0;
+        $cashbackAmount = 0;
+        if ($delivered && $cashbackKey !== '') {
+            try {
+                $cashbackAmount = Store::installedTx($pdo, static function (PDO $pdo) use ($orderId, $report, $balanceUser, $cashbackKey): int {
+                    $current = Store::lockPayment($pdo, $orderId);
+                    if ($current === null || !Store::sameReport($current, $report)
+                        || !Store::recordMatchesPayment(Store::lockRecord($pdo, $orderId), $current)) {
+                        return 0;
+                    }
+                    return Cashback::applyCashback($pdo, $current, $balanceUser, $cashbackKey);
+                }, 0, false, ['price']);
+            } catch (Throwable $e) {
+                if (function_exists('rx_log_event')) {
+                    rx_log_event('PAYMENT_CASHBACK_FAILED', $e->getMessage(), ['id_order' => $orderId]);
+                }
+            }
+        }
         if ($cashbackAmount > 0) {
             if (function_exists('sendmessage')) {
                 sendmessage(
@@ -255,18 +275,25 @@ final class Confirmation
 
     public static function markUnsettledTerminal($pdo, string $orderId, string $target): ?array
     {
-        $report = \Faoxima\Core\Database\Db::select('Payment_report', '*', 'id_order', $orderId, 'select');
-        if (!is_array($report)) return null;
-        $status = strtolower((string)($report['payment_Status'] ?? ''));
-        if ($status === 'paid' || $status === 'cancelled' || !($pdo instanceof PDO)) return null;
-
-        $stmt = $pdo->prepare(
-            "UPDATE Payment_report SET payment_Status = ? "
-            . "WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0 "
-            . "AND LOWER(COALESCE(payment_Status, '')) NOT IN ('paid', 'cancelled')"
-        );
-        $stmt->execute([$target, $orderId]);
-        if ($stmt->rowCount() < 1) {
+        try {
+            $report = Store::installedTx($pdo, static function (PDO $pdo) use ($orderId, $target): ?array {
+                $report = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($report === null || !Store::recordMatchesPayment($record, $report)
+                    || ($record !== null && !in_array($record['state'], ['released', 'failed'], true))) {
+                    return null;
+                }
+                $stmt = $pdo->prepare(
+                    "UPDATE Payment_report SET payment_Status = ? "
+                    . "WHERE id = ? AND COALESCE(direct_payment_done, 0) = 0 "
+                    . "AND LOWER(COALESCE(payment_Status, '')) NOT IN ('paid', 'cancelled')"
+                );
+                return $stmt->execute([$target, $report['id']]) && $stmt->rowCount() === 1 ? $report : null;
+            }, null);
+        } catch (Throwable $e) {
+            return null;
+        }
+        if ($report === null) {
             return null;
         }
         if (method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCache')) {

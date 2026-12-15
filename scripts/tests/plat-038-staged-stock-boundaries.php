@@ -153,7 +153,7 @@ try {
     $pdo->exec("ALTER TABLE product ADD Location VARCHAR(64) DEFAULT '/all', ADD agent VARCHAR(32) DEFAULT 'all'");
     $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT");
     $pdo->exec('ALTER TABLE wallet_ledger ADD id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY');
-    $pdo->exec(Schema::tableDdl());
+    core043Check(Schema::ensureSchema($pdo), 'Install the payment journal and report index before paid stock recovery.');
     $pdo->prepare("INSERT INTO marzban_panel (id,code_panel,name_panel,type,status,url_panel,national_net_status)
         VALUES (2,'legacy','Legacy stock','marzban','active',?,'on_national_net')")->execute([$fixture->origin]);
     $pdo->exec("UPDATE marzban_panel SET national_net_status='on_national_net' WHERE id=1");
@@ -185,10 +185,13 @@ try {
     plat038Invoice($pdo, 'legacy-two', $legacy);
     $pdo->exec("INSERT INTO service_other (id_user,username,value,type,time,price,status,output) VALUES
         ('101','miniapp:prior_stock_fixture','prior-stock','wallet_purchase','fixture',1000,'pending','{}')");
-    $pdo->exec("INSERT INTO Payment_report (id_order,id_user,payment_Status) VALUES ('paid-stock','101','processing')");
+    $pdo->exec("INSERT INTO Payment_report (id_order,id_user,id_invoice,payment_Status)
+        VALUES ('paid-stock','101','getconfigafterpay|alias-paid-stock','processing')");
+    $paymentId = $pdo->lastInsertId();
     $token = str_repeat('b', 32);
-    $pdo->prepare("INSERT INTO payment_fulfillment (id_order,operation_type,state,processing_token,created_at,updated_at)
-        VALUES ('paid-stock','getconfigafterpay','claimed',?,100,100)")->execute([$token]);
+    $pdo->prepare("INSERT INTO payment_fulfillment
+        (id_order,payment_report_id,operation_type,state,processing_token,lease_expires_at,created_at,updated_at)
+        VALUES ('paid-stock',?,'getconfigafterpay','claimed',?,?,100,100)")->execute([$paymentId, $token, time() + RX_PF_LEASE_SECONDS]);
     $pdo->denyDdl = true;
     $product = ['code_product' => 'fixture', 'name_product' => 'Fixture', 'Volume_constraint' => 1, 'Service_time' => 30, 'price_product' => 1000];
     $before = plat038Snapshot($pdo);

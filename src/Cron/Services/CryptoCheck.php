@@ -92,11 +92,14 @@ final class CryptoCheck
 
     public function expireStaleUnpaid(): void
     {
+        if (!Schema::verifyInstalled($this->pdo)) {
+            return;
+        }
         $cutoff = time() - ManualCrypto::INVOICE_TTL;
         $calendar = (new \DateTimeImmutable('@' . $cutoff))->setTimezone(new \DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s');
         try {
             $stmt = $this->pdo->prepare(
-                "SELECT id_user, id_order, message_id, crypto_currency, time
+                "SELECT id, id_user, id_order, message_id, crypto_currency, time
                    FROM Payment_report
                   WHERE payment_Status = 'Unpaid'
                     AND crypto_currency IS NOT NULL AND Payment_Method='arze digital offline'
@@ -115,12 +118,7 @@ final class CryptoCheck
                 if (CronRuntime::rx_cron_time_up()) {
                     break;
                 }
-                $upd = $this->pdo->prepare(
-                    "UPDATE Payment_report SET payment_Status = 'expire'
-                       WHERE id_order = :o AND payment_Status = 'Unpaid' AND time = :created"
-                );
-                $upd->execute([':o' => $row['id_order'], ':created' => $row['time']]);
-                if ($upd->rowCount() > 0) {
+                if ($this->expireCandidate($row, 'Unpaid', 'time = ?', [$row['time']])) {
                     $this->forgetStatusCache($row);
                     $this->tell(
                         $row['id_user'],
@@ -139,11 +137,14 @@ final class CryptoCheck
 
     public function expireStaleAwaitingHash(): void
     {
+        if (!Schema::verifyInstalled($this->pdo)) {
+            return;
+        }
         $cutoff = time() - ManualCrypto::HASH_TTL;
         $mode = $this->hashModeSql();
         try {
             $stmt = $this->pdo->prepare(
-                "SELECT id_user, id_order, message_id, crypto_currency, crypto_hash_at, crypto_tx_hash
+                "SELECT id, id_user, id_order, message_id, crypto_currency, crypto_hash_at, crypto_tx_hash
                    FROM Payment_report
                   WHERE payment_Status = 'AwaitingHash'
                     AND crypto_currency IS NOT NULL
@@ -158,13 +159,8 @@ final class CryptoCheck
                 if (CronRuntime::rx_cron_time_up()) {
                     break;
                 }
-                $upd = $this->pdo->prepare(
-                    "UPDATE Payment_report SET payment_Status = 'expire'
-                       WHERE id_order = :o AND payment_Status = 'AwaitingHash' AND crypto_hash_at=:hash_at
-                         AND BINARY crypto_tx_hash <=> :hash"
-                );
-                $upd->execute([':o' => $row['id_order'], ':hash_at' => $row['crypto_hash_at'], ':hash' => $row['crypto_tx_hash']]);
-                if ($upd->rowCount() > 0) {
+                if ($this->expireCandidate($row, 'AwaitingHash', "crypto_hash_at = ? AND BINARY crypto_tx_hash <=> ? AND $mode",
+                    [$row['crypto_hash_at'], $row['crypto_tx_hash']])) {
                     $this->forgetStatusCache($row);
                     $this->tell(
                         $row['id_user'],
@@ -179,6 +175,22 @@ final class CryptoCheck
         } catch (Throwable $e) {
             error_log('[cryptocheck] hash-expire pass: ' . $e->getMessage());
         }
+    }
+
+    private function expireCandidate(array $row, string $status, string $proof, array $params): bool
+    {
+        return Store::installedTx($this->pdo, static function (PDO $pdo) use ($row, $status, $proof, $params): bool {
+            $payment = Store::lockPayment($pdo, (string) $row['id_order']);
+            if ($payment === null || (string) $payment['id'] !== (string) $row['id']
+                || $payment['id_order'] !== $row['id_order'] || $payment['id_user'] !== $row['id_user']
+                || Store::lockRecord($pdo, (string) $row['id_order']) !== null) {
+                return false;
+            }
+            $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'expire'
+                WHERE id = ? AND payment_Status = ? AND Payment_Method = 'arze digital offline'
+                AND COALESCE(direct_payment_done, 0) = 0 AND $proof");
+            return $stmt->execute([$payment['id'], $status, ...$params]) && $stmt->rowCount() === 1;
+        }, false);
     }
 
     public function registerFatalLogger(): void
@@ -202,9 +214,13 @@ final class CryptoCheck
 
     public function refundStuckPaid(): void
     {
+        if (!Schema::verifyInstalled($this->pdo)) {
+            return;
+        }
         try {
             $stmt = $this->pdo->prepare("
                 SELECT
+                    p.id,
                     p.id_order,
                     p.time,
                     p.id_user,
@@ -259,49 +275,55 @@ final class CryptoCheck
         }
         $pdo = $this->pdo;
         try {
-            $pdo->beginTransaction();
+            $balances = Store::installedTx($pdo, function (PDO $pdo) use ($row, $orderId, $userId, $priceIrr): ?array {
+                $current = $this->lockLegacyPaid($pdo, $row);
+                if ($current === null) {
+                    return null;
+                }
+                $markNote = '[auto-refund: stuck service creation at ' . date('Y-m-d H:i:s') . ']';
+                $mark = $pdo->prepare("
+                    UPDATE Payment_report
+                    SET dec_not_confirmed = CASE
+                            WHEN dec_not_confirmed IS NULL OR dec_not_confirmed = '' THEN :note
+                            ELSE CONCAT(dec_not_confirmed, ' | ', :note2)
+                        END
+                    WHERE id = :id
+                      AND {$this->window}
+                      AND payment_Status = 'paid'
+                      AND NOT EXISTS (SELECT 1 FROM payment_fulfillment f WHERE f.id_order=Payment_report.id_order)
+                      AND (dec_not_confirmed IS NULL OR (dec_not_confirmed NOT LIKE '%auto-refund%' AND dec_not_confirmed NOT LIKE '%service-created%'))
+                ");
+                $mark->execute([':note' => $markNote, ':note2' => $markNote, ':id' => $current['id']]);
+                if ($mark->rowCount() !== 1) {
+                    return null;
+                }
 
-            $markNote = '[auto-refund: stuck service creation at ' . date('Y-m-d H:i:s') . ']';
-            $mark = $pdo->prepare("
-                UPDATE Payment_report
-                SET dec_not_confirmed = CASE
-                        WHEN dec_not_confirmed IS NULL OR dec_not_confirmed = '' THEN :note
-                        ELSE CONCAT(dec_not_confirmed, ' | ', :note2)
-                    END
-                WHERE id_order = :o
-                  AND {$this->window}
-                  AND payment_Status = 'paid'
-                  AND NOT EXISTS (SELECT 1 FROM payment_fulfillment f WHERE f.id_order=Payment_report.id_order)
-                  AND (dec_not_confirmed IS NULL OR (dec_not_confirmed NOT LIKE '%auto-refund%' AND dec_not_confirmed NOT LIKE '%service-created%'))
-            ");
-            $mark->execute([':note' => $markNote, ':note2' => $markNote, ':o' => $orderId]);
-            if ($mark->rowCount() < 1) {
-                $pdo->commit();
-                $this->log('WARN', 'stuck invoice refund claim lost (already claimed)', ['order' => $orderId]);
+                $balStmt = $pdo->prepare("SELECT Balance FROM user WHERE id = :id LIMIT 1 FOR UPDATE");
+                $balStmt->execute([':id' => $userId]);
+                $userRow = $balStmt->fetch(PDO::FETCH_ASSOC);
+                $oldBalance = $userRow ? (int) $userRow['Balance'] : 0;
+
+                $updBal = $pdo->prepare("UPDATE user SET Balance = Balance + :d WHERE id = :id");
+                $updBal->execute([':d' => $priceIrr, ':id' => $userId]);
+                if ($updBal->rowCount() < 1) {
+                    throw new RuntimeException('stuck refund credit affected no row');
+                }
+
+                if (!is_callable([Ledger::class, 'record'])
+                    || !Ledger::record($pdo, $userId, 'credit', $priceIrr, 'refund', 'بازگشت خودکار پرداخت گیرکرده', $orderId, 'Payment_report', $orderId)) {
+                    throw new RuntimeException('stuck refund ledger failed');
+                }
+
+                $balStmt->execute([':id' => $userId]);
+                $userRow = $balStmt->fetch(PDO::FETCH_ASSOC);
+                $newBalance = $userRow ? (int) $userRow['Balance'] : ($oldBalance + $priceIrr);
+
+                return [$oldBalance, $newBalance];
+            }, null, true, ['price', 'time', 'payment_method']);
+            if ($balances === null) {
                 return;
             }
-
-            $balStmt = $pdo->prepare("SELECT Balance FROM user WHERE id = :id LIMIT 1");
-            $balStmt->execute([':id' => $userId]);
-            $userRow = $balStmt->fetch(PDO::FETCH_ASSOC);
-            $oldBalance = $userRow ? (int) $userRow['Balance'] : 0;
-
-            $updBal = $pdo->prepare("UPDATE user SET Balance = Balance + :d WHERE id = :id");
-            $updBal->execute([':d' => $priceIrr, ':id' => $userId]);
-            if ($updBal->rowCount() < 1) {
-                throw new RuntimeException('stuck refund credit affected no row');
-            }
-
-            if (!is_callable([Ledger::class, 'record'])
-                || !Ledger::record($pdo, $userId, 'credit', $priceIrr, 'refund', 'بازگشت خودکار پرداخت گیرکرده', $orderId, 'Payment_report', $orderId)) {
-                throw new RuntimeException('stuck refund ledger failed');
-            }
-
-            $balStmt->execute([':id' => $userId]);
-            $userRow = $balStmt->fetch(PDO::FETCH_ASSOC);
-            $newBalance = $userRow ? (int) $userRow['Balance'] : ($oldBalance + $priceIrr);
-
-            $pdo->commit();
+            [$oldBalance, $newBalance] = $balances;
             SelectCache::clearSelectCacheRow('user', 'id', $userId);
             $this->log('OK', 'stuck invoice refunded', [
                 'order' => $orderId,
@@ -334,10 +356,6 @@ final class CryptoCheck
                 ]);
             }
         } catch (Throwable $e) {
-            try {
-                $pdo->rollBack();
-            } catch (Throwable $r) {
-            }
             $this->log('ERROR', 'stuck refund transaction failed', [
                 'order' => $orderId,
                 'error' => $e->getMessage(),
@@ -347,10 +365,13 @@ final class CryptoCheck
 
     public function retryStuckServiceCreation(): void
     {
+        if (!Schema::verifyInstalled($this->pdo)) {
+            return;
+        }
         $pdo = $this->pdo;
         try {
             $stmt = $pdo->prepare("
-                SELECT p.id_order, p.time, p.id_user, p.id_invoice, p.crypto_currency, p.price,
+                SELECT p.id, p.id_order, p.time, p.id_user, p.id_invoice, p.crypto_currency, p.price,
                        p.at_updated, p.crypto_check_count
                 FROM Payment_report p
                 WHERE {$this->aliasedWindow} AND p.payment_Status = 'paid'
@@ -383,6 +404,20 @@ final class CryptoCheck
         }
     }
 
+    private function lockLegacyPaid(PDO $pdo, array $row): ?array
+    {
+        $order = (string) $row['id_order'];
+        $payment = Store::lockPayment($pdo, $order);
+        if ($payment === null || !Store::sameReport($payment, $row) || $payment['time'] !== $row['time']
+            || $payment['at_updated'] !== $row['at_updated'] || $payment['Payment_Method'] !== 'arze digital offline'
+            || $payment['payment_Status'] !== 'paid' || (int) $payment['direct_payment_done'] !== 0
+            || !PaymentPolicy::cronPaymentAllowed($payment) || Store::lockRecord($pdo, $order) !== null) {
+            return null;
+        }
+        $note = (string) $payment['dec_not_confirmed'];
+        return str_contains($note, 'auto-refund') || str_contains($note, 'service-created') ? null : $payment;
+    }
+
     private function retryOne(array $row): void
     {
         $pdo = $this->pdo;
@@ -397,9 +432,19 @@ final class CryptoCheck
             'invoice' => $before['id_invoice']]);
 
         try {
-            $bump = $pdo->prepare("UPDATE Payment_report SET crypto_check_count = COALESCE(crypto_check_count,0)+1 WHERE id_order = :o");
-            $bump->execute([':o' => $orderId]);
+            $bumped = Store::installedTx($pdo, function (PDO $pdo) use ($row): bool {
+                $current = $this->lockLegacyPaid($pdo, $row);
+                if ($current === null || (int) $current['crypto_check_count'] >= 5) {
+                    return false;
+                }
+                $bump = $pdo->prepare("UPDATE Payment_report SET crypto_check_count = COALESCE(crypto_check_count,0)+1 WHERE id = ?");
+                return $bump->execute([$current['id']]) && $bump->rowCount() === 1;
+            }, false, true, ['price', 'time', 'payment_method', 'crypto_check_count']);
+            if (!$bumped) {
+                return;
+            }
         } catch (Throwable $e) {
+            return;
         }
 
         $this->runDirectPayment($orderId, 'retry ');
@@ -420,6 +465,9 @@ final class CryptoCheck
 
     public function fetchPending(): ?array
     {
+        if (!Schema::verifyInstalled($this->pdo, true)) {
+            return null;
+        }
         $mode = $this->hashModeSql();
         try {
             $stmt = $this->pdo->prepare(
@@ -453,7 +501,7 @@ final class CryptoCheck
     public function processPending(array $rows): void
     {
         foreach ($rows as $row) {
-            if (CronRuntime::rx_cron_time_up()) {
+            if (CronRuntime::rx_cron_time_up() || !Schema::verifyInstalled($this->pdo, true)) {
                 break;
             }
             if (!PaymentPolicy::cronPaymentAllowed($row)) {
@@ -561,20 +609,29 @@ final class CryptoCheck
         $reason = is_array($result) ? (string) ($result['reason'] ?? 'unknown') : 'no-result';
         $terminal = in_array($reason, self::TERMINAL_REASONS, true);
         try {
-            $update = $pdo->prepare("UPDATE Payment_report SET crypto_last_error=?, at_updated=?,
-                crypto_check_count=COALESCE(crypto_check_count,0)+?, payment_Status=?,
-                crypto_tx_hash=CASE WHEN ?=1 THEN NULL ELSE crypto_tx_hash END
-                WHERE id_order=? AND payment_Status='AwaitingHash' AND BINARY crypto_tx_hash=? AND crypto_hash_at=?");
-            $release = $terminal && in_array($reason, ['wrong-recipient','amount-mismatch','no-matching-bep20-transfer',
-                'not-trx-transfer','tx-before-invoice','tx-after-invoice','tx-failed'], true);
-            $result = is_array($result) ? $result : ['reason' => $reason];
-            if ($release) {
-                $result['submitted_hash'] = (string) $row['crypto_tx_hash'];
-            }
-            $update->execute([json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
-                date('Y/m/d H:i:s'), $reason === 'api-unreachable' ? 0 : 1, $terminal ? 'reject' : 'AwaitingHash',
-                (int) $release, $orderId, $row['crypto_tx_hash'], $row['crypto_hash_at']]);
-            if ($terminal && $update->rowCount() > 0) {
+            $updated = Store::installedTx($pdo, static function (PDO $pdo) use ($row, $result, $orderId, $reason, $terminal): bool {
+                $current = Store::lockPayment($pdo, $orderId);
+                if ($current === null || !Store::sameReport($current, $row)
+                    || $current['Payment_Method'] !== 'arze digital offline' || ManualCrypto::crypto_invoice_is_manual($current)
+                    || (int) $current['direct_payment_done'] !== 0 || !PaymentPolicy::cronPaymentAllowed($current)
+                    || Store::lockRecord($pdo, $orderId) !== null) {
+                    return false;
+                }
+                $update = $pdo->prepare("UPDATE Payment_report SET crypto_last_error=?, at_updated=?,
+                    crypto_check_count=COALESCE(crypto_check_count,0)+?, payment_Status=?,
+                    crypto_tx_hash=CASE WHEN ?=1 THEN NULL ELSE crypto_tx_hash END
+                    WHERE id=? AND payment_Status='AwaitingHash' AND BINARY crypto_tx_hash=? AND crypto_hash_at=?");
+                $release = $terminal && in_array($reason, ['wrong-recipient','amount-mismatch','no-matching-bep20-transfer',
+                    'not-trx-transfer','tx-before-invoice','tx-after-invoice','tx-failed'], true);
+                $result = is_array($result) ? $result : ['reason' => $reason];
+                if ($release) {
+                    $result['submitted_hash'] = (string) $row['crypto_tx_hash'];
+                }
+                return $update->execute([json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                    date('Y/m/d H:i:s'), $reason === 'api-unreachable' ? 0 : 1, $terminal ? 'reject' : 'AwaitingHash',
+                    (int) $release, $current['id'], $row['crypto_tx_hash'], $row['crypto_hash_at']]) && $update->rowCount() === 1;
+            }, false, true, ['price', 'time', 'payment_method', 'crypto_last_error', 'crypto_check_count', 'crypto_tx_hash', 'crypto_hash_at']);
+            if ($terminal && $updated) {
                 $this->forgetStatusCache($row);
                 $faReason = self::REJECT_REASONS_FA[$reason] ?? $reason;
                 $this->tell(
@@ -636,40 +693,37 @@ final class CryptoCheck
 
     public static function recordVerifiedPayment(PDO $pdo, array $checked, array $result): bool
     {
-        if (empty($result['ok']) || !Schema::ensureSchema($pdo)) {
+        if (empty($result['ok'])) {
             return false;
         }
         $order = (string) $checked['id_order'];
-        try {
-            return Store::tx($pdo, static function () use ($pdo, $checked, $result, $order): bool {
-                $current = Store::lockPayment($pdo, $order);
-                $now = time();
-                if (!$current || $current['Payment_Method'] !== 'arze digital offline' || $current['payment_Status'] !== 'AwaitingHash'
-                    || ManualCrypto::crypto_invoice_is_manual($current) || (int) ($current['direct_payment_done'] ?? 0) !== 0
-                    || (int) $current['crypto_hash_at'] < $now - ManualCrypto::HASH_TTL
-                    || (int) $current['crypto_hash_at'] > $now || !PaymentPolicy::cronPaymentAllowed($current, $now)) {
+        $beforePaid = static function (PDO $pdo, array $current) use ($checked, $result, $order): bool {
+            $now = time();
+            if (!Store::sameReport($current, $checked) || $current['Payment_Method'] !== 'arze digital offline'
+                || $current['payment_Status'] !== 'AwaitingHash' || ManualCrypto::crypto_invoice_is_manual($current)
+                || (int) $current['crypto_hash_at'] < $now - ManualCrypto::HASH_TTL || (int) $current['crypto_hash_at'] > $now) {
+                return false;
+            }
+            foreach (['time', 'crypto_currency', 'crypto_wallet_to', 'crypto_amount', 'crypto_tx_hash', 'crypto_hash_at'] as $field) {
+                if ((string) $current[$field] !== (string) $checked[$field]) {
                     return false;
                 }
-                foreach (['id_user','id_invoice','price','time','crypto_currency','crypto_wallet_to','crypto_amount','crypto_tx_hash','crypto_hash_at'] as $field) {
-                    if ((string) $current[$field] !== (string) $checked[$field]) {
-                        return false;
-                    }
-                }
-                $current['crypto_sender_address'] = trim((string) ($result['detail']['sender'] ?? ''));
-                if (!ManualCrypto::crypto_record_verified_hash($order, 'auto_cron', $pdo, $current)) {
-                    return false;
-                }
-                $pdo->prepare('UPDATE Payment_report SET at_updated=?,crypto_sender_address=?,crypto_last_error=NULL WHERE id_order=?')
-                    ->execute([date('Y/m/d H:i:s'), $current['crypto_sender_address'] ?: null, $order]);
-                if (empty(Confirmation::recordPaid($pdo, $pdo, $order)['ok'])) {
-                    throw new RuntimeException('crypto_fulfillment_claim_failed');
-                }
-                return true;
-            });
-        } catch (Throwable $error) {
-            error_log('[cryptocheck] Atomic confirmation failed: ' . $error->getMessage());
-            return false;
+            }
+            $current['crypto_sender_address'] = trim((string) ($result['detail']['sender'] ?? ''));
+            if (!ManualCrypto::crypto_record_verified_hash($order, 'auto_cron', $pdo, $current)) {
+                return false;
+            }
+            $update = $pdo->prepare('UPDATE Payment_report SET at_updated=?,crypto_sender_address=?,crypto_last_error=NULL WHERE id=?');
+            return $update->execute([date('Y/m/d H:i:s'), $current['crypto_sender_address'] ?: null, $current['id']]);
+        };
+        $confirmed = Confirmation::recordPaid($pdo, $pdo, $order, $beforePaid, [
+            'at_updated', 'price', 'time', 'payment_method', 'crypto_currency', 'crypto_wallet_to', 'crypto_amount',
+            'crypto_tx_hash', 'crypto_hash_at', 'crypto_sender_address', 'crypto_last_error',
+        ]);
+        if (($confirmed['reason'] ?? '') === 'db_error') {
+            error_log('[cryptocheck] Atomic confirmation failed');
         }
+        return $confirmed['ok'];
     }
 
     private function deliverVerified(array $row, array $result): void
@@ -685,7 +739,7 @@ final class CryptoCheck
 
     public function recoverVerified(): void
     {
-        if (!Schema::ensureSchema($this->pdo)) {
+        if (!Schema::verifyInstalled($this->pdo)) {
             return;
         }
         try {
@@ -727,11 +781,12 @@ final class CryptoCheck
         $order = (string) $row['id_order'];
         $pdo = $this->pdo;
         try {
-            $reason = Store::tx($pdo, static function () use ($pdo, $order, $row): ?string {
+            $reason = Store::installedTx($pdo, static function (PDO $pdo) use ($order, $row): ?string {
                 $payment = Store::lockPayment($pdo, $order);
                 $record = Store::lockRecord($pdo, $order);
                 $now = time();
-                if (!$payment || $payment['Payment_Method'] !== 'arze digital offline'
+                if (!$payment || !Store::sameReport($payment, $row) || !Store::recordMatchesPayment($record, $payment)
+                    || $payment['Payment_Method'] !== 'arze digital offline'
                     || $payment['crypto_tx_hash'] !== $row['crypto_tx_hash'] || (int) $payment['direct_payment_done'] !== 0
                     || !in_array($payment['payment_Status'], self::VERIFIED_STATUSES, true)
                     || !$record || !in_array($record['state'], self::RECOVERABLE_STATES, true)
@@ -746,7 +801,7 @@ final class CryptoCheck
                     throw new RuntimeException('crypto_manual_review_not_saved');
                 }
                 return $reason;
-            });
+            }, null, false, ['price', 'payment_method', 'crypto_tx_hash']);
         } catch (Throwable $e) {
             $this->log('ERROR', 'verified recovery review failed', ['order' => $order, 'error' => $e->getMessage()]);
             return;
@@ -829,20 +884,24 @@ final class CryptoCheck
     private function activateInvoiceFallback(array $row, string $orderId): void
     {
         try {
-            $invoice = $this->purchaseInvoice($row);
-            $username = $invoice['username'] ?? '';
-            if ($invoice && !empty($invoice['uuid']) && (string) $invoice['Status'] === 'unpaid') {
-                $this->log('WARN', 'invoice created but not activated, fixing', [
-                    'order'     => $orderId,
-                    'invoice'   => $invoice['id_invoice'],
-                    'username'  => $username,
-                ]);
-                $fix = $this->pdo->prepare("UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND id_user = ?
-                    AND BINARY username = ? AND Status = 'unpaid' AND COALESCE(uuid, '') <> ''");
-                $fix->execute([$invoice['id_invoice'], $row['id_user'], $username]);
-                if ($fix->rowCount() !== 1) {
-                    return;
+            $invoice = Store::installedTx($this->pdo, function (PDO $pdo) use ($row, $orderId): ?array {
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($payment === null || !Store::sameReport($payment, $row) || (int) $payment['direct_payment_done'] !== 1
+                    || !Store::recordMatchesPayment($record, $payment) || ($record !== null && $record['state'] !== 'completed')) {
+                    return null;
                 }
+                $invoice = $this->purchaseInvoice($payment);
+                if ($invoice === null || empty($invoice['uuid']) || $invoice['Status'] !== 'unpaid') {
+                    return null;
+                }
+                $fix = $pdo->prepare("UPDATE invoice SET Status = 'active' WHERE id_invoice = ? AND id_user = ?
+                    AND BINARY username = ? AND Status = 'unpaid' AND COALESCE(uuid, '') <> ''");
+                return $fix->execute([$invoice['id_invoice'], $payment['id_user'], $invoice['username']])
+                    && $fix->rowCount() === 1 ? $invoice : null;
+            }, null, false, ['price', 'time']);
+            if ($invoice !== null) {
+                $username = $invoice['username'];
                 \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('invoice', 'id_invoice', $invoice['id_invoice']);
                 $this->log('OK', 'invoice activated by fallback', [
                     'order'   => $orderId,
@@ -856,11 +915,6 @@ final class CryptoCheck
                     . "ℹ️ اگر پیام تحویل کانفیگ را دریافت نکردید، از بخش «🛍 اشتراک‌های من» وارد سرویس شوید و کانفیگ را دریافت کنید.\n"
                     . "در صورت بروز مشکل با پشتیبانی در تماس باشید."
                 );
-            } elseif (!$invoice) {
-                $this->log('WARN', 'invoice not found after DirectPayment', [
-                    'order' => $orderId,
-                    'username' => $username,
-                ]);
             }
         } catch (Throwable $e) {
             $this->log('ERROR', 'invoice-state fallback failed', [
@@ -880,7 +934,13 @@ final class CryptoCheck
             $user = $userStmt->fetch(PDO::FETCH_ASSOC) ?: ['id' => $row['id_user'], 'username' => '—', 'Balance' => 0];
 
             $bonus = $percent > 0 ? (int) floor(((float) $row['price'] * $percent) / 100.0) : 0;
-            if ($bonus > 0 && Credits::creditOnce($this->pdo, $orderId, $user['id'], $bonus, $cashbackKey, 'هدیه بازگشت وجه کریپتو') === 'credited') {
+            $credited = $bonus > 0 && Store::installedTx($this->pdo, static function (PDO $pdo) use ($row, $orderId, $user, $bonus, $cashbackKey): bool {
+                $payment = Store::lockPayment($pdo, $orderId);
+                return $payment !== null && Store::sameReport($payment, $row)
+                    && Store::recordMatchesPayment(Store::lockRecord($pdo, $orderId), $payment)
+                    && Credits::creditOnce($pdo, $orderId, $user['id'], $bonus, $cashbackKey, 'هدیه بازگشت وجه کریپتو') === 'credited';
+            }, false, false, ['price']);
+            if ($credited) {
                 $this->tell(
                     (string) $user['id'],
                     "🎁 کاربر عزیز، مبلغ " . number_format($bonus) . " تومان به عنوان هدیه به حساب شما واریز شد."

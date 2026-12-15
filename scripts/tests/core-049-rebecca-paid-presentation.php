@@ -100,7 +100,7 @@ try {
     $pdo->exec("UPDATE marzban_panel SET sublink='onsublink', config='onconfig'");
     $pdo->exec("ALTER TABLE product ADD id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, ADD Location VARCHAR(64), ADD agent VARCHAR(64)");
     $pdo->exec("ALTER TABLE Payment_report ADD price INT DEFAULT 1300, ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT");
-    $pdo->exec(PaymentSchema::tableDdl());
+    core043Check(PaymentSchema::ensureSchema($pdo), 'Install the payment journal and report index before paid renewal.');
     $pdo->exec(CheckoutSchema::tableDdl());
     RebeccaAccountClaims::install($pdo);
     $pdo->denyDdl = true;

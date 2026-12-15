@@ -27,9 +27,9 @@ function core044FundingFixture(PDO $pdo): void
         category VARCHAR(40), description TEXT, id_order VARCHAR(40), ref_table VARCHAR(40), ref_id VARCHAR(40))
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $pdo->exec("CREATE TABLE Payment_report (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, id_order VARCHAR(191),
-        id_user VARCHAR(40), payment_Status VARCHAR(30), direct_payment_done INT DEFAULT 0, dec_not_confirmed TEXT)
+        id_user VARCHAR(40), id_invoice VARCHAR(200), payment_Status VARCHAR(30), direct_payment_done INT DEFAULT 0, dec_not_confirmed TEXT)
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-    $pdo->exec(Schema::tableDdl());
+    core043Check(Schema::ensureSchema($pdo), 'Install the payment journal and report index before the recovery fixture runs.');
     $pdo->exec(Statistics::rx_stats_sales_history_schema());
     $pdo->exec('CREATE TABLE affiliates (porsant_one_buy VARCHAR(32))');
     $pdo->exec("ALTER TABLE marzban_panel ADD config VARCHAR(16) DEFAULT 'offconfig', ADD sublink VARCHAR(16) DEFAULT 'offsublink',
@@ -141,11 +141,12 @@ try {
     $identity->reserve(Claims::INVOICE, $paid, $paidName);
     $fixture->set(core044FixtureRoutes($paidName, 202));
     core043Check($identity->provision(Claims::INVOICE, $paid, $paidName, [], $payload)['panel_user_id'] === '202', 'Stage a historically acknowledged ID.');
-    $paidRows = $pdo->prepare("INSERT INTO Payment_report (id_order,id_user,payment_Status) VALUES (?,'101','processing')");
-    $paidRows->execute([$paid]);
-    $paidOperation = $pdo->prepare("INSERT INTO payment_fulfillment (id_order,operation_type,state,processing_token,created_at,updated_at)
-        VALUES (?,'getconfigafterpay',?,?,UNIX_TIMESTAMP(),UNIX_TIMESTAMP())");
-    $paidOperation->execute([$paid, 'reconciling', str_repeat('b', 32)]);
+    $paidRows = $pdo->prepare("INSERT INTO Payment_report (id_order,id_user,id_invoice,payment_Status) VALUES (?,'101',?,'processing')");
+    $paidRows->execute([$paid, 'getconfigafterpay|' . $paidName]);
+    $paidOperation = $pdo->prepare("INSERT INTO payment_fulfillment
+        (id_order,payment_report_id,operation_type,state,processing_token,lease_expires_at,created_at,updated_at)
+        VALUES (?,?,'getconfigafterpay','reconciling',?,?,UNIX_TIMESTAMP(),UNIX_TIMESTAMP())");
+    $paidOperation->execute([$paid, $pdo->lastInsertId(), str_repeat('b', 32), time() + RX_PF_LEASE_SECONDS]);
     $fixture->clearCalls();
     Purchase::purchase(core044PaidContext($pdo, $provider, $paid, $paidName, 'reconcile'));
     core043Check($status($paid) === 'active' && $fixture->calls() === [['GET', '/api/users/by-id/202']]
@@ -154,8 +155,8 @@ try {
 
     $oldPaid = 'paid-historical';
     core044Invoice($pdo, $oldPaid, 'paid_old');
-    $paidRows->execute([$oldPaid]);
-    $paidOperation->execute([$oldPaid, 'reconciling', str_repeat('b', 32)]);
+    $paidRows->execute([$oldPaid, 'getconfigafterpay|paid_old']);
+    $paidOperation->execute([$oldPaid, $pdo->lastInsertId(), str_repeat('b', 32), time() + RX_PF_LEASE_SECONDS]);
     $fixture->clearCalls();
     Purchase::purchase(core044PaidContext($pdo, $provider, $oldPaid, 'paid_old', 'reconcile'));
     core043Check($status($oldPaid) === 'unpaid' && $fixture->calls() === [] && $balances() === $before,

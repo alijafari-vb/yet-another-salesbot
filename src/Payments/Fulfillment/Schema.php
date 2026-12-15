@@ -49,14 +49,14 @@ final class Schema
     }
 
     /** Readiness belongs to the current connection and transaction. No schema repair happens here. */
-    public static function verifyInstalled(PDO $pdo, bool $writesReportStatus = false): bool
+    public static function verifyInstalled(PDO $pdo, bool $writesReportStatus = false, array $reportColumns = []): bool
     {
         try {
-            // Inside the claim transaction these reads pin the two tables until commit or rollback.
+            // Inside the writer transaction this read pins both tables until commit or rollback.
             $pdo->query('SELECT 1 FROM Payment_report CROSS JOIN payment_fulfillment LIMIT 0')->closeCursor();
             $engines = self::installedEngines($pdo);
             if (($engines['Payment_report'] ?? null) !== 'InnoDB' || ($engines['payment_fulfillment'] ?? null) !== 'InnoDB'
-                || !self::hasJournalDefinition($pdo) || !self::hasReportDefinition($pdo, $writesReportStatus)) {
+                || !self::hasJournalDefinition($pdo) || !self::hasReportDefinition($pdo, $writesReportStatus, $reportColumns)) {
                 PaymentPolicy::log('PAYMENT_FULFILLMENT_SCHEMA_UNAVAILABLE', 'Installed fulfillment definition is incomplete or incompatible.');
                 return false;
             }
@@ -93,7 +93,7 @@ final class Schema
             && self::usableIndex($indexes['idx_pf_state_lease'] ?? [], ['state', 'lease_expires_at'], false);
     }
 
-    private static function hasReportDefinition(PDO $pdo, bool $writesStatus): bool
+    private static function hasReportDefinition(PDO $pdo, bool $writesTimestamp, array $reportColumns): bool
     {
         $columns = array_change_key_case($pdo->query('SHOW FULL COLUMNS FROM Payment_report')->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC));
         $required = [
@@ -105,7 +105,10 @@ final class Schema
             'direct_payment_done' => '/\A(?:tinyint|smallint|mediumint|int)(?: unsigned)?\z/',
             'dec_not_confirmed' => '/\A(?:varchar\([0-9]+\)|text|mediumtext|longtext)\z/',
         ];
-        if ($writesStatus) {
+        if (array_diff($reportColumns, array_keys($columns)) !== []) {
+            return false;
+        }
+        if ($writesTimestamp || in_array('at_updated', $reportColumns, true)) {
             $required['at_updated'] = '/\A(?:varchar\(([0-9]+)\)|datetime(?:\([0-9]+\))?|timestamp(?:\([0-9]+\))?)\z/';
         }
         $minimum = ['id_order' => 191, 'payment_status' => 13];
