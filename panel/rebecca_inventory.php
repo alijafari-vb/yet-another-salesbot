@@ -246,7 +246,13 @@ $localLinks = static function (array $account) use ($url, $panel): array {
 <main id="main-content"><div class="wrapper aw inventory">
     <header class="aw-page-title inventory-header">
         <h1>فهرست حساب‌های ربکا</h1>
-        <a class="btn btn-outline" href="manual_sales.php">فروش دستی</a>
+        <nav class="aw-filter__actions" aria-label="مسیر فروش و تطبیق">
+            <a class="btn btn-outline" href="manual_sales.php">فروش دستی</a>
+            <a class="btn btn-outline" href="manual_sales_people.php">دفتر اشخاص</a>
+            <?php if ($view === 'claims' && $reference !== ''): ?>
+                <a class="btn btn-outline" href="<?= $esc($url(['view' => 'claims', 'panel' => $panel, 'source' => $source])) ?>">بازگشت به سوابق هویت</a>
+            <?php endif; ?>
+        </nav>
     </header>
 
     <?php if ($reviewKey === '' && $panels !== []): ?>

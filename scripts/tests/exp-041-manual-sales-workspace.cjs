@@ -340,6 +340,8 @@ async function personJourney(browser) {
         await expect(page.getByRole('status')).toContainText('انتساب ثبت شد');
     };
     try {
+        await visit(page, candidate);
+        await expect(page.getByRole('main').getByRole('link', {name: 'اشخاص فروش دستی', exact: true})).toHaveAttribute('href', 'manual_sales_people.php');
         await visit(page, candidate, '?subscription=' + known);
         await page.getByRole('link', {name: 'اتصال اولیهٔ شخص به اشتراک'}).click();
         await expect(page.getByRole('heading', {name: 'انتخاب شخص برای اشتراک'})).toBeFocused();

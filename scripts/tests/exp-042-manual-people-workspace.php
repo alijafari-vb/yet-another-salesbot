@@ -10,6 +10,9 @@ use Faoxima\Admin\Web\Support\PanelAccess;
 
 const PERSON_A = 'aaaaaaaaaaaaaaaa';
 const PERSON_B = 'bbbbbbbbbbbbbbbb';
+const PERSON_ARCHIVE = 'cccccccccccccccc';
+const SUB_ARCHIVE = 'abababababababab';
+const ORDER_ARCHIVE = 'acacacacacacacac';
 const SUB_A = '1111111111111111';
 const SUB_B = '2222222222222222';
 const ORDER_A = '3333333333333333';
@@ -137,13 +140,14 @@ function peopleSeed(PDO $pdo): void
     $p = $pdo->prepare('INSERT INTO admin_manual_person VALUES (?,?,1)');
     $p->execute([PERSON_A, 'هم‌نام <img>']);
     $p->execute([PERSON_B, 'هم‌نام <img>']);
+    $p->execute([PERSON_ARCHIVE, 'شخص بایگانی']);
     for ($i = 1; $i <= 24; $i++) {
         $p->execute([sprintf('ab%014x', $i), 'صفحه‌بندی ' . $i]);
     }
     $sub = $pdo->prepare("INSERT INTO admin_manual_subscription (id, panel_code, panel_name, username, provider_id, created_at)
         VALUES (?,'synthetic','پنل آزمایشی',?,?,1)");
     foreach ([[SUB_A, 'fixture-first', '9223372036854775999'], [SUB_B, 'fixture-second', null],
-        ['6666666666666666', 'fixture-third', null], ['7777777777777777', 'fixture-stale', null]] as $row) {
+        ['6666666666666666', 'fixture-third', null], ['7777777777777777', 'fixture-stale', null], [SUB_ARCHIVE, 'fixture-archive', null]] as $row) {
         $sub->execute($row);
     }
     $order = $pdo->prepare("INSERT INTO admin_manual_sale
@@ -153,6 +157,7 @@ function peopleSeed(PDO $pdo): void
         [ORDER_A, SUB_A, '18446744073709551615', 'delivered', null],
         [ORDER_B, SUB_A, '18446744073709551615', 'delivered', null],
         [ORDER_FREE, SUB_A, '0', 'delivered', 1],
+        [ORDER_ARCHIVE, SUB_ARCHIVE, '40', 'delivered', null],
         ['6666666666666666', SUB_A, '17', 'review', null],
         ['7777777777777777', SUB_A, '11', 'failed', null],
         ['8888888888888888', SUB_A, '9', 'deleted', null],
@@ -166,12 +171,18 @@ function peopleSeed(PDO $pdo): void
         People::linkOrderDebtor($pdo, $orderId, SUB_A, PERSON_B, '101');
     }
     People::linkOrderDebtor($pdo, ORDER_FREE, SUB_A, PERSON_A, '101');
+    People::linkOrderDebtor($pdo, ORDER_ARCHIVE, SUB_ARCHIVE, PERSON_ARCHIVE, '101');
+    ManualSales::changeAmount($pdo, ORDER_ARCHIVE, '101', 0, 45, 'اصلاح آزمایشی بایگانی');
+    ManualSales::changeAmount($pdo, ORDER_ARCHIVE, '101', 1, 40, 'بازنشانی آزمایشی مبلغ');
+    ManualSales::changePayment($pdo, ORDER_ARCHIVE, '101', 2, true, 'دریافت آزمایشی بایگانی');
+    ManualSales::changePayment($pdo, ORDER_ARCHIVE, '101', 3, false, 'ابطال آزمایشی بایگانی');
+    ManualSales::removeSubscription($pdo, SUB_ARCHIVE, null);
     $pdo->exec("INSERT INTO admin_manual_order_debtor VALUES ('dddddddddddddddd','1111111111111111','aaaaaaaaaaaaaaaa','101',1)");
 }
 
-function peopleServe(string $root): array
+function peopleServe(string $root, ?string $source = null): array
 {
-    $source = dirname(__DIR__, 2);
+    $source ??= dirname(__DIR__, 2);
     mkdir($root, 0700);
     mkdir($root . '/panel', 0700);
     mkdir($root . '/sessions', 0700);
@@ -252,6 +263,37 @@ function peopleNative(string $origin, PDO $pdo): void
     checkPeople($status === 200 && count(peopleTrace($origin)) === 4
         && str_contains(strip_tags($body), '۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۳۰')
         && str_contains($body, '&lt;img&gt;'), 'Dossier must use exact decimal sums, bounded reads and escaped display name');
+    [$status, $body] = peopleRequest($origin, PEOPLE_PATH . '?status=debtor', $cookie);
+    checkPeople($status === 200 && count(peopleTrace($origin)) === 3
+        && str_contains($body, 'person=' . PERSON_B . '&amp;status=debtor')
+        && strpos($body, 'id="directory-title"') < strpos($body, 'id="evidence-title"'),
+        'Directory prioritizes search and preserves the active filter with three reads');
+    $archivedSearch = '&q=' . rawurlencode(PERSON_ARCHIVE);
+    [, $activeHtml] = peopleRequest($origin, PEOPLE_PATH . '?status=debtor' . $archivedSearch, $cookie);
+    checkPeople(!str_contains($activeHtml, 'person=' . PERSON_ARCHIVE), 'Archived-only debtor must be excluded from active filter');
+    [, $retainedHtml] = peopleRequest($origin, PEOPLE_PATH . '?status=debtor&ledger=retained' . $archivedSearch, $cookie);
+    checkPeople(str_contains($retainedHtml, 'person=' . PERSON_ARCHIVE) && count(peopleTrace($origin)) === 3
+        && People::dossier($pdo, PERSON_ARCHIVE)['ledger']['outstanding'] === '40'
+        && People::dossier($pdo, PERSON_ARCHIVE)['active']['outstanding'] === '0',
+        'Retained filter includes archived debt with exact balance and unchanged directory read budget');
+    [$status, $subscriptionHtml] = peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_ARCHIVE . '&ledger=retained', $cookie);
+    checkPeople($status === 200 && count(peopleTrace($origin)) === 5 && str_contains($subscriptionHtml, SUB_ARCHIVE)
+        && str_contains($subscriptionHtml, 'ماندهٔ منتسب به این شخص'), 'Retained subscription references require one bounded additional read');
+    [, $retainedSettled] = peopleRequest($origin, PEOPLE_PATH . '?status=settled&ledger=retained' . $archivedSearch, $cookie);
+    checkPeople(!str_contains($retainedSettled, 'person=' . PERSON_ARCHIVE), 'Archived debt excludes the person from retained settled results');
+    [$status, $archiveHtml] = peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_ARCHIVE . '&order=' . ORDER_ARCHIVE, $cookie);
+    checkPeople($status === 200 && str_contains($archiveHtml, 'ماندهٔ بایگانی') && str_contains($archiveHtml, 'ابطال آزمایشی بایگانی')
+        && str_contains($archiveHtml, 'اصلاح آزمایشی بایگانی')
+        && !str_contains($archiveHtml, 'مشاهدهٔ سفارش و سوابق مالی'), 'Exact archive has history without active write navigation');
+    [$status, $body] = peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_B . '&order=' . ORDER_A, $cookie);
+    checkPeople($status === 200 && str_contains($body, 'شواهد تطبیق هویت در دسترس نیست')
+        && str_contains($body, 'مشاهدهٔ سفارش و سوابق مالی'), 'Missing optional inventory columns do not hide the dossier order');
+    [$status, $body] = peopleRequest($origin, '/panel/manual_sales.php?order=' . ORDER_A . '&from_person=' . PERSON_B, $cookie);
+    checkPeople($status === 200 && count(peopleTrace($origin)) === 1
+        && str_contains($body, 'person=' . PERSON_B . '&amp;order=' . ORDER_A),
+        'Order uses the existing relationship read to link back to its historical debtor');
+    [, $body] = peopleRequest($origin, '/panel/manual_sales.php?order=' . ORDER_A . '&from_person=ffffffffffffffff', $cookie);
+    checkPeople(!str_contains($body, 'بازگشت به پروندهٔ شخص'), 'Unrelated navigation hint must not create a dossier link');
     checkPeople(peopleRequest($origin, PEOPLE_PATH . '?person=' . PERSON_A . '&order=' . ORDER_B, $cookie)[0] === 404,
         'Foreign debtor context succeeded');
     checkPeople(peopleRequest($origin, PEOPLE_PATH . '?person=' . strtoupper(PERSON_A), $cookie)[0] === 400, 'Noncanonical ID succeeded');
@@ -269,7 +311,7 @@ function peopleNative(string $origin, PDO $pdo): void
     checkPeople($status === 303 && count(People::directoryLedger($pdo, 'شخص بومی')) === 1, 'Confirmation did not create person');
     peopleRequest($origin, PEOPLE_PATH, $cookie, $csrf + ['_action' => 'confirm', 'intent' => $preview['preview']]);
     checkPeople(count(People::directoryLedger($pdo, 'شخص بومی')) === 1, 'Replay created another person');
-    printf("EXP-042 native PHP %s / %s: 5 access contexts, read counts, exact decimal sum, malformed/foreign context, SQL fault and create preview/replay passed.\n",
+    printf("EXP-042 native PHP %s / %s: 5 access contexts, read counts, exact decimal sum, malformed/foreign context, SQL fault and create preview/replay and archived ledger/history passed.\n",
         PHP_VERSION, $pdo->getAttribute(PDO::ATTR_SERVER_VERSION));
 }
 
@@ -277,7 +319,7 @@ $pdo = peopleDb();
 checkPeople($pdo->query('SHOW TABLES')->fetchColumn() === false, 'Use an empty fixture schema');
 peopleLegacy($pdo);
 $root = sys_get_temp_dir() . '/yasb-exp042-' . bin2hex(random_bytes(6));
-$server = null;
+$server = $baselineServer = null;
 try {
     [$server, $origin] = peopleServe($root);
     $cookie = '';
@@ -288,6 +330,32 @@ try {
         'Missing schema must be unavailable without installing tables or leaking a name');
     peopleSeed($pdo);
     peopleNative($origin, $pdo);
+    if (in_array('--benchmark', $argv, true)) {
+        $base = getenv('FAOXIMA_MANUAL_BASE') ?: throw new RuntimeException('Set the admitted baseline checkout');
+        [$baselineServer, $baselineOrigin] = peopleServe($root . '/baseline', $base);
+        $origins = ['base' => $baselineOrigin, 'candidate' => $origin];
+        $cookies = ['base' => '', 'candidate' => ''];
+        $samples = ['base' => [], 'candidate' => []];
+        $measure = PEOPLE_PATH . '?status=debtor&q=' . rawurlencode('هم‌نام');
+        foreach ($origins as $side => $endpoint) {
+            peopleRequest($endpoint, '/panel/fixture-login.php?role=admin', $cookies[$side]);
+        }
+        for ($i = 0; $i < 25; $i++) {
+            foreach ($origins as $side => $endpoint) {
+                $start = hrtime(true);
+                [$status, $html] = peopleRequest($endpoint, $measure, $cookies[$side]);
+                $samples[$side][] = (hrtime(true) - $start) / 1e6;
+                checkPeople($status === 200 && str_contains($html, PERSON_B) && !str_contains($html, PERSON_A),
+                    'Baseline and candidate return the same filtered directory result');
+            }
+        }
+        foreach ($origins as $side => $endpoint) {
+            sort($samples[$side]);
+            [, $html] = peopleRequest($endpoint, $measure, $cookies[$side]);
+            printf("EXP-050 %s directory: median %.3f ms, %d HTML bytes, %d person reads (25 local reads).\n",
+                $side, $samples[$side][12], strlen($html), count(peopleTrace($endpoint)));
+        }
+    }
     if (in_array('--serve', $argv, true)) {
         printf("PLAT033_PEOPLE_URL=%s\n", $origin);
         fflush(STDOUT);
@@ -309,9 +377,11 @@ try {
     }
     throw $failure;
 } finally {
-    if (is_resource($server)) {
-        proc_terminate($server);
-        proc_close($server);
+    foreach ([$server, $baselineServer] as $process) {
+        if (is_resource($process)) {
+            proc_terminate($process);
+            proc_close($process);
+        }
     }
     if (is_dir($root)) {
         $entries = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),

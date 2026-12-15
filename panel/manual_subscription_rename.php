@@ -13,11 +13,17 @@ require_once __DIR__ . '/lib/ad_boot.php';
 $admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $actor = (string) $admin['id_admin'];
 header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
 
 $subscription = $_GET['subscription'] ?? null;
 $validSubscription = is_string($subscription) && ManualSales::validId($subscription);
-$url = 'manual_subscription_rename.php' . ($validSubscription ? '?subscription=' . rawurlencode($subscription) : '');
-$back = 'manual_sales.php?tab=subscriptions' . ($validSubscription ? '&subscription=' . rawurlencode($subscription) : '');
+$fromPerson = $_GET['from_person'] ?? null;
+$context = $validSubscription ? ['subscription' => $subscription] : [];
+if ($validSubscription && is_string($fromPerson) && ManualSales::validId($fromPerson)) {
+    $context['from_person'] = $fromPerson;
+}
+$url = 'manual_subscription_rename.php' . ($context ? '?' . http_build_query($context) : '');
+$back = 'manual_sales.php?' . http_build_query(['tab' => 'subscriptions'] + $context);
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $notices = [
     'confirmed' => 'تغییر نام تأیید شد و نام فعلی اشتراک به‌روز شد.',
@@ -109,70 +115,63 @@ if ($validSubscription) {
 $notice = $matches($flash) ? ($notices[$flash['state']] ?? '') : '';
 ?>
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>تغییر نام اشتراک دستی</title>
-<style>
-:root { color-scheme: light; font-family: system-ui, sans-serif; background: #f0f4f8; color: #17233c; }
-body { margin: 0; }
-main { box-sizing: border-box; max-width: 46rem; margin: clamp(1rem, 6vw, 4rem) auto; padding: 0 1rem; }
-section { padding: clamp(1rem, 4vw, 2rem); background: white; border: 1px solid #d5deeb; border-radius: 1rem; }
-h1 { margin-block: 0 1rem; font-size: clamp(1.35rem, 4vw, 1.8rem); }
-a { color: #16409e; }
-form { display: grid; gap: .75rem; margin-block-start: 1rem; }
-input, button { box-sizing: border-box; font: inherit; padding: .6rem .8rem; border-radius: .55rem; }
-input { width: 100%; border: 1px solid #737f97; color: inherit; background: white; }
-button { justify-self: start; border: 1px solid #12377f; background: #17438e; color: white; cursor: pointer; }
-:focus-visible { outline: 3px solid #b65b00; outline-offset: 3px; }
-.notice { padding: .75rem 1rem; background: #f1f5ff; border-inline-start: .25rem solid #2c52a0; }
-dl { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: .45rem .8rem; }
-dd { margin: 0; overflow-wrap: anywhere; }
-nav { margin-block-end: 1rem; }
-</style>
+<link rel="stylesheet" href="css/theme.css?v=contrast1">
+<link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
+<link rel="stylesheet" href="css/manual-sales.css?v=3">
+<script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body>
-<main data-rename-state="<?= $escape($state) ?>">
-<nav aria-label="اشتراک"><a href="<?= $escape($back) ?>">بازگشت به اشتراک‌های دستی</a></nav>
-<section aria-labelledby="rename-heading">
-<h1 id="rename-heading">تغییر نام اشتراک دستی</h1>
-<?php if ($notice !== ''): ?><p class="notice" role="status"><?= $escape($notice) ?></p><?php endif; ?>
+<main id="main-content" data-rename-state="<?= $escape($state) ?>"><div class="wrapper aw ms-workspace">
+<nav class="aw-filter__actions" aria-label="مسیر تغییر نام">
+    <a href="manual_sales.php?tab=subscriptions">اشتراک‌های دستی</a>
+    <?php if ($validSubscription): ?><a href="<?= $escape($back) ?>">بازگشت به جزئیات اشتراک</a><?php endif; ?>
+    <span aria-current="page">تغییر نام</span>
+</nav>
+<section class="aw-card" aria-labelledby="rename-heading">
+<h1 id="rename-heading" tabindex="-1" autofocus>تغییر نام اشتراک دستی</h1>
+<?php if ($notice !== ''): ?><p class="aw-notice" role="status"><?= $escape($notice) ?></p><?php endif; ?>
 <?php if ($workspace === null): ?>
 <p>تغییر نام برای این اشتراک در دسترس نیست.</p>
 <?php else: ?>
-<dl><dt>نام فعلی</dt><dd><bdi><?= $escape($workspace['username']) ?></bdi></dd>
+<dl class="ms-facts">
+<div><dt>نام فعلی</dt><dd><bdi><?= $escape($workspace['username']) ?></bdi></dd></div>
+<div><dt>کد اشتراک در دفتر دستی</dt><dd><bdi><?= $escape($subscription) ?></bdi></dd></div>
 <?php if ($state === 'preview' || $state === 'review'): ?>
-<dt>نام درخواستی</dt><dd><bdi><?= $escape(($preview ?? $operation)['new_name']) ?></bdi></dd>
+<div><dt>نام درخواستی</dt><dd><bdi><?= $escape(($preview ?? $operation)['new_name']) ?></bdi></dd></div>
 <?php endif; ?>
 </dl>
 <?php if ($state === 'review'): ?>
-<?php if ($notice === ''): ?><p class="notice"><?= $escape($notices['review']) ?></p><?php endif; ?>
-<form method="post" action="<?= $escape($url) ?>">
+<?php if ($notice === ''): ?><p class="aw-notice"><?= $escape($notices['review']) ?></p><?php endif; ?>
+<form class="aw-form" method="post" action="<?= $escape($url) ?>">
 <?= Csrf::fx_csrf_field() ?>
 <input type="hidden" name="_action" value="recover">
 <input type="hidden" name="intent" value="<?= $escape($recoverNonce) ?>">
-<button type="submit">بررسی وضعیت در پنل</button>
+<button class="btn btn-primary" type="submit">بررسی وضعیت در پنل</button>
 </form>
 <?php elseif ($preview !== null): ?>
 <p>تأیید، نام اشتراک را در Rebecca تغییر می‌دهد. ممکن است لینک اشتراک عوض شود.</p>
-<form method="post" action="<?= $escape($url) ?>">
+<form class="aw-form" method="post" action="<?= $escape($url) ?>">
 <?= Csrf::fx_csrf_field() ?>
 <input type="hidden" name="_action" value="confirm">
 <input type="hidden" name="intent" value="<?= $escape($nonce) ?>">
-<button type="submit">تأیید تغییر نام</button>
+<button class="btn btn-primary" type="submit">تأیید تغییر نام</button>
 </form>
 <?php else: ?>
-<form method="post" action="<?= $escape($url) ?>">
+<form class="aw-form" method="post" action="<?= $escape($url) ?>">
 <?= Csrf::fx_csrf_field() ?>
 <input type="hidden" name="_action" value="preview">
-<label for="rename-new">نام جدید</label>
-<input id="rename-new" name="new_name" dir="ltr" minlength="3" maxlength="32" pattern="[a-zA-Z0-9._@\-]{3,32}" required autocomplete="off" spellcheck="false">
-<button type="submit">پیش‌نمایش تغییر نام</button>
+<label class="aw-field" for="rename-new">نام جدید
+<input id="rename-new" name="new_name" dir="ltr" minlength="3" maxlength="32" pattern="[a-zA-Z0-9._@\-]{3,32}" required autocomplete="off" spellcheck="false"></label>
+<button class="btn btn-primary" type="submit">پیش‌نمایش تغییر نام</button>
 </form>
 <?php endif; ?>
 <?php endif; ?>
 </section>
-</main>
+</div></main>
 </body>
 </html>

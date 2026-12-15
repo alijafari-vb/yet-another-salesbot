@@ -26,12 +26,17 @@ async function login(browser, role, width) {
 }
 
 async function preview(page, id, name) {
-    await page.goto(route(id));
+    const person = 'aaaaaaaaaaaaaaaa';
+    await page.goto(route(id) + '&from_person=' + person);
     await state(page, 'ready');
+    assert.equal(await page.getByRole('link', {name: 'بازگشت به جزئیات اشتراک'}).getAttribute('href'),
+        'manual_sales.php?tab=subscriptions&subscription=' + id + '&from_person=' + person);
     const field = page.getByRole('textbox', {name: 'نام جدید'});
     await field.fill(name);
     await field.press('Enter');
     await state(page, 'preview');
+    assert.equal(new URL(page.url()).searchParams.get('from_person'), person);
+    assert.ok(await page.locator('#rename-heading').evaluate(node => node === document.activeElement));
     assert.equal(await page.locator('dd').last().innerText(), name);
     return page.locator('input[name=intent]').inputValue();
 }
