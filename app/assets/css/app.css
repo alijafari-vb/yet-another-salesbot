@@ -5444,7 +5444,8 @@ p.sd-read-notice{ margin:0; padding-inline-start:12px; }
 .account-pending-note{ color:var(--ui-text-muted); font-size:.8rem; }
 .account-pending-status{ color:var(--ui-text); font-size:.88rem; font-weight:650; }
 .account-pending-results:empty, .account-pending-retry[hidden]{ display:none; }
-.account-pending-retry{ justify-self:start; min-block-size:var(--ui-control-min-block); }
+.account-pending-actions .account-history-link{ margin-block-start:0; }
+.account-pending-retry{ min-block-size:var(--ui-control-min-block); }
 .account-pending-retry[aria-disabled="true"]{ cursor:wait; }
 .account-pending-section :is(button,h2):focus-visible{ outline:var(--ui-focus-width) solid var(--ui-focus-color); outline-offset:var(--ui-focus-offset); }
 .account-pending-groups, .account-pending-list{ margin:0; padding:0; list-style:none; }
@@ -5500,3 +5501,10 @@ p.sd-read-notice{ margin:0; padding-inline-start:12px; }
         transform:none;
     }
 }
+
+.services-results-head [tabindex="-1"]:focus-visible,
+#watch-check:focus-visible{
+    outline:var(--ui-focus-width) solid var(--ui-focus-color);
+    outline-offset:var(--ui-focus-offset);
+}
+#watch-check[aria-busy="true"]{ cursor:wait; }

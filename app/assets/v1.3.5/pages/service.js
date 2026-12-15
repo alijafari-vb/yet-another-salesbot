@@ -1018,7 +1018,7 @@ export async function service(view, encodedUsername, encodedOrderId) {
                     <div class="journey-links">
                         ${sessionChanged ? '' : '<button class="btn btn-ghost" type="button">تلاش مجدد</button>'}
                         <a class="btn btn-ghost" href="#/services">فهرست اشتراک‌ها</a>
-                        <a class="btn btn-ghost" href="#/account">وضعیت پرداخت‌ها</a>
+                        <a class="btn btn-ghost" href="#/account?payments=1">وضعیت پرداخت‌ها</a>
                     </div>
                 </div>
             `;
@@ -2250,7 +2250,7 @@ async function renderRenewInlinePayment($panel, pay, reload, markUnknown) {
             <div id="pay-form-host"></div>
             <div id="pay-result-host"></div>
             <div data-payment-recovery></div>
-            <a class="btn btn-ghost" data-payment-followup href="#/account">وضعیت پرداخت‌ها</a>
+            <a class="btn btn-ghost" data-payment-followup href="#/account?payments=1">وضعیت پرداخت‌ها</a>
         </div>
     `;
 

@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\RebeccaClaimReview;
 use Faoxima\Admin\Reporting\RebeccaInventory;
 use Faoxima\Admin\Reporting\RebeccaInventoryAdoption;
@@ -397,6 +398,14 @@ $localLinks = static function (array $account) use ($url, $panel): array {
                         <dt>مبلغ ثبت‌شده</dt><dd><bdi><?= $esc($order['amount'] ?? 'نامشخص') ?></bdi></dd>
                         <?php if ($order['kind'] === 'manual'): ?>
                             <dt>زمان پرداخت در دفتر</dt><dd><bdi><?= $esc($order['paid_at'] ?? 'ثبت نشده') ?></bdi></dd>
+                        <?php endif; ?>
+                        <?php $ledger = ($claims['review']['state'] ?? '') === 'conflict'
+                            ? null : ($claims['review']['order_ledger'] ?? null); ?>
+                        <?php if (in_array($ledger['basis'] ?? '', ['active', 'archived'], true)): ?>
+                            <dt>مبنای دفتر مالی</dt><dd><?= $ledger['basis'] === 'archived' ? 'بایگانی' : 'فعال' ?></dd>
+                            <dt>ماندهٔ ثبت‌شده</dt><dd><bdi><?= $esc(ManualSales::formatAmount($ledger['outstanding'])) ?></bdi> تومان</dd>
+                        <?php elseif ($ledger !== null): ?>
+                            <dt>مبنای دفتر مالی</dt><dd>اثر مالی قابل تأیید نیست</dd>
                         <?php endif; ?>
                         <dt>نتیجهٔ تطبیق</dt><dd><?= $esc($claimEvidence[$order['evidence']]) ?></dd>
                     </dl>
