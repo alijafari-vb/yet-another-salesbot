@@ -10629,6 +10629,10 @@
           "status": "M"
         },
         {
+          "path": "scripts/tests/core-014-catalog-presentation.php",
+          "status": "M"
+        },
+        {
           "path": "scripts/tests/plat-041-v1-acceptance.php",
           "status": "A"
         },
