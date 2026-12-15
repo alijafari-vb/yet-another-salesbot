@@ -712,7 +712,7 @@ final class RebeccaAccountClaims
     }
 
     /** Diagnostic only. Neither provider observations nor alternate links can create a claim here. */
-    public function legacyAuditOwnership(string $kind, array $row, string $reason, int $deadline): array
+    public function legacyAuditOwnership(string $kind, array $row, string $reason, int $deadline, bool $observeUnboundAlias = false): array
     {
         $invoice = $kind === self::INVOICE;
         $owner = (string) $row[$invoice ? 'id_invoice' : 'id'];
@@ -738,7 +738,7 @@ final class RebeccaAccountClaims
                     $evidence[] = 'linked_manual_credential_available_for_review';
                 }
             }
-            if ($id === null) {
+            if ($id === null && !$observeUnboundAlias) {
                 return $evidence;
             }
         }
@@ -757,7 +757,13 @@ final class RebeccaAccountClaims
             return [...$evidence, 'provider_diagnostic_budget_exceeded'];
         }
         $reply = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
-        return [...$evidence, 'by_alias_' . self::legacyAuditRead($reply, $name, $id)];
+        $outcome = self::legacyAuditRead($reply, $name, $id);
+        $evidence[] = 'by_alias_' . $outcome;
+        // An optional diagnostic observation is not a provider identity proof.
+        if ($observeUnboundAlias && $outcome === 'identity_visible') {
+            $evidence[] = 'provider_status_' . $reply['body']->status;
+        }
+        return $evidence;
     }
 
     private static function legacyAuditRead(array $reply, string $name, ?string $expectedId): string

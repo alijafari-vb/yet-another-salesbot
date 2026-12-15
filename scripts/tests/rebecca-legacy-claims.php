@@ -171,14 +171,24 @@ PHP);
         $name = "hold-review-$i";
         $id = "hold-fixture-$i";
         $absent = $i === 5;
-        $save->execute([$id, $name, 'active', $absent ? json_encode(['panel_user_id' => '75',
+        $trialRetired = $i >= 3;
+        $save->execute([$id, $name, $trialRetired ? ($i === 4 ? 'send_on_hold' : 'disabled') : 'active', $absent ? json_encode(['panel_user_id' => '75',
             'subscription_url' => $link($name, $a)], JSON_THROW_ON_ERROR) : '{}']);
         $holds[] = ['invoice_id' => $id, 'customer_id' => '101', 'panel_id' => (string) $panel['id'], 'username' => $name,
             'reason' => $absent ? 'provider_account_not_found' : 'historical_credential_missing',
-            'continuity' => 'existing_direct_connection', 'receipt_sha256' => hash('sha256', "receipt-$i")];
+            'continuity' => $trialRetired ? 'retired_trial' : 'existing_direct_connection',
+            'receipt_sha256' => hash('sha256', "receipt-$i")];
+        if ($trialRetired) {
+            $pdo->prepare("UPDATE invoice SET price_product='0' WHERE id_invoice=?")->execute([$id]);
+            $pdo->prepare("INSERT INTO test_account_reservation
+                (user_id,code_panel,quota_mode,state,id_invoice,username,source,created_at,updated_at)
+                VALUES ('101','legacy','unlimited','delivered',?,?,'bot',1700000000,1700000001)")->execute([$id,$name]);
+        }
     }
     $absent = [404, '{"detail":"User not found"}'];
-    $stageRoutes = $routes + ['/api/user/hold-review-5' => $absent, '/api/users/by-id/75' => $absent];
+    $disabledTrial = array_replace($remote('74', 'hold-review-4', $a), ['status' => 'disabled']);
+    $stageRoutes = $routes + ['/api/user/hold-review-3' => $absent, '/api/user/hold-review-5' => $absent, '/api/users/by-id/75' => $absent,
+        '/api/user/hold-review-4' => [200, json_encode($disabledTrial, JSON_THROW_ON_ERROR)]];
     $fixture->set($stageRoutes);
     $beforeStage = $snapshot('invoice', 'id_invoice');
     $manifestPath = "$stage/continuity.json";
@@ -201,8 +211,31 @@ PHP);
     chmod($manifestPath, 0644);
     $run('--legacy-plan', 2, 'hold_manifest_not_private', $stageArgs);
     chmod($manifestPath, 0600);
+    $pdo->exec("UPDATE invoice SET price_product='100' WHERE id_invoice='hold-fixture-4'");
+    requireFixture(isset($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched']),
+        'A positive recorded trial price must block a retirement disposition.');
+    $pdo->exec("UPDATE invoice SET price_product='0' WHERE id_invoice='hold-fixture-4'");
+    $pdo->exec("INSERT INTO Payment_report (id_user,id_order,id_invoice,price,Payment_Method,payment_Status,source)
+        VALUES ('101','trial-paid-fixture','hold-fixture-4','100','wallet','paid','bot')");
+    requireFixture(isset($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched']),
+        'A trial with recorded payment evidence must block retirement even if its price is zero.');
+    $pdo->exec("DELETE FROM Payment_report WHERE id_order='trial-paid-fixture'");
+    $pdo->exec("UPDATE test_account_reservation SET code_panel='wrong' WHERE id_invoice='hold-fixture-4'");
+    requireFixture(isset($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched']),
+        'A mismatched trial reservation must block a retirement disposition.');
+    $pdo->exec("UPDATE test_account_reservation SET code_panel='legacy' WHERE id_invoice='hold-fixture-4'");
+    $fixture->set(array_replace($stageRoutes, ['/api/user/hold-review-4' => [200,
+        json_encode(array_replace($disabledTrial, ['status' => 'on_hold']), JSON_THROW_ON_ERROR)]]));
+    requireFixture(isset($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched']),
+        'A live held provider account must not be retired by the migration.');
+    $fixture->set(array_replace($stageRoutes, ['/api/user/hold-review-3' => [409,
+        '{"detail":"Username has been reassigned. Use the user ID."}']]));
+    requireFixture(isset($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched']),
+        'A reused trial alias must not be accepted as lifecycle evidence.');
+    $fixture->set($stageRoutes);
     $stagedPlan = $run('--legacy-plan', 5, 'staged_ready', $stageArgs);
     requireFixture($stagedPlan['outcomes']['held'] === 5 && $stagedPlan['outcomes']['ready'] === 3
+        && ($stagedPlan['held_dispositions']['retired_trial'] ?? null) === 3
         && !str_contains(json_encode($stagedPlan, JSON_THROW_ON_ERROR), 'hold-fixture-'),
         'The staged plan must count but never expose the held invoices.');
     $changedReceipt = $holds;
@@ -267,6 +300,7 @@ PHP;
     requireFixture($feed('A-legacy') === ['status' => 404, 'body' => ''] && $fixture->calls() === []
         && $feed($rotatedToken)['status'] === 200, 'A rotated token must revoke the historical feed URL.');
     $pdo->exec("UPDATE invoice SET subscription_token=NULL WHERE id_invoice='A-legacy'");
+    $pdo->exec("DELETE FROM test_account_reservation WHERE id_invoice LIKE 'hold-fixture-%'");
     $pdo->exec("DELETE FROM invoice WHERE id_invoice LIKE 'hold-fixture-%'");
     $fixture->set($routes);
 

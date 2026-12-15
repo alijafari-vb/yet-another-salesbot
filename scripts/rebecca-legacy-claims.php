@@ -91,6 +91,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
     if ($holds !== []) {
         $report['outcomes']['held'] = 0;
         $report['held_reasons'] = [];
+        $report['held_dispositions'] = [];
     }
     if ($pdo->inTransaction()) {
         throw new RuntimeException('Unexpected transaction');
@@ -210,6 +211,8 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
                         $heldProofs[$row['id_invoice']] = $proof;
                         $report['outcomes']['held']++;
                         $report['held_reasons'][$reason] = ($report['held_reasons'][$reason] ?? 0) + 1;
+                        $disposition = $hold[5];
+                        $report['held_dispositions'][$disposition] = ($report['held_dispositions'][$disposition] ?? 0) + 1;
                         return;
                     }
                 }
