@@ -28,6 +28,7 @@ namespace Faoxima\Telegram\Conversation {
 namespace {
 
 use Faoxima\Orders\Checkout\Schema as CheckoutSchema;
+use Faoxima\Payments\Fulfillment\Schema as FulfillmentSchema;
 use Faoxima\Services\Panels\Drivers\Rebecca;
 use Faoxima\Services\Panels\ManagePanel;
 use Faoxima\Services\Renewal\ReservationStore;
@@ -80,6 +81,25 @@ function core050Telegram(string $handler, string $action, array $invoice, string
     return $GLOBALS['core050Telegram'];
 }
 
+function core050InstallFixture(PDO $pdo, string $origin): array
+{
+    $panel = core045Setup($pdo, $origin);
+    $pdo->exec("ALTER TABLE user ADD Processing_value VARCHAR(64), ADD step VARCHAR(32) DEFAULT 'home'");
+    $pdo->exec("ALTER TABLE marzban_panel ADD inboundid VARCHAR(64) DEFAULT 'fixture'");
+    $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT, ADD at_updated VARCHAR(200)");
+    $pdo->exec("ALTER TABLE product ADD id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, ADD Location VARCHAR(64), ADD agent VARCHAR(64)");
+    $pdo->exec("CREATE TABLE shopSetting (Namevalue VARCHAR(64) PRIMARY KEY, value TEXT)");
+    $pdo->exec("INSERT INTO shopSetting VALUES ('infocard_status','1')");
+    $pdo->exec(CheckoutSchema::tableDdl());
+    core046SetupDispatcher($pdo);
+    RebeccaAccountClaims::install($pdo);
+    return $panel;
+}
+
+if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) {
+    return;
+}
+
 $mode = $argv[1] ?? '';
 $dsn = (string) getenv('FAOXIMA_TEST_DSN');
 core043Check(PHP_SAPI === 'cli' && in_array($mode, ['', '--benchmark-base', '--benchmark-candidate'], true)
@@ -96,17 +116,9 @@ copy(dirname(__DIR__, 2) . '/images.jpeg', $scratch . '/images.jpg');
 $originalDirectory = getcwd();
 chdir($scratch);
 try {
-    $panel = core045Setup($pdo, $fixture->origin);
-    $pdo->exec("ALTER TABLE user ADD Processing_value VARCHAR(64), ADD step VARCHAR(32) DEFAULT 'home'");
-    $pdo->exec("ALTER TABLE marzban_panel ADD inboundid VARCHAR(64) DEFAULT 'fixture'");
-    $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT");
-    $pdo->exec("ALTER TABLE product ADD id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, ADD Location VARCHAR(64), ADD agent VARCHAR(64)");
-    $pdo->exec("CREATE TABLE shopSetting (Namevalue VARCHAR(64) PRIMARY KEY, value TEXT)");
-    $pdo->exec("INSERT INTO shopSetting VALUES ('infocard_status','1')");
-    $pdo->exec(CheckoutSchema::tableDdl());
-    core046SetupDispatcher($pdo);
-    RebeccaAccountClaims::install($pdo);
+    $panel = core050InstallFixture($pdo, $fixture->origin);
     $pdo->denyDdl = true;
+    core043Check(FulfillmentSchema::verifyInstalled($pdo, true), 'The installed payment fixture verifies with DDL blocked.');
     $GLOBALS['ManagePanel'] = new ManagePanel();
     $GLOBALS['setting']['bot_username'] = 'fixture_bot';
     $GLOBALS['textbotlang'] = ['users' => ['stateus' => ['backinfo' => 'back']]];

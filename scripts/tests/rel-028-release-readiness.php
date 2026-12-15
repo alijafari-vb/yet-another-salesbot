@@ -457,6 +457,30 @@ try {
         && $observation['authentication']['no_denied_effects'] === true
         && $observation['provenance'] === 'unverified_operator_input' && $view['target'] === $checklist['target']
         && !str_contains($withAuth, 'SECRET_DIAGNOSTIC'), 'Accept bounded installed authentication evidence without changing target gates.');
+    $now = time();
+    $observationId = bin2hex(random_bytes(16));
+    $since = gmdate('Y-m-d\TH:i:s\Z', $now - 30);
+    $opPacket = ['format' => 'yasb-v1-operational-evidence-v1', 'scope' => 'disposable_fixture',
+        'candidate' => $auth['candidate'], 'prior_revision' => $priorProof['requested'], 'observation_id' => $observationId,
+        'started_at' => $since, 'finished_at' => gmdate('Y-m-d\TH:i:s\Z', $now),
+        'authentication_report' => $auth, 'rollback_report' => $v5];
+    $opArgs = [...releaseEvidenceArgs($all), '--operator-checklist', '--operational-evidence-stdin',
+        '--expect-candidate-commit', $auth['candidate'], '--expect-prior-commit', $priorProof['requested'],
+        '--expect-observation-id', $observationId, '--evidence-since', $since];
+    foreach ([
+        [$opPacket, 0, 'offline_evidence_verified', 'fixture_observed'],
+        [array_replace($opPacket, ['rollback_report' => $v5Shallow]), 1, 'operational_fixture_evidence_incomplete', 'partial'],
+        [array_replace($opPacket, ['observation_id' => bin2hex(random_bytes(16))]), 1, 'operational_fixture_evidence_incomplete', 'blocked'],
+    ] as [$packet, $expectedExit, $expectedCode, $expectedStage]) {
+        releaseEvidenceWrite($planFile, json_encode($packet, JSON_THROW_ON_ERROR));
+        [$exit, $output, $error] = releaseEvidenceCli($work, 'release-readiness.php', $opArgs, [], $planFile);
+        $report = json_decode($output, true, 12, JSON_THROW_ON_ERROR);
+        $view = $report['operator_checklist'];
+        releaseEvidenceAssert($exit === $expectedExit && $error === '' && $report['code'] === $expectedCode
+            && $view['target'] === $checklist['target'] && $report['gates'] === $success['gates']
+            && $view['operational_evidence']['status'] === $expectedStage
+            && !str_contains($output, 'SECRET_DIAGNOSTIC'), 'Independent signed evidence and manual target gates remain intact.');
+    }
     foreach ([
         ['authentication' => null],
         ['profile' => 'installed_only'],
