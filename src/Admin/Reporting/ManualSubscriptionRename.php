@@ -177,13 +177,15 @@ final class ManualSubscriptionRename
     {
         self::validate($intent);
         self::requireSchema($pdo);
+        self::requireRuntime($pdo);
+        $state = self::replayState($pdo, $intent);
+        if ($state === 'confirmed' || $state === 'rejected') {
+            return $state;
+        }
         return self::underLocks($pdo, $intent, static function (string $serviceKey, string $owner) use ($pdo, $intent): string {
-            $prior = self::operation($pdo, $intent['id']);
-            if ($prior !== null) {
-                if (array_intersect_key($prior, $intent) !== $intent) {
-                    throw new InvalidArgumentException('rename_intent_conflict');
-                }
-                return $prior['state'];
+            $state = self::replayState($pdo, $intent);
+            if ($state !== null) {
+                return $state;
             }
             [$sub, $panel] = self::exactTarget($pdo, $intent);
             self::assertIdle($pdo, $sub['id']);
@@ -206,6 +208,15 @@ final class ManualSubscriptionRename
         });
     }
 
+    private static function replayState(PDO $pdo, array $intent): ?string
+    {
+        $prior = self::operation($pdo, $intent['id']);
+        if ($prior !== null && array_intersect_key($prior, $intent) !== $intent) {
+            throw new InvalidArgumentException('rename_intent_conflict');
+        }
+        return $prior['state'] ?? null;
+    }
+
     /** Recovery makes authenticated reads only. A matching observed postcondition can update the local ledger. */
     public static function recover(PDO $pdo, string $subscription, string $id, string $actor): string
     {
@@ -213,9 +224,13 @@ final class ManualSubscriptionRename
         if (!ManualSales::validId($subscription) || !preg_match('/\A[a-f0-9]{32}\z/', $id) || !self::validActor($actor)) {
             throw new InvalidArgumentException('rename_invalid_operation');
         }
+        self::requireRuntime($pdo);
         $intent = self::operation($pdo, $id);
         if ($intent === null || $intent['subscription_id'] !== $subscription) {
             throw new InvalidArgumentException('rename_invalid_operation');
+        }
+        if (!in_array($intent['state'], ['attempted', 'review'], true)) {
+            return $intent['state'];
         }
         return self::underLocks($pdo, $intent, static function (string $serviceKey, string $owner) use ($pdo, $intent, $actor): string {
             $row = self::operation($pdo, $intent['id']);
@@ -292,12 +307,16 @@ final class ManualSubscriptionRename
         }
     }
 
-    private static function underLocks(PDO $pdo, array $intent, callable $work): string
+    private static function requireRuntime(PDO $pdo): void
     {
         if ($pdo->inTransaction() || (int) self::query($pdo, 'SELECT @@autocommit')->fetchColumn() !== 1 || Db::getDatabaseConnection() !== $pdo
             || ($GLOBALS['pdo'] ?? null) !== $pdo) {
             throw new RuntimeException('rename_runtime_unavailable');
         }
+    }
+
+    private static function underLocks(PDO $pdo, array $intent, callable $work): string
+    {
         $panelLock = PanelLimits::panel_limit_lock_acquire($intent['panel_name']);
         if ($panelLock === null) {
             throw new InvalidArgumentException('rename_busy');
@@ -442,10 +461,8 @@ final class ManualSubscriptionRename
 
     private static function observe(array $panel, string $id, string $name): ?array
     {
-        $response = Rebecca::rebeccaGetUserById($panel['name_panel'], $id);
-        $data = $response['data'] ?? null;
-        if (!$response['status'] || ($response['raw']['status'] ?? null) !== 200 || $response['user_id'] !== $id
-            || ($data['username'] ?? null) !== $name || strtolower($data['status']) === 'deleted') {
+        $data = Rebecca::rebeccaObserveBoundUser($panel['name_panel'], $id, $name);
+        if ($data === null) {
             return null;
         }
         return ['id' => $id, 'username' => $name, 'subscription_url' => Rebecca::rebeccaSubscriptionUrl($data, $panel['url_panel']) ?: null];

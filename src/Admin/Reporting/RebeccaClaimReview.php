@@ -262,6 +262,7 @@ final class RebeccaClaimReview
             ['view' => 'claims', 'panel' => $panel['code_panel'], 'claim_id' => $id]);
         return ['state' => $state, 'provider_id' => $id, 'local_links' => $links,
             'subscription' => $sub, 'invoice' => $invoice, 'orders' => null,
+            'order_ledger' => $manual === null ? null : ($order['ledger'] ?? null),
             'marker' => RebeccaInventoryAdoption::provenance($markers, $sub, $panel['code_panel'], $id),
             'effects' => self::effects($pdo, $panel, $sub, $invoice, $id, $manual, $order['order_kind'] ?? null)];
     }

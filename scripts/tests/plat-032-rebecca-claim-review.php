@@ -125,6 +125,9 @@ try {
     inventorySame($orderReads, 26, 'Bounded reads include rival bindings, exactly scoped people, metadata and local-order journal');
     inventorySame([$manual['order']['evidence'], $manual['order']['amount'], $manual['order']['paid_at']],
         ['verified', CLAIM_AMOUNT, '123456'], 'Manual order and exact decimal bytes match admitted evidence');
+    inventorySame([$manual['order']['ledger'], $manual['review']['order_ledger']], array_fill(0, 2,
+        ['basis' => 'active', 'settlement' => 'paid', 'booked' => CLAIM_AMOUNT, 'paid' => CLAIM_AMOUNT, 'outstanding' => '0']),
+        'Claim review adds exact manual settlement without further queries');
     inventorySame($manual['people'], ['state' => 'ready', 'current' => $people['current'], 'debtor' => $people['debtor'], 'debtor_conflict' => false],
         'Current and historical people are independently traced');
     inventorySame(array_values($manual['links']), ['rebecca_inventory.php?view=claims&panel=main&claim_id=' . INVENTORY_BIG_ID,
@@ -132,6 +135,7 @@ try {
     $invoice = Review::page($pdo, 'main', kind: 'invoice', reference: 'bot-2');
     inventorySame([$invoice['order']['amount'], $invoice['order']['paid_at'], array_values($invoice['links'])],
         ['0009007199254740993.50', null, ['invoice.php?q=order%3Abot-2']], 'No financial casting or synthesized payment time for invoice');
+    inventorySame($invoice['review']['order_ledger'], null, 'Invoice prices do not become manual ledger entries');
     inventorySame(Review::page($pdo, 'main', kind: 'invoice', reference: 'BOT-2')['order'], ['state' => 'absent'],
         'Exact case under case-insensitive legacy collation');
     $historical = Review::page($pdo, 'main', kind: 'invoice', reference: 'old-01');

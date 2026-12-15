@@ -97,24 +97,27 @@ final class RebeccaInventory
     }
 
     /** Most recent local orders for one exact subscription and panel, with no names or delivery data. */
-    public static function accountOrders(PDO $pdo, string $code, string $name, string $subscription): array
+    public static function accountOrders(PDO $pdo, string $code, string $name, string $subscription, int $offset = 0): array
     {
-        $rows = self::select($pdo, "SELECT id, order_kind, state, CAST(amount AS CHAR) AS amount, CAST(paid_at AS CHAR) AS paid_at
-            FROM admin_manual_sale WHERE subscription_id=? AND BINARY panel_code=? AND BINARY panel_name=?
-            ORDER BY created_at DESC, id LIMIT 9", [$subscription, $code, $name]);
+        $page = ManualSales::subscriptionOrders($pdo, $subscription, $offset, panel: ['code' => $code, 'name' => $name]);
         $orders = [];
-        foreach (array_slice($rows, 0, 8) as $row) {
+        foreach ($page['rows'] as $row) {
             if (!ManualSales::validId($row['id'])) continue;
             $orders[] = ['reference' => $row['id'], 'phase' => self::recordedState($row['state']),
                 'amount' => self::recordedAmount($row['amount']), 'paid_at' => $row['paid_at'],
+                'ledger' => $row['ledger'],
                 'kind' => self::recordedState($row['order_kind']), 'href' => self::reviewUrl($code, 'manual', $row['id'])];
         }
-        return ['rows' => $orders, 'more' => count($rows) > 8];
+        return ['rows' => $orders, 'more' => $page['more']];
     }
 
     /** Existing order evidence on precisely the requested panel. Amounts are read as decimal text. */
     public static function orderEvidence(PDO $pdo, string $code, string $name, string $kind, string $reference): array
     {
+        if (!self::reviewReference($reference) || !in_array($kind, ['manual', 'invoice'], true)
+            || ($kind === 'manual' && !ManualSales::validId($reference))) {
+            return ['state' => 'absent'];
+        }
         if ($kind === 'invoice') {
             $rows = self::select($pdo, 'SELECT ' . self::INVOICE_FIELDS . ', price_product FROM invoice
                 WHERE id_invoice=? AND BINARY id_invoice=BINARY ? LIMIT 2', [$reference, $reference]);
@@ -130,11 +133,14 @@ final class RebeccaInventory
                 'provider_id' => $valid ? $provider : null];
         }
 
-        $row = self::select($pdo, 'SELECT m.panel_code AS order_code, m.panel_name AS order_panel, m.state, CAST(m.amount AS CHAR) AS amount,
-            CAST(m.paid_at AS CHAR) AS paid_at, m.order_kind, m.subscription_id, s.id, s.panel_code, s.panel_name, s.provider_id,
+        $rows = self::select($pdo, 'SELECT m.panel_code AS order_code, m.panel_name AS order_panel, m.state, CAST(m.amount AS CHAR) AS amount,
+            CAST(m.paid_at AS CHAR) AS paid_at, CAST(m.delivery_at AS CHAR) AS delivery_at, m.order_kind, m.subscription_id,
+            s.id, s.panel_code, s.panel_name, s.provider_id,
             s.source_invoice, s.identity_hash FROM admin_manual_sale m LEFT JOIN admin_manual_subscription s ON s.id=m.subscription_id
-            WHERE m.id=? LIMIT 2', [$reference])[0] ?? null;
-        if ($row === null) return ['state' => 'absent'];
+            WHERE m.id=? AND BINARY m.id=BINARY ? LIMIT 2', [$reference, $reference]);
+        if ($rows === []) return ['state' => 'absent'];
+        if (count($rows) !== 1) return ['state' => 'conflict'];
+        $row = $rows[0];
         if ($row['order_code'] !== $code || $row['order_panel'] !== $name) return ['state' => 'scope_mismatch'];
         $provider = Rebecca::canonicalUserId($row['provider_id']);
         $validSubscription = is_string($row['subscription_id']) && ManualSales::validId($row['subscription_id']);
@@ -143,6 +149,7 @@ final class RebeccaInventory
         $valid = $hasSubscription && $provider !== null && self::validLocalRecord($row, $kind, $code, $name, $provider);
         return ['state' => 'found', 'reference' => $reference, 'kind' => $kind, 'phase' => self::recordedState($row['state']),
             'amount' => $row['amount'], 'paid_at' => $row['paid_at'], 'order_kind' => self::recordedState($row['order_kind']),
+            'ledger' => ManualSales::orderLedger($row),
             'subscription_id' => $hasSubscription ? $row['id'] : null,
             'recorded_subscription' => ($hasSubscription || $row['id'] === null) && $validSubscription
                 ? $row['subscription_id'] : null,
