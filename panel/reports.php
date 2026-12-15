@@ -158,6 +158,7 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
             </div>
         </header>
         <nav class="aw-tabs" aria-label="نوع گزارش">
+            <a href="commercial_overview.php">نمای مالی مدیریت</a>
             <?php foreach (PanelReport::TABS as $key => $label): ?>
                 <a href="<?= $escape($reportLink(['tab' => $key])) ?>"<?= $filter['tab'] === $key ? ' aria-current="page"' : '' ?>><?= $label ?></a>
             <?php endforeach; ?>
