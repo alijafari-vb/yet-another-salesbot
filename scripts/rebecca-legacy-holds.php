@@ -40,7 +40,7 @@ function legacyReadHolds(string $path, string $schema): array
             || !is_string($panel) || !preg_match('/\A[1-9][0-9]{0,18}\z/', $panel)
             || !is_string($username) || !preg_match('/\A[A-Za-z0-9._@-]{3,32}\z/', $username)
             || !in_array($reason, ['historical_credential_missing', 'provider_account_not_found'], true)
-            || !in_array($continuity, ['existing_direct_connection', 'verified_replacement_connection'], true)
+            || !in_array($continuity, ['existing_direct_connection', 'verified_replacement_connection', 'retired_trial'], true)
             || !is_string($receipt) || !preg_match('/\A[a-f0-9]{64}\z/', $receipt) || $receipt === str_repeat('0', 64)) {
             throw new InvalidArgumentException('hold_manifest_invalid');
         }
@@ -63,6 +63,9 @@ function legacyHoldProof(PDO $pdo, Claims $claims, array $panel, array $row, str
     if ($existing->fetchColumn() !== false) {
         return null;
     }
+    if ($hold[5] === 'retired_trial') {
+        return legacyRetiredTrialProof($pdo, $claims, $panel, $row, $reason, $hold, $deadline);
+    }
     $evidence = $claims->legacyAuditOwnership(Claims::INVOICE, $row, $reason, $deadline);
     if ($reason === 'provider_account_not_found' && $evidence !== ['local_provider_id_present', 'by_id_absent', 'by_alias_absent']) {
         return null;
@@ -73,4 +76,59 @@ function legacyHoldProof(PDO $pdo, Claims $claims, array $panel, array $row, str
     }
     return hash('sha256', serialize([$hold, $panel['code_panel'], $panel['url_panel'], $row['Service_location'],
         $row['Status'], $row['time_sell'], $row['user_info'], $row['subscription_token'], $evidence]));
+}
+
+/**
+ * A separately reviewed trial disposition is not successful connection evidence.
+ * This only retains an unclaimed, inaccessible local record. It never writes
+ * an invoice, trial journal, provider account, or ownership claim.
+ */
+function legacyRetiredTrialProof(PDO $pdo, Claims $claims, array $panel, array $row, string $reason,
+    array $hold, int $deadline): ?string
+{
+    if (!in_array($row['Status'], ['disabled', 'send_on_hold', 'on_hold'], true) || hrtime(true) > $deadline) {
+        return null;
+    }
+    $query = $pdo->prepare("SELECT id,user_id,code_panel,username,state,source,created_at,updated_at
+        FROM test_account_reservation WHERE BINARY id_invoice=? LIMIT 2");
+    $query->execute([$row['id_invoice']]);
+    $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+    $trial = $rows[0] ?? [];
+    if (count($rows) !== 1 || (string) $trial['user_id'] !== (string) $row['id_user']
+        || $trial['code_panel'] !== $panel['code_panel'] || $trial['username'] !== $row['username']
+        || $trial['state'] !== 'delivered') {
+        return null;
+    }
+    // A trial journal alone cannot establish that the account was not later sold.
+    $priceQuery = $pdo->prepare("SELECT price_product FROM invoice WHERE BINARY id_invoice=?
+        AND BINARY id_user=? AND BINARY Service_location=? AND BINARY username=? LIMIT 2");
+    $priceQuery->execute([$row['id_invoice'], $row['id_user'], $row['Service_location'], $row['username']]);
+    $prices = $priceQuery->fetchAll(PDO::FETCH_COLUMN);
+    if (count($prices) !== 1 || (is_numeric($prices[0]) && (float) $prices[0] > 0)) {
+        return null;
+    }
+    // The operator's independent retirement receipt must explicitly resolve the
+    // recorded price and any historical obligations, including unknown prices.
+    $financial = legacyClaimOrderEvidence($pdo, $row);
+    if (array_diff($financial, ['local_evidence_unclassified', 'invoice_service_payload']) !== [] || hrtime(true) > $deadline) {
+        return null;
+    }
+    $evidence = $claims->legacyAuditOwnership(Claims::INVOICE, $row, $reason, $deadline, true);
+    if ($reason === 'provider_account_not_found') {
+        if ($evidence !== ['local_provider_id_present', 'by_id_absent', 'by_alias_absent']) {
+            return null;
+        }
+    } elseif ($reason === 'historical_credential_missing') {
+        if ($evidence !== ['local_provider_id_unavailable', 'historical_link_absent', 'by_alias_absent']
+            && $evidence !== ['local_provider_id_unavailable', 'historical_link_absent',
+                'by_alias_identity_visible', 'provider_status_disabled']) {
+            return null;
+        }
+    } else {
+        return null;
+    }
+    // A disabled/absent alias is only a lifecycle observation, not an ownership
+    // proof. The independent operator receipt is bound to the exact local row.
+    return hash('sha256', serialize([$hold, $panel['code_panel'], $panel['url_panel'], $row['Service_location'],
+        $row['Status'], $row['time_sell'], $row['user_info'], $row['subscription_token'], $trial, $prices, $financial, $evidence]));
 }
