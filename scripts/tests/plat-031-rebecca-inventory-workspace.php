@@ -305,12 +305,23 @@ try {
     effectReviewWebNative($origin, $pdo, $fixture, $people);
     $cookie = '';
     inventoryRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
+    [$status, $localOrder] = inventoryRequest($origin, '/panel/rebecca_inventory.php?panel=main&view=claims&source=manual&reference=' . EFFECT_HISTORICAL_ORDER, $cookie);
+    inventorySame($status === 200 && str_contains($localOrder, 'بازگشت به سوابق هویت')
+        && str_contains($localOrder, 'manual_sales_people.php'), true, 'Exact review has read-only workspace return paths');
     [$status, $manual] = inventoryRequest($origin, '/panel/manual_sales.php?subscription=' . INVENTORY_STAGED, $cookie);
     inventorySame($status, 200, 'Existing subscription detail is reachable for a staged zero-order record');
     inventorySame(str_contains($manual, 'zulu-staged') && str_contains($manual, 'tab=renew')
         && str_contains($manual, 'tab=attach'), true, 'Detail still links to existing renewal and debt navigation');
+    inventorySame(str_contains($manual, 'manual_subscription_rename.php?subscription=' . INVENTORY_STAGED), true,
+        'A scoped Rebecca subscription exposes the existing exact rename review route');
     inventorySame((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn(), 2, 'No order was created by direct detail');
-    if (($argv[1] ?? '') === '--serve') {
+    if (in_array('--browser', $argv, true)) {
+        $env = getenv();
+        $env['PLAT031_URL'] = $origin;
+        $browser = proc_open(['node', __DIR__ . '/plat-031-rebecca-inventory-workspace.cjs'],
+            [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $env);
+        inventorySame(is_resource($browser) && proc_close($browser) === 0, true, 'Inventory browser fixture');
+    } elseif (($argv[1] ?? '') === '--serve') {
         echo 'PLAT031_URL=' . $origin . "\n";
         fflush(STDOUT);
         for ($i = 0; $i < 6000; $i++) usleep(100000);

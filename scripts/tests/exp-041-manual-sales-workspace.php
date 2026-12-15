@@ -348,6 +348,9 @@ function workspaceLedgerDelete(string $url, PDO $pdo, string $fixture): void
 {
     $cookie = '';
     workspaceRequest($url, '/panel/fixture-login.php?role=owner', $cookie);
+    [$navigationStatus, $navigationHtml] = workspaceRequest($url, '/panel/manual_sales.php', $cookie);
+    workspaceCheck($navigationStatus === 200 && str_contains($navigationHtml, 'href="manual_sales_people.php"'),
+        'Existing manual sales index links to the searchable people directory');
     $path = '/panel/manual_sales.php?subscription=' . MANUAL_UNKNOWN . '&remove=ledger';
     [$status, $before] = workspaceRequest($url, $path, $cookie);
     preg_match('/name="_csrf" value="([^"]+)"/', $before, $csrf);

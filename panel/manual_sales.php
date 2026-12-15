@@ -5,10 +5,12 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesPeople as People;
+use Faoxima\Admin\Reporting\ManualSubscriptionRename as Rename;
 use Faoxima\Admin\Reporting\RebeccaInventory;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
+use Faoxima\Services\Panels\Drivers\Rebecca;
 use Faoxima\Telegram\Support\InfoCardRenderer;
 use Faoxima\Telegram\Support\QrAndKeys;
 
@@ -63,6 +65,8 @@ $lookupKey = $input($_GET, 'lookup');
 $previewKey = $input($_GET, 'preview');
 $editKey = $input($_GET, 'edit');
 $remove = $input($_GET, 'remove');
+$fromPerson = $input($_GET, 'from_person');
+$personContext = ManualSales::validId($fromPerson) ? ['from_person' => $fromPerson] : [];
 $ready = false;
 $notice = $_SESSION['fx_manual_notice'] ?? null;
 unset($_SESSION['fx_manual_notice']);
@@ -112,7 +116,7 @@ try {
         $fromSubscription = $input($_GET, 'from') === 'sub';
         $orderHref = array_filter(['order' => $order['id'], 'tab' => $fromSubscription ? 'subscriptions' : 'orders',
             'subscription' => $fromSubscription ? $subId : '', 'from' => $fromSubscription ? 'sub' : '',
-            'lookup' => $lookupKey, 'sort' => $sort, 'status' => $filter, 'page' => $page]);
+            'lookup' => $lookupKey, 'sort' => $sort, 'status' => $filter, 'page' => $page]) + $personContext;
         $tab = 'orders';
     }
     if ($subId !== '') {
@@ -171,9 +175,9 @@ try {
                 'display' => $sub !== null ? ['id' => $sub['id'], 'provider_id' => $sub['provider_id']]
                     : (isset($option) ? $targetIdentity($option) : []),
                 'return' => array_filter(['tab' => $tab, 'subscription' => $sub['id'] ?? '',
-                    'lookup' => $lookupKey, 'target' => $input($_GET, 'target')])];
+                    'lookup' => $lookupKey, 'target' => $input($_GET, 'target')]) + $personContext];
             $_SESSION['fx_manual_previews'] = array_slice($previews, -6, null, true);
-            $go(['tab' => $tab, 'preview' => $key]);
+            $go(['tab' => $tab, 'preview' => $key] + $personContext);
         }
         if ($action === 'submit' && $preview !== null) {
             $debt = !empty($preview['debt']);
@@ -182,19 +186,19 @@ try {
             unset($_SESSION['fx_manual_previews'][$previewKey]);
             if ($debt) {
                 $_SESSION['fx_manual_notice'] = 'بدهی قبلی در دفتر دستی ثبت شد.';
-                $go(['order' => $placed['id']]);
+                $go(['order' => $placed['id']] + $personContext);
             }
             if ($placed['state'] === 'delivered') {
                 $_SESSION['fx_manual_notice'] = 'سفارش ثبت و تحویل شد.';
-                $go(['subscription' => $placed['subscription_id'], 'delivery' => '1', 'from_order' => $placed['id']]);
+                $go(['subscription' => $placed['subscription_id'], 'delivery' => '1', 'from_order' => $placed['id']] + $personContext);
             }
-            $go(['order' => $placed['id']]);
+            $go(['order' => $placed['id']] + $personContext);
         }
         if ($order !== null && $action === 'verify') {
             $verified = ManualSaleProvisioning::verify($pdo, $provider(), $order['id']);
             if ($verified['state'] === 'delivered') {
                 $_SESSION['fx_manual_notice'] = 'تحویل سفارش تأیید شد.';
-                $go(['subscription' => $verified['subscription_id'], 'delivery' => '1', 'from_order' => $verified['id']]);
+                $go(['subscription' => $verified['subscription_id'], 'delivery' => '1', 'from_order' => $verified['id']] + $personContext);
             }
             $go($orderHref);
         }
@@ -248,12 +252,18 @@ try {
 }
 
 $identityReview = null;
+$identityReviewUnavailable = false;
 try {
     if ($ready) {
         if ($order !== null) {
             $readSection = 'history';
             $events = ManualSales::history($pdo, $order['id'], $eventPage);
-            $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['id']);
+            try {
+                $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['id']);
+            } catch (Throwable $exception) {
+                $identityReviewUnavailable = true;
+                error_log('[manual management] Identity review ' . $exception::class . ' ' . $exception->getCode());
+            }
         } elseif ($tab === 'subscriptions' && $sub !== null) {
             $readSection = 'subscription';
             $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
@@ -309,9 +319,9 @@ if ($ready && $order === null && $sub !== null && in_array($remove, ['choose', '
     }
 }
 $args = array_filter(['tab' => $tab, 'lookup' => $lookupKey, 'sort' => $sort, 'status' => $filter, 'debt' => $debtOnly ? '1' : '',
-    'subscription' => $sub['id'] ?? '', 'target' => $input($_GET, 'target')]);
+    'subscription' => $sub['id'] ?? '', 'target' => $input($_GET, 'target')]) + $personContext;
 $subscriptionHref = $sub === null ? [] : ['subscription' => $sub['id'], 'tab' => 'subscriptions',
-    'from_order' => $input($_GET, 'from_order')];
+    'from_order' => $input($_GET, 'from_order')] + $personContext;
 $previous = match (true) {
     $preview !== null => $url(['edit' => $previewKey] + ($previews[$previewKey]['return'] ?? ['tab' => $tab])),
     $remove === 'order' && $order !== null => $url($orderHref),
@@ -321,7 +331,7 @@ $previous = match (true) {
     $order !== null => $url(['tab' => 'orders', 'status' => $filter, 'lookup' => $lookupKey, 'sort' => $sort, 'page' => $page]),
     in_array($tab, ['renew', 'attach'], true) && $sub !== null => $url($subscriptionHref),
     in_array($tab, ['renew', 'attach'], true) && $selected !== null => $url(['tab' => $tab, 'lookup' => $lookupKey, 'page' => $page]),
-    $sub !== null && ManualSales::validId($input($_GET, 'from_order')) => $url(['order' => $input($_GET, 'from_order')]),
+    $sub !== null && ManualSales::validId($input($_GET, 'from_order')) => $url(['order' => $input($_GET, 'from_order')] + $personContext),
     $sub !== null => $url(['tab' => 'subscriptions', 'lookup' => $lookupKey, 'sort' => $sort, 'page' => $page]),
     $tab !== 'subscriptions' || $args['sort'] !== 'recent' || $lookupKey !== '' || $debtOnly || $page > 0 => $url(['tab' => $tab === 'orders' && ($filter !== 'all' || $sort !== 'recent' || $lookupKey !== '') ? 'orders' : 'subscriptions']),
     default => 'index.php',
@@ -336,6 +346,29 @@ if ($ready && !$isPost && $sub !== null && $preview === null && $remove === '' &
         if ($exception->getCode() !== '42S02') {
             error_log('[manual management] Person evidence ' . $exception::class . ' ' . $exception->getCode());
         }
+    }
+}
+$personBack = null;
+if ($personContext !== [] && $personEvidence !== null) {
+    $fromDebtor = $personEvidence['debtor_state'] === 'assigned' && $personEvidence['debtor_id'] === $fromPerson;
+    if ($fromDebtor || $personEvidence['current_id'] === $fromPerson) {
+        $personBack = 'manual_sales_people.php?' . http_build_query(['person' => $fromPerson]
+            + ($fromDebtor && $order !== null ? ['order' => $order['id']] : []));
+    }
+}
+$renameHref = null;
+if ($ready && !$isPost && $order === null && $sub !== null && $tab === 'subscriptions'
+    && $remove === '' && $sub['source_invoice'] === null && Rename::validName($sub['username'])
+    && is_string($sub['provider_id']) && Rebecca::canonicalUserId($sub['provider_id']) === $sub['provider_id']
+    && Rebecca::validInventoryPanelCode($sub['panel_code'])) {
+    try {
+        $scope = Rebecca::rebeccaInventoryScope($pdo, $sub['panel_code']);
+        if ($scope !== null && $scope['panel_name'] === $sub['panel_name']) {
+            $renameHref = 'manual_subscription_rename.php?' . http_build_query(['subscription' => $sub['id']]
+                + ($personBack !== null ? $personContext : []));
+        }
+    } catch (Throwable $exception) {
+        error_log('[manual management] Rename navigation ' . $exception::class . ' ' . $exception->getCode());
     }
 }
 $personLinks = static function (?array $evidence, bool $isOrder) use ($escape): void {
@@ -391,7 +424,7 @@ $formValue = static fn (string $key): string => $input($_POST, $key) !== '' ? $i
     : (string) ($editDraft[$key] ?? '');
 $retryArgs = [];
 foreach (['tab', 'sort', 'status', 'page', 'events', 'order', 'subscription', 'lookup', 'preview', 'edit', 'remove',
-    'debt', 'delivery', 'from', 'from_order', 'target'] as $key) {
+    'debt', 'delivery', 'from', 'from_order', 'from_person', 'target'] as $key) {
     if ($input($_GET, $key) !== '') {
         $retryArgs[$key] = $input($_GET, $key);
     }
@@ -461,6 +494,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 $sub !== null => 'اشتراک‌های دستی',
                 default => 'نتایج جست‌وجو',
             } ?></a>
+            <?php if ($personBack !== null): ?><a href="<?= $escape($personBack) ?>">بازگشت به پروندهٔ شخص</a><?php endif; ?>
             <span aria-hidden="true">/</span><span aria-current="page"><?= $contextTitle ?></span>
         </nav>
     <?php endif; ?>
@@ -486,7 +520,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
     <?php endif; ?>
     <?php if ($notice !== null): ?><div class="aw-notice aw-notice--success" role="status"><?= $escape($notice) ?></div><?php endif; ?>
     <?php if ($ready && $preview !== null): ?>
-        <form class="aw-card aw-form" aria-labelledby="preview-title" aria-describedby="preview-effect" method="post" action="<?= $escape($url(['tab' => $tab, 'preview' => $previewKey])) ?>">
+        <form class="aw-card aw-form" aria-labelledby="preview-title" aria-describedby="preview-effect" method="post" action="<?= $escape($url(['tab' => $tab, 'preview' => $previewKey] + $personContext)) ?>">
             <?= $csrf ?><input type="hidden" name="_action" value="submit">
             <h2 id="preview-title"<?= $focusSection ?>><?= !empty($preview['debt']) ? 'تأیید ثبت بدهی قبلی' : (isset($preview['target']) ? 'تأیید تمدید اشتراک' : 'تأیید صدور اشتراک') ?></h2>
             <dl class="ms-facts">
@@ -544,9 +578,10 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
             </dl>
             <?php if ($review !== null): ?><p class="aw-note"><?= $escape($review) ?></p><?php endif; ?>
             <div class="aw-filter__actions">
-                <?php if ($sub !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['subscription' => $sub['id'], 'from_order' => $order['id']])) ?>">📦 جزئیات اشتراک</a><?php endif; ?>
+                <?php if ($sub !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['subscription' => $sub['id'], 'from_order' => $order['id']] + $personContext)) ?>">📦 جزئیات اشتراک</a><?php endif; ?>
                 <a class="btn btn-outline" href="#financial-history">سوابق مالی سفارش</a>
-                <?php if ($identityReview !== null): ?><a class="btn btn-outline" href="<?= $escape($identityReview) ?>">بازبینی هویت و عملیات ربکا</a><?php endif; ?>
+                <?php if ($identityReview !== null): ?><a class="btn btn-outline" href="<?= $escape($identityReview) ?>">بازبینی هویت و عملیات ربکا</a>
+                <?php elseif ($identityReviewUnavailable): ?><span class="aw-note">شواهد تطبیق هویت در دسترس نیست.</span><?php endif; ?>
                 <?php if (in_array($order['state'], ['review', 'provisioning'], true)): ?>
                     <?php if (!ManualSaleProvisioning::needsRecoveryAmountReview($order)): ?>
                         <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>
@@ -680,6 +715,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 <div class="aw-card__head"><h2 id="subscription-title"<?= $focusSection ?>>جزئیات اشتراک</h2>
                     <div class="aw-filter__actions">
                         <a class="btn btn-primary" href="<?= $escape($url(['tab' => 'renew'] + $subscriptionHref)) ?>">🔄 تمدید اشتراک</a>
+                        <?php if ($renameHref !== null): ?><a class="btn btn-outline" href="<?= $escape($renameHref) ?>">بازبینی تغییر نام</a><?php endif; ?>
                         <?php if ($link !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">🔗 لینک و QR</a><?php endif; ?>
                         <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'choose'] + $subscriptionHref)) ?>">🗑 حذف اشتراک</a>
                     </div>

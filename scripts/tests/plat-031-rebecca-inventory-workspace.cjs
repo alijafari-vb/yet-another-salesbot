@@ -169,6 +169,8 @@ async function reconcile(browser) {
     const {page, context, external, errors} = await open(browser, {width: 425, dir: 'rtl'});
     try {
         await page.goto(entry + '?panel=main');
+        assert.equal(await page.getByRole('navigation', {name: 'مسیر فروش و تطبیق'})
+            .getByRole('link', {name: 'دفتر اشخاص'}).getAttribute('href'), 'manual_sales_people.php');
         const search = page.getByLabel('شناسهٔ دقیق حساب در موقعیت انتخاب‌شده');
         await search.fill('9007199254740993');
         await Promise.all([page.waitForURL(url => url.searchParams.has('account')), search.press('Enter')]);
