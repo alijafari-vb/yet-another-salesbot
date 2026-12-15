@@ -75,6 +75,9 @@ function rel052Projection(PDO $pdo): array
     rel046Check(array_column($allOrders, 'source_subscription_id') === [$subs[0]['subscription_id'], $subs[1]['subscription_id'], $subs[0]['subscription_id']]
         && array_column($allOrders, 'evidence') === ['assigned', 'assigned', 'assigned']
         && array_column($allOrders, 'state') === ['delivered', 'delivered', 'delivered']
+        && array_column($allOrders, 'current_owner_id') === [$owner, $owner, $owner]
+        && array_column($allOrders, 'debtor_id') === [$owner, $owner, $debtor]
+        && array_column($allOrders, 'attribution') === ['assigned', 'assigned', 'assigned']
         && count(array_unique(array_column($allOrders, 'order_id'))) === 3
         && $allOrders[0]['paid_at'] === null && $allOrders[1]['paid_at'] === null && (int) $allOrders[2]['paid_at'] > 0,
         'journey_order_identity_and_settlement');
@@ -83,10 +86,13 @@ function rel052Projection(PDO $pdo): array
     $receipts = $read->fetchAll();
     rel046Check($receipts === [['sale_id' => $allOrders[2]['order_id'], 'action' => 'received', 'amount' => '34000', 'revision' => '1']],
         'journey_exact_receipt');
-    $ownerTotals = ManualSalesPeople::dossier($pdo, $owner)['active'];
-    $debtorTotals = ManualSalesPeople::dossier($pdo, $debtor)['active'];
+    $ownerDossier = ManualSalesPeople::dossier($pdo, $owner);
+    $debtorDossier = ManualSalesPeople::dossier($pdo, $debtor);
+    $ownerTotals = $ownerDossier['active'];
+    $debtorTotals = $debtorDossier['active'];
     rel046Check($ownerTotals === ['orders' => 2, 'booked' => '42725', 'paid' => '0', 'outstanding' => '42725']
-        && $debtorTotals === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0'], 'journey_exact_totals');
+        && $debtorTotals === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0']
+        && $ownerDossier['ledger'] === $ownerTotals && $debtorDossier['ledger'] === $debtorTotals, 'journey_exact_totals');
     return ['people' => 2, 'subscriptions' => 2, 'orders' => 3, 'receipt_amount' => '34000',
         'owner_outstanding' => '42725', 'historical_debtor_paid' => '34000',
         'projection_sha256' => hash('sha256', serialize([$owner, $debtor, $subs, $identities, $allOrders, $receipts, $ownerTotals, $debtorTotals]))];

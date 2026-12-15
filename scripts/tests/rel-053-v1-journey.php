@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesPeople as People;
-use Faoxima\Admin\Reporting\ManualSalesPeopleMigration as Migration;
 use Faoxima\Core\Release\ReleaseReadiness;
 
 require_once __DIR__ . '/rel-042-person-ledger-migration.php';
@@ -13,6 +12,8 @@ const REL053_OWNER = 'a530000000000001';
 const REL053_DEBTOR = 'a530000000000002';
 const REL053_SUBS = ['ab00000000000001', 'ab00000000000002'];
 const REL053_LATE_ROW = 'ef00000000000011';
+const REL053_ARCHIVE_SUB = 'ab00000000000008';
+const REL053_RETAINED = ['ledger', 'archived', 'ledger_assigned', 'ledger_unassigned'];
 
 function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
 {
@@ -31,12 +32,20 @@ function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
     }
     $pdo->exec("INSERT INTO admin_manual_person VALUES ('" . REL053_OWNER . "','مالک | café 🧪',123),
         ('" . REL053_DEBTOR . "','بدهکار تاریخی',124)");
+    // Imported tombstones may outlive their subscription. An undelivered tombstone must never book a debt.
+    $archive = $pdo->prepare("INSERT INTO admin_manual_sale
+        (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at,subscription_id)
+        VALUES (?,'fixture','fixture','Legacy','archived-name',1,30,?,1,'deleted',100,?,?)");
+    $archive->execute(['cd00000000000010', '40', 110, REL053_ARCHIVE_SUB]);
+    $archive->execute(['cd00000000000011', '25', 110, REL053_ARCHIVE_SUB]);
+    $archive->execute(['cd00000000000012', '99', null, REL053_ARCHIVE_SUB]);
     $pdo->exec("INSERT INTO admin_manual_order_debtor VALUES
         ('cd00000000000001','ab00000000000001','" . REL053_OWNER . "','fixture:opening',130),
         ('cd00000000000002','ab00000000000001','" . REL053_DEBTOR . "','fixture:historical',125),
         ('cd00000000000005','ab00000000000001','" . REL053_DEBTOR . "','fixture:conflict',127),
         ('cd00000000000006','ab00000000000002','" . REL053_DEBTOR . "','fixture:archived',128),
-        ('cd00000000000009','ab00000000000002','" . REL053_DEBTOR . "','fixture:orphan',129)");
+        ('cd00000000000009','ab00000000000002','" . REL053_DEBTOR . "','fixture:orphan',129),
+        ('cd00000000000010','" . REL053_ARCHIVE_SUB . "','" . REL053_DEBTOR . "','fixture:retained',132)");
     $pdo->exec("INSERT INTO admin_manual_sale_payment (sale_id,revision,actor_id,occurred_at,action,amount,reason)
         VALUES ('cd00000000000002',2,'fixture:receipt',130,'reversed',-51,'برگشت'),
                ('cd00000000000002',3,'fixture:receipt',140,'received',51,'پرداخت دوباره')");
@@ -44,6 +53,7 @@ function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
 
     $schema = schemaSnapshot($pdo);
     $rows = rel042Rows($pdo);
+    $openingLedger = rel053OriginalLedger($pdo, false);
     $openingMoney = rel053OpeningAttribution($pdo);
     $readBindings = static fn (): array => [$pdo->query('SELECT * FROM admin_manual_person ORDER BY id')->fetchAll(),
         $pdo->query('SELECT * FROM admin_manual_order_debtor ORDER BY order_id')->fetchAll()];
@@ -79,6 +89,7 @@ function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
         && $applied['after']['reconciliation']['active'] === REL042_ACTIVE
         && $applied['after']['reconciliation']['assigned'] === REL042_PERSON
         && $applied['after']['reconciliation']['missing_order_bindings'] === 1
+        && array_intersect_key($applied['after']['reconciliation'], $openingLedger) === $openingLedger
         && rel042Rows($pdo) === $rows && $readBindings() === $bindings && rel053OpeningAttribution($pdo) === $openingMoney,
         'legacy_exact_additive_apply');
     // Record known fixture owners through the ordinary explicit writer after proving no automatic attribution.
@@ -99,6 +110,44 @@ function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
         'controls' => ['read_only_plan', 'late_row_drift', 'additive_apply', 'no_inferred_binding', 'unchanged_repeat']];
 }
 
+/** Fixture oracle: sum only independently identified original orders using native decimal arithmetic. */
+function rel053OriginalTotals(PDO $pdo, array $ids): array
+{
+    $marks = implode(',', array_fill(0, count($ids), '?'));
+    $query = $pdo->prepare("SELECT COUNT(*) AS orders, CAST(COALESCE(SUM(amount),0) AS CHAR) AS booked,
+        CAST(COALESCE(SUM(IF(paid_at IS NULL,0,amount)),0) AS CHAR) AS paid,
+        CAST(COALESCE(SUM(IF(paid_at IS NULL,amount,0)),0) AS CHAR) AS outstanding
+        FROM admin_manual_sale WHERE id IN ($marks)");
+    $query->execute($ids);
+    $totals = $query->fetch();
+    $totals['orders'] = (int) $totals['orders'];
+    rehearsalRequire($totals['orders'] === count($ids), 'legacy_original_order_ids');
+    return $totals;
+}
+
+function rel053OriginalLedger(PDO $pdo, bool $daily): array
+{
+    $original = $pdo->query('SELECT id,state,delivery_at FROM admin_manual_sale ORDER BY id')->fetchAll();
+    $new = array_values(array_filter(array_column($original, 'id'),
+        static fn (string $id): bool => !str_starts_with($id, 'cd000000000000')));
+    rehearsalRequire(count($new) === ($daily ? 3 : 0), 'legacy_daily_order_count');
+    $activeAssigned = ['cd00000000000001', 'cd00000000000002', ...$new];
+    $activeUnassigned = ['cd00000000000003', 'cd00000000000004', 'cd00000000000005'];
+    $archiveAssigned = ['cd00000000000006', 'cd00000000000010'];
+    $archiveUnassigned = ['cd00000000000011'];
+    $active = [...$activeAssigned, ...$activeUnassigned];
+    $archived = [...$archiveAssigned, ...$archiveUnassigned];
+    sort($active, SORT_STRING);
+    rehearsalRequire(array_column(array_filter($original, static fn (array $row): bool => $row['state'] === 'delivered'), 'id') === $active
+        && array_column(array_filter($original, static fn (array $row): bool =>
+            $row['state'] === 'deleted' && $row['delivery_at'] !== null), 'id') === $archived, 'legacy_original_delivery_sets');
+    return array_map(static fn (array $ids): array => rel053OriginalTotals($pdo, $ids), [
+        'active' => $active, 'assigned' => $activeAssigned, 'unassigned' => $activeUnassigned,
+        'ledger' => [...$active, ...$archived], 'archived' => $archived,
+        'ledger_assigned' => [...$activeAssigned, ...$archiveAssigned], 'ledger_unassigned' => [...$activeUnassigned, ...$archiveUnassigned],
+    ]);
+}
+
 function rel053OpeningAttribution(PDO $pdo): array
 {
     $high = ['orders' => 1, 'booked' => '18446744073709551615', 'paid' => '0', 'outstanding' => '18446744073709551615'];
@@ -110,7 +159,9 @@ function rel053OpeningAttribution(PDO $pdo): array
         && $owner['settlement_review_orders'] === 1
         && People::dossier($pdo, REL053_OWNER, REL053_SUBS[0])['active'] === $high
         && People::dossier($pdo, REL053_DEBTOR, REL053_SUBS[0])['active'] === $paid
-        && array_column(People::dossierOrders($pdo, REL053_DEBTOR), 'evidence') === ['assigned', 'conflict', 'retired', 'orphan'],
+        && $owner['ledger'] === $high && $debtor['ledger'] === rel053OriginalTotals($pdo,
+            ['cd00000000000002', 'cd00000000000006', 'cd00000000000010'])
+        && People::dossier($pdo, REL053_DEBTOR, REL053_ARCHIVE_SUB)['ledger'] === rel053OriginalTotals($pdo, ['cd00000000000010']),
         'legacy_person_and_historical_debtor');
 
     $subscriptions = array_map(static fn (string $id): array => ManualSales::subscription($pdo, $id), REL053_SUBS);
@@ -124,18 +175,29 @@ function rel053OpeningAttribution(PDO $pdo): array
 function rel053Projection(PDO $pdo, bool $daily): array
 {
     $ledger = People::reconcile($pdo);
+    $originalLedger = rel053OriginalLedger($pdo, $daily);
     $money = $daily ? [
         ['orders' => 8, 'booked' => '18446744073709628495', 'paid' => '34051', 'outstanding' => '18446744073709594444'],
         ['orders' => 5, 'booked' => '18446744073709628391', 'paid' => '34051', 'outstanding' => '18446744073709594340'],
     ] : [REL042_ACTIVE, REL042_PERSON];
     $evidence = ['assigned' => $daily ? 5 : 2, 'unassigned' => 1, 'orphan' => 1, 'conflict' => 1,
-        'retired' => 1, 'uncertain' => 1, 'failed' => 1];
+        'retired' => 4, 'uncertain' => 1, 'failed' => 1];
     rehearsalRequire([$ledger['active'], $ledger['assigned']] === $money && $ledger['unassigned'] === REL042_UNASSIGNED
         && $ledger['evidence'] === $evidence && $ledger['missing_order_bindings'] === 1
-        && $ledger['missing_subscription_bindings'] === 1, 'legacy_global_reconciliation');
+        && $ledger['missing_subscription_bindings'] === 1
+        && array_intersect_key($ledger, $originalLedger) === $originalLedger, 'legacy_global_reconciliation');
     $attribution = rel053OpeningAttribution($pdo);
     rehearsalRequire(array_column(People::subscriptions($pdo, REL053_OWNER), 'subscription_id')
         === [...REL053_SUBS, 'ab00000000000009'], 'legacy_current_ownership');
+    $archive = array_column(People::dossierSubscriptions($pdo, REL053_DEBTOR), null, 'subscription_id')[REL053_ARCHIVE_SUB];
+    $orders = People::dossierOrders($pdo, REL053_DEBTOR);
+    $archivedOrder = array_column($orders, null, 'order_id')['cd00000000000010'];
+    rehearsalRequire(array_column($orders, 'evidence') === ['assigned', 'conflict', 'retired', 'orphan', 'retired']
+        && !$archive['source_exists'] && $archive['current_owner_id'] === null
+        && $archive['ledger'] === rel053OriginalTotals($pdo, ['cd00000000000010', 'cd00000000000011'])
+        && $archive['attributed'] === rel053OriginalTotals($pdo, ['cd00000000000010'])
+        && $archivedOrder['attribution'] === 'assigned' && $archivedOrder['current_owner_id'] === null
+        && $archivedOrder['ledger']['outstanding'] === '40', 'legacy_missing_subscription_archive');
 
     $history = [
         'sales' => "SELECT * FROM admin_manual_sale WHERE id LIKE 'cd000000000000%' ORDER BY id",
@@ -150,8 +212,8 @@ function rel053Projection(PDO $pdo, bool $daily): array
         'leases' => "SELECT * FROM renewal_lock WHERE service_key LIKE 'inv:rel044-%' ORDER BY service_key",
     ];
     $rows = array_map(static fn (string $sql): array => $pdo->query($sql)->fetchAll(), $history);
-    rehearsalRequire(array_map('count', $rows) === ['sales' => 8, 'receipt' => 3, 'prices' => 2, 'subscriptions' => 19,
-        'people' => 2, 'debtors' => 5, 'owners' => 3, 'claims' => 6, 'renames' => 3, 'leases' => 2]
+    rehearsalRequire(array_map('count', $rows) === ['sales' => 11, 'receipt' => 3, 'prices' => 2, 'subscriptions' => 19,
+        'people' => 2, 'debtors' => 6, 'owners' => 3, 'claims' => 6, 'renames' => 3, 'leases' => 2]
         && array_column($rows['receipt'], 'amount') === ['51', '-51', '51']
         && array_column($rows['prices'], 'new_amount') === ['18446744073709551615', '51'],
         'legacy_history_identity');
@@ -164,6 +226,20 @@ function rel053Projection(PDO $pdo, bool $daily): array
     $projection = ['global' => $ledger] + $attribution + [
         'pending' => $pending, 'collation' => $collation, 'legacy_sha256' => hash('sha256', serialize($rows))];
     return $projection + ['projection_sha256' => hash('sha256', serialize($projection))];
+}
+
+/** Compact the new ledger evidence within the existing V6 receipt limit. */
+function rel053ReceiptProjection(array $projection, bool $opening): array
+{
+    $retainedKeys = array_flip(REL053_RETAINED);
+    $retained = array_map('array_values', array_intersect_key($projection['global'], $retainedKeys));
+    if ($opening) {
+        $projection['global'] = array_diff_key($projection['global'], $retainedKeys);
+    } else {
+        $projection = array_intersect_key($projection, array_flip(['global', 'legacy_sha256', 'projection_sha256']));
+        $projection['global'] = ['active' => $projection['global']['active']];
+    }
+    return $projection + ['retained' => $retained];
 }
 
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
@@ -186,6 +262,9 @@ try {
         && $receipt['cleanup'] === ['status' => 'complete', 'databases_removed' => $receipt['journey_restore'] === null ? 1 : 2,
             'accounts_removed' => $receipt['journey_restore'] === null ? 2 : 3]
         && ($legacy['schema_profiles'] ?? null) === [89, 91, 92, 93, 94]
+        && $legacy['opening']['retained']['archived'] === [3, '137', '72', '65']
+        && $legacy['capture']['retained']['archived'] === $legacy['opening']['retained']['archived']
+        && $legacy['capture']['retained']['ledger_unassigned'] === [4, '129', '0', '129']
         && $legacy['opening']['legacy_sha256'] === $legacy['capture']['legacy_sha256'], 'legacy_fixture_execution');
     $restore = $receipt['journey_restore'];
     if ($receipt['checks']['installed_rollback']['code'] === 'rollback_mysql_trigger_privilege_1419') {

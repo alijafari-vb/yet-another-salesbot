@@ -380,7 +380,7 @@ function rehearsalInstall(string $source, string $work, array $env, array $db, b
         'pending_parity_failed');
     $evidence = ['profiles' => $profiles, 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2];
     if ($legacy) {
-        $evidence['legacy_upgrade'] = $legacyProof + ['opening' => rel053Projection($pdo, false)];
+        $evidence['legacy_upgrade'] = $legacyProof + ['opening' => rel053ReceiptProjection(rel053Projection($pdo, false), true)];
     }
     return $evidence;
 }
@@ -657,9 +657,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 $legacyCapture = rel053Projection(rehearsalDb($db['name'], $db['username'], $db['password']), true);
                 rehearsalRequire($legacyCapture['legacy_sha256'] === $report['legacy_upgrade']['opening']['legacy_sha256'],
                     'legacy_workflow_changed_opening_evidence');
-                // Keep the V6 receipt below the existing reader limit. The compared detail is in opening.
-                $report['legacy_upgrade']['capture'] = array_intersect_key($legacyCapture,
-                    array_flip(['global', 'legacy_sha256', 'projection_sha256']));
+                $report['legacy_upgrade']['capture'] = rel053ReceiptProjection($legacyCapture, false);
             }
             if ($options['authenticated-only'] || $journey) {
                 $report['authentication'] = $authentication;
