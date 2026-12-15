@@ -15,8 +15,11 @@ Role A3; ready only after protected SETUP-053 merge. Branch agent/a3/PLAT-041. R
 - M `scripts/tests/plat-039-installed-stock-boundary.php`
 - M `scripts/tests/plat-034-manual-order-amount-boundaries.php`
 - M `scripts/tests/plat-036-rebecca-effect-review.php`
+- M `scripts/tests/core-014-catalog-presentation.php`
 - A `scripts/tests/plat-041-v1-acceptance.php`
 - A `docs/coordination/handoffs/PLAT-041.md`
+
+SETUP-055 adds only the existing SQLite catalog fixture to correct ordinary fixture parity with installed stock eligibility. Preserve existing assertions, public captures, pricing comparisons and unsuitable-stock controls; no changes to production rules or other acceptance criteria.
 
 ## Outcome and acceptance
 Final ordinary business acceptance of person > subscription > individual order, active/retained/assigned/unassigned exact financial projections, historical debtor vs current owner, receipts and price history, bounded inventory and purchase/stock behavior. Use existing synthetic data and native fixtures to compare independent original-row totals and original IDs across normal sale/renewal/receipt/archival and normal in-stock/known-empty flows. Validate final daily-use read contracts against stage-2 UI and installed legacy workflow; fix concrete ordinary functional defects only within scope, retain existing legacy parity and no new ownership, adoption, policy, storage/schema, external or target actions. No adversarial reproduction. A3 owns reporting and stock models, not core checkout, payment delivery, UI or migration. Document exact acceptance coverage and remaining genuine business decisions.
