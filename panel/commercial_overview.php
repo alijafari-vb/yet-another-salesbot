@@ -2,12 +2,16 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\CommercialReconciliationReport;
+use Faoxima\Admin\Reporting\CommercialStockReport;
 use Faoxima\Admin\Reporting\ManualSalesPeople;
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\ReportViewContext;
 use Faoxima\Admin\Reporting\WalletAccountingReport;
+use Faoxima\Admin\Web\Pages\UserProfile;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
+use Faoxima\Admin\Web\Support\Pagination;
 
 header('Cache-Control: no-store');
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
@@ -24,6 +28,75 @@ Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 header('Referrer-Policy: no-referrer');
 
 require_once dirname(__DIR__) . '/jdf.php';
+
+/** Prove the exact owner/reference pair before composing separate evidence sources. */
+function commercialOrderReview(PDO $pdo, array $query): array
+{
+    $keys = ['owner' => 200, 'checkout' => 32, 'invoice' => 200];
+    if (array_intersect_key($query, $keys) === []) {
+        return ['state' => ($query['review'] ?? null) === 'order' ? 'select' : 'idle'];
+    }
+    $references = [];
+    foreach ($keys as $key => $limit) {
+        $value = $query[$key] ?? '';
+        if (!is_string($value)) {
+            return ['state' => 'invalid'];
+        }
+        if ($value !== '') {
+            try {
+                CommercialReconciliationReport::validateReference($value, $limit);
+            } catch (InvalidArgumentException) {
+                return ['state' => 'invalid'];
+            }
+            $references[$key] = $value;
+        }
+    }
+    $owner = $references['owner'] ?? null;
+    $checkoutId = $references['checkout'] ?? null;
+    $invoice = $references['invoice'] ?? null;
+    if ($owner === null || ($checkoutId === null && $invoice === null)) {
+        return ['state' => 'invalid'];
+    }
+
+    // The order models may reread the same checkout and wallet. Keep all evidence in one read-only snapshot.
+    try {
+        $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $pdo->exec('START TRANSACTION READ ONLY');
+        try {
+            if ($checkoutId === null) {
+                $stock = CommercialStockReport::invoice($pdo, $owner, $invoice);
+                return $stock['state'] === 'available'
+                    ? ['state' => 'available', 'owner' => $owner, 'invoice' => $invoice, 'checkout' => null, 'wallet' => null, 'stock' => $stock]
+                    : ['state' => $stock['state'] === 'unavailable' ? 'unavailable' : 'absent'];
+            }
+            // This read proves the owner and checkout and returns the bounded wallet page in the same context.
+            $wallet = CommercialReconciliationReport::wallet($pdo, $owner, limit: 20, checkout: $checkoutId);
+            $checkout = $wallet['checkout'];
+            if ($checkout === null || ($invoice !== null && $checkout['invoice_id'] !== $invoice)) {
+                return ['state' => $checkout === null && $wallet['state'] === 'unavailable' ? 'unavailable' : 'absent'];
+            }
+            $invoice = $checkout['invoice_id'];
+            $stock = $invoice === null ? null : CommercialStockReport::invoice($pdo, $owner, $invoice, $checkoutId);
+            return ['state' => 'available', 'owner' => $owner, 'invoice' => $invoice, 'checkout' => $checkout, 'wallet' => $wallet, 'stock' => $stock];
+        } finally {
+            $pdo->rollBack();
+        }
+    } catch (PDOException) {
+        return ['state' => 'unavailable'];
+    } catch (InvalidArgumentException) {
+        return ['state' => 'absent'];
+    }
+}
+
+$orderReview = commercialOrderReview($pdo, $_GET);
+$orderState = $orderReview['state'];
+$orderErrors = ['invalid' => 400, 'absent' => 404, 'unavailable' => 503];
+if (isset($orderErrors[$orderState])) {
+    http_response_code($orderErrors[$orderState]);
+}
+$orderCheckout = $orderReview['checkout'] ?? null;
+$orderWallet = $orderReview['wallet'] ?? null;
+$orderStock = $orderReview['stock'] ?? null;
 
 // These independent read models have different scopes and units.
 try {
@@ -58,6 +131,34 @@ $reviewCounts = $manual === null ? [] : array_filter(
 );
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $format = static fn (int|string $value): string => $escape(ReportViewContext::walletAmount((string) $value));
+$toman = static function (?string $value) use ($format, $escape): string {
+    if ($value === null) {
+        return 'نامشخص';
+    }
+    $parts = explode('.', $value, 2);
+    $amount = $format($parts[0]);
+    if (isset($parts[1])) {
+        $amount .= '٫' . $escape(Pagination::fx_persian_num($parts[1]));
+    }
+    return '<bdi dir="ltr">' . $amount . '</bdi> <small>تومان</small>';
+};
+$paymentLabels = [
+    'verified' => 'پرداخت بیرونی با مبلغ ثبت‌شدهٔ سفارش تطبیق دارد.',
+    'not_applicable' => 'سهم بیرونی این checkout صفر است و پرداخت بیرونی ندارد.',
+    'unresolved' => 'مرجع پرداخت و گزارش ثبت‌شده به‌طور قطعی به هم متصل نیستند.',
+    'conflict' => 'مبلغ یا پیوند پرداخت با checkout هم‌خوان نیست.',
+    'unverified' => 'پرداخت بیرونی هنوز قابل تأیید نیست.',
+];
+$stockLabels = [
+    'reserved' => 'رزرو ثبت‌شده', 'delivered' => 'تحویل ثبت‌شده', 'held' => 'در انتظار تعیین تکلیف',
+    'known_empty' => 'نبود موجودی و بازپرداخت ثبت‌شده تأیید شد', 'unresolved' => 'شواهد انبار نیازمند بررسی است',
+    'conflict' => 'شواهد انبار با سفارش هم‌خوان نیست', 'unverified' => 'وضعیت انبار قابل تأیید نیست',
+];
+$refundLabels = [
+    'verified' => 'بازپرداخت ثبت‌شده با پرداخت همان سفارش تطبیق دارد.',
+    'conflict' => 'شواهد بازپرداخت با ثبت پرداخت یا کیف پول هم‌خوان نیست.',
+    'unavailable' => 'منبع شواهد بازپرداخت در دسترس نیست.',
+];
 ?>
 <!doctype html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -76,6 +177,9 @@ $format = static fn (int|string $value): string => $escape(ReportViewContext::wa
         .commercial .aw-cohorts__metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
         .commercial dd { overflow-wrap: anywhere; }
         .commercial dd small { font-size: .73em; font-weight: normal; }
+        .commercial :is(input, .order-reference) { overflow-wrap: anywhere; }
+        .commercial #order-result:focus { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+        .commercial .order-movements { margin: 0; padding-inline-start: 1.4rem; overflow-wrap: anywhere; }
     </style>
 </head>
 <body>
@@ -94,6 +198,112 @@ $format = static fn (int|string $value): string => $escape(ReportViewContext::wa
             <button type="button" class="btn btn-outline" data-app-theme="dark" aria-pressed="true">تاریک</button>
         </div>
     </header>
+
+    <section class="aw-card" aria-labelledby="order-review-title" data-order-review="<?= $orderState ?>">
+        <header class="aw-card__head">
+            <div><h2 id="order-review-title">بازبینی مالی سفارش</h2>
+                <p id="order-hint"><?php if ($orderState === 'idle'): ?>تعهد، پرداخت، کیف پول و انبار را برای یک سفارش بررسی کنید.
+                    <?php else: ?>شناسهٔ دقیق مالک و دست‌کم یکی از شناسه‌های checkout یا فاکتور را وارد کنید. اگر هر دو را وارد می‌کنید، باید به یک سفارش تعلق داشته باشند.<?php endif; ?>
+                </p>
+            </div>
+        </header>
+        <?php if ($orderState === 'idle'): ?>
+            <div><a class="btn btn-outline" href="commercial_overview.php?review=order">ورود شناسه‌های سفارش</a></div>
+        <?php else: ?>
+        <form class="aw-filter" action="commercial_overview.php#order-result" method="get" aria-describedby="order-hint">
+            <label>شناسهٔ مالک<input required name="owner" maxlength="200" dir="ltr" autocomplete="off"<?= $orderState === 'select' ? ' autofocus' : '' ?> value="<?= $escape($orderReview['owner'] ?? '') ?>"></label>
+            <label>شناسهٔ checkout<input name="checkout" maxlength="32" dir="ltr" autocomplete="off" value="<?= $escape($orderCheckout['checkout_id'] ?? '') ?>"></label>
+            <label>شناسهٔ فاکتور<input name="invoice" maxlength="200" dir="ltr" autocomplete="off" value="<?= $escape($orderReview['invoice'] ?? '') ?>"></label>
+            <button type="submit" class="btn btn-primary">نمایش شواهد سفارش</button>
+        </form>
+        <?php endif; ?>
+        <?php if (!in_array($orderState, ['idle', 'select'], true)): ?>
+            <div id="order-result" tabindex="-1" autofocus>
+                <?php if ($orderState !== 'available'): ?>
+                    <p class="aw-notice" role="status"><?= match ($orderState) {
+                        'invalid' => 'شناسه‌ها کامل یا معتبر نیستند. شناسه‌های دقیق را دوباره وارد کنید.',
+                        'unavailable' => 'خواندن شواهد سفارش ممکن نشد. دوباره تلاش کنید.',
+                        default => 'سفارشی با این ترکیب شناسه‌ها تأیید نشد.',
+                    } ?></p>
+                <?php else: ?>
+                    <p class="order-reference aw-note">مالک <bdi dir="ltr"><?= $escape($orderReview['owner']) ?></bdi>
+                        <?php if ($orderReview['invoice'] !== null): ?> · فاکتور <bdi dir="ltr"><?= $escape($orderReview['invoice']) ?></bdi>
+                        <?php elseif ($orderCheckout !== null): ?> · فاکتور مرتبط قابل تأیید نیست<?php endif; ?>
+                    </p>
+                    <div class="aw-report-grid">
+                        <section class="aw-card" aria-labelledby="order-obligation-title">
+                            <h3 id="order-obligation-title">تعهد ثبت‌شده و سهم‌های پیش‌بینی‌شده</h3>
+                            <?php if ($orderCheckout === null): ?>
+                                <p class="aw-note">برای مشاهدهٔ تعهد و سهم‌های پرداخت، شناسهٔ checkout همین فاکتور را وارد کنید.</p>
+                            <?php else: ?>
+                                <dl class="aw-cohorts__metrics">
+                                    <div><dt>تعهد قابل انتساب</dt><dd data-order-commitment><?= $toman($orderCheckout['commitment']) ?></dd></div>
+                                    <div><dt>سهم پیش‌بینی‌شدهٔ کیف پول</dt><dd><?= $toman($orderCheckout['planned_wallet']) ?></dd></div>
+                                    <div><dt>سهم پیش‌بینی‌شدهٔ پرداخت بیرونی</dt><dd><?= $toman($orderCheckout['planned_external']) ?></dd></div>
+                                </dl>
+                                <?php if (!$orderCheckout['funding_matches']): ?><p class="aw-notice">سهم‌های ثبت‌شده با مبلغ checkout هم‌خوان نیستند.</p><?php endif; ?>
+                            <?php endif; ?>
+                        </section>
+                        <section class="aw-card" aria-labelledby="order-payment-title">
+                            <h3 id="order-payment-title">پرداخت بیرونی مشاهده‌شده</h3>
+                            <?php if ($orderCheckout === null): ?>
+                                <p class="aw-note">تطبیق پرداخت بیرونی به شناسهٔ checkout نیاز دارد.</p>
+                            <?php else: $payment = $orderCheckout['payment']; ?>
+                                <p class="aw-note" data-order-payment="<?= $payment['state'] ?>"><?= $paymentLabels[$payment['state']] ?></p>
+                                <?php if ($payment['recorded_amount'] !== null): ?>
+                                    <p data-order-external>مبلغ ثبت‌شده در گزارش پرداخت <?= $toman($payment['recorded_amount']) ?></p>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </section>
+                        <section class="aw-card" aria-labelledby="order-wallet-title">
+                            <h3 id="order-wallet-title">گردش ثبت‌شدهٔ کیف پول همین checkout</h3>
+                            <?php if ($orderWallet === null): ?>
+                                <p class="aw-note">گردش منتسب پس از تعیین checkout نمایش داده می‌شود.</p>
+                            <?php elseif ($orderWallet['state'] !== 'available'): ?>
+                                <p class="aw-notice" data-order-wallet="unavailable">منبع گردش کیف پول در دسترس نیست.</p>
+                            <?php elseif ($orderWallet['rows'] === []): ?>
+                                <p class="aw-note" data-order-wallet="empty">ردیف قابل انتساب در گردش کیف پول پیدا نشد.</p>
+                            <?php else: ?>
+                                <dl class="aw-cohorts__metrics" data-order-wallet="available">
+                                    <div><dt>برداشت از ردیف‌های نمایش‌داده‌شده</dt><dd data-order-debit><?= $toman($orderWallet['page_totals']['wallet_debit']) ?></dd></div>
+                                    <div><dt>اعتبار از ردیف‌های نمایش‌داده‌شده</dt><dd data-order-credit><?= $toman($orderWallet['page_totals']['wallet_credit']) ?></dd></div>
+                                </dl>
+                                <?php if ($orderWallet['page_totals']['unresolved'] > 0): ?>
+                                    <p class="aw-notice">ردیف‌های فاقد مبلغ یا جهت معتبر در جمع وارد نشده‌اند.</p>
+                                <?php endif; ?>
+                                <ul class="order-movements" aria-label="ردیف‌های کیف پول این سفارش">
+                                    <?php foreach ($orderWallet['rows'] as $movement): ?>
+                                        <li><?= match ($movement['direction']) {
+                                            'debit' => 'برداشت', 'credit' => 'اعتبار', default => 'جهت نامشخص',
+                                        } ?> · <?= WalletAccountingReport::categoryLabel($movement['category']) ?> · <?= $toman($movement['amount']) ?></li>
+                                    <?php endforeach; ?>
+                                </ul>
+                                <?php if ($orderWallet['more']): ?>
+                                    <p class="aw-note">۲۰ ردیف اول نمایش داده شده‌اند. <a class="text-link" href="<?= $escape(UserProfile::url($orderReview['owner'], [], 'wallet', '#activity-history')) ?>">گردش کامل در پروندهٔ مالک</a></p>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </section>
+                        <section class="aw-card" aria-labelledby="order-stock-title">
+                            <h3 id="order-stock-title">انبار و شواهد بازپرداخت</h3>
+                            <?php if ($orderStock === null): ?>
+                                <p class="aw-note">بدون فاکتور تأییدشده، شواهد انبار و بازپرداخت قابل انتساب نیست.</p>
+                            <?php elseif ($orderStock['state'] !== 'available'): ?>
+                                <p class="aw-notice">شواهد انبار برای این فاکتور در دسترس نیست.</p>
+                            <?php else: $refund = $orderStock['refund']; ?>
+                                <p data-order-stock="<?= $orderStock['stock_state'] ?>"><?= $stockLabels[$orderStock['stock_state']] ?></p>
+                                <p class="aw-note"><?= $orderStock['release_state'] === 'recorded' ? 'آزادسازی منتسب به این فاکتور ثبت شده است.' : 'آزادسازی منتسب به این فاکتور قابل تأیید نیست.' ?></p>
+                                <p data-order-refund="<?= $refund['state'] ?>"><?= $refundLabels[$refund['state']] ?? 'شواهد بازپرداخت منطبق پیدا نشد.' ?>
+                                    <?php if ($refund['state'] === 'verified'): ?>
+                                        <span data-order-refund-amount><?= $toman($refund['amount']) ?></span>
+                                    <?php endif; ?>
+                                </p>
+                            <?php endif; ?>
+                        </section>
+                    </div>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+    </section>
 
     <div class="aw-report-grid">
         <section class="aw-card" aria-labelledby="receivables-title" data-manual-state="<?= $manualState ?>">
