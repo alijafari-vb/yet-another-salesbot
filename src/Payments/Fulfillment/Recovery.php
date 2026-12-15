@@ -7,7 +7,7 @@ use Throwable;
 
 final class Recovery
 {
-    public static function recoverLocked(PDO $pdo, string $orderId, ?string &$alert): array
+    private static function recoverLocked(PDO $pdo, string $orderId, ?string &$alert): array
     {
         $now = time();
         $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
@@ -22,11 +22,14 @@ final class Recovery
         if (!in_array($status, ['processing', 'reconciling'], true) && !$paidUndelivered) {
             return ['status' => 'skip'];
         }
+        $record = Store::lockRecord($pdo, $orderId);
+        if (!Store::recordMatchesPayment($record, $payment)) {
+            return ['status' => 'manual_review', 'reason' => 'payment_identity_changed'];
+        }
         if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
             \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
             return ['status' => 'finalized', 'report' => $payment];
         }
-        $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
         if ($record === null && $paidUndelivered && defined('RX_CRON_INIT_LOADED')) {
             if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentRecent($payment, $now)) {
                 return ['status' => 'not_eligible', 'reason' => 'cron_window_elapsed'];
@@ -126,14 +129,11 @@ final class Recovery
         if (!\Faoxima\Payments\Fulfillment\Claims::validOrderId($orderId)) {
             return ['status' => 'error', 'reason' => 'invalid_order_id'];
         }
-        if (!\Faoxima\Payments\Fulfillment\Schema::ensureSchema($runtimePdo)) {
-            return ['status' => 'error', 'reason' => 'schema_unavailable'];
-        }
         $alert = null;
         try {
-            $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, &$alert) {
+            $out = \Faoxima\Payments\Fulfillment\Store::installedTx($runtimePdo, function (PDO $pdo) use ($orderId, &$alert) {
                 return self::recoverLocked($pdo, $orderId, $alert);
-            });
+            }, ['status' => 'error', 'reason' => 'schema_unavailable']);
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_RECOVER_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             return ['status' => 'error', 'reason' => 'db_error'];

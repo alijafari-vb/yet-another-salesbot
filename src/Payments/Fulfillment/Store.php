@@ -30,10 +30,14 @@ final class Store
         if ($pdo->inTransaction()) {
             throw new RuntimeException('nested_transaction');
         }
-        $pdo->beginTransaction();
+        if (!$pdo->beginTransaction()) {
+            throw new RuntimeException('fulfillment_transaction_start_failed');
+        }
         try {
             $out = $fn($pdo);
-            $pdo->commit();
+            if (!$pdo->commit()) {
+                throw new RuntimeException('fulfillment_transaction_commit_failed');
+            }
             return $out;
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -44,6 +48,40 @@ final class Store
             }
             throw $e;
         }
+    }
+
+    public static function installedTx($runtimePdo, callable $fn, $unavailable, bool $writesReportTimestamp = false, array $reportColumns = [])
+    {
+        if (!($runtimePdo instanceof PDO)) {
+            return $unavailable;
+        }
+        return self::tx($runtimePdo, static function (PDO $pdo) use ($fn, $unavailable, $writesReportTimestamp, $reportColumns) {
+            return Schema::verifyInstalled($pdo, $writesReportTimestamp, $reportColumns) ? $fn($pdo) : $unavailable;
+        });
+    }
+
+    public static function recordMatchesPayment(?array $record, array $payment): bool
+    {
+        return $record === null || (
+            (!isset($record['payment_report_id']) || (string) $record['payment_report_id'] === (string) $payment['id'])
+            && $record['operation_type'] === Claims::operationType($payment['id_invoice'] ?? '')
+        );
+    }
+
+    public static function ownsLease(array $record, string $token, int $now): bool
+    {
+        return $token !== '' && (int) $record['lease_expires_at'] > $now
+            && hash_equals((string) $record['processing_token'], $token);
+    }
+
+    public static function sameReport(array $current, array $original): bool
+    {
+        foreach (['id', 'id_order', 'id_user', 'id_invoice', 'price'] as $field) {
+            if (!array_key_exists($field, $original) || (string) $current[$field] !== (string) $original[$field]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static function lockPayment(PDO $pdo, string $orderId): ?array
@@ -79,7 +117,9 @@ final class Store
     public static function lockRecord(PDO $pdo, string $orderId): ?array
     {
         $stmt = $pdo->prepare("SELECT * FROM payment_fulfillment WHERE id_order = ? LIMIT 1 FOR UPDATE");
-        $stmt->execute([$orderId]);
+        if (!$stmt->execute([$orderId])) {
+            throw new RuntimeException('fulfillment_identity_lookup_failed');
+        }
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         return $row === false ? null : $row;
     }

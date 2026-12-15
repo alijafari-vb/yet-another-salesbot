@@ -28,6 +28,7 @@ namespace Faoxima\Telegram\Conversation {
 namespace {
 
 use Faoxima\Orders\Checkout\Schema as CheckoutSchema;
+use Faoxima\Orders\Checkout\Settlement as CheckoutSettlement;
 use Faoxima\Payments\Fulfillment\Schema as FulfillmentSchema;
 use Faoxima\Services\Panels\Drivers\Rebecca;
 use Faoxima\Services\Panels\ManagePanel;
@@ -211,6 +212,23 @@ try {
         'An unavailable by-ID read cannot deliver stale or alias credentials.');
     $fixture->clearCalls();
     $fixture->set($routes);
+
+    $drift = core050Payment($pdo, $invoice, 'drifted-funding', 'confirmed', 999999);
+    $driftedReport = $pdo->query("SELECT * FROM Payment_report WHERE id_order='drifted-funding'")->fetch(PDO::FETCH_ASSOC);
+    $snapshot = core046PaymentState($pdo, 'drifted-funding');
+    $pdo->denyDdl = false;
+    $pdo->exec('ALTER TABLE Payment_report DROP INDEX idx_pr_id_order');
+    $pdo->denyDdl = true;
+    try {
+        $blocked = CheckoutSettlement::gateFulfillment($pdo, $driftedReport, $drift['fulfillment']['token']);
+        core043Check(($blocked['code'] ?? '') === 'fulfillment_schema_unavailable'
+            && $credits() === 0 && $fixture->calls() === [] && core046PaymentState($pdo, 'drifted-funding') === $snapshot,
+            'Checkout refusal under report index drift preserves the original claim and calls no provider.');
+    } finally {
+        $pdo->denyDdl = false;
+        $pdo->exec('ALTER TABLE Payment_report ADD INDEX idx_pr_id_order (id_order)');
+        $pdo->denyDdl = true;
+    }
 
     $lease = bin2hex(random_bytes(16));
     $service = ReservationStore::serviceKey($invoice['id_invoice'], '', '');

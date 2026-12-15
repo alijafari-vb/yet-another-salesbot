@@ -14,11 +14,12 @@ final class Settlement
 {
     public static function findForReport($runtimePdo, array $report): ?array
     {
-        if (!($runtimePdo instanceof PDO) || !self::isServicePayment($report) || !Schema::ensureSchema($runtimePdo)) {
+        if (!($runtimePdo instanceof PDO) || !self::isServicePayment($report)) {
             return null;
         }
         try {
-            return self::lookupForReport($runtimePdo, $report);
+            $find = static fn (PDO $pdo): ?array => Schema::ensureSchema($pdo) ? self::lookupForReport($pdo, $report) : null;
+            return $runtimePdo->inTransaction() ? $find($runtimePdo) : Store::tx($runtimePdo, $find);
         } catch (Throwable $e) {
             Checkout::log('CHECKOUT_FIND_FAILED', $e->getMessage(), ['id_order' => $report['id_order'] ?? '']);
             return null;
@@ -53,8 +54,10 @@ final class Settlement
         return $row === false ? null : $row;
     }
 
-    public static function resolveWalletShortfall(PDO $pdo, array $ck, string $orderId, string $userId, int $paid, int $now, string $reason = 'wallet_insufficient'): array
+    private static function resolveWalletShortfall(PDO $pdo, array $ck, array $payment, int $paid, int $now, string $reason = 'wallet_insufficient'): array
     {
+        $orderId = (string) $payment['id_order'];
+        $userId = (string) $payment['id_user'];
         self::releaseDiscount($pdo, $ck);
         \Faoxima\Wallet\Balance\Balances::incrementLocked($pdo, $userId, $paid);
         $after = $pdo->prepare("SELECT Balance FROM user WHERE id = ?");
@@ -69,8 +72,8 @@ final class Settlement
         $pdo->prepare(
             "UPDATE payment_fulfillment SET state = 'completed', result_state = ?, lease_expires_at = NULL, completed_at = ?, updated_at = ? WHERE id_order = ?"
         )->execute([json_encode(['resolved' => 'wallet_credit', 'credited' => $paid, 'balance_after' => $balanceAfter]), $now, $now, $orderId]);
-        $paidRow = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0");
-        $paidRow->execute([$orderId]);
+        $paidRow = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id = ? AND COALESCE(direct_payment_done, 0) = 0");
+        $paidRow->execute([$payment['id']]);
         if ($paidRow->rowCount() < 1) {
             throw new RuntimeException('checkout_credit_finalize_failed');
         }
@@ -78,7 +81,15 @@ final class Settlement
         return ['action' => 'resolved_credit', 'checkout' => $ck, 'code' => $reason, 'credited' => $paid];
     }
 
-    public static function gateFulfillment($runtimePdo, array $report, string $token, array $attempt = []): array
+    /**
+     * The optional internal purchase check may read and lock related rows on this PDO connection.
+     * It must not write, manage the transaction, or contact a provider. Only strict true permits settlement.
+     *
+     * @param (callable(PDO, array, array, array, string): mixed)|null $purchaseEligibility
+     */
+    public static function gateFulfillment(
+        $runtimePdo, array $report, string $token, array $attempt = [], ?callable $purchaseEligibility = null
+    ): array
     {
         $pdo = $runtimePdo;
         if (!self::isServicePayment($report)) {
@@ -95,28 +106,30 @@ final class Settlement
         $ck0 = null;
         $stage = null;
         try {
-            [$operation] = Checkout::keyParts((string) $report['id_invoice']);
-            if ($operation === 'getextenduser') {
-                $ck0 = self::readExistingCheckout($pdo, $report);
-                $stage = self::paidRenewalContext($pdo, $report, $attempt, $ck0);
-            }
-            $schemaReady = $stage === null ? Schema::ensureSchema($pdo)
-                : Store::tx($pdo, static fn (PDO $pdo): bool => Schema::ensureSchema($pdo));
-            if (!$schemaReady) {
-                return ['action' => 'error', 'checkout' => null, 'code' => 'checkout_schema_unavailable'];
-            }
-            if ($stage === null || $ck0 === null) {
-                $ck0 = self::lookupForReport($pdo, $report);
-            }
-            if ($ck0 === null) {
-                return ['action' => 'legacy', 'checkout' => null, 'code' => 'legacy'];
-            }
-            if ($stage === null && !$pdo->inTransaction() && !\Faoxima\Payments\Fulfillment\Schema::ensureSchema($pdo)) {
-                return ['action' => 'error', 'checkout' => $ck0, 'code' => 'fulfillment_schema_unavailable'];
-            }
-            if ($stage === null) {
-                $out = self::settleCheckout($pdo, $ck0, $report, $token, null);
-            } else {
+            $ready = Store::installedTx($pdo, static function (PDO $pdo) use ($report, $attempt, $orderId, $token, $purchaseEligibility): array {
+                if (!Schema::ensureSchema($pdo)) {
+                    return ['action' => 'error', 'checkout' => null, 'code' => 'checkout_schema_unavailable'];
+                }
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                $deny = self::checkClaim($report, $payment, $record, $token, null);
+                if ($deny !== null) {
+                    return $deny;
+                }
+                $checkout = self::lookupForReport($pdo, $payment);
+                [$operation] = Checkout::keyParts((string) $payment['id_invoice']);
+                $stage = $operation === 'getextenduser' ? self::paidRenewalContext($pdo, $payment, $attempt, $checkout) : null;
+                if ($checkout === null) {
+                    return ['action' => 'legacy', 'checkout' => null, 'code' => 'legacy'];
+                }
+                $check = $operation === 'getconfigafterpay' ? $purchaseEligibility : null;
+                return $stage === null ? self::settleCheckoutLocked($pdo, $checkout, $payment, $record, null, $check)
+                    : ['checkout' => $checkout, 'stage' => $stage];
+            }, ['action' => 'error', 'checkout' => null, 'code' => 'fulfillment_schema_unavailable'], false, ['price']);
+            $out = $ready;
+            $ck0 = $ready['checkout'];
+            $stage = $ready['stage'] ?? null;
+            if ($stage !== null) {
                 if (!self::checkoutMatchesRenewal($ck0, $stage['invoice'], $report)) {
                     return ['action' => 'review', 'checkout' => $ck0, 'code' => 'rebecca_checkout_funding_changed'];
                 }
@@ -138,10 +151,14 @@ final class Settlement
                     $stage['proof'] = $proof;
                     $stage['lease'] = $lease;
                     $stage['fresh_observation'] = false;
-                    $record = Store::fetch($pdo, $orderId);
-                    if (!self::resumedCheckout($ck0, $orderId) && self::freshRenewalRecord($record)
-                        && ($record['processing_token'] ?? null) === $token
-                        && SubscriptionInvoice::stagedPending($pdo, $invoice) === null && !self::hasPriorRenewal($pdo, $orderId)) {
+                    $observe = Store::installedTx($pdo, static function (PDO $pdo) use ($orderId, $report, $token, $ck0, $invoice): bool {
+                        $payment = Store::lockPayment($pdo, $orderId);
+                        $record = Store::lockRecord($pdo, $orderId);
+                        return self::checkClaim($report, $payment, $record, $token, $ck0) === null
+                            && !self::resumedCheckout($ck0, $orderId) && self::freshRenewalRecord($record)
+                            && SubscriptionInvoice::stagedPending($pdo, $invoice) === null && !self::hasPriorRenewal($pdo, $orderId);
+                    }, false, false, ['price']);
+                    if ($observe) {
                         $claim->invoiceUser($invoice);
                         $stage['fresh_observation'] = true;
                     }
@@ -150,6 +167,8 @@ final class Settlement
                     $claim->releaseInvoiceWriter($invoice, $lease);
                 }
             }
+        } catch (PurchaseEligibilityUnavailable $e) {
+            return ['action' => 'review', 'checkout' => $e->checkout, 'code' => 'checkout_purchase_eligibility_unverified'];
         } catch (Throwable $e) {
             \Faoxima\Orders\Checkout\Checkout::log('CHECKOUT_GATE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             $review = $stage !== null || $e instanceof \InvalidArgumentException;
@@ -271,17 +290,14 @@ final class Settlement
         return false;
     }
 
-    private static function sameRenewalFunding(PDO $pdo, array $original, array $payment, array $record, array $checkout, array $stage): bool
+    private static function sameRenewalFunding(PDO $pdo, array $payment, array $record, array $checkout, array $stage): bool
     {
         $invoice = $stage['invoice'];
         $actor = (string) $invoice['id_user'];
         $id = (string) $payment['id_order'];
-        if ((string) $payment['id'] !== (string) $original['id'] || $id !== (string) $original['id_order']
-            || (string) $payment['id_user'] !== $actor || $payment['id_invoice'] !== $original['id_invoice']
-            || (string) $payment['price'] !== (string) $original['price'] || $record['id_order'] !== $id
+        if ((string) $payment['id_user'] !== $actor || $record['id_order'] !== $id
             || !in_array($payment['payment_Status'], ['processing','reconciling'], true)
-            || (int) $record['lease_expires_at'] <= time() || $record['operation_type'] !== 'getextenduser'
-            || (isset($record['payment_report_id']) && (string) $record['payment_report_id'] !== (string) $payment['id'])
+            || $record['operation_type'] !== 'getextenduser'
             || !self::checkoutMatchesRenewal($checkout, $invoice, $payment)) {
             return false;
         }
@@ -304,99 +320,138 @@ final class Settlement
             && in_array((string) ($checkout['payment_order_id'] ?? ''), ['', (string) $payment['id_order']], true);
     }
 
+    private static function checkClaim(array $original, ?array $payment, ?array $record, string $token, ?array $checkout): ?array
+    {
+        $result = ['action' => 'error', 'checkout' => $checkout];
+        if ($payment === null) {
+            return $result + ['code' => 'payment_missing'];
+        }
+        if (!Store::sameReport($payment, $original) || !Store::recordMatchesPayment($record, $payment)) {
+            return $result + ['code' => 'payment_identity_changed'];
+        }
+        if ((int) $payment['direct_payment_done'] === 1) {
+            return ['action' => 'deny', 'checkout' => $checkout, 'code' => 'already_done', 'terminal' => true];
+        }
+        if ($record === null || !Store::ownsLease($record, $token, time())
+            || !in_array($record['state'], ['claimed', 'applying', 'reconciling'], true)) {
+            return $result + ['code' => 'not_owner'];
+        }
+        return null;
+    }
+
     private static function settleCheckout(PDO $pdo, array $checkout, array $report, string $token, ?array $stage): array
     {
         $orderId = (string) $report['id_order'];
-        $userId = (string) $report['id_user'];
-        return Checkout::tx($pdo, static function (PDO $pdo) use ($checkout, $report, $orderId, $userId, $token, $stage) {
+        return Store::installedTx($pdo, static function (PDO $pdo) use ($checkout, $report, $orderId, $token, $stage) {
+            if (!Schema::ensureSchema($pdo)) {
+                return ['action' => 'error', 'checkout' => $checkout, 'code' => 'checkout_schema_unavailable'];
+            }
+            $payment = Store::lockPayment($pdo, $orderId);
+            $record = Store::lockRecord($pdo, $orderId);
+            $denyClaim = self::checkClaim($report, $payment, $record, $token, $checkout);
+            if ($denyClaim !== null) {
+                return $denyClaim;
+            }
+            return self::settleCheckoutLocked($pdo, $checkout, $payment, $record, $stage);
+        }, ['action' => 'error', 'checkout' => $checkout, 'code' => 'fulfillment_schema_unavailable'], false, ['price']);
+    }
+
+    private static function settleCheckoutLocked(
+        PDO $pdo, array $checkout, array $payment, array $record, ?array $stage, ?callable $purchaseEligibility = null
+    ): array
+    {
+        $orderId = (string) $payment['id_order'];
+        $userId = (string) $payment['id_user'];
+        $ck = Checkout::lock($pdo, (string) $checkout['checkout_id'], $userId);
+        if ($ck === null) {
+            return ['action' => 'error', 'checkout' => $checkout, 'code' => 'checkout_missing'];
+        }
+        if ((string) $ck['op_key'] !== (string) $payment['id_invoice'] || (string) $ck['id_user'] !== $userId) {
+            return ['action' => 'review', 'checkout' => $ck, 'code' => 'checkout_identity_changed'];
+        }
+        if ($purchaseEligibility !== null) {
+            $phase = $record['state'] === 'claimed' ? 'fresh' : 'reconcile';
+            try {
+                $allowed = $purchaseEligibility($pdo, $payment, $ck, $record, $phase);
+            } catch (Throwable) {
+                throw new PurchaseEligibilityUnavailable($ck);
+            }
+            if ($allowed !== true || !$pdo->inTransaction() || (int) $record['lease_expires_at'] <= time()) {
+                throw new PurchaseEligibilityUnavailable($ck);
+            }
+        }
+        if ($stage !== null && !self::sameRenewalFunding($pdo, $payment, $record, $ck, $stage)) {
+            return ['action' => 'review', 'checkout' => $ck, 'code' => 'rebecca_checkout_funding_changed'];
+        }
+        if ($stage !== null) {
+            $stage['claim']->requireInvoiceWriter($stage['invoice'], $stage['lease'], $stage['proof']);
+        }
+        $now = time();
+        $paid = (int) round((float) ($payment['price'] ?? 0));
+        $wallet = (int) $ck['wallet_amount'];
+        $status = (string) $ck['status'];
+        $owner = (string) ($ck['settle_order_id'] ?? '');
+        if (self::resumedCheckout($ck, $orderId)) {
+            return ['action' => 'proceed', 'checkout' => $ck, 'code' => 'resumed'];
+        }
+        if ($stage !== null && (!$stage['fresh_observation'] || !self::freshRenewalRecord($record)
+            || SubscriptionInvoice::stagedPending($pdo, $stage['invoice']) !== null || self::hasPriorRenewal($pdo, $orderId))) {
+            return ['action' => 'review', 'checkout' => $ck, 'code' => 'rebecca_checkout_prior_effect_unresolved'];
+        }
+        $deny = static function (string $code) use ($pdo, $ck, $payment, $record): array {
+            if ($record['state'] !== 'claimed' || $record['before_state'] !== null || $record['target_state'] !== null) {
+                return ['action' => 'review', 'checkout' => $ck, 'code' => 'checkout_prior_effect_unresolved'];
+            }
+            $refund = self::refundLocked($pdo, $payment, 'بازگشت وجه - سفارش دیگر قابل تکمیل نیست (' . $code . ')');
+            $update = $pdo->prepare("UPDATE payment_fulfillment SET state='failed',last_error=?,lease_expires_at=NULL,updated_at=?
+                WHERE id=? AND lease_expires_at>? AND state='claimed'");
             $now = time();
-            $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-            if ($payment === null) {
-                return ['action' => 'error', 'checkout' => $checkout, 'code' => 'payment_missing'];
+            $update->execute(['checkout_denied:' . $code, $now, $record['id'], $now]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('rebecca_checkout_refund_claim_changed');
             }
-            if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
-                return ['action' => 'deny', 'checkout' => $checkout, 'code' => 'already_done', 'terminal' => true];
+            return ['action' => 'denied_refund', 'checkout' => $ck, 'code' => $code, 'refund' => $refund];
+        };
+        if (in_array($status, ['completed', 'resolved_credit'], true) || $owner !== '') {
+            return $deny('already_settled');
+        }
+        if (in_array($status, ['cancelled', 'failed'], true)) {
+            return $deny($status);
+        }
+        if ($paid + 1 < (int) $ck['external_amount']) {
+            return $deny('amount_mismatch');
+        }
+        if (!self::reserveDiscount($pdo, $ck)) {
+            if ($paid <= 0) {
+                return $deny('discount_unavailable');
             }
-            $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
-            if ($record === null || !hash_equals((string) ($record['processing_token'] ?? ''), $token)
-                || !in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)) {
-                return ['action' => 'error', 'checkout' => $checkout, 'code' => 'not_owner'];
+            return self::resolveWalletShortfall($pdo, $ck, $payment, $paid, $now, 'discount_unavailable');
+        }
+        if ($wallet > 0) {
+            $lockStmt = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
+            $lockStmt->execute([$userId]);
+            $balance = $lockStmt->fetchColumn();
+            if ($balance === false) {
+                return ['action' => 'error', 'checkout' => $ck, 'code' => 'user_missing'];
             }
-            $ck = Checkout::lock($pdo, (string) $checkout['checkout_id'], $userId);
-            if ($ck === null) {
-                return ['action' => 'error', 'checkout' => $checkout, 'code' => 'checkout_missing'];
-            }
-            if ($stage !== null && !self::sameRenewalFunding($pdo, $report, $payment, $record, $ck, $stage)) {
-                return ['action' => 'review', 'checkout' => $ck, 'code' => 'rebecca_checkout_funding_changed'];
-            }
-            if ($stage !== null) {
-                $stage['claim']->requireInvoiceWriter($stage['invoice'], $stage['lease'], $stage['proof']);
-            }
-            $paid = (int) round((float) ($payment['price'] ?? 0));
-            $wallet = (int) $ck['wallet_amount'];
-            $status = (string) $ck['status'];
-            $owner = (string) ($ck['settle_order_id'] ?? '');
-            if (self::resumedCheckout($ck, $orderId)) {
-                return ['action' => 'proceed', 'checkout' => $ck, 'code' => 'resumed'];
-            }
-            if ($stage !== null && (!$stage['fresh_observation'] || !self::freshRenewalRecord($record)
-                || SubscriptionInvoice::stagedPending($pdo, $stage['invoice']) !== null || self::hasPriorRenewal($pdo, $orderId))) {
-                return ['action' => 'review', 'checkout' => $ck, 'code' => 'rebecca_checkout_prior_effect_unresolved'];
-            }
-            $deny = static function (string $code) use ($pdo, $ck, $payment, $orderId, $token, $stage): array {
-                if ($stage === null) {
-                    return ['action' => 'deny', 'checkout' => $ck, 'code' => $code];
-                }
-                $refund = self::refundUnsecured($pdo, $payment, 'بازگشت وجه - سفارش دیگر قابل تکمیل نیست (' . $code . ')');
-                $update = $pdo->prepare("UPDATE payment_fulfillment SET state='failed',last_error=?,lease_expires_at=NULL,updated_at=?
-                    WHERE BINARY id_order=? AND BINARY processing_token=? AND state='claimed'");
-                $update->execute(['checkout_denied:' . $code, time(), $orderId, $token]);
-                if ($update->rowCount() !== 1) {
-                    throw new RuntimeException('rebecca_checkout_refund_claim_changed');
-                }
-                return ['action' => 'denied_refund', 'checkout' => $ck, 'code' => $code, 'refund' => $refund];
-            };
-            if (in_array($status, ['completed', 'resolved_credit'], true) || $owner !== '') {
-                return $deny('already_settled');
-            }
-            if (in_array($status, ['cancelled', 'failed'], true)) {
-                return $deny($status);
-            }
-            if ($paid + 1 < (int) $ck['external_amount']) {
-                return $deny('amount_mismatch');
-            }
-            if (!self::reserveDiscount($pdo, $ck)) {
+            if ((int) $balance < $wallet) {
                 if ($paid <= 0) {
-                    return $deny('discount_unavailable');
+                    return $deny('amount_mismatch');
                 }
-                return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now, 'discount_unavailable');
+                return self::resolveWalletShortfall($pdo, $ck, $payment, $paid, $now);
             }
-            if ($wallet > 0) {
-                $lockStmt = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
-                $lockStmt->execute([$userId]);
-                $balance = $lockStmt->fetchColumn();
-                if ($balance === false) {
-                    return ['action' => 'error', 'checkout' => $ck, 'code' => 'user_missing'];
-                }
-                if ((int) $balance < $wallet) {
-                    if ($paid <= 0) {
-                        return $deny('amount_mismatch');
-                    }
-                    return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now);
-                }
-                $pdo->prepare("UPDATE user SET Balance = Balance - ? WHERE id = ? AND Balance >= ?")->execute([$wallet, $userId, $wallet]);
-                $after = $pdo->prepare("SELECT Balance FROM user WHERE id = ?");
-                $after->execute([$userId]);
-                $balanceAfter = (int) $after->fetchColumn();
-                $pdo->prepare(
-                    "INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description, id_order, ref_table, ref_id, fulfillment_key) VALUES (?, 'debit', ?, ?, 'checkout', ?, ?, 'checkout_order', ?, ?)"
-                )->execute([$userId, $wallet, $balanceAfter, 'سهم کیف پول از پرداخت ترکیبی سرویس', $orderId, (string) $ck['checkout_id'], 'ckwallet:' . (string) $ck['checkout_id']]);
-            }
+            $pdo->prepare("UPDATE user SET Balance = Balance - ? WHERE id = ? AND Balance >= ?")->execute([$wallet, $userId, $wallet]);
+            $after = $pdo->prepare("SELECT Balance FROM user WHERE id = ?");
+            $after->execute([$userId]);
+            $balanceAfter = (int) $after->fetchColumn();
             $pdo->prepare(
-                "UPDATE checkout_order SET status = 'awaiting_payment', wallet_state = ?, settle_order_id = ?, payment_order_id = ?, fulfillment_state = 'processing', updated_at = ? WHERE checkout_id = ?"
-            )->execute([$wallet > 0 ? 'debited' : 'none', $orderId, $orderId, $now, $ck['checkout_id']]);
-            return ['action' => 'proceed', 'checkout' => $ck, 'code' => 'settled'];
-        });
+                "INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description, id_order, ref_table, ref_id, fulfillment_key) VALUES (?, 'debit', ?, ?, 'checkout', ?, ?, 'checkout_order', ?, ?)"
+            )->execute([$userId, $wallet, $balanceAfter, 'سهم کیف پول از پرداخت ترکیبی سرویس', $orderId, (string) $ck['checkout_id'], 'ckwallet:' . (string) $ck['checkout_id']]);
+        }
+        $pdo->prepare(
+            "UPDATE checkout_order SET status = 'awaiting_payment', wallet_state = ?, settle_order_id = ?, payment_order_id = ?, fulfillment_state = 'processing', updated_at = ? WHERE checkout_id = ?"
+        )->execute([$wallet > 0 ? 'debited' : 'none', $orderId, $orderId, $now, $ck['checkout_id']]);
+        return ['action' => 'proceed', 'checkout' => $ck, 'code' => 'settled'];
     }
 
     public static function settlementStatements(?array $ck, string $orderId, $userId, int $legacyAmount = 0, string $description = 'پرداخت ترکیبی سرویس'): array
@@ -472,26 +527,30 @@ final class Settlement
         if (!is_array($report) || !($pdo instanceof PDO)) {
             return 'noop';
         }
-        $ck = self::findForReport($runtimePdo, $report);
-        if ($ck === null) {
+        if (!self::isServicePayment($report)) {
             return 'noop';
         }
         try {
-            return \Faoxima\Orders\Checkout\Checkout::tx($runtimePdo, function (PDO $pdo) use ($ck, $report, $newStatus, $reason) {
-                $ck = \Faoxima\Orders\Checkout\Checkout::lock($pdo, (string) $ck['checkout_id'], null);
+            return Store::installedTx($pdo, static function (PDO $pdo) use ($report, $newStatus, $reason) {
+                $orderId = (string) ($report['id_order'] ?? '');
+                $payment = Store::lockPayment($pdo, $orderId);
+                if ($payment === null || !Store::sameReport($payment, $report)
+                    || !Store::recordMatchesPayment(Store::lockRecord($pdo, $orderId), $payment)
+                    || !Schema::ensureSchema($pdo)) {
+                    return 'noop';
+                }
+                $candidate = self::lookupForReport($pdo, $payment);
+                $ck = $candidate === null ? null : Checkout::lock($pdo, (string) $candidate['checkout_id'], (string) $payment['id_user']);
                 if ($ck === null || in_array((string) $ck['status'], ['completed', 'resolved_credit'], true) || (string) ($ck['settle_order_id'] ?? '') !== '') {
                     return 'noop';
                 }
-                $orderId = (string) ($report['id_order'] ?? '');
                 $live = "'" . implode("','", \Faoxima\Orders\Checkout\Checkout::livePaymentStatuses()) . "'";
                 $others = $pdo->prepare("SELECT COUNT(*) FROM Payment_report WHERE id_user = ? AND id_invoice = ? AND id_order <> ? AND payment_Status IN ($live)");
                 $others->execute([(string) $ck['id_user'], (string) $ck['op_key'], $orderId]);
                 if ((int) $others->fetchColumn() > 0) {
                     return 'still_live';
                 }
-                $own = $pdo->prepare("SELECT payment_Status FROM Payment_report WHERE id_order = ? LIMIT 1");
-                $own->execute([$orderId]);
-                if (in_array((string) $own->fetchColumn(), array_merge(\Faoxima\Orders\Checkout\Checkout::fulfillingPaymentStatuses(), ['paid']), true)) {
+                if (in_array((string) $payment['payment_Status'], array_merge(\Faoxima\Orders\Checkout\Checkout::fulfillingPaymentStatuses(), ['paid']), true)) {
                     return 'in_fulfillment';
                 }
                 self::releaseDiscount($pdo, $ck);
@@ -500,7 +559,7 @@ final class Settlement
                         ->execute([$newStatus, $reason, time(), $ck['checkout_id']]);
                 }
                 return 'released';
-            });
+            }, 'error', false, ['price']);
         } catch (Throwable $e) {
             \Faoxima\Orders\Checkout\Checkout::log('CHECKOUT_RELEASE_FAILED', $e->getMessage(), ['id_order' => $report['id_order'] ?? '']);
             return 'error';
@@ -523,18 +582,27 @@ final class Settlement
         return is_array($report) ? self::releaseForReport($runtimePdo, $report, $newStatus, $reason) : 'noop';
     }
 
-    public static function releaseFailedFulfillment($runtimePdo, string $orderId, string $reason): string
+    public static function releaseFailedFulfillment($runtimePdo, string $orderId, string $reason, ?string $token = null): string
     {
         $pdo = $runtimePdo;
-        if ($orderId === '' || !($pdo instanceof PDO) || !\Faoxima\Orders\Checkout\Schema::ensureSchema($runtimePdo)) {
+        if ($orderId === '' || !($pdo instanceof PDO) || $token === null || $token === '') {
             return 'noop';
         }
         try {
-            $out = \Faoxima\Orders\Checkout\Checkout::tx($runtimePdo, function (PDO $pdo) use ($orderId, $reason) {
+            $out = Store::installedTx($pdo, static function (PDO $pdo) use ($orderId, $reason, $token) {
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($payment === null || $record === null || $record['state'] !== 'failed'
+                    || !hash_equals((string) $record['processing_token'], $token)
+                    || !Store::recordMatchesPayment($record, $payment) || !Schema::ensureSchema($pdo)) {
+                    return 'noop';
+                }
                 $stmt = $pdo->prepare("SELECT * FROM checkout_order WHERE settle_order_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
                 $stmt->execute([$orderId]);
                 $ck = $stmt->fetch(PDO::FETCH_ASSOC);
-                if ($ck === false || in_array((string) $ck['status'], ['completed', 'resolved_credit', 'failed'], true)) {
+                if ($ck === false || (string) $ck['id_user'] !== (string) $payment['id_user']
+                    || (string) $ck['op_key'] !== (string) $payment['id_invoice']
+                    || in_array((string) $ck['status'], ['completed', 'resolved_credit', 'failed'], true)) {
                     return 'noop';
                 }
                 $wallet = (int) $ck['wallet_amount'];
@@ -554,7 +622,7 @@ final class Settlement
                 $pdo->prepare("UPDATE checkout_order SET status = 'failed', wallet_state = ?, fulfillment_state = ?, updated_at = ? WHERE checkout_id = ?")
                     ->execute([$restored ? 'refunded' : (string) $ck['wallet_state'], substr($reason, 0, 20), time(), $ck['checkout_id']]);
                 return $restored ? 'wallet_restored' : 'failed';
-            });
+            }, 'error');
         } catch (Throwable $e) {
             \Faoxima\Orders\Checkout\Checkout::log('CHECKOUT_FAILURE_RELEASE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             return 'error';
@@ -567,9 +635,34 @@ final class Settlement
 
     public static function refundUnsecured($runtimePdo, array $report, string $description): string
     {
-        if (!is_callable([\Faoxima\Payments\Settlement\Refunds::class, 'paymentOnce'])) {
+        try {
+            return Store::installedTx($runtimePdo, static function (PDO $pdo) use ($report, $description): string {
+                $orderId = (string) $report['id_order'];
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($payment === null || !Store::sameReport($payment, $report) || !Store::recordMatchesPayment($record, $payment)
+                    || $record === null || $record['state'] !== 'claimed' || (int) $record['lease_expires_at'] <= time()
+                    || $record['before_state'] !== null || $record['target_state'] !== null) {
+                    return 'failed';
+                }
+                return self::refundLocked($pdo, $payment, $description);
+            }, 'failed', false, ['price']);
+        } catch (Throwable $e) {
             return 'failed';
         }
-        return \Faoxima\Payments\Settlement\Refunds::paymentOnce($runtimePdo, (string) $report['id_order'], (string) $report['id_user'], $report['price'], $description, null);
+    }
+
+    private static function refundLocked(PDO $pdo, array $payment, string $description): string
+    {
+        return \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, (string) $payment['id_order'], (string) $payment['id_user'], $payment['price'], $description, null);
+    }
+}
+
+/** @internal Carries the locked checkout through transaction rollback. */
+final class PurchaseEligibilityUnavailable extends RuntimeException
+{
+    public function __construct(public readonly array $checkout)
+    {
+        parent::__construct('checkout_purchase_eligibility_unverified');
     }
 }

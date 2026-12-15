@@ -9,33 +9,37 @@ final class Settlement
 {
     public static function prepare($runtimePdo, string $orderId, string $token, ?array $before, ?array $target): bool
     {
-        $pdo = $runtimePdo;
-        try {
-            $now = time();
-            $stmt = $pdo->prepare(
-                "UPDATE payment_fulfillment SET state = 'applying', before_state = ?, target_state = ?, lease_expires_at = ?, updated_at = ? "
-                . "WHERE id_order = ? AND processing_token = ? AND state = 'claimed'"
-            );
-            $stmt->execute([\Faoxima\Payments\Fulfillment\Claims::json($before), \Faoxima\Payments\Fulfillment\Claims::json($target), $now + RX_PF_LEASE_SECONDS, $now, $orderId, $token]);
-            return $stmt->rowCount() === 1;
-        } catch (Throwable $e) {
-            \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_PREPARE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
-            return false;
-        }
+        return self::startApplying($runtimePdo, $orderId, $token, 'claimed', $before, $target);
     }
 
     public static function markApplying($runtimePdo, string $orderId, string $token): bool
     {
-        $pdo = $runtimePdo;
+        return self::startApplying($runtimePdo, $orderId, $token, 'reconciling', null, null);
+    }
+
+    private static function startApplying($runtimePdo, string $orderId, string $token, string $from, ?array $before, ?array $target): bool
+    {
         try {
-            $now = time();
-            $stmt = $pdo->prepare(
-                "UPDATE payment_fulfillment SET state = 'applying', lease_expires_at = ?, updated_at = ? WHERE id_order = ? AND processing_token = ? AND state = 'reconciling'"
-            );
-            $stmt->execute([$now + RX_PF_LEASE_SECONDS, $now, $orderId, $token]);
-            return $stmt->rowCount() === 1;
+            return Store::installedTx($runtimePdo, static function (PDO $pdo) use ($orderId, $token, $from, $before, $target): bool {
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                $now = time();
+                if ($payment === null || (int) $payment['direct_payment_done'] === 1 || $record === null
+                    || !Store::recordMatchesPayment($record, $payment) || !Store::ownsLease($record, $token, $now)
+                    || $record['state'] !== $from) {
+                    return false;
+                }
+                $snapshot = $from === 'claimed' ? ', before_state = ?, target_state = ?' : '';
+                $params = [$now + RX_PF_LEASE_SECONDS, $now];
+                if ($from === 'claimed') {
+                    array_push($params, Claims::json($before), Claims::json($target));
+                }
+                $params[] = $record['id'];
+                $stmt = $pdo->prepare("UPDATE payment_fulfillment SET state = 'applying', lease_expires_at = ?, updated_at = ?$snapshot WHERE id = ?");
+                return $stmt->execute($params) && $stmt->rowCount() === 1;
+            }, false);
         } catch (Throwable $e) {
-            \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_APPLY_MARK_FAILED', $e->getMessage(), ['id_order' => $orderId]);
+            PaymentPolicy::log('PAYMENT_FULFILLMENT_APPLY_MARK_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             return false;
         }
     }
@@ -43,30 +47,32 @@ final class Settlement
     public static function complete($runtimePdo, string $orderId, string $token, $resultState = null, array $statements = []): string
     {
         try {
-            $status = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $resultState, $statements) {
+            $status = Store::installedTx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $resultState, $statements) {
                 $now = time();
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
-                if ($record === null) {
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($payment === null || $record === null) {
                     return 'missing';
+                }
+                if (!Store::recordMatchesPayment($record, $payment)) {
+                    return 'payment_identity_changed';
                 }
                 if ((string) $record['state'] === 'completed') {
                     return 'already_completed';
                 }
-                if (!hash_equals((string) ($record['processing_token'] ?? ''), $token)) {
+                if (!Store::ownsLease($record, $token, $now)) {
                     return 'not_owner';
                 }
                 if (!in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)) {
                     return 'invalid_state';
                 }
-                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-                if ($payment === null) {
-                    return 'missing';
-                }
                 $alreadyDone = (int) ($payment['direct_payment_done'] ?? 0) === 1;
                 if (!$alreadyDone) {
                     foreach ($statements as $statement) {
                         $stmt = $pdo->prepare((string) $statement[0]);
-                        $stmt->execute(array_values((array) ($statement[1] ?? [])));
+                        if (!$stmt->execute(array_values((array) ($statement[1] ?? [])))) {
+                            throw new \RuntimeException('fulfillment_effect_not_persisted');
+                        }
                     }
                 }
                 $stmt = $pdo->prepare(
@@ -75,7 +81,7 @@ final class Settlement
                 $stmt->execute([\Faoxima\Payments\Fulfillment\Claims::json($resultState), $now, $now, $orderId]);
                 \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
                 return $alreadyDone ? 'already_completed' : 'completed';
-            });
+            }, 'schema_unavailable');
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_COMPLETE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             return 'error';
@@ -87,17 +93,27 @@ final class Settlement
     public static function transition($runtimePdo, string $orderId, string $token, array $fromStates, string $toState, string $reason, ?string $paymentStatus, bool $renewLease, bool $countAttempt = false): string
     {
         try {
-            $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $fromStates, $toState, $reason, $paymentStatus, $renewLease, $countAttempt) {
+            $out = Store::installedTx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $fromStates, $toState, $reason, $paymentStatus, $renewLease, $countAttempt) {
                 $now = time();
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                $payment = Store::lockPayment($pdo, $orderId);
+                $record = Store::lockRecord($pdo, $orderId);
                 if ($record === null) {
                     return 'missing';
                 }
-                if (!hash_equals((string) ($record['processing_token'] ?? ''), $token)) {
+                if ($payment === null) {
+                    return 'error';
+                }
+                if (!Store::recordMatchesPayment($record, $payment)) {
+                    return 'payment_identity_changed';
+                }
+                if ($token === '' || !hash_equals((string) $record['processing_token'], $token)) {
                     return 'not_owner';
                 }
                 if (!in_array((string) $record['state'], $fromStates, true)) {
                     return 'state_' . (string) $record['state'];
+                }
+                if (!Store::ownsLease($record, $token, $now)) {
+                    return 'not_owner';
                 }
                 $targetState = $toState;
                 if ($countAttempt && (int) ($record['attempt_count'] ?? 0) >= RX_PF_MAX_ATTEMPTS) {
@@ -120,7 +136,7 @@ final class Settlement
                     \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, $paymentStatus, ['processing', 'reconciling']);
                 }
                 return $targetState;
-            });
+            }, 'schema_unavailable');
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_TRANSITION_FAILED', $e->getMessage(), ['id_order' => $orderId, 'to' => $toState]);
             return 'error';
@@ -199,18 +215,22 @@ final class Settlement
             return $retryable ? self::defer($runtimePdo, $orderId, $token, $reason) : self::manualReview($runtimePdo, $orderId, $token, $reason);
         }
         $abortState = self::transition($runtimePdo, $orderId, $token, ['claimed'], $retryable ? 'released' : 'failed', $reason, null, false);
-        if (!$retryable && $abortState === 'failed' && is_callable([\Faoxima\Orders\Checkout\Settlement::class, 'releaseFailedFulfillment'])) {
-            \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'abort:' . $reason);
+        if ($abortState !== ($retryable ? 'released' : 'failed')) {
+            return Claims::result('requires_reconciliation', $reason . ' (' . $abortState . ')', $extra);
+        }
+        if (!$retryable && is_callable([\Faoxima\Orders\Checkout\Settlement::class, 'releaseFailedFulfillment'])) {
+            \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'abort:' . $reason, $token);
         }
         return \Faoxima\Payments\Fulfillment\Claims::result($retryable ? 'retryable' : 'failed', $reason, $extra);
     }
 
     public static function fail($runtimePdo, string $orderId, string $token, string $reason, ?string $refundOutcome = null): array
     {
-        self::transition($runtimePdo, $orderId, $token, ['claimed', 'applying', 'reconciling'], 'failed', $reason, null, false);
-        if (is_callable([\Faoxima\Orders\Checkout\Settlement::class, 'releaseFailedFulfillment'])) {
-            \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'fail:' . $reason);
+        $state = self::transition($runtimePdo, $orderId, $token, ['claimed', 'applying', 'reconciling'], 'failed', $reason, null, false);
+        if ($state !== 'failed' && $state !== 'state_failed') {
+            return Claims::result('requires_reconciliation', $reason . ' (' . $state . ')');
         }
+        \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'fail:' . $reason, $token);
         return \Faoxima\Payments\Fulfillment\Claims::result($refundOutcome === 'refunded' ? 'refunded' : 'failed', $reason, ['refund' => $refundOutcome]);
     }
 
@@ -228,7 +248,7 @@ final class Settlement
     public static function settle($runtimePdo, string $orderId, ?string $token, array $result, string $releaseTo = 'waiting', string $failedTo = 'waiting'): string
     {
         try {
-            $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $releaseTo, $failedTo) {
+            $out = Store::installedTx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $releaseTo, $failedTo) {
                 $now = time();
                 $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
                 if ($payment === null) {
@@ -236,6 +256,9 @@ final class Settlement
                 }
                 $status = (string) ($payment['payment_Status'] ?? '');
                 $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (!Store::recordMatchesPayment($record, $payment)) {
+                    return 'payment_identity_changed';
+                }
                 if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
                     if (in_array($status, ['processing', 'reconciling'], true)) {
                         \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
@@ -251,7 +274,8 @@ final class Settlement
                     \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
                     return 'finalized';
                 }
-                if ($token !== null && !hash_equals((string) ($record['processing_token'] ?? ''), $token)) {
+                if ($token === null || $token === '' || !hash_equals((string) $record['processing_token'], $token)
+                    || (in_array($state, ['claimed', 'applying', 'reconciling'], true) && !Store::ownsLease($record, $token, $now))) {
                     return 'not_owner';
                 }
                 if ($state === 'claimed' || $state === 'released') {
@@ -282,7 +306,7 @@ final class Settlement
                     return 'manual_review';
                 }
                 return 'state_' . $state;
-            });
+            }, 'schema_unavailable');
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_SETTLE_FAILED', $e->getMessage(), ['id_order' => $orderId, 'result' => $result['status'] ?? null]);
             return 'error';
