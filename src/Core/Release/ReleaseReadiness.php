@@ -561,7 +561,7 @@ final class ReleaseReadiness
                 'cleanup' => $observed['cleanup'],
                 'hosted_ci' => 'not_attested',
                 'target' => 'not_attempted',
-            ],
+            ] + (isset($input['legacy_claims_fixture']) ? ['legacy_rebecca_claims' => 'fixture_verified'] : []),
             'rollback_check' => $observed['checks']['installed_rollback'],
             'ledger' => ['opening' => $opening, 'capture' => $capture],
             'restored' => $verifiedRestore === null ? null : [
@@ -647,6 +647,14 @@ final class ReleaseReadiness
         }
         $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';
         $journey = $format === 'yasb-v1-staging-rehearsal-v6';
+        if (array_key_exists('legacy_claims_fixture', $input)) {
+            $claimFixture = $input['legacy_claims_fixture'];
+            if (!$journey || !is_array($input['candidate_acceptance'] ?? null) || !is_array($claimFixture)
+                || ($claimFixture['state'] ?? null) !== 'passed' || ($claimFixture['exit'] ?? null) !== 0
+                || ($claimFixture['code'] ?? null) !== 'verified' || !self::rehearsalTime($claimFixture['ms'] ?? null)) {
+                return null;
+            }
+        }
         $hasPriorEvidence = $format === 'yasb-v1-staging-rehearsal-v5' || $journey;
         $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3' || $hasPriorEvidence;
         $hasAuthentication = $format === 'yasb-v1-staging-rehearsal-v4' || $journey;
@@ -836,6 +844,7 @@ final class ReleaseReadiness
             return null;
         }
         $observed = ['requested' => $requested, 'state' => $state, 'code' => $code];
+        $extraFixture = isset($input['legacy_claims_fixture']) ? 1 : 0;
         if ($state === 'not_run') {
             $prerequisite = $check['code'] ?? null;
             if ($rollback !== null || $code !== 'not_run' || $check['state'] === 'passed'
@@ -848,13 +857,14 @@ final class ReleaseReadiness
             }
             if ($prerequisite === 'rollback_mysql_trigger_privilege_1419'
                 && (($input['engine']['family'] ?? null) !== 'mysql'
-                    || !self::rehearsalCleanupCounts($input['cleanup'], 1, 2))) {
+                    || !self::rehearsalCleanupCounts($input['cleanup'], 1 + $extraFixture, 2 + $extraFixture))) {
                 return null;
             }
             return $observed;
         }
         if (($rollback['authenticated_entrypoint'] ?? null) !== '/api/miniapp.php'
-            || ($check['code'] ?? null) !== $code || !self::rehearsalCleanupCounts($input['cleanup'], 2, 3)) {
+            || ($check['code'] ?? null) !== $code
+            || !self::rehearsalCleanupCounts($input['cleanup'], 2 + $extraFixture, 3 + $extraFixture)) {
             return null;
         }
         if ($state === 'unavailable') {

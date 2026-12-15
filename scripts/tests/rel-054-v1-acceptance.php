@@ -42,6 +42,20 @@ try {
         && $proof['ledger']['capture']['totals']['ledger_unassigned'] === [4, '129', '0', '129'],
         'acceptance_manifest_and_target_separation');
 
+    $claimsReport = $report;
+    $claimsReport['legacy_claims_fixture'] = ['state' => 'passed', 'exit' => 0, 'ms' => 1.0, 'code' => 'verified'];
+    $claimsReport['cleanup']['databases_removed']++;
+    $claimsReport['cleanup']['accounts_removed']++;
+    [$claimsExit, $claimsOutput] = rel050Cli(json_encode(rel051Seal($claimsReport), JSON_THROW_ON_ERROR), $withPin);
+    rehearsalRequire($claimsExit === 1 && $claimsOutput['code'] === 'source_evidence_incomplete'
+        && ($claimsOutput['operator_checklist']['candidate_acceptance']['gates']['legacy_rebecca_claims'] ?? null) === 'fixture_verified'
+        && $claimsOutput['operator_checklist']['target'] === $baseline['operator_checklist']['target'],
+        'acceptance_legacy_claim_fixture_evidence');
+    $claimsReport['cleanup']['databases_removed']--;
+    [$claimsExit, $claimsOutput] = rel050Cli(json_encode(rel051Seal($claimsReport), JSON_THROW_ON_ERROR), $withPin);
+    rehearsalRequire($claimsExit === 2 && $claimsOutput['code'] === 'invalid_candidate_acceptance',
+        'acceptance_legacy_claim_fixture_cleanup');
+
     $restricted = $report['checks']['installed_rollback']['code'] === 'rollback_mysql_trigger_privilege_1419';
     if ($restricted) {
         rehearsalRequire($proof['status'] === 'blocked' && $proof['artifact']['pin'] === 'unavailable'
