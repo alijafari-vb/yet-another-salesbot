@@ -75,6 +75,14 @@ function rel051Validate(): void
         'paired V4/V5 receipts cannot stand in for same-dataset V6 evidence');
     [$exit, $r] = $run($rollback, ['--operator-checklist', '--staging-rehearsal-stdin', '--require-bound-rehearsal']);
     rel050Assert($exit === 2 && $r['code'] === 'invalid_options', 'strict binding applies to operational packets only');
+    $selection = [
+        '--expect-candidate-commit', $packet['candidate'], '--expect-prior-commit', $packet['prior_revision'],
+        '--expect-observation-id', $id, '--evidence-since', rel050Utc($start),
+    ];
+    [$exit, $r] = $run($rollback, ['--operator-checklist', '--candidate-acceptance-stdin', ...$selection]);
+    rel050Assert($exit === 2 && $r['code'] === 'invalid_candidate_acceptance', 'legacy observations cannot claim candidate acceptance');
+    [$exit, $r] = $run($rollback, ['--operator-checklist', '--staging-rehearsal-stdin', '--expect-fixture-artifact', str_repeat('6', 64)]);
+    rel050Assert($exit === 2 && $r['code'] === 'invalid_options', 'the disposable artifact pin cannot affect the legacy reader');
 
     $regressed = $rollback;
     $regressed['rehearsal_observation']['events']['recovery_started']['utc'] =

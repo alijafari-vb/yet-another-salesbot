@@ -16,6 +16,7 @@ const V1_ROLLBACK_ANCHOR = 'faoxima_rel_047_installed_v1_rollback';
 const V1_AUTH_ANCHOR = 'faoxima_rel_048_installed_auth_workflow';
 const V1_JOURNEY_ANCHOR = 'faoxima_rel_052_installed_journey_rollback';
 const V1_LEGACY_ANCHOR = 'faoxima_rel_053_v1_journey';
+const V1_ACCEPTANCE_ANCHOR = 'faoxima_rel_054_v1_acceptance';
 // BATCH-042 admitted the real installed workflow and same-ID renewal recovery.
 const V1_PRIOR_REVISION = '11f3399cb6561b5e3c7787a46c18169b579d884d';
 const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
@@ -106,7 +107,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds,
 
 function rehearsalArgs(array $arguments): array
 {
-    $profiles = ['installation-only', 'installed-only', 'rollback-only', 'authenticated-only', 'journey-rollback'];
+    $profiles = ['installation-only', 'installed-only', 'rollback-only', 'authenticated-only', 'journey-rollback', 'release-candidate'];
     $options = array_fill_keys(['execute', 'legacy-upgrade', ...$profiles], false);
     foreach ($arguments as $argument) {
         if (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options)
@@ -124,7 +125,13 @@ function rehearsalArgs(array $arguments): array
     }
     rehearsalRequire(count(array_filter(array_intersect_key($options, array_flip($profiles)))) <= 1, 'invalid_options');
     rehearsalRequire(!$options['legacy-upgrade'] || $options['journey-rollback'], 'invalid_options');
+    if ($options['release-candidate']) {
+        $options['legacy-upgrade'] = $options['journey-rollback'] = true;
+        rehearsalRequire(!$options['execute'] || isset($options['prior-revision'], $options['observation-id']),
+            'acceptance_requires_prior_and_observation');
+    }
     $allowed = match (true) {
+        $options['release-candidate'] => [V1_ACCEPTANCE_ANCHOR],
         $options['legacy-upgrade'] => [V1_LEGACY_ANCHOR],
         $options['journey-rollback'] => [V1_JOURNEY_ANCHOR],
         $options['rollback-only'] => [V1_ROLLBACK_ANCHOR],
@@ -166,7 +173,7 @@ function rehearsalBoundary(string $root): void
     $dsn = getenv('FAOXIMA_TEST_DSN');
     rehearsalRequire($dsn === false || in_array($dsn,
         array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR, V1_AUTH_ANCHOR, V1_JOURNEY_ANCHOR,
-            V1_LEGACY_ANCHOR]), true),
+            V1_LEGACY_ANCHOR, V1_ACCEPTANCE_ANCHOR]), true),
         'disposable_loopback_dsn_required');
 }
 
@@ -657,7 +664,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 $legacyCapture = rel053Projection(rehearsalDb($db['name'], $db['username'], $db['password']), true);
                 rehearsalRequire($legacyCapture['legacy_sha256'] === $report['legacy_upgrade']['opening']['legacy_sha256'],
                     'legacy_workflow_changed_opening_evidence');
-                $report['legacy_upgrade']['capture'] = rel053ReceiptProjection($legacyCapture, false);
+                $report['legacy_upgrade']['capture'] = rel053ReceiptProjection($legacyCapture, false, $options['release-candidate']);
             }
             if ($options['authenticated-only'] || $journey) {
                 $report['authentication'] = $authentication;
@@ -678,7 +685,11 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             } else {
                 [$report['checks'][$active], $report['installed_rollback'], $journeyRestore] =
                     rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts,
-                        $report['prior_revision_evidence'], $observation, $journeyProof, $legacyCapture);
+                        $report['prior_revision_evidence'], $observation, $journeyProof, $legacyCapture, $options['release-candidate']);
+                if ($options['release-candidate'] && $journeyRestore !== null) {
+                    $report['candidate_acceptance']['restored'] = $journeyRestore['candidate_acceptance'];
+                    unset($journeyRestore['candidate_acceptance']);
+                }
                 if ($journey) {
                     $report['journey_restore'] = $journeyRestore;
                 }
@@ -760,6 +771,8 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   Add --authenticated-only with --schema=faoxima_rel_048_installed_auth_workflow for the signed login and protected paths.
   Add --journey-rollback with --schema=faoxima_rel_052_installed_journey_rollback for the same-dataset V6 journey.
   Add --journey-rollback --legacy-upgrade with --schema=faoxima_rel_053_v1_journey for the legacy upgrade and V6 recovery.
+  Use --release-candidate with --schema=faoxima_rel_054_v1_acceptance to produce the offline acceptance manifest.
+  This profile requires the explicit prior revision and observation ID when executing.
   Bind separate authenticated and rollback runs with the same --observation-id=HEX32.
   Pass the authenticated observation receipt_sha256 to rollback as --auth-receipt-sha256=SHA256.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
@@ -793,6 +806,10 @@ try {
     }
     if ($options['legacy-upgrade']) {
         $report['legacy_upgrade'] = null;
+    }
+    if ($options['release-candidate']) {
+        require_once dirname(__DIR__) . '/src/Core/Release/ReleaseReadiness.php';
+        $report['candidate_acceptance'] = ['format' => ReleaseReadiness::CANDIDATE_ACCEPTANCE_FORMAT, 'restored' => null];
     }
     if ($options['authenticated-only']) {
         $report['format'] = 'yasb-v1-staging-rehearsal-v4';

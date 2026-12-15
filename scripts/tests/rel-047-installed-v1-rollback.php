@@ -176,7 +176,8 @@ function rel047ProbeTrigger(PDO $pdo): void
 }
 
 function rel047Rehearse(string $root, string $work, array $env, array $installer, array $runtime, PDO $admin, string $peer,
-    array &$databases, array &$accounts, array &$priorEvidence, array &$observation, ?array $journey, ?array $legacy = null): array
+    array &$databases, array &$accounts, array &$priorEvidence, array &$observation, ?array $journey, ?array $legacy = null,
+    bool $acceptance = false): array
 {
     $started = hrtime(true);
     $unavailable = static fn (string $code): array => ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => $code];
@@ -317,6 +318,17 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
                 'source_sha256' => $legacy['projection_sha256'],
                 'restored_sha256' => $restoredLegacy['projection_sha256'],
                 'reconciled_sha256' => $reconciledLegacy['projection_sha256'],
+            ];
+        }
+        if ($acceptance) {
+            rehearsalRequire($legacy !== null, 'rollback_acceptance_legacy_required');
+            $afterResume = rel047Worker($source, $work, $env, $targetRuntime, '--verify-resumed-acceptance', 'restored');
+            $definitionDigest = static fn (array $snapshot): string =>
+                hash('sha256', serialize([$snapshot['schema'], $snapshot['ddl'], $snapshot['triggers']]));
+            $journeyRestore['candidate_acceptance'] = [
+                'source_definitions_sha256' => $definitionDigest($before),
+                'restored_definitions_sha256' => $definitionDigest($restored),
+                'post_resume' => $afterResume,
             ];
         }
     }
