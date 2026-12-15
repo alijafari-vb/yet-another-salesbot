@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims as Claims;
+use Faoxima\Services\Subscriptions\InvoiceDeletion;
 use Faoxima\Services\Subscriptions\ServiceSearch;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
@@ -17,7 +18,8 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
     $apply = $expectedDigest !== null;
     $report = ['format' => 'yasb-rebecca-legacy-claims-v1', 'mode' => $apply ? 'apply' : 'plan',
         'total' => ['invoice' => 0, 'manual' => 0, 'linked_manual' => 0],
-        'outcomes' => ['confirmed' => 0, 'ready' => 0, 'historical' => 0, 'blocked' => 0], 'reasons' => []];
+        'outcomes' => ['confirmed' => 0, 'ready' => 0, 'historical' => 0, 'unfunded_drafts' => 0, 'blocked' => 0],
+        'reasons' => []];
     if ($pdo->inTransaction()) {
         throw new RuntimeException('Unexpected transaction');
     }
@@ -65,6 +67,27 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
             COALESCE(SUM(state='delivered' AND order_kind='sale'), 0) AS delivered,
             COALESCE(SUM(state NOT IN ('failed','deleted')), 0) AS nonterminal
             FROM admin_manual_sale WHERE subscription_id=?");
+        $unfunded = $pdo->prepare('SELECT 1 FROM invoice WHERE id_invoice=? AND BINARY id_invoice=? AND '
+            . InvoiceDeletion::eligible() . "
+            AND NOT EXISTS (SELECT 1 FROM service_other o WHERE o.id_user=invoice.id_user
+                AND (o.username=invoice.username OR BINARY o.value=BINARY invoice.id_invoice))
+            AND NOT EXISTS (SELECT 1 FROM checkout_order c WHERE c.id_user=invoice.id_user AND (
+                c.op_key=CONCAT('getconfigafterpay|', invoice.username) OR c.target=invoice.username
+                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(c.meta), c.meta, NULL), '$.invoice_id'))=BINARY invoice.id_invoice
+                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(c.meta), c.meta, NULL), '$.order_id'))=BINARY invoice.id_invoice))
+            AND NOT EXISTS (SELECT 1 FROM wallet_ledger w WHERE w.id_user=invoice.id_user
+                AND (BINARY w.id_order=BINARY invoice.id_invoice OR BINARY w.ref_id=BINARY invoice.id_invoice))
+            AND NOT EXISTS (SELECT 1 FROM payment_fulfillment f WHERE
+                BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(f.target_state), f.target_state, NULL), '$.invoice_id'))=BINARY invoice.id_invoice
+                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(f.target_state), f.target_state, NULL), '$._rebecca.invoice'))=BINARY invoice.id_invoice
+                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(f.result_state), f.result_state, NULL), '$.invoice_id'))=BINARY invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM invoice_sales_history h WHERE h.id_invoice=invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM sale_ledger s WHERE s.id_invoice=invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM nm_config_stock n WHERE BINARY n.assigned_invoice=BINARY invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM nm_config_stock_log n WHERE BINARY n.id_invoice=BINARY invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM admin_manual_subscription m WHERE BINARY m.source_invoice=BINARY invoice.id_invoice)
+            AND NOT EXISTS (SELECT 1 FROM rebecca_account_claim c WHERE c.owner_kind='invoice' AND c.owner_id=BINARY invoice.id_invoice)
+            LIMIT 1");
         $records = [];
         $seen = [];
         $proofs = [];
@@ -132,6 +155,25 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                 $report['total']['invoice']++;
                 if ($row['Service_location'] !== $panel['name_panel']) {
                     $block('panel_binding_unverified');
+                } elseif (strtolower((string) $row['Status']) === 'unpaid') {
+                    $unfunded->execute([$row['id_invoice'], $row['id_invoice']]);
+                    if ($unfunded->fetchColumn() === false || !empty($row['source_panel_code'])
+                        || SubscriptionInvoice::hasOpenTransfer($pdo, $row['id_invoice'])
+                        || SubscriptionInvoice::stagedPending($pdo, $row) !== null
+                        || SubscriptionInvoice::pendingMutation($pdo, $row) !== null) {
+                        $block('unpaid_local_evidence_requires_review');
+                    } elseif (hrtime(true) > $deadline) {
+                        $block('time_budget_exceeded');
+                    } else {
+                        try {
+                            $proofs[] = $claims->legacyDraftAbsenceProof($row);
+                            $report['outcomes']['unfunded_drafts']++;
+                        } catch (InvalidArgumentException $error) {
+                            $code = $error->getMessage();
+                            $block(in_array($code, ['unpaid_provider_absence_unverified', 'provider_read_denied',
+                                'provider_read_failed'], true) ? $code : 'unpaid_local_identity_requires_review');
+                        }
+                    }
                 } elseif (!(int) $row['migration_visible']) {
                     // The cleanup worker records these terminal states after confirming removal.
                     if (in_array($row['Status'], ['removebyadmin', 'removedbyadmin', 'removebyuser',
@@ -142,7 +184,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                         $report['outcomes']['historical']++;
                     } else {
                         $status = strtolower((string) $row['Status']);
-                        $known = ['unpaid', 'wallet_pending', 'processing', 'manual_review', 'pending',
+                        $known = ['wallet_pending', 'processing', 'manual_review', 'pending',
                             'removed', 'deleted', 'cancel', 'removebyadmin', 'removedbyadmin', 'removebyuser',
                             'refunded', 'unsuccessful', 'removetime', 'removevolume'];
                         $block('invoice_status_requires_review_' . (in_array($status, $known, true) ? $status : 'other'));

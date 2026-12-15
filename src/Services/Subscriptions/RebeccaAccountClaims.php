@@ -663,6 +663,20 @@ final class RebeccaAccountClaims
         return ['manual' => $owner, 'binding' => $this->binding, 'id' => $id];
     }
 
+    /** A local draft is eligible only after an exact, typed provider absence response. */
+    public function legacyDraftAbsenceProof(array $invoice): string
+    {
+        $order = (string) $invoice['id_invoice'];
+        $name = (string) $invoice['username'];
+        self::validate(self::INVOICE, $order, $name);
+        $this->requireLocalAlias(self::INVOICE, $order, $name);
+        $reply = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
+        if (!self::isAbsence($reply)) {
+            throw new InvalidArgumentException(self::legacyReadFailure($reply) ?? 'unpaid_provider_absence_unverified');
+        }
+        return $this->legacyProof(self::INVOICE, $invoice, '', null);
+    }
+
     /**
      * Inspect an existing local owner during CLI maintenance. Nothing is written here.
      * A legacy username lookup locates a candidate only when independent credential evidence exists.

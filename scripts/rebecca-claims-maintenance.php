@@ -249,6 +249,7 @@ try {
             'migratable' => $observed ? $report['outcomes']['ready'] : null,
             'already_confirmed' => $observed ? $report['outcomes']['confirmed'] : null,
             'historical' => $observed ? $report['outcomes']['historical'] : null,
+            'unfunded_drafts' => $observed ? $report['outcomes']['unfunded_drafts'] : null,
             'blocked_reasons' => (object) ($observed ? $report['reasons'] : [$report['status'] => 1]),
         ], $observed ? 0 : 3);
     }

@@ -66,6 +66,7 @@ try {
     $save->execute(['C-retired', 'history-only', 'removebyadmin', '']);
     $save->execute(['D-cleaned', 'time-cleaned', 'removeTime', '']);
     $save->execute(['E-cleaned', 'volume-cleaned', 'removevolume', '']);
+    $save->execute(['F-draft', 'empty-draft', 'Unpaid', '']);
     core043Seed($pdo, '1111111111111111', '45', 'manual-legacy');
     $pdo->prepare("UPDATE admin_manual_subscription SET panel_code='legacy',panel_name='Legacy Rebecca',link=? WHERE id='1111111111111111'")
         ->execute(["https://sub.example.test/custom/$c"]);
@@ -77,6 +78,7 @@ try {
         'status' => 'active', 'expire' => 2100000000, 'data_limit' => 10485760, 'used_traffic' => 0, 'created_at' => '2023-11-14T22:13:20Z',
         'subscription_urls' => ['username-key' => "/sub/$name/$credential"]];
     $routes = [
+        '/api/user/empty-draft' => [404, '{"detail":"User not found"}'],
         '/api/user/invoice-legacy' => [200, json_encode($remote('9007199254740993', 'invoice-legacy', $a), JSON_THROW_ON_ERROR)],
         '/api/users/by-id/9007199254740993' => [200, json_encode($remote('9007199254740993', 'invoice-legacy', $a), JSON_THROW_ON_ERROR)],
         '/api/users/by-id/44' => [200, json_encode($remote('44', 'second-legacy', $b), JSON_THROW_ON_ERROR)],
@@ -98,10 +100,10 @@ try {
     }
 
     $plan = $run('--legacy-plan', 5, 'ready');
-    requireFixture($plan['outcomes'] === ['confirmed' => 0, 'ready' => 3, 'historical' => 3, 'blocked' => 0]
-        && $plan['total'] === ['invoice' => 5, 'manual' => 1, 'linked_manual' => 1], 'Incorrect historical partition.');
+    requireFixture($plan['outcomes'] === ['confirmed' => 0, 'ready' => 3, 'historical' => 3, 'unfunded_drafts' => 1, 'blocked' => 0]
+        && $plan['total'] === ['invoice' => 6, 'manual' => 1, 'linked_manual' => 1], 'Incorrect historical partition.');
     requireFixture($run('--legacy-audit', 0) === ['migratable' => 3, 'already_confirmed' => 0, 'historical' => 3,
-        'blocked_reasons' => []], 'Audit must expose only aggregate evidence.');
+        'unfunded_drafts' => 1, 'blocked_reasons' => []], 'Audit must expose only aggregate evidence.');
     $run('--legacy-audit --apply', 2, 'invalid_arguments');
     requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [] && $snapshot('invoice', 'id_invoice') === $openingInvoices,
         'Read-only plan changed installed rows.');
@@ -151,12 +153,28 @@ try {
     requireFixture($blocked['reasons'] === ['historical_credential_missing' => 1] && !isset($blocked['digest']),
         'Name or cached ID alone must not qualify as historical proof.');
     $save->execute(['Y-processing', 'processing-only', 'processing', '']);
-    $fixture->set(array_replace($routes, ['/api/users/by-id/44' => [404, '{"detail":"User not found"}']]));
+    $save->execute(['P-unpaid', 'payment-present', 'unpaid', '']);
+    $pdo->exec("INSERT INTO Payment_report (id_user, id_order, id_invoice, price, Payment_Method, payment_Status, source)
+        VALUES ('101','legacy-pending-order','getconfigafterpay|payment-present','200','wallet','pending','bot')");
+    $save->execute(['Q-unpaid', 'checkout-present', 'unpaid', '']);
+    $pdo->exec("INSERT INTO checkout_order (checkout_id,id_user,operation,op_key,target,meta,created_at,updated_at)
+        VALUES ('fixture-checkout','101','getconfigafterpay','getconfigafterpay|checkout-present','checkout-present','{}',1,1)");
+    $save->execute(['R-unpaid', 'stock-history', 'unpaid', '']);
+    $pdo->exec("INSERT INTO nm_config_stock_log (id_user,id_invoice,action) VALUES ('101','R-unpaid','delivered')");
+    $save->execute(['X-unpaid', 'remote-present', 'unpaid', '']);
+    $fixture->set(array_replace($routes, [
+        '/api/users/by-id/44' => [404, '{"detail":"User not found"}'],
+        '/api/user/remote-present' => [200, json_encode($remote('54', 'remote-present', $c), JSON_THROW_ON_ERROR)],
+    ]));
     requireFixture($run('--legacy-audit', 0) === ['migratable' => 0, 'already_confirmed' => 2, 'historical' => 3,
+        'unfunded_drafts' => 1,
         'blocked_reasons' => ['historical_credential_missing' => 1, 'invoice_status_requires_review_processing' => 1,
-            'provider_account_not_found' => 1]], 'Audit must distinguish a pending invoice from a missing provider identity.');
+            'provider_account_not_found' => 1, 'unpaid_local_evidence_requires_review' => 3,
+            'unpaid_provider_absence_unverified' => 1]], 'Audit must distinguish pending invoices from empty drafts.');
     requireFixture(array_filter($fixture->calls(), static fn (array $call): bool => $call[0] !== 'GET'
-        || $call[1] === '/api/user/name-only') === [], 'Migration used an unexpected Rebecca call.');
+        || in_array($call[1], ['/api/user/name-only', '/api/user/payment-present', '/api/user/checkout-present',
+            '/api/user/stock-history'], true)) === [],
+        'Migration used an unexpected Rebecca call.');
     echo "Legacy Rebecca migration passed.\n";
 } finally {
     $fixture->stop();
