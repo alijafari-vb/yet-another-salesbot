@@ -57,11 +57,14 @@ final class ConfirmPurchase
         case 'purchase_confirm':
             $confirmation = $message_id ? 'telegram:' . $message_id : null;
             $userdate = json_decode($user['Processing_value'], true);
-            $marzban_list_get = is_array($userdate) && !empty($userdate['name_panel'])
-                ? \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $userdate['name_panel'], 'select') : null;
-            if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
-                sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
-                return;
+            // A callback can resume an existing payment before the normal panel lookup.
+            $marzban_list_get = null;
+            if ($confirmation !== null && is_array($userdate) && !empty($userdate['name_panel'])) {
+                $marzban_list_get = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $userdate['name_panel'], 'select');
+                if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                    sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                    return;
+                }
             }
             if ($confirmation !== null && \Faoxima\Orders\Checkout\CheckoutRuntime::rx_ck_bot_resume(
                 ['id' => $from_id] + $user, 'getconfigafterpay', $confirmation, (int) $message_id
@@ -78,6 +81,13 @@ final class ConfirmPurchase
             $parts = explode("_", $user['Processing_value_one']);
         
             $partsdic = explode("_", $user['Processing_value_four']);
+            if ($confirmation === null) {
+                $marzban_list_get = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $userdate['name_panel'], 'select');
+                if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                    sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                    return;
+                }
+            }
             if (!is_array($marzban_list_get)) {
                 sendmessage($from_id, $datatextbot['dyn_errors_panel_not_found'] ?? "❌ پنل انتخاب‌شده یافت نشد؛ لطفا مراحل خرید را مجددا انجام دهید.", $keyboard, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);

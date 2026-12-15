@@ -6,6 +6,7 @@ namespace Faoxima\Api\Handlers;
 
 use CURLFile;
 use Faoxima\Orders\Pricing\PurchasePriceStages;
+use Faoxima\Services\Fulfillment\Inventory;
 use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use InvalidArgumentException;
 use ManagePanel;
@@ -25,22 +26,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('شناسه عملیات نامعتبر است');
         }
         $confirmation = $requestId === '' ? null : 'miniapp:' . strtolower($requestId);
-        $codePanel = $this->resolveCountryId();
-        $panel = $codePanel === '' ? null : \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $codePanel, 'select');
-        if (is_array($panel) && InventoryProvisioning::stockPurchaseBlocked(\Faoxima\Api\Runtime\Db::pdo(), $panel)) {
-            $original = null;
-            if ($confirmation !== null) {
-                try {
-                    $original = \Faoxima\Services\Fulfillment\Purchase::walletInvoiceForConfirmation(
-                        \Faoxima\Api\Runtime\Db::pdo(), (string) $this->user['id'], $confirmation
-                    );
-                } catch (Throwable) {
-                    // Report the refusal even when the optional order reference cannot be read.
-                }
-            }
-            \Faoxima\Api\Runtime\Response::fail(409, InventoryProvisioning::PURCHASE_UNAVAILABLE,
-                $original === null ? null : ['operation_id' => $original]);
-        }
+        $codePanel = null;
+        $panel = null;
         $paymentMeta = $confirmation === null ? [] : [
             'confirmation_id' => $confirmation,
             'intent' => hash('sha256', json_encode(array_intersect_key($this->data, array_flip([
@@ -48,6 +35,14 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             ])), JSON_THROW_ON_ERROR)),
         ];
         if ($confirmation !== null) {
+            // An operation ID can resume a checkout before the normal panel lookup.
+            $codePanel = $this->resolveCountryId();
+            if ($codePanel !== '') {
+                $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $codePanel, 'select');
+                if (is_array($panel)) {
+                    $this->rejectStagedStock($panel, $confirmation);
+                }
+            }
             $prior = $this->priorCheckout('getconfigafterpay', $confirmation, $paymentMeta);
             if ($prior !== null) {
                 $this->sendPurchaseCheckout($prior);
@@ -81,8 +76,15 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
         $buyReport     = (string)(\Faoxima\Core\Database\Db::select('topicid', 'idreport', 'report', 'buyreport',     'select')['idreport'] ?? '');
 
 
+        $codePanel ??= $this->resolveCountryId();
         if ($codePanel === '') {
             \Faoxima\Api\Runtime\Response::badRequest('country_id is required');
+        }
+        if ($confirmation === null) {
+            $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'code_panel', $codePanel, 'select');
+            if (is_array($panel)) {
+                $this->rejectStagedStock($panel, null);
+            }
         }
         if (empty($panel)) {
             \Faoxima\Api\Runtime\Response::fail(404, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_panel_not_found', 'پنل انتخابی موجود نیست.'));
@@ -280,8 +282,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 }
                 $checkoutDb->beginTransaction();
                 $current = InventoryProvisioning::currentPanel($checkoutDb, (string) $panel['name_panel'], $panel);
-                $stockMode = \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($panel);
-                if ($current === null || \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($current) !== $stockMode
+                $stockMode = Inventory::nmPanelNationalEnabled($panel);
+                if ($current === null || Inventory::nmPanelNationalEnabled($current) !== $stockMode
                     || ($stockMode && !InventoryProvisioning::permitsStock($checkoutDb, $current))) {
                     throw new \RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
                 }
@@ -875,6 +877,29 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             $GLOBALS['__miniapp_response_sent'] = true;
         }
         exit;
+    }
+
+    private function rejectStagedStock(array $panel, ?string $confirmation): void
+    {
+        if (!Inventory::nmPanelNationalEnabled($panel)) {
+            return;
+        }
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        if (!InventoryProvisioning::stockPurchaseBlocked($pdo, $panel)) {
+            return;
+        }
+        $original = null;
+        if ($confirmation !== null) {
+            try {
+                $original = \Faoxima\Services\Fulfillment\Purchase::walletInvoiceForConfirmation(
+                    $pdo, (string) $this->user['id'], $confirmation
+                );
+            } catch (Throwable) {
+                // Still report the refusal if the optional order reference cannot be read.
+            }
+        }
+        \Faoxima\Api\Runtime\Response::fail(409, InventoryProvisioning::PURCHASE_UNAVAILABLE,
+            $original === null ? null : ['operation_id' => $original]);
     }
 
     private function sendPurchaseCheckout(array $opened): void

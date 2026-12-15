@@ -8,6 +8,11 @@ namespace Faoxima\Telegram\Handlers {
         $GLOBALS['plat038Messages'][] = $args[1];
         return ['ok' => true];
     }
+
+    function rxRemoveMessageKeyboard(string $chat, int $message): void
+    {
+        $GLOBALS['plat038RemovedKeyboards'][] = [$chat, $message];
+    }
 }
 
 namespace {
@@ -119,10 +124,21 @@ core043Check(preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=
 $pdo = new Plat038Db($dsn, (string) getenv('FAOXIMA_TEST_DB_USER'), (string) getenv('FAOXIMA_TEST_DB_PASSWORD'),
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 $user = ['id' => '101', 'Balance' => 100000, 'agent' => 'f', 'maxbuyagent' => '0'];
-if (($argv[1] ?? '') === '--mini-app') {
+$mode = $argv[1] ?? '';
+if (in_array($mode, ['--mini-app-fresh', '--mini-app-replay'], true)) {
     $pdo->denyDdl = true;
+    register_shutdown_function(static function () use ($pdo): void {
+        if ($pdo->ddlAttempts !== 0 || http_response_code() !== 409) {
+            fwrite(STDERR, "Mini App refusal must return 409 without requesting DDL.\n");
+            exit(1);
+        }
+    });
     $_SERVER['REQUEST_METHOD'] = 'POST';
-    (new PurchaseHandler($user, ['country_id' => 'r1', 'operation_id' => 'prior_stock_fixture']))->handle();
+    $request = ['country_id' => 'r1'];
+    if ($mode === '--mini-app-replay') {
+        $request['operation_id'] = 'prior_stock_fixture';
+    }
+    (new PurchaseHandler($user, $request))->handle();
     exit(1);
 }
 
@@ -133,6 +149,7 @@ try {
     core043Check(Inventory::nmStockEnsureSchema($pdo), 'Install inventory explicitly before requests.');
     $pdo->exec("CREATE TABLE setting (botname VARCHAR(60))");
     $pdo->exec("INSERT INTO setting VALUES ('synthetic')");
+    $pdo->exec('CREATE TABLE topicid (report VARCHAR(32), idreport VARCHAR(64))');
     $pdo->exec("ALTER TABLE product ADD Location VARCHAR(64) DEFAULT '/all', ADD agent VARCHAR(32) DEFAULT 'all'");
     $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT");
     $pdo->exec('ALTER TABLE wallet_ledger ADD id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY');
@@ -177,27 +194,33 @@ try {
     $before = plat038Snapshot($pdo);
     $provider = new ManagePanel();
     $unused = null;
-    $single = $user + ['Processing_value' => '{"name_panel":"staged Rebecca"}'];
-    ConfirmPurchase::handle(ManagePanel: $provider, Response: $unused, _rx_nav_styles: null, admin_ids: [],
-        backuser: null, buyreport: null, connect: null, datain: null, dataoutput: $unused, datatextbot: $unused,
-        error: $unused, errorreport: null, first_name: null, from_id: '101', fund: null, info_product: $unused,
-        invoice: $unused, keyboard: null, marzban_list_get: $panelOutput, message_id: 0, paymentom: null, pdo: $pdo,
-        porsantreport: null, priceproduct: $unused, randomString: $unused, result: $unused, setting: [],
-        stmt: $unused, telegramRoute: 'purchase_confirm', text_inline: null, textbotlang: [], user: $single,
-        userdate: $parsedUser, username: '', username_ac: $unused, value: $unused);
+    $single = $user + ['Processing_value' => '{"name_panel":"staged Rebecca"}',
+        'Processing_value_one' => 'fixture_1000', 'Processing_value_four' => ''];
+    foreach ([0, 318] as $messageId) {
+        ConfirmPurchase::handle(ManagePanel: $provider, Response: $unused, _rx_nav_styles: null, admin_ids: [],
+            backuser: null, buyreport: null, connect: null, datain: null, dataoutput: $unused, datatextbot: $unused,
+            error: $unused, errorreport: null, first_name: null, from_id: '101', fund: null, info_product: $unused,
+            invoice: $unused, keyboard: null, marzban_list_get: $panelOutput, message_id: $messageId, paymentom: null, pdo: $pdo,
+            porsantreport: null, priceproduct: $unused, randomString: $unused, result: $unused, setting: [],
+            stmt: $unused, telegramRoute: 'purchase_confirm', text_inline: null, textbotlang: [], user: $single,
+            userdate: $parsedUser, username: '', username_ac: $unused, value: $unused);
+    }
     ConfirmBulkPurchase::handle($provider, null, $unused, null, $unused, $unused, null, null, '101', $unused, null,
         $unused, 0, null, $pdo, $unused, $unused, $unused, [], null, $unused, 'bulk_confirm', null, [],
         $user + ['Processing_value' => 'staged Rebecca'], '', $unused, $unused);
-    core043Check(($GLOBALS['plat038Messages'] ?? []) === [Stock::PURCHASE_UNAVAILABLE, Stock::PURCHASE_UNAVAILABLE],
+    core043Check(($GLOBALS['plat038Messages'] ?? []) === array_fill(0, 3, Stock::PURCHASE_UNAVAILABLE)
+        && ($GLOBALS['plat038RemovedKeyboards'] ?? []) === [['101', 0]],
         'Actual Telegram confirmation handlers return the stock refusal before checkout, quote or provider calls.');
-    $api = proc_open([PHP_BINARY, __FILE__, '--mini-app'],
-        [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', 'php://stderr', 'a']], $pipes);
-    core043Check(is_resource($api), 'Start the Mini App handler with a synthetic authenticated actor.');
-    $body = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    core043Check(proc_close($api) === 0 && json_decode($body, true, flags: JSON_THROW_ON_ERROR) === [
-        'status' => false, 'msg' => Stock::PURCHASE_UNAVAILABLE, 'obj' => ['operation_id' => 'prior-stock']],
-        'Actual Mini App handler keeps the original owned operation reference on refusal.');
+    foreach (['--mini-app-fresh' => [], '--mini-app-replay' => ['operation_id' => 'prior-stock']] as $scenario => $reference) {
+        $api = proc_open([PHP_BINARY, __FILE__, $scenario],
+            [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', 'php://stderr', 'a']], $pipes);
+        core043Check(is_resource($api), 'Start the Mini App handler with a synthetic authenticated actor.');
+        $body = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        core043Check(proc_close($api) === 0 && json_decode($body, true, flags: JSON_THROW_ON_ERROR) === [
+            'status' => false, 'msg' => Stock::PURCHASE_UNAVAILABLE, 'obj' => $reference],
+            'Actual Mini App handler refuses staged purchases and keeps any original owned operation reference.');
+    }
 
     $fund = static fn (string $id, array $panel) => Purchase::fundWalletInvoice($pdo, $user, $id, $panel['name_panel'],
         'alias-' . $id, 1000, '', 'fixture', 'bulk:' . $id, [], $panel);
@@ -262,7 +285,7 @@ try {
         && (int) $pdo->query("SELECT COUNT(*) FROM wallet_ledger WHERE direction='debit' AND ref_id='legacy-one'")->fetchColumn() === 1
         && (int) $pdo->query('SELECT COUNT(*) FROM wallet_ledger')->fetchColumn() === 1,
         'A partial bulk failure neither undoes the first row nor leaves a second debit, stock row or credit.');
-    printf("PLAT-038 passed PHP %s / %s: 3 handler gates, 1 legacy debit, 0 staged effects, guard median %.3f ms (20 samples)\n",
+    printf("PLAT-038 passed PHP %s / %s: 5 handler cases, 1 legacy debit, 0 staged effects, guard median %.3f ms (20 samples)\n",
         PHP_VERSION, $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), ($times[9] + $times[10]) / 2);
 } finally {
     $fixture->stop();
