@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Faoxima\Payments\Fulfillment\Claims;
+use Faoxima\Payments\Fulfillment\Recovery;
+use Faoxima\Payments\Settlement\Confirmation;
 use Faoxima\Payments\Fulfillment\Schema;
 use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Services\Panels\ManagePanel;
@@ -15,9 +17,11 @@ final class Core051TraceDb extends PDO
 {
     public int $ddl = 0;
     public int $dml = 0;
+    public int $statements = 0;
 
     private function recordSql(string $query): void
     {
+        ++$this->statements;
         $this->ddl += (int) (preg_match('/\A\s*(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\b/i', $query) === 1);
         $this->dml += (int) (preg_match('/\A\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i', $query) === 1);
     }
@@ -74,9 +78,16 @@ function core051CheckUnavailable(Core051TraceDb $pdo, string $order, string $lab
     $pdo->ddl = $pdo->dml = 0;
     $claim = Claims::claim($pdo, $order);
     $begin = Claims::begin($pdo, $order, null);
+    $recovery = Recovery::recover($pdo, $order);
+    $confirmation = Confirmation::recordPaid($pdo, $pdo, $order);
     core043Check(($claim['reason'] ?? '') === 'schema_unavailable' && ($begin['result']['reason'] ?? '') === 'fulfillment_schema_unavailable'
+        && ($recovery['reason'] ?? '') === 'schema_unavailable' && ($confirmation['reason'] ?? '') === 'schema_unavailable'
         && $pdo->ddl === 0 && $pdo->dml === 0 && !$pdo->inTransaction(),
         "$label stops both paths before mutation. " . json_encode([$claim, $begin, $pdo->ddl, $pdo->dml]));
+}
+
+if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) {
+    return;
 }
 
 $dsn = (string) getenv('FAOXIMA_TEST_DSN');
