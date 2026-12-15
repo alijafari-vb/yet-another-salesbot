@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 installed payment bootstrap, operational acceptance evidence and staged stock refusal; parallel EXP-048 revision",
+  "phase": "V1 installed payment and inventory writer readiness, recovery provenance and receipt reconciliation evidence",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -9643,7 +9643,7 @@
       "id": "EXP-048",
       "role": "A4",
       "branch": "agent/a4/EXP-048",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9671,7 +9671,7 @@
       "id": "CORE-051",
       "role": "A1",
       "branch": "agent/a1/CORE-051",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9711,7 +9711,7 @@
       "id": "REL-050",
       "role": "A2",
       "branch": "agent/a2/REL-050",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9755,7 +9755,7 @@
       "id": "PLAT-038",
       "role": "A3",
       "branch": "agent/a3/PLAT-038",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9799,7 +9799,293 @@
       "card": "docs/coordination/tasks/PLAT-038.md",
       "reviewer": "A5",
       "peer": "A4"
+    },
+    {
+      "id": "CORE-052",
+      "role": "A1",
+      "branch": "agent/a1/CORE-052",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-029.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-025.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-028.md",
+        "docs/coordination/handoffs/CORE-051.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Checkout/Settlement.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Settlement/Confirmation.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Recovery.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Cron/Services/CryptoCheck.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Cron/Jobs/CroncardJob.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-052-installed-payment-writers.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-052.md",
+          "status": "A"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Schema.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Claims.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Store.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Settlement.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-051-installed-payment-bootstrap.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-050-paid-credential-boundaries.php",
+          "status": "M"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-052.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-051",
+      "role": "A2",
+      "branch": "agent/a2/REL-051",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-029.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-025.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-028.md",
+        "docs/coordination/handoffs/REL-050.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-047-installed-v1-rollback.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/v1-staging-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Core/Release/ReleaseReadiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-050-operational-evidence.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/v1-staging-rehearsal.md",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-051-recovery-observation.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-051.md",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-048-installed-auth-workflow.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-049-prior-revision-evidence.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-028-release-readiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/release-readiness.php",
+          "status": "M"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-051.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-039",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-039",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-029.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-025.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-028.md",
+        "docs/coordination/handoffs/PLAT-038.md",
+        "docs/coordination/handoffs/CORE-050.md",
+        "docs/coordination/handoffs/CORE-051.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Services/Fulfillment/Inventory.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/PaymentDelivery.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-039-installed-stock-boundary.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-039.md",
+          "status": "A"
+        },
+        {
+          "path": "src/Services/Fulfillment/InventoryProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/Purchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/StockPresentation.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmBulkPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/PurchaseHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-038-staged-stock-boundaries.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-037-rebecca-writer-coverage.php",
+          "status": "M"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-039.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-049",
+      "role": "A4",
+      "branch": "agent/a4/EXP-049",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-029.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-025.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-028.md",
+        "docs/coordination/handoffs/EXP-048.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/exp-049-receipt-writer-boundaries.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-049.md",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Telegram/Handlers/ReceiptRejectionAndInventory.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Crypto/ManualCrypto.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/CryptoCancelInvoiceHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/CryptoSubmitHashHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/PaymentStatusHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/crypto-offline.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/gateway-watch.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pending-payment-view.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/card-verify.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/crypto-hash.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-047-crypto-resume-contract.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-047-crypto-resume-contract.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-046-specialized-gateway-recovery.cjs",
+          "status": "M"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-049.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "BATCH-046 admitted three packages, 164 scoped tasks, 32 fully completed waves; wave 33 partial (3/4). Fixed roadmap 3700/135=27.41% retained pending stage assessment. EXP-048 remains ready under unchanged SETUP-048 scope. Three new independent scopes after SETUP-049 protected merge. Original adoption blocked."
+  "note": "Owner requested larger coherent capability packages and less routine coordination. BATCH-047 and PLAT-038 admitted, 168 scoped tasks, 34 completed waves. Fixed roadmap 3700/135=27.41% retained pending stage assessment. Four independent scopes only after SETUP-050 protected merge; prior adoption and production gates remain blocked. Expanded SETUP-050: CORE-052 (13), REL-051 (11), PLAT-039 (12), EXP-049 (15); 51 disjoint paths. Work autonomously across the approved package; preserve all existing protected admission and policy boundaries."
 }
