@@ -12,12 +12,14 @@ final class ReleaseReadiness
 {
     public const MAINTENANCE_PLAN_LIMIT = 8192;
     public const STAGING_REHEARSAL_LIMIT = 8192;
+    public const OPERATIONAL_EVIDENCE_LIMIT = 18432;
 
     private function __construct(
         public readonly int $exitCode,
         private readonly array $report,
         private readonly ?array $maintenancePlan = null,
         private readonly ?array $stagingRehearsal = null,
+        private readonly ?array $operationalEvidence = null,
     )
     {
     }
@@ -64,6 +66,22 @@ final class ReleaseReadiness
         if ($this->stagingRehearsal !== null) {
             $checklist['supplied_staging_rehearsal'] = $this->stagingRehearsal;
         }
+        if ($this->operationalEvidence !== null) {
+            $checklist['operational_evidence'] = $this->operationalEvidence;
+            $checklist['operational_target'] = [
+                'artifact_and_revision_linkage' => self::gate('unknown', 'Match the release commit, retained prior bundle and signed backup to the exact target and capture point.'),
+                'representative_data' => self::gate('unknown', 'Verify isolated coverage of the target schema, workload and representative sanitized data.'),
+                'recovery_objectives' => self::gate('unknown', 'Obtain owner-approved RPO and RTO and measure recoverable data age and end-to-end recovery against them in a representative rehearsal.'),
+                'pending_journals' => self::gate('unknown', 'Reconcile finance, provider, claim, renewal and rename journals on their original identities. Preserve reservations and unknown effects.'),
+                'schema_and_trigger_parity' => self::gate('unknown', 'Compare restored rows, schema, trigger definitions, definer, activity and application parity before reopening writers.'),
+                'data_restore' => self::gate('not_attempted', 'Verify and restore the target artifact to a separate destination.'),
+                'prior_code_recovery' => self::gate('not_attempted', 'Match and rehearse the retained prior bundle against the restored data.'),
+                'writer_quiescence' => self::gate('unknown', 'Confirm app, bot, cron, queues, callbacks and administrative writers are paused and in-flight work is accounted for.'),
+                'external_identity' => self::gate('unknown', 'Independently verify Telegram and Rebecca identity/configuration for the approved target.'),
+                'tls_and_webview' => self::gate('unknown', 'Verify target TLS, session and real Telegram WebView behavior.'),
+                'target_authorization' => self::gate('not_recorded', 'Require the independent owner decision for the exact target and artifacts.'),
+            ];
+        }
         return $this->report + ['operator_checklist' => $checklist];
     }
 
@@ -75,7 +93,7 @@ final class ReleaseReadiness
         if ($observed === null) {
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_maintenance_plan']));
         }
-        return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal);
+        return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal, $this->operationalEvidence);
     }
 
     public function withStagingRehearsal(string $json): self
@@ -85,7 +103,164 @@ final class ReleaseReadiness
         if ($observed === null) {
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_staging_rehearsal']));
         }
-        return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed);
+        return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed, $this->operationalEvidence);
+    }
+
+    public function withOperationalEvidence(string $json, string $candidate, string $prior, string $id, string $since): self
+    {
+        $now = time();
+        $earliest = self::utcSecond($since);
+        if (!self::isCommit($candidate) || !self::isCommit($prior) || $candidate === $prior
+            || !self::isObservationId($id) || $earliest === null || $earliest > $now) {
+            return self::invalidOptions();
+        }
+        $input = strlen($json) <= self::OPERATIONAL_EVIDENCE_LIMIT ? json_decode($json, true, 12) : null;
+        if (!is_array($input) || ($input['format'] ?? null) !== 'yasb-v1-operational-evidence-v1'
+            || ($input['scope'] ?? null) !== 'disposable_fixture'
+            || !self::isCommit($input['candidate'] ?? null) || !self::isCommit($input['prior_revision'] ?? null)
+            || !self::isObservationId($input['observation_id'] ?? null)) {
+            return $this->invalidOperationalEvidence();
+        }
+        $times = self::operationalTimes($input);
+        if ($times === null) {
+            return $this->invalidOperationalEvidence();
+        }
+        $auth = self::operationalReceipt($input['authentication_report'] ?? null, 'yasb-v1-staging-rehearsal-v4');
+        $rollback = self::operationalReceipt($input['rollback_report'] ?? null, 'yasb-v1-staging-rehearsal-v5');
+        if ($auth === false || $rollback === false) {
+            return $this->invalidOperationalEvidence();
+        }
+        $rollbackPrior = $rollback['prior_revision_evidence']['requested'] ?? null;
+        $rejection = match (true) {
+            $input['observation_id'] !== $id => 'observation_id_mismatch',
+            $input['candidate'] !== $candidate, $input['prior_revision'] !== $prior,
+                $auth !== null && $auth['candidate'] !== $candidate, $rollback !== null && $rollback['candidate'] !== $candidate,
+                $rollbackPrior !== null && $rollbackPrior !== $prior => 'revision_mismatch',
+            $times['started_at'] < $earliest => 'observation_outside_review_window',
+            $times['finished_at'] > $now => 'observation_in_future',
+            default => null,
+        };
+        $observed = ['scope' => 'disposable_fixture', 'provenance' => 'unverified_operator_input'];
+        if ($rejection !== null) {
+            return $this->withOperationalObservation($observed + ['status' => 'blocked', 'code' => $rejection]);
+        }
+        return $this->withOperationalObservation($observed + self::operationalSummary($candidate, $prior, $times, $auth, $rollback));
+    }
+
+    private function invalidOperationalEvidence(): self
+    {
+        return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_operational_evidence']),
+            $this->maintenancePlan, $this->stagingRehearsal);
+    }
+
+    private function withOperationalObservation(array $observed): self
+    {
+        $exit = $this->exitCode;
+        $report = $this->report;
+        if ($exit === 0 && $observed['status'] !== 'fixture_observed') {
+            $exit = 1;
+            $report = array_replace($report, ['status' => 'needs_evidence', 'code' => 'operational_fixture_evidence_incomplete']);
+        }
+        return new self($exit, $report, $this->maintenancePlan, $this->stagingRehearsal, $observed);
+    }
+
+    private static function isCommit(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[0-9a-f]{40}\z/', $value) === 1;
+    }
+
+    private static function isObservationId(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/\A[0-9a-f]{32}\z/', $value) === 1;
+    }
+
+    private static function utcSecond(mixed $value): ?int
+    {
+        if (!is_string($value) || preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\z/', $value) !== 1) {
+            return null;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $value, new \DateTimeZone('UTC'));
+        return $date !== false && $date->format('Y-m-d\TH:i:s\Z') === $value && $date->getTimestamp() >= 0
+            ? $date->getTimestamp() : null;
+    }
+
+    private static function operationalTimes(array $input): ?array
+    {
+        $times = [];
+        $last = null;
+        foreach (['started_at', 'backup_captured_at', 'interruption_at', 'recovery_started_at', 'reconciled_at', 'finished_at'] as $name) {
+            $value = $input[$name] ?? null;
+            if ($value === null && $name !== 'started_at' && $name !== 'finished_at') {
+                continue;
+            }
+            $second = self::utcSecond($value);
+            if ($second === null || ($last !== null && $second < $last)) {
+                return null;
+            }
+            $times[$name] = $last = $second;
+        }
+        if ((isset($times['recovery_started_at']) && !isset($times['interruption_at']))
+            || (isset($times['reconciled_at']) && !isset($times['recovery_started_at']))) {
+            return null;
+        }
+        return $times;
+    }
+
+    private static function operationalReceipt(mixed $receipt, string $format): array|false|null
+    {
+        if ($receipt === null) {
+            return null;
+        }
+        if (!is_array($receipt) || ($receipt['format'] ?? null) !== $format) {
+            return false;
+        }
+        return self::stagingObservation($receipt) ?? false;
+    }
+
+    private static function operationalSummary(string $candidate, string $prior, array $times, ?array $auth, ?array $rollback): array
+    {
+        $authObservations = $auth !== null && $auth['status'] === 'incomplete' && $auth['cleanup'] === 'complete'
+            ? $auth['authentication'] : null;
+        $rollbackObservations = $rollback !== null && $rollback['status'] === 'incomplete' && $rollback['cleanup'] === 'complete'
+            ? $rollback['installed_rollback'] : null;
+        $check = $rollback['checks']['installed_rollback'] ?? null;
+        $priorVerified = ($rollbackObservations['code_rollback'] ?? null) === 'verified';
+        $failure = ($auth['status'] ?? null) === 'failed' || ($rollback['status'] ?? null) === 'failed';
+        $code = $failure ? 'rehearsal_failed_or_cleanup_incomplete' : ($check['code'] ?? null);
+        $status = match (true) {
+            $failure || ($code === 'rollback_mysql_trigger_privilege_1419') => 'blocked',
+            $authObservations !== null && $priorVerified => 'fixture_observed',
+            default => 'partial',
+        };
+        $backupAge = $rollbackObservations !== null && isset($times['backup_captured_at'], $times['interruption_at'])
+            ? $times['interruption_at'] - $times['backup_captured_at'] : null;
+        $recoveryDuration = $rollbackObservations !== null && isset($times['reconciled_at'])
+            ? $times['reconciled_at'] - $times['recovery_started_at'] : null;
+        if ($rollbackObservations === null) {
+            $times = array_intersect_key($times, array_flip(['started_at', 'finished_at']));
+        }
+        return [
+            'status' => $status, 'code' => $code ?? ($status === 'partial' ? 'missing_fixture_observations' : 'matched_fixture_observations'),
+            'candidate' => $candidate, 'expected_prior_revision' => $prior,
+            'timestamps_utc' => array_map(static fn (int $second): string => gmdate('Y-m-d\TH:i:s\Z', $second), $times),
+            'representative_data' => 'target_representativeness_unknown',
+            'installed_authentication' => $authObservations === null ? 'unknown' : 'fixture_verified',
+            'data_restore' => $rollbackObservations !== null ? 'fixture_verified'
+                : (($check['state'] ?? null) === 'unavailable' ? 'unavailable' : 'unknown'),
+            'prior_code_restore' => $priorVerified ? 'fixture_verified'
+                : ($rollbackObservations['code_rollback'] ?? (($code === 'rollback_mysql_trigger_privilege_1419') ? 'not_run' : 'unknown')),
+            'observed_prior_revision' => $rollbackObservations['prior_revision'] ?? null,
+            'pending_journal_recovery' => $rollbackObservations === null ? 'unknown' : 'fixture_same_id_recovered',
+            'schema_and_trigger_parity' => $rollbackObservations === null ? 'unknown' : [
+                'tables' => $rollbackObservations['tables'], 'triggers' => $rollbackObservations['triggers'],
+                'rows_compared' => $rollbackObservations['rows_compared'], 'schema' => true, 'data' => true, 'triggers_equal' => true,
+            ],
+            'fixture_measurements' => [
+                'backup_age_seconds' => $backupAge, 'observed_recovery_duration_seconds' => $recoveryDuration,
+                'rollback_elapsed_ms' => $rollback['elapsed_ms'] ?? null,
+                'backup_step_ms' => $rollbackObservations['backup_ms'] ?? null, 'restore_step_ms' => $rollbackObservations['restore_ms'] ?? null,
+            ],
+        ];
     }
 
     private static function stagingObservation(array $input): ?array
@@ -95,7 +270,7 @@ final class ReleaseReadiness
             'yasb-v1-staging-rehearsal-v4', 'yasb-v1-staging-rehearsal-v5'], true)
             || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
-            || !is_string($input['candidate'] ?? null) || !preg_match('/\A[0-9a-f]{40}\z/', $input['candidate'])) {
+            || !self::isCommit($input['candidate'] ?? null)) {
             return null;
         }
         $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';

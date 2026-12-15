@@ -21,6 +21,10 @@ Usage:
       --expect-baseline SHA256 --expect-candidate SHA256 --archive FILE.zip
       --manifest FILE.json --signature FILE.sig --public-key FILE.pub --expect-archive SHA256
       [--operator-checklist [--maintenance-plan-stdin | --staging-rehearsal-stdin]]
+  For an operational evidence packet, add to the offline evidence arguments:
+      --operator-checklist --operational-evidence-stdin
+      --expect-candidate-commit SHA --expect-prior-commit SHA
+      --expect-observation-id HEX32 --evidence-since YYYY-MM-DDTHH:MM:SSZ
 
 Use canonical inventories from release-compare.php and stable local files.
 Supply the three expected lowercase SHA-256 digests and raw Ed25519 public key
@@ -28,12 +32,14 @@ from trusted independent sources. Missing evidence is reported explicitly.
 --operator-checklist adds offline observations and unverified target gates for manual review.
 --maintenance-plan-stdin reads one bounded read-only claims plan from stdin.
 Its observations remain unverified operator input and cannot change target gates.
---staging-rehearsal-stdin accepts rehearsal report formats v1 through v4 as unverified operator input.
-V3 displays bounded rollback evidence. V4 displays installed authentication and access checks.
+--staging-rehearsal-stdin accepts rehearsal report formats v1 through v5 as unverified operator input.
+--operational-evidence-stdin correlates disposable v4/v5 reports with independent
+commit, observation ID and time-window arguments. It adds a target checklist and
+displays fixture measurements separately from target RPO/RTO and authorization.
 
 Exit 0: offline evidence verified, manual review required.
-Exit 1: evidence missing, unverified or mismatched.
-Exit 2: invalid options, expected digest syntax or source inventory input.
+Exit 1: evidence missing, unverified, blocked or mismatched.
+Exit 2: invalid options, expected digest syntax or evidence input.
 Restore, compatibility, rollback and owner approval remain separate gates.
 
 HELP;
@@ -45,24 +51,21 @@ $inputs = [
     '--archive' => ['backup', 'archive'], '--manifest' => ['backup', 'manifest'],
     '--signature' => ['backup', 'signature'], '--public-key' => ['backup', 'public_key'],
     '--expect-baseline' => ['expected', 'baseline'], '--expect-candidate' => ['expected', 'candidate'], '--expect-archive' => ['expected', 'archive'],
+    '--expect-candidate-commit' => ['operational', 'candidate'], '--expect-prior-commit' => ['operational', 'prior'],
+    '--expect-observation-id' => ['operational', 'id'], '--evidence-since' => ['operational', 'since'],
 ];
-$evidence = ['source' => [], 'backup' => [], 'expected' => []];
+$evidence = ['source' => [], 'backup' => [], 'expected' => [], 'operational' => []];
 $valid = true;
 $checklist = false;
-$maintenancePlan = false;
-$stagingRehearsal = false;
+$stdin = null;
 for ($index = 0; $index < count($arguments);) {
     $option = $arguments[$index++];
     if ($option === '--operator-checklist' && !$checklist) {
         $checklist = true;
         continue;
     }
-    if ($option === '--maintenance-plan-stdin' && !$maintenancePlan) {
-        $maintenancePlan = true;
-        continue;
-    }
-    if ($option === '--staging-rehearsal-stdin' && !$stagingRehearsal) {
-        $stagingRehearsal = true;
+    if ($stdin === null && in_array($option, ['--maintenance-plan-stdin', '--staging-rehearsal-stdin', '--operational-evidence-stdin'], true)) {
+        $stdin = $option;
         continue;
     }
     $value = $arguments[$index++] ?? '';
@@ -77,17 +80,24 @@ for ($index = 0; $index < count($arguments);) {
     }
     $evidence[$group][$field] = $value;
 }
-$valid = $valid && ((!$maintenancePlan && !$stagingRehearsal) || $checklist) && !($maintenancePlan && $stagingRehearsal);
+$valid = $valid && ($stdin === null || $checklist)
+    && count($evidence['operational']) === ($stdin === '--operational-evidence-stdin' ? 4 : 0);
 $report = $valid
     ? ReleaseReadiness::inspect($evidence['source'], $evidence['backup'], $evidence['expected'])
     : ReleaseReadiness::invalidOptions();
-if ($valid && $maintenancePlan) {
-    $bytes = stream_get_contents(STDIN, ReleaseReadiness::MAINTENANCE_PLAN_LIMIT + 1);
-    $report = $report->withMaintenancePlan(is_string($bytes) ? $bytes : '');
-}
-if ($valid && $stagingRehearsal) {
-    $bytes = stream_get_contents(STDIN, ReleaseReadiness::STAGING_REHEARSAL_LIMIT + 1);
-    $report = $report->withStagingRehearsal(is_string($bytes) ? $bytes : '');
+if ($valid && $stdin !== null) {
+    $limit = match ($stdin) {
+        '--maintenance-plan-stdin' => ReleaseReadiness::MAINTENANCE_PLAN_LIMIT,
+        '--staging-rehearsal-stdin' => ReleaseReadiness::STAGING_REHEARSAL_LIMIT,
+        '--operational-evidence-stdin' => ReleaseReadiness::OPERATIONAL_EVIDENCE_LIMIT,
+    };
+    $bytes = stream_get_contents(STDIN, $limit + 1);
+    $json = is_string($bytes) ? $bytes : '';
+    $report = match ($stdin) {
+        '--maintenance-plan-stdin' => $report->withMaintenancePlan($json),
+        '--staging-rehearsal-stdin' => $report->withStagingRehearsal($json),
+        '--operational-evidence-stdin' => $report->withOperationalEvidence($json, ...$evidence['operational']),
+    };
 }
 echo json_encode($report->toArray($checklist), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";
 exit($report->exitCode);
