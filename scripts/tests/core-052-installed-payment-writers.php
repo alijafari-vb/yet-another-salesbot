@@ -251,6 +251,27 @@ try {
             AND direction='debit' AND amount=300")->fetchColumn() === 1,
         'An eligible purchase debits exactly once and the original call without a callback still resumes the checkout.');
 
+    // A repeat confirmation can arrive while a paid receipt is still being processed or reviewed.
+    foreach (['processing', 'reconciling', 'manual_review'] as $status) {
+        $order = 'confirmation-repeat-' . $status;
+        core052Seed($admin, $order, 'waiting');
+        $claim = Claims::claim($limited, $order);
+        core043Check($claim['status'] === 'claimed', 'Start the ordinary receipt fulfillment.');
+        if ($status === 'reconciling') {
+            Settlement::reconcileLater($limited, $order, $claim['token'], 'fixture_observation_unavailable');
+        } elseif ($status === 'manual_review') {
+            Settlement::manualReview($limited, $order, $claim['token'], 'fixture_observation_unconfirmed');
+        }
+        $original = core052Report($admin, $order);
+        $journal = Store::fetch($admin, $order);
+        $limited->ddl = $limited->dml = 0;
+        $replay = Confirmation::recordPaid($limited, $limited, $order);
+        core043Check($original['payment_Status'] === $status && $replay['ok'] && !$replay['transitioned']
+            && $limited->ddl === 0 && $limited->dml === 0 && core052Report($admin, $order) === $original
+            && Store::fetch($admin, $order) === $journal,
+            "Repeated confirmation preserves an existing $status report and its journal without another payment transition.");
+    }
+
     $before = $snapshot();
     $admin->exec('RENAME TABLE payment_fulfillment TO fixture_saved_fulfillment');
     $admin->exec('CREATE TABLE payment_fulfillment (id INT PRIMARY KEY) ENGINE=InnoDB');

@@ -157,7 +157,8 @@ function rel052RunJourney(string $root, string $anchor, array $flags = []): arra
     $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
         'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
     rehearsalRequire($head['exit'] === 0, 'journey_fixture_candidate');
-    return rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--journey-rollback',
+    $profile = in_array('--release-candidate', $flags, true) ? [] : ['--journey-rollback'];
+    return rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', ...$profile,
         '--schema=' . $anchor, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION, ...$flags],
         $root, $env, 150);
 }

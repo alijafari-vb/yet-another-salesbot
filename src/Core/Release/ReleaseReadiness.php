@@ -13,6 +13,8 @@ final class ReleaseReadiness
     public const MAINTENANCE_PLAN_LIMIT = 8192;
     public const STAGING_REHEARSAL_LIMIT = 8192;
     public const OPERATIONAL_EVIDENCE_LIMIT = 18432;
+    public const CANDIDATE_ACCEPTANCE_LIMIT = 12288;
+    public const CANDIDATE_ACCEPTANCE_FORMAT = 'yasb-v1-candidate-acceptance-v1';
 
     private function __construct(
         public readonly int $exitCode,
@@ -20,6 +22,7 @@ final class ReleaseReadiness
         private readonly ?array $maintenancePlan = null,
         private readonly ?array $stagingRehearsal = null,
         private readonly ?array $operationalEvidence = null,
+        private readonly ?array $candidateAcceptance = null,
     )
     {
     }
@@ -68,6 +71,17 @@ final class ReleaseReadiness
         }
         if ($this->operationalEvidence !== null) {
             $checklist['operational_evidence'] = $this->operationalEvidence;
+        }
+        if ($this->candidateAcceptance !== null) {
+            $checklist['candidate_acceptance'] = $this->candidateAcceptance;
+            $checklist['candidate_owner_decisions'] = [
+                'release_decision' => self::gate('not_recorded', 'After independent current-head CI and target review, record a separate stop or go for the exact artifacts.'),
+                'durable_receipt_delivery' => self::gate('unresolved', 'Decide durable receipt delivery, retention and access separately.'),
+                'external_adoption' => self::gate('unresolved', 'Decide external adoption and ownership separately.'),
+                'known_blockers' => self::gate('unresolved', 'Record the authorized disposition of CORE-008 and REL-008.'),
+            ];
+        }
+        if ($this->operationalEvidence !== null || $this->candidateAcceptance !== null) {
             $checklist['operational_target'] = [
                 'artifact_and_revision_linkage' => self::gate('unknown', 'Match the release commit, retained prior bundle and signed backup to the exact target and capture point.'),
                 'representative_data' => self::gate('unknown', 'Verify isolated coverage of the target schema, workload and representative sanitized data.'),
@@ -93,7 +107,7 @@ final class ReleaseReadiness
         if ($observed === null) {
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_maintenance_plan']));
         }
-        return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal, $this->operationalEvidence);
+        return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal, $this->operationalEvidence, $this->candidateAcceptance);
     }
 
     public function withStagingRehearsal(string $json, bool $requireSameDataset = false, array $expected = []): self
@@ -107,29 +121,67 @@ final class ReleaseReadiness
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'same_dataset_rehearsal_required']));
         }
         if ($expected !== []) {
-            $candidate = $expected['candidate'] ?? null;
-            $prior = $expected['prior'] ?? null;
-            $id = $expected['id'] ?? null;
-            $since = self::utcSecond($expected['since'] ?? null);
-            if (!$requireSameDataset || !self::isCommit($candidate) || !self::isCommit($prior) || $candidate === $prior
-                || !self::isObservationId($id) || $since === null || $since > time()) {
+            if (!$requireSameDataset || !self::validRehearsalSelection($expected)) {
                 return self::invalidOptions();
             }
-            $binding = $observed['rehearsal_observation'];
-            $started = self::observationMicroseconds($binding['events']['started']['utc']);
-            $finished = self::observationMicroseconds($binding['events']['finished']['utc']);
-            if ($observed['candidate'] !== $candidate || $observed['prior_revision_evidence']['requested'] !== $prior
-                || $binding['id'] !== $id || intdiv($started, 1_000_000) < $since || intdiv($finished, 1_000_000) > time()) {
+            if (!self::matchesRehearsalSelection($observed, $expected)) {
                 return new self(max(1, $this->exitCode), array_replace($this->report,
                     ['status' => 'needs_evidence', 'code' => 'same_dataset_rehearsal_mismatch']),
-                    $this->maintenancePlan, null, $this->operationalEvidence);
+                    $this->maintenancePlan, null, $this->operationalEvidence, $this->candidateAcceptance);
             }
         }
         if ($requireSameDataset && $this->exitCode === 0 && $observed['journey_evidence']['status'] !== 'fixture_observed') {
             return new self(1, array_replace($this->report, ['status' => 'needs_evidence', 'code' => 'same_dataset_rehearsal_incomplete']),
-                $this->maintenancePlan, $observed, $this->operationalEvidence);
+                $this->maintenancePlan, $observed, $this->operationalEvidence, $this->candidateAcceptance);
         }
-        return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed, $this->operationalEvidence);
+        return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed, $this->operationalEvidence, $this->candidateAcceptance);
+    }
+
+    private static function validRehearsalSelection(array $expected): bool
+    {
+        $since = self::utcSecond($expected['since'] ?? null);
+        return self::isCommit($expected['candidate'] ?? null) && self::isCommit($expected['prior'] ?? null)
+            && $expected['candidate'] !== $expected['prior'] && self::isObservationId($expected['id'] ?? null)
+            && $since !== null && $since <= time();
+    }
+
+    private static function matchesRehearsalSelection(array $observed, array $expected): bool
+    {
+        $binding = $observed['rehearsal_observation'];
+        $started = self::observationMicroseconds($binding['events']['started']['utc']);
+        $finished = self::observationMicroseconds($binding['events']['finished']['utc']);
+        return $observed['candidate'] === $expected['candidate'] && $observed['prior_revision_evidence']['requested'] === $expected['prior']
+            && $binding['id'] === $expected['id'] && intdiv($started, 1_000_000) >= self::utcSecond($expected['since'])
+            && intdiv($finished, 1_000_000) <= time();
+    }
+
+    public function withCandidateAcceptance(string $json, array $expected, ?string $fixtureArtifact = null): self
+    {
+        if (!self::validRehearsalSelection($expected) || ($fixtureArtifact !== null && !self::isDigest($fixtureArtifact))) {
+            return self::invalidOptions();
+        }
+        $input = strlen($json) <= self::CANDIDATE_ACCEPTANCE_LIMIT ? json_decode($json, true, 12) : null;
+        $manifest = $input['candidate_acceptance'] ?? null;
+        $observed = is_array($manifest) && ($manifest['format'] ?? null) === self::CANDIDATE_ACCEPTANCE_FORMAT
+            && ($input['format'] ?? null) === 'yasb-v1-staging-rehearsal-v6' && array_key_exists('legacy_upgrade', $input)
+            ? self::stagingObservation($input) : null;
+        $summary = $observed === null ? null : self::candidateAcceptanceSummary($input, $observed, $fixtureArtifact);
+        if ($summary === null) {
+            return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_candidate_acceptance']));
+        }
+        $rejection = match (true) {
+            !self::matchesRehearsalSelection($observed, $expected) => 'candidate_acceptance_selection_mismatch',
+            $summary['artifact']['pin'] === 'mismatch' => 'candidate_fixture_artifact_mismatch',
+            default => null,
+        };
+        if ($rejection !== null) {
+            return new self(max(1, $this->exitCode), array_replace($this->report, ['status' => 'needs_evidence', 'code' => $rejection]));
+        }
+        if ($this->exitCode === 0 && $summary['status'] !== 'fixture_observed') {
+            return new self(1, array_replace($this->report, ['status' => 'needs_evidence', 'code' => 'candidate_fixture_evidence_incomplete']),
+                $this->maintenancePlan, $this->stagingRehearsal, $this->operationalEvidence, $summary);
+        }
+        return new self($this->exitCode, $this->report, $this->maintenancePlan, $this->stagingRehearsal, $this->operationalEvidence, $summary);
     }
 
     public function withOperationalEvidence(string $json, string $candidate, string $prior, string $id, string $since,
@@ -188,7 +240,7 @@ final class ReleaseReadiness
             $exit = 1;
             $report = array_replace($report, ['status' => 'needs_evidence', 'code' => 'operational_fixture_evidence_incomplete']);
         }
-        return new self($exit, $report, $this->maintenancePlan, $this->stagingRehearsal, $observed);
+        return new self($exit, $report, $this->maintenancePlan, $this->stagingRehearsal, $observed, $this->candidateAcceptance);
     }
 
     private static function isCommit(mixed $value): bool
@@ -426,6 +478,161 @@ final class ReleaseReadiness
             }
         }
         return $summary;
+    }
+
+    private static function candidateAcceptanceSummary(array $input, array $observed, ?string $fixtureArtifact): ?array
+    {
+        $manifest = $input['candidate_acceptance'];
+        $restore = $manifest['restored'] ?? null;
+        $rollback = $observed['installed_rollback'];
+        $legacy = $input['legacy_upgrade'];
+        $php = $input['php'] ?? null;
+        $engine = $input['engine'] ?? null;
+        if (!array_key_exists('restored', $manifest) || ($rollback !== null ? !is_array($restore) : $restore !== null)
+            || ($observed['installation'] !== null ? !is_array($legacy) : $legacy !== null)
+            || !is_string($php) || preg_match('/\A8\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]{0,24}\z/', $php) !== 1
+            || ($engine === null ? $observed['installation'] !== null : (
+                !is_array($engine) || !in_array($engine['family'] ?? null, ['mysql', 'mariadb'], true)
+                    || !is_string($engine['version'] ?? null) || preg_match('/\A[0-9]+\.[0-9]+\.[0-9]+\z/', $engine['version']) !== 1
+            ))) {
+            return null;
+        }
+        $captured = $observed['journey_evidence']['captured'] !== null;
+        $opening = $capture = null;
+        if ($legacy !== null) {
+            $opening = self::candidateLedger($legacy['opening'] ?? null);
+            $capture = self::candidateLedger($legacy['capture'] ?? null);
+            if ($opening === null || ($captured ? $capture === null : isset($legacy['capture']))
+                || ($legacy['schema_profiles'] ?? null) !== [89, 91, 92, 93, 94]
+                || !self::isDigest($legacy['plan_sha256'] ?? null) || !self::isDigest($legacy['repeat_plan_sha256'] ?? null)
+                || ($capture !== null && ($capture['legacy_sha256'] !== $opening['legacy_sha256']
+                    || $capture['totals']['archived'] !== $opening['totals']['archived']
+                    || $capture['totals']['ledger_unassigned'] !== $opening['totals']['ledger_unassigned']))) {
+                return null;
+            }
+        }
+        $definitions = $archiveRead = null;
+        if ($restore !== null) {
+            $definitions = $restore['source_definitions_sha256'] ?? null;
+            $archiveRead = ['debtor_id' => 'a530000000000002', 'order_id' => 'cd00000000000010', 'outstanding' => '40'];
+            $expectedRead = ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only',
+                'role_boundary' => true, 'archived_order' => $archiveRead];
+            $projection = $capture['projection_sha256'];
+            if (!self::isDigest($definitions) || ($restore['restored_definitions_sha256'] ?? null) !== $definitions
+                || ($restore['post_resume'] ?? null) !== $expectedRead
+                || ($input['journey_restore']['legacy_projection'] ?? null) !== [
+                    'source_sha256' => $projection, 'restored_sha256' => $projection, 'reconciled_sha256' => $projection,
+                ]) {
+                return null;
+            }
+        }
+        $observation = $observed['rehearsal_observation'];
+        $artifact = $observation['artifact_sha256'];
+        $prior = $observed['prior_revision_evidence'];
+        $blocked = $observed['journey_evidence']['status'] === 'blocked';
+        $verifiedRestore = $observed['journey_evidence']['restored'];
+        $priorAvailable = $verifiedRestore !== null && $prior['state'] === 'verified';
+        $pin = match (true) {
+            $artifact === null => 'unavailable',
+            $fixtureArtifact === null => 'not_supplied',
+            hash_equals($fixtureArtifact, $artifact) => 'matched',
+            default => 'mismatch',
+        };
+        $events = $observation['events'];
+        $elapsed = static fn (string $start, string $finish): float =>
+            ($events[$finish]['elapsed_us'] - $events[$start]['elapsed_us']) / 1000;
+        return [
+            'format' => self::CANDIDATE_ACCEPTANCE_FORMAT, 'scope' => 'disposable_fixture',
+            'provenance' => 'unverified_operator_input', 'status' => $blocked ? 'blocked' : (
+                $priorAvailable && $pin === 'matched' ? 'fixture_observed' : 'partial'),
+            'candidate' => $observed['candidate'], 'prior' => $prior,
+            'observation_id' => $observation['id'], 'receipt_sha256' => $observation['receipt_sha256'],
+            'artifact' => ['sha256' => $artifact, 'pin' => $pin,
+                'fixture_signature' => $verifiedRestore === null ? 'unavailable' : 'verified_in_fixture'],
+            'runtime' => ['php' => $php, 'database' => $engine === null ? null : [
+                'family' => $engine['family'], 'version' => $engine['version'],
+            ]],
+            'gates' => [
+                'installation' => $observed['checks']['installation']['state'],
+                'ordinary_authenticated_workflow' => $observed['checks']['installed_workflow']['state'],
+                'legacy_upgrade_reconciliation' => $opening === null ? 'unavailable' : 'fixture_verified',
+                'signed_restore_and_continuation' => $verifiedRestore === null ? 'unavailable' : 'fixture_verified',
+                'prior_code' => $priorAvailable ? 'fixture_verified' : 'unavailable',
+                'cleanup' => $observed['cleanup'],
+                'hosted_ci' => 'not_attested',
+                'target' => 'not_attempted',
+            ],
+            'rollback_check' => $observed['checks']['installed_rollback'],
+            'ledger' => ['opening' => $opening, 'capture' => $capture],
+            'restored' => $verifiedRestore === null ? null : [
+                'definitions_sha256' => $definitions, 'snapshot_sha256' => $verifiedRestore['restored_snapshot_sha256'],
+                'tables' => $rollback['tables'], 'triggers' => $rollback['triggers'], 'rows_compared' => $rollback['rows_compared'],
+                'journal_sha256' => $verifiedRestore['journal_sha256'], 'recovery' => $rollback['recovery'],
+                'post_resume_archive' => $archiveRead,
+            ],
+            'fixture_measurements' => [
+                'elapsed_ms' => $observed['elapsed_ms'],
+                'backup_step_ms' => $verifiedRestore === null ? null : $rollback['backup_ms'],
+                'restore_step_ms' => $verifiedRestore === null ? null : $rollback['restore_ms'],
+                'recovery_through_checks_ms' => $verifiedRestore === null ? null : $elapsed('recovery_started', 'reconciled'),
+                'cleanup_ms' => $elapsed('cleanup_started', 'cleanup_finished'),
+            ],
+        ];
+    }
+
+    private static function candidateLedger(mixed $phase): ?array
+    {
+        if (!is_array($phase) || !self::isDigest($phase['legacy_sha256'] ?? null)
+            || !self::isDigest($phase['projection_sha256'] ?? null)) {
+            return null;
+        }
+        $totals = [];
+        foreach (['active', 'assigned', 'unassigned', 'ledger', 'archived', 'ledger_assigned', 'ledger_unassigned'] as $name) {
+            $tuple = $phase['retained'][$name] ?? null;
+            if (in_array($name, ['active', 'assigned', 'unassigned'], true)) {
+                $row = $phase['global'][$name] ?? null;
+                $tuple = is_array($row) ? [$row['orders'] ?? null, $row['booked'] ?? null,
+                    $row['paid'] ?? null, $row['outstanding'] ?? null] : null;
+            }
+            if (!is_array($tuple) || !array_is_list($tuple) || count($tuple) !== 4
+                || !is_int($tuple[0]) || $tuple[0] < 0 || $tuple[0] > 100000) {
+                return null;
+            }
+            foreach (array_slice($tuple, 1) as $amount) {
+                if (!is_string($amount) || preg_match('/\A(?:0|[1-9][0-9]{0,25})\z/', $amount) !== 1) {
+                    return null;
+                }
+            }
+            if ($tuple[1] !== self::addFixtureDecimals($tuple[2], $tuple[3])) {
+                return null;
+            }
+            $totals[$name] = $tuple;
+        }
+        foreach ([['active', 'assigned', 'unassigned'], ['ledger', 'active', 'archived'],
+            ['ledger', 'ledger_assigned', 'ledger_unassigned']] as [$total, $left, $right]) {
+            [$a, $b] = [$totals[$left], $totals[$right]];
+            if ($totals[$total] !== [$a[0] + $b[0], self::addFixtureDecimals($a[1], $b[1]),
+                self::addFixtureDecimals($a[2], $b[2]), self::addFixtureDecimals($a[3], $b[3])]) {
+                return null;
+            }
+        }
+        return ['totals' => $totals, 'legacy_sha256' => $phase['legacy_sha256'], 'projection_sha256' => $phase['projection_sha256']];
+    }
+
+    /** The fixture ledger includes unsigned sums larger than PHP_INT_MAX. */
+    private static function addFixtureDecimals(string $left, string $right): string
+    {
+        $width = max(strlen($left), strlen($right));
+        $left = str_pad($left, $width, '0', STR_PAD_LEFT);
+        $right = str_pad($right, $width, '0', STR_PAD_LEFT);
+        $sum = '';
+        $carry = 0;
+        for ($i = $width - 1; $i >= 0; --$i) {
+            $digit = (int) $left[$i] + (int) $right[$i] + $carry;
+            $sum = ($digit % 10) . $sum;
+            $carry = intdiv($digit, 10);
+        }
+        return ($carry === 0 ? '' : '1') . $sum;
     }
 
     private static function stagingObservation(array $input): ?array

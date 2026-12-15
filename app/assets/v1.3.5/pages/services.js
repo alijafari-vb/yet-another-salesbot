@@ -66,7 +66,7 @@ export async function services(view) {
                     <button type="button" class="btn btn-ghost">بازنشانی فیلترها</button>
                 </div>
                 <div class="services-results-head" role="status" aria-atomic="true">
-                    <span id="services-results-label" dir="rtl">در حال دریافت اشتراک‌ها…</span>
+                    <span id="services-results-label" dir="rtl" tabindex="-1">در حال دریافت اشتراک‌ها…</span>
                     <span id="services-count" dir="rtl" hidden></span>
                 </div>
                 <div id="services-list" class="services-list" aria-busy="true">
@@ -369,8 +369,14 @@ export async function services(view) {
         applySearch();
         $search.focus();
     });
-    $prev.addEventListener('click', () => { if (page > 1) { page--; load(); } });
-    $next.addEventListener('click', () => { if (page < totalPages) { page++; load(); } });
+    function movePage(nextPage, control) {
+        if (nextPage < 1 || nextPage > totalPages) return;
+        if (document.activeElement === control) view.querySelector('#services-results-label').focus();
+        page = nextPage;
+        load();
+    }
+    $prev.addEventListener('click', () => movePage(page - 1, $prev));
+    $next.addEventListener('click', () => movePage(page + 1, $next));
 
     load();
     return () => { disposed = true; ++requestSeq; cancelPendingSearch(); };

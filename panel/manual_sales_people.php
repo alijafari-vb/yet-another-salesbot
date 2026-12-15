@@ -557,8 +557,8 @@ $title = match (true) {
                 <?php if ($retainedSubscriptions === []): ?><p>در این صفحه سابقهٔ اشتراکی وجود ندارد.</p><?php else: ?>
                     <ul><?php foreach (array_slice($retainedSubscriptions, 0, $size) as $reference): ?>
                         <li><bdi><?= $e($reference['subscription_id']) ?></bdi>
-                            <?php if ($reference['source_exists']): ?>
-                                · <bdi><?= $e($reference['username']) ?></bdi>
+                            <?php if ($reference['source_exists'] && ManualSales::validId($reference['subscription_id'])): ?>
+                                · <a href="<?= $e($legacy(['subscription' => $reference['subscription_id'], 'from_person' => $personId])) ?>"><bdi><?= $e($reference['username']) ?></bdi></a>
                                 <?php if ($reference['is_current_owner']): ?> · شخص فعلی همین پرونده است
                                 <?php elseif (ManualSales::validId($reference['current_owner_id'] ?? '')): ?>
                                     · شخص فعلی <a href="<?= $e($url(['person' => $reference['current_owner_id']] + $directoryArgs)) ?>"><bdi><?= $e($reference['current_owner_id']) ?></bdi></a>

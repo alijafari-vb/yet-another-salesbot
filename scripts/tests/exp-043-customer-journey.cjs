@@ -29,6 +29,7 @@ const defaults = {
     checkout_confirm: { checkout: { checkout_id: 'accepted-checkout', external_amount: 52000 } },
     checkout_cancel: {},
     crypto_cancel_invoice: {},
+    crypto_currencies: { currencies: [] },
     payment_methods: { methods: [{ id: 'carttocart', label: 'کارت آزمایشی' }, { id: 'rialit', label: 'درگاه آزمایشی' }] },
     payment_init: { kind: 'manual', order_id: paymentId, amount: 52000 },
 };
@@ -296,6 +297,24 @@ async function recovery(browser, origin) {
     }, servicePath);
 }
 
+async function emptyPaymentMethods(browser, origin) {
+    await fixture(browser, origin, { purchase: { status: 200, json: pay }, payment_methods: ok({ methods: [] }) },
+        async (page, trace) => {
+            await page.locator('[data-id="fx-a"]').press('Enter');
+            await page.locator('#do-purchase').press('Enter');
+            await confirm(page, 1);
+            const methods = page.locator('#inline-pay-list');
+            await methods.getByRole('heading', { name: 'روش پرداختی فعال نیست' }).waitFor();
+            assert.equal(await methods.getAttribute('aria-busy'), 'false');
+            assert.equal(byAction(trace, 'payment_init').length, 0);
+            await methods.getByRole('link', { name: 'پیگیری پرداخت‌ها' }).press('Enter');
+            const title = page.getByRole('heading', { name: 'پیگیری پرداخت‌ها' });
+            await title.waitFor();
+            assert.equal(await title.evaluate(node => node === document.activeElement), true);
+            assert.equal(byAction(trace, 'purchase').length, 1);
+        });
+}
+
 async function readEvidence(browser, origin) {
     let invoices = 0;
     await fixture(browser, origin, { invoices: () => ++invoices === 1 ? refusal(503) : ok({ items: [], total: 0 }) }, async (page, trace) => {
@@ -343,9 +362,10 @@ async function testCustomerJourney(browser, origin, baseline = false) {
     if (!baseline) {
         await recovery(browser, origin);
         await readEvidence(browser, origin);
+        await emptyPaymentMethods(browser, origin);
         await searchRace(browser, origin);
         console.log('EXP-043 passed purchase and renewal recovery, strict wire trace, four layouts and delayed-list isolation.');
     }
 }
 
-module.exports = { testCustomerJourney, fixture, byAction, hold, ok, refusal };
+module.exports = { testCustomerJourney, fixture, byAction, hold, ok, refusal, confirm, pay, servicePath };

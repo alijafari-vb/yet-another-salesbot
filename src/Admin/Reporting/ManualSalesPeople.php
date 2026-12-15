@@ -312,21 +312,38 @@ final class ManualSalesPeople
         return $row === false ? null : $row + ['ledger' => ManualSales::orderLedger($row)];
     }
 
-    /** Receipt and price events remain attached to the exact historical order. */
+    /** Read the debtor order and its bounded journal in the same statement snapshot. */
     public static function dossierOrderHistory(PDO $pdo, string $personId, string $orderId, int $page = 0): ?array
     {
-        $order = self::dossierOrder($pdo, $personId, $orderId);
-        if ($order === null) {
+        self::validateId($personId);
+        self::validateId($orderId);
+        $history = ManualSales::historyPageSql($page);
+        $rows = self::statement($pdo, 'SELECT ' . self::ORDER_FIELDS . ', h.revision AS event_revision,
+            h.actor_id AS event_actor_id, h.occurred_at AS event_occurred_at, h.action AS event_action,
+            CAST(h.amount AS CHAR) AS event_amount, h.reason AS event_reason,
+            CAST(h.old_amount AS CHAR) AS event_old_amount, CAST(h.new_amount AS CHAR) AS event_new_amount '
+            . self::DEBTORS . self::CURRENT_OWNER . " LEFT JOIN ($history) h ON 1=1
+            WHERE d.person_id=? AND d.order_id=? ORDER BY h.revision DESC, h.action ASC",
+            [$orderId, $orderId, $personId, $orderId])->fetchAll(PDO::FETCH_ASSOC);
+        if ($rows === []) {
             return null;
         }
-        $events = ManualSales::history($pdo, $orderId, $page);
-        $rows = array_slice($events, 0, 8);
-        foreach ($rows as &$event) {
-            foreach (['amount', 'old_amount', 'new_amount'] as $field) {
-                $event[$field] = $event[$field] === null ? null : (string) $event[$field];
+        $order = $rows[0];
+        $fields = ['revision', 'actor_id', 'occurred_at', 'action', 'amount', 'reason', 'old_amount', 'new_amount'];
+        foreach ($fields as $field) {
+            unset($order['event_' . $field]);
+        }
+        $events = [];
+        if ($rows[0]['event_revision'] !== null) {
+            foreach (array_slice($rows, 0, 8) as $row) {
+                $event = [];
+                foreach ($fields as $field) {
+                    $event[$field] = $row['event_' . $field];
+                }
+                $events[] = $event;
             }
         }
-        return ['order' => $order, 'events' => $rows, 'more' => count($events) > 8];
+        return ['order' => $order + ['ledger' => ManualSales::orderLedger($order)], 'events' => $events, 'more' => count($rows) > 8];
     }
 
     /** Display evidence for an exact proposed assignment. The writer rechecks identity under lock. */

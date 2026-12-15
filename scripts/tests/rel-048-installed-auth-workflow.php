@@ -165,7 +165,7 @@ function rel048JourneySessions(string $work): array
     return json_decode(file_get_contents($path, false, null, 0, 2048), true, 6, JSON_THROW_ON_ERROR);
 }
 
-function rel048VerifyJourneySessions(string $origin, string $key, PDO $pdo, string $work): array
+function rel048VerifyJourneySessions(string $origin, string $key, PDO $pdo, string $work, bool $afterResume = false): array
 {
     $saved = rel048JourneySessions($work);
     $lookup = $pdo->prepare('SELECT user_id,expires_at FROM miniapp_session WHERE token_hash=UNHEX(?)');
@@ -193,7 +193,18 @@ function rel048VerifyJourneySessions(string $origin, string $key, PDO $pdo, stri
     [$status, $html] = $http->request($people . '?person=' . rawurlencode($owner));
     rel046Check($status === 200 && str_contains($html, 'Fixture owner') && $http->sessionCookie() !== $saved['source_cookie']
         && rel048Effects($pdo, $work) === $before, 'rollback_journey_restored_admin');
-    return ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only', 'role_boundary' => true];
+    $proof = ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only', 'role_boundary' => true];
+    if ($afterResume) {
+        require_once __DIR__ . '/rel-053-v1-journey.php';
+        [$status, $html] = $http->request("$people?person=" . REL053_DEBTOR . '&order=' . REL053_ARCHIVE_ORDER . '&ledger=retained');
+        rel046Check($status === 200 && str_contains($html, '<bdi>' . REL053_DEBTOR . '</bdi>')
+            && str_contains($html, '<bdi>' . REL053_ARCHIVE_ORDER . '</bdi>')
+            && str_contains($html, 'ماندهٔ بایگانی</dt><dd><bdi dir="ltr">۴۰</bdi>')
+            && str_contains($html, 'id="archive-history"') && rel048Effects($pdo, $work) === $before,
+            'rollback_acceptance_archived_order');
+        $proof['archived_order'] = ['debtor_id' => REL053_DEBTOR, 'order_id' => REL053_ARCHIVE_ORDER, 'outstanding' => '40'];
+    }
+    return $proof;
 }
 
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {

@@ -1047,6 +1047,7 @@ export async function buy(view) {
             $list.querySelectorAll('button').forEach(button => { button.disabled = flag; });
         };
         let methods = [];
+        $list.setAttribute('aria-busy', 'true');
         try {
             const r = await call('payment_methods');
             if (!Array.isArray(r?.obj?.methods)) throw new Error('روش‌های پرداخت دریافت نشد.');
@@ -1054,6 +1055,8 @@ export async function buy(view) {
         } catch (err) {
             showReadError($list, err, () => renderInlinePayment(host, pay, markPending));
             return;
+        } finally {
+            if (current()) $list.setAttribute('aria-busy', 'false');
         }
         if (!current()) return;
 
@@ -1061,8 +1064,12 @@ export async function buy(view) {
             $inline.querySelector('#inline-pay-list').innerHTML = `
                 <div class="empty">
                     ${icon('info', 'class="ico ico-xxl ico-muted"')}
-                    <h3>روش پرداختی فعال نیست</h3>
-                    <p class="muted">برای فعال‌سازی روش‌های پرداخت، با ادمین در تماس باشید.</p>
+                    <div role="status"><h3>روش پرداختی فعال نیست</h3>
+                    <p class="muted">اگر پرداختی را آغاز کرده‌اید، وضعیت همان پرداخت را از بخش پیگیری ببینید.</p></div>
+                    <div class="journey-links">
+                        <a href="#/account?payments=1" class="btn btn-ghost">پیگیری پرداخت‌ها</a>
+                        <a href="#/tickets" class="btn btn-ghost">پشتیبانی</a>
+                    </div>
                 </div>`;
             return;
         }

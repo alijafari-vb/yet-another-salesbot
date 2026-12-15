@@ -113,13 +113,21 @@ async function automated(browser, origin, flow, layout) {
     await scenario(browser, origin, { initial: report(flow, initial, 'automated', 'hash'), layout, handle(action, set) {
         set(report(flow, 'AwaitingHash', 'automated', 'hash'));
         return ok({ kind: 'hash_submitted', receipt_required: false, hash });
-    } }, async ({ page, writes, set }) => {
+    } }, async ({ page, writes, set, reads }) => {
         await page.reload();
         await page.locator('[data-resume-crypto]').press('Enter');
         await page.locator('#hash-input').fill(hash);
         await page.locator('#hash-submit').press('Enter');
         await page.locator('#watch-subtitle').waitFor();
         assert.equal(await page.locator('#crypto-receipt-pick').count(), 0);
+        await page.getByText('وضعیت همین تراکنش را بررسی کنید.').waitFor();
+        const beforeCheck = reads();
+        const statusRead = page.waitForResponse(response => new URL(response.url()).searchParams.get('actions') === 'payment_status');
+        await page.getByRole('button', { name: 'بررسی وضعیت' }).press('Enter');
+        await statusRead;
+        assert.equal(reads() - beforeCheck, 1, 'An explicit status-only check performs exactly one GET before the timer expires');
+        await page.waitForFunction(() => document.querySelector('#watch-check')?.getAttribute('aria-busy') === null);
+        assert.equal(await page.locator('#watch-check').evaluate(node => node === document.activeElement), true);
         set(report(flow, 'paid', 'automated', null, { crypto_delivery_pending: true }));
         await page.reload();
         await page.locator('#watch-subtitle').waitFor();

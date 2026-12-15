@@ -135,7 +135,7 @@ final class ManualSales
         };
         $params = [$subscription];
         if ($panel !== null) {
-            $criteria .= ' AND BINARY m.panel_code=? AND BINARY m.panel_name=?';
+            $criteria .= " AND BINARY m.panel_code=? AND BINARY m.panel_name=? AND m.id REGEXP '^[0-9a-f]{16}$'";
             array_push($params, $panel['code'], $panel['name']);
         }
         $window = $limit + 1;
@@ -534,15 +534,21 @@ final class ManualSales
 
     public static function history(PDO $pdo, string $id, int $page = 0): array
     {
+        $query = $pdo->prepare(self::historyPageSql($page));
+        $query->execute([$id, $id]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** The two positional parameters bind the same immutable order ID. */
+    public static function historyPageSql(int $page): string
+    {
         $offset = self::offset($page);
-        $query = $pdo->prepare("SELECT revision, actor_id, occurred_at, action, amount, reason, old_amount, new_amount FROM (
+        return "SELECT revision, actor_id, occurred_at, action, amount, reason, old_amount, new_amount FROM (
             SELECT revision, actor_id, occurred_at, action, amount, reason, NULL AS old_amount, NULL AS new_amount
                 FROM admin_manual_sale_payment WHERE sale_id=?
             UNION ALL
             SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS DECIMAL(20,0))-CAST(old_amount AS DECIMAL(20,0)), reason, old_amount, new_amount
                 FROM admin_manual_sale_price WHERE sale_id=?
-            ) events ORDER BY revision DESC, action ASC LIMIT 9 OFFSET $offset");
-        $query->execute([$id, $id]);
-        return $query->fetchAll(PDO::FETCH_ASSOC);
+            ) events ORDER BY revision DESC, action ASC LIMIT 9 OFFSET $offset";
     }
 }
