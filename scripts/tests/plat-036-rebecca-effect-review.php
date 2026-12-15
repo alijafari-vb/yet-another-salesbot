@@ -119,6 +119,8 @@ try {
         $history['people']['debtor'], $history['review']['effects']['manual_payment']['counts']],
         ['historical', CLAIM_AMOUNT, '105', $people['current'], $people['debtor'], ['received' => 1, 'reversed' => 1]],
         'Historical amount, payment records and independent people survive absence of claim');
+    inventorySame([$history['review']['order_ledger']['paid'], $history['review']['order_ledger']['outstanding'], $invoice['review']['order_ledger']],
+        [CLAIM_AMOUNT, '0', null], 'Exact local financial evidence and bot effect review remain independently scoped');
     $localAccount = Review::page($pdo, 'main', account: EFFECT_HISTORICAL_ID);
     inventorySame([$localAccount['rows'], $localAccount['review']['state'], $localAccount['review']['provider_id'],
         array_column($localAccount['review']['orders']['rows'], 'reference')],
@@ -145,6 +147,7 @@ try {
         $orphan = Review::page($pdo, 'main', reference: EFFECT_HISTORICAL_ORDER);
         inventorySame([$orphan['order']['amount'], $orphan['people']['current'], $orphan['people']['debtor'], $orphan['review']['local_links']],
             [CLAIM_AMOUNT, null, $people['debtor'], []], 'Missing subscription preserves the recorded debtor and omits the unavailable legacy order route');
+        inventorySame($orphan['review']['order_ledger'], $history['review']['order_ledger'], 'Orphan financial evidence survives without inferring an owner');
         $pdo->exec('ROLLBACK TO SAVEPOINT missing_subscription');
         $pdo->prepare("UPDATE rebecca_account_claim SET alias='different-alias', username='different-alias' WHERE owner_id=?")
             ->execute([INVENTORY_LOCAL]);
