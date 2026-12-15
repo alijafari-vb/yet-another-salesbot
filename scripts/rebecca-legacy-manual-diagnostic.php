@@ -200,7 +200,7 @@ function legacyManualDeliveryReply(array $reply, string $name, ?string $expected
         $status === 404 && is_string($detail) && strtolower($detail) === 'not found' => 'generic_route_not_found',
         $status === 404 => 'unrecognized_not_found',
         $status === 405 => 'method_not_allowed',
-        $status === 409 && $detail === 'Username has been reassigned. Use the user ID.' => 'username_reassigned',
+        Rebecca::isUsernameReassigned($status, $body) => 'username_reassigned',
         $status === 409 => 'unclassified_conflict',
         in_array($status, [400, 422], true) => 'request_rejected',
         $status !== 200 => 'unexpected_status',

@@ -537,6 +537,13 @@ final class Rebecca
             ? $id : null;
     }
 
+    /** Rebecca's legacy-name endpoint directs callers to the stable ID after a reassignment. */
+    public static function isUsernameReassigned(?int $status, mixed $body): bool
+    {
+        return $status === 409 && $body instanceof stdClass
+            && get_object_vars($body) === ['detail' => 'Username has been reassigned. Use the user ID.'];
+    }
+
     public static function rebeccaGetUserById(string $namePanel, mixed $id, ?array $localPanel = null): array
     {
         if (!is_string($id) || self::canonicalUserId($id) === null) {

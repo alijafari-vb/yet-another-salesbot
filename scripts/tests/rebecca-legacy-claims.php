@@ -92,7 +92,6 @@ try {
         $pdo->query("SELECT * FROM $table ORDER BY $id")->fetchAll(PDO::FETCH_ASSOC);
     $invoice = static fn (): array => $pdo->query("SELECT * FROM invoice WHERE id_invoice='A-legacy'")->fetch(PDO::FETCH_ASSOC);
     $openingInvoices = $snapshot('invoice', 'id_invoice');
-    $openingSales = $snapshot('admin_manual_sale', 'id');
     $claims = Claims::forInvoice($pdo, $invoice());
     requireFixture($claims !== null, 'Existing empty claim table must activate the real V1 guard.');
     try {
@@ -112,8 +111,34 @@ try {
         'Read-only plan changed installed rows.');
     $run('--legacy-apply=' . str_repeat('0', 64), 3, 'plan_changed');
 
-    $fixture->set(array_replace($routes, ['/api/users/by-id/44' =>
-        [200, json_encode($remote('44', 'second-legacy', $c), JSON_THROW_ON_ERROR)]]));
+    $normalPlan = $plan;
+    $aliasPath = '/api/user/invoice-legacy';
+    $linkedPath = '/api/users/by-id/9007199254740993';
+    $routes[$aliasPath] = [409, '{"detail":"Username has been reassigned. Use the user ID."}'];
+    $fixture->set($routes);
+    requireFixture($run('--legacy-plan', 3, 'blocked')['reasons'] === ['provider_read_failed' => 1],
+        'An alias conflict alone must not migrate an invoice.');
+
+    $pdo->exec("UPDATE admin_manual_subscription SET provider_id='9007199254740993' WHERE id='2222222222222222'");
+    $pdo->exec("INSERT INTO admin_manual_sale
+        (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at)
+        VALUES ('2222222222222222','2222222222222222','101','legacy','Legacy Rebecca','invoice-legacy',5,30,123,0,'delivered',1000,1000)");
+    $openingSales = $snapshot('admin_manual_sale', 'id');
+    $openingManual = $snapshot('admin_manual_subscription', 'id');
+    $fixture->set(array_replace($routes, [$aliasPath => [409, '{"detail":"Other conflict"}']]));
+    $fixture->clearCalls();
+    requireFixture($run('--legacy-plan', 3, 'blocked')['reasons'] === ['provider_read_failed' => 1]
+        && !in_array(['GET', $linkedPath], $fixture->calls(), true),
+        'An unrecognized provider response must not trigger the linked delivery path.');
+
+    $fixture->set($routes);
+    $plan = $run('--legacy-plan', 5, 'ready');
+    requireFixture($plan['outcomes'] === $normalPlan['outcomes'] && $plan['digest'] !== $normalPlan['digest'],
+        'The verified delivery must be included in the migration plan evidence.');
+    $run('--legacy-apply=' . $normalPlan['digest'], 3, 'plan_changed');
+
+    $fixture->set(array_replace($routes, [$linkedPath =>
+        [200, json_encode($remote('9007199254740993', 'invoice-legacy', $c), JSON_THROW_ON_ERROR)]]));
     $blocked = $run('--legacy-apply=' . $plan['digest'], 3, 'blocked');
     requireFixture($blocked['reasons'] === ['historical_credential_conflict' => 1], 'A changed provider credential must block the whole batch.');
     requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [], 'Rejected batch wrote a claim.');
@@ -134,10 +159,12 @@ try {
     requireFixture($applied['migrated'] === 3, 'The intended claims were not migrated.');
     requireFixture($run('--legacy-plan', 0, 'covered')['outcomes']['confirmed'] === 3, 'Post-migration coverage check failed.');
     $run('--legacy-apply=' . $plan['digest'], 3, 'plan_changed');
+    $fixture->clearCalls();
     $evidence = $claims->invoiceEvidence($invoice());
     $presented = $claims->presentationUser($invoice());
     requireFixture($evidence['actor'] === '101' && $evidence['id'] === '9007199254740993'
-        && $presented['panel_user_id'] === $evidence['id'], 'Runtime failed to resolve the migrated invoice exactly.');
+        && $presented['panel_user_id'] === $evidence['id'] && $fixture->calls() === [['GET', $linkedPath]],
+        'Runtime failed to resolve the migrated invoice by ID without the ambiguous alias.');
     $manual = $snapshot('admin_manual_subscription', 'id')[0];
     requireFixture(Claims::forPanel($pdo, $panel)->manualEvidence($manual)['id'] === '45', 'Runtime could not resolve the manual owner.');
     requireFixture($claims->presentationIds([$invoice()]) === ['A-legacy' => '9007199254740993'], 'Listing cannot show the exact migrated ID.');
@@ -148,7 +175,8 @@ try {
         $row['user_info'] = $openingInvoices[$index]['user_info'];
     }
     unset($row);
-    requireFixture($closingInvoices === $openingInvoices && $snapshot('admin_manual_sale', 'id') === $openingSales,
+    requireFixture($closingInvoices === $openingInvoices && $snapshot('admin_manual_sale', 'id') === $openingSales
+        && $snapshot('admin_manual_subscription', 'id') === $openingManual,
         'Migration changed financial, historical or other unrelated invoice data.');
 
     $save->execute(['Z-name-only', 'name-only', 'active', '{"panel_user_id":"46"}']);

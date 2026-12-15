@@ -798,24 +798,30 @@ final class RebeccaAccountClaims
         if ($credential === null || isset($cache['_rebecca_invoice_binding'])) {
             throw new InvalidArgumentException('historical_credential_missing');
         }
-        $inferredId = $id === null;
-        if ($inferredId) {
+        $needsCreationProof = $id === null;
+        $delivery = null;
+        if ($needsCreationProof) {
             $lookup = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
-            if (($failure = self::legacyReadFailure($lookup)) !== null) {
-                throw new InvalidArgumentException($failure);
-            }
-            $body = $lookup['body'];
-            if (($body->username ?? null) !== $name) {
-                throw new InvalidArgumentException('provider_account_name_mismatch');
-            }
-            $id = Rebecca::canonicalUserId($body->id ?? null);
-            if ($id === null) {
-                throw new InvalidArgumentException('provider_identity_unverified');
+            if ($invoice && Rebecca::isUsernameReassigned($lookup['code'], $lookup['body'])) {
+                $delivery = $this->legacyLinkedDelivery($owner, $name);
+                $id = $delivery['provider_id'];
+            } else {
+                if (($failure = self::legacyReadFailure($lookup)) !== null) {
+                    throw new InvalidArgumentException($failure);
+                }
+                $body = $lookup['body'];
+                if (($body->username ?? null) !== $name) {
+                    throw new InvalidArgumentException('provider_account_name_mismatch');
+                }
+                $id = Rebecca::canonicalUserId($body->id ?? null);
+                if ($id === null) {
+                    throw new InvalidArgumentException('provider_identity_unverified');
+                }
             }
         }
         $live = $this->legacyLiveAccount($id, $name, $invoice);
         $created = $live['created_at'] ?? null;
-        if ($inferredId) {
+        if ($needsCreationProof) {
             $localTime = (string) $row[$invoice ? 'time_sell' : 'created_at'];
             $remoteTime = is_string($created) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})?\z/', $created)
                 ? strtotime($created . (preg_match('/(?:Z|[+-][0-9]{2}:[0-9]{2})\z/', $created) ? '' : ' UTC')) : false;
@@ -838,8 +844,27 @@ final class RebeccaAccountClaims
             throw new InvalidArgumentException('existing_claim_conflict');
         }
         return ['state' => 'ready', 'id' => $id, 'proof' => $this->legacyProof($kind, $row, $id, $credential,
-            $inferredId ? $created : null),
+            $needsCreationProof ? $created : null, $delivery),
             'cache' => $cache];
+    }
+
+    private function legacyLinkedDelivery(string $invoice, string $name): array
+    {
+        $rows = self::query($this->pdo, "SELECT s.id AS subscription_id,s.provider_id,
+            (SELECT d.id FROM admin_manual_sale d WHERE d.subscription_id=s.id AND d.state='delivered'
+                ORDER BY d.id LIMIT 1) AS delivery_id
+            FROM admin_manual_subscription s
+            WHERE s.source_invoice=? AND BINARY s.source_invoice=? AND BINARY s.panel_code=?
+                AND BINARY s.panel_name=? AND BINARY s.username=? LIMIT 2",
+            [$invoice, $invoice, $this->panel['code_panel'], $this->panel['name_panel'], $name])->fetchAll(PDO::FETCH_ASSOC);
+        $row = $rows[0] ?? [];
+        $id = Rebecca::canonicalUserId($row['provider_id'] ?? null);
+        if (count($rows) !== 1 || $id === null || empty($row['delivery_id'])) {
+            throw new InvalidArgumentException('provider_read_failed');
+        }
+        ManualSubscriptionRename::assertIdle($this->pdo, $row['subscription_id']);
+        ManualSubscriptionRename::assertNoManualEffects($this->pdo, $row['subscription_id']);
+        return array_replace($row, ['provider_id' => $id]);
     }
 
     private function legacyLiveAccount(string $id, string $name, bool $invoice): array
@@ -868,12 +893,16 @@ final class RebeccaAccountClaims
         return preg_match('~/([A-Za-z0-9_-]{16,128})/?\z~D', $path, $parts) ? $parts[1] : null;
     }
 
-    private function legacyProof(string $kind, array $row, string $id, ?string $credential, ?string $created = null): string
+    private function legacyProof(string $kind, array $row, string $id, ?string $credential, ?string $created = null,
+        ?array $delivery = null): string
     {
         $owner = $kind === self::INVOICE
             ? [$row['id_invoice'], $row['id_user'], $row['Status'], $row['time_sell']] : [$row['id'], $row['created_at']];
-        return hash_hmac('sha256', serialize([$this->binding, $kind, $owner, $row['username'], $id, $credential, $created]),
-            $this->panel['api_key']);
+        $evidence = [$this->binding, $kind, $owner, $row['username'], $id, $credential, $created];
+        if ($delivery !== null) {
+            $evidence[] = $delivery;
+        }
+        return hash_hmac('sha256', serialize($evidence), $this->panel['api_key']);
     }
 
     /** CLI only, inside the batch transaction after a fresh reviewed observation and a writer pause. */
