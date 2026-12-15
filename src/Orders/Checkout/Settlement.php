@@ -81,7 +81,15 @@ final class Settlement
         return ['action' => 'resolved_credit', 'checkout' => $ck, 'code' => $reason, 'credited' => $paid];
     }
 
-    public static function gateFulfillment($runtimePdo, array $report, string $token, array $attempt = []): array
+    /**
+     * The optional internal purchase check may read and lock related rows on this PDO connection.
+     * It must not write, manage the transaction, or contact a provider. Only strict true permits settlement.
+     *
+     * @param (callable(PDO, array, array, array, string): mixed)|null $purchaseEligibility
+     */
+    public static function gateFulfillment(
+        $runtimePdo, array $report, string $token, array $attempt = [], ?callable $purchaseEligibility = null
+    ): array
     {
         $pdo = $runtimePdo;
         if (!self::isServicePayment($report)) {
@@ -98,7 +106,7 @@ final class Settlement
         $ck0 = null;
         $stage = null;
         try {
-            $ready = Store::installedTx($pdo, static function (PDO $pdo) use ($report, $attempt, $orderId, $token): array {
+            $ready = Store::installedTx($pdo, static function (PDO $pdo) use ($report, $attempt, $orderId, $token, $purchaseEligibility): array {
                 if (!Schema::ensureSchema($pdo)) {
                     return ['action' => 'error', 'checkout' => null, 'code' => 'checkout_schema_unavailable'];
                 }
@@ -114,7 +122,8 @@ final class Settlement
                 if ($checkout === null) {
                     return ['action' => 'legacy', 'checkout' => null, 'code' => 'legacy'];
                 }
-                return $stage === null ? self::settleCheckoutLocked($pdo, $checkout, $payment, $record, null)
+                $check = $operation === 'getconfigafterpay' ? $purchaseEligibility : null;
+                return $stage === null ? self::settleCheckoutLocked($pdo, $checkout, $payment, $record, null, $check)
                     : ['checkout' => $checkout, 'stage' => $stage];
             }, ['action' => 'error', 'checkout' => null, 'code' => 'fulfillment_schema_unavailable'], false, ['price']);
             $out = $ready;
@@ -158,6 +167,8 @@ final class Settlement
                     $claim->releaseInvoiceWriter($invoice, $lease);
                 }
             }
+        } catch (PurchaseEligibilityUnavailable $e) {
+            return ['action' => 'review', 'checkout' => $e->checkout, 'code' => 'checkout_purchase_eligibility_unverified'];
         } catch (Throwable $e) {
             \Faoxima\Orders\Checkout\Checkout::log('CHECKOUT_GATE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
             $review = $stage !== null || $e instanceof \InvalidArgumentException;
@@ -345,9 +356,10 @@ final class Settlement
         }, ['action' => 'error', 'checkout' => $checkout, 'code' => 'fulfillment_schema_unavailable'], false, ['price']);
     }
 
-    private static function settleCheckoutLocked(PDO $pdo, array $checkout, array $payment, array $record, ?array $stage): array
+    private static function settleCheckoutLocked(
+        PDO $pdo, array $checkout, array $payment, array $record, ?array $stage, ?callable $purchaseEligibility = null
+    ): array
     {
-        $now = time();
         $orderId = (string) $payment['id_order'];
         $userId = (string) $payment['id_user'];
         $ck = Checkout::lock($pdo, (string) $checkout['checkout_id'], $userId);
@@ -357,12 +369,24 @@ final class Settlement
         if ((string) $ck['op_key'] !== (string) $payment['id_invoice'] || (string) $ck['id_user'] !== $userId) {
             return ['action' => 'review', 'checkout' => $ck, 'code' => 'checkout_identity_changed'];
         }
+        if ($purchaseEligibility !== null) {
+            $phase = $record['state'] === 'claimed' ? 'fresh' : 'reconcile';
+            try {
+                $allowed = $purchaseEligibility($pdo, $payment, $ck, $record, $phase);
+            } catch (Throwable) {
+                throw new PurchaseEligibilityUnavailable($ck);
+            }
+            if ($allowed !== true || !$pdo->inTransaction() || (int) $record['lease_expires_at'] <= time()) {
+                throw new PurchaseEligibilityUnavailable($ck);
+            }
+        }
         if ($stage !== null && !self::sameRenewalFunding($pdo, $payment, $record, $ck, $stage)) {
             return ['action' => 'review', 'checkout' => $ck, 'code' => 'rebecca_checkout_funding_changed'];
         }
         if ($stage !== null) {
             $stage['claim']->requireInvoiceWriter($stage['invoice'], $stage['lease'], $stage['proof']);
         }
+        $now = time();
         $paid = (int) round((float) ($payment['price'] ?? 0));
         $wallet = (int) $ck['wallet_amount'];
         $status = (string) $ck['status'];
@@ -631,5 +655,14 @@ final class Settlement
     private static function refundLocked(PDO $pdo, array $payment, string $description): string
     {
         return \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, (string) $payment['id_order'], (string) $payment['id_user'], $payment['price'], $description, null);
+    }
+}
+
+/** @internal Carries the locked checkout through transaction rollback. */
+final class PurchaseEligibilityUnavailable extends RuntimeException
+{
+    public function __construct(public readonly array $checkout)
+    {
+        parent::__construct('checkout_purchase_eligibility_unverified');
     }
 }

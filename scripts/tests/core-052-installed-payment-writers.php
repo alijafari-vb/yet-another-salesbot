@@ -202,6 +202,55 @@ try {
         $admin->query('SELECT * FROM wallet_ledger ORDER BY id')->fetchAll(PDO::FETCH_ASSOC),
         $admin->query('SELECT * FROM crypto_verified_hashes ORDER BY tx_hash')->fetchAll(PDO::FETCH_ASSOC),
     ];
+    $eligibilityCases = [
+        'refusal' => ['confirmed', 300, 'claimed', false],
+        'unknown' => ['confirmed', 999999, 'reconciling', null],
+        'exception' => ['cancelled', 300, 'claimed', new RuntimeException('Related fixture data is unavailable.')],
+    ];
+    foreach ($eligibilityCases as $case => [$status, $wallet, $state, $decision]) {
+        $order = "checkout-eligibility-$case";
+        $seed('checkout', $order);
+        $admin->prepare('UPDATE checkout_order SET status=?, wallet_amount=?, final_price=external_amount+? WHERE payment_order_id=?')
+            ->execute([$status, $wallet, $wallet, $order]);
+        $admin->prepare('UPDATE payment_fulfillment SET state=? WHERE id_order=?')->execute([$state, $order]);
+        $payment = core052Report($admin, $order);
+        $record = Store::fetch($admin, $order);
+        $before = $snapshot();
+        $invocations = [];
+        $limited->ddl = $limited->dml = 0;
+        $result = CheckoutSettlement::gateFulfillment(
+            $limited, $payment, CORE052_TOKEN, purchaseEligibility: static function (
+                PDO $pdo, array $current, array $checkout, array $lease, string $phase
+            ) use ($limited, $decision, &$invocations): mixed {
+                $invocations[] = [$pdo === $limited && $pdo->inTransaction(), $current['id'], $checkout['payment_order_id'], $lease['id'], $phase];
+                if ($decision instanceof RuntimeException) {
+                    throw $decision;
+                }
+                return $decision;
+            }
+        );
+        core043Check($invocations === [[true, $payment['id'], $order, $record['id'], $state === 'claimed' ? 'fresh' : 'reconcile']]
+            && ($result['action'] ?? '') === 'review' && ($result['code'] ?? '') === 'checkout_purchase_eligibility_unverified'
+            && $result['checkout']['payment_order_id'] === $order && !$limited->inTransaction() && $limited->ddl === 0 && $limited->dml === 0
+            && $snapshot() === $before && Store::fetch($admin, $order) === $record,
+            "Purchase eligibility $case preserves the payment, checkout, lease and ledger.");
+    }
+
+    $order = 'checkout-eligibility-accepted';
+    $seed('checkout', $order);
+    $admin->prepare('UPDATE checkout_order SET wallet_amount=300, final_price=1600 WHERE payment_order_id=?')->execute([$order]);
+    $payment = core052Report($admin, $order);
+    $balanceBefore = (int) $admin->query("SELECT Balance FROM user WHERE id='101'")->fetchColumn();
+    $accept = static fn (PDO $pdo, array $current, array $checkout, array $record, string $phase): bool =>
+        $pdo->inTransaction() && $current['id_order'] === $checkout['payment_order_id'] && $phase === 'fresh';
+    $first = CheckoutSettlement::gateFulfillment($limited, $payment, CORE052_TOKEN, purchaseEligibility: $accept);
+    $replay = CheckoutSettlement::gateFulfillment($limited, $payment, CORE052_TOKEN);
+    core043Check(($first['code'] ?? '') === 'settled' && ($replay['code'] ?? '') === 'resumed'
+        && (int) $admin->query("SELECT Balance FROM user WHERE id='101'")->fetchColumn() === $balanceBefore - 300
+        && (int) $admin->query("SELECT COUNT(*) FROM wallet_ledger WHERE id_order='checkout-eligibility-accepted'
+            AND direction='debit' AND amount=300")->fetchColumn() === 1,
+        'An eligible purchase debits exactly once and the original call without a callback still resumes the checkout.');
+
     $before = $snapshot();
     $admin->exec('RENAME TABLE payment_fulfillment TO fixture_saved_fulfillment');
     $admin->exec('CREATE TABLE payment_fulfillment (id INT PRIMARY KEY) ENGINE=InnoDB');
