@@ -481,6 +481,19 @@ try {
             && $view['operational_evidence']['status'] === $expectedStage
             && !str_contains($output, 'SECRET_DIAGNOSTIC'), 'Independent signed evidence and manual target gates remain intact.');
     }
+    require_once __DIR__ . '/rel-051-recovery-observation.php';
+    [$boundAuth, $boundRollback] = rel051BoundReports($auth, $v5, $observationId, $now - 30);
+    releaseEvidenceWrite($planFile, json_encode(array_replace($opPacket, [
+        'authentication_report' => $boundAuth, 'rollback_report' => $boundRollback,
+    ]), JSON_THROW_ON_ERROR));
+    [$exit, $output, $error] = releaseEvidenceCli($work, 'release-readiness.php', [...$opArgs, '--require-bound-rehearsal'], [], $planFile);
+    $report = json_decode($output, true, 12, JSON_THROW_ON_ERROR);
+    $view = $report['operator_checklist'];
+    releaseEvidenceAssert($exit === 0 && $error === '' && $report['gates'] === $success['gates']
+        && $view['target'] === $checklist['target'] && $view['operational_evidence']['status'] === 'fixture_observed'
+        && $view['operational_evidence']['rehearsal_observations']['rollback']['artifact_sha256'] === str_repeat('6', 64)
+        && $view['operational_target']['artifact_and_revision_linkage']['status'] === 'unknown'
+        && !str_contains($output, 'SECRET_DIAGNOSTIC'), 'Bound fixture ZIP identity cannot substitute for independent target evidence.');
     foreach ([
         ['authentication' => null],
         ['profile' => 'installed_only'],

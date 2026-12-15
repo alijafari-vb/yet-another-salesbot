@@ -106,7 +106,8 @@ final class ReleaseReadiness
         return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed, $this->operationalEvidence);
     }
 
-    public function withOperationalEvidence(string $json, string $candidate, string $prior, string $id, string $since): self
+    public function withOperationalEvidence(string $json, string $candidate, string $prior, string $id, string $since,
+        bool $requireBound = false): self
     {
         $now = time();
         $earliest = self::utcSecond($since);
@@ -138,7 +139,7 @@ final class ReleaseReadiness
                 $rollbackPrior !== null && $rollbackPrior !== $prior => 'revision_mismatch',
             $times['started_at'] < $earliest => 'observation_outside_review_window',
             $times['finished_at'] > $now => 'observation_in_future',
-            default => null,
+            default => self::rehearsalBindingRejection($auth, $rollback, $times, $id, $requireBound),
         };
         $observed = ['scope' => 'disposable_fixture', 'provenance' => 'unverified_operator_input'];
         if ($rejection !== null) {
@@ -217,6 +218,118 @@ final class ReleaseReadiness
         return self::stagingObservation($receipt) ?? false;
     }
 
+    /** A format-stable integrity identifier, without signatures or target authority. */
+    public static function rehearsalReceiptDigest(array $receipt): string
+    {
+        unset($receipt['rehearsal_observation']['receipt_sha256']);
+        return hash('sha256', json_encode(self::orderedReceiptValue($receipt), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    }
+
+    private static function orderedReceiptValue(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        if (!array_is_list($value)) {
+            ksort($value, SORT_STRING);
+        }
+        return array_map(self::orderedReceiptValue(...), $value);
+    }
+
+    private static function observationMicroseconds(mixed $utc): ?int
+    {
+        if (!is_string($utc) || preg_match('/\A(.{19})\.([0-9]{6})Z\z/', $utc, $match) !== 1) {
+            return null;
+        }
+        $seconds = self::utcSecond($match[1] . 'Z');
+        return $seconds === null ? null : $seconds * 1_000_000 + (int) $match[2];
+    }
+
+    private static function rehearsalObservation(array $input, bool $isAuth, bool $phaseVerified): ?array
+    {
+        $observation = $input['rehearsal_observation'];
+        if (!is_array($observation) || ($observation['format'] ?? null) !== 'yasb-v1-rehearsal-observation-v1'
+            || !self::isObservationId($observation['id'] ?? null) || !is_array($observation['events'] ?? null)
+            || !self::isDigest($observation['receipt_sha256'] ?? null)) {
+            return null;
+        }
+        try {
+            if (!hash_equals(self::rehearsalReceiptDigest($input), $observation['receipt_sha256'])) {
+                return null;
+            }
+        } catch (\JsonException) {
+            return null;
+        }
+        $authHash = $observation['auth_receipt_sha256'] ?? null;
+        $artifact = $observation['artifact_sha256'] ?? null;
+        $events = $observation['events'];
+        $phases = $isAuth ? ['authenticated_verified'] : ['backup_started', 'backup_captured',
+            'interruption_detected', 'recovery_started', 'restore_verified', 'reconciled'];
+        $phaseNames = array_values(array_filter($phases, static fn (string $name): bool => array_key_exists($name, $events)));
+        $order = ['started', ...$phaseNames, 'cleanup_started', 'cleanup_finished', 'finished'];
+        if ($phaseNames !== array_slice($phases, 0, count($phaseNames)) || count($events) !== count($order)
+            || (($phaseNames === $phases) !== $phaseVerified)
+            || (in_array('backup_captured', $phaseNames, true) ? !self::isDigest($artifact) : $artifact !== null)
+            || ($authHash !== null && ($isAuth || !self::isDigest($authHash)))) {
+            return null;
+        }
+        $lastUtc = $lastTick = null;
+        $regressed = false;
+        $safe = [];
+        foreach ($order as $name) {
+            $event = $events[$name] ?? null;
+            $utc = self::observationMicroseconds($event['utc'] ?? null);
+            $tick = $event['elapsed_us'] ?? null;
+            if ($utc === null || !is_int($tick) || $tick < 0 || $tick > 900_000_000 || ($lastTick !== null && $tick < $lastTick)) {
+                return null;
+            }
+            $regressed = $regressed || ($lastUtc !== null && $utc < $lastUtc);
+            $safe[$name] = ['utc' => $event['utc'], 'elapsed_us' => $tick];
+            $lastUtc = $utc;
+            $lastTick = $tick;
+        }
+        $chronology = $regressed ? 'clock_regression' : 'ordered';
+        if (($observation['chronology'] ?? null) !== $chronology) {
+            return null;
+        }
+        return ['format' => $observation['format'], 'id' => $observation['id'], 'receipt_sha256' => $observation['receipt_sha256'],
+            'auth_receipt_sha256' => $authHash, 'artifact_sha256' => $artifact, 'chronology' => $chronology, 'events' => $safe];
+    }
+
+    private static function rehearsalBindingRejection(?array $auth, ?array $rollback, array $times, string $id, bool $required): ?string
+    {
+        $authBinding = $auth['rehearsal_observation'] ?? null;
+        $rollbackBinding = $rollback['rehearsal_observation'] ?? null;
+        if ($authBinding === null && $rollbackBinding === null) {
+            return $required ? 'rehearsal_binding_missing' : null;
+        }
+        if (($required || ($auth !== null && $rollback !== null)) && ($authBinding === null || $rollbackBinding === null)) {
+            return 'rehearsal_binding_missing';
+        }
+        if (count($times) > 2) {
+            return 'external_timings_with_bound_receipt';
+        }
+        foreach (array_filter([$authBinding, $rollbackBinding]) as $binding) {
+            if ($binding['id'] !== $id) {
+                return 'observation_id_mismatch';
+            }
+            if ($binding['chronology'] !== 'ordered') {
+                return 'rehearsal_clock_regression';
+            }
+            $start = self::observationMicroseconds($binding['events']['started']['utc']);
+            $finish = self::observationMicroseconds($binding['events']['finished']['utc']);
+            if (intdiv($start, 1_000_000) < $times['started_at'] || intdiv($finish, 1_000_000) > $times['finished_at']) {
+                return 'rehearsal_outside_observation_window';
+            }
+        }
+        if ($authBinding !== null && $rollbackBinding !== null
+            && ($rollbackBinding['auth_receipt_sha256'] !== $authBinding['receipt_sha256']
+                || $rollbackBinding['events']['started']['utc'] < $authBinding['events']['finished']['utc'])) {
+            return 'authentication_receipt_mismatch';
+        }
+        return null;
+    }
+
     private static function operationalSummary(string $candidate, string $prior, array $times, ?array $auth, ?array $rollback): array
     {
         $authObservations = $auth !== null && $auth['status'] === 'incomplete' && $auth['cleanup'] === 'complete'
@@ -239,7 +352,7 @@ final class ReleaseReadiness
         if ($rollbackObservations === null) {
             $times = array_intersect_key($times, array_flip(['started_at', 'finished_at']));
         }
-        return [
+        $summary = [
             'status' => $status, 'code' => $code ?? ($status === 'partial' ? 'missing_fixture_observations' : 'matched_fixture_observations'),
             'candidate' => $candidate, 'expected_prior_revision' => $prior,
             'timestamps_utc' => array_map(static fn (int $second): string => gmdate('Y-m-d\TH:i:s\Z', $second), $times),
@@ -261,6 +374,30 @@ final class ReleaseReadiness
                 'backup_step_ms' => $rollbackObservations['backup_ms'] ?? null, 'restore_step_ms' => $rollbackObservations['restore_ms'] ?? null,
             ],
         ];
+        $authBinding = $auth['rehearsal_observation'] ?? null;
+        $rollbackBinding = $rollback['rehearsal_observation'] ?? null;
+        if ($authBinding !== null || $rollbackBinding !== null) {
+            $summary['rehearsal_observations'] = ['authentication' => $authBinding, 'rollback' => $rollbackBinding];
+            $events = $rollbackBinding['events'] ?? [];
+            $summary['fixture_measurements'] += [
+                'backup_capture_start_to_interruption_seconds' => null, 'observed_recovery_duration_ms' => null,
+                'cleanup_duration_ms' => isset($events['cleanup_finished'])
+                    ? ($events['cleanup_finished']['elapsed_us'] - $events['cleanup_started']['elapsed_us']) / 1000 : null,
+            ];
+            if ($rollbackObservations !== null && isset($events['reconciled'])) {
+                $interruption = self::observationMicroseconds($events['interruption_detected']['utc']);
+                $summary['fixture_measurements']['backup_age_seconds'] =
+                    ($interruption - self::observationMicroseconds($events['backup_captured']['utc'])) / 1_000_000;
+                $summary['fixture_measurements']['backup_capture_start_to_interruption_seconds'] =
+                    ($interruption - self::observationMicroseconds($events['backup_started']['utc'])) / 1_000_000;
+                $summary['fixture_measurements']['observed_recovery_duration_seconds'] =
+                    (self::observationMicroseconds($events['reconciled']['utc'])
+                        - self::observationMicroseconds($events['recovery_started']['utc'])) / 1_000_000;
+                $summary['fixture_measurements']['observed_recovery_duration_ms'] =
+                    ($events['reconciled']['elapsed_us'] - $events['recovery_started']['elapsed_us']) / 1000;
+            }
+        }
+        return $summary;
     }
 
     private static function stagingObservation(array $input): ?array
@@ -386,6 +523,13 @@ final class ReleaseReadiness
             if ($states['installed_rollback']['state'] === 'unavailable') {
                 $observed['checks']['installed_rollback']['code'] = $checks['installed_rollback']['code'];
             }
+        }
+        if (array_key_exists('rehearsal_observation', $input)) {
+            if ((!$hasAuthentication && !$hasPriorEvidence)
+                || ($binding = self::rehearsalObservation($input, $hasAuthentication, ($authentication ?? $rollback) !== null)) === null) {
+                return null;
+            }
+            $observed['rehearsal_observation'] = $binding;
         }
         return $hasAuthentication ? $observed + ['authentication' => $authentication] : $observed;
     }
@@ -696,9 +840,9 @@ final class ReleaseReadiness
         return [$inventory, $reference];
     }
 
-    private static function isDigest(string $digest): bool
+    private static function isDigest(mixed $digest): bool
     {
-        return preg_match('/\A[0-9a-f]{64}\z/', $digest) === 1;
+        return is_string($digest) && preg_match('/\A[0-9a-f]{64}\z/', $digest) === 1;
     }
 
     private static function gate(string $status, string $next): array

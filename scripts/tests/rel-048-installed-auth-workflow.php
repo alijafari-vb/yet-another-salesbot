@@ -159,8 +159,9 @@ try {
     $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
     $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
         'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
+    $observationId = bin2hex(random_bytes(16));
     $run = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--authenticated-only',
-        '--schema=' . V1_AUTH_ANCHOR, '--candidate=' . trim($head['stdout'])], $root, $env, 110);
+        '--schema=' . V1_AUTH_ANCHOR, '--candidate=' . trim($head['stdout']), '--observation-id=' . $observationId], $root, $env, 110);
     echo $run['stdout'];
     $report = json_decode($run['stdout'], true, 20);
     rehearsalRequire($run['exit'] === 1 && ($report['status'] ?? null) === 'incomplete'
@@ -170,6 +171,13 @@ try {
         && ($report['authentication']['admin_session'] ?? null) === 'rotated_and_revoked'
         && $report['cleanup'] === ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 2],
         'authenticated_installed_fixture');
+    require_once "$root/src/bootstrap.php";
+    $observed = \Faoxima\Core\Release\ReleaseReadiness::inspect([], [], [])->withStagingRehearsal($run['stdout'])
+        ->toArray(true)['operator_checklist']['supplied_staging_rehearsal']['rehearsal_observation'] ?? null;
+    rehearsalRequire(($observed['id'] ?? null) === $observationId && $observed['artifact_sha256'] === null
+        && $observed['auth_receipt_sha256'] === null && $observed['chronology'] === 'ordered'
+        && array_keys($observed['events']) === ['started', 'authenticated_verified', 'cleanup_started', 'cleanup_finished', 'finished'],
+        'authenticated_observation_verified');
     exit(0);
 } catch (Throwable $failure) {
     $code = $failure instanceof RehearsalStop ? $failure->getMessage() : 'authenticated_fixture_error';

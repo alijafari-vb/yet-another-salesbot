@@ -22,7 +22,7 @@ Usage:
       --manifest FILE.json --signature FILE.sig --public-key FILE.pub --expect-archive SHA256
       [--operator-checklist [--maintenance-plan-stdin | --staging-rehearsal-stdin]]
   For an operational evidence packet, add to the offline evidence arguments:
-      --operator-checklist --operational-evidence-stdin
+      --operator-checklist --operational-evidence-stdin [--require-bound-rehearsal]
       --expect-candidate-commit SHA --expect-prior-commit SHA
       --expect-observation-id HEX32 --evidence-since YYYY-MM-DDTHH:MM:SSZ
 
@@ -36,6 +36,8 @@ Its observations remain unverified operator input and cannot change target gates
 --operational-evidence-stdin correlates disposable v4/v5 reports with independent
 commit, observation ID and time-window arguments. It adds a target checklist and
 displays fixture measurements separately from target RPO/RTO and authorization.
+--require-bound-rehearsal requires linked V4/V5 records with consistent recorded
+chronology, a bound fixture artifact digest where observed, and receipt linkage.
 
 Exit 0: offline evidence verified, manual review required.
 Exit 1: evidence missing, unverified, blocked or mismatched.
@@ -57,11 +59,16 @@ $inputs = [
 $evidence = ['source' => [], 'backup' => [], 'expected' => [], 'operational' => []];
 $valid = true;
 $checklist = false;
+$requireBound = false;
 $stdin = null;
 for ($index = 0; $index < count($arguments);) {
     $option = $arguments[$index++];
     if ($option === '--operator-checklist' && !$checklist) {
         $checklist = true;
+        continue;
+    }
+    if ($option === '--require-bound-rehearsal' && !$requireBound) {
+        $requireBound = true;
         continue;
     }
     if ($stdin === null && in_array($option, ['--maintenance-plan-stdin', '--staging-rehearsal-stdin', '--operational-evidence-stdin'], true)) {
@@ -81,6 +88,7 @@ for ($index = 0; $index < count($arguments);) {
     $evidence[$group][$field] = $value;
 }
 $valid = $valid && ($stdin === null || $checklist)
+    && (!$requireBound || $stdin === '--operational-evidence-stdin')
     && count($evidence['operational']) === ($stdin === '--operational-evidence-stdin' ? 4 : 0);
 $report = $valid
     ? ReleaseReadiness::inspect($evidence['source'], $evidence['backup'], $evidence['expected'])
@@ -96,7 +104,7 @@ if ($valid && $stdin !== null) {
     $report = match ($stdin) {
         '--maintenance-plan-stdin' => $report->withMaintenancePlan($json),
         '--staging-rehearsal-stdin' => $report->withStagingRehearsal($json),
-        '--operational-evidence-stdin' => $report->withOperationalEvidence($json, ...$evidence['operational']),
+        '--operational-evidence-stdin' => $report->withOperationalEvidence($json, ...($evidence['operational'] + ['requireBound' => $requireBound])),
     };
 }
 echo json_encode($report->toArray($checklist), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";

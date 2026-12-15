@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Core\Release\ReleaseReadiness;
 
-require dirname(__DIR__, 2) . '/src/bootstrap.php';
+require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
 
 function rel050Assert(bool $condition, string $test): void
 {
@@ -138,6 +138,10 @@ function rel050Validate(): void
         && $observed['fixture_measurements'] === ['backup_age_seconds' => 7, 'observed_recovery_duration_seconds' => 11,
             'rollback_elapsed_ms' => 10400, 'backup_step_ms' => 89.2, 'restore_step_ms' => 1214.8],
         'exact positive fixture measurements and units');
+    [$exit, $strict] = $run($packet, [...$args, '--require-bound-rehearsal']);
+    $strict = $strict['operator_checklist']['operational_evidence'];
+    rel050Assert($exit === 1 && $strict['status'] === 'blocked' && $strict['code'] === 'rehearsal_binding_missing'
+        && !isset($strict['fixture_measurements']), 'legacy measurements remain readable with their original contract only');
     foreach ($view['operational_target'] as $gate) {
         rel050Assert(in_array($gate['status'], ['unknown', 'not_recorded', 'not_attempted'], true), 'target input never promotes a gate');
     }
