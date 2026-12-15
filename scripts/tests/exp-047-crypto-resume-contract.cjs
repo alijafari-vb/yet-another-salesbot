@@ -16,7 +16,8 @@ function report(flow, payment_status, mode, action, changes = {}) {
     return { order_id: order, method, flow, payment_status, amount: 24000, read_only: false,
         operation_status: flow === 'recharge' ? null : 'pending',
         crypto_resume_v1: { verification_mode: mode, can_submit_hash: action === 'hash',
-            can_upload_receipt: action === 'receipt', receipt_received: action === 'review' }, ...changes };
+            can_upload_receipt: action === 'receipt', receipt_received: action === 'review',
+            can_cancel: payment_status === 'Unpaid', receipt_confirmation: action === 'receipt' ? 'unconfirmed' : action === 'review' ? 'recorded' : null }, ...changes };
 }
 
 async function scenario(browser, origin, { initial, layout = [390, 'rtl', 'dark'], handle = () => undefined, cancel }, run) {
@@ -89,8 +90,10 @@ async function manual(browser, origin, layout) {
         await page.locator('#crypto-receipt-file').setInputFiles(photo);
         const beforeReceipt = reads();
         await page.locator('#crypto-receipt-submit:enabled').evaluate(button => { button.click(); button.click(); });
-        await page.getByRole('heading', { name: 'در انتظار تایید ادمین' }).waitFor();
-        assert.equal(reads() - beforeReceipt, 1);
+        const confirmed = page.getByRole('heading', { name: 'در انتظار تایید ادمین' });
+        await confirmed.waitFor();
+        assert.equal(await confirmed.evaluate(node => node === document.activeElement), true);
+        assert.equal(reads() - beforeReceipt, 2);
         assert.deepEqual(writes, [
             { action: 'crypto_submit_hash', body: { actions: 'crypto_submit_hash', order_id: order, hash } },
             { action: 'crypto_upload_receipt', body: { order_id: order, photo: [photo.name, photo.mimeType, photo.buffer.length] } },
@@ -172,6 +175,18 @@ async function guards(browser, origin) {
         await page.reload();
         await page.locator('[data-resume-crypto]').waitFor();
         assert.equal(writes.length, 1, 'reload never repeats an uncertain receipt submission');
+    });
+    await scenario(browser, origin, { initial, handle: () => ok({ order_id: order }) }, async ({ page, writes, reads }) => {
+        await page.locator('[data-resume-crypto]').press('Enter');
+        await page.locator('#crypto-receipt-file').setInputFiles(photo);
+        const before = reads();
+        await page.locator('#crypto-receipt-submit:enabled').press('Enter');
+        await page.getByRole('heading', { name: 'نتیجهٔ ارسال رسید مشخص نیست' }).waitFor();
+        await page.getByRole('link', { name: 'تماس با پشتیبانی' }).waitFor();
+        assert.equal(reads() - before, 2);
+        await page.reload();
+        await page.getByText(/ثبت رسید هنوز تأیید نشده است/).waitFor();
+        assert.equal(writes.length, 1, 'an acknowledgement without a confirmed marker is read-only recovery');
     });
 
     await scenario(browser, origin, { initial: report('recharge', 'Unpaid', 'manual', 'hash'),

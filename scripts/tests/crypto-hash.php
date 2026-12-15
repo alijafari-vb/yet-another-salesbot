@@ -263,7 +263,8 @@ $manualHash = hash('sha256', 'manual-fresh');
 checkHash(ManualCrypto::crypto_attach_hash('manual-fresh', $manualHash, '13')['ok']
     && ManualCrypto::cm_apply_payment('manual-fresh', 110000, 'admin', '', [], null, null, null)
     && !ManualCrypto::cm_apply_payment('manual-fresh', 110000, 'admin', '', [], null, null, null)
-    && (int) $pdo->query("SELECT Balance FROM user WHERE id='13'")->fetchColumn() === 110000,
+    && (int) $pdo->query("SELECT Balance FROM user WHERE id='13'")->fetchColumn() === 110000
+    && (int) $pdo->query("SELECT COUNT(*) FROM wallet_ledger WHERE id_order='manual-fresh' AND amount=110000 AND category='topup_crypto'")->fetchColumn() === 1,
     'A valid manual receipt can still be approved once, including a manual amount adjustment');
 
 $insert->execute(['wallet-race', date('Y/m/d H:i:s', $now - 10), $wallet, 'automated']);

@@ -38,13 +38,16 @@ export function offlineCryptoContinuation(info, orderId, expectedFlow) {
         || !['can_submit_hash', 'can_upload_receipt', 'receipt_received'].every(key => typeof proof[key] === 'boolean')) return null;
     if (proof.receipt_received) {
         return mode === 'manual' && status === 'AwaitingHash' && !proof.can_upload_receipt && !proof.can_submit_hash
+            && (proof.receipt_confirmation == null || proof.receipt_confirmation === 'recorded')
             ? { mode, action: null, receiptReceived: true } : null;
     }
     if (proof.can_upload_receipt) {
-        return mode === 'manual' && status === 'AwaitingHash' ? { mode, action: 'receipt' } : null;
+        return mode === 'manual' && status === 'AwaitingHash'
+            && (proof.receipt_confirmation == null || proof.receipt_confirmation === 'unconfirmed')
+            ? { mode, action: 'receipt' } : null;
     }
     if (proof.can_submit_hash && (status === 'Unpaid' || (mode === 'automated' && ['AwaitingHash', 'reject'].includes(status)))) {
-        return { mode, action: 'hash' };
+        return { mode, action: 'hash', canCancel: status === 'Unpaid' && proof.can_cancel !== false };
     }
     return { mode, action: null };
 }
@@ -92,7 +95,8 @@ export function describePayment(info, orderId, expectedFlow) {
     if (method === OFFLINE_CRYPTO_METHOD && ['Unpaid', 'AwaitingHash'].includes(status)) {
         const resume = offlineCryptoContinuation(info, orderId, expectedFlow);
         if (resume?.receiptReceived) return result('receipt', 'رسید در انتظار بررسی است', 'نتیجهٔ پرداخت پس از بررسی مشخص می‌شود.');
-        if (resume?.action === 'receipt') return result('waiting', 'هش ثبت شده است', 'برای بررسی دستی این پرداخت، تصویر رسید را ارسال کنید.');
+        if (resume?.action === 'receipt') return result('waiting', 'هش ثبت شده است',
+            'ثبت رسید هنوز تأیید نشده است. اگر قبلاً رسید را فرستاده‌اید، ابتدا وضعیت را دوباره بررسی کنید یا کد پیگیری را به پشتیبانی بدهید.');
         if (resume?.action === 'hash' && status === 'Unpaid') {
             return result('waiting', 'در انتظار پرداخت', 'اگر مبلغ را واریز کرده‌اید، هش همان تراکنش را ثبت کنید.');
         }

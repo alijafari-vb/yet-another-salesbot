@@ -274,7 +274,21 @@ final class PaymentStatusHandler extends \Faoxima\Api\Handlers\BaseHandler
         ];
 
         if ($offlineCrypto && !$readOnly) {
-            $payload['crypto_resume_v1'] = ManualCrypto::miniAppContinuation($report);
+            $continuation = ManualCrypto::miniAppContinuation($report);
+            if ($continuation['can_submit_hash'] || $continuation['can_cancel'] || $continuation['can_upload_receipt']) {
+                try {
+                    $available = \Faoxima\Payments\Fulfillment\Store::fetch($pdo, $orderId) === null;
+                } catch (Throwable) {
+                    $available = false;
+                }
+                if (!$available) {
+                    $continuation['can_submit_hash'] = $continuation['can_cancel'] = $continuation['can_upload_receipt'] = false;
+                }
+            }
+            // An empty marker does not establish that the delivery attempt had no effect.
+            $continuation['receipt_confirmation'] = $continuation['receipt_received'] ? 'recorded'
+                : ($continuation['can_upload_receipt'] ? 'unconfirmed' : null);
+            $payload['crypto_resume_v1'] = $continuation;
         }
         \Faoxima\Api\Runtime\Response::ok($payload);
     }

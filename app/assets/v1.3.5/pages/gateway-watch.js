@@ -2,7 +2,7 @@ import { call } from '../api.js?v=0.0.53';
 import { escapeHtml, toast } from '../utils.js?v=0.0.52';
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, isDesktopPlatform, showConfirm } from '../telegram.js?v=0.0.52';
-import { describePayment, OFFLINE_CRYPTO_METHOD } from '../pending-payment-view.js?v=3';
+import { describePayment, offlineCryptoContinuation, OFFLINE_CRYPTO_METHOD } from '../pending-payment-view.js?v=3';
 import { paymentContext, showPaymentOutcome, showRecovery } from '../card-verify.js?v=0.0.9';
 
 export function specializedGateway(view, orderId, flow, cleanup) {
@@ -202,6 +202,9 @@ export function startGatewayWatch(view, opts) {
     function consumeResumed(obj) {
         if (!resumed) return false;
         const result = describePayment(obj, orderId, flow);
+        if (obj.method === OFFLINE_CRYPTO_METHOD && !offlineCryptoContinuation(obj, orderId, flow)?.canCancel) {
+            view.querySelector('#watch-cancel')?.remove();
+        }
         if (obj.read_only === true || (obj.method === OFFLINE_CRYPTO_METHOD && result.kind === 'receipt')
             || !['settling', 'processing', 'waiting', 'receipt'].includes(result.kind)) {
             endResumed(result);
@@ -262,7 +265,8 @@ export function startGatewayWatch(view, opts) {
                         <p class="muted" id="watch-atlaspay-receipt-note" style="font-size:12px;line-height:1.8;white-space:pre-line"></p>
                         <button type="button" class="btn btn-primary btn-block mt-sm" id="watch-send-receipt">📎 ارسال رسید</button>
                     </div>` : ''}
-                    ${!seenPaid && !resumed?.statusOnly ? `<button type="button" class="btn btn-ghost btn-block mt-sm" id="watch-cancel">
+                    ${!seenPaid && !resumed?.statusOnly && (method !== OFFLINE_CRYPTO_METHOD
+                        || offlineCryptoContinuation(resumed?.initialStatus, orderId, flow)?.canCancel) ? `<button type="button" class="btn btn-ghost btn-block mt-sm" id="watch-cancel">
                         ${icon('xCircle', 'class="ico ico-leading"')}
                         <span>${isRialit ? 'انصراف و پرداخت جدید' : 'انصراف'}</span>
                     </button>` : ''}

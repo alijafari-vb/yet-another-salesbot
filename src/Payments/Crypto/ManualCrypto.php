@@ -366,18 +366,129 @@ final class ManualCrypto
         return null;
     }
 
-    public static function cm_apply_payment(string $orderId, int $finalIrr, $adminId, $adminUsername, array $setting, $paymentreports, $messageId, $callbackQueryId, string $textInline = ''): bool
+    public static function receiptVersion(array $payment): string
+    {
+        $fields = ['id', 'id_order', 'id_user', 'Payment_Method', 'source', 'payment_Status', 'price', 'time', 'id_invoice',
+            'crypto_currency', 'crypto_amount', 'crypto_wallet_to', 'crypto_verification_mode', 'crypto_tx_hash',
+            'crypto_hash_at', 'crypto_last_error', 'card_photo_file_id', 'dec_not_confirmed', 'direct_payment_done'];
+        return hash('sha256', serialize(array_map(static fn ($key) => isset($payment[$key]) ? (string) $payment[$key] : null, $fields)));
+    }
+
+    public static function canReviewReceipt(array $payment, bool $reject = false): bool
+    {
+        $method = $payment['Payment_Method'] ?? '';
+        if ((int) ($payment['direct_payment_done'] ?? 0) !== 0 || trim((string) ($payment['id_user'] ?? '')) === '') {
+            return false;
+        }
+        if ($method === 'manual crypto recheck') {
+            return $reject && ($payment['payment_Status'] ?? '') === 'ManualPending'
+                && self::crypto_extract_hash((string) ($payment['crypto_tx_hash'] ?? '')) !== null;
+        }
+        if ($method !== self::METHOD || !self::crypto_invoice_is_manual($payment)) {
+            return false;
+        }
+        if (($payment['source'] ?? '') === 'miniapp') {
+            return self::miniAppContinuation($payment)['receipt_received'];
+        }
+        return in_array($payment['payment_Status'] ?? '', ['AwaitingHash', 'ManualPending', 'waiting', 'pending'], true)
+            && self::crypto_extract_hash((string) ($payment['crypto_tx_hash'] ?? '')) !== null;
+    }
+
+    public static function receiptReviewer(PDO $pdo, string $actor, bool $lock = false): bool
+    {
+        $admin = (new PdoQueries($pdo))->fetchOne('SELECT id_admin, rule FROM admin WHERE id_admin = ? LIMIT 1' . ($lock ? ' FOR UPDATE' : ''), [$actor]);
+        return $admin !== null && (string) $admin['id_admin'] === $actor && in_array($admin['rule'], ['administrator', 'Seller'], true);
+    }
+
+    private static function matchesReceiptReview(PDO $pdo, array $payment, string $actor, array $review, string $action): bool
+    {
+        if (($review['action'] ?? '') !== $action || !self::canReviewReceipt($payment, $action === 'reject')
+            || !hash_equals(self::receiptVersion($payment), $review['version'])
+            || !self::receiptReviewer($pdo, $actor, true) || Store::lockRecord($pdo, (string) $payment['id_order']) !== null
+            || self::hasReceiptCredit($pdo, (string) $payment['id_order'])) {
+            return false;
+        }
+        $draft = (new PdoQueries($pdo))->fetchOne('SELECT step, Processing_value_four FROM user WHERE id = ? FOR UPDATE', [$actor]);
+        return $draft !== null && $draft['Processing_value_four'] === $review['draft']
+            && ($review['step'] === null || $draft['step'] === $review['step']);
+    }
+
+    private static function hasReceiptCredit(PDO $pdo, string $order): bool
+    {
+        return (new PdoQueries($pdo))->fetchOne("SELECT 1 FROM wallet_ledger
+            WHERE id_order = ? AND direction = 'credit' LIMIT 1 FOR UPDATE", [$order]) !== null;
+    }
+
+    private static function applyReceiptCredit(PDO $pdo, array $payment, int $amount): void
+    {
+        $user = (string) $payment['id_user'];
+        $before = (new PdoQueries($pdo))->fetchOne('SELECT Balance FROM user WHERE id = ? FOR UPDATE', [$user]);
+        $expected = $before === null ? null : (int) $before['Balance'] + $amount;
+        if (!is_int($expected) || (int) (float) $amount !== $amount
+            || \Faoxima\Wallet\Balance\Balances::incrementLocked($pdo, $user, $amount)->rowCount() !== 1
+            || (int) \Faoxima\Wallet\Balance\Balances::read($pdo, $user) !== $expected
+            || !\Faoxima\Wallet\Ledger\Ledger::record($pdo, $user, 'credit', $amount, 'topup_crypto', self::METHOD, (string) $payment['id_order'])) {
+            throw new \RuntimeException('manual_receipt_wallet_settlement_failed');
+        }
+    }
+
+    public static function rejectReceipt(PDO $pdo, string $order, string $actor, string $reason, array $review): ?array
+    {
+        try {
+            $payment = Store::tx($pdo, static function () use ($pdo, $order, $actor, $reason, $review): ?array {
+                $current = Store::lockPayment($pdo, $order);
+                if ($current === null || (string) $current['id_order'] !== $order || !self::matchesReceiptReview($pdo, $current, $actor, $review, 'reject')) {
+                    return null;
+                }
+                $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status='reject', dec_not_confirmed=?, at_updated=? WHERE id=?");
+                $stmt->execute([$reason, date('Y/m/d H:i:s'), $current['id']]);
+                return $stmt->rowCount() === 1 ? $current : null;
+            });
+            if ($payment !== null) {
+                self::clearReceiptStatus($payment);
+            }
+            return $payment;
+        } catch (Throwable $e) {
+            error_log('[crypto] manual rejection: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    private static function clearReceiptStatus(array $payment): void
+    {
+        Store::clearCache(['Payment_report', 'user']);
+        \Faoxima\Core\Cache\RedisCache::rx_redis_del(\Faoxima\Core\Cache\RedisCache::rx_payment_status_cache_key($payment['id_order'], $payment['id_user']));
+    }
+
+    public static function cm_apply_payment(string $orderId, int $finalIrr, $adminId, $adminUsername, array $setting, $paymentreports, $messageId, $callbackQueryId, string $textInline = '', ?array $review = null): bool
     {
         global $pdo;
         if (!($pdo instanceof PDO) || $finalIrr <= 0) {
             return false;
         }
         try {
-            $payment = Store::tx($pdo, static function () use ($pdo, $orderId, $finalIrr): ?array {
+            $payment = Store::tx($pdo, static function () use ($pdo, $orderId, $finalIrr, $adminId, $review): ?array {
                 $current = Store::lockPayment($pdo, $orderId);
-                if (!$current || $current['Payment_Method'] !== 'arze digital offline' || (int) $current['direct_payment_done'] !== 0
-                    || !in_array($current['payment_Status'], ['Unpaid', 'AwaitingHash', 'ManualPending', 'waiting', 'pending', 'reject', 'expire'], true)) {
+                if (!$current || (string) $current['id_order'] !== $orderId || $current['Payment_Method'] !== self::METHOD
+                    || (int) $current['direct_payment_done'] !== 0
+                    || ($review === null ? !in_array($current['payment_Status'], ['Unpaid', 'AwaitingHash', 'ManualPending', 'waiting', 'pending', 'reject', 'expire'], true)
+                        : !self::matchesReceiptReview($pdo, $current, (string) $adminId, $review, 'approve'))) {
                     return null;
+                }
+                [$operation, $target] = \Faoxima\Orders\Checkout\Checkout::keyParts((string) ($current['id_invoice'] ?? ''));
+                $isService = in_array($operation, \Faoxima\Orders\Checkout\Checkout::operations(), true);
+                if ($isService && trim($target) === '') {
+                    return null;
+                }
+                if (!$isService) {
+                    // Pin the wallet and hash evidence tables before checking transaction support.
+                    $pdo->query('SELECT 1 FROM user CROSS JOIN wallet_ledger CROSS JOIN crypto_verified_hashes LIMIT 0')->closeCursor();
+                    $engines = $pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+                        AND TABLE_NAME IN ('Payment_report','user','wallet_ledger','crypto_verified_hashes')")->fetchAll(PDO::FETCH_COLUMN);
+                    if (count($engines) !== 4 || array_diff($engines, ['InnoDB']) !== []
+                        || ($review === null && self::hasReceiptCredit($pdo, $orderId))) {
+                        return null;
+                    }
                 }
                 $audit = json_decode((string) $current['crypto_last_error'], true);
                 $proof = $current;
@@ -385,6 +496,9 @@ final class ManualCrypto
                 $proof['price'] = $finalIrr;
                 if (!empty($proof['crypto_tx_hash']) && !self::crypto_record_verified_hash($orderId, 'manual_admin', $pdo, $proof)) {
                     return null;
+                }
+                if (!$isService) {
+                    self::applyReceiptCredit($pdo, $current, $finalIrr);
                 }
                 $pdo->prepare("UPDATE Payment_report SET payment_Status='paid', price=? WHERE id=?")
                     ->execute([$finalIrr, $current['id']]);
@@ -403,18 +517,10 @@ final class ManualCrypto
             }
             return false;
         }
+        self::clearReceiptStatus($payment);
 
-        $idInvoiceRaw = (string) ($payment['id_invoice'] ?? '');
-        $pendingActionTags = ['getconfigafterpay', 'getextenduser', 'getextratimeuser', 'getextravolumeuser'];
-        $pendingActionTag = '';
-        if ($idInvoiceRaw !== '' && strpos($idInvoiceRaw, '|') !== false) {
-            $tag = explode('|', $idInvoiceRaw, 2)[0];
-            if (in_array($tag, $pendingActionTags, true)) {
-                $pendingActionTag = $tag;
-            }
-        }
-
-        if ($pendingActionTag !== '') {
+        [$operation] = \Faoxima\Orders\Checkout\Checkout::keyParts((string) ($payment['id_invoice'] ?? ''));
+        if (in_array($operation, \Faoxima\Orders\Checkout\Checkout::operations(), true)) {
             // پرداخت برای تکمیل یک عملیات معلق (خرید/تمدید/افزودن حجم-زمان) است — مثل مسیر خودکار
             // cronbot/cryptocheck.php، مبلغ به کیف پول اضافه نمی‌شود؛ DirectPayment() خودش عملیات را انجام می‌دهد.
             if (method_exists(\Faoxima\Payments\Gateways\GatewayRuntime::class, 'DirectPayment')) {
@@ -454,36 +560,8 @@ final class ManualCrypto
         }
 
         $userRow = \Faoxima\Core\Database\Db::runtimeReady() ? \Faoxima\Core\Database\Db::select('user', '*', 'id', $payment['id_user'], 'select', ['cache' => false]) : null;
-        if (!is_callable([\Faoxima\Wallet\Balance\Balances::class, 'credit']) || !\Faoxima\Wallet\Balance\Balances::credit($pdo, $payment['id_user'], $finalIrr)) {
-            try {
-                $release = $pdo->prepare("UPDATE Payment_report SET payment_Status=?, price=? WHERE id=? AND payment_Status='paid'");
-                $release->execute([$payment['payment_Status'], $payment['price'], $payment['id']]);
-            } catch (Throwable $e) {
-                error_log('[crypto] cm_apply_payment release failed: ' . $e->getMessage());
-            }
-            if (method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCache')) \Faoxima\Core\Database\SelectCache::clearSelectCache('Payment_report');
-            if (function_exists('rx_log_event')) {
-                rx_log_event('WALLET_CREDIT_FAILED', 'cm_apply_payment wallet credit failed; claim released', [
-                    'id_order' => $orderId,
-                    'id_user' => $payment['id_user'] ?? null,
-                    'amount' => $finalIrr,
-                ]);
-            }
-            if ($callbackQueryId && function_exists('telegram')) {
-                telegram('answerCallbackQuery', [
-                    'callback_query_id' => $callbackQueryId,
-                    'text' => '❌ شارژ کیف پول انجام نشد. دوباره تلاش کنید.',
-                    'show_alert' => true,
-                    'cache_time' => 0,
-                ]);
-            }
-            return false;
-        }
-        if (is_callable([\Faoxima\Wallet\Ledger\Ledger::class, 'record'])) {
-            \Faoxima\Wallet\Ledger\Ledger::record($pdo, $payment['id_user'], 'credit', $finalIrr, 'topup_crypto', (string) ($payment['Payment_Method'] ?? 'crypto'), $orderId);
-        }
         $balanceRow = \Faoxima\Core\Database\Db::runtimeReady() ? \Faoxima\Core\Database\Db::select('user', 'Balance', 'id', $payment['id_user'], 'select', ['cache' => false]) : null;
-        $newBalance = is_array($balanceRow) ? (int) ($balanceRow['Balance'] ?? 0) : ((is_array($userRow) ? (int) ($userRow['Balance'] ?? 0) : 0) + $finalIrr);
+        $newBalance = is_array($balanceRow) ? (int) ($balanceRow['Balance'] ?? 0) : (int) ($userRow['Balance'] ?? 0);
         if (\Faoxima\Core\Database\Db::runtimeReady()) {
             \Faoxima\Core\Database\Db::update('Payment_report', 'at_updated', date('Y/m/d H:i:s'), 'id_order', $orderId);
         }
@@ -951,7 +1029,7 @@ final class ManualCrypto
         return [$hash, $hash];
     }
 
-    public static function crypto_attach_hash(string $orderId, string $hashOrUrl, string $userId, bool $miniApp = false): array
+    public static function crypto_attach_hash(string $orderId, string $hashOrUrl, string $userId, bool $miniApp = false, ?string $expectedVersion = null): array
     {
         $input = self::crypto_extract_hash($hashOrUrl);
         if ($input === null) {
@@ -965,10 +1043,12 @@ final class ManualCrypto
         // A concurrent replacement or confirmation can take the row locks in a different order.
         for ($attempt = 0; $attempt < 3; $attempt++) {
             try {
-                return Store::tx($pdo, static function () use ($pdo, $orderId, $input, $userId, $miniApp): array {
+                return Store::tx($pdo, static function () use ($pdo, $orderId, $input, $userId, $miniApp, $expectedVersion): array {
                     $report = Store::lockPayment($pdo, $orderId);
-                    if (!$report || (string) $report['id_user'] !== $userId || $report['Payment_Method'] !== self::METHOD
-                        || ($miniApp ? ((string) $report['id_order'] !== $orderId || !self::miniAppContinuation($report)['can_submit_hash'])
+                    if (!$report || (string) $report['id_order'] !== $orderId || (string) $report['id_user'] !== $userId
+                        || $report['Payment_Method'] !== self::METHOD || trim((string) ($report['card_photo_file_id'] ?? '')) !== ''
+                        || ($expectedVersion !== null && !hash_equals($expectedVersion, self::receiptVersion($report)))
+                        || ($miniApp ? (!self::miniAppContinuation($report)['can_submit_hash'] || Store::lockRecord($pdo, $orderId) !== null)
                             : !self::crypto_hash_can_submit($report))) {
                         return ['ok' => false, 'error' => 'order-not-pending'];
                     }
@@ -979,8 +1059,7 @@ final class ManualCrypto
                         return ['ok' => false, 'error' => 'invalid-hash'];
                     }
 
-                    $reservations = $pdo->prepare('SELECT id, Payment_Method, payment_Status, direct_payment_done, crypto_tx_hash, crypto_last_error
-                        FROM Payment_report WHERE crypto_tx_hash IN (?, ?) AND id <> ? FOR UPDATE');
+                    $reservations = $pdo->prepare('SELECT * FROM Payment_report WHERE crypto_tx_hash IN (?, ?) AND id <> ? FOR UPDATE');
                     $reservations->execute([$hash, $alias, $report['id']]);
                     $others = $reservations->fetchAll(PDO::FETCH_ASSOC);
                     $verified = $pdo->prepare('SELECT 1 FROM crypto_verified_hashes WHERE tx_hash IN (?, ?) LIMIT 1 FOR UPDATE');
@@ -990,6 +1069,7 @@ final class ManualCrypto
                     }
                     foreach ($others as $other) {
                         if ($other['Payment_Method'] !== 'arze digital offline' || (int) $other['direct_payment_done'] !== 0
+                            || trim((string) ($other['card_photo_file_id'] ?? '')) !== ''
                             || !in_array($other['payment_Status'], ['cancelled', 'expire'], true)) {
                             return ['ok' => false, 'error' => 'hash-already-used'];
                         }
@@ -1068,10 +1148,43 @@ final class ManualCrypto
             ? $report : null;
     }
 
+    public static function cancelMiniAppInvoice(PDO $pdo, string $order, string $owner): array
+    {
+        return Store::tx($pdo, static function () use ($pdo, $order, $owner): array {
+            $current = Store::lockPayment($pdo, $order);
+            if ($current === null || (string) $current['id_order'] !== $order || (string) $current['id_user'] !== $owner
+                || ($current['source'] ?? '') !== 'miniapp' || $current['Payment_Method'] !== self::METHOD) {
+                return ['kind' => 'conflict'];
+            }
+            $status = $current['payment_Status'];
+            if (in_array($status, ['cancelled', 'paid', 'reject'], true)) {
+                return ['kind' => 'already_finalized', 'status' => $status];
+            }
+            if (!self::canCancelMiniAppInvoice($current) || Store::lockRecord($pdo, $order) !== null) {
+                return ['kind' => 'conflict'];
+            }
+            $stmt = $pdo->prepare("UPDATE Payment_report SET payment_Status='cancelled' WHERE id=?");
+            $stmt->execute([$current['id']]);
+            return $stmt->rowCount() === 1 ? ['kind' => 'cancelled', 'time' => $current['time']] : ['kind' => 'conflict'];
+        });
+    }
+
+    private static function canCancelMiniAppInvoice(array $payment): bool
+    {
+        $audit = json_decode((string) ($payment['crypto_last_error'] ?? ''), true);
+        return array_key_exists('card_photo_file_id', $payment) && array_key_exists('crypto_tx_hash', $payment)
+            && array_key_exists('crypto_hash_at', $payment) && array_key_exists('direct_payment_done', $payment)
+            && in_array($payment['payment_Status'] ?? '', ['Unpaid', 'expire'], true)
+            && (int) ($payment['direct_payment_done'] ?? 0) === 0 && (int) ($payment['crypto_hash_at'] ?? 0) === 0
+            && trim((string) ($payment['crypto_tx_hash'] ?? '')) === '' && trim((string) ($audit['submitted_hash'] ?? '')) === ''
+            && trim((string) ($payment['card_photo_file_id'] ?? '')) === '';
+    }
+
     /** Eligibility for the owned Mini App row. This does not reserve a command or expose proof. */
     public static function miniAppContinuation(array $report): array
     {
-        $view = ['verification_mode' => null, 'can_submit_hash' => false, 'can_upload_receipt' => false, 'receipt_received' => false];
+        $view = ['verification_mode' => null, 'can_submit_hash' => false, 'can_upload_receipt' => false, 'receipt_received' => false,
+            'can_cancel' => false];
         $currency = trim((string) ($report['crypto_currency'] ?? ''));
         $amount = (string) ($report['crypto_amount'] ?? '');
         $mode = $report['crypto_verification_mode'] ?? '';
@@ -1105,6 +1218,7 @@ final class ManualCrypto
         $awaitsReceipt = $isManual && $status === 'AwaitingHash';
         $view['can_upload_receipt'] = $awaitsReceipt && !$hasReceipt;
         $view['receipt_received'] = $awaitsReceipt && $hasReceipt;
+        $view['can_cancel'] = self::canCancelMiniAppInvoice($report);
         return $view;
     }
 
