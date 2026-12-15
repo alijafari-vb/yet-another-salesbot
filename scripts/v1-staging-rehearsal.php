@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSalesPeople;
+use Faoxima\Core\Release\ReleaseReadiness;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -114,7 +115,8 @@ function rehearsalArgs(array $arguments): array
             continue;
         }
         [$name, $value] = array_pad(explode('=', $argument, 2), 2, null);
-        rehearsalRequire(in_array($name, ['--candidate', '--schema', '--node', '--chromium', '--playwright', '--prior-revision'], true)
+        rehearsalRequire(in_array($name, ['--candidate', '--schema', '--node', '--chromium', '--playwright', '--prior-revision',
+            '--observation-id', '--auth-receipt-sha256'], true)
             && is_string($value) && $value !== '' && !isset($options[substr($name, 2)]), 'invalid_options');
         $options[substr($name, 2)] = $value;
     }
@@ -134,6 +136,14 @@ function rehearsalArgs(array $arguments): array
     }
     if ($options['execute']) {
         rehearsalRequire(isset($options['candidate']) && isset($options['schema']), 'explicit_candidate_and_schema_required');
+    }
+    if (isset($options['observation-id'])) {
+        rehearsalRequire($options['execute'] && ($options['rollback-only'] || $options['authenticated-only'])
+            && preg_match('/\A[0-9a-f]{32}\z/', $options['observation-id']) === 1, 'invalid_observation_id');
+    }
+    if (isset($options['auth-receipt-sha256'])) {
+        rehearsalRequire($options['rollback-only'] && isset($options['observation-id'])
+            && preg_match('/\A[0-9a-f]{64}\z/', $options['auth-receipt-sha256']) === 1, 'invalid_auth_receipt_binding');
     }
     return $options;
 }
@@ -521,6 +531,18 @@ function rehearsalCleanup(?PDO $admin, array $accounts, array $databases, ?strin
     return ['status' => $failures === 0 ? 'complete' : 'failed', 'databases_removed' => $dropped, 'accounts_removed' => $removed];
 }
 
+function rehearsalMark(array &$observation, string $event, ?int $wallUs = null, ?int $tickNs = null): void
+{
+    $wallUs ??= (int) (microtime(true) * 1_000_000);
+    $tickNs ??= hrtime(true);
+    $utc = gmdate('Y-m-d\TH:i:s', intdiv($wallUs, 1_000_000)) . sprintf('.%06dZ', $wallUs % 1_000_000);
+    $previous = end($observation['events']);
+    if ($previous !== false && $utc < $previous['utc']) {
+        $observation['chronology'] = 'clock_regression';
+    }
+    $observation['events'][$event] = ['utc' => $utc, 'elapsed_us' => intdiv($tickNs - $observation['_origin_ns'], 1000)];
+}
+
 function rehearsalExecute(string $root, array $options, array &$report): int
 {
     $admin = null;
@@ -528,6 +550,14 @@ function rehearsalExecute(string $root, array $options, array &$report): int
     $work = null;
     $started = hrtime(true);
     $failure = null;
+    $timed = $options['rollback-only'] || $options['authenticated-only'];
+    if ($timed) {
+        $observation = ['format' => 'yasb-v1-rehearsal-observation-v1',
+            'id' => $options['observation-id'] ?? bin2hex(random_bytes(16)),
+            'auth_receipt_sha256' => $options['auth-receipt-sha256'] ?? null, 'artifact_sha256' => null,
+            'chronology' => 'ordered', 'events' => [], '_origin_ns' => $started];
+        rehearsalMark($observation, 'started');
+    }
     try {
         rehearsalRequire(function_exists('pcntl_signal') && is_executable('/usr/bin/setsid') && is_executable('/usr/bin/kill'),
             'process_isolation_unavailable');
@@ -583,6 +613,9 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime);
             if ($options['authenticated-only']) {
                 $report['authentication'] = $authentication;
+                if ($authentication !== null) {
+                    rehearsalMark($observation, 'authenticated_verified');
+                }
             }
             unset($active);
         }
@@ -597,7 +630,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             } else {
                 [$report['checks'][$active], $report['installed_rollback']] =
                     rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts,
-                        $report['prior_revision_evidence']);
+                        $report['prior_revision_evidence'], $observation);
             }
             unset($active);
         }
@@ -629,7 +662,13 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             $report['checks'][$active] = ['state' => 'failed', 'exit' => null, 'ms' => null, 'code' => $failure];
         }
     } finally {
+        if ($timed) {
+            rehearsalMark($observation, 'cleanup_started');
+        }
         $report['cleanup'] = rehearsalCleanup($admin, $accounts, $databases, $work);
+        if ($timed) {
+            rehearsalMark($observation, 'cleanup_finished');
+        }
     }
     $states = array_column($report['checks'], 'state');
     $report['elapsed_ms'] = round((hrtime(true) - $started) / 1e6, 1);
@@ -641,6 +680,13 @@ function rehearsalExecute(string $root, array $options, array &$report): int
     };
     if ($failure !== null) {
         $report['code'] = $failure;
+    }
+    if ($timed && $report['identity'] === 'matched_commit') {
+        rehearsalMark($observation, 'finished');
+        unset($observation['_origin_ns']);
+        $report['rehearsal_observation'] = $observation;
+        require_once $root . '/src/Core/Release/ReleaseReadiness.php';
+        $report['rehearsal_observation']['receipt_sha256'] = ReleaseReadiness::rehearsalReceiptDigest($report);
     }
     return $report['status'] === 'passed' ? 0 : ($report['status'] === 'rejected' ? 2 : 1);
 }
@@ -661,6 +707,8 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   Add --rollback-only with --schema=faoxima_rel_047_installed_v1_rollback to exercise signed rollback.
   Add --prior-revision=11f3399cb6561b5e3c7787a46c18169b579d884d to verify prior code in a full checkout.
   Add --authenticated-only with --schema=faoxima_rel_048_installed_auth_workflow for the signed login and protected paths.
+  Bind separate authenticated and rollback runs with the same --observation-id=HEX32.
+  Pass the authenticated observation receipt_sha256 to rollback as --auth-receipt-sha256=SHA256.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
   Exit 0: plan or every check completed. Exit 1: failure or incomplete. Exit 2: rejected input.
 

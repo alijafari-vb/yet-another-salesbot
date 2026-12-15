@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 installed payment and inventory writer readiness, recovery provenance and receipt reconciliation evidence",
+  "phase": "V1 continuous delivery: shared stock/payment transaction correction and real installed journey rollback",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -9866,6 +9866,18 @@
         {
           "path": "scripts/tests/core-050-paid-credential-boundaries.php",
           "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-044-rebecca-writer-integration.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-049-rebecca-paid-presentation.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-038-staged-stock-boundaries.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/CORE-052.md",
@@ -9876,7 +9888,7 @@
       "id": "REL-051",
       "role": "A2",
       "branch": "agent/a2/REL-051",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9994,11 +10006,11 @@
           "status": "M"
         },
         {
-          "path": "scripts/tests/plat-038-staged-stock-boundaries.php",
+          "path": "scripts/tests/plat-037-rebecca-writer-coverage.php",
           "status": "M"
         },
         {
-          "path": "scripts/tests/plat-037-rebecca-writer-coverage.php",
+          "path": "scripts/tests/core-014-catalog-presentation.php",
           "status": "M"
         }
       ],
@@ -10085,7 +10097,71 @@
       "card": "docs/coordination/tasks/EXP-049.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "REL-052",
+      "role": "A2",
+      "branch": "agent/a2/REL-052",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-030.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-025.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-029.md",
+        "docs/coordination/handoffs/REL-051.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/tests/rel-046-installed-v1-workflow.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-048-installed-auth-workflow.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-047-installed-v1-rollback.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-049-prior-revision-evidence.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-051-recovery-observation.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/v1-staging-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Core/Release/ReleaseReadiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/release-readiness.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/v1-staging-rehearsal.md",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-052-installed-journey-rollback.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-052.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-052.md",
+      "reviewer": "A5",
+      "peer": "A1"
     }
   ],
-  "note": "Owner requested larger coherent capability packages and less routine coordination. BATCH-047 and PLAT-038 admitted, 168 scoped tasks, 34 completed waves. Fixed roadmap 3700/135=27.41% retained pending stage assessment. Four independent scopes only after SETUP-050 protected merge; prior adoption and production gates remain blocked. Expanded SETUP-050: CORE-052 (13), REL-051 (11), PLAT-039 (12), EXP-049 (15); 51 disjoint paths. Work autonomously across the approved package; preserve all existing protected admission and policy boundaries."
+  "note": "REL-051 admitted independently; 169 accepted scoped tasks, 34 fully completed waves, current wave partial. Fixed roadmap 27.41% retained pending wider stage closure. SETUP-051 amends existing CORE-052 and PLAT-039 scopes with sole ownership of shared fixture and checkout seam, starts REL-052 independently, preserves EXP-049 exactly. Owner standing direction: large capability packages, no routine waits, protected admission."
 }
