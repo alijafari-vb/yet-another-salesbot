@@ -82,9 +82,6 @@ final class SubscriptionCleanup
         $reserved = false;
         try {
             $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
-            if ($claim !== null && $claim->needsOwnershipReview($invoice)) {
-                return 'skipped';
-            }
             $reserved = $claim !== null ? ReservationStore::lockAcquireExisting($pdo, $serviceKey, $token)
                 : ReservationStore::lockAcquire($pdo, $serviceKey, $token);
             if (!$reserved) {
@@ -113,6 +110,30 @@ final class SubscriptionCleanup
                 return 'skipped';
             }
             $providerScope = hash('sha256', serialize($matchedPanels[0]));
+
+            // Unconfirmed ownership never authorizes a new provider operation.
+            // A prior, journaled cleanup may only reconcile absence of its exact
+            // already-retiring account under the existing invoice writer lease.
+            if ($claim !== null && $claim->needsOwnershipReview($fresh)) {
+                if ($pending === null || ($pending['provider'] ?? null) !== $providerScope
+                    || !is_string($pending['token'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $pending['token'])) {
+                    return 'skipped';
+                }
+                $evidence = $claim->invoiceEvidence($fresh, removal: true);
+                if (($pending['_rebecca'] ?? null) !== $evidence || ($pending['panel_user_id'] ?? null) !== $evidence['id']) {
+                    return 'skipped';
+                }
+                return $claim->withInvoiceWriter($fresh, static function (array $current) use ($pdo, $claim, $pending, $evidence): string {
+                    if (self::pendingAttempt($current) !== $pending
+                        || SubscriptionInvoice::stagedPending($pdo, $current, ['cleanup' => $pending['token']]) !== null
+                        || $claim->invoiceEvidence($current, removal: true) !== $evidence) {
+                        return 'skipped';
+                    }
+                    // confirmRemoval is a typed absence check, not a second DELETE.
+                    return $claim->confirmRemoval(RebeccaAccountClaims::INVOICE, $evidence['invoice'], $current['username'], $evidence['id'])
+                        ? self::archive($pdo, $current, $pending['status']) : 'retry';
+                }, $token);
+            }
 
             SubscriptionStatus::invalidate($panel, $name, $id);
             $live = $claim === null ? $provider->DataUser($panel, $name, 'links', $id) : $claim->invoiceUser($fresh, true);
