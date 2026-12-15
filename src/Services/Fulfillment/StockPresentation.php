@@ -146,7 +146,13 @@ final class StockPresentation
 }
 
     public static function nmMaybeShowStockInvoiceDetails($chatId,$messageId,$invoice){
-    if(!is_array($invoice))return false; $stock=self::nmStockForInvoice($invoice); if(!$stock)return false;
+    if (!is_array($invoice) || (string) ($invoice['id_user'] ?? '') !== (string) $chatId) return false;
+    $stock = self::nmStockForInvoice($invoice);
+    if (!$stock) {
+        if (empty($invoice['source_panel_code'])) return false;
+        sendmessage($chatId, InventoryProvisioning::PURCHASE_UNAVAILABLE, null, 'HTML');
+        return true;
+    }
     $content=trim((string)($stock['content']??($invoice['user_info']??''))); $sub=self::nmStockSubLinkForInvoice($invoice,$stock);
     $panel=\Faoxima\Core\Database\Db::select('marzban_panel','*','name_panel',$invoice['Service_location']??'','select'); if(!is_array($panel)&&!empty($invoice['source_panel_code']))$panel=\Faoxima\Core\Database\Db::select('marzban_panel','*','code_panel',$invoice['source_panel_code'],'select'); if(!is_array($panel))$panel=null;
     $kbd=self::nmStockDeliveryKeyboard($content,$invoice['id_invoice']??'',$sub,$panel); $txt=self::nmStockInvoiceText($invoice,$stock);
@@ -186,7 +192,14 @@ final class StockPresentation
     $stock=self::nmStockForInvoice($invoice);
 
     if($action==='config' || $action==='sub'){
-        if(!$stock)return false;
+        if (!$stock) {
+            if (str_starts_with($datain, 'nmstockcfg_') || str_starts_with($datain, 'nmstocksub_')
+                || !empty($invoice['source_panel_code'])) {
+                sendmessage($chatId, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard ?? null, 'HTML');
+                return true;
+            }
+            return false;
+        }
         if($callbackQueryId&&function_exists('telegram'))telegram('answerCallbackQuery',['callback_query_id'=>$callbackQueryId,'text'=>'درخواست دریافت شد.','show_alert'=>false,'cache_time'=>2]);
         $content=trim((string)($stock['content']??($invoice['user_info']??''))); $sub=self::nmStockSubLinkForInvoice($invoice,$stock);
         if($action==='sub'){
@@ -265,8 +278,18 @@ final class StockPresentation
             sendmessage($chatId, 'موجودی یا اعتبار نمایندگی برای تمدید کافی نیست.', $keyboard ?? null, 'HTML');
             return true;
         }
-        if (\Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($panel)) {
-            $stockNew = self::nmStockReserveForProduct($panel, $product, $chatId, $invoice['id_invoice'], 'stock_service_extend');
+        if (Inventory::nmPanelNationalEnabled($panel)) {
+            try {
+                if (InventoryProvisioning::stockPurchaseBlocked($pdo, $panel)
+                    || !InventoryProvisioning::permitsStock($pdo, $panel, $invoice)) {
+                    throw new \RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
+                }
+                $stockNew = Inventory::nmStockReserveForProduct($pdo, $panel, $product, $chatId, $invoice['id_invoice'],
+                    'stock_service_extend', holdUnverified: true);
+            } catch (Throwable) {
+                sendmessage($chatId, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard ?? null, 'HTML');
+                return true;
+            }
             if (!$stockNew) {
                 sendmessage($chatId, \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_stock_depleted_no_charge','❌ موجودی انبار برای این محصول تمام شده است. مبلغی کسر نشد.'), $keyboard ?? null, 'HTML');
                 return true;
@@ -290,7 +313,10 @@ final class StockPresentation
             try{ \Faoxima\Core\Database\Db::update('invoice','source_panel_code',$panel['code_panel']??'','id_invoice',$invoice['id_invoice']); }catch(Throwable $e){}
             \Faoxima\Services\Fulfillment\DeliveryState::notificationCycleReset($invoice['id_invoice'], array('volume_cycle', 'time_cycle'), array('volume', 'volume_report', 'time', 'time_report'));
             $invoiceNew=array_merge($invoice,['name_product'=>$product['name_product'],'price_product'=>$product['price_product'],'Volume'=>$product['Volume_constraint'],'Service_time'=>$product['Service_time'],'time_sell'=>time(),'user_info'=>$stockNew['content'],'source_panel_code'=>$panel['code_panel']??'']);
-            self::nmStockDeliverConfig($stockNew,$invoiceNew,'✅ تمدید اشتراک از انبار شبکه‌ملی با موفقیت انجام شد');
+            if (!self::nmStockDeliverConfig($stockNew, $invoiceNew, '✅ تمدید اشتراک از انبار شبکه‌ملی با موفقیت انجام شد')) {
+                sendmessage($chatId, 'وضعیت تحویل این سفارش نیاز به بررسی دارد.', $keyboard ?? null, 'HTML');
+                return true;
+            }
             sendmessage($chatId,\Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_errors_stock_extend_success','✅ تمدید انباری انجام شد و موجودی انبار یک عدد کم شد.'),$keyboard??null,'HTML');
 
             if(method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockNotifyExtend')) self::nmStockNotifyExtend($chatId,$userRow,$invoice,$product,$panel,'stock',(string)($invoice['username']??''),$price);
@@ -302,7 +328,7 @@ final class StockPresentation
     return false;
 }
 
-    public static function nmStockDeliverConfig(array $stock, array $invoice, $captionPrefix = '✅ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد')
+    public static function nmStockDeliverConfig(array $stock, array $invoice, $captionPrefix = '✅ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد'): bool
     {
         global $from_id;
         $userId = $invoice['id_user'] ?? $from_id;
@@ -318,12 +344,14 @@ final class StockPresentation
         if (!is_array($panel)) { $panel = null; }
         $deliveryKeyboard = self::nmStockDeliveryKeyboard($content, $invoiceId, $subLink, $panel);
         try {
-            sendmessage($userId, $caption, $deliveryKeyboard, 'HTML');
-            self::nmStockMarkDelivered($stock['id'], $userId, $invoiceId, ['caption' => $captionPrefix]);
+            if ($content === '' || !self::nmStockMarkDelivered($stock['id'] ?? null, $userId, $invoiceId, ['caption' => $captionPrefix])) {
+                return false;
+            }
+            $result = sendmessage($userId, $caption, $deliveryKeyboard, 'HTML');
+            return is_array($result) && !empty($result['ok']);
         } catch (Throwable $e) {
-            error_log('nmStockDeliverConfig failed: ' . $e->getMessage());
-            sendmessage($userId, $caption, $deliveryKeyboard, 'HTML');
-            self::nmStockMarkDelivered($stock['id'], $userId, $invoiceId, ['fallback_send' => true]);
+            error_log('Stock delivery notification needs review: ' . $e->getMessage());
+            return false;
         }
     }
 

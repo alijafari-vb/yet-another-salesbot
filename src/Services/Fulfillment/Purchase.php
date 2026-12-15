@@ -22,7 +22,7 @@ final class Purchase
             'outcome_unknown', 'discount_capacity', 'discount_per_user_limit', 'discount_not_found',
             'discount_already_reserved', 'discount_invalid_code', 'discount_db_unavailable',
             'claim_unavailable', 'provider_identity_unavailable', 'provider_result_unverified',
-            'provider_rejected', 'invoice_not_activated', 'provider_identity_unverified',
+            'provider_rejected', 'invoice_not_activated', 'provider_identity_unverified', InventoryProvisioning::REVIEW_REQUIRED,
         ];
         if (preg_match('/SQLSTATE\[([0-9A-Z]{5})\](?:: [^:\r\n]*: (\d{3,5}))?/', $reason, $matches)) {
             $reason = 'sqlstate_' . $matches[1] . (isset($matches[2]) ? '_' . $matches[2] : '');
@@ -71,7 +71,8 @@ final class Purchase
                 }
                 $stockMode = Inventory::nmPanelNationalEnabled($current);
                 if (($panelBinding !== null && $stockMode !== Inventory::nmPanelNationalEnabled($panelBinding))
-                    || ($stockMode && !InventoryProvisioning::permitsStock($pdo, $current, $row))) {
+                    || ($stockMode && (!InventoryProvisioning::permitsStock($pdo, $current, $row)
+                        || !Inventory::verifyInstalled($pdo) || InventoryProvisioning::hasStockAssignment($pdo, $invoice)))) {
                     return ['ok' => false, 'reason' => InventoryProvisioning::REVIEW_REQUIRED];
                 }
                 $funding = \Faoxima\Orders\Discounts\SellDiscounts::chargeServiceWallet(
@@ -107,8 +108,12 @@ final class Purchase
                     }
                     $operation = $pdo->prepare("INSERT INTO service_other (id_user, username, value, type, time, price, status, output)
                         VALUES (?, ?, ?, 'wallet_purchase', ?, ?, 'pending', ?)");
+                    $operationData = ['discount' => $discount];
+                    if ($stockMode) {
+                        $operationData['national_stock'] = true;
+                    }
                     if (!$operation->execute([$user['id'], $reference, $invoice, date('Y/m/d H:i:s'), $price,
-                        json_encode(['discount' => $discount], JSON_THROW_ON_ERROR)])) {
+                        json_encode($operationData, JSON_THROW_ON_ERROR)])) {
                         throw new RuntimeException('wallet_purchase_reference_failed');
                     }
                     WalletPurchaseEffects::seed($pdo, (string) $user['id'], $invoice, $effects);
@@ -212,19 +217,14 @@ final class Purchase
         if ($pdo->inTransaction()) {
             throw new RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
         }
-        // Verify installed identity before entering the legacy inventory bootstrap.
-        self::walletStockPanel($pdo, $userId, $invoice, $panel);
-        if (!Inventory::nmStockEnsureSchema($pdo)) {
-            throw new RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
-        }
         return \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function (PDO $pdo) use ($userId, $invoice, $panel, $product, $mode) {
             $panel = self::walletStockPanel($pdo, $userId, $invoice, $panel);
             $marker = $pdo->prepare("SELECT status FROM service_other WHERE BINARY id_user=? AND BINARY value=? AND type='wallet_purchase' LIMIT 2 FOR UPDATE");
             $marker->execute([$userId, $invoice]);
-            if ($marker->fetchAll(PDO::FETCH_COLUMN) !== ['pending'] || InventoryProvisioning::hasStockAssignment($pdo, $invoice)) {
+            if ($marker->fetchAll(PDO::FETCH_COLUMN) !== ['pending'] || InventoryProvisioning::existingStockAssignment($pdo, $invoice)) {
                 throw new RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
             }
-            $stock = Inventory::nmStockReserveForProduct($pdo, $panel, $product, $userId, $invoice, $mode);
+            $stock = Inventory::nmStockReserveForProduct($pdo, $panel, $product, $userId, $invoice, $mode, holdUnverified: true);
             if (!is_array($stock)) {
                 self::permitWalletRefund($pdo, $userId, $invoice, 'pending');
                 return null;
@@ -249,8 +249,8 @@ final class Purchase
     {
         $row = InventoryProvisioning::invoiceForOwner($pdo, $invoice, $owner);
         $current = $row === null ? null : InventoryProvisioning::currentPanel($pdo, (string) $row['Service_location'], $panel);
-        if ($current === null || $row['Status'] !== 'processing' || !Inventory::nmPanelNationalEnabled($current)
-            || !InventoryProvisioning::permitsStock($pdo, $current, $row)) {
+        if ($current === null || $row['Status'] !== 'processing' || !empty($row['source_panel_code'])
+            || !Inventory::nmPanelNationalEnabled($current) || !InventoryProvisioning::permitsStock($pdo, $current, $row)) {
             throw new RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
         }
         return $current;
@@ -312,6 +312,16 @@ final class Purchase
             return false;
         }
         if ($row['status'] === 'pending') {
+            try {
+                $saved = InventoryProvisioning::invoiceForOwner($pdo, $invoice, $user);
+                $current = $saved === null ? null : InventoryProvisioning::currentPanel($pdo, (string) $saved['Service_location']);
+                if ($current === null || !empty($output['national_stock']) || !empty($saved['source_panel_code'])
+                    || Inventory::nmPanelNationalEnabled($current) || !InventoryProvisioning::canRecoverProviderPurchase($pdo, $invoice)) {
+                    return false;
+                }
+            } catch (Throwable) {
+                return false;
+            }
             $guard = $pdo->prepare("UPDATE service_other SET status = 'refundable'
                 WHERE id = ? AND id_user = ? AND value = ? AND type = 'wallet_purchase' AND status = 'pending'");
             $guard->execute([$row['id'], $user, $invoice]);
@@ -355,12 +365,16 @@ final class Purchase
         if ($pdo->inTransaction()) {
             throw new RuntimeException('wallet_purchase_not_committed');
         }
+        if (Inventory::nmPanelNationalEnabled($panel)) {
+            return ['remote' => [], 'uncertain' => true, 'claim_unavailable' => true];
+        }
         $isRebecca = ($panel['type'] ?? '') === 'rebecca';
         $exact = $isRebecca ? 'BINARY ' : '';
         $claim = $pdo->prepare("UPDATE service_other operation JOIN invoice funded
             ON funded.id_invoice = operation.value AND funded.id_user = operation.id_user
             SET operation.status = 'applying'
             WHERE operation.id_user = ? AND operation.type = 'wallet_purchase' AND operation.status = 'pending'
+            AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(operation.output), operation.output, NULL), '$.national_stock')), '') <> 'true'
             AND {$exact}funded.id_invoice = ? AND funded.Status = 'processing'
             AND {$exact}funded.Service_location = ? AND {$exact}funded.username = ?");
         if (!$claim->execute([$userId, $invoice, $panel['name_panel'], $username]) || $claim->rowCount() !== 1) {
@@ -540,6 +554,65 @@ final class Purchase
         });
     }
 
+    /** Recognize a held paid stock purchase before the checkout gate can debit or credit. */
+    public static function paidStockHold(PDO $pdo, array $report, string $phase, ?array $target): bool
+    {
+        if (!empty($target['national_stock'])) {
+            return true;
+        }
+        [$operation, $alias] = array_pad(explode('|', (string) ($report['id_invoice'] ?? ''), 2), 2, '');
+        if ($operation !== 'getconfigafterpay') {
+            return false;
+        }
+        $owner = (string) ($report['id_user'] ?? '');
+        if ($owner === '') {
+            return false;
+        }
+        $reference = [];
+        try {
+            // Read the same owner/payment-first binding as Checkout Settlement without bootstrapping it.
+            $checkout = $pdo->prepare("SELECT meta FROM checkout_order WHERE id_user=? AND BINARY id_user=? AND
+                (payment_order_id=? OR (op_key=? AND status IN ('awaiting_payment','confirmed','expired',
+                    'cancelled','completed','failed','resolved_credit','awaiting_choice')))
+                ORDER BY (payment_order_id <=> ?) DESC,
+                    IF(payment_order_id <=> ?, 0, status='awaiting_payment') DESC, id DESC LIMIT 1");
+            $order = (string) ($report['id_order'] ?? '');
+            $checkout->execute([$owner, $owner, $order, $report['id_invoice'], $order, $order]);
+            $reference = \Faoxima\Orders\Checkout\Checkout::meta(['meta' => $checkout->fetchColumn()]);
+        } catch (PDOException $error) {
+            if ((int) ($error->errorInfo[1] ?? 0) !== 1146) {
+                throw $error;
+            }
+        }
+        $id = (string) ($reference['invoice_id'] ?? $reference['order_id'] ?? '');
+        $stockCheckout = ($reference['national_stock'] ?? false) === true;
+        if ($id === '' && trim($alias) === '') {
+            return $stockCheckout;
+        }
+        $identity = $id === '' ? "BINARY username=? AND Status IN ('unpaid','Unpaid','processing','manual_review')"
+            : 'id_invoice=? AND BINARY id_invoice=?';
+        $db = $pdo->prepare("SELECT * FROM invoice WHERE id_user=? AND BINARY id_user=? AND $identity LIMIT 2");
+        $db->execute([$owner, $owner, ...($id === '' ? [trim($alias)] : [$id, $id])]);
+        $verifiedStock = false;
+        $invoices = $db->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($invoices as $invoice) {
+            if (!empty($invoice['source_panel_code']) || InventoryProvisioning::existingStockAssignment($pdo, (string) $invoice['id_invoice'])) {
+                return true;
+            }
+            $panel = InventoryProvisioning::currentPanel($pdo, (string) $invoice['Service_location']);
+            if (Inventory::nmPanelNationalEnabled($panel)) {
+                if (count($invoices) !== 1 || $phase !== 'fresh' || $invoice['username'] !== trim($alias)
+                    || !in_array($invoice['Status'], ['unpaid', 'Unpaid'], true)
+                    || (isset($reference['invoice_panel']) && $invoice['Service_location'] !== $reference['invoice_panel'])
+                    || !InventoryProvisioning::permitsStock($pdo, $panel, $invoice) || !Inventory::verifyInstalled($pdo)) {
+                    return true;
+                }
+                $verifiedStock = true;
+            }
+        }
+        return $stockCheckout && !$verifiedStock;
+    }
+
     public static function purchase(array $context)
     {
         $order_id = $context['payment']['order_id'];
@@ -683,7 +756,10 @@ final class Purchase
         }
         $stockPurchase = method_exists(StockPresentation::class, 'nmPanelNationalEnabled')
             && Inventory::nmPanelNationalEnabled($marzban_list_get);
-        if ($stockPurchase && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+        if (!empty($rxTargetState['national_stock']) || (!empty($reference['national_stock']) && !$stockPurchase)
+            || !empty($get_invoice['source_panel_code'])
+            || !InventoryProvisioning::canRecoverProviderPurchase($pdo, (string) $get_invoice['id_invoice'])
+            || ($stockPurchase && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get))) {
             return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
         }
 
@@ -734,11 +810,15 @@ final class Purchase
             if ($rxPhase === 'reconcile') {
                 return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'national_stock_buy_unverifiable', ['username' => (string) $username_ac]);
             }
-            if (!\Faoxima\Payments\Fulfillment\Settlement::prepare($pdo, $order_id, $rxToken, null, ['national_stock' => true, 'username' => (string) $username_ac])) {
-                return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'fulfillment_prepare_failed', true);
+            if (!is_array($info_product)) {
+                return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
+            }
+            if (!\Faoxima\Payments\Fulfillment\Settlement::prepare($pdo, $order_id, $rxToken, null,
+                ['national_stock' => true, 'username' => (string) $username_ac, 'invoice_id' => (string) $get_invoice['id_invoice']])) {
+                return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
             }
             try {
-                $stock = is_array($info_product) && InventoryProvisioning::nmStockCompleteBuyFromInventory($pdo, $Balance_id['id'],
+                $stock = InventoryProvisioning::nmStockCompleteBuyFromInventory($pdo, $Balance_id['id'],
                     $Balance_id, $marzban_list_get, $info_product, $get_invoice['id_invoice'], $username_ac, false, 'paid_national_buy', holdUnverified: true);
             } catch (RuntimeException $error) {
                 if ($error->getMessage() !== InventoryProvisioning::REVIEW_REQUIRED) {
@@ -758,7 +838,7 @@ final class Purchase
             if ($__refundNs === 'refunded') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_stock_empty_refunded'), $keyboard, 'HTML');
             } elseif ($__refundNs === 'failed') {
-                sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_stock_empty_refund_failed'), $keyboard, 'HTML');
+                return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
             }
             return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'national_stock_empty', $__refundNs);
         }
