@@ -43,10 +43,11 @@ function rel052Populate(Rel046Http $http, PDO $pdo, string $work, string $subscr
     $writes = array_map(static fn (array $write): array => array_slice($write, 0, 3), array_slice($state['writes'], 4));
     rel046Check($writes === [['create', REL046_EXTRA_MANUAL_ID, 6 * REL046_GIB], ['reset', REL046_MANUAL_ID],
         ['update', REL046_MANUAL_ID, 5 * REL046_GIB]], 'journey_exact_manual_provider_effects');
-    return rel052Projection($pdo) + ['manual_submit_replay' => 'no_duplicate_effect'];
+    return rel052Projection($pdo, true) + ['manual_submit_replay' => 'no_duplicate_effect'];
 }
 
-function rel052Projection(PDO $pdo): array
+// The pinned prior revision probes this function with its original reporting models.
+function rel052Projection(PDO $pdo, bool $retainedContract = false): array
 {
     $people = $pdo->query("SELECT display_name,id FROM admin_manual_person WHERE display_name IN ('Fixture owner','Fixture debtor')")
         ->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -75,9 +76,6 @@ function rel052Projection(PDO $pdo): array
     rel046Check(array_column($allOrders, 'source_subscription_id') === [$subs[0]['subscription_id'], $subs[1]['subscription_id'], $subs[0]['subscription_id']]
         && array_column($allOrders, 'evidence') === ['assigned', 'assigned', 'assigned']
         && array_column($allOrders, 'state') === ['delivered', 'delivered', 'delivered']
-        && array_column($allOrders, 'current_owner_id') === [$owner, $owner, $owner]
-        && array_column($allOrders, 'debtor_id') === [$owner, $owner, $debtor]
-        && array_column($allOrders, 'attribution') === ['assigned', 'assigned', 'assigned']
         && count(array_unique(array_column($allOrders, 'order_id'))) === 3
         && $allOrders[0]['paid_at'] === null && $allOrders[1]['paid_at'] === null && (int) $allOrders[2]['paid_at'] > 0,
         'journey_order_identity_and_settlement');
@@ -91,8 +89,14 @@ function rel052Projection(PDO $pdo): array
     $ownerTotals = $ownerDossier['active'];
     $debtorTotals = $debtorDossier['active'];
     rel046Check($ownerTotals === ['orders' => 2, 'booked' => '42725', 'paid' => '0', 'outstanding' => '42725']
-        && $debtorTotals === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0']
-        && $ownerDossier['ledger'] === $ownerTotals && $debtorDossier['ledger'] === $debtorTotals, 'journey_exact_totals');
+        && $debtorTotals === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0'], 'journey_exact_totals');
+    if ($retainedContract) {
+        rel046Check(array_column($allOrders, 'current_owner_id') === [$owner, $owner, $owner]
+            && array_column($allOrders, 'debtor_id') === [$owner, $owner, $debtor]
+            && array_column($allOrders, 'attribution') === ['assigned', 'assigned', 'assigned']
+            && $ownerDossier['ledger'] === $ownerTotals && $debtorDossier['ledger'] === $debtorTotals,
+            'journey_retained_ledger_compatibility');
+    }
     return ['people' => 2, 'subscriptions' => 2, 'orders' => 3, 'receipt_amount' => '34000',
         'owner_outstanding' => '42725', 'historical_debtor_paid' => '34000',
         'projection_sha256' => hash('sha256', serialize([$owner, $debtor, $subs, $identities, $allOrders, $receipts, $ownerTotals, $debtorTotals]))];

@@ -215,7 +215,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     $before = rel047Snapshot($pdo);
     if ($journey !== null) {
         require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
-        rehearsalRequire(rel052Projection($pdo)['projection_sha256'] === $journey['projection_sha256'], 'rollback_journey_source_projection');
+        rehearsalRequire(rel052Projection($pdo, true)['projection_sha256'] === $journey['projection_sha256'], 'rollback_journey_source_projection');
         $journal = rel052JournalIdentity(...rel046RollbackOperation($pdo));
     }
     if ($legacy !== null) {
@@ -292,7 +292,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     $restoreMs = round((hrtime(true) - $restoreStarted) / 1e6, 1);
     $journeyRestore = null;
     if ($journey !== null) {
-        $restoredProjection = rel052Projection($destination);
+        $restoredProjection = rel052Projection($destination, true);
         rehearsalRequire($restoredProjection['projection_sha256'] === $journey['projection_sha256']
             && rel052JournalIdentity(...rel046RollbackOperation($destination)) === $journal, 'rollback_journey_restored_projection');
         $auth = rel047Worker($source, $work, $env, $targetRuntime, '--verify-restored-journey', 'restored');
@@ -303,7 +303,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     $usesPrior = $prior['state'] === 'verified';
     $recovery = rel047Worker($source, $work, $env, $targetRuntime, $usesPrior ? '--resume-prior' : '--resume-candidate', 'resumed');
     if ($journey !== null) {
-        $reconciledProjection = rel052Projection($destination);
+        $reconciledProjection = rel052Projection($destination, true);
         rehearsalRequire(($recovery['journal_sha256'] ?? null) === $journal
             && $reconciledProjection === $restoredProjection, 'rollback_journey_reconciled_projection');
         unset($recovery['journal_sha256']);
