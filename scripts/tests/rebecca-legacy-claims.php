@@ -24,7 +24,7 @@ try {
     $install = migrate($stage, $db);
     requireFixture($install['ok'] && $install['exit'] === 0, 'Legacy fixture schema installation failed: ' . $install['message']);
     requireFixture(mkdir($stage . '/scripts', 0700), 'Could not stage the maintenance scripts.');
-    foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php'] as $file) {
+    foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php', 'rebecca-legacy-backup.php'] as $file) {
         copyFixture("$root/scripts/$file", "$stage/scripts/$file");
     }
     $pdo->prepare("INSERT INTO marzban_panel (code_panel,name_panel,type,status,url_panel,api_key,on_hold_test)
@@ -37,7 +37,8 @@ try {
     }
     file_put_contents("$stage/config.php", $config);
     $run = static function (string $mode, int $exit, ?string $status = null) use ($stage): array {
-        $args = $mode === '--legacy-audit' ? [$mode] : ['--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode];
+        $audit = $mode === '--legacy-audit' || str_starts_with($mode, '--legacy-backup-audit=');
+        $args = $audit ? [$mode] : ['--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode];
         $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", ...$args],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
         requireFixture(is_resource($proc), 'Could not launch the maintenance fixture.');
@@ -199,6 +200,26 @@ try {
     requireFixture(array_filter($fixture->calls(), static fn (array $call): bool => $call[0] !== 'GET'
         || $call[1] === '/api/user/name-only') === [],
         'Migration used an unexpected Rebecca call.');
+
+    $backup = "$stage/private-backup";
+    requireFixture(mkdir($backup, 0700), 'Could not create fixture backup directory.');
+    $pastCache = json_encode(['panel_user_id' => '46', 'subscription_url' => $link('name-only', $a),
+        'private_note' => "fixture quote ' and escaped \\ field"], JSON_THROW_ON_ERROR);
+    $tuple = static fn (array $values): string => '(' . implode(',', array_map($pdo->quote(...), $values)) . ')';
+    $sql = "CREATE TABLE `invoice` (\n  `id_invoice` varchar(200),\n  `id_user` varchar(200),\n"
+        . "  `username` varchar(300),\n  `Service_location` varchar(300),\n  `time_sell` varchar(200),\n  `user_info` text\n);\n"
+        . 'INSERT INTO `invoice` VALUES ' . $tuple(['irrelevant', '102', 'irrelevant', 'Legacy Rebecca', '1700000000', '{}'])
+        . ',' . $tuple(['Z-name-only', '101', 'name-only', 'Legacy Rebecca', '1700000000', $pastCache]) . ";\n";
+    file_put_contents("$backup/snapshot.sql.gz", gzencode($sql));
+    $beforeBackup = $snapshot('rebecca_account_claim', 'owner_id');
+    $beforeInvoices = $snapshot('invoice', 'id_invoice');
+    $observed = $run('--legacy-backup-audit=' . $backup, 0);
+    requireFixture($observed['backup_review']['snapshot'] === 'backup_scanned' && $observed['backup_review']['cases'] === 3
+        && in_array('backup_credential_verified_read_only', $observed['backup_review']['findings'][0]['evidence'], true)
+        && $observed['blocked_reasons'] === $audit['blocked_reasons'] && !str_contains(json_encode($observed), $a),
+        'A private backup can prove an old credential without adopting it or exposing it: ' . json_encode($observed));
+    requireFixture($beforeBackup === $snapshot('rebecca_account_claim', 'owner_id')
+        && $beforeInvoices === $snapshot('invoice', 'id_invoice'), 'Backup audit changed installed data.');
     echo "Legacy Rebecca migration passed.\n";
 } finally {
     $fixture->stop();

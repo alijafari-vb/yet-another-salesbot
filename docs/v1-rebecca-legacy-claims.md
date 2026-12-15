@@ -16,6 +16,8 @@ A matching cancelled or expired purchase checkout can be retained as history whi
 
 The audit's `review` array groups blocked rows by reason and evidence. It distinguishes open and closed payment or checkout records, settlement references and service history. For unresolved ownership it reports whether a past credential source exists, whether the recorded provider ID responds, and whether the same alias resolves to a different account. These extra reads do not change eligibility. An empty evidence source or a provider error remains a blocker.
 
+Use the standalone `--legacy-backup-audit=/absolute/private/backup-directory` mode to correlate ownership blockers with the installation's earlier SQL dumps and recorded fulfillment. The scanner supports plain SQL, gzip SQL, and SQL members in ZIP archives. SQL is parsed as data and never replayed. A recovered credential must match the exact historical invoice or manual subscription and still pass the live provider proof. The public JSON contains only grouped outcomes. A matching backup credential is evidence for review and this mode never inserts or updates a claim.
+
 - `ready` (exit 5) means a nonempty migration batch passed its checks. The aggregate response contains a digest of the observations. Customer-facing coverage still requires the batch.
 - `covered` (exit 0) means the observed eligible rows already have verified claims. Confirm the counts against the actual installation inventory and investigate any difference before activation.
 - `blocked`, `incompatible`, or failed execution means the candidate stays on hold. Investigate the original rows in the installation. Do not repair them from an aggregate count.

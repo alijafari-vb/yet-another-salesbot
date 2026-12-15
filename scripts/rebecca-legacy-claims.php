@@ -79,7 +79,8 @@ function legacyClaimOrderEvidence(PDO $pdo, array $row): array
 }
 
 /** Only aggregate evidence leaves this command. A blocked batch has no apply digest. */
-function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest, bool $audit = false): array
+function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest, bool $audit = false,
+    ?string $backupDirectory = null): array
 {
     $apply = $expectedDigest !== null;
     $report = ['format' => 'yasb-rebecca-legacy-claims-v1', 'mode' => $apply ? 'apply' : 'plan',
@@ -313,13 +314,16 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             }
             $review('unpaid_local_evidence_requires_review', [...$evidence, ...$provider]);
         }
-        foreach ($ownershipReviews as [$claims, $kind, $row, $reason]) {
+        foreach ($backupDirectory === null ? $ownershipReviews : [] as [$claims, $kind, $row, $reason]) {
             try {
                 $evidence = $claims->legacyAuditOwnership($kind, $row, $reason, $reviewDeadline);
             } catch (Throwable) {
                 $evidence = ['diagnostic_unavailable'];
             }
             $review($reason, $evidence);
+        }
+        if ($backupDirectory !== null) {
+            $report['backup_review'] = legacyReviewBackup($pdo, $schema, $backupDirectory, $ownershipReviews);
         }
 
         if ($report['reasons'] !== []) {

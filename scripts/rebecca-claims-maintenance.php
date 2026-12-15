@@ -169,6 +169,7 @@ function claimMaintenance(PDO $pdo, string $schema, bool $apply): array
 if (array_slice($argv, 1) === ['--help']) {
     fwrite(STDOUT, "Usage: php scripts/rebecca-claims-maintenance.php --expected-schema=NAME [--apply | --legacy-plan | --legacy-apply=DIGEST]\n"
         . "       php scripts/rebecca-claims-maintenance.php --legacy-audit\n"
+        . "       php scripts/rebecca-claims-maintenance.php --legacy-backup-audit=/absolute/private/backup-directory\n"
         . "Default: read-only plan, including unresolved claim and rename counts.\n"
         . "Apply creates the missing optional Rebecca claim ledger with a compatible installed lease. Pause writers and schema changes first.\n"
         . "Legacy plan reads existing associations and verifies Rebecca by ID. Legacy apply requires a matching plan and paused app, cron and panel writers.\n"
@@ -179,7 +180,10 @@ if (array_slice($argv, 1) === ['--help']) {
 
 $schema = null;
 $apply = false;
-$audit = array_slice($argv, 1) === ['--legacy-audit'];
+$arguments = array_slice($argv, 1);
+$backupDirectory = count($arguments) === 1 && str_starts_with($arguments[0], '--legacy-backup-audit=/')
+    ? substr($arguments[0], strlen('--legacy-backup-audit=')) : null;
+$audit = $arguments === ['--legacy-audit'] || $backupDirectory !== null;
 $legacy = $audit;
 $digest = null;
 foreach ($audit ? [] : array_slice($argv, 1) as $argument) {
@@ -242,7 +246,10 @@ try {
     if ($legacy) {
         require_once __DIR__ . '/rebecca-legacy-claims.php';
     }
-    $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest, $audit) : claimMaintenance($pdo, $schema, $apply);
+    if ($backupDirectory !== null) {
+        require_once __DIR__ . '/rebecca-legacy-backup.php';
+    }
+    $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest, $audit, $backupDirectory) : claimMaintenance($pdo, $schema, $apply);
     if ($audit) {
         $observed = in_array($report['status'], ['ready', 'covered', 'blocked'], true);
         $summary = [
@@ -255,6 +262,9 @@ try {
         if ($observed && $report['review'] !== []) {
             ksort($report['review']);
             $summary['review'] = array_values($report['review']);
+        }
+        if (isset($report['backup_review'])) {
+            $summary['backup_review'] = $report['backup_review'];
         }
         claimMaintenanceExit($summary, $observed ? 0 : 3);
     }
