@@ -697,6 +697,17 @@ checkSale(count($manualPhotos) === 1 && str_contains($manualPhotos[0]['caption']
     && !str_contains($manualPhotos[0]['caption'], 'بدهی') && !str_contains($manualPhotos[0]['caption'], $onHold),
     'The shareable receipt contains the QR without ledger details');
 $ManagePanel->routeMissing = true;
+$manualPhotos = [];
+$command('adminsale:subshare:' . $onHold);
+checkSale($manualPhotos === [] && str_contains(end($manualReplies)[1], 'تأیید نشد')
+    && !str_contains(end($manualReplies)[1], $onHoldSub['link'])
+    && ManualSales::subscription($pdo, $onHold)['link'] === $onHoldSub['link'],
+    'An unavailable Rebecca detail read keeps the previous link in storage without sharing it.');
+$ManagePanel->routeMissing = false;
+$command('adminsale:subshare:' . $onHold);
+checkSale(count($manualPhotos) === 1 && str_contains($manualPhotos[0]['caption'], $onHoldSub['link']),
+    'A new explicit request can share the same verified legacy account when the panel recovers.');
+$ManagePanel->routeMissing = true;
 try {
     ManualSaleProvisioning::deleteSubscription($pdo, $onHold, $ManagePanel);
     throw new RuntimeException('An unrelated HTTP 404 confirmed deletion');
