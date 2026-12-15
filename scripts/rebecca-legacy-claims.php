@@ -12,14 +12,67 @@ if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') === __FILE__) {
     exit(2);
 }
 
+/** Classify the footprint of a blocked draft without exposing any order or payment details. */
+function legacyClaimOrderEvidence(PDO $pdo, array $row): array
+{
+    $id = $row['id_invoice'];
+    $user = $row['id_user'];
+    $alias = $row['username'];
+    $key = 'getconfigafterpay|' . $alias;
+    $checks = [
+        ["SELECT DISTINCT CASE
+            WHEN LOWER(payment_Status)='paid' OR direct_payment_done=1 THEN 'payment_confirmed'
+            WHEN LOWER(payment_Status) IN ('cancelled','expire','expired','reject','rejected') THEN 'payment_closed'
+            ELSE 'payment_open_or_unclassified' END
+          FROM Payment_report WHERE id_invoice=? OR (id_user=? AND id_invoice=?)", [$id, $user, $key]],
+        ["SELECT DISTINCT CASE
+            WHEN status IN ('completed','resolved_credit') OR NULLIF(settle_order_id,'') IS NOT NULL THEN 'checkout_settlement_reference'
+            WHEN status IN ('cancelled','expired','failed') AND wallet_state='none'
+                AND reservation_state IN ('none','released') AND NULLIF(payment_order_id,'') IS NULL THEN 'checkout_closed_without_funding_reference'
+            ELSE 'checkout_open_or_linked' END
+          FROM checkout_order WHERE id_user=? AND (op_key=? OR target=?
+            OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(meta), meta, NULL), '$.invoice_id'))=?
+            OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(meta), meta, NULL), '$.order_id'))=?)", [$user, $key, $alias, $id, $id]],
+        ["SELECT 'wallet_ledger' FROM wallet_ledger WHERE id_user=? AND (BINARY id_order=? OR BINARY ref_id=?) LIMIT 1",
+            [$user, $id, $id]],
+        ["SELECT 'service_operation' FROM service_other WHERE id_user=? AND (username=? OR BINARY value=?) LIMIT 1",
+            [$user, $alias, $id]],
+        ["SELECT 'fulfillment_journal' FROM payment_fulfillment WHERE
+            BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$.invoice_id'))=?
+            OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(target_state),target_state,NULL),'$._rebecca.invoice'))=?
+            OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(result_state),result_state,NULL),'$.invoice_id'))=? LIMIT 1", [$id, $id, $id]],
+        ["SELECT 'sales_history' FROM invoice_sales_history WHERE id_invoice=? UNION
+          SELECT 'sales_history' FROM sale_ledger WHERE id_invoice=?", [$id, $id]],
+        ["SELECT 'stock_history' FROM nm_config_stock_log WHERE BINARY id_invoice=? UNION
+          SELECT 'stock_history' FROM nm_config_stock WHERE BINARY assigned_invoice=?", [$id, $id]],
+        ["SELECT 'local_ownership_reference' FROM admin_manual_subscription WHERE BINARY source_invoice=? UNION
+          SELECT 'local_ownership_reference' FROM rebecca_account_claim WHERE owner_kind='invoice' AND owner_id=?", [$id, $id]],
+        ["SELECT 'invoice_service_payload' FROM invoice WHERE id_invoice=? AND BINARY id_invoice=?
+          AND (COALESCE(uuid,'')<>'' OR COALESCE(TRIM(user_info),'') NOT IN ('','{}','null')
+          OR COALESCE(source_panel_code,'')<>'') LIMIT 1", [$id, $id]],
+    ];
+    $evidence = [];
+    foreach ($checks as [$sql, $params]) {
+        $query = $pdo->prepare($sql);
+        $query->execute($params);
+        array_push($evidence, ...$query->fetchAll(PDO::FETCH_COLUMN));
+    }
+    if (SubscriptionInvoice::hasOpenTransfer($pdo, $id) || SubscriptionInvoice::stagedPending($pdo, $row) !== null
+        || SubscriptionInvoice::pendingMutation($pdo, $row) !== null) {
+        $evidence[] = 'pending_subscription_operation';
+    }
+    sort($evidence, SORT_STRING);
+    return $evidence === [] ? ['local_evidence_unclassified'] : array_values(array_unique($evidence));
+}
+
 /** Only aggregate evidence leaves this command. A blocked batch has no apply digest. */
-function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest): array
+function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest, bool $audit = false): array
 {
     $apply = $expectedDigest !== null;
     $report = ['format' => 'yasb-rebecca-legacy-claims-v1', 'mode' => $apply ? 'apply' : 'plan',
         'total' => ['invoice' => 0, 'manual' => 0, 'linked_manual' => 0],
         'outcomes' => ['confirmed' => 0, 'ready' => 0, 'historical' => 0, 'unfunded_drafts' => 0, 'blocked' => 0],
-        'reasons' => []];
+        'reasons' => [], 'review' => []];
     if ($pdo->inTransaction()) {
         throw new RuntimeException('Unexpected transaction');
     }
@@ -50,6 +103,11 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
         $block = static function (string $reason, int $count = 1) use (&$report): void {
             $report['outcomes']['blocked'] += $count;
             $report['reasons'][$reason] = ($report['reasons'][$reason] ?? 0) + $count;
+        };
+        $review = static function (string $reason, array $evidence) use (&$report): void {
+            $key = $reason . '|' . implode('|', $evidence);
+            $report['review'][$key] ??= ['reason' => $reason, 'evidence' => $evidence, 'count' => 0];
+            $report['review'][$key]['count']++;
         };
         $orphans = (int) $pdo->query("SELECT COUNT(*) FROM rebecca_account_claim c
             WHERE NOT EXISTS (SELECT 1 FROM marzban_panel p
@@ -91,9 +149,11 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
         $records = [];
         $seen = [];
         $proofs = [];
+        $ownershipReviews = [];
+        $draftReviews = [];
         $deadline = hrtime(true) + 90_000_000_000;
         $observe = static function (Claims $claims, string $panelId, string $kind, array $row)
-            use (&$report, &$records, &$seen, &$proofs, $block, $deadline): void {
+            use (&$report, &$records, &$seen, &$proofs, &$ownershipReviews, $block, $audit, $deadline): void {
             if (hrtime(true) > $deadline) {
                 $block('time_budget_exceeded');
                 return;
@@ -102,13 +162,17 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                 $record = $claims->legacyMigrationRecord($kind, $row);
             } catch (InvalidArgumentException $error) {
                 $code = $error->getMessage();
-                $block(in_array($code, ['pending_operation', 'historical_identity_conflict', 'existing_claim_conflict',
+                $reason = in_array($code, ['pending_operation', 'historical_identity_conflict', 'existing_claim_conflict',
                     'provider_identity_unverified', 'provider_account_not_found', 'provider_read_denied',
                     'provider_read_failed', 'provider_account_name_mismatch', 'provider_account_id_mismatch',
                     'provider_account_status_unverified', 'historical_credential_missing', 'historical_credential_conflict',
                     'historical_creation_unverified',
                     'provider_snapshot_incomplete', 'rebecca_claim_local_conflict', 'rebecca_claim_invalid_intent'], true)
-                    ? $code : 'local_operation_or_identity_conflict');
+                    ? $code : 'local_operation_or_identity_conflict';
+                $block($reason);
+                if ($audit && in_array($reason, ['historical_credential_missing', 'provider_account_not_found', 'provider_read_failed'], true)) {
+                    $ownershipReviews[] = [$claims, $kind, $row, $reason];
+                }
                 return;
             }
             $account = $panelId . ':' . $record['id'];
@@ -162,6 +226,9 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                         || SubscriptionInvoice::stagedPending($pdo, $row) !== null
                         || SubscriptionInvoice::pendingMutation($pdo, $row) !== null) {
                         $block('unpaid_local_evidence_requires_review');
+                        if ($audit) {
+                            $draftReviews[] = [$claims, $row];
+                        }
                     } elseif (hrtime(true) > $deadline) {
                         $block('time_budget_exceeded');
                     } else {
@@ -215,6 +282,29 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                     }
                 }
             }
+        }
+
+        $reviewDeadline = hrtime(true) + 60_000_000_000;
+        foreach ($draftReviews as [$claims, $row]) {
+            try {
+                $evidence = legacyClaimOrderEvidence($pdo, $row);
+            } catch (Throwable) {
+                $evidence = ['diagnostic_unavailable'];
+            }
+            try {
+                $provider = $claims->legacyAuditOwnership(Claims::INVOICE, $row, 'unpaid_local_evidence_requires_review', $reviewDeadline);
+            } catch (Throwable) {
+                $provider = ['provider_diagnostic_unavailable'];
+            }
+            $review('unpaid_local_evidence_requires_review', [...$evidence, ...$provider]);
+        }
+        foreach ($ownershipReviews as [$claims, $kind, $row, $reason]) {
+            try {
+                $evidence = $claims->legacyAuditOwnership($kind, $row, $reason, $reviewDeadline);
+            } catch (Throwable) {
+                $evidence = ['diagnostic_unavailable'];
+            }
+            $review($reason, $evidence);
         }
 
         if ($report['reasons'] !== []) {

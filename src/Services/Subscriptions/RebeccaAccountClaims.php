@@ -677,6 +677,74 @@ final class RebeccaAccountClaims
         return $this->legacyProof(self::INVOICE, $invoice, '', null);
     }
 
+    /** Diagnostic only. Neither provider observations nor alternate links can create a claim here. */
+    public function legacyAuditOwnership(string $kind, array $row, string $reason, int $deadline): array
+    {
+        $invoice = $kind === self::INVOICE;
+        $owner = (string) $row[$invoice ? 'id_invoice' : 'id'];
+        $name = (string) $row['username'];
+        self::validate($kind, $owner, $name);
+        $this->requireLocalAlias($kind, $owner, $name);
+        $cache = $invoice ? json_decode((string) $row['user_info'], true) : null;
+        $id = Rebecca::canonicalUserId($invoice ? ($cache['panel_user_id'] ?? null) : $row['provider_id']);
+        $evidence = [$id === null ? 'local_provider_id_unavailable' : 'local_provider_id_present'];
+        if ($reason === 'historical_credential_missing') {
+            $link = $invoice ? ($cache['subscription_url'] ?? (is_array($cache) ? null : $row['user_info'])) : $row['link'];
+            $evidence[] = match (true) {
+                isset($cache['_rebecca_invoice_binding']) => 'staged_binding_needs_recovery',
+                !is_string($link) || trim($link) === '' => 'historical_link_absent',
+                self::legacyCredential($link) === null => 'historical_link_not_supported',
+                default => 'historical_link_requires_review',
+            };
+            if ($invoice) {
+                $linked = self::query($this->pdo, 'SELECT link FROM admin_manual_subscription
+                    WHERE BINARY source_invoice=? AND BINARY panel_code=? AND BINARY panel_name=? AND BINARY username=? LIMIT 1',
+                    [$owner, $this->panel['code_panel'], $this->panel['name_panel'], $name])->fetchColumn();
+                if (self::legacyCredential($linked) !== null) {
+                    $evidence[] = 'linked_manual_credential_available_for_review';
+                }
+            }
+            if ($id === null) {
+                return $evidence;
+            }
+        }
+        if (hrtime(true) > $deadline) {
+            return [...$evidence, 'provider_diagnostic_budget_exceeded'];
+        }
+        if ($id !== null) {
+            $reply = $this->request('GET', '/api/users/by-id/' . $id, timeout: 4);
+            $outcome = self::legacyAuditRead($reply, $name, $id);
+            $evidence[] = 'by_id_' . $outcome;
+            if ($reason === 'historical_credential_missing' || $outcome !== 'absent') {
+                return $evidence;
+            }
+        }
+        if (hrtime(true) > $deadline) {
+            return [...$evidence, 'provider_diagnostic_budget_exceeded'];
+        }
+        $reply = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
+        return [...$evidence, 'by_alias_' . self::legacyAuditRead($reply, $name, $id)];
+    }
+
+    private static function legacyAuditRead(array $reply, string $name, ?string $expectedId): string
+    {
+        $body = $reply['body'];
+        $id = Rebecca::canonicalUserId($body->id ?? null);
+        return match (true) {
+            self::isAbsence($reply) => 'absent',
+            ($reply['errno'] ?? 0) === CURLE_OPERATION_TIMEDOUT => 'timeout',
+            !empty($reply['errno']) => 'transport_failed',
+            in_array($reply['http_status'], [401, 403], true) => 'denied',
+            $reply['http_status'] === 429 => 'rate_limited',
+            $reply['http_status'] >= 500 => 'upstream_failed',
+            $reply['code'] !== 200 => 'unexpected_response',
+            $id === null || ($body->username ?? null) !== $name => 'identity_unverified',
+            $expectedId !== null && $id !== $expectedId => 'different_id',
+            !in_array($body->status ?? null, ['active', 'disabled', 'expired', 'limited', 'on_hold'], true) => 'status_unverified',
+            default => 'identity_visible',
+        };
+    }
+
     /**
      * Inspect an existing local owner during CLI maintenance. Nothing is written here.
      * A legacy username lookup locates a candidate only when independent credential evidence exists.
@@ -1171,7 +1239,8 @@ final class RebeccaAccountClaims
         $reply = Rebecca::rebeccaApiRequest(['status' => true, 'panel' => $this->panel, 'api_key' => $this->panel['api_key']],
             $method, $path, $payload, redactUrl: true, timeout: $timeout ?? PanelHttp::faoxima_panel_timeout());
         $json = empty($reply['error']) && empty($reply['errno']) && is_string($reply['body'] ?? null) ? $reply['body'] : '';
-        return ['code' => $json !== '' ? $reply['status'] : null, 'body' => json_decode($json), 'json' => $json];
+        return ['code' => $json !== '' ? $reply['status'] : null, 'body' => json_decode($json), 'json' => $json,
+            'errno' => $reply['errno'] ?? 0, 'http_status' => (int) ($reply['status'] ?? 0)];
     }
 
     private static function isAbsence(array $reply): bool

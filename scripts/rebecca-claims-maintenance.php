@@ -242,16 +242,21 @@ try {
     if ($legacy) {
         require_once __DIR__ . '/rebecca-legacy-claims.php';
     }
-    $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest) : claimMaintenance($pdo, $schema, $apply);
+    $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest, $audit) : claimMaintenance($pdo, $schema, $apply);
     if ($audit) {
         $observed = in_array($report['status'], ['ready', 'covered', 'blocked'], true);
-        claimMaintenanceExit([
+        $summary = [
             'migratable' => $observed ? $report['outcomes']['ready'] : null,
             'already_confirmed' => $observed ? $report['outcomes']['confirmed'] : null,
             'historical' => $observed ? $report['outcomes']['historical'] : null,
             'unfunded_drafts' => $observed ? $report['outcomes']['unfunded_drafts'] : null,
             'blocked_reasons' => (object) ($observed ? $report['reasons'] : [$report['status'] => 1]),
-        ], $observed ? 0 : 3);
+        ];
+        if ($observed && $report['review'] !== []) {
+            ksort($report['review']);
+            $summary['review'] = array_values($report['review']);
+        }
+        claimMaintenanceExit($summary, $observed ? 0 : 3);
     }
     claimMaintenanceExit($report, match ($report['status']) {
         'plan', 'applied', 'unchanged', 'covered' => 0,
