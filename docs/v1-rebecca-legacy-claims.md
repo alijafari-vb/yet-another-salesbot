@@ -12,6 +12,8 @@ Use the standalone `--legacy-audit` mode for aggregate triage without a migratio
 
 An unpaid invoice is classified separately as an unfunded draft only when the installed invoice, wallet, payment, checkout, stock, sales history and ownership records show no link to a provisioned or funded service and Rebecca returns its typed absence response for the exact local alias. The maintenance command leaves those orders untouched and rechecks them before applying any migration. A funded, ambiguous or unreachable account still blocks the batch.
 
+A matching cancelled or expired purchase checkout can be retained as history while its invoice is classified as an unfunded draft. This requires an unused or released reservation, an untouched wallet state, no payment or settlement reference, no fulfillment other than an explicit user cancellation, and no wallet entry referencing the checkout. The other local evidence checks and Rebecca's typed absence still apply. The checkout and its existing status are preserved.
+
 The audit's `review` array groups blocked rows by reason and evidence. It distinguishes open and closed payment or checkout records, settlement references and service history. For unresolved ownership it reports whether a past credential source exists, whether the recorded provider ID responds, and whether the same alias resolves to a different account. These extra reads do not change eligibility. An empty evidence source or a provider error remains a blocker.
 
 - `ready` (exit 5) means a nonempty migration batch passed its checks. The aggregate response contains a digest of the observations. Customer-facing coverage still requires the batch.

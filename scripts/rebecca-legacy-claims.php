@@ -12,6 +12,19 @@ if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') === __FILE__) {
     exit(2);
 }
 
+/** A terminal purchase checkout with no settlement, fulfillment, or wallet footprint. */
+function legacyClosedUnfundedCheckout(): string
+{
+    return "c.operation='getconfigafterpay'
+        AND ((c.status='expired' AND COALESCE(c.fulfillment_state,'')='')
+          OR (c.status='cancelled' AND COALESCE(c.fulfillment_state,'') IN ('','user_cancelled')))
+        AND c.wallet_state='none' AND c.reservation_state IN ('none','released')
+        AND COALESCE(c.payment_order_id,'')='' AND COALESCE(c.settle_order_id,'')=''
+        AND COALESCE(c.resolution,'')=''
+        AND NOT EXISTS (SELECT 1 FROM wallet_ledger cw WHERE cw.ref_table='checkout_order'
+            AND BINARY cw.ref_id=BINARY c.checkout_id)";
+}
+
 /** Classify the footprint of a blocked draft without exposing any order or payment details. */
 function legacyClaimOrderEvidence(PDO $pdo, array $row): array
 {
@@ -19,6 +32,7 @@ function legacyClaimOrderEvidence(PDO $pdo, array $row): array
     $user = $row['id_user'];
     $alias = $row['username'];
     $key = 'getconfigafterpay|' . $alias;
+    $closedCheckout = legacyClosedUnfundedCheckout();
     $checks = [
         ["SELECT DISTINCT CASE
             WHEN LOWER(payment_Status)='paid' OR direct_payment_done=1 THEN 'payment_confirmed'
@@ -27,10 +41,9 @@ function legacyClaimOrderEvidence(PDO $pdo, array $row): array
           FROM Payment_report WHERE id_invoice=? OR (id_user=? AND id_invoice=?)", [$id, $user, $key]],
         ["SELECT DISTINCT CASE
             WHEN status IN ('completed','resolved_credit') OR NULLIF(settle_order_id,'') IS NOT NULL THEN 'checkout_settlement_reference'
-            WHEN status IN ('cancelled','expired','failed') AND wallet_state='none'
-                AND reservation_state IN ('none','released') AND NULLIF(payment_order_id,'') IS NULL THEN 'checkout_closed_without_funding_reference'
+            WHEN $closedCheckout THEN 'checkout_closed_without_funding_reference'
             ELSE 'checkout_open_or_linked' END
-          FROM checkout_order WHERE id_user=? AND (op_key=? OR target=?
+          FROM checkout_order c WHERE id_user=? AND (op_key=? OR target=?
             OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(meta), meta, NULL), '$.invoice_id'))=?
             OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(meta), meta, NULL), '$.order_id'))=?)", [$user, $key, $alias, $id, $id]],
         ["SELECT 'wallet_ledger' FROM wallet_ledger WHERE id_user=? AND (BINARY id_order=? OR BINARY ref_id=?) LIMIT 1",
@@ -125,6 +138,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             COALESCE(SUM(state='delivered' AND order_kind='sale'), 0) AS delivered,
             COALESCE(SUM(state NOT IN ('failed','deleted')), 0) AS nonterminal
             FROM admin_manual_sale WHERE subscription_id=?");
+        $closedCheckout = legacyClosedUnfundedCheckout();
         $unfunded = $pdo->prepare('SELECT 1 FROM invoice WHERE id_invoice=? AND BINARY id_invoice=? AND '
             . InvoiceDeletion::eligible() . "
             AND NOT EXISTS (SELECT 1 FROM service_other o WHERE o.id_user=invoice.id_user
@@ -132,7 +146,8 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             AND NOT EXISTS (SELECT 1 FROM checkout_order c WHERE c.id_user=invoice.id_user AND (
                 c.op_key=CONCAT('getconfigafterpay|', invoice.username) OR c.target=invoice.username
                 OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(c.meta), c.meta, NULL), '$.invoice_id'))=BINARY invoice.id_invoice
-                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(c.meta), c.meta, NULL), '$.order_id'))=BINARY invoice.id_invoice))
+                OR BINARY JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(c.meta), c.meta, NULL), '$.order_id'))=BINARY invoice.id_invoice)
+                AND NOT COALESCE(($closedCheckout), 0))
             AND NOT EXISTS (SELECT 1 FROM wallet_ledger w WHERE w.id_user=invoice.id_user
                 AND (BINARY w.id_order=BINARY invoice.id_invoice OR BINARY w.ref_id=BINARY invoice.id_invoice))
             AND NOT EXISTS (SELECT 1 FROM payment_fulfillment f WHERE

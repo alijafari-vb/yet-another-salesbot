@@ -164,6 +164,11 @@ try {
     $save->execute(['S-unpaid', 'checkout-closed', 'unpaid', '']);
     $pdo->exec("INSERT INTO checkout_order (checkout_id,id_user,operation,op_key,target,meta,created_at,updated_at,status)
         VALUES ('closed-checkout','101','getconfigafterpay','getconfigafterpay|checkout-closed','checkout-closed','{}',1,1,'expired')");
+    $save->execute(['T-unpaid', 'checkout-debited', 'unpaid', '']);
+    $pdo->exec("INSERT INTO checkout_order (checkout_id,id_user,operation,op_key,target,meta,created_at,updated_at,status)
+        VALUES ('debited-checkout','101','getconfigafterpay','getconfigafterpay|checkout-debited','checkout-debited','{}',1,1,'expired')");
+    $pdo->exec("INSERT INTO wallet_ledger (id_user,direction,amount,category,ref_table,ref_id)
+        VALUES ('101','debit',100,'checkout','checkout_order','debited-checkout')");
     $save->execute(['X-unpaid', 'remote-present', 'unpaid', '']);
     $fixture->set(array_replace($routes, [
         '/api/users/by-id/44' => [404, '{"detail":"User not found"}'],
@@ -173,12 +178,13 @@ try {
         '/api/user/payment-present' => [404, '{"detail":"User not found"}'],
         '/api/user/checkout-present' => [404, '{"detail":"User not found"}'],
         '/api/user/checkout-closed' => [404, '{"detail":"User not found"}'],
+        '/api/user/checkout-debited' => [404, '{"detail":"User not found"}'],
         '/api/user/stock-history' => [404, '{"detail":"User not found"}'],
         '/api/user/remote-present' => [200, json_encode($remote('54', 'remote-present', $c), JSON_THROW_ON_ERROR)],
     ]));
     $audit = $run('--legacy-audit', 0);
     requireFixture($audit === ['migratable' => 0, 'already_confirmed' => 1, 'historical' => 3,
-        'unfunded_drafts' => 1,
+        'unfunded_drafts' => 2,
         'blocked_reasons' => ['historical_credential_missing' => 1, 'invoice_status_requires_review_processing' => 1,
             'provider_account_not_found' => 1, 'provider_read_failed' => 1, 'unpaid_local_evidence_requires_review' => 4,
             'unpaid_provider_absence_unverified' => 1],
@@ -186,8 +192,7 @@ try {
             ['reason' => 'historical_credential_missing', 'evidence' => ['local_provider_id_present', 'historical_link_absent', 'by_id_identity_visible'], 'count' => 1],
             ['reason' => 'provider_account_not_found', 'evidence' => ['local_provider_id_present', 'by_id_absent', 'by_alias_different_id'], 'count' => 1],
             ['reason' => 'provider_read_failed', 'evidence' => ['local_provider_id_present', 'by_id_upstream_failed'], 'count' => 1],
-            ['reason' => 'unpaid_local_evidence_requires_review', 'evidence' => ['checkout_closed_without_funding_reference', 'local_provider_id_unavailable', 'by_alias_absent'], 'count' => 1],
-            ['reason' => 'unpaid_local_evidence_requires_review', 'evidence' => ['checkout_open_or_linked', 'local_provider_id_unavailable', 'by_alias_absent'], 'count' => 1],
+            ['reason' => 'unpaid_local_evidence_requires_review', 'evidence' => ['checkout_open_or_linked', 'local_provider_id_unavailable', 'by_alias_absent'], 'count' => 2],
             ['reason' => 'unpaid_local_evidence_requires_review', 'evidence' => ['payment_open_or_unclassified', 'local_provider_id_unavailable', 'by_alias_absent'], 'count' => 1],
             ['reason' => 'unpaid_local_evidence_requires_review', 'evidence' => ['stock_history', 'local_provider_id_unavailable', 'by_alias_absent'], 'count' => 1],
         ]], 'Audit must report safe aggregate causes for blocked orders and provider identities: ' . json_encode($audit));
