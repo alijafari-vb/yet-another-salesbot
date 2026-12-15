@@ -738,7 +738,8 @@ final class ManualSaleProvisioning
             return self::saleReview($pdo, $order, $evidence, 'read_failed');
         }
         if (empty($live['exists'])) {
-            if (empty($evidence['acknowledged']) && empty($evidence['identity']) && time() - (int) $order['created_at'] > RX_RN_LOCK_SECONDS) {
+            if ($panel['type'] !== 'rebecca' && empty($evidence['acknowledged']) && empty($evidence['identity'])
+                && time() - (int) $order['created_at'] > RX_RN_LOCK_SECONDS) {
                 return self::state($pdo, $id, 'failed');
             }
             return self::saleReview($pdo, $order, $evidence, 'not_visible');
