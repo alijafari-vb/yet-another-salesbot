@@ -30,8 +30,10 @@ namespace {
 
     function catalogStockFixture(PDO $pdo, bool $installed): void
     {
-        // Adapt only the MySQL catalog metadata. The real handlers still query the actual seeded stock rows.
+        // Adapt MySQL metadata and REGEXP while keeping the real queries against seeded stock rows.
         $pdo->sqliteCreateFunction('DATABASE', static fn (): string => 'main', 0);
+        $pdo->sqliteCreateFunction('REGEXP', static fn (string $pattern, ?string $value): ?int =>
+            $value === null ? null : preg_match('~' . $pattern . '~', $value), 2);
         $pdo->exec(<<<'SQL'
             ATTACH DATABASE ':memory:' AS information_schema;
             CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT,
@@ -88,8 +90,11 @@ namespace {
         $addColumn->execute(['invoice', 'source_panel_code', 'varchar(191)', 'YES', '']);
         $addColumn->execute(['marzban_panel', 'national_net_status', 'varchar(50)', 'NO', '']);
         $addColumn->execute(['marzban_panel', 'stock_source_panel', 'varchar(191)', 'YES', '']);
-        $pdo->exec("INSERT INTO nm_config_stock (status, codepanel, codeproduct) VALUES
-            ('active', 'stock', 'offer'), ('disabled', 'stock', 'unlimited')");
+        $pdo->exec("INSERT INTO nm_config_stock (status, codepanel, codeproduct, tier, content) VALUES
+            ('active', 'stock', 'offer', '10-20', 'https://stock-fixture.invalid/offer'),
+            ('disabled', 'stock', 'unlimited', 'auto', 'https://stock-fixture.invalid/disabled'),
+            ('active', 'stock', 'unlimited', '10-20', 'https://stock-fixture.invalid/different-tier'),
+            ('active', 'stock', 'unlimited', 'auto', char(9) || char(10) || ' ')");
     }
 
     function catalogFixture(bool $stockInstalled = true): PDO

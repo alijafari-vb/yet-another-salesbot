@@ -1105,9 +1105,14 @@ try {
     $provider->rebeccaListAfterModify = null;
     $other = $seedRenewal('m41-parity', 4131, 'Marzban CORE-041');
     $rebecca->clearCalls();
-    checkSale(ManualSaleProvisioning::submit($pdo, $provider, '10', $other)['state'] === 'delivered'
-        && count(ManualSales::history($pdo, $other['id'])) === 1 && $rebecca->calls() === [],
-        'Other providers retain their existing renewal path.');
+    $otherOrder = ManualSaleProvisioning::submit($pdo, $provider, '10', $other);
+    $otherHistory = ManualSales::history($pdo, $other['id']);
+    checkSale($otherOrder['state'] === 'delivered' && (string) $otherOrder['amount'] === '23000'
+        && count($otherHistory) === 1 && (string) $otherHistory[0]['amount'] === '23000'
+        && ManualSaleProvisioning::submit($pdo, $provider, '10', $other) === $otherOrder
+        && ManualSaleProvisioning::verify($pdo, $provider, $other['id']) === $otherOrder
+        && ManualSales::history($pdo, $other['id']) === $otherHistory && $rebecca->calls() === [],
+        'Other providers retain their renewal path and replay the exact original order and receipt.');
     checkSale($provider->renewals === $successfulRenewals + 3 && $provider->resets === $successfulRenewals + 3
         && $pdo->query('SELECT SUM(Balance) FROM user')->fetchColumn() === $moneyBefore
         && $pdo->query('SELECT COUNT(*) FROM Payment_report')->fetchColumn() === $gatewayRows,

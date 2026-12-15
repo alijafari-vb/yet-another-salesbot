@@ -33,10 +33,25 @@ function journeySnapshot(PDO $pdo): array
     return $snapshot;
 }
 
+if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
+    return;
+}
+
+final class JourneyReadMeter extends PDO
+{
+    public int $preparedReads = 0;
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        $this->preparedReads += (int) str_starts_with($query, 'SELECT ');
+        return parent::prepare($query, $options);
+    }
+}
+
 $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
 journeySame(preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=\d+;)?dbname=faoxima_plat_040_v1_journey(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn),
     1, 'Use a fresh disposable loopback database for PLAT-040');
-$pdo = new PDO($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '',
+$pdo = new JourneyReadMeter($dsn, getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '',
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 journeySame($pdo->query('SHOW TABLES')->fetchColumn(), false, 'Fixture requires an empty schema');
 $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY, bottype VARCHAR(32), user_info TEXT, Status VARCHAR(40)) ENGINE=InnoDB');
@@ -127,9 +142,14 @@ try {
     }
     journeySame(People::dossier($pdo, $debtor)['ledger'], journeyBalance(3, '18446744073709552540', '925', $maximum), 'Person total matches its actual debtor rows');
 
+    $readsBefore = $pdo->preparedReads;
     $history = People::dossierOrderHistory($pdo, $debtor, $id(2));
+    journeySame($pdo->preparedReads - $readsBefore, 1, 'Order and event page come from one statement snapshot');
     $tail = People::dossierOrderHistory($pdo, $debtor, $id(2), 1);
     journeySame([count($history['events']), $history['more'], count($tail['events']), $tail['more']], [8, true, 4, false], 'Order history uses stable bounded pages');
+    $emptyHistory = People::dossierOrderHistory($pdo, $debtor, $id(1));
+    journeySame([$emptyHistory['order']['order_id'], $emptyHistory['events'], $emptyHistory['more']],
+        [$id(1), [], false], 'An exact order remains available with no financial journal');
     journeySame(array_column(array_slice($history['events'], 0, 3), 'amount'), ['900', '100', '-800'], 'Receipt and price changes preserve exact signed deltas');
     journeySame([$history['order']['current_owner_id'], $history['order']['debtor_id'], $history['order']['ledger']['paid'],
         People::dossierOrderHistory($pdo, $owner, $id(2))], [$owner, $debtor, '900', null], 'Only the recorded debtor can open this order in person context');

@@ -184,6 +184,43 @@ The packet is limited to 18 KiB. It accepts one V4 authentication receipt and on
 
 A shallow checkout can yield `data_restore: fixture_verified` with `prior_code_restore: unavailable`. Restricted MySQL 1419 blocks the rollback before creating an artifact and leaves prior code `not_run`. Neither result supports a full rollback decision. Stop if evidence mismatches or if quiescence, parity, compatibility, reconciliation or cleanup is uncertain. Retain the prior bundle, signed artifact and durable journals, rehearse a separate restore and confirm the application and financial invariants before reopening writers. Reverting code alone cannot undo committed DDL or a prior provider effect. The offline checklist does not execute this runbook.
 
+## Review a V1 release candidate
+
+Run the combined profile on an isolated loopback database instance with an empty `faoxima_rel_054_v1_acceptance` anchor. Use the same pristine checkout and synthetic controller credentials as the [legacy upgrade rehearsal](#rehearse-a-populated-legacy-upgrade-and-reconciliation). The installed worker uses the existing `faoxima_rel_052_installed_journey_rollback_` source and destination names. Keep the candidate SHA, pinned prior SHA, observation ID and review start from independent selection before running the fixture.
+
+```sh
+umask 077
+export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_054_v1_acceptance;charset=utf8mb4'
+candidate="$EXPECTED_CANDIDATE_COMMIT_SHA"
+prior=11f3399cb6561b5e3c7787a46c18169b579d884d
+observation_id=$(openssl rand -hex 16)
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+php scripts/v1-staging-rehearsal.php --execute --release-candidate \
+  --candidate="$candidate" --prior-revision="$prior" --observation-id="$observation_id" \
+  --schema=faoxima_rel_054_v1_acceptance > candidate-acceptance.json || test "$?" -eq 1
+```
+
+The bounded profile returns exit 1 for a successful incomplete run because complementary suites are skipped. Inspect the JSON status, the check results and cleanup. The report binds the original legacy upgrade, ordinary authenticated workflow, signed ZIP, separate data restore and continuation of the original journal to one observation. The post-continuation check reads both the wallet transactions and the original archived debtor order through the installed entry points. Definitions and rows are compared before running the restored application. The ZIP, ephemeral signing material and disposable database objects are removed during cleanup.
+
+Review the report offline. If you have an independently recorded digest for the disposable ZIP, pass it using `--expect-fixture-artifact`. Omit that option when the digest is unavailable and review the partial or blocked result. Copying a digest from the supplied JSON into the command does not provide an independent record. `--expect-archive` continues to refer to the separately supplied offline backup bundle.
+
+```sh
+php scripts/release-readiness.php --operator-checklist --candidate-acceptance-stdin \
+  --expect-candidate-commit "$candidate" --expect-prior-commit "$prior" \
+  --expect-observation-id "$observation_id" --evidence-since "$since" \
+  --expect-fixture-artifact "$INDEPENDENT_FIXTURE_ZIP_SHA256" < candidate-acceptance.json
+```
+
+Read `operator_checklist.candidate_acceptance` for the selected observation and per-gate evidence. Its `fixture_observed` status requires the matching ZIP digest, ordered observation, complete cleanup, restored data and verified prior-code continuation. A shallow checkout can yield `partial` with verified restore and continuation on the candidate. A missing ZIP pin also yields `partial`. Restricted MySQL error 1419 yields `blocked` before an artifact exists. A mismatch of revision, run identity, time, or ZIP pin rejects the supplied evidence. The report retains exact decimal strings and separate active and retained assigned/unassigned totals. Its recovery measurement covers the synthetic start of recovery through verified continuation and the subsequent installed reads. A reader call with only the fixture manifest still exits 1 because the separate offline inventories and backup were not provided. Existing V1–V6 and V4/V5 readers retain their earlier argument and output contracts.
+
+| Before an owner decision | Evidence to record |
+| --- | --- |
+| Current-head CI | Independently confirm the six checks on the reviewed release SHA. Record which runners were shallow or restricted and what each demonstrated. The manifest leaves hosted CI unattested. |
+| Target and recovery | Review the [target checklist](#review-before-a-target-decision). Match the candidate, prior bundle, schema, runtime and signed target artifact. Measure recoverable age and elapsed recovery against owner-approved limits on a representative isolated stack. |
+| Rollback stop conditions | Pause writers and account for in-flight work. Retain the prior bundle, verified backup and original journals. On schema or money mismatch, unresolved provider effects or incomplete cleanup, preserve evidence and stop. Rehearse restore to a fresh destination, verify definitions, rows, activity and authorization, and resume the original operation before considering reopening writers. |
+| Outstanding decisions | Record disposition of CORE-008 and REL-008 and separate decisions on durable receipt delivery, retention and access, and external adoption and ownership. Record the owner's explicit stop or go for the exact target and artifacts. |
+
 ## Rehearse a populated legacy upgrade and reconciliation
 
 Use the same unconfigured V6 checkout requirements on a disposable instance with an empty `faoxima_rel_053_v1_journey` anchor. The controller also needs privileges to create and later remove the synthetic source and restore schemas with the existing `faoxima_rel_052_installed_journey_rollback_` prefix. The HTTP worker retains its existing schema restriction. Use synthetic values for all fixture credentials.

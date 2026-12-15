@@ -102,7 +102,6 @@ final class RebeccaInventory
         $page = ManualSales::subscriptionOrders($pdo, $subscription, $offset, panel: ['code' => $code, 'name' => $name]);
         $orders = [];
         foreach ($page['rows'] as $row) {
-            if (!ManualSales::validId($row['id'])) continue;
             $orders[] = ['reference' => $row['id'], 'phase' => self::recordedState($row['state']),
                 'amount' => self::recordedAmount($row['amount']), 'paid_at' => $row['paid_at'],
                 'ledger' => $row['ledger'],

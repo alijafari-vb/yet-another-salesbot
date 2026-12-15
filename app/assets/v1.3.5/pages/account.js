@@ -66,16 +66,17 @@ export async function account(view) {
             }
             const { response, session } = infoRead;
             const info = response?.obj;
-            if (!info) {
-                status.textContent = 'اطلاعات حساب یافت نشد.';
-                $body.innerHTML = '';
+            if (!info || typeof info !== 'object' || Array.isArray(info)) {
+                showLoadError('اطلاعات حساب یافت نشد.');
                 return;
             }
             setUser(info);
             status.textContent = '';
             renderAccount($body, info);
             const section = $body.querySelector('.account-pending-section');
-            if (focusPayments && document.activeElement === document.body) section.querySelector('h2').focus();
+            if (focusPayments && [document.body, view.querySelector('#account-title')].includes(document.activeElement)) {
+                section.querySelector('h2').focus();
+            }
             if (pendingView) {
                 const pendingResponse = pendingRead && isCurrentSession(pendingRead.session) ? pendingRead.response : null;
                 pendingView.mountPendingPayments(section, pendingResponse, async () => {
@@ -85,6 +86,12 @@ export async function account(view) {
                 }, () => isCurrentSession(session), load);
             } else {
                 section.querySelector('[role="status"]').textContent = 'وضعیت پرداخت‌ها در دسترس نیست.';
+                const retry = section.querySelector('.account-pending-retry');
+                retry.hidden = false;
+                retry.addEventListener('click', () => {
+                    view.querySelector('#account-title').focus();
+                    load();
+                });
             }
         } catch (err) {
             if (!current()) return;
@@ -142,8 +149,10 @@ function renderAccount($body, info) {
             <p class="account-pending-note">این فهرست تا سقف ۳۰ مورد از پاسخ فعلی را نشان می‌دهد. برای پیگیری، پرداخت را با شناسهٔ خودش باز کنید یا تاریخچهٔ تراکنش‌ها را ببینید.</p>
             <p class="account-pending-status" role="status">در حال آماده‌سازی پیگیری پرداخت‌ها…</p>
             <div class="account-pending-results" aria-busy="false"></div>
-            <button type="button" class="btn btn-ghost account-pending-retry" hidden>${icon('refresh')} تلاش مجدد دریافت پرداخت‌ها</button>
-            <a href="#/history" class="account-history-link">مشاهدهٔ تاریخچهٔ تراکنش‌ها</a>
+            <div class="journey-links account-pending-actions">
+                <button type="button" class="btn btn-ghost account-pending-retry" hidden>${icon('refresh')} <span>تلاش مجدد دریافت پرداخت‌ها</span></button>
+                <a href="#/history" class="account-history-link">مشاهدهٔ تاریخچهٔ تراکنش‌ها</a>
+            </div>
         </section>
 
         <div class="account-metrics" aria-label="آمار حساب">

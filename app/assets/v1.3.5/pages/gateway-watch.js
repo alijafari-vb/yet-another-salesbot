@@ -254,9 +254,9 @@ export function startGatewayWatch(view, opts) {
                     </p>
 
                     <div class="gateway-actions">
-                        <button type="button" class="btn btn-ghost btn-block is-locked" id="watch-check" style="flex:1">
+                        <button type="button" class="btn btn-ghost btn-block${resumed?.statusOnly ? '' : ' is-locked'}" id="watch-check" style="flex:1">
                             ${icon('refresh', 'class="ico ico-leading"')}
-                            <span class="watch-check-label">بررسی مجدد</span>
+                            <span class="watch-check-label">${resumed?.statusOnly ? 'بررسی وضعیت' : 'بررسی مجدد'}</span>
                         </button>
                         ${reopenBtn}
                     </div>
@@ -270,7 +270,7 @@ export function startGatewayWatch(view, opts) {
                         ${icon('xCircle', 'class="ico ico-leading"')}
                         <span>${isRialit ? 'انصراف و پرداخت جدید' : 'انصراف'}</span>
                     </button>` : ''}
-                    ${resumed ? '<a href="#/account" class="btn btn-ghost btn-block mt-sm">بازگشت به حساب</a>' : ''}
+                    ${resumed ? '<a href="#/account?payments=1" class="btn btn-ghost btn-block mt-sm">بازگشت به حساب</a>' : ''}
                 </div>
             </article>`;
     }
@@ -466,7 +466,11 @@ export function startGatewayWatch(view, opts) {
         const $check = view.querySelector('#watch-check');
         const $label = $check ? $check.querySelector('.watch-check-label') : null;
         const oldLabel = $label ? $label.textContent : '';
-        if ($check) $check.disabled = true;
+        const hadFocus = $check === document.activeElement;
+        if ($check) {
+            $check.setAttribute('aria-disabled', 'true');
+            $check.setAttribute('aria-busy', 'true');
+        }
         if ($label) $label.textContent = 'در حال بررسی…';
 
         try {
@@ -524,7 +528,11 @@ export function startGatewayWatch(view, opts) {
         } finally {
             isPolling = false;
             if (!stopped) {
-                if ($check) $check.disabled = false;
+                if ($check) {
+                    $check.removeAttribute('aria-disabled');
+                    $check.removeAttribute('aria-busy');
+                    if (hadFocus && document.activeElement === document.body) $check.focus();
+                }
                 if ($label) $label.textContent = oldLabel || 'بررسی نهایی';
             }
         }
@@ -570,7 +578,7 @@ export function startGatewayWatch(view, opts) {
         $check.addEventListener('click', () => {
             if (!current() || isPolling || cancelling) return;
             hapticImpact('light');
-            if (!deadlineReached) {
+            if (!deadlineReached && !resumed?.statusOnly) {
                 const waitMinutes = Math.max(1, Math.round(Number(timeoutSec) / 60));
                 toast(`لطفاً تا پایان زمان انتظار (${waitMinutes} دقیقه) صبر کنید، سپس روی «بررسی نهایی» بزنید.`, 'warn', 4500);
                 return;

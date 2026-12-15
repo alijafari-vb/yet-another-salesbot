@@ -33,10 +33,12 @@ $notices = [
     'unavailable' => 'این درخواست قابل انجام نیست. هویت، وضعیت اشتراک یا دسترسی پنل را بررسی کنید.',
 ];
 $action = $_POST['_action'] ?? null;
+$editRequested = ($_GET['edit'] ?? null) === '1';
 $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
 $state = 'unavailable';
 $workspace = $preview = null;
 $nonce = '';
+$editName = null;
 $recoverNonce = '';
 $flash = $_SESSION['fx_rename_flash'] ?? null;
 $pending = $_SESSION['fx_rename_intent'] ?? null;
@@ -103,9 +105,13 @@ if ($validSubscription) {
         } else {
             $state = $operation['state'] ?? 'ready';
             if ($matches($pending) && $pending['intent']['old_name'] === $workspace['username']) {
-                $preview = $pending['intent'];
-                $nonce = $preview['id'];
-                $state = 'preview';
+                if ($editRequested) {
+                    $editName = $pending['intent']['new_name'];
+                } else {
+                    $preview = $pending['intent'];
+                    $nonce = $preview['id'];
+                    $state = 'preview';
+                }
             }
         }
     } catch (Throwable) {
@@ -133,7 +139,7 @@ $notice = $matches($flash) ? ($notices[$flash['state']] ?? '') : '';
     <span aria-current="page">تغییر نام</span>
 </nav>
 <section class="aw-card" aria-labelledby="rename-heading">
-<h1 id="rename-heading" tabindex="-1" autofocus>تغییر نام اشتراک دستی</h1>
+<h1 id="rename-heading" tabindex="-1"<?= $editName === null ? ' autofocus' : '' ?>>تغییر نام اشتراک دستی</h1>
 <?php if ($notice !== ''): ?><p class="aw-notice" role="status"><?= $escape($notice) ?></p><?php endif; ?>
 <?php if ($workspace === null): ?>
 <p>تغییر نام برای این اشتراک در دسترس نیست.</p>
@@ -159,14 +165,17 @@ $notice = $matches($flash) ? ($notices[$flash['state']] ?? '') : '';
 <?= Csrf::fx_csrf_field() ?>
 <input type="hidden" name="_action" value="confirm">
 <input type="hidden" name="intent" value="<?= $escape($nonce) ?>">
-<button class="btn btn-primary" type="submit">تأیید تغییر نام</button>
+<div class="aw-filter__actions">
+    <button class="btn btn-primary" type="submit">تأیید تغییر نام</button>
+    <a class="btn btn-outline" href="<?= $escape($url . '&edit=1') ?>">ویرایش نام پیشنهادی</a>
+</div>
 </form>
 <?php else: ?>
 <form class="aw-form" method="post" action="<?= $escape($url) ?>">
 <?= Csrf::fx_csrf_field() ?>
 <input type="hidden" name="_action" value="preview">
 <label class="aw-field" for="rename-new">نام جدید
-<input id="rename-new" name="new_name" dir="ltr" minlength="3" maxlength="32" pattern="[a-zA-Z0-9._@\-]{3,32}" required autocomplete="off" spellcheck="false"></label>
+<input id="rename-new" name="new_name" dir="ltr"<?= $editName === null ? '' : ' autofocus value="' . $escape($editName) . '"' ?> minlength="3" maxlength="32" pattern="[a-zA-Z0-9._@\-]{3,32}" required autocomplete="off" spellcheck="false"></label>
 <button class="btn btn-primary" type="submit">پیش‌نمایش تغییر نام</button>
 </form>
 <?php endif; ?>

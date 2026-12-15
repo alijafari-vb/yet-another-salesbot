@@ -9,6 +9,7 @@ use Faoxima\Payments\Fulfillment\Store;
 
 final class Inventory
 {
+    private const USABLE_STOCK = "s.status='active' AND s.content REGEXP '[^[:space:]]'";
     private const STOCK_COLUMNS = [
         'nm_config_stock' => [
             'id' => 'bigint unsigned', 'shelf_id' => 'bigint unsigned', 'codepanel' => 'varchar(191)',
@@ -281,7 +282,8 @@ final class Inventory
         $panelCode = trim((string)$panelCode) !== '' ? trim((string)$panelCode) : 'auto';
         $productCode = trim((string)$productCode) !== '' ? trim((string)$productCode) : 'auto';
         $tier = self::nmStockTierFromVolume($volume);
-        $stmt = $pdo->prepare("SELECT s.* FROM nm_config_stock s LEFT JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE s.status='active' AND s.tier=:tier AND (s.codepanel=:codepanel_where OR s.codepanel='auto') AND (s.codeproduct=:codeproduct_where OR s.codeproduct='auto') AND (sh.id IS NULL OR sh.status='active') ORDER BY (s.codeproduct=:codeproduct_order) DESC, (s.codepanel=:codepanel_order) DESC, s.shelf_id IS NULL ASC, s.id ASC LIMIT 1");
+        $stmt = $pdo->prepare('SELECT s.* FROM nm_config_stock s LEFT JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE '
+            . self::USABLE_STOCK . " AND s.tier=:tier AND (s.codepanel=:codepanel_where OR s.codepanel='auto') AND (s.codeproduct=:codeproduct_where OR s.codeproduct='auto') AND (sh.id IS NULL OR sh.status='active') ORDER BY (s.codeproduct=:codeproduct_order) DESC, (s.codepanel=:codepanel_order) DESC, s.shelf_id IS NULL ASC, s.id ASC LIMIT 1");
         $stmt->execute([
             ':tier' => $tier,
             ':codepanel_where' => $panelCode,
@@ -368,7 +370,8 @@ final class Inventory
         }
 
 
-        $stmt = $pdo->prepare("SELECT s.* FROM nm_config_stock s INNER JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE s.status='active' AND sh.status='active' AND s.codepanel IN (" . implode(',', $panelWhereSql) . ") AND (s.codeproduct=:product_code_stock_where OR sh.codeproduct=:product_code_shelf_where OR sh.codeproduct='auto' OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :volume_where) < 0.001 AND sh.service_days=:days_where)) ORDER BY (s.codeproduct=:product_code_stock_order OR sh.codeproduct=:product_code_shelf_order) DESC, (sh.product_name=:product_name_order) DESC, (ABS(sh.volume_gb - :volume_order) < 0.001 AND sh.service_days=:days_order) DESC, FIELD(s.codepanel, " . implode(',', $panelOrderSql) . "), s.id ASC LIMIT 1");
+        $stmt = $pdo->prepare('SELECT s.* FROM nm_config_stock s INNER JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE '
+            . self::USABLE_STOCK . " AND sh.status='active' AND s.codepanel IN (" . implode(',', $panelWhereSql) . ") AND (s.codeproduct=:product_code_stock_where OR sh.codeproduct=:product_code_shelf_where OR sh.codeproduct='auto' OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :volume_where) < 0.001 AND sh.service_days=:days_where)) ORDER BY (s.codeproduct=:product_code_stock_order OR sh.codeproduct=:product_code_shelf_order) DESC, (sh.product_name=:product_name_order) DESC, (ABS(sh.volume_gb - :volume_order) < 0.001 AND sh.service_days=:days_order) DESC, FIELD(s.codepanel, " . implode(',', $panelOrderSql) . "), s.id ASC LIMIT 1");
         $stmt->execute($params);
         return self::reserveSelected($pdo, $stmt->fetch(PDO::FETCH_ASSOC), $userId, $invoiceId, $mode, ['mode' => $mode, 'tier' => $tier, 'product' => $productCode, 'shelf_match' => true]);
     }
@@ -434,32 +437,45 @@ final class Inventory
         $days = (int)($product['Service_time'] ?? 0);
         $panelCandidates = array_values(array_unique(array_filter([$stockPanel, $sourcePanel, 'auto'], static function($v){ return trim((string)$v) !== ''; })));
         $panelParamsS = [];
+        $panelParamsTier = [];
         $panelParamsSrc = [];
         $panelParamsSt = [];
 
         $params = [
             ':code_stock' => $productCode,
             ':code_shelf' => $productCode,
+            ':tier' => self::nmStockTierFromVolume($volume),
+            ':tier_product' => $productCode,
             ':product_name_where' => $productName,
             ':vol' => $volume,
             ':days' => $days,
         ];
         foreach ($panelCandidates as $idx => $candidate) {
             $kS = ':panels_' . $idx;
+            $kTier = ':paneltier_' . $idx;
             $kSrc = ':panelsrc_' . $idx;
             $kSt = ':panelst_' . $idx;
             $panelParamsS[] = $kS;
+            $panelParamsTier[] = $kTier;
             $panelParamsSrc[] = $kSrc;
             $panelParamsSt[] = $kSt;
             $params[$kS] = (string)$candidate;
+            $params[$kTier] = (string)$candidate;
             $params[$kSrc] = (string)$candidate;
             $params[$kSt] = (string)$candidate;
         }
         try {
-            $sql = "SELECT COUNT(*) FROM nm_config_stock s LEFT JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE s.status='active' AND (s.codepanel IN (" . implode(',', $panelParamsS) . ") OR sh.source_codepanel IN (" . implode(',', $panelParamsSrc) . ") OR sh.stock_codepanel IN (" . implode(',', $panelParamsSt) . ")) AND (s.codeproduct=:code_stock OR s.codeproduct='auto' OR sh.codeproduct=:code_shelf OR sh.codeproduct='auto' OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :vol) < 0.001 AND sh.service_days=:days)) AND (sh.id IS NULL OR sh.status='active')";
+            // Same eligibility as tier selection and the final shelf fallback. Stop at the first qualifying row.
+            $sql = 'SELECT 1 FROM nm_config_stock s LEFT JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE '
+                . self::USABLE_STOCK . ' AND ((s.tier=:tier AND s.codepanel IN (' . implode(',', $panelParamsTier) . ")
+                    AND (s.codeproduct=:tier_product OR s.codeproduct='auto') AND (sh.id IS NULL OR sh.status='active'))
+                OR (sh.status='active' AND (s.codepanel IN (" . implode(',', $panelParamsS) . ') OR sh.source_codepanel IN ('
+                . implode(',', $panelParamsSrc) . ') OR sh.stock_codepanel IN (' . implode(',', $panelParamsSt) . "))
+                    AND (s.codeproduct=:code_stock OR sh.codeproduct=:code_shelf OR sh.codeproduct='auto'
+                        OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :vol) < 0.001 AND sh.service_days=:days)))) LIMIT 1";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
-            return ((int)$stmt->fetchColumn()) > 0;
+            return $stmt->fetchColumn() !== false;
         } catch (Throwable $e) { error_log('nmStockHasAvailableForProduct failed: ' . $e->getMessage()); return false; }
         }
 
@@ -553,7 +569,8 @@ final class Inventory
             $params[$kSt] = (string)$candidate;
         }
 
-        $stmt = $pdo->prepare("SELECT s.* FROM nm_config_stock s INNER JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE s.status='active' AND sh.status='active' AND (s.codepanel IN (" . implode(',', $panelWhereSqlS) . ") OR sh.source_codepanel IN (" . implode(',', $panelWhereSqlSrc) . ") OR sh.stock_codepanel IN (" . implode(',', $panelWhereSqlSt) . ")) AND (sh.codeproduct=:product_code_shelf_where OR s.codeproduct=:product_code_stock_where OR sh.codeproduct='auto' OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :volume_where) < 0.001 AND sh.service_days=:days_where)) ORDER BY s.id ASC LIMIT 1");
+        $stmt = $pdo->prepare('SELECT s.* FROM nm_config_stock s INNER JOIN nm_stock_shelves sh ON sh.id=s.shelf_id WHERE '
+            . self::USABLE_STOCK . " AND sh.status='active' AND (s.codepanel IN (" . implode(',', $panelWhereSqlS) . ") OR sh.source_codepanel IN (" . implode(',', $panelWhereSqlSrc) . ") OR sh.stock_codepanel IN (" . implode(',', $panelWhereSqlSt) . ")) AND (sh.codeproduct=:product_code_shelf_where OR s.codeproduct=:product_code_stock_where OR sh.codeproduct='auto' OR sh.product_name=:product_name_where OR (ABS(sh.volume_gb - :volume_where) < 0.001 AND sh.service_days=:days_where)) ORDER BY s.id ASC LIMIT 1");
         $stmt->execute($params);
         return self::reserveSelected($pdo, $stmt->fetch(PDO::FETCH_ASSOC), $userId, $invoiceId, $mode, ['mode' => $mode, 'product' => $productCode, 'shelf_loose' => true]);
     }

@@ -117,7 +117,7 @@ export function renderCryptoOffline(view, opts = {}) {
     }
 
 
-    async function step1Currencies() {
+    async function step1Currencies(focus = false) {
         view.innerHTML = `
             <a href="#" class="page-back" id="crypto-back">
                 ${icon('chevronRight', 'class="ico"')}
@@ -127,7 +127,7 @@ export function renderCryptoOffline(view, opts = {}) {
                 ${cryptoHeading('ارز و شبکه را انتخاب کن', '۱ از ۳')}
                 <div class="crypto-body">
                     <p class="crypto-helper">ارز و شبکه‌ای را انتخاب کن که در کیف پولت در دسترس است.</p>
-                    <div id="crypto-list" class="list mt-md">
+                    <div id="crypto-list" class="list mt-md" aria-busy="true">
                         <div class="skeleton skeleton-row"></div>
                         <div class="skeleton skeleton-row"></div>
                         <div class="skeleton skeleton-row"></div>
@@ -137,23 +137,31 @@ export function renderCryptoOffline(view, opts = {}) {
         setupBack(() => opts.onBack && opts.onBack());
 
         const currenciesHost = view.querySelector('#crypto-list');
-        let data;
+        if (focus) {
+            const heading = view.querySelector('.crypto-page h1, .crypto-page h2');
+            if (heading) { heading.tabIndex = -1; heading.focus(); }
+        }
+        let currencies;
         try {
             const res = await call('crypto_currencies');
             if (!current(currenciesHost)) return;
-            data = res?.obj || {};
+            if (!Array.isArray(res?.obj?.currencies)) throw new Error('فهرست ارزها در دسترس نیست.');
+            currencies = res.obj.currencies;
         } catch (err) {
             if (!current(currenciesHost)) return;
             currenciesHost.innerHTML = `
                 <div class="empty">
                     ${icon('alert', 'class="ico ico-xxl ico-warn"')}
-                    <h3>دریافت ارزها ناموفق بود</h3>
-                    <p class="muted">${escapeHtml(err.message || '')}</p>
+                    <div role="status"><h3>دریافت ارزها ناموفق بود</h3>
+                    <p class="muted">${escapeHtml(err?.message || '')}</p></div>
+                    <button class="btn btn-ghost" type="button">بازخوانی فهرست ارزها</button>
                 </div>`;
+            currenciesHost.querySelector('button').addEventListener('click', () => step1Currencies(true));
             return;
+        } finally {
+            if (current(currenciesHost)) currenciesHost.setAttribute('aria-busy', 'false');
         }
 
-        const currencies = Array.isArray(data.currencies) ? data.currencies : [];
         const $list = view.querySelector('#crypto-list');
         if (!currencies.length) {
             $list.innerHTML = `

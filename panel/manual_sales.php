@@ -727,7 +727,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 : (isset($snap['pending_duration']) ? $number(ceil($snap['pending_duration'] / 86400)) . ' روز از اولین اتصال' : ($snap === [] ? 'نامشخص' : 'نامحدود'));
             ?>
             <section class="aw-card ms-detail" aria-labelledby="subscription-title">
-                <div class="aw-card__head"><h2 id="subscription-title"<?= $focusSection ?>>جزئیات اشتراک</h2>
+                <div class="aw-card__head"><h2 id="subscription-title"<?= $showDelivery ? '' : $focusSection ?>>جزئیات اشتراک</h2>
                     <div class="aw-filter__actions">
                         <a class="btn btn-primary" href="<?= $escape($url(['tab' => 'renew'] + $subscriptionHref)) ?>">🔄 تمدید اشتراک</a>
                         <?php if ($renameHref !== null): ?><a class="btn btn-outline" href="<?= $escape($renameHref) ?>">بازبینی تغییر نام</a><?php endif; ?>
@@ -753,7 +753,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
             <?php $personLinks($personEvidence, false); ?>
             <?php if ($showDelivery && $link !== null): ?>
                 <section class="aw-card ms-delivery" id="delivery" aria-labelledby="delivery-title" tabindex="-1">
-                    <div><h2 id="delivery-title">🔗 اطلاعات تحویل اشتراک</h2>
+                    <div><h2 id="delivery-title"<?= $focusSection ?>>🔗 اطلاعات تحویل اشتراک</h2>
                         <dl class="ms-facts">
                             <div><dt>👤 نام اشتراک</dt><dd><bdi><?= $escape($sub['username']) ?></bdi></dd></div>
                             <div><dt>شناسهٔ حساب در پنل سرویس</dt><dd><?= $providerId($sub) ?></dd></div>
@@ -770,7 +770,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                 </section>
             <?php elseif ($showDelivery): ?>
                 <section class="aw-card" id="delivery" aria-labelledby="delivery-title" tabindex="-1">
-                    <h2 id="delivery-title">اطلاعات تحویل اشتراک</h2>
+                    <h2 id="delivery-title"<?= $focusSection ?>>اطلاعات تحویل اشتراک</h2>
                     <p class="aw-notice" role="status">لینک فعلی اشتراک در دسترس نیست.</p>
                     <a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">بررسی دوبارهٔ لینک</a>
                 </section>

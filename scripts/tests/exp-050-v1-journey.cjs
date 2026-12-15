@@ -44,12 +44,21 @@ async function dailyJourney(page, origin, {alice, bob, order}) {
         await expect(page.locator('#directory-status')).toHaveValue('debtor');
         await page.getByRole('link', {name: 'پاک کردن فیلترها'}).press('Enter');
         await expect(search).toHaveValue('');
+        await retainedSourceJourney(page, people, {alice, bob});
         await archivedJourney(page, people);
         assert.deepEqual(writes, [], 'Directory, dossier and history navigation must use reads only');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Directory stays within the viewport');
     } finally {
         page.off('request', observe);
     }
+}
+
+async function retainedSourceJourney(page, people, {alice, bob}) {
+    await page.goto(people + '?person=' + bob + '&ledger=retained');
+    const subscriptions = page.getByRole('region', {name: 'اشتراک‌ها در دفتر کامل شخص'});
+    const subscription = subscriptions.getByRole('link', {name: 'fixture-first', exact: true});
+    await expect(subscription).toHaveAttribute('href', 'manual_sales.php?subscription=1111111111111111&from_person=' + bob);
+    await expect(subscriptions.getByRole('link', {name: alice, exact: true})).toBeVisible();
 }
 
 async function archivedJourney(page, people) {

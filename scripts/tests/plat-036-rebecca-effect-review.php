@@ -184,6 +184,15 @@ try {
         inventorySame([count($bounded['orders']['rows']), $bounded['orders']['more'], $bounded['orders']['rows'][0]['reference'],
             $bounded['effects']['manual_order']['counts'], $bounded['effects']['manual_order']['more']],
             [8, true, '300000000000000c', ['pending' => 8], true], 'Bounded source order preview and journal counts under fan-out');
+        $insert->execute(['A00000000000000D', EFFECT_HISTORICAL_SUB, 900]);
+        $first = Review::page($pdo, 'main', account: EFFECT_HISTORICAL_ID)['review']['orders'];
+        $tail = Review::page($pdo, 'main', account: EFFECT_HISTORICAL_ID, orderOffset: 8)['review']['orders'];
+        inventorySame($first, $bounded['orders'], 'A malformed legacy reference cannot occupy the valid page window');
+        inventorySame([array_column($tail['rows'], 'reference'), $tail['more']],
+            [['3000000000000004', '3000000000000003', '3000000000000002', '3000000000000001', EFFECT_HISTORICAL_ORDER], false],
+            'Continuation keeps exact local order IDs with no overlap');
+        inventorySame(Review::page($pdo, 'main', orderOffset: 8), ['ok' => false, 'reason' => 'invalid_review'],
+            'An order continuation requires a bound account context');
     } finally {
         $pdo->rollBack();
     }

@@ -193,7 +193,8 @@ export function mountPendingPayments(section, initialResponse, readPending, isCu
     const title = section.querySelector('#account-pending-title');
     const status = section.querySelector('[role="status"]');
     const results = section.querySelector('.account-pending-results');
-    const retry = section.querySelector('button');
+    const retry = section.querySelector('.account-pending-retry');
+    const retryLabel = retry.querySelector('span') || retry;
     let reading = false;
 
     section.addEventListener('click', event => {
@@ -203,6 +204,7 @@ export function mountPendingPayments(section, initialResponse, readPending, isCu
     });
 
     function update(response) {
+        const wasUnavailable = results.dataset.state === 'unavailable';
         const rows = readRows(response);
         results.dataset.state = rows === null ? 'unavailable' : (rows.length === 0 ? 'empty' : 'ready');
         const unavailable = rows === null;
@@ -210,13 +212,15 @@ export function mountPendingPayments(section, initialResponse, readPending, isCu
         else if (rows.length === 0) status.textContent = 'در پاسخ فعلی ۰ مورد برای پیگیری آمده است. پرداخت‌های قبلی را در تاریخچه ببینید.';
         else status.textContent = `${fmtNumber(rows.length)} مورد در پاسخ فعلی`;
         results.innerHTML = rows?.length ? renderRows(rows) : '';
-        if (!unavailable && retry === document.activeElement) title.focus();
-        retry.hidden = !unavailable;
+        if (wasUnavailable && !unavailable && retry === document.activeElement) title.focus();
+        retryLabel.textContent = unavailable ? 'تلاش مجدد دریافت پرداخت‌ها' : 'به‌روزرسانی فهرست پرداخت‌ها';
+        retry.hidden = false;
     }
 
     retry.addEventListener('click', async () => {
         if (reading || !section.isConnected) return;
         if (!isCurrent()) {
+            update(null);
             status.textContent = 'نشست تغییر کرده است. حساب را در نشست فعلی دوباره باز کنید.';
             return;
         }

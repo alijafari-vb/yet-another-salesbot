@@ -334,6 +334,9 @@ final class StockPresentation
         $userId = $invoice['id_user'] ?? $from_id;
         $invoiceId = $invoice['id_invoice'] ?? '';
         $content = trim((string)($stock['content'] ?? ''));
+        if ($content === '') {
+            return false;
+        }
         $subLink = trim((string)($stock['sub_link'] ?? ''));
         if ($subLink === '' && preg_match('/^https?:\/\//i', $content)) $subLink = $content;
 
@@ -344,7 +347,7 @@ final class StockPresentation
         if (!is_array($panel)) { $panel = null; }
         $deliveryKeyboard = self::nmStockDeliveryKeyboard($content, $invoiceId, $subLink, $panel);
         try {
-            if ($content === '' || !self::nmStockMarkDelivered($stock['id'] ?? null, $userId, $invoiceId, ['caption' => $captionPrefix])) {
+            if (!self::nmStockMarkDelivered($stock['id'] ?? null, $userId, $invoiceId, ['caption' => $captionPrefix])) {
                 return false;
             }
             $result = sendmessage($userId, $caption, $deliveryKeyboard, 'HTML');

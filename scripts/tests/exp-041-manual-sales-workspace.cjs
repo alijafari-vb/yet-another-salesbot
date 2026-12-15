@@ -296,6 +296,7 @@ async function journey(browser, origin, revised) {
         await visit(page, origin, '?order=' + debt);
         await expect(page.locator('main')).toContainText('سفارش دستی پیدا نشد');
         await visit(page, origin, '?subscription=' + sub + '&delivery=1');
+        if (revised) await expect(page.locator('#delivery-title')).toBeFocused();
         await expect(page.locator('#subscription-url')).toHaveValue('https://manual-fixture.invalid/' + name);
         await expect(page.locator('main')).toContainText('۳۴,۰۰۰');
 

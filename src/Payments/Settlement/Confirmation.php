@@ -60,14 +60,19 @@ final class Confirmation
                     throw new RuntimeException('legacy_payment_requires_review');
                 }
                 $now = time();
-                $atomic = $pdo->prepare(
-                    "UPDATE Payment_report SET payment_Status = 'paid' "
-                    . "WHERE id = ? AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled' AND COALESCE(direct_payment_done, 0) = 0"
-                );
-                if (!$atomic->execute([$report['id']])) {
-                    throw new RuntimeException('paid_status_not_persisted');
+                // An existing delivery attempt owns its processing and review status.
+                $fulfillmentInProgress = in_array($currentStatus, ['processing', 'reconciling', 'manual_review'], true)
+                    && in_array($record['state'] ?? '', ['claimed', 'applying', 'reconciling', 'manual_review'], true);
+                if (!$fulfillmentInProgress && ($report['payment_Status'] ?? '') !== 'paid') {
+                    $atomic = $pdo->prepare(
+                        "UPDATE Payment_report SET payment_Status = 'paid' "
+                        . "WHERE id = ? AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled' AND COALESCE(direct_payment_done, 0) = 0"
+                    );
+                    if (!$atomic->execute([$report['id']])) {
+                        throw new RuntimeException('paid_status_not_persisted');
+                    }
+                    $transitioned = $atomic->rowCount() > 0;
                 }
-                $transitioned = $atomic->rowCount() > 0;
 
                 if ($record === null) {
                     $ins = $pdo->prepare(

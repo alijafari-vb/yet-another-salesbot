@@ -102,6 +102,10 @@ $detail = People::dossierOrderHistory($pdo, $debtor, $unsignedOrder);
 workspaceCheck(array_column($detail['events'], 'amount') === ['-' . $unsigned, $unsigned, $signed]
     && $detail['order']['ledger']['paid'] === $unsigned && People::dossierOrderHistory($pdo, $owner, $unsignedOrder) === null,
     'Exact decimal history and paid balance are scoped to the historical debtor');
+workspaceCheck(array_column($detail['events'], 'old_amount') === [$unsigned, '0', null]
+    && array_column($detail['events'], 'new_amount') === ['0', $unsigned, null]
+    && People::dossierOrderHistory($pdo, $debtor, $unsignedOrder, 1) === ['order' => $detail['order'], 'events' => [], 'more' => false],
+    'Price audit columns and the empty tail retain the exact order snapshot');
 $outstanding = array_column(ManualSales::subscriptionOrders($pdo, MANUAL_KNOWN, filter: 'outstanding')['rows'], 'ledger', 'id');
 workspaceCheck($outstanding[$aboveOrder]['outstanding'] === $above && $outstanding[$signedOrder]['outstanding'] === $signed
     && !isset($outstanding[$zero]) && !isset($outstanding[$unsignedOrder]), 'Outstanding filter retains full decimal amounts and excludes zero and paid orders');

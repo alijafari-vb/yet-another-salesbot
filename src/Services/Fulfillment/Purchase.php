@@ -230,11 +230,7 @@ final class Purchase
                 return null;
             }
             if (trim((string) ($stock['content'] ?? '')) === '') {
-                if (!Inventory::nmStockReleaseReservation($pdo, $stock)) {
-                    throw new RuntimeException('wallet_stock_release_failed');
-                }
-                self::permitWalletRefund($pdo, $userId, $invoice, 'pending');
-                return null;
+                throw new RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
             }
             $update = $pdo->prepare("UPDATE invoice SET Status = 'active', user_info = ?, source_panel_code = ?
                 WHERE id_invoice = ? AND id_user = ? AND Status = 'processing'");

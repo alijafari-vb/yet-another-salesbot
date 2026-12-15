@@ -41,6 +41,10 @@ commit, observation ID and time-window arguments. It adds a target checklist and
 displays fixture measurements separately from target RPO/RTO and authorization.
 --require-bound-rehearsal requires linked V4/V5 records with consistent recorded
 chronology, a bound fixture artifact digest where observed, and receipt linkage.
+--candidate-acceptance-stdin reads one release-candidate manifest. Use it with
+--operator-checklist and all four independent observation arguments above.
+--expect-fixture-artifact SHA256 independently pins the disposable ZIP when observed.
+Hosted CI and target approval remain separate from this manifest.
 
 Exit 0: offline evidence verified, manual review required.
 Exit 1: evidence missing, unverified, blocked or mismatched.
@@ -58,8 +62,9 @@ $inputs = [
     '--expect-baseline' => ['expected', 'baseline'], '--expect-candidate' => ['expected', 'candidate'], '--expect-archive' => ['expected', 'archive'],
     '--expect-candidate-commit' => ['operational', 'candidate'], '--expect-prior-commit' => ['operational', 'prior'],
     '--expect-observation-id' => ['operational', 'id'], '--evidence-since' => ['operational', 'since'],
+    '--expect-fixture-artifact' => ['fixture', 'artifact'],
 ];
-$evidence = ['source' => [], 'backup' => [], 'expected' => [], 'operational' => []];
+$evidence = ['source' => [], 'backup' => [], 'expected' => [], 'operational' => [], 'fixture' => []];
 $valid = true;
 $checklist = false;
 $requireBound = false;
@@ -79,7 +84,8 @@ for ($index = 0; $index < count($arguments);) {
         $requireSameDataset = true;
         continue;
     }
-    if ($stdin === null && in_array($option, ['--maintenance-plan-stdin', '--staging-rehearsal-stdin', '--operational-evidence-stdin'], true)) {
+    if ($stdin === null && in_array($option, ['--maintenance-plan-stdin', '--staging-rehearsal-stdin',
+        '--operational-evidence-stdin', '--candidate-acceptance-stdin'], true)) {
         $stdin = $option;
         continue;
     }
@@ -99,8 +105,9 @@ $observationArguments = count($evidence['operational']);
 $valid = $valid && ($stdin === null || $checklist)
     && (!$requireBound || $stdin === '--operational-evidence-stdin')
     && (!$requireSameDataset || $stdin === '--staging-rehearsal-stdin')
+    && ($evidence['fixture'] === [] || $stdin === '--candidate-acceptance-stdin')
     && match (true) {
-        $stdin === '--operational-evidence-stdin' => $observationArguments === 4,
+        in_array($stdin, ['--operational-evidence-stdin', '--candidate-acceptance-stdin'], true) => $observationArguments === 4,
         $requireSameDataset => in_array($observationArguments, [0, 4], true),
         default => $observationArguments === 0,
     };
@@ -112,6 +119,7 @@ if ($valid && $stdin !== null) {
         '--maintenance-plan-stdin' => ReleaseReadiness::MAINTENANCE_PLAN_LIMIT,
         '--staging-rehearsal-stdin' => ReleaseReadiness::STAGING_REHEARSAL_LIMIT,
         '--operational-evidence-stdin' => ReleaseReadiness::OPERATIONAL_EVIDENCE_LIMIT,
+        '--candidate-acceptance-stdin' => ReleaseReadiness::CANDIDATE_ACCEPTANCE_LIMIT,
     };
     $bytes = stream_get_contents(STDIN, $limit + 1);
     $json = is_string($bytes) ? $bytes : '';
@@ -119,6 +127,7 @@ if ($valid && $stdin !== null) {
         '--maintenance-plan-stdin' => $report->withMaintenancePlan($json),
         '--staging-rehearsal-stdin' => $report->withStagingRehearsal($json, $requireSameDataset, $evidence['operational']),
         '--operational-evidence-stdin' => $report->withOperationalEvidence($json, ...($evidence['operational'] + ['requireBound' => $requireBound])),
+        '--candidate-acceptance-stdin' => $report->withCandidateAcceptance($json, $evidence['operational'], $evidence['fixture']['artifact'] ?? null),
     };
 }
 echo json_encode($report->toArray($checklist), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), "\n";

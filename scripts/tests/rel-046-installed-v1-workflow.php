@@ -554,10 +554,12 @@ function rel046RollbackStage(string $mode): array
     $wire = "$work/provider.json";
     try {
         rel046Check(chmod($config, 0600) && file_put_contents($config, $setup) === strlen($setup), 'fixture_stage');
-        if ($mode === '--verify-restored-journey') {
-            rel046Check($journey && mkdir("$work/restored-sessions", 0700), 'rollback_journey_session_boundary');
-            $app = rel046Serve($work, 'app', $key, $processes, $origin, sessionDir: 'restored-sessions');
-            return ['state' => 'restored'] + rel048VerifyJourneySessions($app, $key, $pdo, $work);
+        if (in_array($mode, ['--verify-restored-journey', '--verify-resumed-acceptance'], true)) {
+            $afterResume = $mode === '--verify-resumed-acceptance';
+            $sessions = $afterResume ? 'resumed-sessions' : 'restored-sessions';
+            rel046Check($journey && mkdir("$work/$sessions", 0700), 'rollback_journey_session_boundary');
+            $app = rel046Serve($work, 'app', $key, $processes, $origin, sessionDir: $sessions);
+            return ['state' => 'restored'] + rel048VerifyJourneySessions($app, $key, $pdo, $work, $afterResume);
         }
         $state = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
         rel046Serve($work, 'provider', $key, $processes, null, $address[1]);
@@ -639,7 +641,8 @@ if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
 }
 
 try {
-    if (count($argv) === 2 && in_array($argv[1], ['--prepare-rollback', '--resume-candidate', '--resume-prior', '--verify-restored-journey'], true)) {
+    if (count($argv) === 2 && in_array($argv[1], ['--prepare-rollback', '--resume-candidate', '--resume-prior',
+        '--verify-restored-journey', '--verify-resumed-acceptance'], true)) {
         echo json_encode(rel046RollbackStage($argv[1]), JSON_THROW_ON_ERROR), PHP_EOL;
         exit(0);
     }

@@ -13,6 +13,7 @@ const REL053_DEBTOR = 'a530000000000002';
 const REL053_SUBS = ['ab00000000000001', 'ab00000000000002'];
 const REL053_LATE_ROW = 'ef00000000000011';
 const REL053_ARCHIVE_SUB = 'ab00000000000008';
+const REL053_ARCHIVE_ORDER = 'cd00000000000010';
 const REL053_RETAINED = ['ledger', 'archived', 'ledger_assigned', 'ledger_unassigned'];
 
 function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
@@ -36,7 +37,7 @@ function rel053Apply(PDO $pdo, string $stage, array $db, array $env): array
     $archive = $pdo->prepare("INSERT INTO admin_manual_sale
         (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at,subscription_id)
         VALUES (?,'fixture','fixture','Legacy','archived-name',1,30,?,1,'deleted',100,?,?)");
-    $archive->execute(['cd00000000000010', '40', 110, REL053_ARCHIVE_SUB]);
+    $archive->execute([REL053_ARCHIVE_ORDER, '40', 110, REL053_ARCHIVE_SUB]);
     $archive->execute(['cd00000000000011', '25', 110, REL053_ARCHIVE_SUB]);
     $archive->execute(['cd00000000000012', '99', null, REL053_ARCHIVE_SUB]);
     $pdo->exec("INSERT INTO admin_manual_order_debtor VALUES
@@ -133,7 +134,7 @@ function rel053OriginalLedger(PDO $pdo, bool $daily): array
     rehearsalRequire(count($new) === ($daily ? 3 : 0), 'legacy_daily_order_count');
     $activeAssigned = ['cd00000000000001', 'cd00000000000002', ...$new];
     $activeUnassigned = ['cd00000000000003', 'cd00000000000004', 'cd00000000000005'];
-    $archiveAssigned = ['cd00000000000006', 'cd00000000000010'];
+    $archiveAssigned = ['cd00000000000006', REL053_ARCHIVE_ORDER];
     $archiveUnassigned = ['cd00000000000011'];
     $active = [...$activeAssigned, ...$activeUnassigned];
     $archived = [...$archiveAssigned, ...$archiveUnassigned];
@@ -191,7 +192,7 @@ function rel053Projection(PDO $pdo, bool $daily): array
         === [...REL053_SUBS, 'ab00000000000009'], 'legacy_current_ownership');
     $archive = array_column(People::dossierSubscriptions($pdo, REL053_DEBTOR), null, 'subscription_id')[REL053_ARCHIVE_SUB];
     $orders = People::dossierOrders($pdo, REL053_DEBTOR);
-    $archivedOrder = array_column($orders, null, 'order_id')['cd00000000000010'];
+    $archivedOrder = array_column($orders, null, 'order_id')[REL053_ARCHIVE_ORDER];
     rehearsalRequire(array_column($orders, 'evidence') === ['assigned', 'conflict', 'retired', 'orphan', 'retired']
         && !$archive['source_exists'] && $archive['current_owner_id'] === null
         && $archive['ledger'] === rel053OriginalTotals($pdo, ['cd00000000000010', 'cd00000000000011'])
@@ -229,7 +230,7 @@ function rel053Projection(PDO $pdo, bool $daily): array
 }
 
 /** Compact the new ledger evidence within the existing V6 receipt limit. */
-function rel053ReceiptProjection(array $projection, bool $opening): array
+function rel053ReceiptProjection(array $projection, bool $opening, bool $includeActivePartitions = false): array
 {
     $retainedKeys = array_flip(REL053_RETAINED);
     $retained = array_map('array_values', array_intersect_key($projection['global'], $retainedKeys));
@@ -237,7 +238,8 @@ function rel053ReceiptProjection(array $projection, bool $opening): array
         $projection['global'] = array_diff_key($projection['global'], $retainedKeys);
     } else {
         $projection = array_intersect_key($projection, array_flip(['global', 'legacy_sha256', 'projection_sha256']));
-        $projection['global'] = ['active' => $projection['global']['active']];
+        $projection['global'] = array_intersect_key($projection['global'],
+            array_flip($includeActivePartitions ? ['active', 'assigned', 'unassigned'] : ['active']));
     }
     return $projection + ['retained' => $retained];
 }

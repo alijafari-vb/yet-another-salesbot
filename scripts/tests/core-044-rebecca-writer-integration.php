@@ -146,12 +146,23 @@ try {
     $paidOperation = $pdo->prepare("INSERT INTO payment_fulfillment
         (id_order,payment_report_id,operation_type,state,processing_token,lease_expires_at,created_at,updated_at)
         VALUES (?,?,'getconfigafterpay','reconciling',?,?,UNIX_TIMESTAMP(),UNIX_TIMESTAMP())");
-    $paidOperation->execute([$paid, $pdo->lastInsertId(), str_repeat('b', 32), time() + RX_PF_LEASE_SECONDS]);
+    $paymentId = $pdo->lastInsertId();
+    $paidOperation->execute([$paid, $paymentId, str_repeat('b', 32), time() + RX_PF_LEASE_SECONDS]);
     $fixture->clearCalls();
     Purchase::purchase(core044PaidContext($pdo, $provider, $paid, $paidName, 'reconcile'));
     core043Check($status($paid) === 'active' && $fixture->calls() === [['GET', '/api/users/by-id/202']]
         && $balances() === $before && $walletRows() === 4 && ($GLOBALS['core044Messages'] ?? []) === ['101'],
         'Paid recovery requires one same-ID read, one delivery and preserves wallet state.');
+    $confirmed = $pdo->prepare("SELECT p.id,p.id_invoice,p.direct_payment_done,f.payment_report_id,f.state,h.price_product,h.id_user
+        FROM Payment_report p JOIN payment_fulfillment f ON BINARY f.id_order=BINARY p.id_order
+        JOIN invoice_sales_history h ON BINARY h.id_invoice=BINARY p.id_order WHERE p.id_order=?");
+    $confirmed->execute([$paid]);
+    $rows = $confirmed->fetchAll(PDO::FETCH_ASSOC);
+    core043Check(count($rows) === 1 && (string) $rows[0]['id'] === $paymentId
+        && (string) $rows[0]['payment_report_id'] === $paymentId && $rows[0]['id_invoice'] === 'getconfigafterpay|' . $paidName
+        && $rows[0]['state'] === 'completed' && (int) $rows[0]['direct_payment_done'] === 1
+        && $rows[0]['price_product'] === '1000' && $rows[0]['id_user'] === '101',
+        'Paid recovery links its original payment and fulfillment journal to the recorded purchase amount and owner.');
 
     $oldPaid = 'paid-historical';
     core044Invoice($pdo, $oldPaid, 'paid_old');

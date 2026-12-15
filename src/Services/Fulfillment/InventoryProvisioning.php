@@ -278,10 +278,7 @@ final class InventoryProvisioning
                     return false;
                 }
                 if (trim((string) $stock['content']) === '') {
-                    if (!Inventory::nmStockReleaseReservation($pdo, $stock)) {
-                        throw new RuntimeException(self::REVIEW_REQUIRED);
-                    }
-                    return false;
+                    throw new RuntimeException(self::REVIEW_REQUIRED);
                 }
                 $price = (float) ($product['price_product'] ?? 0);
                 if ($chargeBalance && $price > 0) {
