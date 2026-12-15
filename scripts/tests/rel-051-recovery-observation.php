@@ -70,6 +70,9 @@ function rel051Validate(): void
     [, $r] = $run($rollback, ['--operator-checklist', '--staging-rehearsal-stdin']);
     rel050Assert($r['operator_checklist']['supplied_staging_rehearsal']['rehearsal_observation']['artifact_sha256'] === str_repeat('6', 64),
         'existing V5 reader displays the additive observation');
+    [$exit, $r] = $run($rollback, ['--operator-checklist', '--staging-rehearsal-stdin', '--require-same-dataset']);
+    rel050Assert($exit === 2 && $r['code'] === 'same_dataset_rehearsal_required',
+        'paired V4/V5 receipts cannot stand in for same-dataset V6 evidence');
     [$exit, $r] = $run($rollback, ['--operator-checklist', '--staging-rehearsal-stdin', '--require-bound-rehearsal']);
     rel050Assert($exit === 2 && $r['code'] === 'invalid_options', 'strict binding applies to operational packets only');
 

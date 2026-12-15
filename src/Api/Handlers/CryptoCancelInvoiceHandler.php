@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Handlers;
 
+use Faoxima\Payments\Crypto\ManualCrypto;
 use PDO;
 use Throwable;
 
@@ -27,6 +28,27 @@ final class CryptoCancelInvoiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::notFound('Payment not found');
         }
         $method = trim((string)($report['Payment_Method'] ?? ''));
+        if ($method === ManualCrypto::METHOD) {
+            if ((string) $report['id_order'] !== $orderId) {
+                \Faoxima\Api\Runtime\Response::notFound('Payment not found');
+            }
+            $pdo = \Faoxima\Api\Runtime\Db::pdo();
+            try {
+                $result = ManualCrypto::cancelMiniAppInvoice($pdo, $orderId, (string) $this->user['id']);
+            } catch (Throwable $e) {
+                \Faoxima\Api\Runtime\Logger::exception($e, 'Crypto cancel-invoice update failed', ['order' => $orderId]);
+                \Faoxima\Api\Runtime\Response::serverError('خطا در لغو فاکتور');
+            }
+            if ($result['kind'] === 'already_finalized') {
+                \Faoxima\Api\Runtime\Response::ok($result + ['message' => 'این فاکتور قبلاً نهایی شده است']);
+            }
+            if ($result['kind'] !== 'cancelled') {
+                \Faoxima\Api\Runtime\Response::fail(409, 'وضعیت فاکتور تغییر کرده است. آخرین وضعیت پرداخت را بررسی کنید.');
+            }
+            $this->completeCancellation($pdo, $orderId,
+                \Faoxima\Payments\Fulfillment\PaymentPolicy::paymentCreatedAt((string) $result['time']));
+            return;
+        }
         if ($method === 'rialit') {
             $result = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::cancelLocally(\Faoxima\Api\Runtime\Db::pdo(), $orderId, (string) $this->user['id']);
             if (empty($result['ok'])) {
@@ -43,7 +65,7 @@ final class CryptoCancelInvoiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::ok(['kind' => 'cancelled', 'message' => (string) $result['message']]);
             return;
         }
-        $cancellable = ['arze digital offline', 'plisio', 'nowpayment', 'digitaltron', 'cart to cart', 'carttocart_pv', 'iranpay2', 'tonpay', 'cubepay', 'blupal', 'variza', 'abangateway', 'atlaspay'];
+        $cancellable = ['plisio', 'nowpayment', 'digitaltron', 'cart to cart', 'carttocart_pv', 'iranpay2', 'tonpay', 'cubepay', 'blupal', 'variza', 'abangateway', 'atlaspay'];
         if (!in_array($method, $cancellable, true)) {
             \Faoxima\Api\Runtime\Response::fail(422, 'این فاکتور قابل لغو از این طریق نیست');
         }
@@ -132,8 +154,12 @@ final class CryptoCancelInvoiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::fail(409, 'وضعیت فاکتور تغییر کرده است. آخرین وضعیت پرداخت را بررسی کنید.');
             return;
         }
-        $referenceTime = $method === 'arze digital offline'
-            ? \Faoxima\Payments\Fulfillment\PaymentPolicy::paymentCreatedAt((string) $report['time']) : null;
+        $this->completeCancellation($pdo, $orderId, null);
+    }
+
+    private function completeCancellation(PDO $pdo, string $orderId, ?int $referenceTime): void
+    {
+        \Faoxima\Payments\Fulfillment\Store::clearCache();
         \Faoxima\Orders\Discounts\SellDiscounts::releaseUnpaidDiscount($pdo, (string) $this->user['id'], null, $referenceTime);
         \Faoxima\Core\Cache\RedisCache::rx_redis_del(\Faoxima\Core\Cache\RedisCache::rx_payment_status_cache_key($orderId, $this->user['id']));
 

@@ -243,7 +243,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             [':u' => $usernameAc]
         );
         $remoteCheck = null;
-        if (($panel['type'] ?? '') !== 'Manualsale') {
+        if (!Inventory::nmPanelNationalEnabled($panel) && ($panel['type'] ?? '') !== 'Manualsale') {
             $remoteCheck = $managePanel->DataUser($panel['name_panel'], $usernameAc);
         }
         $usernameWasRenamed = $existsLocal || (is_array($remoteCheck) && isset($remoteCheck['username']));
@@ -284,7 +284,8 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                 $current = InventoryProvisioning::currentPanel($checkoutDb, (string) $panel['name_panel'], $panel);
                 $stockMode = Inventory::nmPanelNationalEnabled($panel);
                 if ($current === null || Inventory::nmPanelNationalEnabled($current) !== $stockMode
-                    || ($stockMode && !InventoryProvisioning::permitsStock($checkoutDb, $current))) {
+                    || ($stockMode && (!InventoryProvisioning::permitsStock($checkoutDb, $current)
+                        || !Inventory::verifyInstalled($checkoutDb)))) {
                     throw new \RuntimeException(InventoryProvisioning::REVIEW_REQUIRED);
                 }
                 \Faoxima\Api\Runtime\Db::execute(
@@ -334,7 +335,7 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
                             'time_days' => $serviceTime,
                         ],
                         'panel' => ['id' => (string) $panel['code_panel'], 'name' => (string) $panel['name_panel']],
-                    ]);
+                    ] + ($stockMode ? ['national_stock' => true] : []));
                 $checkoutDb->commit();
             } catch (Throwable $e) {
                 if ($checkoutDb->inTransaction()) {
@@ -487,8 +488,10 @@ final class PurchaseHandler extends \Faoxima\Api\Handlers\BaseHandler
             $stockSubLink = trim((string)($stock['sub_link'] ?? ''));
             if ($stockSubLink === '' && preg_match('/^https?:\/\//i', $stockContentTrimmed)) $stockSubLink = $stockContentTrimmed;
 
-            if (!empty($stock['id']) && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockMarkDelivered')) {
-                \Faoxima\Services\Fulfillment\Inventory::nmStockMarkDelivered(\Faoxima\Api\Runtime\Db::pdo(), $stock['id'], $this->user['id'], $orderId, ['mode' => 'miniapp_national_buy']);
+            if (!Inventory::nmStockMarkDelivered(\Faoxima\Api\Runtime\Db::pdo(), $stock['id'] ?? null, $this->user['id'],
+                $orderId, ['mode' => 'miniapp_national_buy'])) {
+                \Faoxima\Api\Runtime\Response::fail(503, 'وضعیت تحویل نیاز به بررسی دارد. با شناسهٔ سفارش پیگیری کنید.',
+                    ['operation_id' => (string) $orderId]);
             }
 
             $invoiceCount = (int) \Faoxima\Api\Runtime\Db::fetchScalar(

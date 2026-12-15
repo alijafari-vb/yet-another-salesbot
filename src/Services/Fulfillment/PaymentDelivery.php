@@ -4,6 +4,9 @@ namespace Faoxima\Services\Fulfillment;
 
 use Faoxima\Orders\Checkout\Settlement as CheckoutSettlement;
 use Faoxima\Telegram\Support\PaymentPresentation;
+use PDO;
+use RuntimeException;
+use Throwable;
 
 final class PaymentDelivery
 {
@@ -32,6 +35,19 @@ final class PaymentDelivery
         if (($rxPf['record']['operation_type'] ?? '') === 'getextenduser'
             && \Faoxima\Payments\Fulfillment\Claims::operationType($Payment_report['id_invoice'] ?? '') !== 'getextenduser') {
             return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'paid_renewal_operation_changed');
+        }
+        if (($rxPf['record']['operation_type'] ?? '') === 'getconfigafterpay'
+            && \Faoxima\Payments\Fulfillment\Claims::operationType($Payment_report['id_invoice'] ?? '') !== 'getconfigafterpay') {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'paid_purchase_operation_changed');
+        }
+        try {
+            $stock = Purchase::paidStockPreflight($pdo, $Payment_report, $rxPhase, $rxTargetState);
+        } catch (Throwable $error) {
+            error_log('Paid stock preflight unavailable: ' . $error->getMessage());
+            $stock = ['held' => true, 'stock' => false];
+        }
+        if ($stock['held']) {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
         }
         $gateway = (string) ($Payment_report['Payment_Method'] ?? '');
         $lateCredit = in_array($gateway, ['rialit', 'tetraminator'], true)
@@ -67,7 +83,17 @@ final class PaymentDelivery
         $format_price_cart = number_format($Payment_report['price']);
         $Balance_id = \Faoxima\Core\Database\Db::select("user", "*", "id", $Payment_report['id_user'], "select");
         $steppay = explode("|", $Payment_report['id_invoice']);
-        $rxGate = CheckoutSettlement::gateFulfillment($pdo, $Payment_report, $rxToken, $rxPf['record']);
+        $stockExpected = $stock['stock'];
+        $purchaseEligibility = static function (PDO $lockedDb, array $payment, array $checkout, array $record, string $phase)
+            use (&$stockExpected): bool {
+            $readiness = Purchase::lockedPaidStockReadiness($lockedDb, $payment, $checkout, $record, $phase, $stockExpected);
+            if ($readiness['held']) {
+                return false;
+            }
+            $stockExpected = $readiness['stock'];
+            return true;
+        };
+        $rxGate = CheckoutSettlement::gateFulfillment($pdo, $Payment_report, $rxToken, $rxPf['record'], $purchaseEligibility);
         $rxCk = is_array($rxGate['checkout'] ?? null) ? $rxGate['checkout'] : null;
         $rxGateAction = (string) ($rxGate['action'] ?? 'error');
         $rxGateCode = (string) ($rxGate['code'] ?? 'unknown');
@@ -119,6 +145,7 @@ final class PaymentDelivery
                 'invoice_tag' => $steppay,
                 'customer' => $Balance_id,
                 'checkout' => $rxCk,
+                'stock_expected' => $stockExpected,
             ],
             'fulfillment' => [
                 'token' => $rxToken,
@@ -157,7 +184,14 @@ final class PaymentDelivery
         }
         if ($steppay[0] == "getextenduser") {
             $context['fulfillment']['phase'] = $rxPhase === 'fresh' ? 'apply' : $rxPhase;
-            return Renewal::renew($context);
+            try {
+                return Renewal::renew($context);
+            } catch (RuntimeException $error) {
+                if ($error->getMessage() !== InventoryProvisioning::REVIEW_REQUIRED) {
+                    throw $error;
+                }
+                return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
+            }
         }
         if ($steppay[0] == "getextravolumeuser") {
             return ServiceExtensions::addVolume($context);

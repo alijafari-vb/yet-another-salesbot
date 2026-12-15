@@ -176,12 +176,12 @@ function rel047ProbeTrigger(PDO $pdo): void
 }
 
 function rel047Rehearse(string $root, string $work, array $env, array $installer, array $runtime, PDO $admin, string $peer,
-    array &$databases, array &$accounts, array &$priorEvidence, array &$observation): array
+    array &$databases, array &$accounts, array &$priorEvidence, array &$observation, ?array $journey): array
 {
     $started = hrtime(true);
     $unavailable = static fn (string $code): array => ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => $code];
     if (!extension_loaded('zip') || !extension_loaded('sodium')) {
-        return [$unavailable('rollback_requires_php_zip_and_sodium'), null];
+        return [$unavailable('rollback_requires_php_zip_and_sodium'), null, null];
     }
     $pdo = rehearsalDb($installer['name'], $installer['username'], $installer['password']);
     $triggers = rel047Triggers($pdo);
@@ -200,7 +200,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
             && is_string($log) && preg_match('/\[table\.php activity setup\].*\b1419\b/', $log) === 1) {
             rehearsalRequire(!file_exists("$work/prior") && !file_exists("$work/rollback.sql")
                 && !file_exists("$work/rollback.zip"), 'rollback_prerequisite_after_artifact');
-            return [$unavailable('rollback_mysql_trigger_privilege_1419'), null];
+            return [$unavailable('rollback_mysql_trigger_privilege_1419'), null, null];
         }
         throw new RehearsalStop('rollback_trigger_inventory_incomplete');
     }
@@ -213,6 +213,11 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     $preparation = rel047Worker($source, $work, $env, $runtime, '--prepare-rollback', 'prepared');
     rehearsalRequire($preparation === ['authenticated_entrypoint' => '/api/miniapp.php'], 'rollback_authenticated_preparation');
     $before = rel047Snapshot($pdo);
+    if ($journey !== null) {
+        require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
+        rehearsalRequire(rel052Projection($pdo)['projection_sha256'] === $journey['projection_sha256'], 'rollback_journey_source_projection');
+        $journal = rel052JournalIdentity(...rel046RollbackOperation($pdo));
+    }
     if ($prior['state'] === 'verified') {
         $providerBefore = hash_file('sha256', "$work/provider.json");
         $prior['compatibility_ms'] = rel049ProbePrior($source, $work, $env, $runtime);
@@ -246,10 +251,10 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     rehearsalMark($observation, 'interruption_detected');
 
     rehearsalMark($observation, 'recovery_started');
-    $targetName = V1_ROLLBACK_ANCHOR . '_' . bin2hex(random_bytes(5));
+    $targetName = ($journey === null ? V1_ROLLBACK_ANCHOR : V1_JOURNEY_ANCHOR) . '_' . bin2hex(random_bytes(5));
     rehearsalCreateSchema($admin, $targetName, $databases);
     if (!rehearsalGrantTriggerContext($admin, $installer, $targetName, $peer)) {
-        return [$unavailable('rollback_destination_trigger_grant_unavailable'), null];
+        return [$unavailable('rollback_destination_trigger_grant_unavailable'), null, null];
     }
     $target = array_replace($installer, ['name' => $targetName]);
     $targetRuntime = rehearsalAccount($admin, $targetName, $peer, $accounts, false);
@@ -280,8 +285,27 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     rel047ProbeTrigger($destination);
     rehearsalMark($observation, 'restore_verified');
     $restoreMs = round((hrtime(true) - $restoreStarted) / 1e6, 1);
+    $journeyRestore = null;
+    if ($journey !== null) {
+        $restoredProjection = rel052Projection($destination);
+        rehearsalRequire($restoredProjection['projection_sha256'] === $journey['projection_sha256']
+            && rel052JournalIdentity(...rel046RollbackOperation($destination)) === $journal, 'rollback_journey_restored_projection');
+        $auth = rel047Worker($source, $work, $env, $targetRuntime, '--verify-restored-journey', 'restored');
+        rehearsalRequire($auth === ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only', 'role_boundary' => true],
+            'rollback_journey_restored_auth_evidence');
+        rehearsalMark($observation, 'restored_auth_verified');
+    }
     $usesPrior = $prior['state'] === 'verified';
     $recovery = rel047Worker($source, $work, $env, $targetRuntime, $usesPrior ? '--resume-prior' : '--resume-candidate', 'resumed');
+    if ($journey !== null) {
+        $reconciledProjection = rel052Projection($destination);
+        rehearsalRequire(($recovery['journal_sha256'] ?? null) === $journal
+            && $reconciledProjection === $restoredProjection, 'rollback_journey_reconciled_projection');
+        unset($recovery['journal_sha256']);
+        $journeyRestore = ['artifact_sha256' => $digest, 'source_snapshot_sha256' => hash('sha256', serialize($before)),
+            'restored_snapshot_sha256' => hash('sha256', serialize($restored)), 'journal_sha256' => $journal,
+            'projection_sha256' => $reconciledProjection['projection_sha256'], 'auth' => $auth];
+    }
     rehearsalRequire($recovery === ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0],
         'rollback_exact_reconciliation');
     rehearsalMark($observation, 'reconciled');
@@ -297,7 +321,7 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     ];
     $priorEvidence = $prior;
     return [$usesPrior ? ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $started) / 1e6, 1), 'code' => 'verified']
-        : $unavailable($prior['code']), $evidence];
+        : $unavailable($prior['code']), $evidence, $journeyRestore];
 }
 
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {

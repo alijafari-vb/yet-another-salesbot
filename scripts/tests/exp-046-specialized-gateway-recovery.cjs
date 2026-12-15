@@ -46,7 +46,8 @@ async function scenario(browser, origin, options, execute) {
                 method: 'arze digital offline', read_only: false, operation_status: mode === 'recharge' ? null : 'pending',
                 payment_status: submitted ? 'AwaitingHash' : 'Unpaid',
                 crypto_resume_v1: { verification_mode: cryptoManual ? 'manual' : 'automated',
-                    can_submit_hash: !received, can_upload_receipt: cryptoManual && submitted && !received, receipt_received: received },
+                    can_submit_hash: !received, can_upload_receipt: cryptoManual && submitted && !received, receipt_received: received,
+                    can_cancel: !submitted, receipt_confirmation: received ? 'recorded' : cryptoManual && submitted ? 'unconfirmed' : null },
             }));
         };
     }

@@ -104,19 +104,20 @@ export function paymentContext(anchor) {
     return { session, mounted, current: () => mounted() && Boolean(session.token) && isCurrentSession(session) };
 }
 
-function recoveryHtml(orderId, title, description) {
+function recoveryHtml(orderId, title, description, support) {
     return paymentResultHtml({
         tone: 'warning', title, text: description, orderId,
         actions: [
             ...(orderId ? [{ href: watchHref(orderId), label: 'بررسی همین پرداخت' }] : []),
+            ...(support && orderId ? [{ href: '#/tickets', label: 'تماس با پشتیبانی' }] : []),
             { href: '#/account?payments=1', label: 'پیگیری پرداخت‌ها' },
             ...(!orderId ? [{ href: '#/history', label: 'تاریخچهٔ تراکنش‌ها' }] : []),
         ],
     });
 }
 
-export function showRecovery(host, orderId, title, description) {
-    host.innerHTML = recoveryHtml(orderId, title, description);
+export function showRecovery(host, orderId, title, description, { support = false } = {}) {
+    host.innerHTML = recoveryHtml(orderId, title, description, support);
     if (orderId) {
         const session = getSession();
         wireStatusLink(host.querySelector('a'), () => {

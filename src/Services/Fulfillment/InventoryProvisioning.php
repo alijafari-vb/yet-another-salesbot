@@ -3,6 +3,7 @@
 namespace Faoxima\Services\Fulfillment;
 
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -56,7 +57,8 @@ final class InventoryProvisioning
         }
         try {
             $current = self::currentPanel($pdo, (string) $panel['name_panel'], $panel);
-            return $current === null || !Inventory::nmPanelNationalEnabled($current) || !self::permitsStock($pdo, $current);
+            return $current === null || !Inventory::nmPanelNationalEnabled($current) || !self::permitsStock($pdo, $current)
+                || !Inventory::verifyInstalled($pdo);
         } catch (Throwable) {
             return true;
         }
@@ -76,7 +78,8 @@ final class InventoryProvisioning
 
     public static function hasStockAssignment(PDO $pdo, string $invoice): bool
     {
-        $query = $pdo->prepare("SELECT 1 FROM nm_config_stock WHERE assigned_invoice=? AND status IN ('reserved','delivered','disabled') LIMIT 1");
+        $query = $pdo->prepare('SELECT 1 FROM nm_config_stock WHERE assigned_invoice=? LIMIT 1'
+            . ($pdo->inTransaction() ? ' FOR UPDATE' : ''));
         $query->execute([$invoice]);
         return $query->fetchColumn() !== false;
     }
@@ -84,9 +87,21 @@ final class InventoryProvisioning
     public static function canRecoverProviderPurchase(PDO $pdo, string $invoice): bool
     {
         try {
-            return !self::hasStockAssignment($pdo, $invoice);
+            return !self::existingStockAssignment($pdo, $invoice);
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    public static function existingStockAssignment(PDO $pdo, string $invoice): bool
+    {
+        try {
+            return self::hasStockAssignment($pdo, $invoice);
         } catch (PDOException $error) {
-            return (int) ($error->errorInfo[1] ?? 0) === 1146;
+            if ((int) ($error->errorInfo[1] ?? 0) === 1146) {
+                return false;
+            }
+            throw $error;
         }
     }
 
@@ -96,7 +111,8 @@ final class InventoryProvisioning
             $saved = self::invoiceForOwner($runtimePdo, (string) ($invoice['id_invoice'] ?? ''), (string) $chatId);
             $current = self::currentPanel($runtimePdo, (string) ($panel['name_panel'] ?? ''), $panel);
             $blocked = $saved === null || $current === null || $saved['username'] !== ($invoice['username'] ?? null)
-                || $saved['Service_location'] !== $current['name_panel'] || !self::permitsStock($runtimePdo, $current, $saved);
+                || $saved['Service_location'] !== $current['name_panel'] || !self::permitsStock($runtimePdo, $current, $saved)
+                || !Inventory::verifyInstalled($runtimePdo);
         } catch (Throwable) {
             $blocked = true;
         }
@@ -184,7 +200,7 @@ final class InventoryProvisioning
                 return false;
             }
             $panel = self::currentPanel($runtimePdo, (string) $saved['Service_location']);
-            if ($panel === null || !self::permitsStock($runtimePdo, $panel, $saved)) {
+            if ($panel === null || !self::permitsStock($runtimePdo, $panel, $saved) || !Inventory::verifyInstalled($runtimePdo)) {
                 return false;
             }
         } catch (Throwable) {
@@ -194,7 +210,9 @@ final class InventoryProvisioning
         if (!$product) $product = Inventory::nmStockProductForInvoice($runtimePdo, $invoice);
         $stock = Inventory::nmStockReserveForProduct($runtimePdo, $panel, $product, $invoice['id_user'], $invoice['id_invoice'], $mode);
         if (!$stock) return false;
-        \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig($stock, $invoice, $mode === 'config_button' ? '✅ کانفیگ مطابق حجم اشتراک از انبار شبکه‌ملی تحویل شد' : '✅ تمدید از پنل انجام نشد؛ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد');
+        if (!StockPresentation::nmStockDeliverConfig($stock, $invoice, $mode === 'config_button' ? '✅ کانفیگ مطابق حجم اشتراک از انبار شبکه‌ملی تحویل شد' : '✅ تمدید از پنل انجام نشد؛ کانفیگ جایگزین از انبار شبکه‌ملی تحویل شد')) {
+            return false;
+        }
         try { \Faoxima\Core\Database\Db::update('invoice', 'Status', 'active', 'id_invoice', $invoice['id_invoice']); \Faoxima\Core\Database\Db::update('invoice', 'user_info', $stock['content'], 'id_invoice', $invoice['id_invoice']); } catch (Throwable $e) { error_log('nmStockFallbackForInvoice invoice update failed: ' . $e->getMessage()); }
         return $stock;
         }
@@ -240,50 +258,68 @@ final class InventoryProvisioning
         return $stock;
         }
 
-    public static function nmStockCompleteBuyFromInventory($runtimePdo, $userId, array $userRow, array $panel, array $product, $invoiceId, $usernameAc = '', $chargeBalance = true, $mode = 'national_buy', bool $holdUnverified = false)
+    public static function nmStockCompleteBuyFromInventory($runtimePdo, $userId, array $userRow, array $panel, array $product,
+        $invoiceId, $usernameAc = '', $chargeBalance = true, $mode = 'national_buy', bool $holdUnverified = false)
     {
+        $owner = (string) $userId;
+        $id = (string) $invoiceId;
         try {
-            $saved = self::invoiceForOwner($runtimePdo, (string) $invoiceId, (string) $userId);
-            $current = self::currentPanel($runtimePdo, (string) ($panel['name_panel'] ?? ''), $panel);
-            $allowed = $saved !== null && $current !== null && $saved['Service_location'] === $current['name_panel']
-                && ($usernameAc === '' || $saved['username'] === $usernameAc) && Inventory::nmPanelNationalEnabled($current)
-                && self::permitsStock($runtimePdo, $current, $saved)
-                && Inventory::nmStockEnsureSchema($runtimePdo) && !self::hasStockAssignment($runtimePdo, (string) $invoiceId);
-        } catch (Throwable) {
-            $allowed = false;
-        }
-        if (!$allowed) {
-            if ($holdUnverified) {
+            $delivery = Store::tx($runtimePdo, static function (PDO $pdo) use ($owner, $id, $panel, $product, $usernameAc, $chargeBalance, $mode) {
+                $invoice = self::invoiceForOwner($pdo, $id, $owner);
+                $current = $invoice === null ? null : self::currentPanel($pdo, (string) $invoice['Service_location'], $panel);
+                if ($current === null || !in_array($invoice['Status'], ['unpaid', 'Unpaid'], true)
+                    || !empty($invoice['source_panel_code']) || ($usernameAc !== '' && $invoice['username'] !== $usernameAc)
+                    || !Inventory::nmPanelNationalEnabled($current) || !self::permitsStock($pdo, $current, $invoice)
+                    || self::existingStockAssignment($pdo, $id)) {
+                    throw new RuntimeException(self::REVIEW_REQUIRED);
+                }
+                $stock = Inventory::nmStockReserveForProduct($pdo, $current, $product, $owner, $id, $mode, holdUnverified: true);
+                if (!$stock) {
+                    return false;
+                }
+                if (trim((string) $stock['content']) === '') {
+                    if (!Inventory::nmStockReleaseReservation($pdo, $stock)) {
+                        throw new RuntimeException(self::REVIEW_REQUIRED);
+                    }
+                    return false;
+                }
+                $price = (float) ($product['price_product'] ?? 0);
+                if ($chargeBalance && $price > 0) {
+                    $charge = \Faoxima\Wallet\Balance\Balances::charge($pdo, $owner, $price, useResellerPurchaseCredit: true);
+                    if (empty($charge['ok'])) {
+                        if (($charge['reason'] ?? '') !== 'insufficient-or-stale' || !Inventory::nmStockReleaseReservation($pdo, $stock)) {
+                            throw new RuntimeException(self::REVIEW_REQUIRED);
+                        }
+                        return false;
+                    }
+                    if (!\Faoxima\Wallet\Ledger\Ledger::record($pdo, $owner, 'debit', $price, 'purchase',
+                        'خرید اشتراک (انبار ملی)', $id, 'invoice', $id)) {
+                        throw new RuntimeException(self::REVIEW_REQUIRED);
+                    }
+                }
+                $update = $pdo->prepare("UPDATE invoice SET Status='active', user_info=?, source_panel_code=?
+                    WHERE id_invoice=? AND BINARY id_invoice=? AND BINARY id_user=? AND Status IN ('unpaid','Unpaid')");
+                if (!$update->execute([$stock['content'], $current['code_panel'], $id, $id, $owner]) || $update->rowCount() !== 1) {
+                    throw new RuntimeException(self::REVIEW_REQUIRED);
+                }
+                return [$stock, $invoice, $current];
+            });
+            if ($delivery === false) {
+                return false;
+            }
+            [$stock, $invoice, $current] = $delivery;
+            if (!StockPresentation::nmStockDeliverConfig($stock, $invoice, '✅ وضعیت نت ملی فعال است؛ اشتراک از انبار پشتیبان تحویل شد')) {
                 throw new RuntimeException(self::REVIEW_REQUIRED);
+            }
+        } catch (Throwable $error) {
+            if ($holdUnverified) {
+                throw new RuntimeException(self::REVIEW_REQUIRED, previous: $error);
             }
             return false;
         }
-        $panel = $current;
-        $stock = \Faoxima\Services\Fulfillment\Inventory::nmStockReserveForProduct($runtimePdo, $panel, $product, $userId, $invoiceId, $mode);
-        if (!$stock) return false;
-        try {
-            if ($chargeBalance) {
-                $__pp3 = (float)($product['price_product'] ?? 0);
-                if ($__pp3 > 0) {
-                    $charge = \Faoxima\Wallet\Balance\Balances::charge($runtimePdo, $userId, $__pp3, useResellerPurchaseCredit: true);
-                    if (empty($charge['ok'])) {
-                        Inventory::nmStockReleaseReservation($runtimePdo, $stock);
-                        return false;
-                    }
-                    \Faoxima\Wallet\Ledger\Ledger::record($runtimePdo, $userId, 'debit', $__pp3, 'purchase', 'خرید اشتراک (انبار ملی)', (string) $invoiceId, 'invoice', (string) $invoiceId);
-                }
-            }
-            \Faoxima\Core\Database\Db::update('invoice', 'Status', 'active', 'id_invoice', $invoiceId);
-            \Faoxima\Core\Database\Db::update('invoice', 'user_info', $stock['content'], 'id_invoice', $invoiceId);
-            try { \Faoxima\Core\Database\Db::update('invoice', 'source_panel_code', $panel['code_panel'] ?? '', 'id_invoice', $invoiceId); } catch (Throwable $e) {}
-        } catch (Throwable $e) { error_log('nmStockCompleteBuyFromInventory update failed: ' . $e->getMessage()); }
-        $invoice = ['id_user'=>$userId, 'id_invoice'=>$invoiceId, 'username'=>$usernameAc, 'Service_location'=>$panel['name_panel'] ?? '', 'name_product'=>$product['name_product'] ?? '', 'Volume'=>$product['Volume_constraint'] ?? 0, 'Service_time'=>$product['Service_time'] ?? 0];
-        \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig($stock, $invoice, '✅ وضعیت نت ملی فعال است؛ اشتراک از انبار پشتیبان تحویل شد');
-
-        if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockNotifyExtend')) {
-            $notifyMode = (strpos((string)$mode, 'emergency') !== false) ? 'emergency' : 'stock';
-            \Faoxima\Services\Fulfillment\StockPresentation::nmStockNotifyExtend($userId, $userRow, $invoice, $product, $panel, $notifyMode, (string)$usernameAc, (float)($product['price_product'] ?? 0), 'buy');
-        }
+        $notifyMode = str_contains((string) $mode, 'emergency') ? 'emergency' : 'stock';
+        StockPresentation::nmStockNotifyExtend($owner, $userRow, $invoice, $product, $current, $notifyMode,
+            (string) $invoice['username'], (float) ($product['price_product'] ?? 0), 'buy');
         return $stock;
-        }
+    }
 }
