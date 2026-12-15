@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 stage 3: final bounded integrated product acceptance and release decision evidence",
+  "phase": "V1 release preparation in parallel with V2 commercial capability delivery",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -10439,7 +10439,7 @@
       "id": "CORE-054",
       "role": "A1",
       "branch": "agent/a1/CORE-054",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10497,7 +10497,7 @@
       "id": "REL-054",
       "role": "A2",
       "branch": "agent/a2/REL-054",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10567,7 +10567,7 @@
       "id": "PLAT-041",
       "role": "A3",
       "branch": "agent/a3/PLAT-041",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10649,7 +10649,7 @@
       "id": "EXP-051",
       "role": "A4",
       "branch": "agent/a4/EXP-051",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10742,7 +10742,154 @@
       "card": "docs/coordination/tasks/EXP-051.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-055",
+      "role": "A1",
+      "branch": "agent/a1/CORE-055",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-033.md",
+        "docs/coordination/handoffs/CORE-054.md",
+        "docs/coordination/handoffs/CORE-031.md",
+        "docs/coordination/handoffs/CORE-033.md",
+        "docs/coordination/handoffs/CORE-034.md",
+        "docs/coordination/handoffs/CORE-035.md",
+        "docs/coordination/handoffs/CORE-036.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Pricing/CommercialPriceTrace.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Accounting/CommercialRefundEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Orders/Accounting/CommercialCostEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-055-commercial-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-055.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-055.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "REL-055",
+      "role": "A2",
+      "branch": "agent/a2/REL-055",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-033.md",
+        "docs/coordination/handoffs/REL-054.md",
+        "docs/coordination/handoffs/REL-053.md",
+        "docs/coordination/handoffs/CORE-054.md",
+        "docs/coordination/handoffs/PLAT-041.md",
+        "docs/coordination/handoffs/EXP-051.md"
+      ],
+      "changes": [
+        {
+          "path": "docs/v1-release-operator-checklist.md",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-055.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-055.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-042",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-042",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-033.md",
+        "docs/coordination/handoffs/PLAT-041.md",
+        "docs/coordination/handoffs/PLAT-040.md",
+        "docs/coordination/handoffs/REL-054.md",
+        "docs/coordination/handoffs/CORE-054.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/CommercialReconciliationReport.php",
+          "status": "A"
+        },
+        {
+          "path": "src/Admin/Reporting/CommercialStockReport.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-042-commercial-reconciliation.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-042.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-042.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-052",
+      "role": "A4",
+      "branch": "agent/a4/EXP-052",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-033.md",
+        "docs/coordination/handoffs/EXP-051.md",
+        "docs/coordination/handoffs/EXP-050.md",
+        "docs/coordination/handoffs/PLAT-041.md",
+        "docs/coordination/handoffs/CORE-054.md"
+      ],
+      "changes": [
+        {
+          "path": "panel/commercial_overview.php",
+          "status": "A"
+        },
+        {
+          "path": "panel/reports.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-052-commercial-overview.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-052-commercial-overview.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-052.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-052.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "BATCH-050 admitted at 6afd22f6e4ae92a6afaa33ed4b20799c9f1fbf64; 177 accepted scoped tasks, 36 completed waves, eight planned major V1 tasks admitted. Stage 3 four coherent packages, 59 disjoint paths. Weighted full roadmap last verified 27.41%; stage credit only after evidence-based feature acceptance. Actual target readiness and durable receipt/adoption decisions remain independent."
+  "note": "BATCH-051 admitted at bf846aee3ce87fd4f40954c5b61754ccbd712c7b; 181 accepted scoped tasks, 37 completed waves, all 12 planned V1 development deliveries admitted, weighted roadmap 29.63%. V1 target/release decision remains separate. Four coherent independent packages under current exact guard; future optional-path governance transition is not activated."
 }
