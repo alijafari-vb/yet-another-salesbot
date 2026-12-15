@@ -15,6 +15,7 @@ const V1_WORKFLOW_ANCHOR = 'faoxima_rel_046_installed_v1_workflow';
 const V1_ROLLBACK_ANCHOR = 'faoxima_rel_047_installed_v1_rollback';
 const V1_AUTH_ANCHOR = 'faoxima_rel_048_installed_auth_workflow';
 const V1_JOURNEY_ANCHOR = 'faoxima_rel_052_installed_journey_rollback';
+const V1_LEGACY_ANCHOR = 'faoxima_rel_053_v1_journey';
 // BATCH-042 admitted the real installed workflow and same-ID renewal recovery.
 const V1_PRIOR_REVISION = '11f3399cb6561b5e3c7787a46c18169b579d884d';
 const V1_CONFIG_SHA = '6793240cc90a38636aeaaab84007640d2a3cea80a40ae6d89dc9d26e6d787994';
@@ -106,7 +107,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds,
 function rehearsalArgs(array $arguments): array
 {
     $profiles = ['installation-only', 'installed-only', 'rollback-only', 'authenticated-only', 'journey-rollback'];
-    $options = array_fill_keys(['execute', ...$profiles], false);
+    $options = array_fill_keys(['execute', 'legacy-upgrade', ...$profiles], false);
     foreach ($arguments as $argument) {
         if (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options)
             && is_bool($options[substr($argument, 2)])) {
@@ -122,7 +123,9 @@ function rehearsalArgs(array $arguments): array
         $options[substr($name, 2)] = $value;
     }
     rehearsalRequire(count(array_filter(array_intersect_key($options, array_flip($profiles)))) <= 1, 'invalid_options');
+    rehearsalRequire(!$options['legacy-upgrade'] || $options['journey-rollback'], 'invalid_options');
     $allowed = match (true) {
+        $options['legacy-upgrade'] => [V1_LEGACY_ANCHOR],
         $options['journey-rollback'] => [V1_JOURNEY_ANCHOR],
         $options['rollback-only'] => [V1_ROLLBACK_ANCHOR],
         $options['authenticated-only'] => [V1_AUTH_ANCHOR],
@@ -162,7 +165,8 @@ function rehearsalBoundary(string $root): void
     }
     $dsn = getenv('FAOXIMA_TEST_DSN');
     rehearsalRequire($dsn === false || in_array($dsn,
-        array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR, V1_AUTH_ANCHOR, V1_JOURNEY_ANCHOR]), true),
+        array_map('rehearsalDsn', [V1_ANCHOR, V1_WORKFLOW_ANCHOR, V1_ROLLBACK_ANCHOR, V1_AUTH_ANCHOR, V1_JOURNEY_ANCHOR,
+            V1_LEGACY_ANCHOR]), true),
         'disposable_loopback_dsn_required');
 }
 
@@ -288,7 +292,9 @@ function rehearsalConfig(string $stage, array $db): void
         && chmod($stage . '/config.php', 0600), 'fixture_config_write_failed');
 }
 
-function rehearsalMaintenance(string $stage, array $env, string $script, string $schema, string $expected, bool $apply): array
+function rehearsalMaintenance(
+    string $stage, array $env, string $script, string $schema, string $expected, bool $apply, ?string $plan = null, int $exit = 0
+): array
 {
     $command = [PHP_BINARY, '-d', 'open_basedir=' . $stage, '-d', 'allow_url_fopen=0', '-d', 'auto_prepend_file=',
         '-d', 'disable_functions=curl_exec,curl_multi_exec,stream_socket_client,socket_connect,fsockopen,pfsockopen',
@@ -296,14 +302,17 @@ function rehearsalMaintenance(string $stage, array $env, string $script, string 
     if ($apply) {
         $command[] = '--apply';
     }
+    if ($plan !== null) {
+        $command[] = '--expect-plan-sha256=' . $plan;
+    }
     $result = rehearsalProcess($command, $stage, $env, 20);
     $report = json_decode($result['stdout'], true, 12);
-    rehearsalRequire($result['exit'] === 0 && is_array($report) && ($report['status'] ?? null) === $expected,
+    rehearsalRequire($result['exit'] === $exit && is_array($report) && ($report['status'] ?? null) === $expected,
         'maintenance_fixture_failed');
     return $report;
 }
 
-function rehearsalInstall(string $source, string $work, array $env, array $db): array
+function rehearsalInstall(string $source, string $work, array $env, array $db, bool $legacy): array
 {
     require_once "$source/scripts/tests/rel-038-install-upgrade-rehearsal.php";
     require_once "$source/installer/includes/helpers.php";
@@ -329,7 +338,16 @@ function rehearsalInstall(string $source, string $work, array $env, array $db): 
     $runInstaller(89);
     rehearsalConfig($stage, $db);
     $profiles = [89];
+    $legacyProof = null;
+    if ($legacy) {
+        require_once "$source/scripts/tests/rel-053-v1-journey.php";
+        $legacyProof = rel053Apply($pdo, $stage, $db, $env);
+        $profiles[] = 92;
+    }
     foreach ($scripts as $offset => $script) {
+        if ($legacy && $offset === 0) {
+            continue;
+        }
         rehearsalMaintenance($stage, $env, $script, $db['name'], 'applied', true);
         $tables = [92, 93, 94][$offset];
         rehearsalRequire(count(schemaSnapshot($pdo)['tables']) === $tables, 'unexpected_installed_profile');
@@ -338,6 +356,37 @@ function rehearsalInstall(string $source, string $work, array $env, array $db): 
 
     seedFixtures($pdo);
     seedIdentityFixtures($pdo);
+    if (!$legacy) {
+        rehearsalSeedInstallationLedger($pdo);
+    }
+    seedRenameJournal($pdo);
+    seedClaimLeaseRows($pdo);
+    $pending = installedPendingOperationRows($pdo);
+    $totals = ManualSalesPeople::reconcile($pdo);
+    $before = schemaSnapshot($pdo);
+    $rows = readFixtureRows($pdo);
+    require_once "$source/scripts/tests/rel-042-person-ledger-migration.php";
+    $links = [rel042Rows($pdo), rel042Rows($pdo, true)];
+    $plan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
+    rehearsalRequire(file_put_contents("$stage/config.php", $pristine) === strlen($pristine), 'fixture_config_write_failed');
+    $after = $runInstaller(94);
+    rehearsalRequire($before === $after && $rows === readFixtureRows($pdo) && $links === [rel042Rows($pdo), rel042Rows($pdo, true)]
+        && installedPendingOperationRows($pdo) === $pending && ManualSalesPeople::reconcile($pdo) === $totals
+        && ($legacy ? $totals['active'] === REL042_ACTIVE : $totals['active']['booked'] === '18446744073709551615'
+            && $totals['assigned'] === $totals['active']), 'installed_parity_failed');
+    rehearsalConfig($stage, $db);
+    $afterPlan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
+    rehearsalRequire($plan === $afterPlan && array_sum($plan['pending']['claims']) === 5 && array_sum($plan['pending']['renames']) === 2,
+        'pending_parity_failed');
+    $evidence = ['profiles' => $profiles, 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2];
+    if ($legacy) {
+        $evidence['legacy_upgrade'] = $legacyProof + ['opening' => rel053ReceiptProjection(rel053Projection($pdo, false), true)];
+    }
+    return $evidence;
+}
+
+function rehearsalSeedInstallationLedger(PDO $pdo): void
+{
     $person = ManualSalesPeople::createPerson($pdo, 'مالک آزمایشی');
     $pdo->exec("INSERT INTO admin_manual_sale
         (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,created_at,delivery_at,paid_at,subscription_id)
@@ -350,29 +399,6 @@ function rehearsalInstall(string $source, string $work, array $env, array $db): 
     rehearsalRequire(ManualSalesPeople::linkSubscription($pdo, 'a000000000000001', $person, 'fixture:operator')
         && ManualSalesPeople::linkOrderDebtor($pdo, 'b000000000000001', 'a000000000000001', $person, 'fixture:operator'),
         'person_fixture_failed');
-    $journal = seedRenameJournal($pdo);
-    $claimLease = seedClaimLeaseRows($pdo);
-    $totals = ManualSalesPeople::reconcile($pdo);
-    $before = schemaSnapshot($pdo);
-    $rows = readFixtureRows($pdo);
-    $readOptional = static fn (): array => [$pdo->query('SELECT * FROM admin_manual_sale ORDER BY id')->fetchAll(),
-        $pdo->query('SELECT * FROM admin_manual_sale_payment ORDER BY id')->fetchAll(),
-        $pdo->query('SELECT * FROM admin_manual_sale_price ORDER BY sale_id, revision')->fetchAll(),
-        $pdo->query('SELECT * FROM admin_manual_order_debtor ORDER BY order_id')->fetchAll(),
-        $pdo->query('SELECT * FROM admin_manual_subscription_person ORDER BY subscription_id')->fetchAll()];
-    $links = $readOptional();
-    $plan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
-    rehearsalRequire(file_put_contents("$stage/config.php", $pristine) === strlen($pristine), 'fixture_config_write_failed');
-    $after = $runInstaller(94);
-    rehearsalRequire($before === $after && $rows === readFixtureRows($pdo) && $links === $readOptional()
-        && claimLeaseRows($pdo) === $claimLease && $journal === $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll()
-        && ManualSalesPeople::reconcile($pdo) === $totals && $totals['active']['booked'] === '18446744073709551615'
-        && $totals['assigned'] === $totals['active'], 'installed_parity_failed');
-    rehearsalConfig($stage, $db);
-    $afterPlan = rehearsalMaintenance($stage, $env, 'rebecca-claims-maintenance', $db['name'], 'plan', false);
-    rehearsalRequire($plan === $afterPlan && array_sum($plan['pending']['claims']) === 5 && array_sum($plan['pending']['renames']) === 2,
-        'pending_parity_failed');
-    return ['profiles' => $profiles, 'financial_parity' => true, 'pending_claims' => 5, 'pending_renames' => 2];
 }
 
 function rehearsalBrowserOptions(array $options): ?array
@@ -556,6 +582,8 @@ function rehearsalExecute(string $root, array $options, array &$report): int
     $started = hrtime(true);
     $failure = null;
     $journey = $options['journey-rollback'];
+    $legacy = $options['legacy-upgrade'];
+    $legacyCapture = null;
     $rollback = $options['rollback-only'] || $journey;
     $timed = $rollback || $options['authenticated-only'];
     if ($timed) {
@@ -606,9 +634,14 @@ function rehearsalExecute(string $root, array $options, array &$report): int
 
         $startedInstall = hrtime(true);
         $active = 'installation';
-        $db = rehearsalCreate($admin, $anchor . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
+        // The authenticated worker retains its admitted V6 database-name boundary.
+        $db = rehearsalCreate($admin, ($legacy ? V1_JOURNEY_ANCHOR : $anchor) . '_' . bin2hex(random_bytes(5)), $peer, $databases, $accounts);
         $triggerContext = !$rollback || rehearsalGrantTriggerContext($admin, $db, $db['name'], $peer);
-        $report['installation'] = rehearsalInstall($source, $work, $env, $db);
+        $report['installation'] = rehearsalInstall($source, $work, $env, $db, $legacy);
+        if ($legacy) {
+            $report['legacy_upgrade'] = $report['installation']['legacy_upgrade'];
+            unset($report['installation']['legacy_upgrade']);
+        }
         $report['checks'][$active] = ['state' => 'passed', 'exit' => 0, 'ms' => round((hrtime(true) - $startedInstall) / 1e6, 1), 'code' => 'verified'];
         unset($active);
 
@@ -619,6 +652,12 @@ function rehearsalExecute(string $root, array $options, array &$report): int
                 rehearsalInstalledWorkflow($source, $work, $env, $db, $runtime, $journey);
             if ($journey) {
                 $report['installed_journey'] = $journeyProof;
+            }
+            if ($legacy && $journeyProof !== null) {
+                $legacyCapture = rel053Projection(rehearsalDb($db['name'], $db['username'], $db['password']), true);
+                rehearsalRequire($legacyCapture['legacy_sha256'] === $report['legacy_upgrade']['opening']['legacy_sha256'],
+                    'legacy_workflow_changed_opening_evidence');
+                $report['legacy_upgrade']['capture'] = rel053ReceiptProjection($legacyCapture, false);
             }
             if ($options['authenticated-only'] || $journey) {
                 $report['authentication'] = $authentication;
@@ -639,7 +678,7 @@ function rehearsalExecute(string $root, array $options, array &$report): int
             } else {
                 [$report['checks'][$active], $report['installed_rollback'], $journeyRestore] =
                     rel047Rehearse($root, $work, $env, $db, $runtime, $admin, $peer, $databases, $accounts,
-                        $report['prior_revision_evidence'], $observation, $journeyProof);
+                        $report['prior_revision_evidence'], $observation, $journeyProof, $legacyCapture);
                 if ($journey) {
                     $report['journey_restore'] = $journeyRestore;
                 }
@@ -720,6 +759,7 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   Add --prior-revision=11f3399cb6561b5e3c7787a46c18169b579d884d to verify prior code in a full checkout.
   Add --authenticated-only with --schema=faoxima_rel_048_installed_auth_workflow for the signed login and protected paths.
   Add --journey-rollback with --schema=faoxima_rel_052_installed_journey_rollback for the same-dataset V6 journey.
+  Add --journey-rollback --legacy-upgrade with --schema=faoxima_rel_053_v1_journey for the legacy upgrade and V6 recovery.
   Bind separate authenticated and rollback runs with the same --observation-id=HEX32.
   Pass the authenticated observation receipt_sha256 to rollback as --auth-receipt-sha256=SHA256.
   Execution needs the exact empty loopback anchor and synthetic FAOXIMA_TEST_* credentials.
@@ -750,6 +790,9 @@ try {
     }
     if ($options['journey-rollback']) {
         $report['authentication'] = $report['installed_journey'] = $report['journey_restore'] = null;
+    }
+    if ($options['legacy-upgrade']) {
+        $report['legacy_upgrade'] = null;
     }
     if ($options['authenticated-only']) {
         $report['format'] = 'yasb-v1-staging-rehearsal-v4';

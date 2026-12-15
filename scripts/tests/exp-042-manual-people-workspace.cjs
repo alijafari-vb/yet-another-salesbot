@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const {chromium, expect} = require('@playwright/test');
+const {dailyJourney} = require('./exp-050-v1-journey.cjs');
 
 const origin = process.argv[2];
 const path = '/panel/manual_sales_people.php';
@@ -71,7 +72,7 @@ async function responsive(browser, width, dir, theme) {
         await fits(page);
         await page.locator(`main a[href*="order=${orderA}"]`).click();
         await expect(page.getByRole('heading', {name: 'بدهکار تاریخی سفارش'})).toBeFocused();
-        await expect(page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveAttribute('href', 'manual_sales.php?order=' + orderA);
+        await expect(page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveAttribute('href', 'manual_sales.php?order=' + orderA + '&from_person=' + bob);
         await page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'}).click();
         const links = page.getByRole('region', {name: 'اتصال اشتراک و بدهکار تاریخی'});
         await expect(links.locator(`a[href="manual_sales_people.php?person=${alice}"]`)).toHaveCount(1);
@@ -120,7 +121,8 @@ async function views(browser) {
         await expect(page.locator('main')).toContainText('در این صفحه شخصی پیدا نشد');
         await visit(page);
         await page.getByRole('link', {name: 'بعدی', exact: true}).click();
-        await expect(page.locator('main table tbody tr')).toHaveCount(7);
+        await expect(page.locator('main table tbody tr')).toHaveCount(8);
+        await expect(page.locator('main table tbody')).toContainText('cccccccccccccccc');
         for (const state of ['unassigned', 'orphan', 'retired', 'uncertain', 'failed', 'missing', 'conflict']) {
             await visit(page, '?review=' + state);
             await expect(page.getByRole('heading', {level: 1})).toBeFocused();
@@ -233,7 +235,7 @@ async function writes(browser) {
         await confirm(other);
         await expect(other.getByRole('heading', {name: 'بدهکار تاریخی سفارش'})).toBeFocused();
         await expect(other.locator('main')).toContainText(bob);
-        await expect(other.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveAttribute('href', 'manual_sales.php?order=' + attach);
+        await expect(other.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveAttribute('href', 'manual_sales.php?order=' + attach + '&from_person=' + bob);
         await visit(other, '?person=' + bob);
         await expect(other.locator('main')).toContainText('۳۶٬۸۹۳٬۴۸۸٬۱۴۷٬۴۱۹٬۱۰۳٬۲۴۳');
         await expect(other.getByRole('region', {name: 'اتصال‌های جاری اشتراک'})).not.toContainText(subA);
@@ -251,6 +253,10 @@ async function writes(browser) {
     try {
         for (const [width, dir, theme] of [[320, 'rtl', 'dark'], [390, 'ltr', 'light'], [1024, 'ltr', 'dark'], [1280, 'rtl', 'light']]) {
             await responsive(browser, width, dir, theme);
+            const page = await open(browser, 'owner', width, dir, theme);
+            try {
+                await dailyJourney(page, origin, {alice, bob, order: orderA});
+            } finally { await page.context().close(); }
         }
         await views(browser);
         await writes(browser);

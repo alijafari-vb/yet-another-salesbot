@@ -43,10 +43,11 @@ function rel052Populate(Rel046Http $http, PDO $pdo, string $work, string $subscr
     $writes = array_map(static fn (array $write): array => array_slice($write, 0, 3), array_slice($state['writes'], 4));
     rel046Check($writes === [['create', REL046_EXTRA_MANUAL_ID, 6 * REL046_GIB], ['reset', REL046_MANUAL_ID],
         ['update', REL046_MANUAL_ID, 5 * REL046_GIB]], 'journey_exact_manual_provider_effects');
-    return rel052Projection($pdo) + ['manual_submit_replay' => 'no_duplicate_effect'];
+    return rel052Projection($pdo, true) + ['manual_submit_replay' => 'no_duplicate_effect'];
 }
 
-function rel052Projection(PDO $pdo): array
+// The pinned prior revision probes this function with its original reporting models.
+function rel052Projection(PDO $pdo, bool $retainedContract = false): array
 {
     $people = $pdo->query("SELECT display_name,id FROM admin_manual_person WHERE display_name IN ('Fixture owner','Fixture debtor')")
         ->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -83,10 +84,19 @@ function rel052Projection(PDO $pdo): array
     $receipts = $read->fetchAll();
     rel046Check($receipts === [['sale_id' => $allOrders[2]['order_id'], 'action' => 'received', 'amount' => '34000', 'revision' => '1']],
         'journey_exact_receipt');
-    $ownerTotals = ManualSalesPeople::dossier($pdo, $owner)['active'];
-    $debtorTotals = ManualSalesPeople::dossier($pdo, $debtor)['active'];
+    $ownerDossier = ManualSalesPeople::dossier($pdo, $owner);
+    $debtorDossier = ManualSalesPeople::dossier($pdo, $debtor);
+    $ownerTotals = $ownerDossier['active'];
+    $debtorTotals = $debtorDossier['active'];
     rel046Check($ownerTotals === ['orders' => 2, 'booked' => '42725', 'paid' => '0', 'outstanding' => '42725']
         && $debtorTotals === ['orders' => 1, 'booked' => '34000', 'paid' => '34000', 'outstanding' => '0'], 'journey_exact_totals');
+    if ($retainedContract) {
+        rel046Check(array_column($allOrders, 'current_owner_id') === [$owner, $owner, $owner]
+            && array_column($allOrders, 'debtor_id') === [$owner, $owner, $debtor]
+            && array_column($allOrders, 'attribution') === ['assigned', 'assigned', 'assigned']
+            && $ownerDossier['ledger'] === $ownerTotals && $debtorDossier['ledger'] === $debtorTotals,
+            'journey_retained_ledger_compatibility');
+    }
     return ['people' => 2, 'subscriptions' => 2, 'orders' => 3, 'receipt_amount' => '34000',
         'owner_outstanding' => '42725', 'historical_debtor_paid' => '34000',
         'projection_sha256' => hash('sha256', serialize([$owner, $debtor, $subs, $identities, $allOrders, $receipts, $ownerTotals, $debtorTotals]))];
@@ -139,21 +149,28 @@ function rel052ReadinessControls(array $raw): void
     }
 }
 
+function rel052RunJourney(string $root, string $anchor, array $flags = []): array
+{
+    rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn($anchor), 'journey_fixture_anchor');
+    $env = rehearsalEnv(sys_get_temp_dir());
+    $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
+    $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
+        'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
+    rehearsalRequire($head['exit'] === 0, 'journey_fixture_candidate');
+    return rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--journey-rollback',
+        '--schema=' . $anchor, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION, ...$flags],
+        $root, $env, 150);
+}
+
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
     return;
 }
 
 require_once __DIR__ . '/../v1-staging-rehearsal.php';
 try {
-    rehearsalRequire($argc === 1 && getenv('FAOXIMA_TEST_DSN') === rehearsalDsn(V1_JOURNEY_ANCHOR), 'journey_fixture_anchor');
+    rehearsalRequire($argc === 1, 'journey_fixture_arguments');
     $root = dirname(__DIR__, 2);
-    $env = rehearsalEnv(sys_get_temp_dir());
-    $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
-    $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
-        'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
-    $run = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--journey-rollback',
-        '--schema=' . V1_JOURNEY_ANCHOR, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION],
-        $root, $env, 150);
+    $run = rel052RunJourney($root, V1_JOURNEY_ANCHOR);
     echo $run['stdout'];
     require_once "$root/src/bootstrap.php";
     $received = ReleaseReadiness::inspect([], [], [])->withStagingRehearsal($run['stdout'], true)->toArray(true);
@@ -169,14 +186,16 @@ try {
             && $observed['rehearsal_observation']['artifact_sha256'] === null, 'journey_restricted');
     } else {
         require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
-        $selection = rel049PriorSelection($root, $root, $env, V1_PRIOR_REVISION);
+        $selection = rel049PriorSelection($root, $root, rehearsalEnv(sys_get_temp_dir()), V1_PRIOR_REVISION);
         rehearsalRequire($proof['status'] === ($selection === null ? 'fixture_observed' : 'partial')
             && $proof['restored']['auth']['admin'] === 'fresh_login_only'
             && $proof['restored']['source_snapshot_sha256'] === $proof['restored']['restored_snapshot_sha256']
             && $proof['restored']['projection_sha256'] === $proof['captured']['projection_sha256'],
             'journey_restored_binding');
     }
-    rel052ReadinessControls(json_decode($run['stdout'], true, 12, JSON_THROW_ON_ERROR));
+    $raw = json_decode($run['stdout'], true, 12, JSON_THROW_ON_ERROR);
+    rehearsalRequire(!array_key_exists('legacy_upgrade', $raw), 'journey_original_profile_preserved');
+    rel052ReadinessControls($raw);
     echo "REL-052: one installed dataset and bounded recovery outcome verified.\n";
 } catch (Throwable $failure) {
     $code = $failure instanceof RehearsalStop ? $failure->getMessage() : 'journey_fixture_runtime_error';

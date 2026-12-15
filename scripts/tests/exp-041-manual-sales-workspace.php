@@ -55,6 +55,9 @@ final class WorkspaceFixtureProvider
     {
         $this->assertPanel($panel);
         $GLOBALS['fixtureProviderCalls'][] = ['read', $username];
+        if (($_SERVER['HTTP_X_MANUAL_FIXTURE_FAULT'] ?? '') === 'delivery' && $username === 'known-fixture') {
+            return ['status' => 'Unsuccessful', 'msg' => 'Synthetic unavailable panel', 'http_code' => 503];
+        }
         return $this->accounts()[$username] ?? ['status' => 'Unsuccessful', 'msg' => 'User not found', 'http_code' => 404];
     }
 
@@ -340,6 +343,9 @@ function workspaceNative(string $url, PDO $pdo): void
     workspaceCheck($status === 200 && str_contains($body, 'شناسهٔ حساب در پنل سرویس</dt><dd>نامشخص'), 'Invoice ID must not impersonate provider ID');
     [$status, $body] = workspaceRequest($url, $path . '?page=1', $cookie, fault: 'list');
     workspaceCheck($status === 200 && str_contains($body, 'فهرست در دسترس نیست') && !str_contains($body, 'موردی پیدا نشد'), 'List error shown as empty');
+    [$status, $body] = workspaceRequest($url, $path . '?subscription=' . MANUAL_KNOWN . '&delivery=1', $cookie, fault: 'delivery');
+    workspaceCheck($status === 200 && str_contains($body, 'id="subscription-url"')
+        && str_contains($body, 'https://manual-fixture.invalid/known-fixture'), 'Ordinary panel retains the supported saved delivery link');
     printf("EXP-041 PHP %s / %s: real page, five access contexts, CSRF, known/unknown provider ID, zero and pending state, read faults and payment rollback passed.\n",
         PHP_VERSION, $pdo->getAttribute(PDO::ATTR_SERVER_VERSION));
 }
@@ -348,6 +354,9 @@ function workspaceLedgerDelete(string $url, PDO $pdo, string $fixture): void
 {
     $cookie = '';
     workspaceRequest($url, '/panel/fixture-login.php?role=owner', $cookie);
+    [$navigationStatus, $navigationHtml] = workspaceRequest($url, '/panel/manual_sales.php', $cookie);
+    workspaceCheck($navigationStatus === 200 && str_contains($navigationHtml, 'href="manual_sales_people.php"'),
+        'Existing manual sales index links to the searchable people directory');
     $path = '/panel/manual_sales.php?subscription=' . MANUAL_UNKNOWN . '&remove=ledger';
     [$status, $before] = workspaceRequest($url, $path, $cookie);
     preg_match('/name="_csrf" value="([^"]+)"/', $before, $csrf);

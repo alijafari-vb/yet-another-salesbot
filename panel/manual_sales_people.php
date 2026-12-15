@@ -66,10 +66,16 @@ unset($_SESSION['fx_people_flash']);
 $ready = false;
 $person = $order = $preview = $reconciliation = null;
 $identityReview = null;
-$rows = $subscriptions = $orders = $reviewRows = [];
+$identityReviewUnavailable = false;
+$rows = $subscriptions = $retainedSubscriptions = $orders = $reviewRows = [];
 $personId = $orderId = $review = $search = '';
 $filter = 'all';
-$page = $subscriptionPage = $orderPage = 0;
+$includeArchived = ($_GET['ledger'] ?? null) === 'retained';
+$ledgerContext = $includeArchived ? ['ledger' => 'retained'] : [];
+$archiveHistory = null;
+$historyPage = 0;
+$directoryArgs = [];
+$page = $subscriptionPage = $retainedSubscriptionPage = $orderPage = 0;
 $error = '';
 $post = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST';
 $return = [];
@@ -213,6 +219,15 @@ try {
             throw new InvalidArgumentException('context');
         }
         if ($personId !== '') {
+            $directorySearch = $_GET['q'] ?? '';
+            $directoryStatus = $_GET['status'] ?? '';
+            $directoryPage = $_GET['page'] ?? '';
+            $directoryArgs = array_filter([
+                'q' => is_string($directorySearch) && strlen($directorySearch) <= 480 ? $directorySearch : '',
+                'status' => in_array($directoryStatus, ['debtor', 'settled'], true) ? $directoryStatus : '',
+                'page' => is_string($directoryPage) && preg_match('/\A[0-9]{1,4}\z/', $directoryPage)
+                    && (int) $directoryPage <= $maxPage ? (int) $directoryPage : 0,
+            ], static fn ($value): bool => $value !== '' && $value !== 0) + $ledgerContext;
             $person = People::dossier($pdo, $personId);
             if ($person === null) {
                 throw new DomainException('not_found');
@@ -222,11 +237,35 @@ try {
                 if ($order === null) {
                     throw new DomainException('not_found');
                 }
-                if ($order['state'] !== null) $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['order_id']);
+                if ($order['ledger']['basis'] === 'archived' && $order['attribution'] === 'assigned') {
+                    $historyPage = $pageNumber('events');
+                    try {
+                        $history = People::dossierOrderHistory($pdo, $personId, $orderId, $historyPage);
+                        if (($history['order']['ledger']['basis'] ?? null) === 'archived'
+                            && $history['order']['attribution'] === 'assigned') {
+                            $order = $history['order'];
+                            $archiveHistory = $history;
+                        }
+                    } catch (Throwable $exception) {
+                        error_log('[manual people] Archived history ' . $exception::class . ' ' . $exception->getCode());
+                    }
+                }
+                if ($order['state'] !== null) {
+                    try {
+                        $identityReview = RebeccaInventory::manualReviewUrl($pdo, $order['order_id']);
+                    } catch (Throwable $exception) {
+                        $identityReviewUnavailable = true;
+                        error_log('[manual people] Identity review ' . $exception::class . ' ' . $exception->getCode());
+                    }
+                }
             } else {
                 $subscriptionPage = $pageNumber('subscriptions_page');
                 $orderPage = $pageNumber('orders_page');
                 $subscriptions = People::subscriptions($pdo, $personId, $subscriptionPage * $size, $size + 1, includeDetails: true);
+                if ($includeArchived) {
+                    $retainedSubscriptionPage = $pageNumber('retained_subscriptions_page');
+                    $retainedSubscriptions = People::dossierSubscriptions($pdo, $personId, $retainedSubscriptionPage * $size, $size + 1);
+                }
                 $orders = People::dossierOrders($pdo, $personId, offset: $orderPage * $size, limit: $size + 1);
             }
         } elseif ($review !== '') {
@@ -238,7 +277,9 @@ try {
             $page = $pageNumber('page');
             $search = $input($_GET, 'q');
             $filter = array_key_exists('status', $_GET) ? $input($_GET, 'status') : 'all';
-            $rows = People::directoryLedger($pdo, $search, $filter, $page * $size, $size + 1);
+            $directoryArgs = array_filter(['q' => $search, 'status' => $filter === 'all' ? '' : $filter, 'page' => $page],
+                static fn ($value): bool => $value !== '' && $value !== 0) + $ledgerContext;
+            $rows = People::directoryLedger($pdo, $search, $filter, $page * $size, $size + 1, includeArchived: $includeArchived);
             $reconciliation = People::reconcile($pdo);
         }
     }
@@ -263,6 +304,11 @@ try {
 
 $payment = static fn (array $row): string => match (true) {
     $row['state'] === null => 'نامشخص',
+    ($row['ledger']['basis'] ?? null) === 'archived' => match ($row['ledger']['settlement']) {
+        'paid' => 'دریافت ثبت‌شده در بایگانی',
+        'outstanding' => 'مانده در بایگانی',
+        default => 'سفارش بایگانی‌شدهٔ بدون دریافت',
+    },
     $row['state'] !== 'delivered' => ManualSales::recordedPayment($row) ?? 'خارج از تسویهٔ فعال',
     $row['amount'] === '0' => 'تسویهٔ بدون دریافت',
     $row['paid_at'] !== null => ManualSales::recordedPayment($row),
@@ -271,21 +317,21 @@ $payment = static fn (array $row): string => match (true) {
 $canOpenOrder = static fn (array $row): bool => $row['state'] !== null && $row['state'] !== 'deleted'
     && !in_array($row['evidence'], ['orphan', 'conflict'], true) && (bool) $row['source_subscription_exists']
     && ManualSales::validId($row['order_id']) && ManualSales::validId($row['source_subscription_id'] ?? '');
-$paginate = static function (int $current, array $list, string $key, array $query) use ($url, $e, $size, $maxPage): void {
-    if ($current === 0 && count($list) <= $size) {
+$paginate = static function (int $current, bool $more, string $key, array $query, string $section = '') use ($url, $e, $maxPage): void {
+    if ($current === 0 && !$more) {
         return;
     }
     ?>
     <nav class="aw-filter__actions" aria-label="صفحه‌بندی">
-        <?php if ($current > 0): ?><a class="btn btn-outline" rel="prev" href="<?= $e($url([$key => $current - 1] + $query)) ?>">قبلی</a><?php endif; ?>
-        <?php if (count($list) > $size && $current < $maxPage): ?><a class="btn btn-outline" rel="next" href="<?= $e($url([$key => $current + 1] + $query)) ?>">بعدی</a><?php endif; ?>
+        <?php if ($current > 0): ?><a class="btn btn-outline" rel="prev" href="<?= $e($url([$key => $current - 1] + $query) . $section) ?>">قبلی</a><?php endif; ?>
+        <?php if ($more && $current < $maxPage): ?><a class="btn btn-outline" rel="next" href="<?= $e($url([$key => $current + 1] + $query) . $section) ?>">بعدی</a><?php endif; ?>
     </nav>
     <?php
 };
-$totals = static function (array $values) use ($number, $amount): void {
+$totals = static function (array $values, string $countLabel = 'سفارش‌های فعال') use ($number, $amount): void {
     ?>
     <dl class="ms-facts">
-        <div><dt>سفارش‌های فعال</dt><dd><?= $number($values['orders']) ?></dd></div>
+        <div><dt><?= $countLabel ?></dt><dd><?= $number($values['orders']) ?></dd></div>
         <div><dt>مبلغ کل</dt><dd><?= $amount($values['booked']) ?></dd></div>
         <div><dt>مبلغ دارای ثبت تسویه</dt><dd><?= $amount($values['paid']) ?></dd></div>
         <div><dt>مانده</dt><dd><?= $amount($values['outstanding']) ?></dd></div>
@@ -318,10 +364,13 @@ $title = match (true) {
 <main id="main-content"><div class="wrapper aw ms-workspace">
     <nav class="aw-filter__actions" aria-label="مسیر دفتر اشخاص">
         <a href="manual_sales.php">فروش دستی مدیریت</a>
-        <?php if ($assignment === [] && $preview === null): ?><a href="rebecca_inventory.php?view=claims">سوابق هویت ربکا</a><?php endif; ?>
+        <?php if ($assignment === [] && $preview === null): ?>
+            <a href="manual_sales.php?tab=sale">صدور اشتراک دستی</a>
+            <a href="rebecca_inventory.php?view=claims">سوابق هویت ربکا</a>
+        <?php endif; ?>
         <?php if ($assignment !== []): ?><a href="<?= $e($legacy($sourcePage($assignment))) ?>">بازگشت به سند فروش دستی</a><?php endif; ?>
-        <?php if ($personId !== '' || $review !== '' || $preview !== null): ?><a href="<?= $url() ?>">فهرست اشخاص</a><?php endif; ?>
-        <?php if ($orderId !== '' && $person !== null): ?><a href="<?= $e($url(['person' => $person['id']])) ?>">پروندهٔ شخص</a><?php endif; ?>
+        <?php if ($personId !== '' || $review !== '' || $preview !== null): ?><a href="<?= $e($url($directoryArgs)) ?>">فهرست اشخاص</a><?php endif; ?>
+        <?php if ($orderId !== '' && $person !== null): ?><a href="<?= $e($url(['person' => $person['id']] + $directoryArgs)) ?>">پروندهٔ شخص</a><?php endif; ?>
     </nav>
     <header class="aw-page-title">
         <h1<?= $error === '' && ($flash === null || $flash[0] !== 'error') ? ' tabindex="-1" autofocus' : '' ?>><?= $title ?></h1>
@@ -336,7 +385,7 @@ $title = match (true) {
             <p><?= $e($error) ?></p>
             <?php if (!$ready): ?>
                 <a class="btn btn-outline" href="<?= $e($url(array_filter(['person' => $personId, 'review' => $review, 'order' => $orderId,
-                    'q' => $search, 'status' => $filter, 'page' => $page, 'subscriptions_page' => $subscriptionPage, 'orders_page' => $orderPage]))) ?>">بازخوانی</a>
+                    'q' => $search, 'status' => $filter, 'page' => $page, 'subscriptions_page' => $subscriptionPage, 'orders_page' => $orderPage]) + $ledgerContext)) ?>">بازخوانی</a>
             <?php else: ?><a class="btn btn-outline" href="<?= $url() ?>">بازگشت به فهرست</a><?php endif; ?>
         </div>
     <?php elseif ($preview !== null): ?>
@@ -409,7 +458,7 @@ $title = match (true) {
                     <div class="aw-filter__actions"><button class="btn btn-primary">بازبینی انتساب</button></div>
                 </form>
             <?php endif; ?>
-            <?php $paginate($page, $rows, 'page', $assignment + ['q' => $search]); ?>
+            <?php $paginate($page, count($rows) > $size, 'page', $assignment + ['q' => $search]); ?>
         </section>
         <form method="post" action="<?= $e($url($assignment)) ?>" class="aw-card aw-form" aria-labelledby="new-assignment-person">
             <h2 id="new-assignment-person">ایجاد شخص جدید</h2>
@@ -422,23 +471,52 @@ $title = match (true) {
             <dl class="ms-facts">
                 <div><dt>بدهکار ثبت‌شده</dt><dd><bdi><?= $e($person['display_name']) ?></bdi> · <bdi><?= $e($person['id']) ?></bdi></dd></div>
                 <div><dt>کد سفارش</dt><dd><bdi><?= $e($order['order_id']) ?></bdi></dd></div>
+                <div><dt>شخص فعلی اشتراک</dt><dd>
+                    <?php if (ManualSales::validId($order['current_owner_id'] ?? '')): ?>
+                        <a href="<?= $e($url(['person' => $order['current_owner_id']] + $directoryArgs)) ?>"><bdi><?= $e($order['current_owner_id']) ?></bdi></a>
+                    <?php else: ?>نامشخص<?php endif; ?>
+                </dd></div>
                 <div><dt>کد اشتراک هنگام ثبت</dt><dd><bdi><?= $e($order['recorded_subscription_id']) ?></bdi></dd></div>
                 <div><dt>وضعیت انتساب</dt><dd><?= $labels[$order['evidence']] ?? 'دارای بدهکار ثبت‌شده' ?></dd></div>
                 <div><dt>مبلغ سفارش</dt><dd><?= $order['amount'] !== null ? $amount($order['amount']) : 'نامشخص' ?></dd></div>
                 <div><dt>وضعیت پرداخت سفارش منبع</dt><dd><?= $payment($order) ?></dd></div>
+                <?php if ($order['ledger']['basis'] === 'archived' && $order['attribution'] === 'assigned'): ?>
+                    <div><dt>ماندهٔ بایگانی</dt><dd><?= $amount($order['ledger']['outstanding']) ?></dd></div>
+                <?php endif; ?>
             </dl>
             <?php if (ManualSales::needsSettlementReview($order)): ?>
                 <p class="aw-notice"><?= $e(ManualSales::AMOUNT_REVIEW_REQUIRED) ?></p>
             <?php endif; ?>
-            <?php if ($canOpenOrder($order)): ?><p><a class="btn btn-outline" href="<?= $e($legacy(['order' => $order['order_id']])) ?>">مشاهدهٔ سفارش و سوابق مالی</a></p><?php endif; ?>
-            <?php if ($identityReview !== null): ?><p><a class="btn btn-outline" href="<?= $e($identityReview) ?>">بازبینی هویت و عملیات ربکا</a></p><?php endif; ?>
+            <?php if ($canOpenOrder($order)): ?><p><a class="btn btn-outline" href="<?= $e($legacy(['order' => $order['order_id'], 'from_person' => $personId])) ?>">مشاهدهٔ سفارش و سوابق مالی</a></p><?php endif; ?>
+            <?php if ($identityReview !== null): ?><p><a class="btn btn-outline" href="<?= $e($identityReview) ?>">بازبینی هویت و عملیات ربکا</a></p>
+            <?php elseif ($identityReviewUnavailable): ?><p class="aw-note">شواهد تطبیق هویت در دسترس نیست.</p><?php endif; ?>
         </section>
+        <?php if ($order['ledger']['basis'] === 'archived' && $order['attribution'] === 'assigned'): ?>
+            <section class="aw-card" aria-labelledby="archive-history">
+                <h2 id="archive-history" tabindex="-1">سوابق مالی بایگانی</h2>
+                <?php if ($archiveHistory === null): ?><p>سوابق مالی در دسترس نیست.</p>
+                <?php elseif ($archiveHistory['events'] === []): ?><p>در این صفحه سابقه‌ای ثبت نشده است.</p>
+                <?php else: ?><ul>
+                    <?php foreach ($archiveHistory['events'] as $entry): ?>
+                        <li><?= match ($entry['action']) {
+                            'received' => 'دریافت ' . $amount($entry['amount']),
+                            'reversed' => 'ابطال دریافت ' . $amount(ltrim($entry['amount'], '-')),
+                            default => 'اصلاح مبلغ از ' . $amount($entry['old_amount']) . ' به ' . $amount($entry['new_amount']),
+                        } ?> · <bdi><?= $e($entry['reason']) ?></bdi></li>
+                    <?php endforeach; ?>
+                </ul><?php endif; ?>
+                <?php $paginate($historyPage, $archiveHistory !== null && $archiveHistory['more'],
+                    'events', ['person' => $personId, 'order' => $orderId] + $directoryArgs, '#archive-history'); ?>
+            </section>
+        <?php endif; ?>
     <?php elseif ($person !== null): ?>
         <section class="aw-card" aria-labelledby="person-title">
             <h2 id="person-title"><bdi><?= $e($person['display_name']) ?></bdi></h2>
             <p>شناسهٔ شخص <bdi><?= $e($personId) ?></bdi></p>
             <h3>جمع سفارش‌های فعال با بدهکار ثبت‌شده</h3>
             <?php $totals($person['active']); ?>
+            <h3>جمع دفتر کامل شخص با بایگانی</h3>
+            <?php $totals($person['ledger'], 'سفارش‌های تحویل‌شده'); ?>
             <?php if ($person['settlement_review_orders'] > 0): ?>
                 <p class="aw-notice"><a href="#orders-title"><?= $number($person['settlement_review_orders']) ?> سفارش نیازمند بررسی تسویه</a></p>
             <?php endif; ?>
@@ -466,25 +544,51 @@ $title = match (true) {
             <?php if ($subscriptions === []): ?><p>در این صفحه اتصالی ثبت نشده است.</p><?php else: ?>
                 <ul><?php foreach (array_slice($subscriptions, 0, $size) as $subscription): ?>
                     <li><?php if ($subscription['evidence'] === 'linked' && ManualSales::validId($subscription['subscription_id'])): ?>
-                        <a href="<?= $e($legacy(['subscription' => $subscription['subscription_id']])) ?>"><bdi><?= $e($subscription['username']) ?></bdi> · <bdi><?= $e($subscription['subscription_id']) ?></bdi></a>
+                        <a href="<?= $e($legacy(['subscription' => $subscription['subscription_id'], 'from_person' => $personId])) ?>"><bdi><?= $e($subscription['username']) ?></bdi> · <bdi><?= $e($subscription['subscription_id']) ?></bdi></a>
                         <span> · <bdi><?= $e($subscription['panel_name']) ?></bdi> · شناسهٔ پنل <bdi><?= $e($providerId($subscription['provider_id'])) ?></bdi></span>
                     <?php else: ?><bdi><?= $e($subscription['subscription_id']) ?></bdi> · مرجع اشتراک در دسترس نیست<?php endif; ?></li>
                 <?php endforeach; ?></ul>
             <?php endif; ?>
-            <?php $paginate($subscriptionPage, $subscriptions, 'subscriptions_page', ['person' => $personId, 'orders_page' => $orderPage]); ?>
+            <?php $paginate($subscriptionPage, count($subscriptions) > $size, 'subscriptions_page', ['person' => $personId, 'orders_page' => $orderPage] + $directoryArgs); ?>
         </section>
+        <?php if ($includeArchived): ?>
+            <section class="aw-card" aria-labelledby="retained-subscriptions-title">
+                <h2 id="retained-subscriptions-title" tabindex="-1">اشتراک‌ها در دفتر کامل شخص</h2>
+                <?php if ($retainedSubscriptions === []): ?><p>در این صفحه سابقهٔ اشتراکی وجود ندارد.</p><?php else: ?>
+                    <ul><?php foreach (array_slice($retainedSubscriptions, 0, $size) as $reference): ?>
+                        <li><bdi><?= $e($reference['subscription_id']) ?></bdi>
+                            <?php if ($reference['source_exists']): ?>
+                                · <bdi><?= $e($reference['username']) ?></bdi>
+                                <?php if ($reference['is_current_owner']): ?> · شخص فعلی همین پرونده است
+                                <?php elseif (ManualSales::validId($reference['current_owner_id'] ?? '')): ?>
+                                    · شخص فعلی <a href="<?= $e($url(['person' => $reference['current_owner_id']] + $directoryArgs)) ?>"><bdi><?= $e($reference['current_owner_id']) ?></bdi></a>
+                                <?php endif; ?>
+                            <?php else: ?> · مرجع فعلی در دسترس نیست<?php endif; ?>
+                            <br>ماندهٔ کل اشتراک <?= $amount($reference['ledger']['outstanding']) ?>
+                            <br>ماندهٔ منتسب به این شخص <?= $amount($reference['attributed']['outstanding']) ?>
+                        </li>
+                    <?php endforeach; ?></ul>
+                <?php endif; ?>
+                <?php $paginate($retainedSubscriptionPage, count($retainedSubscriptions) > $size, 'retained_subscriptions_page',
+                    ['person' => $personId, 'subscriptions_page' => $subscriptionPage, 'orders_page' => $orderPage] + $directoryArgs,
+                    '#retained-subscriptions-title'); ?>
+            </section>
+        <?php else: ?>
+            <p><a class="btn btn-outline" href="<?= $e($url(['person' => $personId, 'ledger' => 'retained'] + $directoryArgs)) ?>#retained-subscriptions-title">مشاهدهٔ دفتر کامل اشتراک‌ها</a></p>
+        <?php endif; ?>
         <section class="aw-card" aria-labelledby="orders-title">
             <h2 id="orders-title">سفارش‌های دارای بدهکار تاریخی</h2>
             <p class="aw-note">این سابقه شامل سفارش‌های خارج از دفتر فعال هم می‌شود. اتصال جاری اشتراک جداگانه نمایش داده می‌شود.</p>
             <?php if ($orders === []): ?><p>در این صفحه سفارشی به این شخص منتسب نشده است.</p><?php else: ?>
                 <ul><?php foreach (array_slice($orders, 0, $size) as $row): ?>
-                    <li><a href="<?= $e($url(['person' => $personId, 'order' => $row['order_id']])) ?>">سفارش <bdi><?= $e($row['order_id']) ?></bdi></a>
+                    <li><a href="<?= $e($url(['person' => $personId, 'order' => $row['order_id']] + $directoryArgs)) ?>">سفارش <bdi><?= $e($row['order_id']) ?></bdi></a>
                         · <?= $labels[$row['evidence']] ?? $payment($row) ?>
+                        <?php if (($row['ledger']['basis'] ?? null) === 'archived' && $row['attribution'] === 'assigned'): ?> · <?= $payment($row) ?><?php endif; ?>
                         <?php if (ManualSales::needsSettlementReview($row)): ?> · تسویه نیازمند بررسی<?php endif; ?>
                         <?php if ($row['amount'] !== null): ?> · <?= $amount($row['amount']) ?><?php endif; ?></li>
                 <?php endforeach; ?></ul>
             <?php endif; ?>
-            <?php $paginate($orderPage, $orders, 'orders_page', ['person' => $personId, 'subscriptions_page' => $subscriptionPage]); ?>
+            <?php $paginate($orderPage, count($orders) > $size, 'orders_page', ['person' => $personId, 'subscriptions_page' => $subscriptionPage] + $directoryArgs); ?>
         </section>
     <?php elseif ($review !== ''): ?>
         <section class="aw-card" aria-labelledby="review-title">
@@ -503,13 +607,57 @@ $title = match (true) {
                     <?php endforeach; ?></tbody>
                 </table></div>
             <?php endif; ?>
-            <?php $paginate($page, $reviewRows, 'page', ['review' => $review]); ?>
+            <?php $paginate($page, count($reviewRows) > $size, 'page', ['review' => $review]); ?>
         </section>
-    <?php elseif ($reconciliation !== null): ?>
+    <?php elseif ($reconciliation !== null):
+        $scopeArgs = array_diff_key($directoryArgs, ['page' => true, 'ledger' => true]);
+        ?>
+        <section class="aw-card" aria-labelledby="directory-title">
+            <h2 id="directory-title">فهرست اشخاص</h2>
+            <nav class="aw-tabs" aria-label="مبنای فیلتر مانده">
+                <a href="<?= $e($url($scopeArgs)) ?>"<?= !$includeArchived ? ' aria-current="true"' : '' ?>>دفتر فعال</a>
+                <a href="<?= $e($url($scopeArgs + ['ledger' => 'retained'])) ?>"<?= $includeArchived ? ' aria-current="true"' : '' ?>>دفتر کامل با بایگانی</a>
+            </nav>
+            <form class="aw-filter" method="get" action="<?= $url() ?>">
+                <?php if ($includeArchived): ?><input type="hidden" name="ledger" value="retained"><?php endif; ?>
+                <label class="aw-field">نام یا شناسهٔ شخص<input type="search" name="q" dir="auto" maxlength="120" value="<?= $e($search) ?>"></label>
+                <div class="aw-field"><label for="directory-status">وضعیت مانده</label>
+                    <select id="directory-status" name="status"><?php foreach (['all' => 'همه', 'debtor' => $includeArchived ? 'دارای مانده در دفتر کامل' : 'دارای بدهی فعال',
+                        'settled' => $includeArchived ? 'بدون مانده در دفتر کامل' : 'بدون بدهی فعال'] as $key => $label): ?>
+                        <option value="<?= $key ?>"<?= $key === $filter ? ' selected' : '' ?>><?= $label ?></option><?php endforeach; ?>
+                    </select>
+                </div>
+                <button class="btn btn-primary">نمایش اشخاص</button>
+                <?php if ($search !== '' || $filter !== 'all'): ?><a class="btn btn-outline" href="<?= $e($url($ledgerContext)) ?>">پاک کردن فیلترها</a><?php endif; ?>
+            </form>
+            <?php if ($rows === []): ?><p role="status">در این صفحه شخصی پیدا نشد.</p><?php else: ?>
+                <div class="aw-table-wrap"><table class="aw-table aw-records" role="table" aria-labelledby="directory-title">
+                    <thead role="rowgroup"><tr role="row"><th scope="col">شخص</th><th scope="col">ماندهٔ منتسب</th></tr></thead>
+                    <tbody role="rowgroup"><?php foreach (array_slice($rows, 0, $size) as $row): ?>
+                        <tr role="row"><td role="cell" data-label="شخص"><a href="<?= $e($url(['person' => $row['id']] + $directoryArgs)) ?>"><bdi><?= $e($row['display_name']) ?></bdi><br><small><bdi><?= $e($row['id']) ?></bdi></small></a></td>
+                            <td role="cell" data-label="ماندهٔ منتسب"><?= $amount($row['active']['outstanding']) ?><br>
+                                <small><?= $row['active']['outstanding'] === '0' ? 'بدون بدهی فعال' : 'دارای بدهی فعال' ?></small>
+                                <br>ماندهٔ دفتر کامل <?= $amount($row['ledger']['outstanding']) ?></td></tr>
+                    <?php endforeach; ?></tbody>
+                </table></div>
+            <?php endif; ?>
+            <?php $paginate($page, count($rows) > $size, 'page', ['q' => $search, 'status' => $filter] + $ledgerContext); ?>
+        </section>
         <div class="aw-report-grid">
             <section class="aw-card" aria-label="کل دفتر فعال"><h2>کل دفتر فعال</h2><?php $totals($reconciliation['active']); ?></section>
             <section class="aw-card" aria-label="منتسب به اشخاص"><h2>منتسب به اشخاص</h2><?php $totals($reconciliation['assigned']); ?></section>
             <section class="aw-card" aria-label="بدون انتساب معتبر"><h2>بدون انتساب معتبر</h2><?php $totals($reconciliation['unassigned']); ?></section>
+        </div>
+        <div class="aw-report-grid">
+            <section class="aw-card" aria-label="کل دفتر با بایگانی"><h2>کل دفتر با بایگانی</h2><?php $totals($reconciliation['ledger'], 'سفارش‌های تحویل‌شده'); ?></section>
+            <section class="aw-card" aria-label="فقط بایگانی"><h2>فقط بایگانی</h2><?php $totals($reconciliation['archived'], 'سفارش‌های بایگانی‌شده'); ?></section>
+            <section class="aw-card" aria-label="ماندهٔ منتسب و بدون انتساب در دفتر کامل">
+                <h2>انتساب در دفتر کامل</h2>
+                <dl class="ms-facts">
+                    <div><dt>ماندهٔ منتسب</dt><dd><?= $amount($reconciliation['ledger_assigned']['outstanding']) ?></dd></div>
+                    <div><dt>ماندهٔ بدون انتساب معتبر</dt><dd><?= $amount($reconciliation['ledger_unassigned']['outstanding']) ?></dd></div>
+                </dl>
+            </section>
         </div>
         <section class="aw-card" aria-labelledby="evidence-title">
             <h2 id="evidence-title">موارد نیازمند بازبینی</h2>
@@ -522,25 +670,6 @@ $title = match (true) {
             <?php if ($reconciliation['missing_subscription_bindings'] > 0): ?>
                 <p>اتصال بدون مرجع اشتراک · <?= $number($reconciliation['missing_subscription_bindings']) ?></p>
             <?php endif; ?>
-        </section>
-        <section class="aw-card" aria-labelledby="directory-title">
-            <h2 id="directory-title">فهرست اشخاص</h2>
-            <form class="aw-filter" method="get" action="<?= $url() ?>">
-                <label class="aw-field">نام یا شناسهٔ شخص<input type="search" name="q" dir="auto" maxlength="120" value="<?= $e($search) ?>"></label>
-                <label class="aw-field">وضعیت مانده<select name="status"><?php foreach (['all' => 'همه', 'debtor' => 'دارای بدهی فعال', 'settled' => 'بدون بدهی فعال'] as $key => $label): ?>
-                    <option value="<?= $key ?>"<?= $key === $filter ? ' selected' : '' ?>><?= $label ?></option><?php endforeach; ?></select></label>
-                <button class="btn btn-primary">نمایش اشخاص</button>
-            </form>
-            <?php if ($rows === []): ?><p>در این صفحه شخصی پیدا نشد.</p><?php else: ?>
-                <div class="aw-table-wrap"><table class="aw-table aw-records" role="table" aria-labelledby="directory-title">
-                    <thead role="rowgroup"><tr role="row"><th scope="col">شخص</th><th scope="col">ماندهٔ منتسب</th></tr></thead>
-                    <tbody role="rowgroup"><?php foreach (array_slice($rows, 0, $size) as $row): ?>
-                        <tr role="row"><td role="cell" data-label="شخص"><a href="<?= $e($url(['person' => $row['id']])) ?>"><bdi><?= $e($row['display_name']) ?></bdi><br><small><bdi><?= $e($row['id']) ?></bdi></small></a></td>
-                            <td role="cell" data-label="ماندهٔ منتسب"><?= $amount($row['active']['outstanding']) ?></td></tr>
-                    <?php endforeach; ?></tbody>
-                </table></div>
-            <?php endif; ?>
-            <?php $paginate($page, $rows, 'page', ['q' => $search, 'status' => $filter]); ?>
         </section>
         <form class="aw-card aw-form" method="post" action="<?= $url() ?>" aria-labelledby="create-title">
             <h2 id="create-title" tabindex="-1">ایجاد شخص</h2>

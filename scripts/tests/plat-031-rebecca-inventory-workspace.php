@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\RebeccaInventoryAdoption as Adoption;
 use Faoxima\Admin\Security\WebAccess;
 use Faoxima\Admin\Web\Support\Csrf;
@@ -10,6 +11,9 @@ use Faoxima\Services\Panels\Drivers\Rebecca;
 
 require_once __DIR__ . '/plat-032-rebecca-claim-review.php';
 require_once __DIR__ . '/plat-036-rebecca-effect-review.php';
+
+const FIXTURE_VERIFIED_DELIVERY = '1000000000000190';
+const FIXTURE_UNCONFIRMED_DELIVERY = '1000000000000191';
 
 final class InventoryFixtureManualProvider
 {
@@ -100,7 +104,7 @@ function inventoryWebStart(string $root): array
     mkdir($root, 0700);
     mkdir($root . '/panel', 0700);
     mkdir($root . '/sessions', 0700);
-    foreach (['src', 'version', 'jdf.php'] as $entry) symlink($source . '/' . $entry, $root . '/' . $entry);
+    foreach (['src', 'version', 'jdf.php', 'vendor'] as $entry) symlink($source . '/' . $entry, $root . '/' . $entry);
     foreach (['css', 'js', 'fonts', 'logo', 'lib'] as $entry) {
         symlink($source . '/panel/' . $entry, $root . '/panel/' . $entry);
     }
@@ -281,12 +285,56 @@ function effectReviewWebNative(string $origin, InventoryFixturePdo $pdo, Core041
         $headers['x-inventory-sql-reads'], strlen($order), $invoiceHeaders['x-inventory-sql-reads'], strlen($invoice));
 }
 
+function inventoryDeliveryCases(PDO $pdo, Core041RebeccaFixture $fixture): void
+{
+    $panelCode = 'z-delivery';
+    $panelName = 'Rebecca verified delivery fixture';
+    $pdo->prepare("INSERT INTO marzban_panel (id,code_panel,name_panel,type,status,url_panel,api_key) VALUES (5,?,?,'rebecca','active',?,'fixture-only')")
+        ->execute([$panelCode, $panelName, $fixture->origin]);
+    $binding = hash('sha256', json_encode(['5', $panelCode, $panelName, $fixture->origin], JSON_THROW_ON_ERROR));
+    $subscription = $pdo->prepare('INSERT INTO admin_manual_subscription
+        (id,panel_code,panel_name,username,provider_id,link,link_hash,created_at) VALUES (?,?,?,?,?,?,?,100)');
+    $claim = $pdo->prepare("INSERT INTO rebecca_account_claim
+        (owner_kind,owner_id,panel_id,binding,alias,username,provider_id,state,attempted_at,created_at,updated_at)
+        VALUES ('manual',?,5,?,?,?,?,'confirmed',100,90,120)");
+    foreach ([FIXTURE_VERIFIED_DELIVERY => '190', FIXTURE_UNCONFIRMED_DELIVERY => '191'] as $id => $remoteId) {
+        $name = 'delivery-' . $remoteId;
+        $old = 'https://manual-fixture.invalid/saved-' . $remoteId;
+        $subscription->execute([(string) $id, $panelCode, $panelName, $name, $remoteId, $old, ManualSales::linkHash($old)]);
+        $claim->execute([(string) $id, $binding, $name, $name, $remoteId]);
+    }
+}
+
+function inventoryDeliveryNative(string $origin, Core041RebeccaFixture $fixture, string &$cookie): void
+{
+    $fixture->clearCalls();
+    $route = '/panel/manual_sales.php?delivery=1&subscription=';
+    [$status, $confirmed, $headers] = inventoryRequest($origin, $route . FIXTURE_VERIFIED_DELIVERY, $cookie);
+    inventorySame([$status, $headers['cache-control'] ?? '', $fixture->calls()],
+        [200, 'no-store', [['GET', '/api/users/by-id/190']]], 'Verified delivery performs one fresh authenticated read');
+    inventorySame(str_contains($confirmed, 'id="subscription-url"') && str_contains($confirmed, '/verified-fresh')
+        && !str_contains($confirmed, 'saved-190'), true, 'Explicit delivery uses the refreshed link');
+    $fixture->clearCalls();
+    [$status, $unconfirmed, $headers] = inventoryRequest($origin, $route . FIXTURE_UNCONFIRMED_DELIVERY, $cookie);
+    inventorySame([$status, $headers['cache-control'] ?? '', $fixture->calls()],
+        [200, 'no-store', [['GET', '/api/users/by-id/191']]], 'Unconfirmed delivery has one read and no mutation or retry');
+    inventorySame(str_contains($unconfirmed, 'لینک فعلی اشتراک در دسترس نیست')
+        && !str_contains($unconfirmed, 'saved-191') && !str_contains($unconfirmed, 'id="subscription-url"')
+        && !str_contains($unconfirmed, 'alt="QR لینک اتصال اشتراک"'), true, 'Missing verified link exposes no saved credentials or QR');
+    echo "EXP-050 native verified and unavailable Rebecca delivery HTTP controls passed.\n";
+}
+
 $fixture = new Core041RebeccaFixture();
 $root = sys_get_temp_dir() . '/plat031-web-' . bin2hex(random_bytes(6));
 $server = null;
 try {
-    $fixture->set(inventoryRoutes() + ['/main/api/users/by-id/90' => [200,
-        '{"id":90,"username":"zulu-staged","status":"active","data_limit":1073741824,"used_traffic":0,"expire":2000000000}']]);
+    $fixture->set(inventoryRoutes() + [
+        '/main/api/users/by-id/90' => [200, '{"id":90,"username":"zulu-staged","status":"active","data_limit":1073741824,"used_traffic":0,"expire":2000000000}'],
+        '/api/users/by-id/190' => [200, '{"id":190,"username":"delivery-190","status":"active","data_limit":1073741824,
+            "used_traffic":0,"expire":2000000000,"subscription_url":"/verified-fresh"}'],
+        '/api/users/by-id/191' => [200, '{"id":191,"username":"delivery-191","status":"active","data_limit":1073741824,
+            "used_traffic":0,"expire":2000000000}'],
+    ]);
     $pdo = inventoryDb();
     inventorySeed($pdo, $fixture->origin);
     $people = claimReviewSeed($pdo, $fixture->origin);
@@ -305,12 +353,25 @@ try {
     effectReviewWebNative($origin, $pdo, $fixture, $people);
     $cookie = '';
     inventoryRequest($origin, '/panel/fixture-login.php?role=admin', $cookie);
+    [$status, $localOrder] = inventoryRequest($origin, '/panel/rebecca_inventory.php?panel=main&view=claims&source=manual&reference=' . EFFECT_HISTORICAL_ORDER, $cookie);
+    inventorySame($status === 200 && str_contains($localOrder, 'بازگشت به سوابق هویت')
+        && str_contains($localOrder, 'manual_sales_people.php'), true, 'Exact review has read-only workspace return paths');
     [$status, $manual] = inventoryRequest($origin, '/panel/manual_sales.php?subscription=' . INVENTORY_STAGED, $cookie);
     inventorySame($status, 200, 'Existing subscription detail is reachable for a staged zero-order record');
     inventorySame(str_contains($manual, 'zulu-staged') && str_contains($manual, 'tab=renew')
         && str_contains($manual, 'tab=attach'), true, 'Detail still links to existing renewal and debt navigation');
+    inventorySame(str_contains($manual, 'manual_subscription_rename.php?subscription=' . INVENTORY_STAGED), true,
+        'A scoped Rebecca subscription exposes the existing exact rename review route');
     inventorySame((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn(), 2, 'No order was created by direct detail');
-    if (($argv[1] ?? '') === '--serve') {
+    inventoryDeliveryCases($pdo, $fixture);
+    inventoryDeliveryNative($origin, $fixture, $cookie);
+    if (in_array('--browser', $argv, true)) {
+        $env = getenv();
+        $env['PLAT031_URL'] = $origin;
+        $browser = proc_open(['node', __DIR__ . '/plat-031-rebecca-inventory-workspace.cjs'],
+            [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $env);
+        inventorySame(is_resource($browser) && proc_close($browser) === 0, true, 'Inventory browser fixture');
+    } elseif (($argv[1] ?? '') === '--serve') {
         echo 'PLAT031_URL=' . $origin . "\n";
         fflush(STDOUT);
         for ($i = 0; $i < 6000; $i++) usleep(100000);

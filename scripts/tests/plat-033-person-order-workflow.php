@@ -79,6 +79,9 @@ try {
     }
     $bindFirst = $people . '?assign=subscription&subscription=' . MANUAL_KNOWN;
     workspaceCheck(workspaceRequest($origin, $bindFirst, $admin)[0] === 503, 'Absent optional schema is unavailable');
+    [$status, $workspace] = workspaceRequest($origin, $sales, $admin);
+    workspaceCheck($status === 200 && str_contains($workspace, 'href="manual_sales_people.php"'),
+        'Manual workspace keeps the people directory entrance before optional schema installation');
     workspaceCheck($pdo->query("SHOW TABLES LIKE 'admin_manual_person'")->fetchColumn() === false, 'No request-installed schema');
     People::install($pdo);
     $current = People::createPerson($pdo, 'شخص فعلی آزمایشی');
@@ -171,6 +174,10 @@ try {
         'Both independent dossiers available from the exact order');
     $trace = json_decode(file_get_contents($origin . '/fixture-last.json'), true, flags: JSON_THROW_ON_ERROR);
     workspaceCheck($trace['identityReads'] === 1 && $trace['schemaWrites'] === 0 && $trace['provider'] === [], 'One detail read, zero DDL and provider traffic');
+    [$status, $linked] = workspaceRequest($origin, $orderDetail . '&from_person=' . $debtor, $admin);
+    workspaceCheck($status === 200
+        && preg_match('~href="manual_sales_people\.php\?person=' . $debtor . '&amp;order=' . $firstOrder
+            . '">بازگشت به پروندهٔ شخص~', $linked), 'Order returns to the exact historical debtor record');
     $dossier = People::dossier($pdo, $debtor);
     workspaceCheck($dossier['active']['outstanding'] === $large && $dossier['active']['paid'] === '0'
         && $dossier['settlement_review_orders'] === 1 && People::dossier($pdo, $current)['settlement_review_orders'] === 0,

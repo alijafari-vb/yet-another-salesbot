@@ -18,6 +18,10 @@ if (PHP_SAPI === 'cli-server') {
     $root = $_SERVER['DOCUMENT_ROOT'];
     core043Check($_SERVER['REMOTE_ADDR'] === '127.0.0.1' && is_file($root . '/fixture-sentinel'), 'Invalid fixture server.');
     $path = (string) parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+    if (in_array($path, ['/panel/css/theme.css', '/panel/css/admin-workspace.css', '/panel/css/manual-sales.css',
+        '/panel/js/theme.js'], true)) {
+        return false;
+    }
     $_SERVER['SCRIPT_NAME'] = $path;
     switch ($path) {
         case '/fixture-ready':
@@ -152,6 +156,7 @@ try {
     $source = dirname(__DIR__, 2);
     core043Check(mkdir($root, 0700) && mkdir($root . '/panel', 0700) && mkdir($root . '/sessions', 0700), 'Could not stage page.');
     core043Check(symlink($source . '/src', $root . '/src') && symlink($source . '/panel/lib', $root . '/panel/lib')
+        && symlink($source . '/panel/css', $root . '/panel/css') && symlink($source . '/panel/js', $root . '/panel/js')
         && copy($source . '/panel/manual_subscription_rename.php', $root . '/panel/manual_subscription_rename.php'), 'Could not stage production route.');
     file_put_contents($root . '/config.php', "<?php\n\$pdo = core043Pdo(CORE043_WORKSPACE_DB);\n\$adminnumber = '101';\n\$GLOBALS['setting'] = ['panel_curl_timeout' => 5];\n");
     $key = bin2hex(random_bytes(16));
@@ -169,8 +174,11 @@ try {
     for ($i = 0; $i < 50 && @file_get_contents($base . '/fixture-ready') === false; ++$i) {
         usleep(20_000);
     }
-    $browser = in_array('--serve', $argv, true);
-    if ($browser) {
+    if (in_array('--browser', $argv, true)) {
+        $browser = proc_open(['node', __DIR__ . '/core-043-rename-admin-workspace.cjs', $base, $key],
+            [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
+        core043Check(is_resource($browser) && proc_close($browser) === 0 && is_file($root . '/finished'), 'Browser fixture failed.');
+    } elseif (in_array('--serve', $argv, true)) {
         // This random value only ends this disposable fixture. It carries no app authorization.
         printf("CORE043_BROWSER %s %s\n", $base, $key);
         $deadline = time() + 180;
@@ -199,6 +207,7 @@ try {
         core043WebRequest($base, '/panel/fixture-login.php?role=admin', $cookie);
         [, $html] = core043WebRequest($base, '/panel/manual_subscription_rename.php?subscription=' . CORE043_WEB_SUB, $cookie);
         core043Check(str_contains($html, 'data-rename-state="unavailable"') && !Rename::available($pdo)
+            && str_contains($html, 'بازگشت به جزئیات اشتراک') && str_contains($html, 'css/admin-workspace.css')
             && count($panelFixture->calls()) === $countBefore, 'Missing optional schema disables the actual route without DDL or provider requests.');
     } finally {
         $pdo->exec('RENAME TABLE fixture_saved_rename TO admin_manual_subscription_rename');
