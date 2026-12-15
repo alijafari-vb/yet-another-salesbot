@@ -175,6 +175,9 @@ final class ServiceMonitor
             if ($claim === null) {
                 $userData = $this->Panel->DataUser($invoice['Service_location'], $username, 'links', (string) $invoice['id_invoice']);
             } else {
+                if ($claim->needsOwnershipReview($invoice)) {
+                    return false;
+                }
                 if (SubscriptionCleanup::pendingAttempt($invoice) !== null) {
                     // The cleanup worker owns this journal and takes a fresh observation under its own lease.
                     $userData = ['status' => 'Unsuccessful'];

@@ -1116,7 +1116,7 @@ function renderBody($body, info, username, reload) {
         </section>
         ` : isStale ? `
         <section class="sd-panel sd-read-notice">
-            <h2 class="sd-section-title">اطلاعات پنل در دسترس نیست</h2>
+            <h2 class="sd-section-title">${info.ownership_review === true ? 'مالکیت اشتراک در حال بررسی است' : 'اطلاعات پنل در دسترس نیست'}</h2>
             ${shownOutputs.length ? '<p class="sd-metric-note">لینک ذخیره‌شده را در بخش دریافت اتصال می‌بینید.</p>' : ''}
         </section>` : isManual ? '' : renderTraffic(info)}
         ${disabled === null && !isStale ? `

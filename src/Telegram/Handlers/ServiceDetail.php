@@ -257,6 +257,9 @@ final class ServiceDetail
                 $message = $notFound
                     ? 'اشتراک در پنل پیدا نشد. دوباره تلاش کنید یا شمارهٔ سفارش را به پشتیبانی بدهید.'
                     : 'ارتباط با پنل اشتراک برقرار نشد. چند لحظه بعد دوباره تلاش کنید.';
+                if (!empty($staged['ownership_review'])) {
+                    $message = 'مالکیت این اشتراک در حال بررسی است. وضعیت ثبت‌شدهٔ اشتراک در ادامه نمایش داده می‌شود.';
+                }
                 if ($staged !== null && $staged['invoice_status'] !== null) {
                     $state = match ($staged['invoice_status']) {
                         'sendedwarn' => 'active', 'disablebyadmin' => 'disabled', 'send_on_hold' => 'on_hold',

@@ -347,22 +347,27 @@ final class SubscriptionInvoice
     /** A null result selects the legacy route. A staged failure only carries freshly scoped local state. */
     public static function stagedPresentation(PDO $pdo, array $invoice, array $panel, bool $usageOnly = false): ?array
     {
+        $underReview = false;
         try {
             $claim = self::presentationClaim($pdo, $invoice, $panel);
             if ($claim === null) {
                 return null;
             }
-            $answer = self::observeStaged($pdo, $invoice, $claim, true, $usageOnly);
-            if ($answer !== null) {
-                return $answer;
+            $underReview = $claim->needsOwnershipReview($invoice);
+            if (!$underReview) {
+                $answer = self::observeStaged($pdo, $invoice, $claim, true, $usageOnly);
+                if ($answer !== null) {
+                    return $answer;
+                }
             }
         } catch (\Throwable) {
             // Disable remote output when the current identity or lease cannot be established.
         }
         $local = self::find($pdo, (string) $invoice['id_user'], $invoice['username'], (string) $invoice['id_invoice']);
-        return ['live' => null, 'invoice_status' => ($local['Service_location'] ?? null) === $invoice['Service_location']
+        $status = ($local['Service_location'] ?? null) === $invoice['Service_location']
             && (string) $local['id_user'] === (string) $invoice['id_user']
-            ? $local['Status'] : null];
+            ? $local['Status'] : null;
+        return ['live' => null, 'invoice_status' => $status] + ($underReview && $status !== null ? ['ownership_review' => true] : []);
     }
 
     private static function presentationClaim(PDO $pdo, array $invoice, array $panel): ?RebeccaAccountClaims

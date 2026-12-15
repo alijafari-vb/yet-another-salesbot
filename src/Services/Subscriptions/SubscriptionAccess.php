@@ -11,6 +11,32 @@ use PDOException;
 
 final class SubscriptionAccess
 {
+    /** Serve the original feed only after authorizing its existing invoice token. */
+    public static function feed(PDO $pdo, string $token, object $provider): array
+    {
+        $invoice = self::lookup($pdo, $token, ServiceSearch::VISIBLE_STATUS);
+        if ($invoice === null) {
+            return ['code' => 404, 'links' => []];
+        }
+        try {
+            $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null) {
+                $links = $claim->subscriptionFeedLinks($invoice);
+                return ['code' => $links === [] ? 503 : 200, 'links' => $links];
+            }
+            $panel = $pdo->prepare("SELECT 1 FROM marzban_panel WHERE name_panel=? AND type='rebecca' LIMIT 1");
+            $panel->execute([$invoice['Service_location']]);
+            if ($panel->fetchColumn() !== false) {
+                return ['code' => 503, 'links' => []];
+            }
+            $data = $provider->DataUser($invoice['Service_location'], $invoice['username'], 'links', (string) $invoice['id_invoice']);
+            return ($data['status'] ?? 'Unsuccessful') === 'Unsuccessful'
+                ? ['code' => 502, 'links' => []] : ['code' => 200, 'links' => $data['links'] ?? []];
+        } catch (\InvalidArgumentException) {
+            return ['code' => 503, 'links' => []];
+        }
+    }
+
     public static function hasTokenColumn(PDO $pdo): bool
     {
         return $pdo->query("SHOW COLUMNS FROM invoice LIKE 'subscription_token'")->fetchColumn() !== false;

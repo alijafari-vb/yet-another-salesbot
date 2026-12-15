@@ -82,6 +82,9 @@ final class SubscriptionCleanup
         $reserved = false;
         try {
             $claim = RebeccaAccountClaims::forInvoice($pdo, $invoice);
+            if ($claim !== null && $claim->needsOwnershipReview($invoice)) {
+                return 'skipped';
+            }
             $reserved = $claim !== null ? ReservationStore::lockAcquireExisting($pdo, $serviceKey, $token)
                 : ReservationStore::lockAcquire($pdo, $serviceKey, $token);
             if (!$reserved) {

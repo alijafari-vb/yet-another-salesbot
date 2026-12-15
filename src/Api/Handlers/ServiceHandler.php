@@ -144,7 +144,8 @@ final class ServiceHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
             $invoice['Status'] = $staged['invoice_status'];
             if ($remote === null) {
-                return $this->staleStagedPayload($invoice, $includeTrafficEvidence);
+                return $this->staleStagedPayload($invoice, $includeTrafficEvidence)
+                    + (!empty($staged['ownership_review']) ? ['ownership_review' => true] : []);
             }
         }
         if ($staged === null && method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_is_active') && \Faoxima\Core\Cache\RedisCache::rx_redis_is_active()) {

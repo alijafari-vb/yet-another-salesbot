@@ -1167,7 +1167,7 @@ final class Rebecca
     return ['links' => $links, 'wireguard_download_links' => $wgDownloadUrls];
 }
 
-    public static function rebeccaBuildDisplayLinks($namePanel, array $userData, string $username)
+    public static function rebeccaBuildDisplayLinks($namePanel, array $userData, string $username, ?callable $readSubInfo = null)
 {
     $baseLinks = is_array($userData['links'] ?? null) ? $userData['links'] : [];
     $taggedLinks = [];
@@ -1192,7 +1192,8 @@ final class Rebecca
         return $taggedLinks;
     }
 
-    $subInfoResponse = self::rebeccaGetSubInfo($namePanel, $username, $credentialKey);
+    $subInfoResponse = $readSubInfo === null
+        ? self::rebeccaGetSubInfo($namePanel, $username, $credentialKey) : $readSubInfo($credentialKey);
     if (($subInfoResponse['status'] ?? false) === false) {
         return $taggedLinks;
     }

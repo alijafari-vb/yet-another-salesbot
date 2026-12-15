@@ -264,6 +264,8 @@ async function checkEvidence(browser, origin) {
             disabled_actions: [...disabled, 'update_info'] }, [], null],
         ['manual', { ...noTraffic, panel_type: 'Manualsale', disabled_actions: [...disabled, 'update_info'] }, [], null],
         ['stale', { ...noTraffic, ...missingStatus, data_stale: true, disabled_actions: undefined }, [], null],
+        ['ownership-review', { ...noTraffic, ...missingStatus, data_stale: true, ownership_review: true,
+            panel_type: 'rebecca', subscription_url: '', service_output: [] }, [], null],
         ['unknown-actions', { disabled_actions: [null] }, ['8 GB', '20 GB', '12 GB'], '40.0'],
     ];
     const byId = new Map(cases.map(([id, fields]) => [id, fields]));
@@ -286,6 +288,10 @@ async function checkEvidence(browser, origin) {
                 assert.equal(await section(page).getByRole('heading', { name: 'اطلاعات پنل در دسترس نیست' }).count(), 1);
                 assert.equal(await page.locator('[data-copy]').first().getAttribute('data-copy'), savedLink);
                 assert.equal(await page.locator('[data-file-download], #action-grid').count(), 0);
+            }
+            if (id === 'ownership-review') {
+                assert.equal(await section(page).getByRole('heading', { name: 'مالکیت اشتراک در حال بررسی است' }).count(), 1);
+                assert.equal(await page.locator('[data-copy], [data-file-download], #action-grid').count(), 0);
             }
             if (id === 'stock' || id === 'manual') assert.equal(await refresh(page).count(), 0);
             if (id === 'unknown-actions') assert.equal(await page.locator('[data-file-download], #action-grid').count(), 0);

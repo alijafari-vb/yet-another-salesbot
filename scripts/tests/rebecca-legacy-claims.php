@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims as Claims;
+use Faoxima\Services\Subscriptions\SubscriptionAccess;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
+use Faoxima\Services\Subscriptions\SubscriptionCleanup;
 
 require_once __DIR__ . '/core-043-manual-subscription-rename.php';
 require_once __DIR__ . '/rel-038-install-upgrade-rehearsal.php';
@@ -25,23 +28,31 @@ try {
     requireFixture($install['ok'] && $install['exit'] === 0, 'Legacy fixture schema installation failed: ' . $install['message']);
     requireFixture(mkdir($stage . '/scripts', 0700), 'Could not stage the maintenance scripts.');
     foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php', 'rebecca-legacy-backup.php',
-        'rebecca-legacy-manual-diagnostic.php'] as $file) {
+        'rebecca-legacy-manual-diagnostic.php', 'rebecca-legacy-holds.php'] as $file) {
         copyFixture("$root/scripts/$file", "$stage/scripts/$file");
     }
+    requireFixture(mkdir("$stage/sub", 0700), 'Could not stage the subscription endpoint.');
+    copyFixture("$root/sub/index.php", "$stage/sub/index.php");
+    copyFixture("$root/panels.php", "$stage/panels.php");
     $pdo->prepare("INSERT INTO marzban_panel (code_panel,name_panel,type,status,url_panel,api_key,on_hold_test)
         VALUES ('legacy','Legacy Rebecca','rebecca','active',?,'fixture-only','0')")->execute([$fixture->origin]);
     $panel = $pdo->query("SELECT * FROM marzban_panel WHERE code_panel='legacy'")->fetch(PDO::FETCH_ASSOC);
     Claims::install($pdo);
+    SubscriptionAccess::ensureTokenColumn($pdo);
     $config = "<?php\n";
     foreach (['dbname' => 'name', 'dbhost' => 'host', 'usernamedb' => 'username', 'passworddb' => 'password'] as $var => $key) {
         $config .= '$' . $var . ' = ' . var_export($db[$key], true) . ";\n";
     }
-    file_put_contents("$stage/config.php", $config);
-    $run = static function (string $mode, int $exit, ?string $status = null) use ($stage): array {
+    file_put_contents("$stage/config.php", $config . <<<'PHP'
+$pdo = new PDO("mysql:host=$dbhost;dbname=$dbname;charset=utf8mb4", $usernamedb, $passworddb, [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
+]);
+PHP);
+    $run = static function (string $mode, int $exit, ?string $status = null, array $extra = []) use ($stage): array {
         $audit = in_array($mode, ['--legacy-audit', '--legacy-manual-delivery-audit'], true)
             || str_starts_with($mode, '--legacy-backup-audit=') || str_starts_with($mode, '--legacy-manual-delivery-audit=');
         $args = $audit ? [$mode] : ['--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode];
-        $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", ...$args],
+        $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", ...$args, ...$extra],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
         requireFixture(is_resource($proc), 'Could not launch the maintenance fixture.');
         $out = stream_get_contents($pipes[1]);
@@ -155,8 +166,110 @@ try {
     requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [] && $snapshot('invoice', 'id_invoice') === $openingInvoices,
         'A partial claim write or projection survived transaction rollback.');
 
-    $applied = $run('--legacy-apply=' . $plan['digest'], 0, 'applied');
-    requireFixture($applied['migrated'] === 3, 'The intended claims were not migrated.');
+    $holds = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $name = "hold-review-$i";
+        $id = "hold-fixture-$i";
+        $absent = $i === 5;
+        $save->execute([$id, $name, 'active', $absent ? json_encode(['panel_user_id' => '75',
+            'subscription_url' => $link($name, $a)], JSON_THROW_ON_ERROR) : '{}']);
+        $holds[] = ['invoice_id' => $id, 'customer_id' => '101', 'panel_id' => (string) $panel['id'], 'username' => $name,
+            'reason' => $absent ? 'provider_account_not_found' : 'historical_credential_missing',
+            'continuity' => 'existing_direct_connection', 'receipt_sha256' => hash('sha256', "receipt-$i")];
+    }
+    $absent = [404, '{"detail":"User not found"}'];
+    $stageRoutes = $routes + ['/api/user/hold-review-5' => $absent, '/api/users/by-id/75' => $absent];
+    $fixture->set($stageRoutes);
+    $beforeStage = $snapshot('invoice', 'id_invoice');
+    $manifestPath = "$stage/continuity.json";
+    $stageArgs = ['--legacy-hold-file=' . $manifestPath];
+    $writeManifest = static function (array $invoices) use ($manifestPath): void {
+        file_put_contents($manifestPath, json_encode(['format' => 'yasb-rebecca-continuity-v1', 'schema' => LEGACY_CLAIMS_SCHEMA,
+            'invoices' => $invoices], JSON_THROW_ON_ERROR));
+        chmod($manifestPath, 0600);
+    };
+    $writeManifest(array_slice($holds, 0, 4));
+    requireFixture($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons'] === ['provider_account_not_found' => 1],
+        'A missing continuity receipt must block the whole stage.');
+    $wrongOwner = $holds;
+    $wrongOwner[0]['customer_id'] = '999';
+    $writeManifest($wrongOwner);
+    requireFixture($run('--legacy-plan', 3, 'blocked', $stageArgs)['reasons'] ===
+        ['historical_credential_missing' => 1, 'hold_manifest_not_matched' => 1],
+        'A continuity receipt must bind to the exact customer and invoice.');
+    $writeManifest($holds);
+    chmod($manifestPath, 0644);
+    $run('--legacy-plan', 2, 'hold_manifest_not_private', $stageArgs);
+    chmod($manifestPath, 0600);
+    $stagedPlan = $run('--legacy-plan', 5, 'staged_ready', $stageArgs);
+    requireFixture($stagedPlan['outcomes']['held'] === 5 && $stagedPlan['outcomes']['ready'] === 3
+        && !str_contains(json_encode($stagedPlan, JSON_THROW_ON_ERROR), 'hold-fixture-'),
+        'The staged plan must count but never expose the held invoices.');
+    $changedReceipt = $holds;
+    $changedReceipt[0]['receipt_sha256'] = hash('sha256', 'changed test receipt');
+    $writeManifest($changedReceipt);
+    $run('--legacy-apply=' . $stagedPlan['digest'], 3, 'plan_changed', $stageArgs);
+    $writeManifest($holds);
+    $fixture->set(array_replace($stageRoutes, ['/api/user/hold-review-5' => [200, json_encode($remote('76', 'hold-review-5', $a))]]));
+    requireFixture(isset($run('--legacy-apply=' . $stagedPlan['digest'], 3, 'blocked', $stageArgs)['reasons']['hold_manifest_not_matched'])
+        && $snapshot('rebecca_account_claim', 'owner_id') === [] && $beforeStage === $snapshot('invoice', 'id_invoice'),
+        'Changed provider evidence must block the stage before writes.');
+    $fixture->set($stageRoutes);
+    $fixture->clearCalls();
+    $applied = $run('--legacy-apply=' . $stagedPlan['digest'], 0, 'staged_applied', $stageArgs);
+    requireFixture($applied['migrated'] === 3 && $applied['outcomes']['held'] === 5
+        && array_filter($fixture->calls(), static fn (array $call): bool => $call[0] !== 'GET') === [],
+        'Stage apply must only write verified claims locally and avoid all provider mutations.');
+    requireFixture($run('--legacy-plan', 0, 'staged_covered', $stageArgs)['outcomes']['confirmed'] === 3,
+        'Staged coverage must reconcile verified and held invoices after apply.');
+    $heldAfter = array_values(array_filter($snapshot('invoice', 'id_invoice'), static fn (array $row): bool => str_starts_with($row['id_invoice'], 'hold-')));
+    $heldBefore = array_values(array_filter($beforeStage, static fn (array $row): bool => str_starts_with($row['id_invoice'], 'hold-')));
+    requireFixture($heldAfter === $heldBefore && count($snapshot('rebecca_account_claim', 'owner_id')) === 3,
+        'A held invoice was changed or acquired a claim.');
+
+    $feed = static function (string $token) use ($stage): array {
+        $code = <<<'PHP'
+$_SERVER['REQUEST_URI'] = '/sub/' . $argv[1];
+$_SERVER['SCRIPT_NAME'] = '/sub/index.php';
+ob_start();
+require 'sub/index.php';
+$body = ob_get_clean();
+echo json_encode(['status' => http_response_code(), 'body' => $body], JSON_THROW_ON_ERROR);
+PHP;
+        $proc = proc_open([PHP_BINARY, '-r', $code, $token],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
+        requireFixture(is_resource($proc), 'Could not launch the subscription endpoint fixture.');
+        $out = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        requireFixture(proc_close($proc) === 0 && $error === '', 'Subscription endpoint failed: ' . $error);
+        return json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+    };
+    $fixture->clearCalls();
+    requireFixture($feed('hold-fixture-1') === ['status' => 503, 'body' => '']
+        && $feed('missing-fixture') === ['status' => 404, 'body' => ''] && $fixture->calls() === [],
+        'A held or missing invoice must produce no provider request or credential.');
+    requireFixture((SubscriptionInvoice::stagedPresentation($pdo, $heldAfter[0], $panel)['ownership_review'] ?? null) === true
+        && SubscriptionCleanup::process($pdo, new \stdClass(), $heldAfter[0], 'rebecca', [], []) === 'skipped'
+        && $fixture->calls() === [], 'Held invoices must retain local details and be skipped before cleanup.');
+    $rawFeed = $remote('9007199254740993', 'invoice-legacy', $a) + ['links' => ['vless://fixture-link']];
+    $infoPath = '/sub/invoice-legacy/' . $a . '/info';
+    $configFile = 'https://fixture.test/ovpn/fake.ovpn';
+    $fixture->set(array_replace($stageRoutes, [$linkedPath => [200, json_encode($rawFeed, JSON_THROW_ON_ERROR)],
+        $infoPath => [200, json_encode(['openvpn' => ['profiles' => [['download_url' => $configFile]]]], JSON_THROW_ON_ERROR)]]));
+    requireFixture($feed('A-legacy') === ['status' => 200, 'body' => "vless://fixture-link\r\r" . $configFile . '#OpenVPN']
+        && $fixture->calls() === [['GET', $linkedPath], ['GET', $infoPath]],
+        'Existing feed links must preserve provider configurations without username lookup.');
+    $rotatedToken = 'fx_' . str_repeat('a', 44);
+    $pdo->prepare("UPDATE invoice SET subscription_token=? WHERE id_invoice='A-legacy'")->execute([$rotatedToken]);
+    $fixture->clearCalls();
+    requireFixture($feed('A-legacy') === ['status' => 404, 'body' => ''] && $fixture->calls() === []
+        && $feed($rotatedToken)['status'] === 200, 'A rotated token must revoke the historical feed URL.');
+    $pdo->exec("UPDATE invoice SET subscription_token=NULL WHERE id_invoice='A-legacy'");
+    $pdo->exec("DELETE FROM invoice WHERE id_invoice LIKE 'hold-fixture-%'");
+    $fixture->set($routes);
+
     requireFixture($run('--legacy-plan', 0, 'covered')['outcomes']['confirmed'] === 3, 'Post-migration coverage check failed.');
     $run('--legacy-apply=' . $plan['digest'], 3, 'plan_changed');
     $fixture->clearCalls();

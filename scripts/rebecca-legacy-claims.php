@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims as Claims;
 use Faoxima\Services\Subscriptions\InvoiceDeletion;
 use Faoxima\Services\Subscriptions\ServiceSearch;
+use Faoxima\Services\Subscriptions\SubscriptionAccess;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') === __FILE__) {
@@ -80,13 +81,17 @@ function legacyClaimOrderEvidence(PDO $pdo, array $row): array
 
 /** Only aggregate evidence leaves this command. A blocked batch has no apply digest. */
 function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest, bool $audit = false,
-    ?string $backupDirectory = null): array
+    ?string $backupDirectory = null, array $holds = []): array
 {
     $apply = $expectedDigest !== null;
     $report = ['format' => 'yasb-rebecca-legacy-claims-v1', 'mode' => $apply ? 'apply' : 'plan',
         'total' => ['invoice' => 0, 'manual' => 0, 'linked_manual' => 0],
         'outcomes' => ['confirmed' => 0, 'ready' => 0, 'historical' => 0, 'unfunded_drafts' => 0, 'blocked' => 0],
         'reasons' => [], 'review' => []];
+    if ($holds !== []) {
+        $report['outcomes']['held'] = 0;
+        $report['held_reasons'] = [];
+    }
     if ($pdo->inTransaction()) {
         throw new RuntimeException('Unexpected transaction');
     }
@@ -130,8 +135,9 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             $block('claim_panel_missing', $orphans);
         }
         $rowLock = $apply ? ' FOR UPDATE' : '';
-        $invoices = $pdo->prepare('SELECT id_invoice,id_user,username,Service_location,Status,notifctions,user_info,
-            source_panel_code,time_sell, ' . ServiceSearch::ADMIN_STATUS . ' AS migration_visible FROM invoice
+        $tokenColumn = $holds !== [] && SubscriptionAccess::hasTokenColumn($pdo) ? 'subscription_token' : 'NULL AS subscription_token';
+        $invoices = $pdo->prepare('SELECT id_invoice,id_user,username,Service_location,Status,notifctions,user_info,'
+            . $tokenColumn . ',source_panel_code,time_sell, ' . ServiceSearch::ADMIN_STATUS . ' AS migration_visible FROM invoice
             WHERE Service_location=? ORDER BY BINARY id_invoice LIMIT 2049' . $rowLock);
         $manuals = $pdo->prepare('SELECT id,panel_code,panel_name,username,source_invoice,provider_id,link,created_at FROM admin_manual_subscription
             WHERE panel_code=? OR panel_name=? ORDER BY BINARY id LIMIT 2049' . $rowLock);
@@ -167,9 +173,10 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
         $proofs = [];
         $ownershipReviews = [];
         $draftReviews = [];
+        $heldProofs = [];
         $deadline = hrtime(true) + 90_000_000_000;
-        $observe = static function (Claims $claims, string $panelId, string $kind, array $row)
-            use (&$report, &$records, &$seen, &$proofs, &$ownershipReviews, $block, $audit, $deadline): void {
+        $observe = static function (Claims $claims, array $panel, string $kind, array $row)
+            use (&$report, &$records, &$seen, &$proofs, &$ownershipReviews, &$heldProofs, $pdo, $holds, $block, $audit, $deadline): void {
             if (hrtime(true) > $deadline) {
                 $block('time_budget_exceeded');
                 return;
@@ -185,14 +192,35 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
                     'historical_creation_unverified',
                     'provider_snapshot_incomplete', 'rebecca_claim_local_conflict', 'rebecca_claim_invalid_intent'], true)
                     ? $code : 'local_operation_or_identity_conflict';
+                $hold = $kind === Claims::INVOICE ? ($holds[$row['id_invoice']] ?? null) : null;
+                if ($hold !== null) {
+                    $proof = legacyHoldProof($pdo, $claims, $panel, $row, $reason, $hold, $deadline);
+                    if ($proof !== null) {
+                        $alias = $panel['id'] . ':' . strtolower($row['username']);
+                        $id = ServiceSearch::cachedPanelUserId($row);
+                        $account = $id === null ? null : $panel['id'] . ':' . $id;
+                        if (isset($seen['alias'][$alias]) || ($account !== null && isset($seen['account'][$account]))) {
+                            $block('duplicate_provider_account_or_alias');
+                            return;
+                        }
+                        $seen['alias'][$alias] = true;
+                        if ($account !== null) {
+                            $seen['account'][$account] = true;
+                        }
+                        $heldProofs[$row['id_invoice']] = $proof;
+                        $report['outcomes']['held']++;
+                        $report['held_reasons'][$reason] = ($report['held_reasons'][$reason] ?? 0) + 1;
+                        return;
+                    }
+                }
                 $block($reason);
                 if ($audit && in_array($reason, ['historical_credential_missing', 'provider_account_not_found', 'provider_read_failed'], true)) {
                     $ownershipReviews[] = [$claims, $kind, $row, $reason];
                 }
                 return;
             }
-            $account = $panelId . ':' . $record['id'];
-            $alias = $panelId . ':' . strtolower($row['username']);
+            $account = $panel['id'] . ':' . $record['id'];
+            $alias = $panel['id'] . ':' . strtolower($row['username']);
             if (isset($seen['account'][$account]) || isset($seen['alias'][$alias])) {
                 $block('duplicate_provider_account_or_alias');
                 return;
@@ -273,7 +301,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
                         $block('invoice_status_requires_review_' . (in_array($status, $known, true) ? $status : 'other'));
                     }
                 } else {
-                    $observe($claims, (string) $panel['id'], Claims::INVOICE, $row);
+                    $observe($claims, $panel, Claims::INVOICE, $row);
                 }
             }
             foreach ($manualRows as $row) {
@@ -290,7 +318,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
                     $manualOrders->execute([$row['id']]);
                     $orders = $manualOrders->fetch(PDO::FETCH_ASSOC);
                     if ((int) $orders['delivered'] > 0) {
-                        $observe($claims, (string) $panel['id'], Claims::MANUAL, $row);
+                        $observe($claims, $panel, Claims::MANUAL, $row);
                     } elseif ((int) $orders['orders'] > 0 && (int) $orders['nonterminal'] === 0 && $row['provider_id'] === null) {
                         $report['outcomes']['historical']++;
                     } else {
@@ -326,14 +354,24 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             $report['backup_review'] = legacyReviewBackup($pdo, $schema, $backupDirectory, $ownershipReviews);
         }
 
+        $unmatchedHolds = count($holds) - count($heldProofs);
+        if ($unmatchedHolds > 0) {
+            $report['reasons']['hold_manifest_not_matched'] = $unmatchedHolds;
+        }
         if ($report['reasons'] !== []) {
             ksort($report['reasons']);
             return ['status' => 'blocked'] + $report;
         }
-        $digest = hash('sha256', serialize([$report['format'], $schema,
-            $pdo->query('SELECT CONCAT(@@hostname,\':\',@@port)')->fetchColumn(), $report['total'], $report['outcomes'], $proofs]));
+        $evidence = [$report['format'], $schema, $pdo->query('SELECT CONCAT(@@hostname,\':\',@@port)')->fetchColumn(),
+            $report['total'], $report['outcomes'], $proofs];
+        if ($holds !== []) {
+            ksort($heldProofs);
+            $evidence[] = $heldProofs;
+        }
+        $digest = hash('sha256', serialize($evidence));
+        $prefix = $holds === [] ? '' : 'staged_';
         if (!$apply) {
-            return ['status' => $records === [] ? 'covered' : 'ready', 'digest' => $digest] + $report;
+            return ['status' => $prefix . ($records === [] ? 'covered' : 'ready'), 'digest' => $digest] + $report;
         }
         if (!hash_equals($expectedDigest, $digest)) {
             return ['status' => 'plan_changed'] + $report;
@@ -342,7 +380,7 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest,
             $claims->migrateLegacyRecord($kind, $row, $record);
         }
         $pdo->commit();
-        return ['status' => 'applied', 'migrated' => count($records), 'digest' => $digest] + $report;
+        return ['status' => $prefix . 'applied', 'migrated' => count($records), 'digest' => $digest] + $report;
     } finally {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

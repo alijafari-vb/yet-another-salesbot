@@ -395,6 +395,40 @@ final class RebeccaAccountClaims
         return $data;
     }
 
+    /** A public feed may render a confirmed account but never discover one by username. */
+    public function subscriptionFeedLinks(array $invoice): array
+    {
+        $name = $invoice['username'];
+        $live = $this->invoiceUser($invoice);
+        if (($live['paused_by'] ?? '') === 'credit') {
+            return [];
+        }
+        $links = Rebecca::rebeccaBuildDisplayLinks($this->panel['name_panel'], $live, $name,
+            function (string $credential) use ($name): array {
+                if (!preg_match('/\A[A-Za-z0-9_-]{16,128}\z/', $credential)) {
+                    return ['status' => false];
+                }
+                $reply = $this->request('GET', '/sub/' . rawurlencode($name) . '/' . rawurlencode($credential) . '/info', timeout: 4);
+                return $reply['code'] === 200 && $reply['body'] instanceof stdClass
+                    ? ['status' => true, 'data' => json_decode($reply['json'], true)] : ['status' => false];
+            });
+        if ($links === [] && $live['subscription_url'] !== '') {
+            $links = [$live['subscription_url']];
+        }
+        $current = $this->invoiceRow($invoice);
+        if ($current['Status'] !== $invoice['Status'] || ($current['subscription_token'] ?? null) !== ($invoice['subscription_token'] ?? null)
+            || $this->invoiceEvidence($current)['id'] !== $live['panel_user_id']) {
+            return [];
+        }
+        return $links;
+    }
+
+    public function needsOwnershipReview(array $invoice): bool
+    {
+        $claim = $this->find(self::INVOICE, (string) $invoice['id_invoice'], $invoice['username']);
+        return ($claim['state'] ?? null) !== 'confirmed';
+    }
+
     /** Local evidence for an operation journal. The actor is part of the proof. */
     public function invoiceEvidence(array $invoice, bool $removal = false): array
     {

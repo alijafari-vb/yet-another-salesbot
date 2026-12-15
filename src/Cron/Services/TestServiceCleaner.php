@@ -63,6 +63,9 @@ final class TestServiceCleaner
         $user = Db::select("user", "*", "id", $invoice['id_user'], "select");
         $GLOBALS['user'] = $user;
         $claim = RebeccaAccountClaims::forInvoice($this->pdo, $invoice);
+        if ($claim !== null && $claim->needsOwnershipReview($invoice)) {
+            return;
+        }
         $state = $claim === null ? $this->panel->DataUser($invoice['Service_location'], $invoice['username'])
             : $claim->invoiceUser($invoice, true);
         if (($state['paused_by'] ?? '') === 'credit') {

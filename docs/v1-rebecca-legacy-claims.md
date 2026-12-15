@@ -14,6 +14,23 @@ An unpaid invoice is classified separately as an unfunded draft only when the in
 
 A matching cancelled or expired purchase checkout can be retained as history while its invoice is classified as an unfunded draft. This requires an unused or released reservation, an untouched wallet state, no payment or settlement reference, no fulfillment other than an explicit user cancellation, and no wallet entry referencing the checkout. The other local evidence checks and Rebecca's typed absence still apply. The checkout and its existing status are preserved.
 
+## Staged ownership migration
+
+The standard plan still requires full coverage. A staged plan and its apply can use the same private continuity manifest. Each entry must bind one exact invoice, customer, username and Rebecca panel ID to one supported blocker and one reviewed connection receipt. The only supported blockers are a missing legacy credential with no local provider ID and typed Rebecca absence by both the stored ID and the exact alias. A changed identity, unreadable provider, existing claim or unsettled operation stays a blocker. An unlisted blocker or an unmatched manifest entry prevents the whole batch from applying.
+
+The manifest is a private regular JSON file with top-level `format` set to `yasb-rebecca-continuity-v1`, the target `schema`, and an `invoices` array. Each entry has these fields.
+
+- `invoice_id`, `customer_id`, `panel_id` and `username` are exact strings from the installation.
+- `reason` is `historical_credential_missing` or `provider_account_not_found`.
+- `continuity` is `existing_direct_connection` or `verified_replacement_connection`.
+- `receipt_sha256` is the distinct SHA-256 of the corresponding private evidence reviewed by the release operator. That evidence must identify the invoice and record a successful connection independent of the application's subscription feed. Retain the evidence on the installation host with the release records. The migration binds the reviewed reference into its digest. Verifying a connection and authorizing any replacement are separate operator actions.
+
+For staged coverage the post-apply observation must report `staged_covered` with the exact reviewed hold count. Plan and apply check all other owners and recheck held evidence inside their transaction. A hold creates no claim and makes no change to the invoice or the provider. The original app feed requires an existing valid invoice token and a confirmed Rebecca claim, then reads the bound account by ID. An unconfirmed invoice has no feed payload. The bot and Mini App can show its local status, and Cron leaves its provider account alone. The connection receipt is therefore required for any invoice retained temporarily without a claim.
+
+Before activation, exercise the actual client refresh for confirmed feeds, including any extra Rebecca protocols in use. Recheck every held connection after the switch. Any missing continuity, coverage mismatch, or failed customer-facing smoke check prevents activation or triggers rollback before normal writers resume.
+
+## Ownership evidence
+
 The audit's `review` array groups blocked rows by reason and evidence. It distinguishes open and closed payment or checkout records, settlement references and service history. For unresolved ownership it reports whether a past credential source exists, whether the recorded provider ID responds, and whether the same alias resolves to a different account. These extra reads do not change eligibility. An empty evidence source or a provider error remains a blocker.
 
 Use the standalone `--legacy-backup-audit=/absolute/private/backup-directory` mode to correlate ownership blockers with the installation's earlier SQL dumps and recorded fulfillment. The scanner supports plain SQL, gzip SQL, and SQL members in ZIP archives. SQL is parsed as data and never replayed. A recovered credential must match the exact historical invoice or manual subscription and still pass the live provider proof. The public JSON contains only grouped outcomes. A matching backup credential is evidence for review and this mode never inserts or updates a claim.
