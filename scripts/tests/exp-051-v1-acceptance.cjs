@@ -46,6 +46,15 @@ async function accountJourney(browser, origin, [width, dir, theme]) {
         assert.equal(byAction(trace, 'pending_payments').length, 3);
         assert.equal(trace.filter(request => request.method !== 'GET').length, 0);
         await capture(page, `account-${width}-${dir}-${theme}`);
+        await page.evaluate(async () => {
+            const {setToken} = await import('/v1.3.5/state.js?v=0.0.52');
+            setToken('replacement-exp051-fixture');
+        });
+        await pending.getByRole('button', {name: 'به‌روزرسانی فهرست پرداخت‌ها'}).press('Enter');
+        await pending.getByText('نشست تغییر کرده است. حساب را در نشست فعلی دوباره باز کنید.', {exact: true}).waitFor();
+        assert.equal(await row.count(), 0, 'Previous account rows are no longer presented');
+        assert.equal(byAction(trace, 'pending_payments').length, 3, 'A stale view does not read for the replacement account');
+        assert.equal(byAction(trace, 'user_info').length, 2);
     }, '#/account?payments=1', width);
 }
 

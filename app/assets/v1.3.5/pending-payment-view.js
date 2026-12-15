@@ -220,7 +220,8 @@ export function mountPendingPayments(section, initialResponse, readPending, isCu
     retry.addEventListener('click', async () => {
         if (reading || !section.isConnected) return;
         if (!isCurrent()) {
-            reloadAccount();
+            update(null);
+            status.textContent = 'نشست تغییر کرده است. حساب را در نشست فعلی دوباره باز کنید.';
             return;
         }
         reading = true;
