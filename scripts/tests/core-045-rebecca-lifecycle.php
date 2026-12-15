@@ -181,6 +181,18 @@ try {
     core043Check($result === 'retry' && count(core043Writes($fixture)) === 1 && core045Invoice($pdo, 'cleanup-1')['Status'] === 'active',
         'Cleanup holds local status during an uncertain delete. ' . $result);
     $fixture->set([$path => [404, '{"detail":"User not found"}']]);
+    // A changed journal identity must not permit provider access or local archival.
+    $savedJournal = core045Invoice($pdo, 'cleanup-1')['notifctions'];
+    $staleJournal = json_decode($savedJournal, true, flags: JSON_THROW_ON_ERROR);
+    $staleJournal['automatic_cleanup']['_rebecca']['actor'] = 'mismatched-fixture-actor';
+    $journalUpdate = $pdo->prepare("UPDATE invoice SET notifctions=? WHERE id_invoice='cleanup-1'");
+    $journalUpdate->execute([json_encode($staleJournal, JSON_THROW_ON_ERROR)]);
+    $callsBeforeRecovery = $fixture->calls();
+    $result = SubscriptionCleanup::process($pdo, $provider, core045Invoice($pdo, 'cleanup-1'), 'rebecca', $flags, $settings);
+    core043Check($result === 'skipped' && $fixture->calls() === $callsBeforeRecovery
+        && core045Invoice($pdo, 'cleanup-1')['Status'] === 'active',
+        'Cleanup refuses a mismatched recovery journal without any provider access.');
+    $journalUpdate->execute([$savedJournal]);
     $result = SubscriptionCleanup::process($pdo, $provider, core045Invoice($pdo, 'cleanup-1'), 'rebecca', $flags, $settings);
     core043Check($result === 'removeTime' && count(core043Writes($fixture)) === 1, 'Cleanup reconciles by ID and does not send a second DELETE. ' . $result);
 
