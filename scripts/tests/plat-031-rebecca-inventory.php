@@ -218,6 +218,13 @@ try {
     inventorySame([$manualReview[INVENTORY_LOCAL], $manualReview['1000000000000004']], ['recorded', 'conflict'], 'Manual and bot local associations cross-check');
     inventorySame(Inventory::localPage($pdo, 'other', 'invoice')['records'], [], 'Local review cannot cross panel scope');
     inventorySame(Inventory::localPage($pdo, 'main', 'all'), ['ok' => false, 'reason' => 'invalid_page'], 'No unscoped source');
+    $orders = Inventory::accountOrders($pdo, 'main', 'ربکای آزمایشی', INVENTORY_LOCAL);
+    inventorySame([$orders['more'], $orders['rows'][0]['reference'], $orders['rows'][0]['ledger']],
+        [false, '2000000000000001', ['basis' => 'active', 'settlement' => 'outstanding',
+            'booked' => '1200', 'paid' => '0', 'outstanding' => '1200']], 'Exact local account order shows its read-only balance');
+    inventorySame(Inventory::accountOrders($pdo, 'MAIN', 'ربکای آزمایشی', INVENTORY_LOCAL), ['rows' => [], 'more' => false],
+        'Account order page applies literal panel scope');
+    inventorySame(Inventory::accountOrders($pdo, 'main', 'ربکای آزمایشی', INVENTORY_LOCAL, 1)['rows'], [], 'Account order offset is bounded');
     inventorySame($fixture->calls(), [], 'Local reconciliation never calls the provider');
     inventorySame(count(Inventory::page($pdo, 'main', 25)['accounts']), 2, 'Last page has exact size');
     inventorySame(Inventory::page($pdo, 'main', 50)['accounts'], [], 'Out-of-range offset has valid empty result');

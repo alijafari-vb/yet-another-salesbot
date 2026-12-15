@@ -25,21 +25,27 @@ final class ManualSalesPeople
         . self::REFERENCES;
     private const DEBTORS = 'FROM admin_manual_order_debtor d LEFT JOIN admin_manual_sale m ON m.id=d.order_id '
         . self::REFERENCES;
+    private const ATTRIBUTION = "CASE
+        WHEN m.id IS NULL THEN 'orphan'
+        WHEN d.order_id IS NOT NULL AND NOT (d.subscription_id <=> m.subscription_id) THEN 'conflict'
+        WHEN (s.id IS NULL AND NOT (" . ManualSales::ARCHIVED_DELIVERY . ")) OR (d.order_id IS NOT NULL AND p.id IS NULL)
+            OR m.id NOT REGEXP '^[0-9a-f]{16}$' OR COALESCE(m.subscription_id,'') NOT REGEXP '^[0-9a-f]{16}$' THEN 'orphan'
+        WHEN d.order_id IS NULL THEN 'unassigned'
+        ELSE 'assigned' END";
     private const EVIDENCE = "CASE
         WHEN m.id IS NULL THEN 'orphan'
         WHEN m.state='deleted' THEN 'retired'
         WHEN m.state='failed' THEN 'failed'
         WHEN m.state<>'delivered' THEN 'uncertain'
-        WHEN d.order_id IS NOT NULL AND NOT (d.subscription_id <=> m.subscription_id) THEN 'conflict'
-        WHEN s.id IS NULL OR (d.order_id IS NOT NULL AND p.id IS NULL)
-            OR m.id NOT REGEXP '^[0-9a-f]{16}$' OR s.id NOT REGEXP '^[0-9a-f]{16}$' THEN 'orphan'
-        WHEN d.order_id IS NULL THEN 'unassigned'
-        ELSE 'assigned' END";
+        ELSE (" . self::ATTRIBUTION . ') END';
+    private const CURRENT_OWNER = ' LEFT JOIN admin_manual_subscription_person b ON b.subscription_id=s.id
+        LEFT JOIN admin_manual_person c ON c.id=b.person_id';
     private const ORDER_FIELDS = 'COALESCE(m.id,d.order_id) AS order_id, m.subscription_id AS source_subscription_id,
         s.id IS NOT NULL AS source_subscription_exists, d.subscription_id AS recorded_subscription_id,
-        d.person_id AS debtor_id, m.state, CAST(m.amount AS CHAR) AS amount,
+        CASE WHEN d.order_id IS NULL OR d.subscription_id=m.subscription_id THEN c.id END AS current_owner_id,
+        d.person_id AS debtor_id, m.state, m.order_kind, CAST(m.amount AS CHAR) AS amount,
         CAST(m.paid_at AS CHAR) AS paid_at, CAST(m.delivery_at AS CHAR) AS delivery_at,'
-        . ' (' . self::EVIDENCE . ') AS evidence';
+        . ' (' . self::EVIDENCE . ') AS evidence, (' . self::ATTRIBUTION . ') AS attribution';
 
     public static function install(PDO $pdo): void
     {
@@ -194,8 +200,9 @@ final class ManualSalesPeople
             CROSS JOIN admin_manual_subscription s CROSS JOIN admin_manual_sale m WHERE 1=0')->closeCursor();
     }
 
-    /** Bounded directory. Debt is positive outstanding active attribution to this person. */
-    public static function directoryLedger(PDO $pdo, string $search = '', string $status = 'all', int $offset = 0, int $limit = 25): array
+    /** Existing filters default to the active balance. The retained ledger can also drive the filter. */
+    public static function directoryLedger(PDO $pdo, string $search = '', string $status = 'all', int $offset = 0,
+        int $limit = 25, bool $includeArchived = false): array
     {
         self::validatePage($offset, $limit);
         if (!in_array($status, ['all', 'debtor', 'settled'], true)) {
@@ -209,26 +216,24 @@ final class ManualSalesPeople
             $people .= ' ORDER BY id LIMIT ? OFFSET ?';
             array_push($params, $limit, $offset);
         } else {
-            $balanceFilter = $status === 'debtor' ? 'WHERE active.outstanding > 0' : 'WHERE COALESCE(active.outstanding,0) = 0';
+            $balance = $includeArchived ? 'ledger_outstanding' : 'active_outstanding';
+            $balanceFilter = $status === 'debtor' ? "WHERE balances.$balance <> '0'" : "WHERE COALESCE(balances.$balance,'0') = '0'";
         }
-        $sql = "WITH people AS ($people), active AS (
-                SELECT d.person_id, COUNT(*) AS orders, SUM(m.amount) AS booked,
-                    SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount END) AS paid,
-                    SUM(CASE WHEN m.paid_at IS NULL THEN m.amount END) AS outstanding
+        $active = self::orderTotalsSql("m.state='delivered'", 'active');
+        $ledger = self::orderTotalsSql('1=1', 'ledger');
+        $sql = "WITH people AS ($people), balances AS (
+                SELECT d.person_id, $active, $ledger
                 FROM people p JOIN admin_manual_order_debtor d ON d.person_id=p.id
                 LEFT JOIN admin_manual_sale m ON m.id=d.order_id
                 LEFT JOIN admin_manual_subscription s ON s.id=m.subscription_id
-                WHERE (" . self::EVIDENCE . ")='assigned' GROUP BY d.person_id
+                WHERE " . ManualSales::BOOKED_DELIVERY . " AND (" . self::ATTRIBUTION . ")='assigned' GROUP BY d.person_id
             )
-            SELECT people.id, people.display_name, COALESCE(active.orders,0) AS active_orders,
-                CAST(COALESCE(active.booked,0) AS CHAR) AS active_booked,
-                CAST(COALESCE(active.paid,0) AS CHAR) AS active_paid,
-                CAST(COALESCE(active.outstanding,0) AS CHAR) AS active_outstanding
-            FROM people LEFT JOIN active ON active.person_id=people.id $balanceFilter ORDER BY people.id";
+            SELECT people.id, people.display_name, balances.*
+            FROM people LEFT JOIN balances ON balances.person_id=people.id $balanceFilter ORDER BY people.id";
         $rows = $status === 'all' ? self::statement($pdo, $sql, $params)->fetchAll(PDO::FETCH_ASSOC)
             : self::page($pdo, $sql, $params, $offset, $limit);
         return array_map(static fn (array $row): array => ['id' => $row['id'], 'display_name' => $row['display_name'],
-            'active' => self::totals($row, 'active')], $rows);
+            'active' => self::totals($row, 'active'), 'ledger' => self::totals($row, 'ledger')], $rows);
     }
 
     public static function subscriptions(PDO $pdo, string $personId, int $offset = 0, int $limit = 25, bool $includeDetails = false): array
@@ -241,25 +246,51 @@ final class ManualSalesPeople
             WHERE b.person_id=? ORDER BY b.subscription_id", [$personId], $offset, $limit);
     }
 
+    /** Page current subscriptions and historical debt references together without transferring attribution. */
+    public static function dossierSubscriptions(PDO $pdo, string $personId, int $offset = 0, int $limit = 25): array
+    {
+        self::validateId($personId);
+        self::validatePage($offset, $limit);
+        $ledger = self::orderTotalsSql(ManualSales::BOOKED_DELIVERY, 'ledger');
+        $attributed = self::orderTotalsSql(ManualSales::BOOKED_DELIVERY . " AND d.order_id IS NOT NULL
+            AND m.id REGEXP '^[0-9a-f]{16}$' AND (s.id IS NOT NULL OR (" . ManualSales::ARCHIVED_DELIVERY . '))', 'attributed');
+        $rows = self::statement($pdo, "WITH references_for_person AS (
+            SELECT subscription_id FROM admin_manual_subscription_person WHERE person_id=?
+            UNION SELECT subscription_id FROM admin_manual_order_debtor WHERE person_id=?
+        ), selected AS (SELECT subscription_id FROM references_for_person ORDER BY subscription_id LIMIT ? OFFSET ?)
+        SELECT selected.subscription_id, s.username, s.panel_name, s.provider_id, c.id AS current_owner_id,
+            s.id IS NOT NULL AS source_exists, $ledger, $attributed
+        FROM selected LEFT JOIN admin_manual_subscription s ON s.id=selected.subscription_id " . self::CURRENT_OWNER . "
+        LEFT JOIN admin_manual_sale m ON m.subscription_id=selected.subscription_id
+        LEFT JOIN admin_manual_order_debtor d ON d.order_id=m.id AND d.subscription_id=m.subscription_id AND d.person_id=?
+        GROUP BY selected.subscription_id, s.id, s.username, s.panel_name, s.provider_id, c.id ORDER BY selected.subscription_id",
+            [$personId, $personId, $limit, $offset, $personId])->fetchAll(PDO::FETCH_ASSOC);
+        return array_map(static fn (array $row): array => [
+            'subscription_id' => $row['subscription_id'], 'username' => $row['username'], 'panel_name' => $row['panel_name'],
+            'provider_id' => $row['provider_id'], 'current_owner_id' => $row['current_owner_id'],
+            'source_exists' => (bool) $row['source_exists'], 'is_current_owner' => $row['current_owner_id'] === $personId,
+            'ledger' => self::totals($row, 'ledger'), 'attributed' => self::totals($row, 'attributed'),
+        ], $rows);
+    }
+
     /** Null denotes an absent person. A present person starts with zero attributed active orders. */
     public static function dossier(PDO $pdo, string $personId, ?string $subscriptionId = null): ?array
     {
         [$filter, $params] = self::debtorFilter($personId, $subscriptionId);
         $limit = PHP_INT_MAX;
+        $active = self::orderTotalsSql("m.state='delivered'", 'active');
+        $ledger = self::orderTotalsSql('1=1', 'ledger');
         $row = self::statement($pdo, "SELECT person.id, person.display_name, CAST(person.created_at AS CHAR) AS created_at, ledger.*
             FROM admin_manual_person person CROSS JOIN (
-                SELECT COUNT(*) AS active_orders, COUNT(CASE WHEN m.amount>$limit THEN 1 END) AS settlement_review_orders,
-                    CAST(COALESCE(SUM(m.amount),0) AS CHAR) AS active_booked,
-                    CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount END),0) AS CHAR) AS active_paid,
-                    CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount END),0) AS CHAR) AS active_outstanding
-                " . self::DEBTORS . " WHERE $filter AND (" . self::EVIDENCE . ")='assigned'
+                SELECT $active, $ledger, COUNT(CASE WHEN m.state='delivered' AND m.amount>$limit THEN 1 END) AS settlement_review_orders
+                " . self::DEBTORS . " WHERE $filter AND " . ManualSales::BOOKED_DELIVERY . " AND (" . self::ATTRIBUTION . ")='assigned'
             ) ledger WHERE person.id=?", [...$params, $personId])->fetch(PDO::FETCH_ASSOC);
         if ($row === false) {
             return null;
         }
         return ['id' => $row['id'], 'display_name' => $row['display_name'], 'created_at' => $row['created_at'],
             'settlement_review_orders' => (int) $row['settlement_review_orders'],
-            'active' => self::totals($row, 'active')];
+            'active' => self::totals($row, 'active'), 'ledger' => self::totals($row, 'ledger')];
     }
 
     /** Page through historical debtor records, including retired and unresolved evidence. */
@@ -267,16 +298,35 @@ final class ManualSalesPeople
         PDO $pdo, string $personId, ?string $subscriptionId = null, int $offset = 0, int $limit = 25
     ): array {
         [$filter, $params] = self::debtorFilter($personId, $subscriptionId);
-        return self::page($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS . " WHERE $filter ORDER BY d.order_id",
+        $rows = self::page($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS . self::CURRENT_OWNER . " WHERE $filter ORDER BY d.order_id",
             $params, $offset, $limit);
+        return array_map(static fn (array $row): array => $row + ['ledger' => ManualSales::orderLedger($row)], $rows);
     }
 
     public static function dossierOrder(PDO $pdo, string $personId, string $orderId): ?array
     {
         self::validateId($personId);
         self::validateId($orderId);
-        return self::statement($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS
-            . ' WHERE d.person_id=? AND d.order_id=?', [$personId, $orderId])->fetch(PDO::FETCH_ASSOC) ?: null;
+        $row = self::statement($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::DEBTORS . self::CURRENT_OWNER
+            . ' WHERE d.person_id=? AND d.order_id=?', [$personId, $orderId])->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : $row + ['ledger' => ManualSales::orderLedger($row)];
+    }
+
+    /** Receipt and price events remain attached to the exact historical order. */
+    public static function dossierOrderHistory(PDO $pdo, string $personId, string $orderId, int $page = 0): ?array
+    {
+        $order = self::dossierOrder($pdo, $personId, $orderId);
+        if ($order === null) {
+            return null;
+        }
+        $events = ManualSales::history($pdo, $orderId, $page);
+        $rows = array_slice($events, 0, 8);
+        foreach ($rows as &$event) {
+            foreach (['amount', 'old_amount', 'new_amount'] as $field) {
+                $event[$field] = $event[$field] === null ? null : (string) $event[$field];
+            }
+        }
+        return ['order' => $order, 'events' => $rows, 'more' => count($events) > 8];
     }
 
     /** Display evidence for an exact proposed assignment. The writer rechecks identity under lock. */
@@ -305,6 +355,7 @@ final class ManualSalesPeople
             c.id AS current_id, c.display_name AS current_name, b.person_id IS NOT NULL AS has_current,
             EXISTS (SELECT 1 FROM admin_manual_sale active WHERE active.subscription_id=s.id AND active.state='delivered') AS has_delivered,
             m.id AS order_id, m.state, CAST(m.amount AS CHAR) AS amount, CAST(m.paid_at AS CHAR) AS paid_at,
+            CAST(m.delivery_at AS CHAR) AS delivery_at,
             CASE WHEN m.id IS NULL THEN NULL
                 WHEN m.state='deleted' THEN 'retired'
                 WHEN m.state<>'delivered' THEN 'unresolved'
@@ -320,7 +371,11 @@ final class ManualSalesPeople
             LEFT JOIN admin_manual_person debtor ON debtor.id=d.person_id
             WHERE s.id=? LIMIT 2", [$orderId, $subscriptionId])->fetchAll(PDO::FETCH_ASSOC);
         if (count($rows) > 1) throw new RuntimeException('manual_person_ambiguous_evidence');
-        return $rows[0] ?? null;
+        $record = $rows[0] ?? null;
+        if (($record['order_id'] ?? null) !== null) {
+            $record['ledger'] = ManualSales::orderLedger($record);
+        }
+        return $record;
     }
 
     /** Use the installed schema contract before granting the integrated binding actions. */
@@ -350,26 +405,35 @@ final class ManualSalesPeople
         $active = self::totalsSql('is_delivered', 'active');
         $assigned = self::totalsSql("is_delivered AND binding_status='assigned'", 'assigned');
         $unassigned = self::totalsSql("is_delivered AND binding_status<>'assigned'", 'unassigned');
+        $ledger = self::totalsSql('is_delivered OR is_archived', 'ledger');
+        $archived = self::totalsSql('is_archived', 'archived');
+        $attributed = self::totalsSql("(is_delivered OR is_archived) AND attribution='assigned'", 'ledger_assigned');
+        $unresolved = self::totalsSql("(is_delivered OR is_archived) AND attribution<>'assigned'", 'ledger_unassigned');
         $statuses = ['assigned', 'unassigned', 'orphan', 'conflict', 'retired', 'uncertain', 'failed'];
         $counts = implode(', ', array_map(
             static fn (string $status): string => "COALESCE(SUM(CASE WHEN binding_status='$status' THEN order_count END),0) AS `$status`",
             $statuses
         ));
-        $row = self::statement($pdo, "SELECT $active, $assigned, $unassigned, $counts,
+        $row = self::statement($pdo, "SELECT $active, $assigned, $unassigned, $ledger, $archived, $attributed, $unresolved, $counts,
             (SELECT COUNT(*) FROM admin_manual_order_debtor d LEFT JOIN admin_manual_sale m ON m.id=d.order_id
                 WHERE m.id IS NULL) AS missing_order_bindings,
             (SELECT COUNT(*) FROM admin_manual_subscription_person b
                 LEFT JOIN admin_manual_subscription s ON s.id=b.subscription_id WHERE s.id IS NULL) AS missing_subscription_bindings
-            FROM (SELECT m.state='delivered' AS is_delivered, (" . self::EVIDENCE . ") AS binding_status,
+            FROM (SELECT m.state='delivered' AS is_delivered, (" . ManualSales::ARCHIVED_DELIVERY . ") AS is_archived,
+                (" . self::EVIDENCE . ") AS binding_status, (" . self::ATTRIBUTION . ") AS attribution,
                 COUNT(*) AS order_count, SUM(m.amount) AS booked,
                 SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount END) AS paid,
                 SUM(CASE WHEN m.paid_at IS NULL THEN m.amount END) AS outstanding
-                " . self::SALES . ' GROUP BY is_delivered, binding_status) evidence_groups')
+                " . self::SALES . ' GROUP BY is_delivered, is_archived, binding_status, attribution) evidence_groups')
             ->fetch(PDO::FETCH_ASSOC);
         return [
             'active' => self::totals($row, 'active'),
             'assigned' => self::totals($row, 'assigned'),
             'unassigned' => self::totals($row, 'unassigned'),
+            'ledger' => self::totals($row, 'ledger'),
+            'archived' => self::totals($row, 'archived'),
+            'ledger_assigned' => self::totals($row, 'ledger_assigned'),
+            'ledger_unassigned' => self::totals($row, 'ledger_unassigned'),
             'evidence' => array_map('intval', array_intersect_key($row, array_flip($statuses))),
             'missing_order_bindings' => (int) $row['missing_order_bindings'],
             'missing_subscription_bindings' => (int) $row['missing_subscription_bindings'],
@@ -382,8 +446,9 @@ final class ManualSalesPeople
         if (!in_array($evidence, ['unassigned', 'orphan', 'conflict', 'retired', 'uncertain', 'failed'], true)) {
             throw new InvalidArgumentException('manual_person_invalid_evidence');
         }
-        return self::page($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::SALES . ' WHERE (' . self::EVIDENCE
+        $rows = self::page($pdo, 'SELECT ' . self::ORDER_FIELDS . ' ' . self::SALES . self::CURRENT_OWNER . ' WHERE (' . self::EVIDENCE
             . ')=? ORDER BY m.id', [$evidence], $offset, $limit);
+        return array_map(static fn (array $row): array => $row + ['ledger' => ManualSales::orderLedger($row)], $rows);
     }
 
     /** Bindings can survive physical loss of a source row as review evidence. */
@@ -414,8 +479,16 @@ final class ManualSalesPeople
 
     private static function totals(array $row, string $prefix): array
     {
-        return ['orders' => (int) $row[$prefix . '_orders'], 'booked' => $row[$prefix . '_booked'],
-            'paid' => $row[$prefix . '_paid'], 'outstanding' => $row[$prefix . '_outstanding']];
+        return ['orders' => (int) ($row[$prefix . '_orders'] ?? 0), 'booked' => $row[$prefix . '_booked'] ?? '0',
+            'paid' => $row[$prefix . '_paid'] ?? '0', 'outstanding' => $row[$prefix . '_outstanding'] ?? '0'];
+    }
+
+    private static function orderTotalsSql(string $condition, string $prefix): string
+    {
+        return "COUNT(CASE WHEN $condition THEN m.id END) AS {$prefix}_orders,
+            CAST(COALESCE(SUM(CASE WHEN $condition THEN m.amount END),0) AS CHAR) AS {$prefix}_booked,
+            CAST(COALESCE(SUM(CASE WHEN ($condition) AND m.paid_at IS NOT NULL THEN m.amount END),0) AS CHAR) AS {$prefix}_paid,
+            CAST(COALESCE(SUM(CASE WHEN ($condition) AND m.paid_at IS NULL THEN m.amount END),0) AS CHAR) AS {$prefix}_outstanding";
     }
 
     private static function lockSubscription(PDO $pdo, string $id, ?array $preview): void

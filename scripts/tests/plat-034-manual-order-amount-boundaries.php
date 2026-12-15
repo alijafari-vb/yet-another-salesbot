@@ -98,6 +98,15 @@ workspaceCheck($snapshot() === $before, 'Rejected requests leave order, audit, p
 $history = ManualSales::history($pdo, $unsignedOrder);
 workspaceCheck(array_map('strval', array_column($history, 'amount')) === ['-' . $unsigned, $unsigned, $signed],
     'Historical price deltas and retained receipt read without signed wraparound');
+$detail = People::dossierOrderHistory($pdo, $debtor, $unsignedOrder);
+workspaceCheck(array_column($detail['events'], 'amount') === ['-' . $unsigned, $unsigned, $signed]
+    && $detail['order']['ledger']['paid'] === $unsigned && People::dossierOrderHistory($pdo, $owner, $unsignedOrder) === null,
+    'Exact decimal history and paid balance are scoped to the historical debtor');
+$outstanding = array_column(ManualSales::subscriptionOrders($pdo, MANUAL_KNOWN, filter: 'outstanding')['rows'], 'ledger', 'id');
+workspaceCheck($outstanding[$aboveOrder]['outstanding'] === $above && $outstanding[$signedOrder]['outstanding'] === $signed
+    && !isset($outstanding[$zero]) && !isset($outstanding[$unsignedOrder]), 'Outstanding filter retains full decimal amounts and excludes zero and paid orders');
+workspaceCheck(ManualSales::orderLedger(['state' => 'delivered', 'amount' => '18446744073709551616'])['basis'] === 'unverified',
+    'Read projection fails closed for an amount beyond the recorded unsigned range');
 $dossier = People::dossier($pdo, $debtor);
 workspaceCheck(ManualSales::recordedPayment(ManualSales::find($pdo, $unsignedOrder)) === 'دریافت ثبت‌شده'
     && !ManualSales::shouldRecordInitialReceipt(ManualSales::find($pdo, $unsignedOrder)),
