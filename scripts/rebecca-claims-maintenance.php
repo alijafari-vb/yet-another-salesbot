@@ -168,18 +168,21 @@ function claimMaintenance(PDO $pdo, string $schema, bool $apply): array
 
 if (array_slice($argv, 1) === ['--help']) {
     fwrite(STDOUT, "Usage: php scripts/rebecca-claims-maintenance.php --expected-schema=NAME [--apply | --legacy-plan | --legacy-apply=DIGEST]\n"
+        . "       php scripts/rebecca-claims-maintenance.php --legacy-audit\n"
         . "Default: read-only plan, including unresolved claim and rename counts.\n"
         . "Apply creates the missing optional Rebecca claim ledger with a compatible installed lease. Pause writers and schema changes first.\n"
         . "Legacy plan reads existing associations and verifies Rebecca by ID. Legacy apply requires a matching plan and paused app, cron and panel writers.\n"
+        . "Legacy audit selects the configured database and reports aggregate coverage and blockers without a digest.\n"
         . "Exit codes: 0 plan/applied/unchanged, 2 arguments/config mismatch, 3 incompatible schema, 4 operational error.\n");
     exit(0);
 }
 
 $schema = null;
 $apply = false;
-$legacy = false;
+$audit = array_slice($argv, 1) === ['--legacy-audit'];
+$legacy = $audit;
 $digest = null;
-foreach (array_slice($argv, 1) as $argument) {
+foreach ($audit ? [] : array_slice($argv, 1) as $argument) {
     if (!$apply && !$legacy && $argument === '--apply') {
         $apply = true;
     } elseif (!$apply && !$legacy && $argument === '--legacy-plan') {
@@ -193,13 +196,19 @@ foreach (array_slice($argv, 1) as $argument) {
         claimMaintenanceExit(['status' => 'invalid_arguments'], 2);
     }
 }
-if ($schema === null || !preg_match('/\A[A-Za-z0-9_$-]{1,64}\z/', $schema)) {
+if (!$audit && ($schema === null || !preg_match('/\A[A-Za-z0-9_$-]{1,64}\z/', $schema))) {
     claimMaintenanceExit(['status' => 'expected_schema_required'], 2);
 }
 
 $root = dirname(__DIR__);
 try {
     $config = claimInstallationConfig($root . '/config.php');
+    if ($audit) {
+        $schema = $config['$dbname'];
+        if (!preg_match('/\A[A-Za-z0-9_$-]{1,64}\z/', $schema)) {
+            claimMaintenanceExit(['status' => 'expected_schema_required'], 2);
+        }
+    }
 } catch (InvalidArgumentException $error) {
     claimMaintenanceExit(['status' => $error->getMessage()], 2);
 } catch (ParseError) {
@@ -234,6 +243,15 @@ try {
         require_once __DIR__ . '/rebecca-legacy-claims.php';
     }
     $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest) : claimMaintenance($pdo, $schema, $apply);
+    if ($audit) {
+        $observed = in_array($report['status'], ['ready', 'covered', 'blocked'], true);
+        claimMaintenanceExit([
+            'migratable' => $observed ? $report['outcomes']['ready'] : null,
+            'already_confirmed' => $observed ? $report['outcomes']['confirmed'] : null,
+            'historical' => $observed ? $report['outcomes']['historical'] : null,
+            'blocked_reasons' => (object) ($observed ? $report['reasons'] : [$report['status'] => 1]),
+        ], $observed ? 0 : 3);
+    }
     claimMaintenanceExit($report, match ($report['status']) {
         'plan', 'applied', 'unchanged', 'covered' => 0,
         'ready' => 5, // The rehearsal is ready to apply, but the live claim coverage gate is still closed.

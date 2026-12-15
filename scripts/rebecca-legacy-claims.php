@@ -80,7 +80,10 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
             } catch (InvalidArgumentException $error) {
                 $code = $error->getMessage();
                 $block(in_array($code, ['pending_operation', 'historical_identity_conflict', 'existing_claim_conflict',
-                    'provider_identity_unverified', 'historical_credential_missing', 'historical_credential_conflict', 'historical_creation_unverified',
+                    'provider_identity_unverified', 'provider_account_not_found', 'provider_read_denied',
+                    'provider_read_failed', 'provider_account_name_mismatch', 'provider_account_id_mismatch',
+                    'provider_account_status_unverified', 'historical_credential_missing', 'historical_credential_conflict',
+                    'historical_creation_unverified',
                     'provider_snapshot_incomplete', 'rebecca_claim_local_conflict', 'rebecca_claim_invalid_intent'], true)
                     ? $code : 'local_operation_or_identity_conflict');
                 return;
@@ -130,13 +133,19 @@ function legacyClaimMigration(PDO $pdo, string $schema, ?string $expectedDigest)
                 if ($row['Service_location'] !== $panel['name_panel']) {
                     $block('panel_binding_unverified');
                 } elseif (!(int) $row['migration_visible']) {
-                    if (in_array($row['Status'], ['removebyadmin', 'removedbyadmin', 'removebyuser', 'refunded', 'Unsuccessful'], true)
+                    // The cleanup worker records these terminal states after confirming removal.
+                    if (in_array($row['Status'], ['removebyadmin', 'removedbyadmin', 'removebyuser',
+                        'refunded', 'Unsuccessful', 'removeTime', 'removevolume'], true)
                         && empty($row['source_panel_code']) && !SubscriptionInvoice::hasOpenTransfer($pdo, $row['id_invoice'])
                         && SubscriptionInvoice::stagedPending($pdo, $row) === null
                         && SubscriptionInvoice::pendingMutation($pdo, $row) === null) {
                         $report['outcomes']['historical']++;
                     } else {
-                        $block('invoice_status_requires_review');
+                        $status = strtolower((string) $row['Status']);
+                        $known = ['unpaid', 'wallet_pending', 'processing', 'manual_review', 'pending',
+                            'removed', 'deleted', 'cancel', 'removebyadmin', 'removedbyadmin', 'removebyuser',
+                            'refunded', 'unsuccessful', 'removetime', 'removevolume'];
+                        $block('invoice_status_requires_review_' . (in_array($status, $known, true) ? $status : 'other'));
                     }
                 } else {
                     $observe($claims, (string) $panel['id'], Claims::INVOICE, $row);

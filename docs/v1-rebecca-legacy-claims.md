@@ -8,6 +8,8 @@ V1 selects the ownership path when the optional ledger exists. The original CLI'
 
 Run the legacy plan mode of `scripts/rebecca-claims-maintenance.php` from the exact candidate staged privately on the host. Its configuration must select the intended installation schema. The command uses a read-only SQL transaction and authenticated loopback Rebecca GETs. Its JSON reports counts and machine-readable reasons. Keep the staged application private and share only the aggregate JSON.
 
+Use the standalone `--legacy-audit` mode for aggregate triage without a migration digest. It selects the database from the installation configuration and reports migration candidates, previously confirmed claims, historical rows and blocker counts. Completed Cron removals (`removeTime` and `removevolume`) enter the historical count only when pending-operation checks pass. Other non-service invoice states remain blocked and are counted by known status. A typed account absence, an access denial and a different account identity are distinct blockers.
+
 - `ready` (exit 5) means a nonempty migration batch passed its checks. The aggregate response contains a digest of the observations. Customer-facing coverage still requires the batch.
 - `covered` (exit 0) means the observed eligible rows already have verified claims. Confirm the counts against the actual installation inventory and investigate any difference before activation.
 - `blocked`, `incompatible`, or failed execution means the candidate stays on hold. Investigate the original rows in the installation. Do not repair them from an aggregate count.

@@ -719,9 +719,14 @@ final class RebeccaAccountClaims
         $inferredId = $id === null;
         if ($inferredId) {
             $lookup = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
+            if (($failure = self::legacyReadFailure($lookup)) !== null) {
+                throw new InvalidArgumentException($failure);
+            }
             $body = $lookup['body'];
-            $id = $lookup['code'] === 200 && ($body->username ?? null) === $name
-                ? Rebecca::canonicalUserId($body->id ?? null) : null;
+            if (($body->username ?? null) !== $name) {
+                throw new InvalidArgumentException('provider_account_name_mismatch');
+            }
+            $id = Rebecca::canonicalUserId($body->id ?? null);
             if ($id === null) {
                 throw new InvalidArgumentException('provider_identity_unverified');
             }
@@ -757,9 +762,9 @@ final class RebeccaAccountClaims
 
     private function legacyLiveAccount(string $id, string $name, bool $invoice): array
     {
-        $live = $this->readId($id, $name, timeout: 4);
+        $live = $this->readId($id, $name, timeout: 4, failure: $failure);
         if ($live === null) {
-            throw new InvalidArgumentException('provider_identity_unverified');
+            throw new InvalidArgumentException($failure ?? 'provider_identity_unverified');
         }
         if ($invoice && (!array_key_exists('expire', $live) || !array_key_exists('data_limit', $live)
             || !is_int($live['used_traffic'] ?? null) || $live['used_traffic'] < 0
@@ -1118,18 +1123,33 @@ final class RebeccaAccountClaims
         return $remote;
     }
 
-    private function readId(string $id, string $name, ?int $timeout = null): ?array
+    private function readId(string $id, string $name, ?int $timeout = null, ?string &$failure = null): ?array
     {
         if (Rebecca::canonicalUserId($id) !== $id) {
             return null;
         }
         $response = $this->request('GET', '/api/users/by-id/' . $id, timeout: $timeout);
         $body = $response['body'];
-        if ($response['code'] !== 200 || Rebecca::canonicalUserId($body->id ?? null) !== $id || ($body->username ?? null) !== $name
-            || !in_array($body->status ?? null, ['active','disabled','expired','limited','on_hold'], true)) {
+        $failure = self::legacyReadFailure($response) ?? match (true) {
+            Rebecca::canonicalUserId($body->id ?? null) !== $id => 'provider_account_id_mismatch',
+            ($body->username ?? null) !== $name => 'provider_account_name_mismatch',
+            !in_array($body->status ?? null, ['active','disabled','expired','limited','on_hold'], true) => 'provider_account_status_unverified',
+            default => null,
+        };
+        if ($failure !== null) {
             return null;
         }
         return json_decode($response['json'], true);
+    }
+
+    private static function legacyReadFailure(array $reply): ?string
+    {
+        return match (true) {
+            $reply['code'] === 200 => null,
+            self::isAbsence($reply) => 'provider_account_not_found',
+            in_array($reply['code'], [401, 403], true) => 'provider_read_denied',
+            default => 'provider_read_failed',
+        };
     }
 
     private function request(string $method, string $path, ?array $payload = null, ?int $timeout = null): array

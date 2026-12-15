@@ -36,8 +36,9 @@ try {
         $config .= '$' . $var . ' = ' . var_export($db[$key], true) . ";\n";
     }
     file_put_contents("$stage/config.php", $config);
-    $run = static function (string $mode, int $exit, string $status) use ($stage): array {
-        $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", '--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode],
+    $run = static function (string $mode, int $exit, ?string $status = null) use ($stage): array {
+        $args = $mode === '--legacy-audit' ? [$mode] : ['--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode];
+        $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", ...$args],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
         requireFixture(is_resource($proc), 'Could not launch the maintenance fixture.');
         $out = stream_get_contents($pipes[1]);
@@ -46,7 +47,7 @@ try {
         fclose($pipes[2]);
         $result = proc_close($proc);
         $report = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
-        requireFixture($result === $exit && $report['status'] === $status,
+        requireFixture($result === $exit && ($report['status'] ?? null) === $status,
             'Unexpected maintenance status: ' . $out . ' stderr: ' . $errors);
         requireFixture(!str_contains($out, 'fixture-only') && !str_contains($out, 'invoice-legacy')
             && !str_contains($out, 'http') && !str_contains($out, '9007199254740993'), 'Report leaked private evidence.');
@@ -63,6 +64,8 @@ try {
     $save->execute(['B-legacy', 'second-legacy', 'disabledn', json_encode(['panel_user_id' => '44',
         'subscription_url' => "https://sub.example.test/custom/prefix/$b"], JSON_THROW_ON_ERROR)]);
     $save->execute(['C-retired', 'history-only', 'removebyadmin', '']);
+    $save->execute(['D-cleaned', 'time-cleaned', 'removeTime', '']);
+    $save->execute(['E-cleaned', 'volume-cleaned', 'removevolume', '']);
     core043Seed($pdo, '1111111111111111', '45', 'manual-legacy');
     $pdo->prepare("UPDATE admin_manual_subscription SET panel_code='legacy',panel_name='Legacy Rebecca',link=? WHERE id='1111111111111111'")
         ->execute(["https://sub.example.test/custom/$c"]);
@@ -95,8 +98,11 @@ try {
     }
 
     $plan = $run('--legacy-plan', 5, 'ready');
-    requireFixture($plan['outcomes'] === ['confirmed' => 0, 'ready' => 3, 'historical' => 1, 'blocked' => 0]
-        && $plan['total'] === ['invoice' => 3, 'manual' => 1, 'linked_manual' => 1], 'Incorrect historical partition.');
+    requireFixture($plan['outcomes'] === ['confirmed' => 0, 'ready' => 3, 'historical' => 3, 'blocked' => 0]
+        && $plan['total'] === ['invoice' => 5, 'manual' => 1, 'linked_manual' => 1], 'Incorrect historical partition.');
+    requireFixture($run('--legacy-audit', 0) === ['migratable' => 3, 'already_confirmed' => 0, 'historical' => 3,
+        'blocked_reasons' => []], 'Audit must expose only aggregate evidence.');
+    $run('--legacy-audit --apply', 2, 'invalid_arguments');
     requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [] && $snapshot('invoice', 'id_invoice') === $openingInvoices,
         'Read-only plan changed installed rows.');
     $run('--legacy-apply=' . str_repeat('0', 64), 3, 'plan_changed');
@@ -144,6 +150,11 @@ try {
     $blocked = $run('--legacy-plan', 3, 'blocked');
     requireFixture($blocked['reasons'] === ['historical_credential_missing' => 1] && !isset($blocked['digest']),
         'Name or cached ID alone must not qualify as historical proof.');
+    $save->execute(['Y-processing', 'processing-only', 'processing', '']);
+    $fixture->set(array_replace($routes, ['/api/users/by-id/44' => [404, '{"detail":"User not found"}']]));
+    requireFixture($run('--legacy-audit', 0) === ['migratable' => 0, 'already_confirmed' => 2, 'historical' => 3,
+        'blocked_reasons' => ['historical_credential_missing' => 1, 'invoice_status_requires_review_processing' => 1,
+            'provider_account_not_found' => 1]], 'Audit must distinguish a pending invoice from a missing provider identity.');
     requireFixture(array_filter($fixture->calls(), static fn (array $call): bool => $call[0] !== 'GET'
         || $call[1] === '/api/user/name-only') === [], 'Migration used an unexpected Rebecca call.');
     echo "Legacy Rebecca migration passed.\n";
