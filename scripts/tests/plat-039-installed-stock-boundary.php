@@ -271,6 +271,15 @@ try {
     echo 'PLAT-039 after-checkout drift observation ' . json_encode(['checkout_status' => $checkoutStatus,
         'worker' => $outcome], JSON_THROW_ON_ERROR) . "\n";
     $pdo->exec("UPDATE marzban_panel SET national_net_status='on_national_net' WHERE id=2");
+    $stockFixture = $pdo->prepare("INSERT INTO nm_config_stock (id,codepanel,codeproduct,tier,content) VALUES
+        (?,'legacy','fixture-plan',?,?)");
+    // Imported empty content may sort ahead of a usable row on a shelf.
+    $stockFixture->execute([900, '10-10', " \t\n "]);
+    $shelf = $pdo->prepare("INSERT INTO nm_stock_shelves (name,stock_codepanel,codeproduct,status) VALUES ('Fixture shelf','legacy','fixture-plan','active')");
+    $shelf->execute();
+    $pdo->prepare('UPDATE nm_config_stock SET shelf_id=? WHERE id=900')->execute([$pdo->lastInsertId()]);
+    $stockFixture->execute([901, '50-60', 'https://fixture.invalid/another-tier']);
+    core043Check(Inventory::nmStockHasAvailableForProduct($runtime, $legacy, PLAT039_PRODUCT), 'Usable inventory is visible alongside unsuitable rows.');
     if ($mode === '--checkout-race-evidence') {
         return;
     }
@@ -344,6 +353,8 @@ try {
     core043Check($again['notices'] === 0 && plat039Effects($pdo) === $before, 'Uncertain replay has no stock, wallet or notification effect.');
 
     plat039Paid($pdo, 'empty-stock', 'invoice-empty-stock', $legacy);
+    core043Check(!Inventory::nmStockHasAvailableForProduct($runtime, $legacy, PLAT039_PRODUCT),
+        'A different volume tier and an unfinished import do not advertise availability.');
     $refund = plat039Worker($login, 'paid', 'empty-stock');
     core043Check($refund['result']['status'] === 'refunded' && $refund['ddl'] === 0,
         'An installed but empty pool returns the existing single known refund.');
@@ -353,6 +364,8 @@ try {
     $ledger = $pdo->query("SELECT direction, CAST(amount AS CHAR), id_order FROM wallet_ledger ORDER BY id")->fetchAll(PDO::FETCH_NUM);
     core043Check($ledger === [['debit', '300', 'paid-success'], ['credit', '1300', 'empty-stock']],
         'Exactly one mixed wallet debit and one legacy empty-pool credit retain their original order IDs.');
+    core043Check($pdo->query('SELECT status FROM nm_config_stock WHERE id IN (900,901) ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)
+        === ['active', 'active'], 'Unsuitable rows stay in inventory without a reservation effect.');
     printf("PLAT-039 passed: paid %.3f ms / %d reads / %d writes completed, %.3f ms / %d reads / %d writes partial, 1 debit, 1 credit, 0 provider calls\n",
         $success['ms'], $success['reads'], $success['writes'], $partial['ms'], $partial['reads'], $partial['writes']);
 } finally {

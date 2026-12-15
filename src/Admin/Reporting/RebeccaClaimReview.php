@@ -44,9 +44,10 @@ final class RebeccaClaimReview
 
     public static function page(
         PDO $pdo, string $code, int $offset = 0, string $status = 'all', ?string $account = null,
-        string $kind = 'manual', ?string $reference = null
+        string $kind = 'manual', ?string $reference = null, int $orderOffset = 0
     ): array {
         if ($offset < 0 || $offset > Rebecca::INVENTORY_MAX_OFFSET || ($status !== 'all' && !isset(self::STATES[$status]))
+            || $orderOffset < 0 || $orderOffset > Rebecca::INVENTORY_MAX_OFFSET || ($orderOffset !== 0 && $account === null)
             || ($account !== null && Rebecca::canonicalUserId($account) !== $account) || !in_array($kind, ['manual', 'invoice'], true)
             || ($reference !== null && (!RebeccaInventory::reviewReference($reference) || $account !== null
                 || ($kind === 'manual' && !ManualSales::validId($reference))))) {
@@ -120,7 +121,7 @@ final class RebeccaClaimReview
                 $people = self::people($pdo, $order['subscription_id'], $order['reference'], $order['recorded_subscription']);
             }
         } elseif ($account !== null) {
-            $review = self::reviewAccount($pdo, $panel, $account, $rows, $localAccount, $markers);
+            $review = self::reviewAccount($pdo, $panel, $account, $rows, $localAccount, $markers, $orderOffset);
             if ($selectedSub !== null && $review['state'] === 'observed') {
                 $people = self::people($pdo, $selectedSub);
             }
@@ -267,7 +268,7 @@ final class RebeccaClaimReview
             'effects' => self::effects($pdo, $panel, $sub, $invoice, $id, $manual, $order['order_kind'] ?? null)];
     }
 
-    private static function reviewAccount(PDO $pdo, array $panel, string $id, array $rows, array $local, array $markers): array
+    private static function reviewAccount(PDO $pdo, array $panel, string $id, array $rows, array $local, array $markers, int $orderOffset): array
     {
         $state = match (true) {
             $local['classification'] === 'conflict' || count($rows) > 1
@@ -283,7 +284,7 @@ final class RebeccaClaimReview
         $links = $invoice === null || !RebeccaInventory::reviewReference($invoice) ? []
             : ['بازبینی سفارش ثبت‌شدهٔ ربات' => RebeccaInventory::reviewUrl($code, 'invoice', $invoice)];
         return ['state' => $state, 'provider_id' => $id, 'local_links' => $links, 'subscription' => $sub, 'invoice' => $invoice,
-            'orders' => $sub === null ? null : RebeccaInventory::accountOrders($pdo, $code, $panel['name_panel'], $sub),
+            'orders' => $sub === null ? null : RebeccaInventory::accountOrders($pdo, $code, $panel['name_panel'], $sub, $orderOffset),
             'marker' => RebeccaInventoryAdoption::provenance($markers, $sub, $code, $id),
             'effects' => $sub === null && $invoice === null ? [] : self::effects($pdo, $panel, $sub, $invoice, $id)];
     }
