@@ -170,6 +170,7 @@ if (array_slice($argv, 1) === ['--help']) {
     fwrite(STDOUT, "Usage: php scripts/rebecca-claims-maintenance.php --expected-schema=NAME [--apply | --legacy-plan | --legacy-apply=DIGEST]\n"
         . "       php scripts/rebecca-claims-maintenance.php --legacy-audit\n"
         . "       php scripts/rebecca-claims-maintenance.php --legacy-backup-audit=/absolute/private/backup-directory\n"
+        . "       php scripts/rebecca-claims-maintenance.php --legacy-manual-delivery-audit[=/absolute/private/backup-directory]\n"
         . "Default: read-only plan, including unresolved claim and rename counts.\n"
         . "Apply creates the missing optional Rebecca claim ledger with a compatible installed lease. Pause writers and schema changes first.\n"
         . "Legacy plan reads existing associations and verifies Rebecca by ID. Legacy apply requires a matching plan and paused app, cron and panel writers.\n"
@@ -181,9 +182,12 @@ if (array_slice($argv, 1) === ['--help']) {
 $schema = null;
 $apply = false;
 $arguments = array_slice($argv, 1);
+$manualBackup = count($arguments) === 1 && str_starts_with($arguments[0], '--legacy-manual-delivery-audit=/')
+    ? substr($arguments[0], strlen('--legacy-manual-delivery-audit=')) : null;
+$manualDeliveryAudit = $arguments === ['--legacy-manual-delivery-audit'] || $manualBackup !== null;
 $backupDirectory = count($arguments) === 1 && str_starts_with($arguments[0], '--legacy-backup-audit=/')
     ? substr($arguments[0], strlen('--legacy-backup-audit=')) : null;
-$audit = $arguments === ['--legacy-audit'] || $backupDirectory !== null;
+$audit = $arguments === ['--legacy-audit'] || $backupDirectory !== null || $manualDeliveryAudit;
 $legacy = $audit;
 $digest = null;
 foreach ($audit ? [] : array_slice($argv, 1) as $argument) {
@@ -239,6 +243,15 @@ try {
         claimMaintenanceExit(['status' => 'connected_schema_mismatch'], 2);
     }
     $pdo->exec('SET SESSION lock_wait_timeout = 5, innodb_lock_wait_timeout = 5');
+
+    if ($manualDeliveryAudit) {
+        require_once $root . '/src/bootstrap.php';
+        require_once __DIR__ . '/rebecca-legacy-manual-diagnostic.php';
+        if ($manualBackup !== null) {
+            require_once __DIR__ . '/rebecca-legacy-backup.php';
+        }
+        claimMaintenanceExit(legacyManualDeliveryAudit($pdo, $schema, $manualBackup), 0);
+    }
 
     $rxInstallerSchemaOnly = true;
     require $root . '/table.php';

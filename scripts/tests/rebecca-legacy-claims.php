@@ -24,7 +24,8 @@ try {
     $install = migrate($stage, $db);
     requireFixture($install['ok'] && $install['exit'] === 0, 'Legacy fixture schema installation failed: ' . $install['message']);
     requireFixture(mkdir($stage . '/scripts', 0700), 'Could not stage the maintenance scripts.');
-    foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php', 'rebecca-legacy-backup.php'] as $file) {
+    foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php', 'rebecca-legacy-backup.php',
+        'rebecca-legacy-manual-diagnostic.php'] as $file) {
         copyFixture("$root/scripts/$file", "$stage/scripts/$file");
     }
     $pdo->prepare("INSERT INTO marzban_panel (code_panel,name_panel,type,status,url_panel,api_key,on_hold_test)
@@ -37,7 +38,8 @@ try {
     }
     file_put_contents("$stage/config.php", $config);
     $run = static function (string $mode, int $exit, ?string $status = null) use ($stage): array {
-        $audit = $mode === '--legacy-audit' || str_starts_with($mode, '--legacy-backup-audit=');
+        $audit = in_array($mode, ['--legacy-audit', '--legacy-manual-delivery-audit'], true)
+            || str_starts_with($mode, '--legacy-backup-audit=') || str_starts_with($mode, '--legacy-manual-delivery-audit=');
         $args = $audit ? [$mode] : ['--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode];
         $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", ...$args],
             [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
@@ -220,6 +222,54 @@ try {
         'A private backup can prove an old credential without adopting it or exposing it: ' . json_encode($observed));
     requireFixture($beforeBackup === $snapshot('rebecca_account_claim', 'owner_id')
         && $beforeInvoices === $snapshot('invoice', 'id_invoice'), 'Backup audit changed installed data.');
+
+    $save->execute(['M-manual-delivered', 'linked-delivery', 'active', $link('linked-delivery', $c)]);
+    core043Seed($pdo, '3333333333333333', '57', 'linked-delivery');
+    $pdo->exec("UPDATE admin_manual_subscription SET panel_code='legacy',panel_name='Legacy Rebecca',
+        source_invoice='M-manual-delivered' WHERE id='3333333333333333'");
+    $pdo->exec("UPDATE admin_manual_sale SET panel_code='legacy',panel_name='Legacy Rebecca' WHERE id='3333333333333333'");
+    $manualAccount = $remote('57', 'linked-delivery', $c);
+    $listPath = '/api/users?limit=2&links=false&username=linked-delivery&offset=0';
+    $aliasPath = '/api/user/linked-delivery';
+    $byIdPath = '/api/users/by-id/57';
+    $diagRoutes = [
+        $aliasPath => [404, '{"detail":"Not Found"}'],
+        $listPath => [200, json_encode(['total' => 1, 'users' => [$manualAccount]], JSON_THROW_ON_ERROR)],
+        $byIdPath => [200, json_encode($manualAccount, JSON_THROW_ON_ERROR)],
+    ];
+    $fixture->set($diagRoutes);
+    $fixture->clearCalls();
+    $beforeDiagnostic = $snapshot('invoice', 'id_invoice');
+    $beforeManual = $snapshot('admin_manual_subscription', 'id');
+    $result = $run('--legacy-manual-delivery-audit', 0, 'unexpected_response_reproduced');
+    requireFixture($result['candidates'] === 1 && $result['by_alias'] === ['result' => 'generic_route_not_found',
+        'status_code' => 404, 'body_shape' => 'json_object', 'curl_errno' => 0]
+        && $result['exact_list']['result'] === 'exact_account_visible' && $result['by_id']['result'] === 'exact_account_visible'
+        && $result['by_id_source'] === 'linked_delivery' && $result['linked_id_vs_list_id'] === 'same'
+        && $result['invoice_credential_vs_by_id'] === 'matches'
+        && !str_contains(json_encode($result, JSON_THROW_ON_ERROR), 'linked-delivery'),
+        'The targeted probe must distinguish a route 404 from an absent account: ' . json_encode($result));
+    requireFixture($fixture->calls() === [['GET', $aliasPath], ['GET', $listPath], ['GET', $byIdPath]],
+        'The manual delivery probe requested an unrelated account or a write.');
+    $fixture->set(array_replace($diagRoutes, [$aliasPath => [307, '<html>private fixture</html>']]));
+    $redirect = $run('--legacy-manual-delivery-audit', 0, 'unexpected_response_reproduced')['by_alias'];
+    requireFixture($redirect === ['result' => 'redirect', 'status_code' => 307, 'body_shape' => 'html', 'curl_errno' => 0],
+        'The report must identify redirects without printing the response body.');
+    $conflict = [409, '{"detail":"Username has been reassigned. Use the user ID."}'];
+    $fixture->set(array_replace($diagRoutes, [$aliasPath => $conflict, $listPath => $conflict]));
+    $result = $run('--legacy-manual-delivery-audit', 0, 'unexpected_response_reproduced');
+    requireFixture($result['by_alias']['result'] === 'username_reassigned' && $result['exact_list']['result'] === 'username_reassigned'
+        && $result['by_id']['result'] === 'exact_account_visible' && $result['by_id_source'] === 'linked_delivery',
+        'The pinned username reassignment response must be distinguishable from other conflicts.');
+    requireFixture($beforeDiagnostic === $snapshot('invoice', 'id_invoice') && $beforeManual === $snapshot('admin_manual_subscription', 'id')
+        && $beforeBackup === $snapshot('rebecca_account_claim', 'owner_id'), 'Diagnostic changed installed data.');
+    $pdo->exec("UPDATE admin_manual_subscription SET provider_id=NULL WHERE id='3333333333333333'");
+    $pastCache = json_encode(['panel_user_id' => '57', 'subscription_url' => $link('linked-delivery', $c)], JSON_THROW_ON_ERROR);
+    file_put_contents("$backup/snapshot.sql.gz", gzencode($sql
+        . 'INSERT INTO `invoice` VALUES ' . $tuple(['M-manual-delivered', '101', 'linked-delivery', 'Legacy Rebecca', '1700000000', $pastCache]) . ";\n"));
+    $result = $run('--legacy-manual-delivery-audit=' . $backup, 0, 'unexpected_response_reproduced');
+    requireFixture($result['by_id_source'] === 'matching_backup_invoice' && $result['backup_id_status'] === 'matching_backup_id_found'
+        && $result['invoice_credential_vs_by_id'] === 'matches', 'A matching private backup must provide the diagnostic ID when needed.');
     echo "Legacy Rebecca migration passed.\n";
 } finally {
     $fixture->stop();
