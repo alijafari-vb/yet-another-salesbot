@@ -3,6 +3,7 @@
 namespace Faoxima\Telegram\Handlers;
 
 use Faoxima\Orders\Pricing\PurchasePriceStages;
+use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use InvalidArgumentException;
 use PDO;
 use Throwable;
@@ -55,12 +56,21 @@ final class ConfirmPurchase
         switch ($telegramRoute) {
         case 'purchase_confirm':
             $confirmation = $message_id ? 'telegram:' . $message_id : null;
+            $userdate = json_decode($user['Processing_value'], true);
+            // A callback can resume an existing payment before the normal panel lookup.
+            $marzban_list_get = null;
+            if ($confirmation !== null && is_array($userdate) && !empty($userdate['name_panel'])) {
+                $marzban_list_get = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $userdate['name_panel'], 'select');
+                if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                    sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                    return;
+                }
+            }
             if ($confirmation !== null && \Faoxima\Orders\Checkout\CheckoutRuntime::rx_ck_bot_resume(
                 ['id' => $from_id] + $user, 'getconfigafterpay', $confirmation, (int) $message_id
             )) {
                 return;
             }
-            $userdate = json_decode($user['Processing_value'], true);
             if (!is_array($userdate) || empty($userdate['name_panel'])) {
                 sendmessage($from_id, $datatextbot['dyn_errors_purchase_info_incomplete'] ?? "❌ اطلاعات خرید کامل نیست؛ لطفا مراحل خرید را مجددا انجام دهید.", $keyboard, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
@@ -71,7 +81,13 @@ final class ConfirmPurchase
             $parts = explode("_", $user['Processing_value_one']);
         
             $partsdic = explode("_", $user['Processing_value_four']);
-            $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $userdate['name_panel'], "select");
+            if ($confirmation === null) {
+                $marzban_list_get = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $userdate['name_panel'], 'select');
+                if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                    sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                    return;
+                }
+            }
             if (!is_array($marzban_list_get)) {
                 sendmessage($from_id, $datatextbot['dyn_errors_panel_not_found'] ?? "❌ پنل انتخاب‌شده یافت نشد؛ لطفا مراحل خرید را مجددا انجام دهید.", $keyboard, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
@@ -360,7 +376,7 @@ final class ConfirmPurchase
                     'panel_limit' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_panel_limit_reached', 'ظرفیت ساخت اشتراک در این پنل تکمیل شده است.'),
                     'panel_lock_unavailable' => '❌ ثبت خرید موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید.',
                     'insufficient_balance' => \Faoxima\Telegram\Support\MessageTemplates::get('wallet_transfer_insufficient_balance'),
-                    'invoice_already_claimed', 'outcome_unknown', 'provider_identity_unverified' => '⏳ وضعیت خرید نیاز به بررسی دارد. تا مشخص شدن نتیجه، پرداخت را تکرار نکنید.',
+                    'invoice_already_claimed', 'outcome_unknown', 'provider_identity_unverified', InventoryProvisioning::REVIEW_REQUIRED => '⏳ وضعیت خرید نیاز به بررسی دارد. تا مشخص شدن نتیجه، پرداخت را تکرار نکنید.',
                     default => $textbotlang['users']['sell']['ErrorConfig'],
                 };
                 sendmessage($from_id, $message . "\n\nکد پیگیری خطا: <code>$ref</code>", $keyboard, 'HTML');
@@ -369,9 +385,16 @@ final class ConfirmPurchase
             }
             $purchaseAmount =(float) (int) $priceproduct;
             if ($stockPurchase) {
-                $stock = \Faoxima\Services\Fulfillment\Purchase::settleWalletStock(
-                    $pdo, (string) $from_id, (string) $randomString, $marzban_list_get, $info_product, 'national_buy'
-                );
+                try {
+                    $stock = \Faoxima\Services\Fulfillment\Purchase::settleWalletStock(
+                        $pdo, (string) $from_id, (string) $randomString, $marzban_list_get, $info_product, 'national_buy'
+                    );
+                } catch (Throwable) {
+                    rxEndProgressMessage($from_id, $rxProgress);
+                    sendmessage($from_id, 'وضعیت این سفارش نیاز به بررسی دارد. شمارهٔ سفارش ' . $randomString, $keyboard, 'HTML');
+                    \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                    return;
+                }
                 if ($stock !== null) {
                     $invoice = ['id_user' => $from_id, 'id_invoice' => $randomString, 'username' => $username_ac,
                         'Service_location' => $marzban_list_get['name_panel'], 'name_product' => $info_product['name_product'],

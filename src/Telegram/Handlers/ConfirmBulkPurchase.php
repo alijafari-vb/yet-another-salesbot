@@ -2,6 +2,7 @@
 
 namespace Faoxima\Telegram\Handlers;
 
+use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use InvalidArgumentException;
 use PDO;
 use Throwable;
@@ -46,6 +47,10 @@ final class ConfirmBulkPurchase
         switch ($telegramRoute) {
         case 'bulk_confirm':
             $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $user['Processing_value'], "select");
+            if (is_array($marzban_list_get) && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                return;
+            }
             $eextraprice = json_decode($marzban_list_get['pricecustomvolume'], true);
             $custompricevalue = \Faoxima\Orders\Pricing\ExchangePricing::fxAdjustBaseToman($eextraprice[$user['agent']], $marzban_list_get, 'custom_volume');
             $eextraprice = json_decode($marzban_list_get['pricecustomtime'], true);
@@ -264,7 +269,12 @@ final class ConfirmBulkPurchase
                     break;
                 }
                 if ($stockPurchase) {
-                    $stock = \Faoxima\Services\Fulfillment\Purchase::settleWalletStock($pdo, $ownerId, $orderId, $marzban_list_get, $info_product, 'national_buy');
+                    try {
+                        $stock = \Faoxima\Services\Fulfillment\Purchase::settleWalletStock($pdo, $ownerId, $orderId, $marzban_list_get, $info_product, 'national_buy');
+                    } catch (Throwable) {
+                        sendmessage($from_id, 'وضعیت این ردیف نیاز به بررسی دارد. شمارهٔ سفارش ' . $orderId, $keyboard, 'HTML');
+                        break;
+                    }
                     if ($stock === null) {
                         \Faoxima\Services\Fulfillment\Purchase::refundWalletInvoice($pdo, $ownerId, $orderId, (float) $__bulkItemCharge, '', 'بازگشت وجه خرید انبوه به دلیل خطای انبار');
                         sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_bulk_stock_empty_not_charged'), $keyboard, 'HTML');
