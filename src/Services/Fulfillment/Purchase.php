@@ -554,19 +554,16 @@ final class Purchase
         });
     }
 
-    /** Recognize a held paid stock purchase before the checkout gate can debit or credit. */
-    public static function paidStockHold(PDO $pdo, array $report, string $phase, ?array $target): bool
+    /** @return array{held: bool, stock: bool} */
+    public static function paidStockPreflight(PDO $pdo, array $report, string $phase, ?array $target): array
     {
         if (!empty($target['national_stock'])) {
-            return true;
+            return ['held' => true, 'stock' => true];
         }
-        [$operation, $alias] = array_pad(explode('|', (string) ($report['id_invoice'] ?? ''), 2), 2, '');
-        if ($operation !== 'getconfigafterpay') {
-            return false;
-        }
+        [$operation] = explode('|', (string) ($report['id_invoice'] ?? ''), 2);
         $owner = (string) ($report['id_user'] ?? '');
-        if ($owner === '') {
-            return false;
+        if ($operation !== 'getconfigafterpay' || $owner === '') {
+            return ['held' => false, 'stock' => false];
         }
         $reference = [];
         try {
@@ -584,33 +581,58 @@ final class Purchase
                 throw $error;
             }
         }
+        return self::paidStockReadiness($pdo, $report, $reference, $phase);
+    }
+
+    /** @return array{held: bool, stock: bool} using the rows already locked by Checkout Settlement */
+    public static function lockedPaidStockReadiness(PDO $pdo, array $payment, array $checkout, array $record, string $phase, bool $wasStock): array
+    {
+        if (!$pdo->inTransaction()) {
+            return ['held' => true, 'stock' => $wasStock];
+        }
+        $target = \Faoxima\Payments\Fulfillment\Claims::decode($record['target_state'] ?? null);
+        if (!empty($target['national_stock'])) {
+            return ['held' => true, 'stock' => true];
+        }
+        $reference = \Faoxima\Orders\Checkout\Checkout::meta($checkout);
+        return self::paidStockReadiness($pdo, $payment, $reference, $phase, $wasStock);
+    }
+
+    private static function paidStockReadiness(PDO $pdo, array $report, array $reference, string $phase, bool $wasStock = false): array
+    {
+        [, $alias] = array_pad(explode('|', (string) ($report['id_invoice'] ?? ''), 2), 2, '');
+        $owner = (string) ($report['id_user'] ?? '');
         $id = (string) ($reference['invoice_id'] ?? $reference['order_id'] ?? '');
-        $stockCheckout = ($reference['national_stock'] ?? false) === true;
+        $stockCheckout = $wasStock || ($reference['national_stock'] ?? false) === true;
         if ($id === '' && trim($alias) === '') {
-            return $stockCheckout;
+            return ['held' => $stockCheckout, 'stock' => false];
         }
         $identity = $id === '' ? "BINARY username=? AND Status IN ('unpaid','Unpaid','processing','manual_review')"
             : 'id_invoice=? AND BINARY id_invoice=?';
-        $db = $pdo->prepare("SELECT * FROM invoice WHERE id_user=? AND BINARY id_user=? AND $identity LIMIT 2");
+        $lock = $pdo->inTransaction() ? ' FOR UPDATE' : '';
+        $db = $pdo->prepare("SELECT * FROM invoice WHERE id_user=? AND BINARY id_user=? AND $identity LIMIT 2$lock");
         $db->execute([$owner, $owner, ...($id === '' ? [trim($alias)] : [$id, $id])]);
         $verifiedStock = false;
         $invoices = $db->fetchAll(PDO::FETCH_ASSOC);
         foreach ($invoices as $invoice) {
-            if (!empty($invoice['source_panel_code']) || InventoryProvisioning::existingStockAssignment($pdo, (string) $invoice['id_invoice'])) {
-                return true;
+            if (!empty($invoice['source_panel_code'])) {
+                return ['held' => true, 'stock' => true];
             }
             $panel = InventoryProvisioning::currentPanel($pdo, (string) $invoice['Service_location']);
+            if (InventoryProvisioning::existingStockAssignment($pdo, (string) $invoice['id_invoice'])) {
+                return ['held' => true, 'stock' => true];
+            }
             if (Inventory::nmPanelNationalEnabled($panel)) {
                 if (count($invoices) !== 1 || $phase !== 'fresh' || $invoice['username'] !== trim($alias)
                     || !in_array($invoice['Status'], ['unpaid', 'Unpaid'], true)
                     || (isset($reference['invoice_panel']) && $invoice['Service_location'] !== $reference['invoice_panel'])
                     || !InventoryProvisioning::permitsStock($pdo, $panel, $invoice) || !Inventory::verifyInstalled($pdo)) {
-                    return true;
+                    return ['held' => true, 'stock' => true];
                 }
                 $verifiedStock = true;
             }
         }
-        return $stockCheckout && !$verifiedStock;
+        return ['held' => $stockCheckout && !$verifiedStock, 'stock' => $verifiedStock];
     }
 
     public static function purchase(array $context)
@@ -644,6 +666,7 @@ final class Purchase
         $__invOwner = trim((string)($Payment_report['id_user'] ?? ''));
         $get_invoice = false;
         $reference = \Faoxima\Orders\Checkout\Checkout::meta($rxCk);
+        $stockExpected = !empty($context['payment']['stock_expected']) || !empty($reference['national_stock']);
         $__invLookupError = false;
         if ($__invUsername !== '' && $__invOwner !== '') {
             $invoiceId = (string) ($reference['invoice_id'] ?? $reference['order_id'] ?? '');
@@ -667,6 +690,9 @@ final class Purchase
             }
         }
         // اگه با هیچ روشی پیدا نشد، قبل از اینکه به refund برسیم به ادمین گزارش بدیم و مستقیم برگردیم
+        if (!$get_invoice && $stockExpected) {
+            return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
+        }
         if (!$get_invoice && $__invLookupError) {
             if (function_exists('error_log')) {
                 @error_log("[DirectPayment] invoice lookup error for order={$order_id} user={$Balance_id['id']} steppay[1]={$__invUsername} — retryable");
@@ -713,11 +739,15 @@ final class Purchase
         }
         $username_ac = $get_invoice['username'];
         $randomString = bin2hex(random_bytes(2));
-        $marzban_list_get = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $get_invoice['Service_location'], "select");
+        $marzban_list_get = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $get_invoice['Service_location'],
+            'select', ['cache' => !$stockExpected]);
 
         // [panel-missing guard] اگه پنل پیدا نشد، اصلاً نباید بریم سراغ createUser چون قطعاً "Panel Not Found" برمی‌گردونه.
         // قبل از refund، به ادمین گزارش بدیم تا دلیل واقعی (مثلاً پنل حذف شده، نام عوض شده، Service_location خراب) مشخص بشه.
         if (!is_array($marzban_list_get) || empty($marzban_list_get['name_panel'])) {
+            if ($stockExpected) {
+                return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, InventoryProvisioning::REVIEW_REQUIRED);
+            }
             if (function_exists('error_log')) {
                 @error_log("[DirectPayment] panel missing for order={$order_id} user={$Balance_id['id']} location='" . (string)($get_invoice['Service_location'] ?? '') . "' invoice={$get_invoice['id_invoice']} — aborting WITHOUT refund");
             }
@@ -756,7 +786,7 @@ final class Purchase
         }
         $stockPurchase = method_exists(StockPresentation::class, 'nmPanelNationalEnabled')
             && Inventory::nmPanelNationalEnabled($marzban_list_get);
-        if (!empty($rxTargetState['national_stock']) || (!empty($reference['national_stock']) && !$stockPurchase)
+        if (!empty($rxTargetState['national_stock']) || ($stockExpected && !$stockPurchase)
             || !empty($get_invoice['source_panel_code'])
             || !InventoryProvisioning::canRecoverProviderPurchase($pdo, (string) $get_invoice['id_invoice'])
             || ($stockPurchase && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get))) {

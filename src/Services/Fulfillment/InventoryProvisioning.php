@@ -78,7 +78,8 @@ final class InventoryProvisioning
 
     public static function hasStockAssignment(PDO $pdo, string $invoice): bool
     {
-        $query = $pdo->prepare('SELECT 1 FROM nm_config_stock WHERE assigned_invoice=? LIMIT 1');
+        $query = $pdo->prepare('SELECT 1 FROM nm_config_stock WHERE assigned_invoice=? LIMIT 1'
+            . ($pdo->inTransaction() ? ' FOR UPDATE' : ''));
         $query->execute([$invoice]);
         return $query->fetchColumn() !== false;
     }

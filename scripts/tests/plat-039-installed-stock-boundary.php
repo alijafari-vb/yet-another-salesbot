@@ -93,16 +93,20 @@ function plat039Worker(array $login, string $action, string $ref = '', bool $los
     return json_decode($output, true, flags: JSON_THROW_ON_ERROR);
 }
 
-function plat039Paid(PDO $pdo, string $order, string $invoice, array $panel, int $wallet = 0, string $status = 'confirmed', bool $prior = false): void
+function plat039Paid(PDO $pdo, string $order, string $invoice, array $panel, int $wallet = 0, string $status = 'confirmed',
+    bool $prior = false, bool $recordStockMode = true): void
 {
     plat038Invoice($pdo, $invoice, $panel);
+    $finalPrice = 1300 + $wallet;
+    $pdo->prepare('UPDATE invoice SET price_product=? WHERE id_invoice=?')->execute([$finalPrice, $invoice]);
     $tag = 'getconfigafterpay|alias-' . $invoice;
     $pdo->prepare("INSERT INTO Payment_report (id_order,id_user,id_invoice,payment_Status,direct_payment_done)
         VALUES (?,'101',?,'processing',0)")->execute([$order, $tag]);
-    $meta = json_encode(['invoice_id' => $invoice, 'invoice_panel' => $panel['name_panel'], 'national_stock' => true], JSON_THROW_ON_ERROR);
+    $meta = json_encode(['invoice_id' => $invoice, 'invoice_panel' => $panel['name_panel']]
+        + ($recordStockMode ? ['national_stock' => true] : []), JSON_THROW_ON_ERROR);
     $pdo->prepare("INSERT INTO checkout_order (checkout_id,id_user,operation,op_key,final_price,wallet_amount,external_amount,status,
-        payment_order_id,meta,expires_at,created_at,updated_at) VALUES (?,'101','getconfigafterpay',?,1300,?,1300,?,?,?,?,?,?)")
-        ->execute([$invoice, $tag, $wallet, $status, $order, $meta, time() + 300, time(), time()]);
+        payment_order_id,meta,expires_at,created_at,updated_at) VALUES (?,'101','getconfigafterpay',?,?,?,1300,?,?,?,?,?,?)")
+        ->execute([$invoice, $tag, $finalPrice, $wallet, $status, $order, $meta, time() + 300, time(), time()]);
     if ($prior) {
         $pdo->prepare("INSERT INTO payment_fulfillment (id_order,operation_type,state,target_state,created_at,updated_at)
             VALUES (?,'getconfigafterpay','reconciling',?,10,10)")
@@ -152,12 +156,15 @@ if (($argv[1] ?? '') === '--worker') {
     $start = hrtime(true);
     if ($action === 'read') {
         $result = Inventory::nmStockCounts($pdo, 'legacy');
-    } elseif ($action === 'paid' || $action === 'checkout-race') {
-        if ($action === 'checkout-race') {
-            $pdo->beforePrepare = static function (string $sql) use ($pdo): void {
-                if (str_starts_with($sql, 'SELECT * FROM checkout_order WHERE payment_order_id = ? AND id_user = ?')) {
+    } elseif (in_array($action, ['paid', 'checkout-race', 'after-checkout-race'], true)) {
+        if ($action !== 'paid') {
+            $boundary = $action === 'checkout-race' ? 'SELECT * FROM checkout_order WHERE payment_order_id = ? AND id_user = ?'
+                : 'SELECT * FROM invoice WHERE id_user = ? AND BINARY username = ? AND Status IN';
+            $pdo->beforePrepare = static function (string $sql) use ($pdo, $boundary): void {
+                if (str_starts_with($sql, $boundary)) {
                     $pdo->beforePrepare = null;
-                    $pdo->exec("UPDATE marzban_panel SET national_net_status='off_national_net' WHERE id=2");
+                    $other = plat039Db((string) getenv('PLAT039_DB_USER'), (string) getenv('PLAT039_DB_PASSWORD'));
+                    $other->exec("UPDATE marzban_panel SET national_net_status='off_national_net' WHERE id=2");
                 }
             };
         }
@@ -202,8 +209,8 @@ try {
     $pdo->exec("ALTER TABLE product ADD Location VARCHAR(64) DEFAULT '/all', ADD agent VARCHAR(32) DEFAULT 'all'");
     $pdo->exec(CheckoutSchema::tableDdl());
     core046SetupDispatcher($pdo);
-    $pdo->exec("INSERT INTO marzban_panel (id,code_panel,name_panel,type,status,url_panel,national_net_status)
-        VALUES (2,'legacy','Legacy stock','marzban','active','https://fixture.invalid','on_national_net')");
+    $pdo->prepare("INSERT INTO marzban_panel (id,code_panel,name_panel,type,status,url_panel,national_net_status)
+        VALUES (2,'legacy','Legacy stock','marzban','active',?,'on_national_net')")->execute([$fixture->origin]);
     $pdo->exec("UPDATE marzban_panel SET national_net_status='on_national_net' WHERE id=1");
     $legacy = plat038Panel($pdo, 2);
     $staged = plat038Panel($pdo, 1);
@@ -236,13 +243,35 @@ try {
         return;
     }
     core043Check($readDdl === 0 && (int) $read['result'][0]['cnt'] === 3, 'Cold installed lookup succeeds without DDL.');
+    $races = ['checkout-race' => ['confirmed', true], 'legacy-checkout-race' => ['confirmed', false],
+        'cancelled-checkout-race' => ['cancelled', true]];
+    foreach ($races as $order => [$status, $recordStockMode]) {
+        plat039Paid($pdo, $order, 'inv-' . $order, $legacy, 300, $status, recordStockMode: $recordStockMode);
+        $before = plat039Effects($pdo);
+        $outcome = plat039Worker($login, 'checkout-race', $order);
+        core043Check($outcome['result'] === ['status' => 'manual_review', 'reason' => 'checkout_purchase_eligibility_unverified']
+            && $outcome['notices'] === 0 && $outcome['ddl'] === 0 && $fixture->calls() === [] && plat039Effects($pdo) === $before
+            && $pdo->query("SELECT national_net_status FROM marzban_panel WHERE id=2")->fetchColumn() === 'off_national_net',
+            "Checkout drift on $order leaves no checkout, stock, provider or financial effect. " . json_encode($outcome));
+        echo 'PLAT-039 checkout drift observation ' . json_encode(['order' => $order, 'ledger' => $before['wallet_ledger'],
+            'worker' => $outcome], JSON_THROW_ON_ERROR) . "\n";
+        $pdo->exec("UPDATE marzban_panel SET national_net_status='on_national_net' WHERE id=2");
+    }
+    plat039Paid($pdo, 'after-checkout-race', 'inv-after-checkout-race', $legacy, recordStockMode: false);
+    $before = plat039Effects($pdo);
+    $outcome = plat039Worker($login, 'after-checkout-race', 'after-checkout-race');
+    $after = plat039Effects($pdo);
+    $checkoutStatus = $pdo->query("SELECT status FROM checkout_order WHERE payment_order_id='after-checkout-race'")->fetchColumn();
+    unset($before['checkout_order'], $after['checkout_order']);
+    core043Check($outcome['result'] === ['status' => 'manual_review', 'reason' => Stock::REVIEW_REQUIRED]
+        && $outcome['notices'] === 0 && $outcome['ddl'] === 0 && $fixture->calls() === [] && $after === $before
+        && $checkoutStatus === 'awaiting_payment'
+        && $pdo->query("SELECT national_net_status FROM marzban_panel WHERE id=2")->fetchColumn() === 'off_national_net',
+        'The observed legacy stock mode survives checkout and prevents provider fallback after a later flag change. ' . json_encode($outcome));
+    echo 'PLAT-039 after-checkout drift observation ' . json_encode(['checkout_status' => $checkoutStatus,
+        'worker' => $outcome], JSON_THROW_ON_ERROR) . "\n";
+    $pdo->exec("UPDATE marzban_panel SET national_net_status='on_national_net' WHERE id=2");
     if ($mode === '--checkout-race-evidence') {
-        plat039Paid($pdo, 'checkout-race', 'invoice-checkout-race', $legacy, 300);
-        $outcome = plat039Worker($login, 'checkout-race', 'checkout-race');
-        $ledger = $pdo->query('SELECT direction, CAST(amount AS CHAR), id_order FROM wallet_ledger ORDER BY id')->fetchAll(PDO::FETCH_NUM);
-        core043Check($outcome['result']['status'] === 'manual_review' && !$outcome['notices'] && $fixture->calls() === [],
-            'Drift at the checkout transaction boundary is held before stock or provider delivery.');
-        echo 'PLAT-039 checkout drift observation ' . json_encode(['ledger' => $ledger, 'worker' => $outcome], JSON_THROW_ON_ERROR) . "\n";
         return;
     }
 
@@ -255,7 +284,7 @@ try {
         'status' => false, 'msg' => Stock::PURCHASE_UNAVAILABLE, 'obj' => [],
     ], 'Partial stock schema returns the typed refusal at the actual Mini App entry.');
     core043Check(Purchase::fundWalletInvoice($runtime, $actor, 'invoice-partial', $legacy['name_panel'],
-        'alias-invoice-partial', 1000, '', 'fixture') === ['ok' => false, 'reason' => Stock::REVIEW_REQUIRED]
+        'alias-invoice-partial', 1600, '', 'fixture') === ['ok' => false, 'reason' => Stock::REVIEW_REQUIRED]
         && $runtime->ddlAttempts === 0 && $runtime->writeStatements === 0,
         'Partial stock schema stops direct funding before wallet effects.');
     plat038Hold(static fn () => Inventory::nmStockReserveForProduct($runtime, $legacy, PLAT039_PRODUCT, '101',
