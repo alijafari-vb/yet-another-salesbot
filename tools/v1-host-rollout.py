@@ -20,6 +20,7 @@ def configure():
     p.add_argument('--prepare-helper',type=Path,required=True);p.add_argument('--prepare-sha256',required=True)
     p.add_argument('--snapshot-helper',type=Path,required=True);p.add_argument('--snapshot-sha256',required=True)
     for key in ('ready','historical','drafts','retired-missing','retired-absent','vendor-removals'):p.add_argument('--'+key,type=int,required=True)
+    p.add_argument('--reviewed-record',type=Path,help='Reuse exact unchanged private receipts from an earlier pre-cutover attempt')
     p.add_argument('--install',action='store_true',help='Allow interactive cutover after all read-only gates')
     OPTIONS=p.parse_args();REV=OPTIONS.candidate;APP=OPTIONS.app;B=OPTIONS.backup
     ck(re.fullmatch('[a-f0-9]{40}',REV) and APP.is_absolute() and B.is_absolute(),'ARGUMENTS')
@@ -36,8 +37,7 @@ def ask(message):
     print(message,flush=True)
     with open('/dev/tty') as f: return f.readline().strip()
 
-def records_to_manifest(rows,summary,reviewed,revision):
-    ck(reviewed,'REVIEW_NOT_CONFIRMED')
+def validate_review_rows(rows,summary):
     ck(summary.get('migratable')==READY and summary.get('already_confirmed')==0 and summary.get('historical')==HISTORICAL and summary.get('unfunded_drafts')==DRAFTS,'INVENTORY_DRIFT')
     ck(summary.get('blocked_reasons')==REASONS,'BLOCKERS_CHANGED')
     ck(len(rows)==RETIRED and len({r['invoice_id'] for r in rows})==RETIRED and len({r['schema'] for r in rows})==1,'REVIEW_RECORDS')
@@ -46,6 +46,9 @@ def records_to_manifest(rows,summary,reviewed,revision):
     for r in rows:
         ck(r['trial']['state']=='delivered' and r['price_state']=='zero' and r['financial'] in [['local_evidence_unclassified'],['invoice_service_payload']],'REVIEW_EVIDENCE')
         ck(r['reason'] in ('historical_credential_missing','provider_account_not_found'),'REVIEW_REASON')
+def records_to_manifest(rows,summary,reviewed,revision):
+    ck(reviewed,'REVIEW_NOT_CONFIRMED')
+    validate_review_rows(rows,summary)
     receipts=[]; holds=[]
     for r in rows:
         receipt={'format':'yasb-private-retirement-review-v1','revision':revision,'observation':r,'reviewer_confirmation':'Operator reviewed exact case and confirmed retirement, no continuing service or financial obligation','reviewed_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
@@ -53,6 +56,47 @@ def records_to_manifest(rows,summary,reviewed,revision):
         holds.append({**{k:r[k] for k in ('invoice_id','customer_id','panel_id','username','reason')},'continuity':'retired_trial','receipt_sha256':hashlib.sha256(content).hexdigest()})
         receipts.append(content)
     return {'format':'yasb-rebecca-continuity-v1','schema':rows[0]['schema'],'invoices':holds},receipts
+
+def reuse_reviewed_manifest(record,rows,summary,revision):
+    validate_review_rows(rows,summary)
+    ck(record.is_absolute() and record.resolve()==record and record.parent==B
+       and record.name.startswith('v1-final-') and record.is_dir()
+       and record.stat().st_uid==0 and record.stat().st_mode&0o077==0,'REVIEW_RECORD_PATH')
+    ck(not any((record/n).exists() for n in ('FILES_SWITCHED','APPLY_STARTED','COVERED','INSTALLED','previous-path')),'REVIEW_RECORD_CUTOVER')
+    def private_bytes(name):
+        p=record/name
+        ck(p.is_file() and not p.is_symlink() and p.stat().st_uid==0
+           and p.stat().st_mode&0o077==0,'REVIEW_RECORD_PERMISSIONS')
+        return p.read_bytes()
+    check_plan(json.loads(private_bytes('plan.json')),'ready')
+    manifest=json.loads(private_bytes('holds.json'))
+    ck(set(manifest)=={'format','schema','invoices'} and manifest['format']=='yasb-rebecca-continuity-v1'
+       and manifest['schema']==rows[0]['schema'] and len(manifest['invoices'])==RETIRED,'REVIEW_MANIFEST')
+    by_id={r['invoice_id']:r for r in rows};seen=set();receipts=[]
+    for i,hold in enumerate(manifest['invoices'],1):
+        key=hold.get('invoice_id')
+        ck(key in by_id and key not in seen,'REVIEW_IDENTITY_CHANGED')
+        seen.add(key);row=by_id[key]
+        raw=private_bytes(f'retirement-{i}.json');receipt=json.loads(raw)
+        expected={**{k:row[k] for k in ('invoice_id','customer_id','panel_id','username','reason')},
+                  'continuity':'retired_trial','receipt_sha256':hashlib.sha256(raw).hexdigest()}
+        ck(hold==expected and receipt.get('format')=='yasb-private-retirement-review-v1'
+           and receipt.get('revision')==revision and receipt.get('observation')==row
+           and receipt.get('reviewer_confirmation')=='Operator reviewed exact case and confirmed retirement, no continuing service or financial obligation'
+           and isinstance(receipt.get('reviewed_at'),str) and bool(receipt['reviewed_at']),'REVIEW_EVIDENCE_CHANGED')
+        receipts.append(raw)
+    return manifest,receipts
+
+def writer_process_present(app,uid,proc_root=Path('/proc')):
+    # The release coordinator itself has --app in its command line.
+    # Exclude only its exact PID, not other root processes or app workers.
+    coordinator=str(os.getpid())
+    for p in proc_root.iterdir():
+        if not p.name.isdigit() or p.name==coordinator:continue
+        try:
+            if p.stat().st_uid==uid or str(app).encode() in (p/'cmdline').read_bytes() or os.readlink(p/'cwd').startswith(str(app)+'/') or os.readlink(p/'cwd')==str(app):return True
+        except OSError:pass
+    return False
 
 def patch_audit(s):
     a="                $evidence = $claims->legacyAuditOwnership($kind, $row, $reason, $reviewDeadline);"
@@ -143,9 +187,13 @@ def main():
     for i,r in enumerate(rows,1):
         lifecycle='disabled' if 'provider_status_disabled' in r['provider'] else 'absent'
         print(f"{i}: {r['username']} | invoice {r['invoice_id']} | delivered trial | price 0 | {lifecycle}",flush=True)
-    confirmation='RETIRE'+str(RETIRED)
-    reviewed=ask(f'Review these exact {RETIRED} records locally. If ALL are disposable trials with no remaining service or financial obligation, type {confirmation}:')==confirmation
-    manifest,receipts=records_to_manifest(rows,summary,reviewed,REV)
+    if OPTIONS.reviewed_record:
+        manifest,receipts=reuse_reviewed_manifest(OPTIONS.reviewed_record,rows,summary,REV)
+        print('EXACT PRIOR RETIREMENT APPROVAL VERIFIED',flush=True)
+    else:
+        confirmation='RETIRE'+str(RETIRED)
+        reviewed=ask(f'Review these exact {RETIRED} records locally. If ALL are disposable trials with no remaining service or financial obligation, type {confirmation}:')==confirmation
+        manifest,receipts=records_to_manifest(rows,summary,reviewed,REV)
     for i,c in enumerate(receipts,1):(R/f'retirement-{i}.json').write_bytes(c)
     hold=R/'holds.json';hold.write_text(json.dumps(manifest,ensure_ascii=False))
     db=manifest['schema'];ck(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*',db) and db.lower() not in ('mysql','sys','performance_schema','information_schema'),'DATABASE_NAME')
@@ -200,13 +248,7 @@ def install(state):
     if ask('STOP the bot in Rebecca. Ensure no other writer is changing this bot\'s accounts. Then type STOPPED:')!='STOPPED':raise RuntimeError('STOP_NOT_CONFIRMED')
     stage=None;switched=False;apply_started=False;admitted=False;cron_paused=False
     def listener():return SOCK.encode() in run('ss','-xlH')
-    def running():
-        for p in Path('/proc').iterdir():
-            if not p.name.isdigit():continue
-            try:
-                if p.stat().st_uid==uid or str(A).encode() in (p/'cmdline').read_bytes() or os.readlink(p/'cwd').startswith(str(A)+'/') or os.readlink(p/'cwd')==str(A):return True
-            except OSError:pass
-        return False
+    def running():return writer_process_present(A,uid)
     def reload():run('/usr/sbin/php-fpm8.3','-t');run('systemctl','reload','php8.3-fpm')
     def restore_pool():
         if HP.exists():
@@ -244,9 +286,14 @@ def install(state):
         if F.exists():ck(F.is_file() and not F.is_symlink(),'APP_CRON');os.rename(F,H)
         if listener():poolcheck();os.rename(P,HP);reload()
         for _ in range(90):
-            if not listener() and not running() and sql('SELECT COUNT(*) FROM information_schema.processlist WHERE db=DATABASE() AND ID<>CONNECTION_ID()').strip()==b'0':break
+            socket_active=listener()
+            process_active=running()
+            db_active=sql('SELECT COUNT(*) FROM information_schema.processlist WHERE db=DATABASE() AND ID<>CONNECTION_ID()').strip()!=b'0'
+            if not (socket_active or process_active or db_active):break
             time.sleep(1)
-        else:raise RuntimeError('WRITERS_ACTIVE')
+        else:
+            print(f'WRITER CHECK socket={socket_active} process={process_active} db_sessions={db_active}',flush=True)
+            raise RuntimeError('WRITERS_ACTIVE')
         ck(sql("SELECT COUNT(*) FROM information_schema.events WHERE event_schema=DATABASE() AND status='ENABLED'").strip()==b'0','DB_EVENTS_ACTIVE')
         livecheck();g=snap_context();opening=g['snapshot']()
         run('tar','-czf',R/'files.tar.gz','-C',A.parent,A.name);run('gzip','-t',R/'files.tar.gz')
