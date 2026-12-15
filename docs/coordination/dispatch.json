@@ -10453,31 +10453,11 @@
       ],
       "changes": [
         {
-          "path": "src/Admin/Reporting/ManualSaleProvisioning.php",
-          "status": "M"
-        },
-        {
-          "path": "src/Admin/Reporting/ManualSubscriptionRename.php",
-          "status": "M"
-        },
-        {
-          "path": "src/Admin/Telegram/Handlers/ManualSaleConversation.php",
-          "status": "M"
-        },
-        {
-          "path": "src/Services/Fulfillment/PaymentDelivery.php",
-          "status": "M"
-        },
-        {
           "path": "src/Orders/Checkout/Settlement.php",
           "status": "M"
         },
         {
           "path": "src/Payments/Settlement/Confirmation.php",
-          "status": "M"
-        },
-        {
-          "path": "src/Payments/Fulfillment/Recovery.php",
           "status": "M"
         },
         {
