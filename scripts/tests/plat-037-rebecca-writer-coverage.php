@@ -155,6 +155,16 @@ try {
     $fixture->clearCalls();
     $fixture->set([$path => $absent]);
     core043Check(!plat037Management()['status'] && $fixture->calls() === [], 'Open archive blocks management status before provider I/O.');
+    // Recovery may not use a different local actor's prior journal.
+    $storedJournal = $pending['notifctions'];
+    $badJournal = json_decode($storedJournal, true, flags: JSON_THROW_ON_ERROR);
+    $badJournal['rebecca_archive']['identity']['actor'] = 'mismatched-fixture-actor';
+    $journalUpdate = $pdo->prepare("UPDATE invoice SET notifctions=? WHERE id_invoice=?");
+    $journalUpdate->execute([json_encode($badJournal, JSON_THROW_ON_ERROR), PLAT037_ORDER]);
+    $clean();
+    core043Check($fixture->calls() === [] && $status() === 'active' && plat037Snapshot($pdo) === $before,
+        'Trial archive recovery rejects mismatched journal identity before provider I/O.');
+    $journalUpdate->execute([$storedJournal, PLAT037_ORDER]);
     $start = hrtime(true);
     $clean();
     $after = core045Invoice($pdo, PLAT037_ORDER);
