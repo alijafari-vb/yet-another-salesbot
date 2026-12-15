@@ -182,9 +182,8 @@ final class ManualSaleConversation
                 self::callback($pdo, $admin, self::CALLBACK_PREFIX . 'sub:' . $order['subscription_id'] . ':' . $key, $draft);
                 return;
             case 'subshare':
-                $sub = self::subscription($pdo, $key);
-                $live = ManualSaleProvisioning::live($pdo, self::provider(), $sub);
-                self::deliverSubscription($admin, $sub, $live ?? (json_decode((string) $sub['snapshot'], true) ?: []));
+                $delivery = ManualSaleProvisioning::deliverySnapshot($pdo, self::provider(), $key);
+                self::deliverSubscription($admin, $delivery['subscription'], $delivery['snapshot']);
                 return;
             case 'droporder':
                 if (($draft['stage'] ?? '') !== 'remove_order' || ($draft['order'] ?? '') !== $key || ($draft['confirm'] ?? '') !== $arg) {

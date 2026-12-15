@@ -697,6 +697,17 @@ checkSale(count($manualPhotos) === 1 && str_contains($manualPhotos[0]['caption']
     && !str_contains($manualPhotos[0]['caption'], 'بدهی') && !str_contains($manualPhotos[0]['caption'], $onHold),
     'The shareable receipt contains the QR without ledger details');
 $ManagePanel->routeMissing = true;
+$manualPhotos = [];
+$command('adminsale:subshare:' . $onHold);
+checkSale($manualPhotos === [] && str_contains(end($manualReplies)[1], 'تأیید نشد')
+    && !str_contains(end($manualReplies)[1], $onHoldSub['link'])
+    && ManualSales::subscription($pdo, $onHold)['link'] === $onHoldSub['link'],
+    'An unavailable Rebecca detail read keeps the previous link in storage without sharing it.');
+$ManagePanel->routeMissing = false;
+$command('adminsale:subshare:' . $onHold);
+checkSale(count($manualPhotos) === 1 && str_contains($manualPhotos[0]['caption'], $onHoldSub['link']),
+    'A new explicit request can share the same verified legacy account when the panel recovers.');
+$ManagePanel->routeMissing = true;
 try {
     ManualSaleProvisioning::deleteSubscription($pdo, $onHold, $ManagePanel);
     throw new RuntimeException('An unrelated HTTP 404 confirmed deletion');
@@ -715,6 +726,13 @@ $olderSale = str_repeat('e', 16);
 $olderDraft = ['id' => $olderSale, 'username' => 'older-pending', 'volume' => 4, 'days' => 10, 'price' => 5000, 'paid' => true, 'panel' => 'r1'];
 $pending = ManualSaleProvisioning::submit($pdo, $ManagePanel, '10', $olderDraft);
 checkSale($pending['state'] === 'review', 'An ambiguous creation remains pending while the account is invisible');
+$created = $pdo->prepare('UPDATE admin_manual_sale SET created_at=? WHERE id=?');
+$created->execute([time() - RX_RN_LOCK_SECONDS - 1, $olderSale]);
+$ManagePanel->unavailableReads['older-pending'] = 1;
+checkSale(ManualSaleProvisioning::verify($pdo, $ManagePanel, $olderSale)['state'] === 'review'
+    && ManualSales::history($pdo, $olderSale) === [],
+    'A later alias absence cannot resolve whether an earlier Rebecca creation changed the provider.');
+$created->execute([$pending['created_at'], $olderSale]);
 $pdo->prepare('UPDATE admin_manual_sale SET evidence=? WHERE id=?')
     ->execute([json_encode(['expires' => time() + 10 * 86400]), $olderSale]);
 $pdo->exec("UPDATE marzban_panel SET conecton='offconecton' WHERE id=1");

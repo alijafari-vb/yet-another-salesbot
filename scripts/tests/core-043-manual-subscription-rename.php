@@ -193,6 +193,14 @@ try {
     core043Check(Rename::apply($pdo, $intent) === 'confirmed', 'Rename must project a confirmed result.');
     $elapsed = (hrtime(true) - $start) / 1e6;
     core043Check(Rename::apply($pdo, $intent) === 'confirmed', 'Replay returns recorded outcome.');
+    core043Check(ReservationStore::lockAcquire($other, $key, 'later-writer'), 'A later operation owns the service lease.');
+    try {
+        core043Check(Rename::apply($pdo, $intent) === 'confirmed' && Rename::recover($pdo, $sub, $intent['id'], '102') === 'confirmed'
+            && ReservationStore::lockOwned($other, $key, 'later-writer'),
+            'Terminal replays report the stored result without borrowing a later writer lease.');
+    } finally {
+        ReservationStore::lockRelease($other, $key, 'later-writer');
+    }
     core043Denied(static fn () => Rename::apply($pdo, array_replace($intent, ['new_name' => 'other_new'])), 'Same ID another intent');
     core043Denied(static fn () => Rename::apply($pdo, $stale), 'Stale independent preview');
     core043Check($fixture->calls() === [

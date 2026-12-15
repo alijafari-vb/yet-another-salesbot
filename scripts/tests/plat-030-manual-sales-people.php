@@ -288,6 +288,12 @@ same($reconcile['active'], balances(12, '36893488147419103476', '184467440737095
 same($reconcile['active'], legacyTotals($pdo), 'Reconciliation preserves legacy report totals after retirement');
 same($reconcile['assigned'], balances(5, '36893488147419103309', $maximum, '18446744073709551694'), 'Exact assigned partition');
 same($reconcile['unassigned'], balances(7, '167', '68', '99'), 'Unassigned includes unresolved active rows without double counting');
+same($reconcile['ledger'], balances(13, '36893488147419103566', '18446744073709551683', '18446744073709551883'),
+    'Retained ledger adds the evidenced delivery after removing the subscription');
+same($reconcile['archived'], balances(1, '90', '0', '90'), 'Retirement without prior delivery never books');
+same($reconcile['ledger_assigned'], balances(6, '36893488147419103399', $maximum, '18446744073709551784'),
+    'Historical debtor keeps the exact archived receivable');
+same($reconcile['ledger_unassigned'], $reconcile['unassigned'], 'Unresolved ledger remains an independent partition');
 same($reconcile['evidence'], ['assigned' => 5, 'unassigned' => 2, 'orphan' => 4, 'conflict' => 1,
     'retired' => 2, 'uncertain' => 2, 'failed' => 1], 'Disjoint source order evidence');
 same([$reconcile['missing_order_bindings'], $reconcile['missing_subscription_bindings']], [1, 1], 'Missing binding source counts');
@@ -303,6 +309,10 @@ same(People::dossier($pdo, $person)['active'], balances(3, '36893488147419103302
 same(People::dossier($pdo, $person, stableSubscription(1))['active'],
     balances(2, '36893488147419103230', $maximum, $maximum), 'Subscription-filtered person totals');
 same(People::dossier($pdo, $person, stableSubscription(3))['active'], balances(0, '0', '0', '0'), 'Retired subscription has review evidence, no active totals');
+same(People::dossier($pdo, $person, stableSubscription(3))['ledger'], balances(1, '90', '0', '90'), 'Retired dossier retains the exact balance');
+$historical = People::dossierSubscriptions($pdo, $other, 0, 1)[0];
+same([$historical['subscription_id'], $historical['current_owner_id'], $historical['is_current_owner'], $historical['attributed']],
+    [stableSubscription(1), $person, false, balances(1, '7', '0', '7')], 'Historical subscription page does not inherit current-owner orders');
 same(People::dossier($pdo, $other)['active'], balances(2, '7', '0', '7'), 'Debtor is independent of current person and zero adds no paid amount');
 $free = People::dossierOrders($pdo, $other, stableSubscription(2))[0];
 same([$free['amount'], $free['paid_at']], ['0', '0'], 'Zero-value order retains paid_at evidence without inferring cash');
@@ -324,6 +334,7 @@ same(array_column(People::directoryLedger($pdo, $person), 'id'), [$person], 'Exa
 same(People::directoryLedger($pdo, '%_!'), [], 'Wildcard characters are treated as literal search text');
 same(People::dossierOrder($pdo, $other, stableOrder(1)), null, 'Order details cannot cross person context');
 same(People::dossierOrder($pdo, $other, stableOrder(4))['debtor_id'], $other, 'Details preserve historical debtor independently of subscription owner');
+same(People::dossierOrder($pdo, $other, stableOrder(4))['current_owner_id'], $person, 'Details carry current ownership as a separate field');
 same(People::assignmentTarget($pdo, stableSubscription(2), stableOrder(4)), null, 'Preview cannot select a foreign subscription for an order');
 same(People::assignmentTarget($pdo, stableSubscription(1), stableOrder(10)), null, 'Preview excludes unresolved delivery');
 same(People::assignmentTarget($pdo, stableSubscription(1), stableOrder(4))['person_id'], $other, 'Preview exposes any existing debtor without inferring an owner');

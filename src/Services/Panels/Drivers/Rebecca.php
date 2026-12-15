@@ -523,6 +523,16 @@ final class Rebecca
         return $decoded;
     }
 
+    /** Observe a local binding on the exact ID regardless of what other aliases the panel exposes. */
+    public static function rebeccaObserveBoundUser(string $namePanel, string $id, string $username): ?array
+    {
+        if (!self::validUsername($username)) {
+            return null;
+        }
+        $result = self::rebeccaGetUserById($namePanel, $id);
+        return self::provesAccount($result, $username) ? $result['data'] : null;
+    }
+
     private static function readById(array $config, string $path, string $id): array
     {
         return self::decodeReadResponse(self::rebeccaApiRequest($config, 'GET', $path, redactUrl: true),

@@ -120,6 +120,22 @@ try {
         && (string) ManualSales::history($pdo, $order)[0]['amount'] === $signed
         && Provisioning::verify($pdo, $provider, $order) === $result && $fixture->calls() === [['GET', $path]]
         && count(ManualSales::history($pdo, $order)) === 1, 'Same-ID signed maximum recovery and replay have one receipt without a repeated write.');
+    $receiptAtDelivery = ManualSales::history($pdo, $order);
+    $pdo->denyDdl = false;
+    $pdo->exec('RENAME TABLE rebecca_account_claim TO rebecca_account_claim_fixture');
+    $pdo->denyDdl = true;
+    $fixture->clearCalls();
+    try {
+        Provisioning::deliverySnapshot($pdo, $provider, $order);
+        throw new RuntimeException('An unavailable claim cannot use the saved credential.');
+    } catch (InvalidArgumentException $expected) {
+        core043Check($fixture->calls() === [] && ManualSales::history($pdo, $order) === $receiptAtDelivery
+            && ManualSales::find($pdo, $order) === $result, 'Delivery keeps a previously claim-bound order and receipt when its installed claim is unavailable.');
+    } finally {
+        $pdo->denyDdl = false;
+        $pdo->exec('RENAME TABLE rebecca_account_claim_fixture TO rebecca_account_claim');
+        $pdo->denyDdl = true;
+    }
     People::linkSubscription($pdo, $order, $owner, '101');
     People::linkOrderDebtor($pdo, $order, $order, $debtor, '102');
     core043Check(People::dossier($pdo, $debtor)['active']['paid'] === $signed
@@ -169,7 +185,8 @@ try {
     core043Check(ReservationStore::opStage($journal) === 'modify_sent', 'Keep original stable renewal journal.');
     $target = json_decode($journal['target_state'], true, flags: JSON_THROW_ON_ERROR);
     $fixture->clearCalls();
-    $fixture->set([$route => core044Json(200, array_replace($live, ['data_limit' => $target['data_limit'], 'expire' => $target['expire']]))]);
+    $fixture->set([$route => core044Json(200, array_replace($live, ['data_limit' => $target['data_limit'], 'expire' => $target['expire'],
+        'subscription_url' => '/fake/renewed-fixture-rotated']))]);
     $stored->execute([$above, 1, null, $renew]);
     core043Check(Provisioning::verify($pdo, $provider, $renew)['state'] === 'review' && $fixture->calls() === []
         && ReservationStore::opFind($pdo, $renew) === $journal && ManualSales::history($pdo, $renew) === [],
@@ -178,8 +195,9 @@ try {
     $result = Provisioning::verify($pdo, $provider, $renew);
     core043Check($result['state'] === 'delivered' && ReservationStore::opStage(ReservationStore::opFind($pdo, $renew)) === 'reconciled'
         && count(ManualSales::history($pdo, $renew)) === 1 && (string) ManualSales::history($pdo, $renew)[0]['amount'] === '123'
+        && ManualSales::subscription($pdo, $result['subscription_id'])['link'] === $fixture->origin . '/fake/renewed-fixture-rotated'
         && Provisioning::verify($pdo, $provider, $renew) === $result && core043Writes($fixture) === [] && $finance() === $originalFinance,
-        'Valid renewal reuses the same journal once with no provider mutation or wallet effects.');
+        'Valid same-ID renewal with rotated credential reuses the original journal without provider mutation or wallet effects.');
     $missingJournal = '3500000000000006';
     $pdo->prepare("INSERT INTO admin_manual_sale
         (id,subscription_id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,state,paid_requested,created_at,order_kind,evidence)

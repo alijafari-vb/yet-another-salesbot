@@ -205,6 +205,20 @@ try {
                 && ($status !== 404 || $result['http_code'] === null),
         }, "$label outcome.");
     }
+    foreach ([
+        [200, $shape, 'fixture-renamed', true],
+        [200, $shape, 'previous-name', false],
+        [201, $shape, 'fixture-renamed', false],
+        [200, str_replace('"active"', '"deleted"', $shape), 'fixture-renamed', false],
+        [200, str_replace('42', '43', $shape), 'fixture-renamed', false],
+        [404, '{"detail":"Not Found"}', 'fixture-renamed', false],
+    ] as [$status, $body, $name, $allowed]) {
+        $fixture->set([$path . '42' => [$status, $body]]);
+        $fixture->clearCalls();
+        $observed = Rebecca::rebeccaObserveBoundUser('fixture', '42', $name);
+        core041Check(($observed !== null) === $allowed && $fixture->calls() === [['GET', $path . '42']],
+            'Bound observation requires the current name and exact ID and keeps one read.');
+    }
     $fixture->set([$path . '42' => [200, $shape, 5_200_000]]);
     $fixture->clearCalls();
     $timedOut = Rebecca::rebeccaGetUserById('fixture', '42');
