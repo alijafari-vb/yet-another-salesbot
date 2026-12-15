@@ -35,9 +35,6 @@ final class Plat038Db extends PDO
 {
     public bool $denyDdl = false;
     public int $ddlAttempts = 0;
-    public int $readStatements = 0;
-    public int $writeStatements = 0;
-    public ?Closure $beforePrepare = null;
 
     public function exec(string $statement): int|false
     {
@@ -48,29 +45,15 @@ final class Plat038Db extends PDO
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         $this->checkDdl($query);
-        if ($this->beforePrepare !== null) {
-            ($this->beforePrepare)($query);
-        }
         return parent::prepare($query, $options);
-    }
-
-    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
-    {
-        $this->checkDdl($query);
-        return parent::query($query, $fetchMode, ...$fetchModeArgs);
     }
 
     private function checkDdl(string $statement): void
     {
-        if (!$this->denyDdl) {
-            return;
-        }
-        if (preg_match('/\A\s*(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\b/i', $statement)) {
+        if ($this->denyDdl && preg_match('/\A\s*(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\b/i', $statement)) {
             ++$this->ddlAttempts;
             throw new RuntimeException('Request attempted DDL.');
         }
-        $this->readStatements += (int) preg_match('/\A\s*(?:SELECT|SHOW)\b/i', $statement);
-        $this->writeStatements += (int) preg_match('/\A\s*(?:INSERT|UPDATE|DELETE)\b/i', $statement);
     }
 }
 
@@ -151,7 +134,7 @@ if (in_array($mode, ['--mini-app-fresh', '--mini-app-replay'], true)) {
         }
     });
     $_SERVER['REQUEST_METHOD'] = 'POST';
-    $request = ['country_id' => ($argv[2] ?? '') === 'legacy' ? 'legacy' : 'r1'];
+    $request = ['country_id' => 'r1'];
     if ($mode === '--mini-app-replay') {
         $request['operation_id'] = 'prior_stock_fixture';
     }
@@ -239,26 +222,6 @@ try {
             'Actual Mini App handler refuses staged purchases and keeps any original owned operation reference.');
     }
 
-    $pdo->denyDdl = false;
-    $pdo->exec('ALTER TABLE nm_config_stock_log CHANGE payload broken_payload MEDIUMTEXT NULL');
-    try {
-        $pdo->denyDdl = true;
-        $partial = proc_open([PHP_BINARY, __FILE__, '--mini-app-fresh', 'legacy'],
-            [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', 'php://stderr', 'a']], $pipes);
-        core043Check(is_resource($partial), 'Start the Mini App with a nonstaged stock location on partial schema.');
-        $body = stream_get_contents($pipes[1]);
-        fclose($pipes[1]);
-        core043Check(proc_close($partial) === 0 && json_decode($body, true, flags: JSON_THROW_ON_ERROR) === [
-            'status' => false, 'msg' => Stock::PURCHASE_UNAVAILABLE, 'obj' => []],
-            'Partial stock schema returns the typed refusal at the actual Mini App entry.');
-        core043Check(Purchase::fundWalletInvoice($pdo, $user, 'legacy-one', $legacy['name_panel'], 'alias-legacy-one', 1000, '', 'fixture')
-            === ['ok' => false, 'reason' => Stock::REVIEW_REQUIRED], 'Partial stock schema stops direct funding before wallet effects.');
-    } finally {
-        $pdo->denyDdl = false;
-        $pdo->exec('ALTER TABLE nm_config_stock_log CHANGE broken_payload payload MEDIUMTEXT NULL');
-        $pdo->denyDdl = true;
-    }
-
     $fund = static fn (string $id, array $panel) => Purchase::fundWalletInvoice($pdo, $user, $id, $panel['name_panel'],
         'alias-' . $id, 1000, '', 'fixture', 'bulk:' . $id, [], $panel);
     core043Check($fund('fresh-stock', $staged) === ['ok' => false, 'reason' => Stock::REVIEW_REQUIRED], 'Funding independently blocks staged stock.');
@@ -322,7 +285,7 @@ try {
         && (int) $pdo->query("SELECT COUNT(*) FROM wallet_ledger WHERE direction='debit' AND ref_id='legacy-one'")->fetchColumn() === 1
         && (int) $pdo->query('SELECT COUNT(*) FROM wallet_ledger')->fetchColumn() === 1,
         'A partial bulk failure neither undoes the first row nor leaves a second debit, stock row or credit.');
-    printf("PLAT-038 passed PHP %s / %s: 6 handler cases, 1 legacy debit, 0 staged effects, guard median %.3f ms (20 samples)\n",
+    printf("PLAT-038 passed PHP %s / %s: 5 handler cases, 1 legacy debit, 0 staged effects, guard median %.3f ms (20 samples)\n",
         PHP_VERSION, $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), ($times[9] + $times[10]) / 2);
 } finally {
     $fixture->stop();

@@ -12,6 +12,7 @@ namespace Faoxima\Services\Fulfillment {
 
 namespace {
 
+use Faoxima\Api\Handlers\PurchaseHandler;
 use Faoxima\Orders\Checkout\Schema as CheckoutSchema;
 use Faoxima\Services\Fulfillment\Inventory;
 use Faoxima\Services\Fulfillment\InventoryProvisioning as Stock;
@@ -27,9 +28,52 @@ const PLAT039_DATABASE = 'faoxima_plat_039_installed_stock_boundary';
 const PLAT039_PRODUCT = ['code_product' => 'fixture-plan', 'name_product' => 'Fixture',
     'Volume_constraint' => 1, 'Service_time' => 30, 'price_product' => 1300];
 
-function plat039Db(string $user, string $password): Plat038Db
+final class Plat039Db extends PDO
 {
-    return new Plat038Db((string) getenv('FAOXIMA_TEST_DSN'), $user, $password,
+    public bool $denyDdl = false;
+    public int $ddlAttempts = 0;
+    public int $readStatements = 0;
+    public int $writeStatements = 0;
+    public ?Closure $beforePrepare = null;
+
+    public function exec(string $statement): int|false
+    {
+        $this->recordSql($statement);
+        return parent::exec($statement);
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        $this->recordSql($query);
+        if ($this->beforePrepare !== null) {
+            ($this->beforePrepare)($query);
+        }
+        return parent::prepare($query, $options);
+    }
+
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        $this->recordSql($query);
+        return parent::query($query, $fetchMode, ...$fetchModeArgs);
+    }
+
+    private function recordSql(string $statement): void
+    {
+        if (!$this->denyDdl) {
+            return;
+        }
+        if (preg_match('/\A\s*(?:CREATE|ALTER|DROP|TRUNCATE|RENAME)\b/i', $statement)) {
+            ++$this->ddlAttempts;
+            throw new RuntimeException('Request attempted DDL.');
+        }
+        $this->readStatements += (int) preg_match('/\A\s*(?:SELECT|SHOW)\b/i', $statement);
+        $this->writeStatements += (int) preg_match('/\A\s*(?:INSERT|UPDATE|DELETE)\b/i', $statement);
+    }
+}
+
+function plat039Db(string $user, string $password): Plat039Db
+{
+    return new Plat039Db((string) getenv('FAOXIMA_TEST_DSN'), $user, $password,
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
 }
 
@@ -93,6 +137,18 @@ if (($argv[1] ?? '') === '--worker') {
     $GLOBALS['datatextbot'] = [];
     $action = $argv[2];
     $ref = $argv[3];
+    if ($action === 'mini-app-partial') {
+        register_shutdown_function(static function () use ($pdo): void {
+            if ($pdo->ddlAttempts !== 0 || $pdo->writeStatements !== 0 || http_response_code() !== 409) {
+                fwrite(STDERR, "Mini App stock refusal must return 409 without requesting DDL or writes.\n");
+                exit(1);
+            }
+        });
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $actor = ['id' => '101', 'Balance' => 100000, 'agent' => 'f', 'maxbuyagent' => '0'];
+        (new PurchaseHandler($actor, ['country_id' => 'legacy']))->handle();
+        exit(1);
+    }
     $start = hrtime(true);
     if ($action === 'read') {
         $result = Inventory::nmStockCounts($pdo, 'legacy');
@@ -193,6 +249,15 @@ try {
     $pdo->exec("ALTER TABLE nm_config_stock_log CHANGE payload broken_payload MEDIUMTEXT NULL");
     plat039Paid($pdo, 'partial', 'invoice-partial', $legacy, 300);
     $before = plat039Effects($pdo);
+    $runtime->denyDdl = true;
+    $actor = ['id' => '101', 'Balance' => 100000, 'agent' => 'f', 'maxbuyagent' => '0'];
+    core043Check(plat039Worker($login, 'mini-app-partial') === [
+        'status' => false, 'msg' => Stock::PURCHASE_UNAVAILABLE, 'obj' => [],
+    ], 'Partial stock schema returns the typed refusal at the actual Mini App entry.');
+    core043Check(Purchase::fundWalletInvoice($runtime, $actor, 'invoice-partial', $legacy['name_panel'],
+        'alias-invoice-partial', 1000, '', 'fixture') === ['ok' => false, 'reason' => Stock::REVIEW_REQUIRED]
+        && $runtime->ddlAttempts === 0 && $runtime->writeStatements === 0,
+        'Partial stock schema stops direct funding before wallet effects.');
     plat038Hold(static fn () => Inventory::nmStockReserveForProduct($runtime, $legacy, PLAT039_PRODUCT, '101',
         'invoice-partial', 'paid_extend_national_stock'));
     $partial = plat039Worker($login, 'paid', 'partial');

@@ -28,22 +28,73 @@ namespace {
         }
     }
 
-    final class CatalogFixturePdo extends PDO
+    function catalogStockFixture(PDO $pdo, bool $installed): void
     {
-        public function exec(string $statement): int|false
-        {
-            // The test defines the stock tables in SQLite. MySQL's bootstrap DDL is dialect-specific.
-            if (preg_match('/\A(?:CREATE TABLE IF NOT EXISTS|ALTER TABLE) (?:nm_\w+|marzban_panel|invoice)\b/', $statement)) {
-                return 0;
-            }
+        // Adapt only the MySQL catalog metadata. The real handlers still query the actual seeded stock rows.
+        $pdo->sqliteCreateFunction('DATABASE', static fn (): string => 'main', 0);
+        $pdo->exec(<<<'SQL'
+            ATTACH DATABASE ':memory:' AS information_schema;
+            CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT,
+                COLUMN_TYPE TEXT, IS_NULLABLE TEXT, EXTRA TEXT);
+            CREATE TABLE information_schema.TABLES (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, TABLE_TYPE TEXT, ENGINE TEXT);
+            CREATE TABLE information_schema.STATISTICS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT, INDEX_NAME TEXT);
+            CREATE TABLE invoice (source_panel_code TEXT);
+            SQL);
 
-            return parent::exec($statement);
+        $stockTables = [
+            'nm_config_stock' => [
+                'id' => 'bigint unsigned', 'shelf_id' => '?bigint unsigned', 'codepanel' => 'varchar(191)',
+                'codeproduct' => 'varchar(191)', 'tier' => 'varchar(32)', 'format' => 'varchar(32)', 'content' => 'mediumtext',
+                'sub_link' => '?mediumtext', 'status' => "enum('active','reserved','delivered','disabled')",
+                'assigned_user' => '?varchar(64)', 'assigned_invoice' => '?varchar(64)', 'assigned_mode' => '?varchar(64)',
+                'created_at' => 'int unsigned', 'reserved_at' => '?int unsigned', 'delivered_at' => '?int unsigned',
+            ],
+            'nm_stock_shelves' => [
+                'id' => 'bigint unsigned', 'source_codepanel' => 'varchar(191)', 'stock_codepanel' => 'varchar(191)',
+                'codeproduct' => 'varchar(191)', 'product_name' => '?varchar(191)', 'volume_gb' => 'decimal(10,2)',
+                'service_days' => 'int', 'status' => "enum('active','disabled')",
+            ],
+            'nm_config_stock_log' => [
+                'id' => 'bigint unsigned', 'stock_id' => '?bigint unsigned', 'id_user' => '?varchar(64)',
+                'id_invoice' => '?varchar(64)', 'action' => 'varchar(64)', 'payload' => '?mediumtext', 'created_at' => 'int unsigned',
+            ],
+        ];
+        if (!$installed) {
+            unset($stockTables['nm_config_stock_log']['payload']);
         }
+        $addTable = $pdo->prepare("INSERT INTO information_schema.TABLES VALUES ('main', ?, 'BASE TABLE', 'InnoDB')");
+        $addColumn = $pdo->prepare("INSERT INTO information_schema.COLUMNS VALUES ('main', ?, ?, ?, ?, ?)");
+        $addPrimary = $pdo->prepare("INSERT INTO information_schema.STATISTICS VALUES ('main', ?, 'id', 'PRIMARY')");
+        foreach ($stockTables as $table => $columns) {
+            $definitions = [];
+            $addTable->execute([$table]);
+            $addPrimary->execute([$table]);
+            foreach ($columns as $name => $type) {
+                $nullable = str_starts_with($type, '?');
+                $type = ltrim($type, '?');
+                $sqliteType = match (true) {
+                    $name === 'id' => 'INTEGER PRIMARY KEY',
+                    str_starts_with($type, 'decimal') => 'REAL',
+                    str_contains($type, 'int') => 'INTEGER',
+                    default => 'TEXT',
+                };
+                $definitions[] = "$name $sqliteType";
+                $addColumn->execute([$table, $name, $type, $nullable ? 'YES' : 'NO', $name === 'id' ? 'auto_increment' : '']);
+            }
+            $pdo->exec("CREATE TABLE $table (" . implode(', ', $definitions) . ')');
+        }
+        $addTable->execute(['invoice']);
+        $addTable->execute(['marzban_panel']);
+        $addColumn->execute(['invoice', 'source_panel_code', 'varchar(191)', 'YES', '']);
+        $addColumn->execute(['marzban_panel', 'national_net_status', 'varchar(50)', 'NO', '']);
+        $addColumn->execute(['marzban_panel', 'stock_source_panel', 'varchar(191)', 'YES', '']);
+        $pdo->exec("INSERT INTO nm_config_stock (status, codepanel, codeproduct) VALUES
+            ('active', 'stock', 'offer'), ('disabled', 'stock', 'unlimited')");
     }
 
-    function catalogFixture(): PDO
+    function catalogFixture(bool $stockInstalled = true): PDO
     {
-        $pdo = new CatalogFixturePdo('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $findInSet = static function (?string $value, ?string $list): int {
             if ($value === null || $list === null) {
                 return 0;
@@ -72,12 +123,6 @@ namespace {
                 note TEXT, category TEXT, Location TEXT, agent TEXT, position INTEGER, hide_panel TEXT,
                 ip_limit TEXT, symbolic_limit_enabled TEXT, symbolic_limit_users TEXT, hwid_limit TEXT
             );
-            CREATE TABLE nm_config_stock (status TEXT, codepanel TEXT, codeproduct TEXT, shelf_id INTEGER);
-            CREATE TABLE nm_stock_shelves (
-                id INTEGER, source_codepanel TEXT, stock_codepanel TEXT, codeproduct TEXT, product_name TEXT,
-                volume_gb REAL, service_days INTEGER, status TEXT
-            );
-            INSERT INTO nm_config_stock VALUES ('active', 'stock', 'offer', NULL), ('disabled', 'stock', 'unlimited', NULL);
             SQL);
 
         $insert = $pdo->prepare('INSERT INTO product VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -92,6 +137,8 @@ namespace {
         foreach ($rows as $row) {
             $insert->execute($row);
         }
+        catalogStockFixture($pdo, $stockInstalled);
+        $pdo->exec('PRAGMA query_only=ON');
         $GLOBALS['__fx_rate_memo'][FX_DEFAULT_PAIR] = ExchangeRates::fxRateRowToState(
             FX_DEFAULT_PAIR,
             ['rate' => 150, 'source' => 'fixture', 'fetched_at' => 1759999900],
@@ -112,11 +159,11 @@ namespace {
     function catalogApi(string $case): void
     {
         global $pdo;
-        $pdo = catalogFixture();
+        $pdo = catalogFixture($case !== 'stock-incomplete');
         $data = match ($case) {
             'grid' => ['country_id' => 'rb', 'category_id' => '17'],
             'filtered' => ['id_panel' => 'rb', 'category_id' => '17', 'time_range_day' => '60'],
-            'stock' => ['country_id' => 'stock'],
+            'stock', 'stock-incomplete' => ['country_id' => 'stock'],
             'browser' => ['country_id' => 'compact'],
             default => throw new RuntimeException('Unknown catalog fixture case'),
         };
@@ -211,6 +258,8 @@ namespace {
     catalogSame($api[0]['fx_quote'], $api[3]['fx_quote'], 'FX quote token is panel scoped');
     catalogSame(['offer'], array_column($output['api-filtered']['obj'], 'id'), 'Category and duration filtering');
     catalogSame(['offer'], array_column($output['api-stock']['obj'], 'id'), 'Mini App stock gate');
+    $incomplete = json_decode(catalogApiProcess('stock-incomplete'), true, flags: JSON_THROW_ON_ERROR);
+    catalogSame([], $incomplete['obj'], 'Incomplete stock metadata hides offers even when stock rows are present');
     catalogSame(false, $output['api-browser']['obj'][0]['fx_enabled'], 'FX disabled flag');
     catalogSame(null, $output['api-browser']['obj'][0]['fx_quote'], 'FX disabled token');
 
