@@ -10,6 +10,7 @@ const REL046_BUYER = '46000101';
 const REL046_PANEL = 'workflow-panel';
 const REL046_WALLET_ID = 9007199254740993;
 const REL046_MANUAL_ID = 9007199254740994;
+const REL046_EXTRA_MANUAL_ID = 9007199254740995;
 const REL046_GIB = 1073741824;
 
 final class Rel046Failure extends RuntimeException
@@ -31,7 +32,7 @@ function rel046Boundary(): array
     $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
     rel046Check(realpath($work) === $work && preg_match('~/rel045-[a-f0-9]{12}\z~D', $work) === 1
         && (fileperms($work) & 0777) === 0700 && dirname(__DIR__, 2) === "$work/source"
-        && preg_match('/\Amysql:host=127\.0\.0\.1;dbname=(faoxima_rel_(?:045_v1_staging_rehearsal|046_installed_v1_workflow|047_installed_v1_rollback|048_installed_auth_workflow)_[a-f0-9]{10});charset=utf8mb4\z/', $dsn, $match) === 1
+        && preg_match('/\Amysql:host=127\.0\.0\.1;dbname=(faoxima_rel_(?:045_v1_staging_rehearsal|046_installed_v1_workflow|047_installed_v1_rollback|048_installed_auth_workflow|052_installed_journey_rollback)_[a-f0-9]{10});charset=utf8mb4\z/', $dsn, $match) === 1
         && preg_match('/\Arel045_[a-f0-9]{12}\z/', $user) === 1
         && preg_match('/\A[a-f0-9]{48}\z/', $password) === 1, 'fixture_boundary');
     return [$work, $dsn, $match[1], $user, $password];
@@ -103,9 +104,10 @@ function rel046Provider(string $work, string $method, string $path): void
     $body = $method === 'GET' ? [] : json_decode(file_get_contents('php://input') ?: '{}', true, 12, JSON_THROW_ON_ERROR);
     $record = null;
     $code = 404;
+    $ids = ['workflow-wallet' => REL046_WALLET_ID, 'workflow-manual' => REL046_MANUAL_ID,
+        'workflow-manual-extra' => REL046_EXTRA_MANUAL_ID];
     if ($method === 'POST' && $path === '/api/v2/users') {
         $username = $body['username'] ?? '';
-        $ids = ['workflow-wallet' => REL046_WALLET_ID, 'workflow-manual' => REL046_MANUAL_ID];
         if (!isset($ids[$username]) || ($body['service_id'] ?? null) !== 7
             || !is_int($body['expire'] ?? null) || !is_int($body['data_limit'] ?? null)) {
             $code = 422;
@@ -121,11 +123,11 @@ function rel046Provider(string $work, string $method, string $path): void
             $state['writes'][] = ['create', $record['id'], $record['data_limit'], $record['expire']];
             $code = 201;
         }
-    } elseif ($method === 'GET' && preg_match('~\A/api/user/(workflow-(?:wallet|manual))\z~', $path, $match)) {
+    } elseif ($method === 'GET' && preg_match('~\A/api/user/(workflow-(?:wallet|manual|manual-extra))\z~', $path, $match)) {
         $record = $state['accounts'][$match[1]] ?? null;
         $code = $record === null ? 404 : 200;
-    } elseif (preg_match('~\A/api/users/by-id/(900719925474099[34])(/reset)?\z~', $path, $match)) {
-        $username = $match[1] === (string) REL046_WALLET_ID ? 'workflow-wallet' : 'workflow-manual';
+    } elseif (preg_match('~\A/api/users/by-id/(900719925474099[345])(/reset)?\z~', $path, $match)) {
+        $username = array_search((int) $match[1], $ids, true);
         $record = $state['accounts'][$username] ?? null;
         if ($record !== null && $method === 'GET' && !isset($match[2])) {
             $code = !empty($state['hide_interrupted_account']) && $record['id'] === REL046_WALLET_ID ? 503 : 200;
@@ -254,7 +256,8 @@ final class Rel046Http
     }
 }
 
-function rel046Serve(string $work, string $role, string $key, array &$processes, ?string $proxy = null, ?string $address = null): string
+function rel046Serve(string $work, string $role, string $key, array &$processes, ?string $proxy = null, ?string $address = null,
+    string $sessionDir = 'sessions'): string
 {
     if ($address === null) {
         $socket = stream_socket_server('tcp://127.0.0.1:0');
@@ -271,7 +274,7 @@ function rel046Serve(string $work, string $role, string $key, array &$processes,
         $env['http_proxy'] = $env['https_proxy'] = $env['all_proxy'] = $proxy;
         $env['no_proxy'] = '127.0.0.1';
     }
-    $process = proc_open([PHP_BINARY, '-d', "session.save_path=$work/sessions", '-d', 'allow_url_fopen=0',
+    $process = proc_open([PHP_BINARY, '-d', "session.save_path=$work/$sessionDir", '-d', 'allow_url_fopen=0',
         '-d', "open_basedir=$work", '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d',
         'disable_functions=exec,shell_exec,system,passthru,popen,proc_open,fsockopen,pfsockopen,stream_socket_client,socket_connect',
         '-S', $address, '-t', "$work/source", __FILE__], [
@@ -311,7 +314,7 @@ function rel046Seed(PDO $pdo, string $origin, array $passwords): void
                ('workflow-renew','Fixture Renew','900','1','15','Fixture Workflow','all','0','')");
 }
 
-function rel046Workflow(string $work): array
+function rel046Workflow(string $work, bool $journey): array
 {
     $pdo = rel046Db();
     $grants = $pdo->query('SHOW GRANTS')->fetchAll(PDO::FETCH_COLUMN);
@@ -465,7 +468,15 @@ function rel046Workflow(string $work): array
             $expiry = $state['writes'][$write][3];
             rel046Check($expiry >= $started + $days * 86400 && $expiry <= time() + $days * 86400, 'provider_expiry');
         }
+        $journeyEvidence = [];
+        if ($journey) {
+            require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
+            $journeyEvidence['journey'] = rel052Populate($http, $pdo, $work, $subscription, $owner);
+        }
         rel048Logout($http, $pdo, $work, $paymentPath, $payment);
+        if ($journey) {
+            rel048SaveJourneySessions($http, $work, $passwords, $bearer, $foreign, $expired);
+        }
         return ['status' => 'observed', 'paths' => ['wallet_purchase', 'wallet_renewal', 'manual_sale', 'person_assignment', 'manual_settlement'],
             'table_count' => 94, 'wallet_balances' => ['20000', '18800', '17900'], 'wallet_debits' => ['1200', '900'],
             'purchase_settlement' => '1200', 'manual_receipt' => '34000',
@@ -479,7 +490,7 @@ function rel046Workflow(string $work): array
                     'expired_bearer', 'foreign_owner', 'anonymous_admin', 'bad_password', 'login_csrf', 'old_session',
                     'wrong_role', 'invalid_csrf', 'cross_session_csrf', 'foreign_origin', 'logged_out'],
                 'replays' => ['purchase', 'renewal', 'manual_receipt'], 'no_denied_effects' => true,
-                'auth_ms' => round($authNanos / 1e6, 1)]];
+                'auth_ms' => round($authNanos / 1e6, 1)]] + $journeyEvidence;
     } finally {
         foreach (array_reverse($processes) as $process) {
             proc_terminate($process, 9);
@@ -526,7 +537,8 @@ function rel046RollbackStage(string $mode): array
 {
     global $pdo, $connect, $adminnumber;
     [$work, , $schema] = rel046Boundary();
-    rel046Check(str_starts_with($schema, 'faoxima_rel_047_installed_v1_rollback_'), 'fixture_boundary');
+    $journey = str_starts_with($schema, 'faoxima_rel_052_installed_journey_rollback_');
+    rel046Check($journey || str_starts_with($schema, 'faoxima_rel_047_installed_v1_rollback_'), 'fixture_boundary');
     $pdo = rel046Db();
     $origin = $pdo->query("SELECT url_panel FROM marzban_panel WHERE id=46000104 AND code_panel='" . REL046_PANEL . "'")->fetchColumn();
     rel046Check(is_string($origin) && preg_match('~\Ahttp://(127\.0\.0\.1:[1-9][0-9]{0,4})\z~', $origin, $address) === 1, 'rollback_provider_origin');
@@ -542,6 +554,11 @@ function rel046RollbackStage(string $mode): array
     $wire = "$work/provider.json";
     try {
         rel046Check(chmod($config, 0600) && file_put_contents($config, $setup) === strlen($setup), 'fixture_stage');
+        if ($mode === '--verify-restored-journey') {
+            rel046Check($journey && mkdir("$work/restored-sessions", 0700), 'rollback_journey_session_boundary');
+            $app = rel046Serve($work, 'app', $key, $processes, $origin, sessionDir: 'restored-sessions');
+            return ['state' => 'restored'] + rel048VerifyJourneySessions($app, $key, $pdo, $work);
+        }
         $state = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
         rel046Serve($work, 'provider', $key, $processes, null, $address[1]);
         if ($mode === '--prepare-rollback') {
@@ -551,7 +568,7 @@ function rel046RollbackStage(string $mode): array
             $state['interrupt_update'] = true;
             rel046Check(file_put_contents($wire, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX) !== false, 'rollback_provider_fault');
             $app = new Rel046Http(rel046Serve($work, 'app', $key, $processes, $origin), $key);
-            $bearer = rel048Issue($app, $pdo, $bot, REL046_BUYER);
+            $bearer = $journey ? rel048JourneySessions($work)['bearer'] : rel048Issue($app, $pdo, $bot, REL046_BUYER);
             [$status, $body] = $app->miniApp('service_renew_confirm', ['username' => 'workflow-wallet', 'order_id' => $id,
                 'product_code' => 'workflow-rollback', 'operation_id' => 'workflow-rollback-renew-001'], $bearer);
             rel046Check($status === 200 && (json_decode($body, true)['obj']['state'] ?? null) === 'pending_verification',
@@ -560,7 +577,9 @@ function rel046RollbackStage(string $mode): array
             rel046RollbackBalance($pdo);
             $after = json_decode(file_get_contents($wire), true, 12, JSON_THROW_ON_ERROR);
             $writes = $after['writes'];
-            rel046Check(count($state['writes']) === 4 && count($writes) === 5 && array_slice($writes[4], 0, 3)
+            $priorWrites = $journey ? 7 : 4;
+            rel046Check(count($state['writes']) === $priorWrites && count($writes) === $priorWrites + 1
+                && array_slice($writes, 0, $priorWrites) === $state['writes'] && array_slice($writes[$priorWrites], 0, 3)
                 === ['update', REL046_WALLET_ID, 3 * REL046_GIB] && $after['interrupt_update'] === false, 'rollback_single_uncertain_write');
             return ['state' => 'prepared', 'authenticated_entrypoint' => '/api/miniapp.php'];
         }
@@ -592,7 +611,17 @@ function rel046RollbackStage(string $mode): array
         $identity = ['GET', '/api/users/by-id/' . REL046_WALLET_ID];
         rel046Check(count($reads) > 0 && $reads === array_fill(0, count($reads), $identity)
             && $after['writes'] === $state['writes'], 'rollback_exact_provider_readback');
-        return ['state' => 'resumed', 'provider_id' => (string) REL046_WALLET_ID, 'new_debits' => 0, 'new_provider_writes' => 0];
+        $evidence = ['state' => 'resumed', 'provider_id' => (string) REL046_WALLET_ID, 'new_debits' => 0, 'new_provider_writes' => 0];
+        if ($journey) {
+            require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
+            $query = $pdo->prepare("SELECT * FROM renewal_operation WHERE BINARY op_id=? AND state='verified'");
+            $query->execute([$journal['op_id']]);
+            $applied = $query->fetch();
+            rel046Check(is_array($applied) && rel052JournalIdentity($row, $applied) === rel052JournalIdentity($wallet, $journal),
+                'rollback_journey_journal_identity');
+            $evidence['journal_sha256'] = rel052JournalIdentity($row, $applied);
+        }
+        return $evidence;
     } finally {
         foreach (array_reverse($processes) as $process) {
             proc_terminate($process, 9);
@@ -610,13 +639,15 @@ if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
 }
 
 try {
-    if (count($argv) === 2 && in_array($argv[1], ['--prepare-rollback', '--resume-candidate', '--resume-prior'], true)) {
+    if (count($argv) === 2 && in_array($argv[1], ['--prepare-rollback', '--resume-candidate', '--resume-prior', '--verify-restored-journey'], true)) {
         echo json_encode(rel046RollbackStage($argv[1]), JSON_THROW_ON_ERROR), PHP_EOL;
         exit(0);
     }
-    if (array_slice($argv, 1) === ['--workflow']) {
-        [$work] = rel046Boundary();
-        echo json_encode(rel046Workflow($work), JSON_THROW_ON_ERROR), PHP_EOL;
+    if (count($argv) === 2 && in_array($argv[1], ['--workflow', '--journey-workflow'], true)) {
+        [$work, , $schema] = rel046Boundary();
+        $journey = $argv[1] === '--journey-workflow';
+        rel046Check($journey === str_starts_with($schema, 'faoxima_rel_052_installed_journey_rollback_'), 'fixture_boundary');
+        echo json_encode(rel046Workflow($work, $journey), JSON_THROW_ON_ERROR), PHP_EOL;
         exit(0);
     }
     require_once __DIR__ . '/../v1-staging-rehearsal.php';

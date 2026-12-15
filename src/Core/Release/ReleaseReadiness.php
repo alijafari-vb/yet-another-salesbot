@@ -96,12 +96,38 @@ final class ReleaseReadiness
         return new self($this->exitCode, $this->report, $observed, $this->stagingRehearsal, $this->operationalEvidence);
     }
 
-    public function withStagingRehearsal(string $json): self
+    public function withStagingRehearsal(string $json, bool $requireSameDataset = false, array $expected = []): self
     {
         $input = strlen($json) <= self::STAGING_REHEARSAL_LIMIT ? json_decode($json, true, 10) : null;
         $observed = is_array($input) ? self::stagingObservation($input) : null;
         if ($observed === null) {
             return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'invalid_staging_rehearsal']));
+        }
+        if ($requireSameDataset && !isset($observed['journey_evidence'])) {
+            return new self(2, array_replace($this->report, ['status' => 'input_error', 'code' => 'same_dataset_rehearsal_required']));
+        }
+        if ($expected !== []) {
+            $candidate = $expected['candidate'] ?? null;
+            $prior = $expected['prior'] ?? null;
+            $id = $expected['id'] ?? null;
+            $since = self::utcSecond($expected['since'] ?? null);
+            if (!$requireSameDataset || !self::isCommit($candidate) || !self::isCommit($prior) || $candidate === $prior
+                || !self::isObservationId($id) || $since === null || $since > time()) {
+                return self::invalidOptions();
+            }
+            $binding = $observed['rehearsal_observation'];
+            $started = self::observationMicroseconds($binding['events']['started']['utc']);
+            $finished = self::observationMicroseconds($binding['events']['finished']['utc']);
+            if ($observed['candidate'] !== $candidate || $observed['prior_revision_evidence']['requested'] !== $prior
+                || $binding['id'] !== $id || intdiv($started, 1_000_000) < $since || intdiv($finished, 1_000_000) > time()) {
+                return new self(max(1, $this->exitCode), array_replace($this->report,
+                    ['status' => 'needs_evidence', 'code' => 'same_dataset_rehearsal_mismatch']),
+                    $this->maintenancePlan, null, $this->operationalEvidence);
+            }
+        }
+        if ($requireSameDataset && $this->exitCode === 0 && $observed['journey_evidence']['status'] !== 'fixture_observed') {
+            return new self(1, array_replace($this->report, ['status' => 'needs_evidence', 'code' => 'same_dataset_rehearsal_incomplete']),
+                $this->maintenancePlan, $observed, $this->operationalEvidence);
         }
         return new self($this->exitCode, $this->report, $this->maintenancePlan, $observed, $this->operationalEvidence);
     }
@@ -245,7 +271,7 @@ final class ReleaseReadiness
         return $seconds === null ? null : $seconds * 1_000_000 + (int) $match[2];
     }
 
-    private static function rehearsalObservation(array $input, bool $isAuth, bool $phaseVerified): ?array
+    private static function rehearsalObservation(array $input, bool $isAuth, bool $phaseVerified, bool $journey): ?array
     {
         $observation = $input['rehearsal_observation'];
         if (!is_array($observation) || ($observation['format'] ?? null) !== 'yasb-v1-rehearsal-observation-v1'
@@ -263,14 +289,16 @@ final class ReleaseReadiness
         $authHash = $observation['auth_receipt_sha256'] ?? null;
         $artifact = $observation['artifact_sha256'] ?? null;
         $events = $observation['events'];
-        $phases = $isAuth ? ['authenticated_verified'] : ['backup_started', 'backup_captured',
-            'interruption_detected', 'recovery_started', 'restore_verified', 'reconciled'];
+        $phases = $isAuth ? ['authenticated_verified'] : [
+            ...($journey ? ['authenticated_verified'] : []), 'backup_started', 'backup_captured',
+            'interruption_detected', 'recovery_started', 'restore_verified', ...($journey ? ['restored_auth_verified'] : []), 'reconciled',
+        ];
         $phaseNames = array_values(array_filter($phases, static fn (string $name): bool => array_key_exists($name, $events)));
         $order = ['started', ...$phaseNames, 'cleanup_started', 'cleanup_finished', 'finished'];
         if ($phaseNames !== array_slice($phases, 0, count($phaseNames)) || count($events) !== count($order)
             || (($phaseNames === $phases) !== $phaseVerified)
             || (in_array('backup_captured', $phaseNames, true) ? !self::isDigest($artifact) : $artifact !== null)
-            || ($authHash !== null && ($isAuth || !self::isDigest($authHash)))) {
+            || ($authHash !== null && ($isAuth || $journey || !self::isDigest($authHash)))) {
             return null;
         }
         $lastUtc = $lastTick = null;
@@ -404,21 +432,22 @@ final class ReleaseReadiness
     {
         $format = $input['format'] ?? null;
         if (!in_array($format, ['yasb-v1-staging-rehearsal-v1', 'yasb-v1-staging-rehearsal-v2', 'yasb-v1-staging-rehearsal-v3',
-            'yasb-v1-staging-rehearsal-v4', 'yasb-v1-staging-rehearsal-v5'], true)
+            'yasb-v1-staging-rehearsal-v4', 'yasb-v1-staging-rehearsal-v5', 'yasb-v1-staging-rehearsal-v6'], true)
             || ($input['scope'] ?? null) !== 'disposable_fixture'
             || ($input['mode'] ?? null) !== 'execute' || ($input['identity'] ?? null) !== 'matched_commit'
             || !self::isCommit($input['candidate'] ?? null)) {
             return null;
         }
         $hasWorkflow = $format !== 'yasb-v1-staging-rehearsal-v1';
-        $hasPriorEvidence = $format === 'yasb-v1-staging-rehearsal-v5';
+        $journey = $format === 'yasb-v1-staging-rehearsal-v6';
+        $hasPriorEvidence = $format === 'yasb-v1-staging-rehearsal-v5' || $journey;
         $hasRollback = $format === 'yasb-v1-staging-rehearsal-v3' || $hasPriorEvidence;
-        $hasAuthentication = $format === 'yasb-v1-staging-rehearsal-v4';
+        $hasAuthentication = $format === 'yasb-v1-staging-rehearsal-v4' || $journey;
         $profile = $input['profile'] ?? null;
         $expected = ['installation', 'purchase', 'renewal', 'manual_sales', 'historical_review', 'resumed_payment'];
         if ($hasWorkflow) {
             $profiles = match (true) {
-                $hasRollback => ['rollback_only'],
+                $hasRollback => [$journey ? 'journey_rollback' : 'rollback_only'],
                 $hasAuthentication => ['authenticated_only'],
                 default => ['full', 'installed_only', 'installation_only'],
             };
@@ -524,14 +553,70 @@ final class ReleaseReadiness
                 $observed['checks']['installed_rollback']['code'] = $checks['installed_rollback']['code'];
             }
         }
-        if (array_key_exists('rehearsal_observation', $input)) {
+        if ($journey || array_key_exists('rehearsal_observation', $input)) {
             if ((!$hasAuthentication && !$hasPriorEvidence)
-                || ($binding = self::rehearsalObservation($input, $hasAuthentication, ($authentication ?? $rollback) !== null)) === null) {
+                || !array_key_exists('rehearsal_observation', $input)
+                || ($binding = self::rehearsalObservation($input, $hasAuthentication && !$journey,
+                    ($journey ? $rollback : ($authentication ?? $rollback)) !== null, $journey)) === null) {
                 return null;
             }
             $observed['rehearsal_observation'] = $binding;
         }
+        if ($journey) {
+            $evidence = self::journeyObservation($input, $observed, $authentication !== null);
+            if ($evidence === null) {
+                return null;
+            }
+            $observed['journey_evidence'] = $evidence;
+        }
         return $hasAuthentication ? $observed + ['authentication' => $authentication] : $observed;
+    }
+
+    private static function journeyObservation(array $input, array $observed, bool $authenticated): ?array
+    {
+        $capture = $input['installed_journey'] ?? null;
+        $restore = $input['journey_restore'] ?? null;
+        $binding = $observed['rehearsal_observation'];
+        $rollback = $observed['installed_rollback'];
+        if ($authenticated !== is_array($capture) || (!$authenticated && $capture !== null)
+            || $authenticated !== isset($binding['events']['authenticated_verified'])
+            || ($rollback !== null) !== is_array($restore) || ($rollback === null && $restore !== null)) {
+            return null;
+        }
+        if ($capture !== null) {
+            $expected = ['people' => 2, 'subscriptions' => 2, 'orders' => 3, 'receipt_amount' => '34000',
+                'owner_outstanding' => '42725', 'historical_debtor_paid' => '34000', 'manual_submit_replay' => 'no_duplicate_effect'];
+            foreach ($expected as $field => $value) {
+                if (($capture[$field] ?? null) !== $value) {
+                    return null;
+                }
+            }
+            if (!self::isDigest($capture['projection_sha256'] ?? null)) {
+                return null;
+            }
+            $capture = $expected + ['projection_sha256' => $capture['projection_sha256']];
+        }
+        if ($restore !== null) {
+            $auth = ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only', 'role_boundary' => true];
+            if (($restore['auth'] ?? null) !== $auth || ($restore['artifact_sha256'] ?? null) !== $binding['artifact_sha256']
+                || ($restore['projection_sha256'] ?? null) !== $capture['projection_sha256']
+                || !self::isDigest($restore['journal_sha256'] ?? null)
+                || !self::isDigest($restore['source_snapshot_sha256'] ?? null)
+                || ($restore['restored_snapshot_sha256'] ?? null) !== $restore['source_snapshot_sha256']
+                || ($rollback['authenticated_entrypoint'] ?? null) !== '/api/miniapp.php') {
+                return null;
+            }
+            $restore = array_intersect_key($restore, array_flip(['artifact_sha256', 'source_snapshot_sha256', 'restored_snapshot_sha256',
+                'journal_sha256', 'projection_sha256', 'auth']));
+        }
+        $blocked = $binding['chronology'] !== 'ordered' || $observed['status'] === 'failed'
+            || ($observed['checks']['installed_rollback']['code'] ?? null) === 'rollback_mysql_trigger_privilege_1419';
+        $status = match (true) {
+            $blocked => 'blocked',
+            $restore !== null && $rollback['code_rollback'] === 'verified' => 'fixture_observed',
+            default => 'partial',
+        };
+        return ['status' => $status, 'captured' => $capture, 'restored' => $blocked ? null : $restore];
     }
 
     private static function priorRevisionObservation(array $prior, array $check, ?array $rollback, array $input): ?array

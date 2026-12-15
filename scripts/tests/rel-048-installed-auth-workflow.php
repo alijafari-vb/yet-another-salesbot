@@ -147,6 +147,55 @@ function rel048Logout(Rel046Http $http, PDO $pdo, string $work, string $paymentP
         && rel048Effects($pdo, $work) === $before, 'auth_logged_out');
 }
 
+function rel048SaveJourneySessions(Rel046Http $http, string $work, array $passwords, string $bearer, string $foreign, string $expired): void
+{
+    $path = '/panel/manual_sales_people.php';
+    rel048Login($http, 'admin', $passwords['admin']);
+    rel046Check($http->request($path)[0] === 200, 'journey_source_admin_session');
+    $raw = json_encode(['admin' => $passwords['admin'], 'support' => $passwords['support'], 'bearer' => $bearer,
+        'foreign' => $foreign, 'expired' => $expired, 'source_cookie' => $http->sessionCookie()], JSON_THROW_ON_ERROR);
+    $file = "$work/journey-sessions.json";
+    rel046Check(file_put_contents($file, $raw, LOCK_EX) === strlen($raw) && chmod($file, 0600), 'journey_private_sessions');
+}
+
+function rel048JourneySessions(string $work): array
+{
+    $path = "$work/journey-sessions.json";
+    rel046Check(!is_link($path) && is_file($path) && (fileperms($path) & 0777) === 0600, 'rollback_journey_private_sessions');
+    return json_decode(file_get_contents($path, false, null, 0, 2048), true, 6, JSON_THROW_ON_ERROR);
+}
+
+function rel048VerifyJourneySessions(string $origin, string $key, PDO $pdo, string $work): array
+{
+    $saved = rel048JourneySessions($work);
+    $lookup = $pdo->prepare('SELECT user_id,expires_at FROM miniapp_session WHERE token_hash=UNHEX(?)');
+    $lookup->execute([hash('sha256', $saved['expired'])]);
+    $expired = $lookup->fetch();
+    rel046Check(is_array($expired) && $expired['user_id'] === REL046_BUYER && (int) $expired['expires_at'] <= time(),
+        'rollback_journey_preserved_expired_row');
+    $http = new Rel046Http($origin, $key);
+    $before = rel048Effects($pdo, $work);
+    $transactions = '/api/miniapp.php?actions=transactions';
+    [$status, $body] = $http->request($transactions, bearer: $saved['bearer']);
+    $items = json_decode($body, true)['obj']['items'] ?? [];
+    rel046Check($status === 200 && array_column($items, 'amount') === [700, 900, 1200]
+        && array_column($items, 'balance_after') === [17200, 17900, 18800], 'rollback_journey_restored_bearer');
+    rel046Check($http->request($transactions, bearer: $saved['expired'])[0] === 401, 'rollback_journey_expired_bearer');
+    [$status, $body] = $http->request($transactions, bearer: $saved['foreign']);
+    rel046Check($status === 200 && (json_decode($body, true)['obj']['items'] ?? null) === [], 'rollback_journey_session_owner');
+    $people = '/panel/manual_sales_people.php';
+    rel046Check($http->request($people, cookie: $saved['source_cookie'])[0] === 303, 'rollback_journey_admin_cookie');
+    $support = new Rel046Http($origin, $key);
+    rel048Login($support, 'support', $saved['support']);
+    rel046Check($support->request($people)[0] === 403, 'rollback_journey_restored_role');
+    rel048Login($http, 'admin', $saved['admin']);
+    $owner = $pdo->query("SELECT id FROM admin_manual_person WHERE display_name='Fixture owner'")->fetchColumn();
+    [$status, $html] = $http->request($people . '?person=' . rawurlencode($owner));
+    rel046Check($status === 200 && str_contains($html, 'Fixture owner') && $http->sessionCookie() !== $saved['source_cookie']
+        && rel048Effects($pdo, $work) === $before, 'rollback_journey_restored_admin');
+    return ['bearer' => 'same_owner_and_expiry', 'admin' => 'fresh_login_only', 'role_boundary' => true];
+}
+
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
     return;
 }

@@ -156,7 +156,8 @@ function rel049ReadPriorPendingState(): void
 {
     require_once __DIR__ . '/rel-046-installed-v1-workflow.php';
     [$work, , $schema] = rel046Boundary();
-    rehearsalRequire(str_starts_with($schema, V1_ROLLBACK_ANCHOR . '_'), 'rollback_prior_probe_boundary');
+    rehearsalRequire(str_starts_with($schema, V1_ROLLBACK_ANCHOR . '_')
+        || str_starts_with($schema, V1_JOURNEY_ANCHOR . '_'), 'rollback_prior_probe_boundary');
     rel049VerifyPriorDirectory($work);
     require "$work/prior/src/bootstrap.php";
     $pdo = rel046Db();
@@ -174,6 +175,10 @@ function rel049ReadPriorPendingState(): void
             'rollback_prior_pending_contract');
         $claim->requireInvoiceEvidence($invoice, $target['_rebecca']);
         rel046RollbackBalance($pdo);
+        if (str_starts_with($schema, V1_JOURNEY_ANCHOR . '_')) {
+            require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
+            rel052Projection($pdo);
+        }
     } finally {
         $pdo->exec('ROLLBACK');
     }
