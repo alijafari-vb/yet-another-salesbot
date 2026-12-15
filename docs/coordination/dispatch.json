@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 continuous delivery: shared stock/payment transaction correction and real installed journey rollback",
+  "phase": "V1 stage 2: daily-use product and representative legacy reconciliation",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -9804,7 +9804,7 @@
       "id": "CORE-052",
       "role": "A1",
       "branch": "agent/a1/CORE-052",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -9952,7 +9952,7 @@
       "id": "PLAT-039",
       "role": "A3",
       "branch": "agent/a3/PLAT-039",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10022,7 +10022,7 @@
       "id": "EXP-049",
       "role": "A4",
       "branch": "agent/a4/EXP-049",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10102,7 +10102,7 @@
       "id": "REL-052",
       "role": "A2",
       "branch": "agent/a2/REL-052",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10161,7 +10161,280 @@
       "card": "docs/coordination/tasks/REL-052.md",
       "reviewer": "A5",
       "peer": "A1"
+    },
+    {
+      "id": "CORE-053",
+      "role": "A1",
+      "branch": "agent/a1/CORE-053",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-031.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-030.md",
+        "docs/coordination/handoffs/CORE-043.md",
+        "docs/coordination/handoffs/CORE-052.md",
+        "docs/coordination/handoffs/PLAT-035.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ManualSaleProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSubscriptionRename.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Telegram/Handlers/ManualSaleConversation.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Panels/Drivers/Rebecca.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/manual-sales.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-041-rebecca-id-read.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-043-manual-subscription-rename.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-044-rebecca-writer-integration.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-035-manual-historical-recovery.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-053-v1-journey.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-053.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-053.md",
+      "reviewer": "A5",
+      "peer": "A2"
+    },
+    {
+      "id": "REL-053",
+      "role": "A2",
+      "branch": "agent/a2/REL-053",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-031.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-030.md",
+        "docs/coordination/handoffs/REL-042.md",
+        "docs/coordination/handoffs/REL-044.md",
+        "docs/coordination/handoffs/REL-052.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ManualSalesPeopleMigration.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/manual-sales-people-migrate.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-042-person-ledger-migration.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-038-install-upgrade-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-047-installed-v1-rollback.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-052-installed-journey-rollback.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/v1-staging-rehearsal.php",
+          "status": "M"
+        },
+        {
+          "path": "docs/v1-staging-rehearsal.md",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-053-v1-journey.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-053.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-053.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-040",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-040",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-031.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-030.md",
+        "docs/coordination/handoffs/PLAT-033.md",
+        "docs/coordination/handoffs/PLAT-035.md",
+        "docs/coordination/handoffs/PLAT-036.md",
+        "docs/coordination/handoffs/PLAT-039.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/ManualSalesPeople.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/ManualSales.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/RebeccaInventory.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Admin/Reporting/RebeccaClaimReview.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-030-manual-sales-people.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-032-rebecca-claim-review.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-034-manual-order-amount-boundaries.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-036-rebecca-effect-review.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-040-v1-journey.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-040.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-040.md",
+      "reviewer": "A5",
+      "peer": "A4"
+    },
+    {
+      "id": "EXP-050",
+      "role": "A4",
+      "branch": "agent/a4/EXP-050",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-031.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-017.md",
+        "docs/coordination/decisions/accepted/ARCHITECTURE-030.md",
+        "docs/coordination/handoffs/PLAT-033.md",
+        "docs/coordination/handoffs/PLAT-036.md",
+        "docs/coordination/handoffs/EXP-049.md"
+      ],
+      "changes": [
+        {
+          "path": "panel/manual_sales.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/manual_sales_people.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/manual_subscription_rename.php",
+          "status": "M"
+        },
+        {
+          "path": "panel/rebecca_inventory.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-041-manual-sales-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-041-manual-sales-workspace.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-042-manual-people-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-042-manual-people-workspace.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-043-rename-admin-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-043-rename-admin-workspace.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory-workspace.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-031-rebecca-inventory-workspace.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-033-person-order-workflow.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-050-v1-journey.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-050.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-050.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "REL-051 admitted independently; 169 accepted scoped tasks, 34 fully completed waves, current wave partial. Fixed roadmap 27.41% retained pending wider stage closure. SETUP-051 amends existing CORE-052 and PLAT-039 scopes with sole ownership of shared fixture and checkout seam, starts REL-052 independently, preserves EXP-049 exactly. Owner standing direction: large capability packages, no routine waits, protected admission."
+  "note": "BATCH-048 admitted at 8e04b661d590a3f9b1398cc71cff9fe8508e7592; 173 accepted scoped tasks, 35 completed waves. Stage 1 scoped deliveries complete. Stage 2 four coherent packages, 47 disjoint paths. Weighted full roadmap last verified 27.41%; stage credit only after feature acceptance. Actual target readiness and durable receipt/adoption decisions remain independent."
 }
