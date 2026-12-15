@@ -139,21 +139,28 @@ function rel052ReadinessControls(array $raw): void
     }
 }
 
+function rel052RunJourney(string $root, string $anchor, array $flags = []): array
+{
+    rehearsalRequire(getenv('FAOXIMA_TEST_DSN') === rehearsalDsn($anchor), 'journey_fixture_anchor');
+    $env = rehearsalEnv(sys_get_temp_dir());
+    $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
+    $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
+        'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
+    rehearsalRequire($head['exit'] === 0, 'journey_fixture_candidate');
+    return rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--journey-rollback',
+        '--schema=' . $anchor, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION, ...$flags],
+        $root, $env, 150);
+}
+
 if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
     return;
 }
 
 require_once __DIR__ . '/../v1-staging-rehearsal.php';
 try {
-    rehearsalRequire($argc === 1 && getenv('FAOXIMA_TEST_DSN') === rehearsalDsn(V1_JOURNEY_ANCHOR), 'journey_fixture_anchor');
+    rehearsalRequire($argc === 1, 'journey_fixture_arguments');
     $root = dirname(__DIR__, 2);
-    $env = rehearsalEnv(sys_get_temp_dir());
-    $head = rehearsalProcess(['/usr/bin/git', 'rev-parse', 'HEAD'], $root, $env, 10);
-    $env += ['FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'), 'FAOXIMA_TEST_DB_USER' => getenv('FAOXIMA_TEST_DB_USER'),
-        'FAOXIMA_TEST_DB_PASSWORD' => getenv('FAOXIMA_TEST_DB_PASSWORD')];
-    $run = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--journey-rollback',
-        '--schema=' . V1_JOURNEY_ANCHOR, '--candidate=' . trim($head['stdout']), '--prior-revision=' . V1_PRIOR_REVISION],
-        $root, $env, 150);
+    $run = rel052RunJourney($root, V1_JOURNEY_ANCHOR);
     echo $run['stdout'];
     require_once "$root/src/bootstrap.php";
     $received = ReleaseReadiness::inspect([], [], [])->withStagingRehearsal($run['stdout'], true)->toArray(true);
@@ -169,14 +176,16 @@ try {
             && $observed['rehearsal_observation']['artifact_sha256'] === null, 'journey_restricted');
     } else {
         require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
-        $selection = rel049PriorSelection($root, $root, $env, V1_PRIOR_REVISION);
+        $selection = rel049PriorSelection($root, $root, rehearsalEnv(sys_get_temp_dir()), V1_PRIOR_REVISION);
         rehearsalRequire($proof['status'] === ($selection === null ? 'fixture_observed' : 'partial')
             && $proof['restored']['auth']['admin'] === 'fresh_login_only'
             && $proof['restored']['source_snapshot_sha256'] === $proof['restored']['restored_snapshot_sha256']
             && $proof['restored']['projection_sha256'] === $proof['captured']['projection_sha256'],
             'journey_restored_binding');
     }
-    rel052ReadinessControls(json_decode($run['stdout'], true, 12, JSON_THROW_ON_ERROR));
+    $raw = json_decode($run['stdout'], true, 12, JSON_THROW_ON_ERROR);
+    rehearsalRequire(!array_key_exists('legacy_upgrade', $raw), 'journey_original_profile_preserved');
+    rel052ReadinessControls($raw);
     echo "REL-052: one installed dataset and bounded recovery outcome verified.\n";
 } catch (Throwable $failure) {
     $code = $failure instanceof RehearsalStop ? $failure->getMessage() : 'journey_fixture_runtime_error';

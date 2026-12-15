@@ -265,6 +265,10 @@ function rel042Rehearse(PDO $admin, PDO $pdo, array $source, array $limited, arr
     requireFixture($plan['schema']['state'] === 'absent' && $plan['missing'] === Migration::TABLES
         && $plan['before']['active'] === REL042_ACTIVE && schemaSnapshot($pdo) === $legacy
         && rel042Rows($pdo) === $sourceRows, 'Default read-only plan changed data or misread the ledger.');
+    requireFixture(array_column($plan['before']['tables'], 'rows') === [8, 1, 2, 2]
+        && preg_match('/\A[0-9a-f]{64}\z/', $plan['plan_sha256']) === 1,
+        'The plan must fingerprint every installed legacy row.');
+    rel042Command($stage, 2, 'invalid_plan_sha256', $schemaArg, '--expect-plan-sha256=' . $plan['plan_sha256']);
     $pdo->beginTransaction();
     try {
         $pdo->exec("UPDATE admin_manual_sale SET amount = 100 WHERE id = 'cd00000000000003'");
@@ -304,7 +308,10 @@ function rel042Rehearse(PDO $admin, PDO $pdo, array $source, array $limited, arr
     $retryPlan = rel042Command($stage, 0, 'plan', $schemaArg);
     requireFixture($retryPlan['schema']['state'] === 'partial' && $retryPlan['missing'] === array_slice(Migration::TABLES, 1),
         'Plan did not identify remaining compatible DDL.');
-    $applied = rel042Command($stage, 0, 'applied', $schemaArg, '--apply');
+    $wrongPlan = rel042Command($stage, 3, 'plan_drift', $schemaArg, '--apply', '--expect-plan-sha256=' . $plan['plan_sha256']);
+    requireFixture($wrongPlan['before'] === $retryPlan['before'] && Migration::inspect($pdo)['state'] === 'partial',
+        'A plan for the absent profile must not authorize completion of the partial profile.');
+    $applied = rel042Command($stage, 0, 'applied', $schemaArg, '--apply', '--expect-plan-sha256=' . $retryPlan['plan_sha256']);
     requireFixture($applied['before'] === $retryPlan['before'] && $applied['schema_after']['state'] === 'ready'
         && $applied['after']['active'] === REL042_ACTIVE && $applied['after']['legacy_samples'] === $plan['before']['legacy_samples']
         && $applied['after']['reconciliation']['assigned']['orders'] === 0
@@ -453,6 +460,10 @@ function rel042Fixture(string $root): array
             }
         }
     }
+}
+
+if (PHP_SAPI !== 'cli' || realpath($argv[0] ?? '') !== __FILE__) {
+    return;
 }
 
 try {

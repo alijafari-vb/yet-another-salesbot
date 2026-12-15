@@ -70,26 +70,33 @@ function personLedgerExit(array $report, int $code): never
 }
 
 if (array_slice($argv, 1) === ['--help']) {
-    fwrite(STDOUT, "Usage: php scripts/manual-sales-people-migrate.php --expected-schema=NAME [--apply]\n"
+    fwrite(STDOUT, "Usage: php scripts/manual-sales-people-migrate.php --expected-schema=NAME [--apply [--expect-plan-sha256=SHA256]]\n"
         . "Default: read-only plan. Apply creates only missing person ledger tables.\n"
+        . "Review plan_sha256 and supply it on apply to reject drift before DDL. Each snapshot reads the full manual ledger.\n"
         . "Use the installation's static config.php. Pause ledger writers and schema changes before apply.\n"
-        . "Exit codes: 0 success, 2 arguments/config mismatch, 3 incompatible schema, 4 incomplete/operational error.\n");
+        . "Exit codes: 0 success, 2 arguments/config mismatch, 3 incompatible schema or plan drift, 4 incomplete/operational error.\n");
     exit(0);
 }
 
 $schema = null;
 $apply = false;
+$expectedPlan = null;
 foreach (array_slice($argv, 1) as $argument) {
     if (!$apply && $argument === '--apply') {
         $apply = true;
     } elseif ($schema === null && str_starts_with($argument, '--expected-schema=')) {
         $schema = substr($argument, strlen('--expected-schema='));
+    } elseif ($expectedPlan === null && str_starts_with($argument, '--expect-plan-sha256=')) {
+        $expectedPlan = substr($argument, strlen('--expect-plan-sha256='));
     } else {
         personLedgerExit(['status' => 'invalid_arguments'], 2);
     }
 }
 if ($schema === null || !preg_match('/\A[A-Za-z0-9_$-]{1,64}\z/', $schema)) {
     personLedgerExit(['status' => 'expected_schema_required'], 2);
+}
+if ($expectedPlan !== null && (!$apply || preg_match('/\A[0-9a-f]{64}\z/', $expectedPlan) !== 1)) {
+    personLedgerExit(['status' => 'invalid_plan_sha256'], 2);
 }
 
 try {
@@ -120,10 +127,10 @@ try {
     }
     $pdo->exec('SET SESSION lock_wait_timeout = 5, innodb_lock_wait_timeout = 5');
     require_once dirname(__DIR__) . '/src/bootstrap.php';
-    $report = ManualSalesPeopleMigration::run($pdo, $apply);
+    $report = ManualSalesPeopleMigration::run($pdo, $apply, $expectedPlan);
     personLedgerExit($report, match ($report['status']) {
         'plan', 'applied', 'unchanged' => 0,
-        'incompatible', 'legacy_schema_invalid' => 3,
+        'incompatible', 'legacy_schema_invalid', 'plan_drift' => 3,
         default => 4,
     });
 } catch (Throwable) {

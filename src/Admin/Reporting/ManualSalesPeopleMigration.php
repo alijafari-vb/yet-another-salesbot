@@ -146,7 +146,7 @@ final class ManualSalesPeopleMigration
     }
 
     /** Apply requires an autocommit maintenance connection. DDL is never run inside the snapshots. */
-    public static function run(PDO $pdo, bool $apply): array
+    public static function run(PDO $pdo, bool $apply, ?string $expectedPlan = null): array
     {
         if ($pdo->inTransaction() || (int) $pdo->query('SELECT @@autocommit')->fetchColumn() !== 1) {
             throw new LogicException('maintenance_requires_autocommit');
@@ -172,7 +172,7 @@ final class ManualSalesPeopleMigration
         }
 
         try {
-            return self::migrate($pdo, $apply);
+            return self::migrate($pdo, $apply, $expectedPlan);
         } finally {
             if ($lock !== null) {
                 $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
@@ -181,7 +181,7 @@ final class ManualSalesPeopleMigration
         }
     }
 
-    private static function migrate(PDO $pdo, bool $apply): array
+    private static function migrate(PDO $pdo, bool $apply, ?string $expectedPlan): array
     {
         $schema = self::inspect($pdo);
         if ($schema['state'] === 'incompatible') {
@@ -192,6 +192,10 @@ final class ManualSalesPeopleMigration
             'missing' => array_values(array_diff(self::TABLES, $schema['present'])),
             'before' => self::snapshot($pdo, $schema),
         ];
+        $report['plan_sha256'] = hash('sha256', serialize([$pdo->query('SELECT DATABASE()')->fetchColumn(), $report]));
+        if ($expectedPlan !== null && (!$apply || !hash_equals($expectedPlan, $report['plan_sha256']))) {
+            return ['status' => 'plan_drift'] + $report;
+        }
         if (!$apply || $schema['state'] === 'ready') {
             return ['status' => $apply ? 'unchanged' : 'plan'] + $report;
         }
@@ -226,8 +230,10 @@ final class ManualSalesPeopleMigration
     private static function evidencePreserved(array $before, array $after): bool
     {
         return $before['active'] === $after['active']
-            && $before['legacy_samples'] === $after['legacy_samples']
-            && array_intersect_key($after['binding_samples'], $before['binding_samples']) === $before['binding_samples'];
+            && $before['database_collation'] === $after['database_collation']
+            && array_intersect_key($after['tables'], $before['tables']) === $before['tables']
+            && array_filter(array_diff_key($after['tables'], $before['tables']),
+                static fn (array $table): bool => $table['rows'] !== 0) === [];
     }
 
     private static function snapshot(PDO $pdo, array $schema): array
@@ -240,22 +246,51 @@ final class ManualSalesPeopleMigration
                 CAST(COALESCE(SUM(CASE WHEN paid_at IS NULL THEN amount END),0) AS CHAR) AS outstanding
                 FROM admin_manual_sale WHERE state='delivered'")->fetch(PDO::FETCH_ASSOC);
             $active['orders'] = (int) $active['orders'];
-            $legacy = [];
+            $legacy = $tables = [];
             foreach (self::LEGACY_KEYS as $table => $key) {
                 $legacy[$table] = self::sample($pdo, $table, $key);
+                $tables[$table] = self::fingerprint($pdo, $table, $key);
             }
             $bindings = [];
             foreach ($schema['present'] as $table) {
-                $bindings[$table] = self::sample($pdo, $table, self::INDEXES[$table]['PRIMARY'][0]);
+                $key = self::INDEXES[$table]['PRIMARY'][0];
+                $bindings[$table] = self::sample($pdo, $table, $key);
+                $tables[$table] = self::fingerprint($pdo, $table, $key);
             }
             $reconciliation = $schema['state'] === 'ready' ? ManualSalesPeople::reconcile($pdo) : null;
             if ($reconciliation !== null && $reconciliation['active'] !== $active) {
                 throw new LogicException('active_totals_disagree');
             }
-            return ['active' => $active, 'legacy_samples' => $legacy, 'binding_samples' => $bindings, 'reconciliation' => $reconciliation];
+            return ['active' => $active, 'legacy_samples' => $legacy, 'binding_samples' => $bindings,
+                'reconciliation' => $reconciliation, 'database_collation' => $pdo->query('SELECT @@collation_database')->fetchColumn(),
+                'tables' => $tables];
         } finally {
             $pdo->exec('ROLLBACK');
         }
+    }
+
+    /** Stream exact ordered rows with bounded client memory. The consistent snapshot spans all tables. */
+    private static function fingerprint(PDO $pdo, string $table, string $key): array
+    {
+        $metadata = $pdo->query("SHOW CREATE TABLE `$table`");
+        $schema = hash('sha256', $metadata->fetch(PDO::FETCH_NUM)[1]);
+        $metadata->closeCursor();
+        $buffered = $pdo->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
+        $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
+        $query = null;
+        $rows = 0;
+        $digest = hash_init('sha256');
+        try {
+            $query = $pdo->query("SELECT * FROM `$table` ORDER BY $key");
+            while (($row = $query->fetch(PDO::FETCH_ASSOC)) !== false) {
+                hash_update($digest, serialize($row));
+                $rows++;
+            }
+        } finally {
+            $query?->closeCursor();
+            $pdo->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buffered);
+        }
+        return ['rows' => $rows, 'sha256' => hash_final($digest), 'schema_sha256' => $schema];
     }
 
     private static function sample(PDO $pdo, string $table, string $key): array

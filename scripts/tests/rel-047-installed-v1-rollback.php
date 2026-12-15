@@ -176,7 +176,7 @@ function rel047ProbeTrigger(PDO $pdo): void
 }
 
 function rel047Rehearse(string $root, string $work, array $env, array $installer, array $runtime, PDO $admin, string $peer,
-    array &$databases, array &$accounts, array &$priorEvidence, array &$observation, ?array $journey): array
+    array &$databases, array &$accounts, array &$priorEvidence, array &$observation, ?array $journey, ?array $legacy = null): array
 {
     $started = hrtime(true);
     $unavailable = static fn (string $code): array => ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => $code];
@@ -217,6 +217,9 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         require_once __DIR__ . '/rel-052-installed-journey-rollback.php';
         rehearsalRequire(rel052Projection($pdo)['projection_sha256'] === $journey['projection_sha256'], 'rollback_journey_source_projection');
         $journal = rel052JournalIdentity(...rel046RollbackOperation($pdo));
+    }
+    if ($legacy !== null) {
+        rehearsalRequire(rel053Projection($pdo, true) === $legacy, 'rollback_legacy_source_projection');
     }
     if ($prior['state'] === 'verified') {
         $providerBefore = hash_file('sha256', "$work/provider.json");
@@ -282,6 +285,8 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     rehearsalRequire($restored['schema'] === $before['schema'] && $restored['ddl'] === $before['ddl'], 'rollback_restored_schema_parity');
     rehearsalRequire($restored['data'] === $before['data'], 'rollback_restored_data_parity');
     rehearsalRequire($restored['triggers'] === $before['triggers'], 'rollback_restored_trigger_parity');
+    $restoredLegacy = $legacy === null ? null : rel053Projection($destination, true);
+    rehearsalRequire($restoredLegacy === $legacy, 'rollback_restored_legacy_projection');
     rel047ProbeTrigger($destination);
     rehearsalMark($observation, 'restore_verified');
     $restoreMs = round((hrtime(true) - $restoreStarted) / 1e6, 1);
@@ -305,6 +310,15 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         $journeyRestore = ['artifact_sha256' => $digest, 'source_snapshot_sha256' => hash('sha256', serialize($before)),
             'restored_snapshot_sha256' => hash('sha256', serialize($restored)), 'journal_sha256' => $journal,
             'projection_sha256' => $reconciledProjection['projection_sha256'], 'auth' => $auth];
+        if ($legacy !== null) {
+            $reconciledLegacy = rel053Projection($destination, true);
+            rehearsalRequire($reconciledLegacy === $restoredLegacy, 'rollback_reconciled_legacy_projection');
+            $journeyRestore['legacy_projection'] = [
+                'source_sha256' => $legacy['projection_sha256'],
+                'restored_sha256' => $restoredLegacy['projection_sha256'],
+                'reconciled_sha256' => $reconciledLegacy['projection_sha256'],
+            ];
+        }
     }
     rehearsalRequire($recovery === ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0],
         'rollback_exact_reconciliation');

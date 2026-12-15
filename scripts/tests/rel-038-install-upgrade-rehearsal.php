@@ -349,6 +349,13 @@ function claimLeaseRows(PDO $pdo): array
     ];
 }
 
+function installedPendingOperationRows(PDO $pdo): array
+{
+    return claimLeaseRows($pdo) + [
+        'rename' => $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll(),
+    ];
+}
+
 function seedClaimLeaseRows(PDO $pdo): array
 {
     $claims = $pdo->prepare("INSERT INTO rebecca_account_claim
@@ -528,8 +535,8 @@ function rehearsal(PDO $pdo, string $stage, array $db, callable $withoutCardCrea
     requireFixture(count($withClaims['tables']) === 94 && count($claimLease['claim']) === 6 && count($claimLease['lease']) === 2,
         'Explicit claim installation must add exactly one table and preserve the existing lease table.');
     $success('optional_all_repeat');
-    requireFixture(verifySchema($pdo, $db, 'all optional schemas repeat') === $withClaims && claimLeaseRows($pdo) === $claimLease
-        && $pdo->query('SELECT * FROM admin_manual_subscription_rename ORDER BY id')->fetchAll() === $journal
+    requireFixture(verifySchema($pdo, $db, 'all optional schemas repeat') === $withClaims
+        && installedPendingOperationRows($pdo) === $claimLease + ['rename' => $journal]
         && $pdo->query('SELECT * FROM admin_manual_person')->fetchAll() === $people
         && $pdo->query('SELECT * FROM admin_manual_subscription_person')->fetchAll() === $bindings,
         'Installer rewrote claim, lease, journal or person evidence.');
