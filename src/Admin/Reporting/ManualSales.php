@@ -21,6 +21,8 @@ final class ManualSales
     public const FILTERS = ['all' => 'همهٔ سفارش‌ها', 'unpaid' => 'پرداخت‌نشده‌ها', 'paid' => 'پرداخت‌شده‌ها',
         'renew' => 'تمدیدها', 'sale' => 'فروش‌ها', 'debt' => 'بدهی قبلی', 'review' => 'نیازمند بررسی'];
     public const ORDER_STATES = ['provisioning' => 'در حال اجرا', 'review' => 'نیازمند بررسی', 'failed' => 'انجام نشد'];
+    public const ARCHIVED_DELIVERY = "m.state='deleted' AND m.delivery_at IS NOT NULL";
+    public const BOOKED_DELIVERY = "(m.state='delivered' OR (" . self::ARCHIVED_DELIVERY . '))';
 
     public static function install(PDO $pdo): void
     {
@@ -112,6 +114,67 @@ final class ManualSales
             x.panel_name, x.username, x.source_invoice, x.link, x.link_hash, x.identity_hash, x.provider_id, x.snapshot, x.created_at");
         $query->execute([$id]);
         return $query->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /** Order rows by immutable subscription ID, including delivered history after subscription removal. */
+    public static function subscriptionOrders(PDO $pdo, string $subscription, int $offset = 0, int $limit = 8,
+        string $filter = 'all', ?array $panel = null): array
+    {
+        if (!self::validId($subscription) || $offset < 0 || $offset > 100000 || $limit < 1 || $limit > 100) {
+            throw new InvalidArgumentException('manual_order_page_invalid');
+        }
+        $criteria = match ($filter) {
+            'all' => '1=1',
+            'delivered' => "m.state='delivered'",
+            'archived' => "m.state='deleted'",
+            'uncertain' => "m.state IN ('review','provisioning')",
+            'failed' => "m.state='failed'",
+            'paid' => self::BOOKED_DELIVERY . ' AND m.paid_at IS NOT NULL AND m.amount>0',
+            'outstanding' => self::BOOKED_DELIVERY . ' AND m.paid_at IS NULL AND m.amount>0',
+            default => throw new InvalidArgumentException('manual_order_filter_invalid'),
+        };
+        $params = [$subscription];
+        if ($panel !== null) {
+            $criteria .= ' AND BINARY m.panel_code=? AND BINARY m.panel_name=?';
+            array_push($params, $panel['code'], $panel['name']);
+        }
+        $window = $limit + 1;
+        $query = $pdo->prepare("SELECT m.id, m.subscription_id, m.order_kind, m.state, CAST(m.amount AS CHAR) AS amount,
+            CAST(m.paid_at AS CHAR) AS paid_at, CAST(m.delivery_at AS CHAR) AS delivery_at, CAST(m.created_at AS CHAR) AS created_at
+            FROM admin_manual_sale m WHERE m.subscription_id=? AND ($criteria)
+            ORDER BY m.created_at DESC, m.id LIMIT $window OFFSET $offset");
+        if ($query === false || !$query->execute($params)) {
+            throw new \RuntimeException('manual_order_read_failed');
+        }
+        $rows = $query->fetchAll(PDO::FETCH_ASSOC);
+        return ['rows' => array_map(static fn (array $row): array => $row + ['ledger' => self::orderLedger($row)],
+            array_slice($rows, 0, $limit)), 'more' => count($rows) > $limit];
+    }
+
+    /** Exact read projection of the recorded amount and settlement marker. */
+    public static function orderLedger(array $order): array
+    {
+        $amount = $order['amount'] ?? null;
+        $amount = is_int($amount) ? (string) $amount : $amount;
+        $amount = is_string($amount) && preg_match('/\A(?:0|[1-9][0-9]{0,19})\z/', $amount) === 1
+            && (strlen($amount) < 20 || strcmp($amount, '18446744073709551615') <= 0) ? $amount : null;
+        $state = $order['state'] ?? null;
+        $paid = ($order['paid_at'] ?? null) !== null;
+        $basis = match (true) {
+            $amount === null => 'unverified',
+            $state === 'delivered' => 'active',
+            $state === 'deleted' && ($order['delivery_at'] ?? null) !== null => 'archived',
+            default => 'unbooked',
+        };
+        $booked = in_array($basis, ['active', 'archived'], true);
+        $settlement = match (true) {
+            !$booked => 'unresolved',
+            $amount === '0' => 'zero_value',
+            $paid => 'paid',
+            default => 'outstanding',
+        };
+        return ['basis' => $basis, 'settlement' => $settlement, 'booked' => $booked ? $amount : '0',
+            'paid' => $booked && $paid ? $amount : '0', 'outstanding' => $booked && !$paid ? $amount : '0'];
     }
 
     public static function subscriptions(PDO $pdo, string $term, string $sort, int $page, bool $debtOnly = false): array
@@ -472,13 +535,13 @@ final class ManualSales
     public static function history(PDO $pdo, string $id, int $page = 0): array
     {
         $offset = self::offset($page);
-        $query = $pdo->prepare("SELECT * FROM (
+        $query = $pdo->prepare("SELECT revision, actor_id, occurred_at, action, amount, reason, old_amount, new_amount FROM (
             SELECT revision, actor_id, occurred_at, action, amount, reason, NULL AS old_amount, NULL AS new_amount
                 FROM admin_manual_sale_payment WHERE sale_id=?
             UNION ALL
             SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS DECIMAL(20,0))-CAST(old_amount AS DECIMAL(20,0)), reason, old_amount, new_amount
                 FROM admin_manual_sale_price WHERE sale_id=?
-            ) events ORDER BY revision DESC LIMIT 9 OFFSET $offset");
+            ) events ORDER BY revision DESC, action ASC LIMIT 9 OFFSET $offset");
         $query->execute([$id, $id]);
         return $query->fetchAll(PDO::FETCH_ASSOC);
     }

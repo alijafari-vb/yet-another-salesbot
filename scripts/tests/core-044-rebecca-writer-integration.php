@@ -175,6 +175,12 @@ try {
     core043Check(ManualSaleProvisioning::verify($pdo, $provider, $manual)['state'] === 'delivered'
         && ManualSales::subscription($pdo, $manual)['provider_id'] === '203'
         && $fixture->calls() === [['GET','/api/users/by-id/203']], 'Actual manual reconciliation projects the recorded claim.');
+    $fixture->clearCalls();
+    $delivery = ManualSaleProvisioning::deliverySnapshot($pdo, $provider, $manual);
+    core043Check($delivery['subscription']['id'] === $manual && $delivery['subscription']['provider_id'] === '203'
+        && $delivery['snapshot']['link'] === $fixture->origin . '/fake/' . $manualName
+        && $fixture->calls() === [['GET', '/api/users/by-id/203']],
+        'Manual sharing obtains the current credential by stable ID without invoking the alias provider.');
     $caught = false;
     try {
         ManualSaleProvisioning::registerDebt($pdo, $provider, '101', 'abcd000000000002', 'rebecca:r1:210:external_new', 100);
