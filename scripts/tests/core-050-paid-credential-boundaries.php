@@ -85,7 +85,7 @@ function core050Telegram(string $handler, string $action, array $invoice, string
 function core050InstallFixture(PDO $pdo, string $origin): array
 {
     $panel = core045Setup($pdo, $origin);
-    $pdo->exec("ALTER TABLE user ADD Processing_value VARCHAR(64), ADD step VARCHAR(32) DEFAULT 'home'");
+    $pdo->exec("ALTER TABLE user ADD Processing_value TEXT, ADD step VARCHAR(32) DEFAULT 'home'");
     $pdo->exec("ALTER TABLE marzban_panel ADD inboundid VARCHAR(64) DEFAULT 'fixture'");
     $pdo->exec("ALTER TABLE Payment_report ADD direct_payment_done INT DEFAULT 0, ADD dec_not_confirmed TEXT, ADD at_updated VARCHAR(200)");
     $pdo->exec("ALTER TABLE product ADD id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, ADD Location VARCHAR(64), ADD agent VARCHAR(64)");

@@ -295,8 +295,11 @@ final class Settlement
         $invoice = $stage['invoice'];
         $actor = (string) $invoice['id_user'];
         $id = (string) $payment['id_order'];
+        // External confirmation can journal a paid report before the delivery worker starts.
+        $confirmedPayment = $payment['payment_Status'] === 'paid'
+            && (string) ($record['payment_report_id'] ?? '') === (string) $payment['id'];
         if ((string) $payment['id_user'] !== $actor || $record['id_order'] !== $id
-            || !in_array($payment['payment_Status'], ['processing','reconciling'], true)
+            || (!$confirmedPayment && !in_array($payment['payment_Status'], ['processing','reconciling'], true))
             || $record['operation_type'] !== 'getextenduser'
             || !self::checkoutMatchesRenewal($checkout, $invoice, $payment)) {
             return false;

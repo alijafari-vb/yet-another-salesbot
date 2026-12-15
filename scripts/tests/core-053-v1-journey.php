@@ -30,28 +30,16 @@ namespace {
 
     require_once __DIR__ . '/core-045-rebecca-writer-boundaries.php';
 
-    $dsn = (string) getenv('FAOXIMA_TEST_DSN');
-    core043Check(PHP_SAPI === 'cli'
-        && preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=faoxima_core_053_v1_journey;charset=utf8mb4\z/', $dsn) === 1,
-        'Use the exact isolated CORE-053 database.');
-    define('RX_APP_RUNTIME_LOADED', true);
-    define('RX_RN_VERIFY_DELAYS', '0');
-    $pdo = new Core044Db($dsn, (string) getenv('FAOXIMA_TEST_DB_USER'), (string) getenv('FAOXIMA_TEST_DB_PASSWORD'),
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
-    $GLOBALS['ManagePanel'] = new ManagePanel();
-    $baseline = in_array('--baseline', $argv, true);
-    $fixture = new Core041RebeccaFixture();
-    try {
-        $panel = core045Setup($pdo, $fixture->origin);
-        $pdo->exec('ALTER TABLE user ADD step VARCHAR(32) DEFAULT \'home\', ADD Processing_value TEXT');
-        $pdo->exec("CREATE TABLE setting (redis_enabled VARCHAR(8), panel_curl_timeout INT)");
-        $pdo->exec("INSERT INTO setting VALUES ('off',5)");
-        $pdo->exec('CREATE TABLE textbot (id_text VARCHAR(100), text TEXT)');
-        $pdo->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(64) PRIMARY KEY, value TEXT)');
+    function core053InstallTelegram(PDO $pdo): void
+    {
         $pdo->exec("INSERT INTO shopSetting VALUES ('qr_disabled','1')");
-        RebeccaAccountClaims::install($pdo);
         People::install($pdo);
-        $pdo->denyDdl = true;
+    }
+
+    function core053ManualJourney(PDO $pdo, Core041RebeccaFixture $fixture, bool $baseline = false): ?array
+    {
+        $GLOBALS['core053Deliveries'] = $GLOBALS['core053Replies'] = [];
+        $GLOBALS['ManagePanel'] = new ManagePanel();
         $owner = People::createPerson($pdo, 'Current fixture owner');
         $debtor = People::createPerson($pdo, 'Historical fixture debtor');
         $admin = '101';
@@ -159,7 +147,7 @@ namespace {
             core043Check(ManualSales::find($pdo, $renew)['state'] === 'review' && ManualSales::history($pdo, $renew) === []
                 && $fixture->calls() === [['GET', $route]], 'Baseline holds a same-ID renewal with rotated credential.');
             printf("CORE-053 baseline held renewal after %.2f ms and one read.\n", $elapsed);
-            return;
+            return null;
         }
         $command("verify:$renew");
         $sub = ManualSales::subscription($pdo, $sale);
@@ -190,6 +178,35 @@ namespace {
             'An exact pre-commit provider rejection produces a failed order without a receipt or a second write.');
         printf("CORE-053 stable journey PHP %s / %s passed. Same-ID renewal recovery %.2f ms.\n",
             PHP_VERSION, $pdo->getAttribute(PDO::ATTR_SERVER_VERSION), $elapsed);
+        return ['subscription' => $sale, 'renewal' => $renew, 'rejected' => $failed, 'owner' => $owner, 'debtor' => $debtor,
+            'provider' => (string) $account, 'receipt' => $originalHistory[1]];
+    }
+
+    if (PHP_SAPI !== 'cli' || realpath($argv[0]) !== __FILE__) {
+        return;
+    }
+
+    $dsn = (string) getenv('FAOXIMA_TEST_DSN');
+    core043Check(PHP_SAPI === 'cli'
+        && preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]{1,5};)?dbname=faoxima_core_053_v1_journey;charset=utf8mb4\z/', $dsn) === 1,
+        'Use the exact isolated CORE-053 database.');
+    define('RX_APP_RUNTIME_LOADED', true);
+    define('RX_RN_VERIFY_DELAYS', '0');
+    $pdo = new Core044Db($dsn, (string) getenv('FAOXIMA_TEST_DB_USER'), (string) getenv('FAOXIMA_TEST_DB_PASSWORD'),
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+    $baseline = in_array('--baseline', $argv, true);
+    $fixture = new Core041RebeccaFixture();
+    try {
+        core045Setup($pdo, $fixture->origin);
+        $pdo->exec('ALTER TABLE user ADD step VARCHAR(32) DEFAULT \'home\', ADD Processing_value TEXT');
+        $pdo->exec("CREATE TABLE setting (redis_enabled VARCHAR(8), panel_curl_timeout INT)");
+        $pdo->exec("INSERT INTO setting VALUES ('off',5)");
+        $pdo->exec('CREATE TABLE textbot (id_text VARCHAR(100), text TEXT)');
+        $pdo->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(64) PRIMARY KEY, value TEXT)');
+        RebeccaAccountClaims::install($pdo);
+        core053InstallTelegram($pdo);
+        $pdo->denyDdl = true;
+        core053ManualJourney($pdo, $fixture, $baseline);
     } finally {
         $fixture->stop();
     }
