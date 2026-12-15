@@ -203,6 +203,19 @@ function rel049PriorFixture(string $root): array
             rehearsalRequire($bad['exit'] === 2 && ($report['code'] ?? null) === 'rollback_prior_revision_not_admitted'
                 && ($report['cleanup']['status'] ?? null) === 'not_needed', 'rollback_prior_wrong_pin_rejection');
         }
+        foreach ([
+            [['--auth-receipt-sha256=' . str_repeat('c', 64)], 'invalid_auth_receipt_binding'],
+            [['--observation-id=' . str_repeat('a', 31)], 'invalid_observation_id'],
+            [['--observation-id=' . str_repeat('a', 32), '--auth-receipt-sha256=' . str_repeat('c', 63)], 'invalid_auth_receipt_binding'],
+        ] as [$options, $code]) {
+            $bad = rehearsalProcess([PHP_BINARY, "$root/scripts/v1-staging-rehearsal.php", '--execute', '--rollback-only',
+                '--candidate=' . str_repeat('1', 40), '--schema=' . V1_ROLLBACK_ANCHOR,
+                '--prior-revision=' . V1_PRIOR_REVISION, ...$options], $root, $env, 10);
+            $report = json_decode($bad['stdout'], true);
+            rehearsalRequire($bad['exit'] === 2 && ($report['code'] ?? null) === $code
+                && ($report['cleanup']['status'] ?? null) === 'not_needed' && !isset($report['rehearsal_observation']),
+                'rollback_prior_invalid_receipt_binding');
+        }
         $noPin = rel049StagePrior($root, $work, $env, null);
         rehearsalRequire($noPin === ['requested' => null, 'state' => 'unavailable', 'code' => 'rollback_prior_revision_not_selected']
             && !file_exists("$work/prior"), 'rollback_prior_unselected_control');

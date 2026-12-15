@@ -114,7 +114,39 @@ The authenticated profile deliberately returns overall `incomplete` because the 
 
 1. Independently select the exact candidate SHA and the admitted prior SHA. As part of the review, choose an earliest accepted UTC time and create a fresh 32-character lowercase hexadecimal observation ID. Keep those values outside the packet so the reader has independent values to compare. For example, use `openssl rand -hex 16` for the ID and `date -u +%Y-%m-%dT%H:%M:%SZ` for UTC timestamps.
 2. On the pristine checkout of the candidate, record when observation begins. Run the authenticated profile against the empty authentication anchor and the rollback profile against the separate rollback anchor, as shown above. Use the same candidate for both. Preserve the actual JSON and record when observation ends. Exit 1 is expected for a successful bounded profile. Inspect each check, its output and cleanup.
-3. For an independently observed timing sample of the same rollback, optionally record `backup_captured_at` at the consistent snapshot, `interruption_at` when the simulated interruption is declared, `recovery_started_at` when recovery work begins, and `reconciled_at` after reconciled service has been verified. Use whole-second UTC timestamps in chronological order within the observation window. The admitted V5 script measures steps internally and does not emit those event timestamps. Leave events you could not observe absent. The reader computes backup age from capture to interruption and recovery duration from recovery start through reconciliation, in seconds. The `rollback_elapsed_ms`, `backup_step_ms` and `restore_step_ms` fields come from fixture receipts and are measured in milliseconds. Neither the fixture stopwatch nor the supplied event timestamps establish target objectives.
+3. Use the linked receipt procedure below for new runs. Historical reports without a `rehearsal_observation` can still carry independently observed `backup_captured_at`, `interruption_at`, `recovery_started_at` and `reconciled_at` whole-second UTC timestamps. Leave events you could not observe absent. The reader computes age and recovery duration in seconds. The `rollback_elapsed_ms`, `backup_step_ms` and `restore_step_ms` fields are the fixture's monotonic measurements in milliseconds.
+
+### Link measured authentication and recovery receipts
+
+Use the same fresh observation ID and independently selected candidate on both runs. The authentication receipt is finalized first. Supply its `receipt_sha256` to the rollback run. Each profile still returns exit 1 when its bounded checks finish successfully. Check the report for the actual result.
+
+```sh
+set -e
+umask 077
+candidate="$EXPECTED_CANDIDATE_COMMIT_SHA"
+prior=11f3399cb6561b5e3c7787a46c18169b579d884d
+test "$(git rev-parse HEAD)" = "$candidate"
+observation_id=$(openssl rand -hex 16)
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+started=$since
+
+export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_048_installed_auth_workflow;charset=utf8mb4'
+php scripts/v1-staging-rehearsal.php --execute --authenticated-only \
+  --candidate="$candidate" --schema=faoxima_rel_048_installed_auth_workflow \
+  --observation-id="$observation_id" > authenticated.json || test "$?" -eq 1
+jq -e '.checks.installed_workflow.state == "passed" and .cleanup.status == "complete"' authenticated.json
+auth_digest=$(jq -er '.rehearsal_observation.receipt_sha256' authenticated.json)
+
+export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_047_installed_v1_rollback;charset=utf8mb4'
+php scripts/v1-staging-rehearsal.php --execute --rollback-only \
+  --candidate="$candidate" --prior-revision="$prior" --schema=faoxima_rel_047_installed_v1_rollback \
+  --observation-id="$observation_id" --auth-receipt-sha256="$auth_digest" > rollback.json || test "$?" -eq 1
+finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+```
+
+The additive observation records UTC with microseconds and monotonic elapsed microseconds at each reached event. The rollback clock records backup start before the dump, backup capture after validating the signed ZIP digest, detection of the injected interruption, start of the isolated recovery work, restore parity, verified reconciliation of the original journal, and cleanup. The signed artifact SHA-256 identifies the disposable bytes. No backup file, key, credential or customer data is emitted. The earlier capture instant is bracketed by the backup-start and verified-capture observations. The resulting age bounds are for this simulated interruption. Observed recovery time includes the isolated recovery work through reconciliation. The reader also shows recovery and cleanup in monotonic milliseconds.
+
+The receipt hash covers the complete report, including SHA, observation ID, events, artifact digest and the linked authentication digest where applicable. Hashes detect inconsistent or mismatched records and the reader checks that authentication finished before rollback started. This is an unsigned integrity link between disposable receipts. Preserve the original receipts and independently review them. On clock regression, invalid order or digest mismatch the timestamps cannot supply positive operational evidence. Shallow checkout can still report observed data restore and reconciliation, while 1419 has no backup or recovery timestamps. Cleanup failure keeps the overall result blocked. Do not copy external event timestamps into a linked packet.
 
 Assemble the packet locally. In the example, `candidate`, `prior`, `observation_id`, `since`, `started` and `finished` are the independently selected values and observed times from the preceding steps.
 
@@ -132,12 +164,12 @@ php scripts/release-readiness.php \
   --baseline BASELINE.json --candidate CANDIDATE.json \
   --expect-baseline BASELINE_SHA256 --expect-candidate CANDIDATE_SHA256 \
   --archive BACKUP.zip --manifest BACKUP.json --signature BACKUP.sig --public-key BACKUP.pub \
-  --expect-archive BACKUP_SHA256 --operator-checklist --operational-evidence-stdin \
+  --expect-archive BACKUP_SHA256 --operator-checklist --operational-evidence-stdin --require-bound-rehearsal \
   --expect-candidate-commit "$candidate" --expect-prior-commit "$prior" \
   --expect-observation-id "$observation_id" --evidence-since "$since" < operational.json
 ```
 
-The packet is limited to 18 KiB. It accepts one V4 authentication receipt and one V5 rollback receipt. Either receipt may be omitted and its observations stay unknown. Keep credentials, names, configuration, customer data and logs outside the input. The reader emits only bounded observations and ignores extra fields. A malformed receipt or timestamp returns exit 2. A mismatched revision or observation ID, a run outside the selected review window, or an unfinished/blocked rehearsal returns exit 1 when the independent offline inputs are otherwise valid. Exit 0 means the independent offline inputs were verified and both fixture profiles provided usable observations. `unverified_operator_input` still applies to the whole packet. Review the original run artifacts independently. The offline tool has no durable replay registry and cannot detect a copied receipt relabeled with valid metadata.
+The packet is limited to 18 KiB. It accepts one V4 authentication receipt and one V5 rollback receipt. Strict mode requires the linked observation on both receipts. For an older packet, omit `--require-bound-rehearsal` to retain the legacy reader; missing observations stay unknown. Keep credentials, names, configuration, customer data and logs outside the input. The reader displays only bounded observations. A malformed receipt or timestamp returns exit 2. A mismatched revision or observation ID, a run outside the selected review window, or an unfinished/blocked rehearsal returns exit 1 when the independent offline inputs are otherwise valid. Exit 0 means the independent offline inputs were verified and both fixture profiles provided usable observations. `unverified_operator_input` applies to the whole packet. The offline tool has no durable replay registry or authentication of the operator. RPO, RTO and approval for the target require independent evidence.
 
 ### Review before a target decision
 

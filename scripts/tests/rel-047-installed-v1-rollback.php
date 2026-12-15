@@ -139,7 +139,10 @@ function rel047Artifact(string $source, string $work, array $env, PDO $pdo, stri
     }
     $signature = file_get_contents($signaturePath);
     rehearsalRequire(is_string($signature) && strlen($signature) === SODIUM_CRYPTO_SIGN_BYTES, 'rollback_signature_size');
-    return [$archive, $json, $signature, $public, $manifest->archive['size']];
+    $manifest->verifyDetachedSignature($signature, $public);
+    $digest = $manifest->archive['sha256'];
+    rehearsalRequire(hash_file('sha256', $archive) === $digest, 'rollback_signed_archive_changed');
+    return [$archive, $json, $signature, $public, $manifest->archive['size'], $digest];
 }
 
 function rel047Worker(string $source, string $work, array $env, array $db, string $mode, string $expected): array
@@ -173,7 +176,7 @@ function rel047ProbeTrigger(PDO $pdo): void
 }
 
 function rel047Rehearse(string $root, string $work, array $env, array $installer, array $runtime, PDO $admin, string $peer,
-    array &$databases, array &$accounts, array &$priorEvidence): array
+    array &$databases, array &$accounts, array &$priorEvidence, array &$observation): array
 {
     $started = hrtime(true);
     $unavailable = static fn (string $code): array => ['state' => 'unavailable', 'exit' => null, 'ms' => null, 'code' => $code];
@@ -226,7 +229,10 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         'rollback_trigger_visibility_diagnostic_missing');
 
     $backupStarted = hrtime(true);
-    [$archive, $json, $signature, $public, $size] = rel047Artifact($source, $work, $env, $pdo, $installer['name']);
+    rehearsalMark($observation, 'backup_started');
+    [$archive, $json, $signature, $public, $size, $digest] = rel047Artifact($source, $work, $env, $pdo, $installer['name']);
+    $observation['artifact_sha256'] = $digest;
+    rehearsalMark($observation, 'backup_captured');
     $backupMs = round((hrtime(true) - $backupStarted) / 1e6, 1);
 
     // Re-run the unmodified candidate installer, then fail an explicit synthetic post-update gate after a committed DML change.
@@ -237,7 +243,9 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
         && $pdo->exec("UPDATE user SET Balance=17201 WHERE id='46000101' AND Balance=17200") === 1
         && $pdo->query("SELECT Balance FROM user WHERE id='46000101'")->fetchColumn() === '17201'
         && rel046SnapshotDigest($pdo) !== $preFault, 'rollback_injected_update_failure');
+    rehearsalMark($observation, 'interruption_detected');
 
+    rehearsalMark($observation, 'recovery_started');
     $targetName = V1_ROLLBACK_ANCHOR . '_' . bin2hex(random_bytes(5));
     rehearsalCreateSchema($admin, $targetName, $databases);
     if (!rehearsalGrantTriggerContext($admin, $installer, $targetName, $peer)) {
@@ -270,9 +278,13 @@ function rel047Rehearse(string $root, string $work, array $env, array $installer
     rehearsalRequire($restored['data'] === $before['data'], 'rollback_restored_data_parity');
     rehearsalRequire($restored['triggers'] === $before['triggers'], 'rollback_restored_trigger_parity');
     rel047ProbeTrigger($destination);
+    rehearsalMark($observation, 'restore_verified');
     $restoreMs = round((hrtime(true) - $restoreStarted) / 1e6, 1);
     $usesPrior = $prior['state'] === 'verified';
     $recovery = rel047Worker($source, $work, $env, $targetRuntime, $usesPrior ? '--resume-prior' : '--resume-candidate', 'resumed');
+    rehearsalRequire($recovery === ['provider_id' => '9007199254740993', 'new_debits' => 0, 'new_provider_writes' => 0],
+        'rollback_exact_reconciliation');
+    rehearsalMark($observation, 'reconciled');
     $evidence = [
         'data_restore' => 'verified', 'code_rollback' => $usesPrior ? 'verified' : 'unavailable',
         'prior_revision' => $usesPrior ? V1_PRIOR_REVISION : null, 'tables' => 94, 'triggers' => count($triggers),
@@ -308,6 +320,11 @@ try {
         && ($report['cleanup']['status'] ?? null) === 'complete'
         && ($report['checks']['installed_workflow']['state'] ?? null) === 'passed', 'rollback_fixture_execution');
     rehearsalRequire(($report['format'] ?? null) === 'yasb-v1-staging-rehearsal-v5', 'rollback_fixture_format');
+    require_once "$root/src/bootstrap.php";
+    $observation = \Faoxima\Core\Release\ReleaseReadiness::inspect([], [], [])->withStagingRehearsal($run['stdout'])
+        ->toArray(true)['operator_checklist']['supplied_staging_rehearsal']['rehearsal_observation'] ?? null;
+    rehearsalRequire(($observation['chronology'] ?? null) === 'ordered' && $observation['auth_receipt_sha256'] === null,
+        'rollback_observation_verified');
     $prior = $report['prior_revision_evidence'];
     rehearsalRequire($prior['requested'] === V1_PRIOR_REVISION, 'rollback_fixture_pin');
     $result = $report['checks']['installed_rollback'];
@@ -316,7 +333,12 @@ try {
             && $report['installed_rollback'] === null && $prior['state'] === 'not_run'
             && $report['cleanup'] === ['status' => 'complete', 'databases_removed' => 1, 'accounts_removed' => 2],
             'rollback_restricted_control');
+        rehearsalRequire($observation['artifact_sha256'] === null
+            && array_keys($observation['events']) === ['started', 'cleanup_started', 'cleanup_finished', 'finished'],
+            'rollback_restricted_observation');
     } else {
+        rehearsalRequire(is_string($observation['artifact_sha256']) && isset($observation['events']['reconciled']),
+            'rollback_measured_reconciliation');
         require_once __DIR__ . '/rel-049-prior-revision-evidence.php';
         $selection = rel049PriorSelection($root, $root, $env, V1_PRIOR_REVISION);
         $evidence = $report['installed_rollback'];
