@@ -9842,6 +9842,30 @@
         {
           "path": "docs/coordination/handoffs/CORE-052.md",
           "status": "A"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Schema.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Claims.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Store.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Fulfillment/Settlement.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-051-installed-payment-bootstrap.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/core-050-paid-credential-boundaries.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/CORE-052.md",
@@ -9890,6 +9914,22 @@
         {
           "path": "docs/coordination/handoffs/REL-051.md",
           "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-048-installed-auth-workflow.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-049-prior-revision-evidence.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/rel-028-release-readiness.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/release-readiness.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/REL-051.md",
@@ -9928,6 +9968,38 @@
         {
           "path": "docs/coordination/handoffs/PLAT-039.md",
           "status": "A"
+        },
+        {
+          "path": "src/Services/Fulfillment/InventoryProvisioning.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/Purchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Services/Fulfillment/StockPresentation.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Telegram/Handlers/ConfirmBulkPurchase.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/PurchaseHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-038-staged-stock-boundaries.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/plat-037-rebecca-writer-coverage.php",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/PLAT-039.md",
@@ -9956,6 +10028,58 @@
         {
           "path": "docs/coordination/handoffs/EXP-049.md",
           "status": "A"
+        },
+        {
+          "path": "src/Admin/Telegram/Handlers/ReceiptRejectionAndInventory.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Payments/Crypto/ManualCrypto.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/CryptoCancelInvoiceHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/CryptoSubmitHashHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "src/Api/Handlers/PaymentStatusHandler.php",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/crypto-offline.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pages/gateway-watch.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/pending-payment-view.js",
+          "status": "M"
+        },
+        {
+          "path": "app/assets/v1.3.5/card-verify.js",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/crypto-hash.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-047-crypto-resume-contract.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-047-crypto-resume-contract.cjs",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-046-specialized-gateway-recovery.cjs",
+          "status": "M"
         }
       ],
       "card": "docs/coordination/tasks/EXP-049.md",
@@ -9963,5 +10087,5 @@
       "peer": "A3"
     }
   ],
-  "note": "BATCH-047 and PLAT-038 admitted, 168 scoped tasks, 34 completed waves. Fixed roadmap 3700/135=27.41% retained pending stage assessment. Four independent scopes only after SETUP-050 protected merge; prior adoption and production gates remain blocked."
+  "note": "Owner requested larger coherent capability packages and less routine coordination. BATCH-047 and PLAT-038 admitted, 168 scoped tasks, 34 completed waves. Fixed roadmap 3700/135=27.41% retained pending stage assessment. Four independent scopes only after SETUP-050 protected merge; prior adoption and production gates remain blocked. Expanded SETUP-050: CORE-052 (13), REL-051 (11), PLAT-039 (12), EXP-049 (15); 51 disjoint paths. Work autonomously across the approved package; preserve all existing protected admission and policy boundaries."
 }
