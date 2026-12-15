@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "phase": "V1 release preparation in parallel with V2 commercial capability delivery",
+  "phase": "V1 exact legacy upgrade preparation and V2 commercial integration",
   "target": "integration/next",
   "admitted_audits": [
     {
@@ -10747,7 +10747,7 @@
       "id": "CORE-055",
       "role": "A1",
       "branch": "agent/a1/CORE-055",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10789,7 +10789,7 @@
       "id": "REL-055",
       "role": "A2",
       "branch": "agent/a2/REL-055",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10818,7 +10818,7 @@
       "id": "PLAT-042",
       "role": "A3",
       "branch": "agent/a3/PLAT-042",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10854,7 +10854,7 @@
       "id": "EXP-052",
       "role": "A4",
       "branch": "agent/a4/EXP-052",
-      "state": "ready",
+      "state": "retired",
       "kind": "foundation",
       "priority": 1,
       "depends_on_artifacts": [
@@ -10889,7 +10889,138 @@
       "card": "docs/coordination/tasks/EXP-052.md",
       "reviewer": "A5",
       "peer": "A3"
+    },
+    {
+      "id": "CORE-056",
+      "role": "A1",
+      "branch": "agent/a1/CORE-056",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-034.md",
+        "docs/coordination/handoffs/CORE-055.md",
+        "docs/coordination/handoffs/PLAT-042.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Orders/Accounting/CommercialRecordedEvidence.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/core-056-recorded-commercial-evidence.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/CORE-056.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/CORE-056.md",
+      "reviewer": "A5",
+      "peer": "A3"
+    },
+    {
+      "id": "REL-056",
+      "role": "A2",
+      "branch": "agent/a2/REL-056",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-034.md",
+        "docs/coordination/handoffs/REL-055.md",
+        "docs/coordination/handoffs/REL-054.md",
+        "docs/coordination/handoffs/REL-053.md"
+      ],
+      "changes": [
+        {
+          "path": "scripts/v1-legacy-upgrade-preflight.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/rel-056-v1-legacy-upgrade.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/v1-legacy-upgrade.md",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/REL-056.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/REL-056.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "PLAT-043",
+      "role": "A3",
+      "branch": "agent/a3/PLAT-043",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-034.md",
+        "docs/coordination/handoffs/PLAT-042.md",
+        "docs/coordination/handoffs/CORE-055.md",
+        "docs/coordination/handoffs/EXP-052.md"
+      ],
+      "changes": [
+        {
+          "path": "src/Admin/Reporting/CommercialOrderDossier.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/plat-043-commercial-order-dossier.php",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/PLAT-043.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/PLAT-043.md",
+      "reviewer": "A5",
+      "peer": "A1"
+    },
+    {
+      "id": "EXP-053",
+      "role": "A4",
+      "branch": "agent/a4/EXP-053",
+      "state": "ready",
+      "kind": "foundation",
+      "priority": 1,
+      "depends_on_artifacts": [
+        "docs/coordination/decisions/accepted/ARCHITECTURE-034.md",
+        "docs/coordination/handoffs/EXP-052.md",
+        "docs/coordination/handoffs/PLAT-042.md",
+        "docs/coordination/handoffs/CORE-055.md"
+      ],
+      "changes": [
+        {
+          "path": "panel/commercial_overview.php",
+          "status": "M"
+        },
+        {
+          "path": "scripts/tests/exp-053-commercial-order-review.php",
+          "status": "A"
+        },
+        {
+          "path": "scripts/tests/exp-053-commercial-order-review.cjs",
+          "status": "A"
+        },
+        {
+          "path": "docs/coordination/handoffs/EXP-053.md",
+          "status": "A"
+        }
+      ],
+      "card": "docs/coordination/tasks/EXP-053.md",
+      "reviewer": "A5",
+      "peer": "A3"
     }
   ],
-  "note": "BATCH-051 admitted at bf846aee3ce87fd4f40954c5b61754ccbd712c7b; 181 accepted scoped tasks, 37 completed waves, all 12 planned V1 development deliveries admitted, weighted roadmap 29.63%. V1 target/release decision remains separate. Four coherent independent packages under current exact guard; future optional-path governance transition is not activated."
+  "note": "BATCH-052 admitted at 29d6cff9dfe5501b2967b9ac9c2ca2e292673f53; 185 scoped tasks and 38 waves, last verified weighted roadmap 29.63%. V1 candidate pinned separately, target HOLD. Four independent packages with current exact scope; optional scope mechanism remains unactivated."
 }
