@@ -78,6 +78,7 @@ $rows = $events = $panels = [];
 $orderHref = [];
 $order = $sub = $preview = $selected = $live = $qr = $editDraft = null;
 $showDelivery = false;
+$delivery = null;
 $link = null;
 $term = '';
 $debtOnly = $input($_GET, 'debt') === '1';
@@ -266,7 +267,23 @@ try {
             }
         } elseif ($tab === 'subscriptions' && $sub !== null) {
             $readSection = 'subscription';
-            $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
+            $showDelivery = $remove === '' && $input($_GET, 'delivery') === '1';
+            if ($showDelivery) {
+                header('Cache-Control: no-store');
+                try {
+                    $delivery = ManualSaleProvisioning::deliverySnapshot($pdo, $provider(), $sub['id']);
+                    $sub = array_replace($sub, $delivery['subscription']);
+                    // A Rebecca snapshot without a current link is rejected by the delivery contract.
+                    $candidateLink = $delivery['snapshot']['link'] ?? $delivery['subscription']['link'];
+                    $link = is_string($candidateLink) && $candidateLink !== '' ? $candidateLink : null;
+                } catch (InvalidArgumentException) {
+                    // The explicit view remains readable while current delivery is unconfirmed.
+                } catch (Throwable $exception) {
+                    error_log('[manual management] Delivery ' . $exception::class . ' ' . $exception->getCode());
+                }
+            } else {
+                $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
+            }
             $rows = ManualSales::listing($pdo, 'all', $page, subscription: $sub['id'], sort: $sort);
         } elseif ($tab === 'subscriptions') {
             $readSection = 'list';
@@ -298,8 +315,6 @@ try {
             }
         }
     }
-    $showDelivery = $order === null && $sub !== null && $tab === 'subscriptions' && $remove === '' && $input($_GET, 'delivery') === '1';
-    $link = $order !== null && $order['state'] !== 'delivered' ? null : ($live['link'] ?? $sub['link'] ?? null);
     if ($showDelivery && $link !== null && !InfoCardRenderer::isQrDisabled()) {
         $readSection = 'qr';
         require_once dirname(__DIR__) . '/vendor/autoload.php';
@@ -701,7 +716,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
         </form>
     <?php elseif ($ready): ?>
         <?php if ($sub !== null && $tab === 'subscriptions'):
-            $snap = $live ?? (json_decode((string) $sub['snapshot'], true) ?: []);
+            $snap = $delivery['snapshot'] ?? $live ?? (json_decode((string) $sub['snapshot'], true) ?: []);
             $remaining = isset($snap['data_limit']) && (int) $snap['data_limit'] > 0
                 ? Pagination::fx_persian_num(number_format(max(0, $snap['data_limit'] - $snap['used_traffic']) / RX_PF_GIB, 2)) . ' گیگ'
                 : ($snap === [] ? 'نامشخص' : 'نامحدود');
@@ -716,7 +731,7 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <div class="aw-filter__actions">
                         <a class="btn btn-primary" href="<?= $escape($url(['tab' => 'renew'] + $subscriptionHref)) ?>">🔄 تمدید اشتراک</a>
                         <?php if ($renameHref !== null): ?><a class="btn btn-outline" href="<?= $escape($renameHref) ?>">بازبینی تغییر نام</a><?php endif; ?>
-                        <?php if ($link !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">🔗 لینک و QR</a><?php endif; ?>
+                        <?php if (!$showDelivery): ?><a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">🔗 لینک و QR</a><?php endif; ?>
                         <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'choose'] + $subscriptionHref)) ?>">🗑 حذف اشتراک</a>
                     </div>
                 </div>
@@ -728,16 +743,17 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                     <div><dt>📊 حجم کل</dt><dd><?= $total ?></dd></div>
                     <div><dt>📉 حجم باقی‌مانده</dt><dd><?= $remaining ?></dd></div>
                     <div><dt>⏳ اعتبار باقی‌مانده</dt><dd><?= $days ?></dd></div>
-                    <div><dt>🧾 جمع سفارش‌های قطعی دفتر دستی</dt><dd><?= $ledgerAmount($sub['booked']) ?> تومان</dd></div>
+                    <div><dt>🧾 جمع سفارش‌های فعال دفتر دستی</dt><dd><?= $ledgerAmount($sub['booked']) ?> تومان</dd></div>
                     <div><dt>💵 مبلغ وصول‌شده</dt><dd><?= $ledgerAmount($sub['collected']) ?> تومان</dd></div>
-                    <div class="ms-debt"><dt>💳 مانده بدهی</dt><dd><strong><?= $ledgerAmount($sub['debt']) ?> تومان</strong></dd></div>
+                    <div class="ms-debt"><dt>💳 مانده بدهی فعال</dt><dd><strong><?= $ledgerAmount($sub['debt']) ?> تومان</strong></dd></div>
                 </dl>
-                <?php if ($live === null): ?><p class="aw-note"><?= $snap === [] ? 'اطلاعات مصرف و اعتبار پنل در دسترس نیست.' : 'مصرف و اعتبار از آخرین اطلاعات ذخیره‌شدهٔ پنل نمایش داده می‌شود.' ?></p><?php endif; ?>
+                <?php if ($delivery !== null): ?><p class="aw-note">مصرف و اعتبار بر اساس اطلاعات در دسترس پنل نمایش داده می‌شود.</p>
+                <?php elseif ($live === null): ?><p class="aw-note"><?= $snap === [] ? 'اطلاعات مصرف و اعتبار پنل در دسترس نیست.' : 'مصرف و اعتبار از آخرین اطلاعات ذخیره‌شدهٔ پنل نمایش داده می‌شود.' ?></p><?php endif; ?>
             </section>
             <?php $personLinks($personEvidence, false); ?>
             <?php if ($showDelivery && $link !== null): ?>
-                <section class="aw-card ms-delivery" id="delivery">
-                    <div><h2>🔗 اطلاعات تحویل اشتراک</h2>
+                <section class="aw-card ms-delivery" id="delivery" aria-labelledby="delivery-title" tabindex="-1">
+                    <div><h2 id="delivery-title">🔗 اطلاعات تحویل اشتراک</h2>
                         <dl class="ms-facts">
                             <div><dt>👤 نام اشتراک</dt><dd><bdi><?= $escape($sub['username']) ?></bdi></dd></div>
                             <div><dt>شناسهٔ حساب در پنل سرویس</dt><dd><?= $providerId($sub) ?></dd></div>
@@ -751,6 +767,12 @@ $focusSection = $error === '' && $failedRead === null ? ' tabindex="-1" autofocu
                         <p class="aw-note" role="status" data-copy-notice></p>
                     </div>
                     <?php if ($qr !== null): ?><img width="180" height="180" src="<?= $escape($qr) ?>" alt="QR لینک اتصال اشتراک"><?php endif; ?>
+                </section>
+            <?php elseif ($showDelivery): ?>
+                <section class="aw-card" id="delivery" aria-labelledby="delivery-title" tabindex="-1">
+                    <h2 id="delivery-title">اطلاعات تحویل اشتراک</h2>
+                    <p class="aw-notice" role="status">لینک فعلی اشتراک در دسترس نیست.</p>
+                    <a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">بررسی دوبارهٔ لینک</a>
                 </section>
             <?php endif; ?>
         <?php else: ?>

@@ -121,7 +121,8 @@ async function views(browser) {
         await expect(page.locator('main')).toContainText('در این صفحه شخصی پیدا نشد');
         await visit(page);
         await page.getByRole('link', {name: 'بعدی', exact: true}).click();
-        await expect(page.locator('main table tbody tr')).toHaveCount(7);
+        await expect(page.locator('main table tbody tr')).toHaveCount(8);
+        await expect(page.locator('main table tbody')).toContainText('cccccccccccccccc');
         for (const state of ['unassigned', 'orphan', 'retired', 'uncertain', 'failed', 'missing', 'conflict']) {
             await visit(page, '?review=' + state);
             await expect(page.getByRole('heading', {level: 1})).toBeFocused();

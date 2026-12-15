@@ -44,11 +44,41 @@ async function dailyJourney(page, origin, {alice, bob, order}) {
         await expect(page.locator('#directory-status')).toHaveValue('debtor');
         await page.getByRole('link', {name: 'پاک کردن فیلترها'}).press('Enter');
         await expect(search).toHaveValue('');
+        await archivedJourney(page, people);
         assert.deepEqual(writes, [], 'Directory, dossier and history navigation must use reads only');
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Directory stays within the viewport');
     } finally {
         page.off('request', observe);
     }
+}
+
+async function archivedJourney(page, people) {
+    const archivePerson = 'cccccccccccccccc';
+    const archiveOrder = 'acacacacacacacac';
+    await page.goto(people + '?status=debtor&q=' + archivePerson);
+    const directory = page.getByRole('region', {name: 'فهرست اشخاص'});
+    await expect(directory.getByRole('status')).toContainText('در این صفحه شخصی پیدا نشد');
+    await page.getByRole('link', {name: 'دفتر کامل با بایگانی', exact: true}).press('Enter');
+    const row = directory.getByRole('row').filter({hasText: archivePerson});
+    await expect(row).toContainText('بدون بدهی فعال');
+    await expect(row).toContainText('ماندهٔ دفتر کامل ۴۰ تومان');
+    await expect(page.getByRole('region', {name: 'فقط بایگانی'})).toContainText('۴۹ تومان');
+    await row.getByRole('link').press('Enter');
+    await expect(page.getByRole('heading', {name: 'جمع دفتر کامل شخص با بایگانی'})).toBeVisible();
+    await expect(page.getByRole('region', {name: 'اتصال‌های جاری اشتراک'})).not.toContainText('fixture-archive');
+    const subscriptions = page.getByRole('region', {name: 'اشتراک‌ها در دفتر کامل شخص'});
+    await expect(subscriptions).toContainText('abababababababab');
+    await expect(subscriptions).toContainText('مرجع فعلی در دسترس نیست');
+    await expect(subscriptions).toContainText('ماندهٔ منتسب به این شخص ۴۰ تومان');
+    await expect(subscriptions.getByRole('link')).toHaveCount(0);
+    await page.getByRole('link', {name: 'سفارش ' + archiveOrder}).press('Enter');
+    await expect(page.getByRole('region', {name: 'جزئیات انتساب'})).toContainText('ماندهٔ بایگانی۴۰ تومان');
+    await expect(page.getByRole('region', {name: 'سوابق مالی بایگانی'})).toContainText('ابطال آزمایشی بایگانی');
+    await expect(page.getByRole('link', {name: 'مشاهدهٔ سفارش و سوابق مالی'})).toHaveCount(0);
+    await page.getByRole('link', {name: 'فهرست اشخاص', exact: true}).press('Enter');
+    assert.equal(new URL(page.url()).searchParams.get('ledger'), 'retained');
+    assert.equal(new URL(page.url()).searchParams.get('q'), archivePerson);
+    await expect(row).toBeVisible();
 }
 
 module.exports = {dailyJourney};

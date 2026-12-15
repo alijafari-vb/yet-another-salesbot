@@ -259,12 +259,39 @@ async function reconcile(browser) {
     }
 }
 
+async function delivery(browser, width, dir, theme) {
+    const {page, context, external, errors} = await open(browser, {width, dir, theme});
+    try {
+        for (const [id, verified] of [['1000000000000190', true], ['1000000000000191', false]]) {
+            await page.goto(origin + '/panel/manual_sales.php?subscription=' + id);
+            await Promise.all([
+                page.waitForURL(url => url.searchParams.get('delivery') === '1'),
+                page.getByRole('link', {name: /لینک و QR/}).press('Enter'),
+            ]);
+            const delivery = page.locator('#delivery');
+            await delivery.waitFor();
+            if (verified) {
+                assert.match(await delivery.locator('#subscription-url').inputValue(), /\/verified-fresh$/);
+            } else {
+                assert.match(await delivery.innerText(), /لینک فعلی اشتراک در دسترس نیست/);
+                assert.equal(await delivery.locator('input, img, [data-copy-subscription]').count(), 0);
+                assert.doesNotMatch(await page.content(), /saved-191/);
+            }
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        }
+        assert.deepEqual(external, []);
+        assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+}
+
 (async () => {
     const browser = await chromium.launch(process.env.CHROMIUM_BIN ? {executablePath: process.env.CHROMIUM_BIN} : {});
     try {
         await layouts(browser);
         await accessAndReview(browser);
         await reconcile(browser);
+        await delivery(browser, 320, 'rtl', 'dark');
+        await delivery(browser, 1280, 'ltr', 'light');
         console.log('PLAT-031/032/036 Chromium passed four layouts, exact ID and order searches, pending effects, historical dossier navigation, role/CSRF, refusal and distinct read failures.');
     } finally {
         await browser.close();
