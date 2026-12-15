@@ -663,6 +663,169 @@ final class RebeccaAccountClaims
         return ['manual' => $owner, 'binding' => $this->binding, 'id' => $id];
     }
 
+    /**
+     * Inspect an existing local owner during CLI maintenance. Nothing is written here.
+     * A legacy username lookup locates a candidate only when independent credential evidence exists.
+     */
+    public function legacyMigrationRecord(string $kind, array $row): array
+    {
+        $invoice = $kind === self::INVOICE;
+        $owner = $row[$invoice ? 'id_invoice' : 'id'];
+        $name = $row['username'];
+        self::validate($kind, (string) $owner, (string) $name);
+        $this->requireLocalAlias($kind, $owner, $name);
+        if ($invoice) {
+            if (empty($row['id_user']) || !empty($row['source_panel_code'])
+                || SubscriptionInvoice::hasOpenTransfer($this->pdo, $owner)
+                || SubscriptionInvoice::stagedPending($this->pdo, $row) !== null
+                || SubscriptionInvoice::pendingMutation($this->pdo, $row) !== null) {
+                throw new InvalidArgumentException('pending_operation');
+            }
+        } else {
+            ManualSubscriptionRename::assertIdle($this->pdo, $owner);
+            ManualSubscriptionRename::assertNoManualEffects($this->pdo, $owner);
+        }
+
+        $cache = $invoice ? json_decode((string) $row['user_info'], true) : null;
+        if ($invoice && !is_array($cache) && self::legacyCredential($row['user_info']) !== null) {
+            $cache = ['subscription_url' => $row['user_info']];
+        }
+        $rawId = $invoice ? ($cache['panel_user_id'] ?? null) : $row['provider_id'];
+        $id = Rebecca::canonicalUserId($rawId);
+        if (($rawId !== null && $id === null)
+            || ($cache['username'] ?? $name) !== $name
+            || ($cache['_rebecca_invoice_binding'] ?? $this->binding) !== $this->binding) {
+            throw new InvalidArgumentException('historical_identity_conflict');
+        }
+
+        $claim = self::query($this->pdo, 'SELECT * FROM ' . self::TABLE . ' WHERE owner_kind=? AND owner_id=?',
+            [$kind, $owner])->fetch(PDO::FETCH_ASSOC);
+        if ($claim !== false) {
+            if ($id === null || $claim['state'] !== 'confirmed' || $claim['provider_id'] !== $id
+                || $claim['username'] !== $name || $claim['alias'] !== strtolower($name)
+                || $claim['binding'] !== $this->binding || $claim['panel_id'] !== (string) $this->panel['id']) {
+                throw new InvalidArgumentException('existing_claim_conflict');
+            }
+            $this->legacyLiveAccount($id, $name, $invoice);
+            return ['state' => 'confirmed', 'id' => $id,
+                'proof' => $this->legacyProof($kind, $row, $id, null)];
+        }
+
+        $link = $invoice ? ($cache['subscription_url'] ?? null) : $row['link'];
+        $credential = self::legacyCredential($link);
+        if ($credential === null || isset($cache['_rebecca_invoice_binding'])) {
+            throw new InvalidArgumentException('historical_credential_missing');
+        }
+        $inferredId = $id === null;
+        if ($inferredId) {
+            $lookup = $this->request('GET', '/api/user/' . rawurlencode($name), timeout: 4);
+            $body = $lookup['body'];
+            $id = $lookup['code'] === 200 && ($body->username ?? null) === $name
+                ? Rebecca::canonicalUserId($body->id ?? null) : null;
+            if ($id === null) {
+                throw new InvalidArgumentException('provider_identity_unverified');
+            }
+        }
+        $live = $this->legacyLiveAccount($id, $name, $invoice);
+        $created = $live['created_at'] ?? null;
+        if ($inferredId) {
+            $localTime = (string) $row[$invoice ? 'time_sell' : 'created_at'];
+            $remoteTime = is_string($created) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})?\z/', $created)
+                ? strtotime($created . (preg_match('/(?:Z|[+-][0-9]{2}:[0-9]{2})\z/', $created) ? '' : ' UTC')) : false;
+            if (!preg_match('/\A[1-9][0-9]{8,10}\z/', $localTime) || $remoteTime === false
+                || $remoteTime <= 0 || $remoteTime > (int) $localTime + 300) {
+                throw new InvalidArgumentException('historical_creation_unverified');
+            }
+        }
+        $remoteLink = Rebecca::rebeccaSubscriptionUrl(['subscription_url' => $live['subscription_urls']['username-key'] ?? null],
+            $this->panel['url_panel']);
+        $remoteKey = $live['credential_key'] ?? self::legacyCredential($remoteLink);
+        $remoteAddress = $live['subadress'] ?? null;
+        if ((!is_string($remoteKey) || !hash_equals($credential, $remoteKey))
+            && (!is_string($remoteAddress) || !hash_equals($credential, $remoteAddress))) {
+            throw new InvalidArgumentException('historical_credential_conflict');
+        }
+        ManualSubscriptionRename::assertAliasIdle($this->pdo, $this->panel, $name, $id);
+        if (self::query($this->pdo, 'SELECT 1 FROM ' . self::TABLE . ' WHERE panel_id=? AND (alias=? OR provider_id=?)',
+            [(string) $this->panel['id'], strtolower($name), $id])->fetchColumn() !== false) {
+            throw new InvalidArgumentException('existing_claim_conflict');
+        }
+        return ['state' => 'ready', 'id' => $id, 'proof' => $this->legacyProof($kind, $row, $id, $credential,
+            $inferredId ? $created : null),
+            'cache' => $cache];
+    }
+
+    private function legacyLiveAccount(string $id, string $name, bool $invoice): array
+    {
+        $live = $this->readId($id, $name, timeout: 4);
+        if ($live === null) {
+            throw new InvalidArgumentException('provider_identity_unverified');
+        }
+        if ($invoice && (!array_key_exists('expire', $live) || !array_key_exists('data_limit', $live)
+            || !is_int($live['used_traffic'] ?? null) || $live['used_traffic'] < 0
+            || ($live['expire'] !== null && (!is_int($live['expire']) || $live['expire'] < 0))
+            || ($live['data_limit'] !== null && (!is_int($live['data_limit']) || $live['data_limit'] < 0)))) {
+            throw new InvalidArgumentException('provider_snapshot_incomplete');
+        }
+        return $live;
+    }
+
+    private static function legacyCredential(mixed $link): ?string
+    {
+        if (!\Faoxima\Services\Delivery\ServiceDelivery::rxValidSubscriptionUrl($link)) {
+            return null;
+        }
+        $path = parse_url($link, PHP_URL_PATH) ?? '';
+        // Rebecca permits configurable prefixes and both key-only and username/key URLs.
+        // Short keys and generated signed links without matching stable provider evidence remain unverified.
+        return preg_match('~/([A-Za-z0-9_-]{16,128})/?\z~D', $path, $parts) ? $parts[1] : null;
+    }
+
+    private function legacyProof(string $kind, array $row, string $id, ?string $credential, ?string $created = null): string
+    {
+        $owner = $kind === self::INVOICE
+            ? [$row['id_invoice'], $row['id_user'], $row['Status'], $row['time_sell']] : [$row['id'], $row['created_at']];
+        return hash_hmac('sha256', serialize([$this->binding, $kind, $owner, $row['username'], $id, $credential, $created]),
+            $this->panel['api_key']);
+    }
+
+    /** CLI only, inside the batch transaction after a fresh reviewed observation and a writer pause. */
+    public function migrateLegacyRecord(string $kind, array $row, array $record): void
+    {
+        if (PHP_SAPI !== 'cli' || !$this->pdo->inTransaction() || $record['state'] !== 'ready') {
+            throw new RuntimeException('rebecca_migration_transaction_required');
+        }
+        $invoice = $kind === self::INVOICE;
+        $owner = $row[$invoice ? 'id_invoice' : 'id'];
+        $name = $row['username'];
+        $id = $record['id'];
+        $now = time();
+        self::query($this->pdo, 'INSERT INTO ' . self::TABLE . ' (owner_kind,owner_id,panel_id,binding,alias,username,
+            provider_id,state,created_at,updated_at) VALUES (?,?,?,?,?,?,?,\'confirmed\',?,?)',
+            [$kind, $owner, (string) $this->panel['id'], $this->binding, strtolower($name), $name, $id, $now, $now]);
+        if ($invoice) {
+            $cache = $record['cache'];
+            $cache['panel_user_id'] = $id;
+            $cache['_rebecca_invoice_binding'] = $this->binding;
+            $encoded = json_encode($cache, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            if (strlen($encoded) > 65535 || self::query($this->pdo, 'UPDATE invoice SET user_info=? WHERE BINARY id_invoice=?
+                AND BINARY id_user=? AND BINARY username=? AND BINARY Service_location=? AND BINARY Status=?
+                AND BINARY user_info <=> ?', [$encoded, $owner, $row['id_user'], $name, $this->panel['name_panel'],
+                $row['Status'], $row['user_info']])->rowCount() !== 1) {
+                throw new RuntimeException('rebecca_migration_invoice_changed');
+            }
+            $this->invoiceEvidence($row);
+        } else {
+            if ($row['provider_id'] === null && self::query($this->pdo, 'UPDATE admin_manual_subscription SET provider_id=?
+                WHERE BINARY id=? AND BINARY panel_code=? AND BINARY panel_name=? AND BINARY username=?
+                AND source_invoice IS NULL AND provider_id IS NULL AND BINARY link <=> ?',
+                [$id, $owner, $this->panel['code_panel'], $this->panel['name_panel'], $name, $row['link']])->rowCount() !== 1) {
+                throw new RuntimeException('rebecca_migration_manual_changed');
+            }
+            $this->manualEvidence(array_replace($row, ['provider_id' => $id]));
+        }
+    }
+
     public function renewalUser(array $owner): array
     {
         $account = $this->requireConfirmed(...$owner);
@@ -955,12 +1118,12 @@ final class RebeccaAccountClaims
         return $remote;
     }
 
-    private function readId(string $id, string $name): ?array
+    private function readId(string $id, string $name, ?int $timeout = null): ?array
     {
         if (Rebecca::canonicalUserId($id) !== $id) {
             return null;
         }
-        $response = $this->request('GET', '/api/users/by-id/' . $id);
+        $response = $this->request('GET', '/api/users/by-id/' . $id, timeout: $timeout);
         $body = $response['body'];
         if ($response['code'] !== 200 || Rebecca::canonicalUserId($body->id ?? null) !== $id || ($body->username ?? null) !== $name
             || !in_array($body->status ?? null, ['active','disabled','expired','limited','on_hold'], true)) {
@@ -969,10 +1132,10 @@ final class RebeccaAccountClaims
         return json_decode($response['json'], true);
     }
 
-    private function request(string $method, string $path, ?array $payload = null): array
+    private function request(string $method, string $path, ?array $payload = null, ?int $timeout = null): array
     {
         $reply = Rebecca::rebeccaApiRequest(['status' => true, 'panel' => $this->panel, 'api_key' => $this->panel['api_key']],
-            $method, $path, $payload, redactUrl: true, timeout: PanelHttp::faoxima_panel_timeout());
+            $method, $path, $payload, redactUrl: true, timeout: $timeout ?? PanelHttp::faoxima_panel_timeout());
         $json = empty($reply['error']) && empty($reply['errno']) && is_string($reply['body'] ?? null) ? $reply['body'] : '';
         return ['code' => $json !== '' ? $reply['status'] : null, 'body' => json_decode($json), 'json' => $json];
     }

@@ -30,6 +30,8 @@ const V1_FIXTURES = [
         'PLAT-032 native admitted claim schema, exact historical reconciliation, read-only isolation and failure states passed.'],
 ];
 
+const V1_LEGACY_CLAIMS_FIXTURE = 'faoxima_rebecca_legacy_claims';
+
 final class RehearsalStop extends RuntimeException
 {
 }
@@ -108,7 +110,7 @@ function rehearsalProcess(array $command, string $cwd, array $env, int $seconds,
 function rehearsalArgs(array $arguments): array
 {
     $profiles = ['installation-only', 'installed-only', 'rollback-only', 'authenticated-only', 'journey-rollback', 'release-candidate'];
-    $options = array_fill_keys(['execute', 'legacy-upgrade', ...$profiles], false);
+    $options = array_fill_keys(['execute', 'legacy-upgrade', 'legacy-claims-fixture', ...$profiles], false);
     foreach ($arguments as $argument) {
         if (str_starts_with($argument, '--') && array_key_exists(substr($argument, 2), $options)
             && is_bool($options[substr($argument, 2)])) {
@@ -125,6 +127,7 @@ function rehearsalArgs(array $arguments): array
     }
     rehearsalRequire(count(array_filter(array_intersect_key($options, array_flip($profiles)))) <= 1, 'invalid_options');
     rehearsalRequire(!$options['legacy-upgrade'] || $options['journey-rollback'], 'invalid_options');
+    rehearsalRequire(!$options['legacy-claims-fixture'] || $options['release-candidate'], 'invalid_options');
     if ($options['release-candidate']) {
         $options['legacy-upgrade'] = $options['journey-rollback'] = true;
         rehearsalRequire(!$options['execute'] || isset($options['prior-revision'], $options['observation-id']),
@@ -639,6 +642,15 @@ function rehearsalExecute(string $root, array $options, array &$report): int
         }
         rehearsalSchemaInventory($admin, $source, $anchor, $boundedProfile);
 
+        if ($options['legacy-claims-fixture']) {
+            $claimDb = rehearsalCreate($admin, V1_LEGACY_CLAIMS_FIXTURE, $peer, $databases, $accounts);
+            rehearsalRequire(rehearsalGrantTriggerContext($admin, $claimDb, $claimDb['name'], $peer),
+                'legacy_claims_fixture_trigger_grant_unavailable');
+            $claimRun = rehearsalNative($source, $env, $claimDb, 'rebecca-legacy-claims');
+            $report['legacy_claims_fixture'] = rehearsalFixture($claimRun, 'Legacy Rebecca migration passed.');
+            rehearsalRequire($report['legacy_claims_fixture']['state'] === 'passed', 'legacy_claims_fixture_failed');
+        }
+
         $startedInstall = hrtime(true);
         $active = 'installation';
         // The authenticated worker retains its admitted V6 database-name boundary.
@@ -772,6 +784,7 @@ Disposable V1 rehearsal. Default: read-only plan without DB access.
   Add --journey-rollback with --schema=faoxima_rel_052_installed_journey_rollback for the same-dataset V6 journey.
   Add --journey-rollback --legacy-upgrade with --schema=faoxima_rel_053_v1_journey for the legacy upgrade and V6 recovery.
   Use --release-candidate with --schema=faoxima_rel_054_v1_acceptance to produce the offline acceptance manifest.
+  Add --legacy-claims-fixture to also require the empty-ledger regression and atomic claim migration.
   This profile requires the explicit prior revision and observation ID when executing.
   Bind separate authenticated and rollback runs with the same --observation-id=HEX32.
   Pass the authenticated observation receipt_sha256 to rollback as --auth-receipt-sha256=SHA256.
@@ -810,6 +823,9 @@ try {
     if ($options['release-candidate']) {
         require_once dirname(__DIR__) . '/src/Core/Release/ReleaseReadiness.php';
         $report['candidate_acceptance'] = ['format' => ReleaseReadiness::CANDIDATE_ACCEPTANCE_FORMAT, 'restored' => null];
+    }
+    if ($options['legacy-claims-fixture']) {
+        $report['legacy_claims_fixture'] = $report['checks']['installation'];
     }
     if ($options['authenticated-only']) {
         $report['format'] = 'yasb-v1-staging-rehearsal-v4';

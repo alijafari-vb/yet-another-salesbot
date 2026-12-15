@@ -167,18 +167,26 @@ function claimMaintenance(PDO $pdo, string $schema, bool $apply): array
 }
 
 if (array_slice($argv, 1) === ['--help']) {
-    fwrite(STDOUT, "Usage: php scripts/rebecca-claims-maintenance.php --expected-schema=NAME [--apply]\n"
+    fwrite(STDOUT, "Usage: php scripts/rebecca-claims-maintenance.php --expected-schema=NAME [--apply | --legacy-plan | --legacy-apply=DIGEST]\n"
         . "Default: read-only plan, including unresolved claim and rename counts.\n"
         . "Apply creates the missing optional Rebecca claim ledger with a compatible installed lease. Pause writers and schema changes first.\n"
+        . "Legacy plan reads existing associations and verifies Rebecca by ID. Legacy apply requires a matching plan and paused app, cron and panel writers.\n"
         . "Exit codes: 0 plan/applied/unchanged, 2 arguments/config mismatch, 3 incompatible schema, 4 operational error.\n");
     exit(0);
 }
 
 $schema = null;
 $apply = false;
+$legacy = false;
+$digest = null;
 foreach (array_slice($argv, 1) as $argument) {
-    if (!$apply && $argument === '--apply') {
+    if (!$apply && !$legacy && $argument === '--apply') {
         $apply = true;
+    } elseif (!$apply && !$legacy && $argument === '--legacy-plan') {
+        $legacy = true;
+    } elseif (!$apply && !$legacy && preg_match('/\A--legacy-apply=([a-f0-9]{64})\z/', $argument, $parts)) {
+        $legacy = true;
+        $digest = $parts[1];
     } elseif ($schema === null && str_starts_with($argument, '--expected-schema=')) {
         $schema = substr($argument, strlen('--expected-schema='));
     } else {
@@ -222,10 +230,14 @@ try {
     $rxInstallerSchemaOnly = true;
     require $root . '/table.php';
     require_once $root . '/src/bootstrap.php';
-    $report = claimMaintenance($pdo, $schema, $apply);
+    if ($legacy) {
+        require_once __DIR__ . '/rebecca-legacy-claims.php';
+    }
+    $report = $legacy ? legacyClaimMigration($pdo, $schema, $digest) : claimMaintenance($pdo, $schema, $apply);
     claimMaintenanceExit($report, match ($report['status']) {
-        'plan', 'applied', 'unchanged' => 0,
-        'incompatible', 'legacy_schema_invalid' => 3,
+        'plan', 'applied', 'unchanged', 'covered' => 0,
+        'ready' => 5, // The rehearsal is ready to apply, but the live claim coverage gate is still closed.
+        'incompatible', 'legacy_schema_invalid', 'blocked', 'plan_changed', 'inventory_limit_exceeded' => 3,
         default => 4,
     });
 } catch (Throwable) {

@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Services\Subscriptions\RebeccaAccountClaims as Claims;
+
+require_once __DIR__ . '/core-043-manual-subscription-rename.php';
+require_once __DIR__ . '/rel-038-install-upgrade-rehearsal.php';
+
+const LEGACY_CLAIMS_SCHEMA = 'faoxima_rebecca_legacy_claims';
+
+$pdo = core043Pdo(LEGACY_CLAIMS_SCHEMA);
+requireFixture($pdo->query('SHOW FULL TABLES')->fetchColumn() === false, 'Legacy fixture database must be empty.');
+$root = dirname(__DIR__, 2);
+$stage = sys_get_temp_dir() . '/legacy-claims-' . bin2hex(random_bytes(6));
+requireFixture(mkdir($stage, 0700), 'Could not stage legacy fixture.');
+$files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($stage, FilesystemIterator::SKIP_DOTS),
+    RecursiveIteratorIterator::CHILD_FIRST);
+$fixture = new Core041RebeccaFixture();
+try {
+    stageInstaller($root, $stage);
+    $db = ['name' => LEGACY_CLAIMS_SCHEMA, 'host' => '127.0.0.1', 'username' => (string) getenv('FAOXIMA_TEST_DB_USER'),
+        'password' => (string) getenv('FAOXIMA_TEST_DB_PASSWORD')];
+    $install = migrate($stage, $db);
+    requireFixture($install['ok'] && $install['exit'] === 0, 'Legacy fixture schema installation failed: ' . $install['message']);
+    requireFixture(mkdir($stage . '/scripts', 0700), 'Could not stage the maintenance scripts.');
+    foreach (['rebecca-claims-maintenance.php', 'rebecca-legacy-claims.php'] as $file) {
+        copyFixture("$root/scripts/$file", "$stage/scripts/$file");
+    }
+    $pdo->prepare("INSERT INTO marzban_panel (code_panel,name_panel,type,status,url_panel,api_key,on_hold_test)
+        VALUES ('legacy','Legacy Rebecca','rebecca','active',?,'fixture-only','0')")->execute([$fixture->origin]);
+    $panel = $pdo->query("SELECT * FROM marzban_panel WHERE code_panel='legacy'")->fetch(PDO::FETCH_ASSOC);
+    Claims::install($pdo);
+    $config = "<?php\n";
+    foreach (['dbname' => 'name', 'dbhost' => 'host', 'usernamedb' => 'username', 'passworddb' => 'password'] as $var => $key) {
+        $config .= '$' . $var . ' = ' . var_export($db[$key], true) . ";\n";
+    }
+    file_put_contents("$stage/config.php", $config);
+    $run = static function (string $mode, int $exit, string $status) use ($stage): array {
+        $proc = proc_open([PHP_BINARY, "$stage/scripts/rebecca-claims-maintenance.php", '--expected-schema=' . LEGACY_CLAIMS_SCHEMA, $mode],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $stage);
+        requireFixture(is_resource($proc), 'Could not launch the maintenance fixture.');
+        $out = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $result = proc_close($proc);
+        $report = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+        requireFixture($result === $exit && $report['status'] === $status,
+            'Unexpected maintenance status: ' . $out . ' stderr: ' . $errors);
+        requireFixture(!str_contains($out, 'fixture-only') && !str_contains($out, 'invoice-legacy')
+            && !str_contains($out, 'http') && !str_contains($out, '9007199254740993'), 'Report leaked private evidence.');
+        return $report;
+    };
+    $link = static fn (string $name, string $token): string => "https://sub.example.test/sub/$name/$token";
+    $a = '23ca823fd1c44073b812e01ac5f78fc2';
+    $b = 'd2e6d83089984e87bad14905177259fb';
+    $c = 'a73ca1f4cb9c44edb0d1b3d17930bf3d';
+    $save = $pdo->prepare("INSERT INTO invoice (id_invoice,id_user,username,Service_location,Status,notifctions,user_info,price_product,time_sell)
+        VALUES (?,'101',?,'Legacy Rebecca',?,'{}',?,'00200','1700000000')");
+    $cache = ['subscription_url' => $link('invoice-legacy', $a), 'other' => ['kept' => true]];
+    $save->execute(['A-legacy', 'invoice-legacy', 'active', json_encode($cache, JSON_THROW_ON_ERROR)]);
+    $save->execute(['B-legacy', 'second-legacy', 'disabledn', json_encode(['panel_user_id' => '44',
+        'subscription_url' => "https://sub.example.test/custom/prefix/$b"], JSON_THROW_ON_ERROR)]);
+    $save->execute(['C-retired', 'history-only', 'removebyadmin', '']);
+    core043Seed($pdo, '1111111111111111', '45', 'manual-legacy');
+    $pdo->prepare("UPDATE admin_manual_subscription SET panel_code='legacy',panel_name='Legacy Rebecca',link=? WHERE id='1111111111111111'")
+        ->execute(["https://sub.example.test/custom/$c"]);
+    $pdo->exec("UPDATE admin_manual_sale SET panel_code='legacy',panel_name='Legacy Rebecca' WHERE id='1111111111111111'");
+    $pdo->exec("INSERT INTO admin_manual_subscription (id,panel_code,panel_name,username,source_invoice,created_at)
+        VALUES ('2222222222222222','legacy','Legacy Rebecca','invoice-legacy','A-legacy',1)");
+
+    $remote = static fn (string $id, string $name, string $credential): array => ['id' => $id, 'username' => $name,
+        'status' => 'active', 'expire' => 2100000000, 'data_limit' => 10485760, 'used_traffic' => 0, 'created_at' => '2023-11-14T22:13:20Z',
+        'subscription_urls' => ['username-key' => "/sub/$name/$credential"]];
+    $routes = [
+        '/api/user/invoice-legacy' => [200, json_encode($remote('9007199254740993', 'invoice-legacy', $a), JSON_THROW_ON_ERROR)],
+        '/api/users/by-id/9007199254740993' => [200, json_encode($remote('9007199254740993', 'invoice-legacy', $a), JSON_THROW_ON_ERROR)],
+        '/api/users/by-id/44' => [200, json_encode($remote('44', 'second-legacy', $b), JSON_THROW_ON_ERROR)],
+        '/api/users/by-id/45' => [200, json_encode($remote('45', 'manual-legacy', $a) + ['subadress' => $c], JSON_THROW_ON_ERROR)],
+    ];
+    $fixture->set($routes);
+    $snapshot = static fn (string $table, string $id): array =>
+        $pdo->query("SELECT * FROM $table ORDER BY $id")->fetchAll(PDO::FETCH_ASSOC);
+    $invoice = static fn (): array => $pdo->query("SELECT * FROM invoice WHERE id_invoice='A-legacy'")->fetch(PDO::FETCH_ASSOC);
+    $openingInvoices = $snapshot('invoice', 'id_invoice');
+    $openingSales = $snapshot('admin_manual_sale', 'id');
+    $claims = Claims::forInvoice($pdo, $invoice());
+    requireFixture($claims !== null, 'Existing empty claim table must activate the real V1 guard.');
+    try {
+        $claims->presentationUser($invoice());
+        throw new RuntimeException('An empty ledger unexpectedly permitted a legacy invoice.');
+    } catch (InvalidArgumentException $error) {
+        requireFixture($error->getMessage() === 'rebecca_claim_unverified', 'Expected the original empty-ledger failure.');
+    }
+
+    $plan = $run('--legacy-plan', 5, 'ready');
+    requireFixture($plan['outcomes'] === ['confirmed' => 0, 'ready' => 3, 'historical' => 1, 'blocked' => 0]
+        && $plan['total'] === ['invoice' => 3, 'manual' => 1, 'linked_manual' => 1], 'Incorrect historical partition.');
+    requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [] && $snapshot('invoice', 'id_invoice') === $openingInvoices,
+        'Read-only plan changed installed rows.');
+    $run('--legacy-apply=' . str_repeat('0', 64), 3, 'plan_changed');
+
+    $fixture->set(array_replace($routes, ['/api/users/by-id/44' =>
+        [200, json_encode($remote('44', 'second-legacy', $c), JSON_THROW_ON_ERROR)]]));
+    $blocked = $run('--legacy-apply=' . $plan['digest'], 3, 'blocked');
+    requireFixture($blocked['reasons'] === ['historical_credential_conflict' => 1], 'A changed provider credential must block the whole batch.');
+    requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [], 'Rejected batch wrote a claim.');
+    $recreated = array_replace($remote('9007199254740993', 'invoice-legacy', $a), ['created_at' => '2024-01-01T00:00:00Z']);
+    $fixture->set(array_replace($routes, ['/api/users/by-id/9007199254740993' => [200, json_encode($recreated, JSON_THROW_ON_ERROR)]]));
+    requireFixture($run('--legacy-plan', 3, 'blocked')['reasons'] === ['historical_creation_unverified' => 1],
+        'A newer provider account must not inherit the legacy owner.');
+    $fixture->set($routes);
+
+    $pdo->exec("CREATE TRIGGER fixture_fail_legacy_claim BEFORE INSERT ON rebecca_account_claim
+        FOR EACH ROW BEGIN IF NEW.provider_id='44' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
+    $run('--legacy-apply=' . $plan['digest'], 4, 'maintenance_failed');
+    $pdo->exec("DROP TRIGGER fixture_fail_legacy_claim");
+    requireFixture($snapshot('rebecca_account_claim', 'owner_id') === [] && $snapshot('invoice', 'id_invoice') === $openingInvoices,
+        'A partial claim write or projection survived transaction rollback.');
+
+    $applied = $run('--legacy-apply=' . $plan['digest'], 0, 'applied');
+    requireFixture($applied['migrated'] === 3, 'The intended claims were not migrated.');
+    requireFixture($run('--legacy-plan', 0, 'covered')['outcomes']['confirmed'] === 3, 'Post-migration coverage check failed.');
+    $run('--legacy-apply=' . $plan['digest'], 3, 'plan_changed');
+    $evidence = $claims->invoiceEvidence($invoice());
+    $presented = $claims->presentationUser($invoice());
+    requireFixture($evidence['actor'] === '101' && $evidence['id'] === '9007199254740993'
+        && $presented['panel_user_id'] === $evidence['id'], 'Runtime failed to resolve the migrated invoice exactly.');
+    $manual = $snapshot('admin_manual_subscription', 'id')[0];
+    requireFixture(Claims::forPanel($pdo, $panel)->manualEvidence($manual)['id'] === '45', 'Runtime could not resolve the manual owner.');
+    requireFixture($claims->presentationIds([$invoice()]) === ['A-legacy' => '9007199254740993'], 'Listing cannot show the exact migrated ID.');
+    $closingInvoices = $snapshot('invoice', 'id_invoice');
+    $newCache = json_decode($closingInvoices[0]['user_info'], true, flags: JSON_THROW_ON_ERROR);
+    requireFixture(array_intersect_key($newCache, $cache) === $cache, 'Prior cache fields were lost.');
+    foreach ($closingInvoices as $index => &$row) {
+        $row['user_info'] = $openingInvoices[$index]['user_info'];
+    }
+    unset($row);
+    requireFixture($closingInvoices === $openingInvoices && $snapshot('admin_manual_sale', 'id') === $openingSales,
+        'Migration changed financial, historical or other unrelated invoice data.');
+
+    $save->execute(['Z-name-only', 'name-only', 'active', '{"panel_user_id":"46"}']);
+    $blocked = $run('--legacy-plan', 3, 'blocked');
+    requireFixture($blocked['reasons'] === ['historical_credential_missing' => 1] && !isset($blocked['digest']),
+        'Name or cached ID alone must not qualify as historical proof.');
+    requireFixture(array_filter($fixture->calls(), static fn (array $call): bool => $call[0] !== 'GET'
+        || $call[1] === '/api/user/name-only') === [], 'Migration used an unexpected Rebecca call.');
+    echo "Legacy Rebecca migration passed.\n";
+} finally {
+    $fixture->stop();
+    foreach ($files as $entry) {
+        $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+    }
+    rmdir($stage);
+}
