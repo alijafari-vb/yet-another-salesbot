@@ -7,6 +7,7 @@ use Faoxima\Cron\Runtime\CronBatches;
 use Faoxima\Cron\Runtime\CronRuntime;
 use Faoxima\Cron\Runtime\TaskState;
 use Faoxima\Services\Subscriptions\RebeccaAccountClaims;
+use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use PDO;
 use Throwable;
 
@@ -64,7 +65,16 @@ final class TestServiceCleaner
         $GLOBALS['user'] = $user;
         $claim = RebeccaAccountClaims::forInvoice($this->pdo, $invoice);
         if ($claim !== null && $claim->needsOwnershipReview($invoice)) {
-            return;
+            // Unowned trials stay fenced. Only an exact, previously journaled
+            // retirement may reach the existing absence/recovery path.
+            $attempt = SubscriptionInvoice::archiveAttempt($invoice);
+            if ($attempt === null || ($attempt['status'] ?? null) !== 'disabled'
+                || !array_key_exists('refund', $attempt) || $attempt['refund'] !== null) {
+                return;
+            }
+            if (($attempt['identity'] ?? null) !== $claim->invoiceEvidence($invoice, removal: true)) {
+                return;
+            }
         }
         $state = $claim === null ? $this->panel->DataUser($invoice['Service_location'], $invoice['username'])
             : $claim->invoiceUser($invoice, true);
