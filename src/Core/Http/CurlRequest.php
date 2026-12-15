@@ -13,6 +13,7 @@ class CurlRequest {
     private $api_key = null;
     private $cookie = null;
     private bool $redactUrl = false;
+    private ?string $localHttpsResolution = null;
     public function __construct($url) {
         $this->url = $url;
     }
@@ -20,6 +21,11 @@ class CurlRequest {
     public function redactUrl(): void
     {
         $this->redactUrl = true;
+    }
+
+    public function pinLocalHttps(string $resolution): void
+    {
+        $this->localHttpsResolution = $resolution;
     }
 
     public function setTimeout($seconds) {
@@ -81,11 +87,25 @@ class CurlRequest {
         curl_setopt($ch, CURLOPT_TCP_KEEPIDLE, 60);
         curl_setopt($ch, CURLOPT_TCP_KEEPINTVL, 30);
 
-        foreach (\Faoxima\Services\Panels\PanelHttp::faoxima_curl_tls_options() as $tlsOption => $tlsValue) {
+        foreach (\Faoxima\Services\Panels\PanelHttp::faoxima_curl_tls_options($this->localHttpsResolution !== null) as $tlsOption => $tlsValue) {
             curl_setopt($ch, $tlsOption, $tlsValue);
         }
 
-        if (function_exists('faoxima_apply_curl_proxy')) {
+        if ($this->localHttpsResolution !== null) {
+            if (!curl_setopt_array($ch, [
+                CURLOPT_PROXY => '',
+                CURLOPT_NOPROXY => '*',
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+                CURLOPT_RESOLVE => [$this->localHttpsResolution],
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+            ])) {
+                curl_close($ch);
+                return ['status' => 0, 'body' => false, 'error' => 'local_https_unavailable', 'errno' => CURLE_FAILED_INIT,
+                    'uncertain' => false];
+            }
+        } elseif (function_exists('faoxima_apply_curl_proxy')) {
             faoxima_apply_curl_proxy($ch, 'panel');
         }
 

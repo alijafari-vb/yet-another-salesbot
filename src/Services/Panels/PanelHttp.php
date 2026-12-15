@@ -92,7 +92,7 @@ final class PanelHttp
         return self::faoxima_panel_timeout_info()['timeout'];
     }
 
-    public static function faoxima_curl_tls_options(): array
+    public static function faoxima_curl_tls_options(bool $requireVerification = false): array
     {
         $verify = true;
         $raw = null;
@@ -104,7 +104,7 @@ final class PanelHttp
                 $raw = $env;
             }
         }
-        if ($raw !== null) {
+        if ($raw !== null && !$requireVerification) {
             if ($raw === false || $raw === 0) {
                 $verify = false;
             } elseif (is_string($raw) && in_array(strtolower(trim($raw)), ['0', 'false', 'off', 'no'], true)) {

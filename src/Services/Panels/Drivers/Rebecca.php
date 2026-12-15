@@ -19,6 +19,32 @@ final class Rebecca
     return rtrim((string) $panelUrl, '/');
 }
 
+    public static function claimTransportAvailable(string $url): bool
+    {
+        return preg_match('~\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}\z~', $url) === 1
+            || self::localHttpsResolution($url) !== null;
+    }
+
+    /** Explicitly route this configured TLS identity to the local Rebecca listener. */
+    private static function localHttpsResolution(string $url): ?string
+    {
+        $approved = getenv('FAOXIMA_REBECCA_LOCAL_HTTPS_ORIGIN');
+        if (!is_string($approved) || $url !== rtrim($approved, '/')
+            || filter_var($url, FILTER_VALIDATE_URL) === false
+            || preg_match('~\Ahttps://([a-zA-Z0-9.-]+)(?::([1-9][0-9]{0,4}))?((?:/[a-zA-Z0-9._-]+)*)\z~D', $url, $parts) !== 1) {
+            return null;
+        }
+        $host = $parts[1];
+        $port = $parts[2] === '' ? 443 : (int) $parts[2];
+        $dnsName = filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false
+            && preg_match('/(?:\A|\.)[a-z][a-z0-9-]*\z/i', $host) === 1;
+        if ($port > 65535 || ($host !== '127.0.0.1' && !$dnsName)
+            || array_intersect(['.', '..'], explode('/', $parts[3])) !== []) {
+            return null;
+        }
+        return "$host:$port:127.0.0.1";
+    }
+
     public static function getRebeccaPanelConfig($namePanel, bool $readOnly = false)
 {
     $panel = \Faoxima\Core\Database\Db::select("marzban_panel", "*", "name_panel", $namePanel,
@@ -62,6 +88,10 @@ final class Rebecca
     $baseUrl = self::rebeccaGetBaseUrl($panel['url_panel'] ?? null);
     $url = rtrim($baseUrl, '/') . $endpoint;
     $request = new CurlRequest($url);
+    $localHttps = self::localHttpsResolution($baseUrl);
+    if ($localHttps !== null) {
+        $request->pinLocalHttps($localHttps);
+    }
     if ($redactUrl) {
         $request->redactUrl();
     }
@@ -507,13 +537,13 @@ final class Rebecca
             ? $id : null;
     }
 
-    public static function rebeccaGetUserById(string $namePanel, mixed $id): array
+    public static function rebeccaGetUserById(string $namePanel, mixed $id, ?array $localPanel = null): array
     {
         if (!is_string($id) || self::canonicalUserId($id) === null) {
             return ['status' => false, 'msg' => 'Invalid Rebecca user ID'];
         }
         $config = self::getRebeccaPanelConfig($namePanel, readOnly: true);
-        if (!$config['status']) {
+        if (!$config['status'] || ($localPanel !== null && !self::sameLocalPanel($config, $localPanel))) {
             return ['status' => false, 'msg' => 'Rebecca panel configuration unavailable'];
         }
         $decoded = self::readById($config, '/api/users/by-id/' . $id, $id);
@@ -524,12 +554,12 @@ final class Rebecca
     }
 
     /** Observe a local binding on the exact ID regardless of what other aliases the panel exposes. */
-    public static function rebeccaObserveBoundUser(string $namePanel, string $id, string $username): ?array
+    public static function rebeccaObserveBoundUser(string $namePanel, string $id, string $username, ?array $localPanel = null): ?array
     {
         if (!self::validUsername($username)) {
             return null;
         }
-        $result = self::rebeccaGetUserById($namePanel, $id);
+        $result = self::rebeccaGetUserById($namePanel, $id, $localPanel);
         return self::provesAccount($result, $username) ? $result['data'] : null;
     }
 
@@ -679,7 +709,8 @@ final class Rebecca
     }
 
     /** Update renewal terms without accepting names, credentials or other account changes. */
-    public static function rebeccaUpdateUserById(string $namePanel, mixed $id, mixed $username, array $changes): array
+    public static function rebeccaUpdateUserById(string $namePanel, mixed $id, mixed $username, array $changes,
+        ?array $localPanel = null): array
     {
         if ($changes === [] || array_diff_key($changes, array_flip(['data_limit', 'expire', 'status', 'on_hold_expire_duration']))) {
             return self::mutationOutcome('rejected', 'invalid_update');
@@ -705,24 +736,26 @@ final class Rebecca
                 $expected[$field] = null;
             }
         }
-        return self::mutateById($namePanel, $id, $username, 'PUT', '', $changes, $expected);
+        return self::mutateById($namePanel, $id, $username, 'PUT', '', $changes, $expected, $localPanel);
     }
 
-    public static function rebeccaResetUsageById(string $namePanel, mixed $id, mixed $username): array
+    public static function rebeccaResetUsageById(string $namePanel, mixed $id, mixed $username, ?array $localPanel = null): array
     {
-        return self::mutateById($namePanel, $id, $username, 'POST', '/reset', null, ['used_traffic' => 0]);
+        return self::mutateById($namePanel, $id, $username, 'POST', '/reset', null, ['used_traffic' => 0], $localPanel);
     }
 
-    public static function rebeccaRenameUserById(string $namePanel, mixed $id, mixed $oldUsername, mixed $newUsername): array
+    public static function rebeccaRenameUserById(string $namePanel, mixed $id, mixed $oldUsername, mixed $newUsername,
+        ?array $localPanel = null): array
     {
         if (!self::validUsername($newUsername) || $oldUsername === $newUsername) {
             return self::mutationOutcome('rejected', 'invalid_username');
         }
-        return self::mutateById($namePanel, $id, $oldUsername, 'PATCH', '', ['username' => $newUsername], []);
+        return self::mutateById($namePanel, $id, $oldUsername, 'PATCH', '', ['username' => $newUsername], [], $localPanel);
     }
 
     private static function mutateById(
-        string $namePanel, mixed $id, mixed $username, string $method, string $suffix, ?array $payload, array $expected
+        string $namePanel, mixed $id, mixed $username, string $method, string $suffix, ?array $payload, array $expected,
+        ?array $localPanel
     ): array {
         if (!is_string($id) || self::canonicalUserId($id) === null) {
             return self::mutationOutcome('rejected', 'invalid_id');
@@ -731,7 +764,8 @@ final class Rebecca
             return self::mutationOutcome('rejected', 'invalid_username');
         }
         $config = self::getRebeccaPanelConfig($namePanel, readOnly: true);
-        if (!$config['status'] || !self::authenticatedMutationOrigin($config)) {
+        if (!$config['status'] || !self::authenticatedMutationOrigin($config)
+            || ($localPanel !== null && !self::sameLocalPanel($config, $localPanel))) {
             return self::mutationOutcome('rejected', 'panel_unavailable');
         }
 
@@ -789,6 +823,15 @@ final class Rebecca
             && $result['data']['username'] === $username && strtolower($result['data']['status']) !== 'deleted';
     }
 
+    private static function sameLocalPanel(array $config, array $expected): bool
+    {
+        $panel = $config['panel'];
+        $url = $panel['url_panel'];
+        return $url === self::rebeccaGetBaseUrl($expected['url_panel']) && self::claimTransportAvailable($url)
+            && (string) $panel['id'] === (string) $expected['id'] && $panel['code_panel'] === $expected['code_panel']
+            && $panel['name_panel'] === $expected['name_panel'] && $config['api_key'] === $expected['api_key'];
+    }
+
     private static function authenticatedMutationOrigin(array $config): bool
     {
         $url = $config['panel']['url_panel'];
@@ -807,7 +850,8 @@ final class Rebecca
             return ($parts['host'] ?? null) === '127.0.0.1';
         }
         $tls = PanelHttp::faoxima_curl_tls_options();
-        return $scheme === 'https' && $tls[CURLOPT_SSL_VERIFYPEER] === true && $tls[CURLOPT_SSL_VERIFYHOST] === 2;
+        return $scheme === 'https' && (self::localHttpsResolution($url) !== null
+            || ($tls[CURLOPT_SSL_VERIFYPEER] === true && $tls[CURLOPT_SSL_VERIFYHOST] === 2));
     }
 
     private static function mutationRejection(array $response, bool $rename): ?string

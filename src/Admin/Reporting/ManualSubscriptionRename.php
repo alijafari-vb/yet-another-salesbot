@@ -259,7 +259,7 @@ final class ManualSubscriptionRename
             $identity?->manualOwner($sub);
             $identity?->assertAliasAvailable(RebeccaAccountClaims::MANUAL, $sub['id'], $intent['new_name']);
             self::requireLease($pdo, $serviceKey, $owner);
-            $result = $write ? Rebecca::rebeccaRenameUserById($panel['name_panel'], $intent['provider_id'], $intent['old_name'], $intent['new_name'])
+            $result = $write ? Rebecca::rebeccaRenameUserById($panel['name_panel'], $intent['provider_id'], $intent['old_name'], $intent['new_name'], $panel)
                 : ['account' => self::observe($panel, $intent['provider_id'], $intent['new_name'])];
             $account = $result['account'];
             if (($result['state'] ?? null) === 'rejected' && in_array($result['reason'], ['invalid_request', 'permission_denied', 'account_absent', 'username_conflict'], true)) {
@@ -441,8 +441,8 @@ final class ManualSubscriptionRename
         $evidence = $attestations[self::attestationKey($panel)] ?? null;
         $principal = $evidence['principal'] ?? null;
         $expires = $evidence['expires'] ?? null;
-        // This staged route is limited to disposable local providers. Trust is established out of band for each binding.
-        if (Db::getDatabaseConnection() !== $pdo || preg_match('~\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}\z~', $url) !== 1
+        // The local provider and exact authenticated principal need operator attestation.
+        if (Db::getDatabaseConnection() !== $pdo || !Rebecca::claimTransportAvailable($url)
             || !is_string($panel['api_key']) || !preg_match('/\A[\x21-\x7e]+\z/', $panel['api_key'])
             || !in_array($evidence['contract'] ?? null, self::CONTRACTS, true) || !is_int($expires) || $expires <= time()
             || !is_string($principal) || Rebecca::canonicalUserId($principal) !== $principal
@@ -461,7 +461,7 @@ final class ManualSubscriptionRename
 
     private static function observe(array $panel, string $id, string $name): ?array
     {
-        $data = Rebecca::rebeccaObserveBoundUser($panel['name_panel'], $id, $name);
+        $data = Rebecca::rebeccaObserveBoundUser($panel['name_panel'], $id, $name, $panel);
         if ($data === null) {
             return null;
         }

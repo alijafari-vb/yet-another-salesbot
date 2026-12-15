@@ -227,6 +227,12 @@ try {
     }
     $setBinding->execute([$fixture->origin . '/', 'fixture-only']);
 
+    $differentPanel = ['id' => 999, 'name_panel' => 'fixture', 'url_panel' => $fixture->origin,
+        'code_panel' => null, 'api_key' => 'fixture-only'];
+    $rejected(Rebecca::rebeccaRenameUserById('fixture', '42', $name, 'new_Name', $differentPanel), 'panel_unavailable');
+    core042Check(Rebecca::rebeccaObserveBoundUser('fixture', '42', $name, $differentPanel) === null
+        && $fixture->calls() === [], 'A changed local panel must stop both bound reads and writes.');
+
     foreach (['9007199254740993', '9223372036854775807'] as $id) {
         $largePath = "/api/users/by-id/$id";
         $largeBefore = array_replace($before, ['id' => (int) $id]);

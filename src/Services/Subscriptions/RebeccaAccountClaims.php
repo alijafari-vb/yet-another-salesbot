@@ -115,7 +115,7 @@ final class RebeccaAccountClaims
             return null;
         }
         $url = Rebecca::rebeccaGetBaseUrl($candidate['url_panel'] ?? null);
-        if (!preg_match('~\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}\z~', $url) || PanelHttp::faoxima_panel_timeout() > 30) {
+        if (!Rebecca::claimTransportAvailable($url) || PanelHttp::faoxima_panel_timeout() > 30) {
             throw new InvalidArgumentException('rebecca_claim_panel_unavailable');
         }
         $panel = self::query($pdo, "SELECT * FROM marzban_panel
@@ -837,13 +837,13 @@ final class RebeccaAccountClaims
     public function updateOwner(array $owner, string $lease, array $changes): array
     {
         $this->requireWriterLease($owner, $lease);
-        return Rebecca::rebeccaUpdateUserById($this->panel['name_panel'], $owner[3], $owner[2], $changes);
+        return Rebecca::rebeccaUpdateUserById($this->panel['name_panel'], $owner[3], $owner[2], $changes, $this->panel);
     }
 
     public function resetOwner(array $owner, string $lease): array
     {
         $this->requireWriterLease($owner, $lease);
-        return Rebecca::rebeccaResetUsageById($this->panel['name_panel'], $owner[3], $owner[2]);
+        return Rebecca::rebeccaResetUsageById($this->panel['name_panel'], $owner[3], $owner[2], $this->panel);
     }
 
     private function requireWriterLease(array $owner, string $lease): void
