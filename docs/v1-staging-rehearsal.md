@@ -105,3 +105,49 @@ The V4 report records signed `initData` validation, durable hashed bearer lookup
 The negative checks cover tampered, expired and foreign-bot signatures, missing, expired and tampered bearer tokens, foreign ownership, bad passwords, anonymous and lower-role sessions, invalid and cross-session CSRF tokens, a foreign origin, and old or logged-out session cookies. Purchase, renewal and receipt replay use the original request references and compare stored financial rows and the provider trace before and after each request. The rehearsal measures business replay effects under the existing auth contract. Telegram delivery, WebView behavior and TLS/session behavior on the target deployment require separate operational evidence.
 
 The authenticated profile deliberately returns overall `incomplete` because the complementary suites are `not_run`. Inspect `checks.installed_workflow`, `authentication` and `cleanup` for the actual result. The full and rollback profiles also use the real entry points for their shared installed workflow. The full and installed profiles still produce V2, authentication produces V4, and rollback produces V5. Previously recorded V3 receipts still load.
+
+## Operational evidence for manual V1 review
+
+`release-readiness.php --operational-evidence-stdin` is an offline view of the disposable profiles. It adds a target checklist without changing the existing target gates. Keep source inventory digests, the signed backup digest, and the expected commit identities separate. A receipt's Git SHA does not establish that the independently verified ZIP belongs to that release or capture point.
+
+### Collect a disposable observation
+
+1. Independently select the exact candidate SHA and the admitted prior SHA. As part of the review, choose an earliest accepted UTC time and create a fresh 32-character lowercase hexadecimal observation ID. Keep those values outside the packet so the reader has independent values to compare. For example, use `openssl rand -hex 16` for the ID and `date -u +%Y-%m-%dT%H:%M:%SZ` for UTC timestamps.
+2. On the pristine checkout of the candidate, record when observation begins. Run the authenticated profile against the empty authentication anchor and the rollback profile against the separate rollback anchor, as shown above. Use the same candidate for both. Preserve the actual JSON and record when observation ends. Exit 1 is expected for a successful bounded profile. Inspect each check, its output and cleanup.
+3. For an independently observed timing sample of the same rollback, optionally record `backup_captured_at` at the consistent snapshot, `interruption_at` when the simulated interruption is declared, `recovery_started_at` when recovery work begins, and `reconciled_at` after reconciled service has been verified. Use whole-second UTC timestamps in chronological order within the observation window. The admitted V5 script measures steps internally and does not emit those event timestamps. Leave events you could not observe absent. The reader computes backup age from capture to interruption and recovery duration from recovery start through reconciliation, in seconds. The `rollback_elapsed_ms`, `backup_step_ms` and `restore_step_ms` fields come from fixture receipts and are measured in milliseconds. Neither the fixture stopwatch nor the supplied event timestamps establish target objectives.
+
+Assemble the packet locally. In the example, `candidate`, `prior`, `observation_id`, `since`, `started` and `finished` are the independently selected values and observed times from the preceding steps.
+
+```sh
+umask 077
+jq -n --arg candidate "$candidate" --arg prior "$prior" --arg id "$observation_id" \
+  --arg started "$started" --arg finished "$finished" \
+  --slurpfile auth authenticated.json --slurpfile rollback rollback.json \
+  '{format:"yasb-v1-operational-evidence-v1", scope:"disposable_fixture",
+    candidate:$candidate, prior_revision:$prior, observation_id:$id,
+    started_at:$started, finished_at:$finished, authentication_report:$auth[0], rollback_report:$rollback[0]}' \
+  > operational.json
+
+php scripts/release-readiness.php \
+  --baseline BASELINE.json --candidate CANDIDATE.json \
+  --expect-baseline BASELINE_SHA256 --expect-candidate CANDIDATE_SHA256 \
+  --archive BACKUP.zip --manifest BACKUP.json --signature BACKUP.sig --public-key BACKUP.pub \
+  --expect-archive BACKUP_SHA256 --operator-checklist --operational-evidence-stdin \
+  --expect-candidate-commit "$candidate" --expect-prior-commit "$prior" \
+  --expect-observation-id "$observation_id" --evidence-since "$since" < operational.json
+```
+
+The packet is limited to 18 KiB. It accepts one V4 authentication receipt and one V5 rollback receipt. Either receipt may be omitted and its observations stay unknown. Keep credentials, names, configuration, customer data and logs outside the input. The reader emits only bounded observations and ignores extra fields. A malformed receipt or timestamp returns exit 2. A mismatched revision or observation ID, a run outside the selected review window, or an unfinished/blocked rehearsal returns exit 1 when the independent offline inputs are otherwise valid. Exit 0 means the independent offline inputs were verified and both fixture profiles provided usable observations. `unverified_operator_input` still applies to the whole packet. Review the original run artifacts independently. The offline tool has no durable replay registry and cannot detect a copied receipt relabeled with valid metadata.
+
+### Review before a target decision
+
+| Check | Evidence to obtain independently |
+| --- | --- |
+| Identity and representative data | Match candidate and prior bundles to the target release, capture point and independently verified signed backup. Use isolated sanitized data and a representative stack. Record any meaningful differences in workload, schema and volume. |
+| RPO and RTO | Have the owner record acceptable loss and recovery intervals. Measure target-representative recoverable data age and time through service verification, including manual steps and writer restart. Compare like units and retain the actual timestamps. |
+| Writer quiescence and journals | Account for web, Telegram, cron, queues, callbacks and administrative writers before schema work. Preserve unsettled wallet, provider, claim, renewal and rename operations and the original IDs. Stop on unresolved effects or missing ownership evidence. |
+| Data and prior-code recovery | Verify the signed backup and restore to a fresh isolated destination with matching collation and authorized same-definer triggers. Compare data, schema, activity events and finance. Verify the prior bundle, then resume a staged operation without a duplicate debit or provider mutation. |
+| External identity and access | Independently confirm the expected Telegram and Rebecca bindings, TLS, session behavior and real-device Telegram WebView behavior before accepting the target. |
+| Authorization and remaining blockers | Record independent owner authorization for the exact artifacts and target. Record dispositions for CORE-008 and REL-008 under the approved scope. |
+
+A shallow checkout can yield `data_restore: fixture_verified` with `prior_code_restore: unavailable`. Restricted MySQL 1419 blocks the rollback before creating an artifact and leaves prior code `not_run`. Neither result supports a full rollback decision. Stop if evidence mismatches or if quiescence, parity, compatibility, reconciliation or cleanup is uncertain. Retain the prior bundle, signed artifact and durable journals, rehearse a separate restore and confirm the application and financial invariants before reopening writers. Reverting code alone cannot undo committed DDL or a prior provider effect. The offline checklist does not execute this runbook.

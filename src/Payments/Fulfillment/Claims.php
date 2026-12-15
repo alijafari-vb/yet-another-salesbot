@@ -102,11 +102,14 @@ final class Claims
         if (!self::validOrderId($orderId)) {
             return ['status' => 'error', 'reason' => 'invalid_order_id'];
         }
-        if (!\Faoxima\Payments\Fulfillment\Schema::ensureSchema($runtimePdo)) {
+        if (!($runtimePdo instanceof PDO)) {
             return ['status' => 'error', 'reason' => 'schema_unavailable'];
         }
         try {
             $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $from, $to, $decNote, $minAge, $maxAge) {
+                if (!Schema::verifyInstalled($pdo, true)) {
+                    return ['status' => 'error', 'reason' => 'schema_unavailable'];
+                }
                 $now = time();
                 $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
                 if ($payment === null) {
@@ -200,11 +203,14 @@ final class Claims
         if (!self::validOrderId($orderId)) {
             return $deny(self::result('failed', 'invalid_order_id'));
         }
-        if (!\Faoxima\Payments\Fulfillment\Schema::ensureSchema($runtimePdo)) {
+        if (!($runtimePdo instanceof PDO)) {
             return $deny(self::result('retryable', 'fulfillment_schema_unavailable'));
         }
         try {
             $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $deny) {
+                if (!Schema::verifyInstalled($pdo)) {
+                    return $deny(self::result('retryable', 'fulfillment_schema_unavailable'));
+                }
                 $now = time();
                 $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
                 if ($payment === null) {
@@ -217,6 +223,9 @@ final class Claims
                     return $deny(self::result('already_completed', 'direct_payment_done'));
                 }
                 $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (isset($record['payment_report_id']) && (string) $record['payment_report_id'] !== (string) $payment['id']) {
+                    return $deny(self::result('manual_review', 'payment_identity_changed'));
+                }
                 if ($record === null && defined('RX_CRON_INIT_LOADED') && strtolower((string) ($payment['payment_Status'] ?? '')) === 'paid') {
                     return $deny(self::result('manual_review', 'legacy_payment_requires_review'));
                 }
