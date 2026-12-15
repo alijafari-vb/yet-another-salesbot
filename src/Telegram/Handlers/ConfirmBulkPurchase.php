@@ -198,6 +198,10 @@ final class ConfirmBulkPurchase
         
         
                 $stockPurchase = \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($marzban_list_get);
+                if ($stockPurchase && InventoryProvisioning::stockPurchaseBlocked($pdo, $marzban_list_get)) {
+                    sendmessage($from_id, InventoryProvisioning::PURCHASE_UNAVAILABLE, $keyboard, 'HTML');
+                    break;
+                }
                 if (!$stockPurchase) {
                     $get_username_Check = $marzban_list_get['type'] != "Manualsale" ? $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_acc) : null;
                     if (isset($get_username_Check['username']) || \Faoxima\Core\Database\Db::rxTableValueExists('invoice', 'username', $username_acc)) {
@@ -276,8 +280,10 @@ final class ConfirmBulkPurchase
                         break;
                     }
                     if ($stock === null) {
-                        \Faoxima\Services\Fulfillment\Purchase::refundWalletInvoice($pdo, $ownerId, $orderId, (float) $__bulkItemCharge, '', 'بازگشت وجه خرید انبوه به دلیل خطای انبار');
-                        sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_bulk_stock_empty_not_charged'), $keyboard, 'HTML');
+                        $refund = \Faoxima\Services\Fulfillment\Purchase::refundWalletInvoice($pdo, $ownerId, $orderId,
+                            (float) $__bulkItemCharge, '', 'بازگشت وجه خرید انبوه به دلیل خطای انبار');
+                        sendmessage($from_id, $refund === 'failed' ? 'بازگشت وجه این ردیف نیاز به بررسی دارد. شمارهٔ سفارش ' . $orderId
+                            : \Faoxima\Telegram\Support\MessageTemplates::get('service_bulk_stock_empty_not_charged'), $keyboard, 'HTML');
                         break;
                     }
                     $stockInvoice = [
@@ -285,8 +291,16 @@ final class ConfirmBulkPurchase
                         'name_product' => $info_product['name_product'], 'Volume' => $info_product['Volume_constraint'],
                         'Service_time' => $info_product['Service_time'], 'price_product' => $__bulkItemCharge,
                     ];
+                    $delivered = false;
                     \Faoxima\Services\Fulfillment\WalletPurchaseEffects::send($pdo, $ownerId, $orderId, 'delivery',
-                        static fn () => \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig($stock, $stockInvoice, '✅ اشتراک از انبار پشتیبان تحویل شد'));
+                        static function () use ($stock, $stockInvoice, &$delivered): bool {
+                            return $delivered = \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig(
+                                $stock, $stockInvoice, '✅ اشتراک از انبار پشتیبان تحویل شد');
+                        });
+                    if (!$delivered) {
+                        sendmessage($from_id, 'وضعیت تحویل این ردیف نیاز به بررسی دارد. شمارهٔ سفارش ' . $orderId, $keyboard, 'HTML');
+                        break;
+                    }
                     $deliveredCount++;
                     continue;
                 }

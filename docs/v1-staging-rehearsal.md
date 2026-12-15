@@ -53,7 +53,7 @@ The V2 report identifies `full`, `installed_only` or `installation_only`. Exit 0
 
 Compare the reported candidate and all stage exits with the chosen commit. Inspect `cleanup` and the financial and pending-operation parity evidence before relying on the report. An interrupted or failed run with incomplete cleanup calls for inspecting or replacing the disposable instance before reuse. Repeated execution creates fresh schemas and requires unused names. The tool owns only databases and accounts it successfully created.
 
-Pass the same JSON as stdin to `scripts/release-readiness.php --operator-checklist --staging-rehearsal-stdin` together with the existing offline inventory and signed artifact arguments. The reader accepts formats V1 through V5 and displays bounded evidence under `supplied_staging_rehearsal` as unverified operator input. The report leaves target compatibility, target restore, rollback decisions and owner approval to independent operational evidence.
+Pass the same JSON as stdin to `scripts/release-readiness.php --operator-checklist --staging-rehearsal-stdin` together with the existing offline inventory and signed artifact arguments. The reader accepts formats V1 through V6 and displays bounded evidence under `supplied_staging_rehearsal` as unverified operator input. The report leaves target compatibility, target restore, rollback decisions and owner approval to independent operational evidence.
 
 An upgrade rehearsal must stop on schema drift, unresolved postconditions, mismatched balances, missing process evidence or uncertain cleanup. For a separate target decision, retain the previous bundle, durable claim and rename journals, and a verified artifact. Rehearse restoring to a separate empty destination and reconcile selected bytes and exact balances. DDL can commit before a later step fails. Keeping the guards until outstanding attempts are reconciled prevents blind provider retries during rollback. [Explicit schema maintenance](coordination/handoffs/REL-044.md) · [Restore acceptance](coordination/handoffs/REL-041.md)
 
@@ -183,3 +183,34 @@ The packet is limited to 18 KiB. It accepts one V4 authentication receipt and on
 | Authorization and remaining blockers | Record independent owner authorization for the exact artifacts and target. Record dispositions for CORE-008 and REL-008 under the approved scope. |
 
 A shallow checkout can yield `data_restore: fixture_verified` with `prior_code_restore: unavailable`. Restricted MySQL 1419 blocks the rollback before creating an artifact and leaves prior code `not_run`. Neither result supports a full rollback decision. Stop if evidence mismatches or if quiescence, parity, compatibility, reconciliation or cleanup is uncertain. Retain the prior bundle, signed artifact and durable journals, rehearse a separate restore and confirm the application and financial invariants before reopening writers. Reverting code alone cannot undo committed DDL or a prior provider effect. The offline checklist does not execute this runbook.
+
+## Run the installed journey through signed restore
+
+The V6 profile uses one installed fixture to exercise the authenticated Mini App purchase and renewal, two subscriptions for one manual-sales owner, three exact orders, and the original historical debtor. The administrator submits and settles the orders through the actual forms. A replay of each additional order must leave both its financial records and the provider trace unchanged. The owner owes `42725` across two orders. The other person retains the paid historical order and its single `34000` receipt.
+
+After the installed checks and upgrade parity, the same buyer bearer submits the pending renewal. The V6 runner signs the snapshot of that dataset, applies the existing controlled interruption, and restores into a separate schema. It compares all table rows, columns, trigger definitions and an actual trigger event. It also checks the exact person, subscription, debtor, receipt and journal projections. The restored Mini App bearer must return the original three wallet debits. An expired bearer remains denied, and a different buyer sees only their own history. The destination uses an empty PHP session directory. The source administrator cookie is denied, restored support credentials retain their role restrictions, and a fresh administrator login can read the original person dossier. The pending operation is then reconciled with the exact original identity and zero extra debit or provider mutation.
+
+Run on the isolated disposable database server and create the empty `faoxima_rel_052_installed_journey_rollback` anchor. Use a controller scoped to the fixture and populate the existing synthetic `FAOXIMA_TEST_*` environment. In a full-history checkout, independently select the exact candidate and use the admitted prior revision from the rollback section.
+
+```sh
+set -e
+umask 077
+candidate="$EXPECTED_CANDIDATE_COMMIT_SHA"
+prior=11f3399cb6561b5e3c7787a46c18169b579d884d
+observation_id=$(openssl rand -hex 16)
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+test "$(git rev-parse HEAD)" = "$candidate"
+export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=faoxima_rel_052_installed_journey_rollback;charset=utf8mb4'
+
+php scripts/v1-staging-rehearsal.php --execute --journey-rollback \
+  --candidate="$candidate" --schema=faoxima_rel_052_installed_journey_rollback \
+  --prior-revision="$prior" --observation-id="$observation_id" > journey.json || test "$?" -eq 1
+
+php scripts/release-readiness.php --operator-checklist --staging-rehearsal-stdin \
+  --require-same-dataset --expect-candidate-commit "$candidate" --expect-prior-commit "$prior" \
+  --expect-observation-id "$observation_id" --evidence-since "$since" < journey.json || test "$?" -eq 1
+```
+
+With only the rehearsal supplied, the reader still exits 1 because the independent offline release and backup inputs are missing. Inspect `operator_checklist.supplied_staging_rehearsal.journey_evidence` for the fixture result. To use the native regression directly, run `php scripts/tests/rel-052-installed-journey-rollback.php` in the same disposable environment. It asserts the expected outcome for the selected checkout and database.
+
+V6 binds the complete receipt, UTC and monotonic events, source and destination snapshot digests, original journal, financial projection and verified ZIP SHA-256. The SHA-256 values identify the exact disposable evidence. The receipt is unsigned operator input. The older V4/V5 linked pair remains readable through its existing entry points. Strict same-dataset mode requires V6. A shallow checkout can complete data restoration with the candidate code and reports `partial`. Restricted MySQL 1419 stops before capture and reports `blocked`. A changed receipt, mismatched digest or observation identity, a regressed clock, or failed cleanup prevents complete fixture credit. Target RPO/RTO, writer quiescence, external provider capability and authorization require independent operational evidence.

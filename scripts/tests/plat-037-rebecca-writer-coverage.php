@@ -6,6 +6,7 @@ use Faoxima\Admin\Reporting\ManualSalesPeople;
 use Faoxima\Api\Management\InvoiceManagement;
 use Faoxima\Cron\Runtime\CronRuntime;
 use Faoxima\Cron\Services\TestServiceCleaner;
+use Faoxima\Services\Fulfillment\Inventory;
 use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use Faoxima\Services\Panels\ManagePanel;
 use Faoxima\Services\Renewal\ReservationStore;
@@ -77,6 +78,9 @@ try {
         VALUES ('101','r1','legacy',1,'reserved')");
     $trial = ['id' => (int) $pdo->lastInsertId(), 'state' => 'reserved'];
     $pdo->denyDdl = true;
+    core043Check(!Inventory::verifyInstalled($pdo) && InventoryProvisioning::existingStockAssignment($pdo, 'stock-fixture-order')
+        && !InventoryProvisioning::canRecoverProviderPurchase($pdo, 'stock-fixture-order'),
+        'Even a surviving assignment in incomplete stock schema prevents provider recovery.');
     $name = 'trial-coverage-alias';
     $path = '/api/users/by-id/' . PLAT037_PROVIDER;
     $fixture->set(core044FixtureRoutes($name, (int) PLAT037_PROVIDER, ['data_limit' => null, 'expire' => 2112596893]));

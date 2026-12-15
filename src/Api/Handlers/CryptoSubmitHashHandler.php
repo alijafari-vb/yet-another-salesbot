@@ -50,7 +50,8 @@ final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
         }
 
         try {
-            $result = ManualCrypto::crypto_attach_hash($orderId, $hashIn, (string) $this->user['id'], miniApp: true);
+            $result = ManualCrypto::crypto_attach_hash($orderId, $hashIn, (string) $this->user['id'],
+                miniApp: true, expectedVersion: ManualCrypto::receiptVersion($report));
         } catch (Throwable $e) {
             \Faoxima\Api\Runtime\Logger::exception($e, 'crypto_attach_hash threw', [
                 'user' => $this->user['id'], 'order' => $orderId,
@@ -64,7 +65,11 @@ final class CryptoSubmitHashHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Logger::debug('Crypto hash submit failed', [
                 'user' => $this->user['id'], 'order' => $orderId, 'err' => $err,
             ]);
-            \Faoxima\Api\Runtime\Response::fail(422, $msg);
+            \Faoxima\Api\Runtime\Response::fail(match ($err) {
+                'order-not-pending' => 409,
+                'db-update-failed', 'no-db' => 503,
+                default => 422,
+            }, $msg);
         }
 
         \Faoxima\Api\Runtime\Logger::debug('Crypto hash submitted', [

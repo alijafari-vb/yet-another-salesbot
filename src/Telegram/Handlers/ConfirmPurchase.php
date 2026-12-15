@@ -3,6 +3,7 @@
 namespace Faoxima\Telegram\Handlers;
 
 use Faoxima\Orders\Pricing\PurchasePriceStages;
+use Faoxima\Services\Fulfillment\Inventory;
 use Faoxima\Services\Fulfillment\InventoryProvisioning;
 use InvalidArgumentException;
 use PDO;
@@ -200,7 +201,9 @@ final class ConfirmPurchase
             }
             $fxBuyListPrice = $info_product['price_product'];
             $username_ac = strtolower($user['Processing_value_tow']);
-            $DataUserOut = $marzban_list_get['type'] != "Manualsale" ? $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac) : null;
+            $stockPurchase = Inventory::nmPanelNationalEnabled($marzban_list_get);
+            $DataUserOut = !$stockPurchase && $marzban_list_get['type'] !== 'Manualsale'
+                ? $ManagePanel->DataUser($marzban_list_get['name_panel'], $username_ac) : null;
             if (isset($DataUserOut['username']) || \Faoxima\Core\Database\Db::rxTableValueExists('invoice', 'username', $username_ac)) {
                 sendmessage($from_id, $datatextbot['dyn_errors_restart_buy_process_short'] ?? "❌ لطفا مراحل خرید را مجددا انجام دهید", null, 'HTML');
                 return;
@@ -291,7 +294,8 @@ final class ConfirmPurchase
                         'op_key' => "getconfigafterpay|{$username_ac}",
                         'target' => $username_ac,
                         'meta' => ['invoice_id' => $randomString, 'invoice_panel' => $marzban_list_get['name_panel'], 'confirmation_id' => $confirmation,
-                            'discount_code' => $datain === 'confirmandgetserviceDiscount' ? ($partsdic[0] ?? '') : ''],
+                            'discount_code' => $datain === 'confirmandgetserviceDiscount' ? ($partsdic[0] ?? '') : '']
+                            + ($stockPurchase ? ['national_stock' => true] : []),
                         'final_price' => $priceproduct,
                         'message_id' => $message_id,
                         'one' => $username_ac,
@@ -334,7 +338,6 @@ final class ConfirmPurchase
             ];
             $discountCode = is_array($SellDiscountlimit) ? (string) $partsdic[0] : '';
             $confirmation ??= 'telegram:invoice:' . $randomString;
-            $stockPurchase = \Faoxima\Services\Fulfillment\Inventory::nmPanelNationalEnabled($marzban_list_get);
             $existingInvoice = \Faoxima\Services\Fulfillment\Purchase::walletInvoiceForConfirmation($pdo, (string) $from_id, $confirmation);
             $panelLimitLock = \Faoxima\Services\Panels\PanelLimits::panel_limit_lock_acquire((string) $marzban_list_get['name_panel']);
             try {
@@ -399,23 +402,28 @@ final class ConfirmPurchase
                     $invoice = ['id_user' => $from_id, 'id_invoice' => $randomString, 'username' => $username_ac,
                         'Service_location' => $marzban_list_get['name_panel'], 'name_product' => $info_product['name_product'],
                         'Volume' => $info_product['Volume_constraint'], 'Service_time' => $info_product['Service_time']];
+                    $delivered = false;
                     \Faoxima\Services\Fulfillment\WalletPurchaseEffects::send($pdo, (string) $from_id, (string) $randomString, 'delivery',
-                        static fn () => \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig($stock, $invoice, '✅ وضعیت نت ملی فعال است؛ اشتراک از انبار پشتیبان تحویل شد')
-                    );
-                    if (method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockNotifyExtend')) {
+                        static function () use ($stock, $invoice, &$delivered): bool {
+                            return $delivered = \Faoxima\Services\Fulfillment\StockPresentation::nmStockDeliverConfig(
+                                $stock, $invoice, '✅ وضعیت نت ملی فعال است؛ اشتراک از انبار پشتیبان تحویل شد');
+                        });
+                    if ($delivered && method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockNotifyExtend')) {
                         \Faoxima\Services\Fulfillment\StockPresentation::nmStockNotifyExtend($from_id, $user, $invoice, $info_product, $marzban_list_get, 'stock', (string) $username_ac, $purchaseAmount, 'buy');
                     }
                     rxEndProgressMessage($from_id, $rxProgress);
-                    sendmessage($from_id, $textbotlang['users']['selectoption'], $keyboard, 'HTML');
+                    sendmessage($from_id, $delivered ? $textbotlang['users']['selectoption']
+                        : 'وضعیت تحویل نیاز به بررسی دارد. شمارهٔ سفارش ' . $randomString, $keyboard, 'HTML');
                     \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                     return;
                 }
-                \Faoxima\Services\Fulfillment\Purchase::refundWalletInvoice(
+                $refund = \Faoxima\Services\Fulfillment\Purchase::refundWalletInvoice(
                     $pdo, (string) $from_id, (string) $randomString,
                     $purchaseAmount, $discountCode, 'بازگشت وجه به دلیل خطای انبار'
                 );
                 rxEndProgressMessage($from_id, $rxProgress);
-                sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('service_stock_empty_choose_another'), $keyboard, 'HTML');
+                sendmessage($from_id, $refund === 'failed' ? 'بازگشت وجه نیاز به بررسی دارد. شمارهٔ سفارش ' . $randomString
+                    : \Faoxima\Telegram\Support\MessageTemplates::get('service_stock_empty_choose_another'), $keyboard, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }

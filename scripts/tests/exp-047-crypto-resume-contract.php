@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Faoxima\Api\Handlers\CryptoCancelInvoiceHandler;
 use Faoxima\Api\Handlers\CryptoReceiptUploadHandler;
 use Faoxima\Api\Handlers\CryptoSubmitHashHandler;
 use Faoxima\Api\Handlers\PaymentStatusHandler;
 use Faoxima\Api\Runtime\Logger;
 use Faoxima\Core\Cache\RedisCache;
+use Faoxima\Payments\Fulfillment\Schema;
 
 $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
 if (!preg_match('/\Amysql:host=127\.0\.0\.1;(?:port=[0-9]+;)?dbname=faoxima_exp_047_crypto_resume_contract(?:_[a-z0-9]+)?;charset=utf8mb4\z/', $dsn)) {
@@ -75,6 +77,7 @@ if (($argv[1] ?? '') === 'request') {
         'status' => PaymentStatusHandler::class,
         'hash' => CryptoSubmitHashHandler::class,
         'receipt' => CryptoReceiptUploadHandler::class,
+        'cancel' => CryptoCancelInvoiceHandler::class,
     };
     $started = hrtime(true);
     register_shutdown_function(static function () use ($pdo, $started, &$tgCalls): void {
@@ -106,9 +109,11 @@ $pdo->exec("CREATE TABLE Payment_report (id INT AUTO_INCREMENT PRIMARY KEY, id_u
     crypto_currency VARCHAR(20), crypto_amount DECIMAL(30,9), crypto_wallet_to VARCHAR(255),
     crypto_tx_hash VARCHAR(100) UNIQUE, crypto_hash_at BIGINT NULL, direct_payment_done INT NULL,
     crypto_check_count INT DEFAULT 0, crypto_last_error TEXT, crypto_verification_mode VARCHAR(20),
-    card_photo_file_id VARCHAR(500), source VARCHAR(12), KEY idx_pr_id_order (id_order)) ENGINE=InnoDB
+    card_photo_file_id VARCHAR(500), source VARCHAR(12), atlaspay_order_id VARCHAR(40),
+    tonpay_gateway_mode VARCHAR(20), atlaspay_gateway_mode VARCHAR(20), KEY idx_pr_id_order (id_order)) ENGINE=InnoDB
     DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 $pdo->exec("CREATE TABLE crypto_verified_hashes (tx_hash VARCHAR(255) PRIMARY KEY)");
+$pdo->exec(Schema::tableDdl());
 $now = time();
 $seed = static function (string $order, array $overrides = []) use ($pdo, $now): array {
     $row = $overrides + ['id_order' => $order, 'id_user' => '42', 'time' => (string) ($now - 200),
@@ -185,6 +190,8 @@ verify047($request('receipt', 'manual-flow', '43')['code'] === 404, 'Foreign rec
 $receipt = $request('receipt', 'manual-flow', send: true);
 verify047($receipt['code'] === 200 && $receipt['sends'] === 1, 'Real PHP handler uses the existing receipt path and records one simulated send');
 verify047($resume($request('status', 'manual-flow'))['receipt_received'], 'Receipt can be read immediately without a cached pending state');
+verify047($resume($request('status', 'manual-flow'))['receipt_confirmation'] === 'recorded'
+    && $request('cancel', 'manual-flow')['code'] === 409, 'Recorded receipt is not a cancellable invoice');
 verify047($request('receipt', 'manual-flow')['code'] === 409 && $request('hash', 'manual-flow')['code'] === 409,
     'The recorded receipt prevents sequential re-submission and replacement of its hash');
 
@@ -195,6 +202,18 @@ $status = $request('status', 'automatic-renewal');
 verify047($status['body']['obj']['flow'] === 'pending_action' && $resume($status)['can_submit_hash']
     && !$resume($status)['can_upload_receipt'] && $request('receipt', 'automatic-renewal')['code'] === 422,
     'Automatic renewal uses the existing hash window and no manual receipt');
+verify047($request('cancel', 'automatic-renewal')['code'] === 409, 'A submitted hash stays available for reconciliation');
+$seed('fresh-cancel');
+verify047($resume($request('status', 'fresh-cancel'))['can_cancel'] && $request('cancel', 'fresh-cancel', '43')['code'] === 404,
+    'Only the owner can cancel an untouched invoice');
+verify047($request('cancel', 'FRESH-CANCEL')['code'] === 404 && $request('cancel', 'fresh-cancel')['body']['obj']['kind'] === 'cancelled'
+    && $request('cancel', 'fresh-cancel')['body']['obj']['kind'] === 'already_finalized', 'Cancellation targets the exact order and remains replay-safe');
+$seed('existing-operation');
+$pdo->exec("INSERT INTO payment_fulfillment (id_order, operation_type, state, created_at, updated_at)
+    VALUES ('existing-operation', 'getextenduser', 'manual_review', 1, 1)");
+$held = $resume($request('status', 'existing-operation'));
+verify047(!$held['can_cancel'] && !$held['can_submit_hash'] && $request('cancel', 'existing-operation')['code'] === 409
+    && $request('hash', 'existing-operation')['code'] === 409, 'An installed prior operation suppresses new intents in status and both writers');
 $seed('legacy-manual', ['crypto_currency' => 'USDT_BEP20', 'crypto_verification_mode' => null,
     'time' => (string) ($now - 15000)] + $await('legacy-manual', $now - 14500));
 verify047($resume($request('status', 'legacy-manual'))['can_upload_receipt'],

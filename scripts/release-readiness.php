@@ -32,7 +32,10 @@ from trusted independent sources. Missing evidence is reported explicitly.
 --operator-checklist adds offline observations and unverified target gates for manual review.
 --maintenance-plan-stdin reads one bounded read-only claims plan from stdin.
 Its observations remain unverified operator input and cannot change target gates.
---staging-rehearsal-stdin accepts rehearsal report formats v1 through v5 as unverified operator input.
+--staging-rehearsal-stdin accepts rehearsal report formats V1 through V6 as unverified operator input.
+--require-same-dataset requires the V6 journey for this input and reports partial
+or blocked outcomes without crediting a complete fixture result. Supply the four
+independently selected observation arguments above to also check run freshness and identity.
 --operational-evidence-stdin correlates disposable v4/v5 reports with independent
 commit, observation ID and time-window arguments. It adds a target checklist and
 displays fixture measurements separately from target RPO/RTO and authorization.
@@ -60,6 +63,7 @@ $evidence = ['source' => [], 'backup' => [], 'expected' => [], 'operational' => 
 $valid = true;
 $checklist = false;
 $requireBound = false;
+$requireSameDataset = false;
 $stdin = null;
 for ($index = 0; $index < count($arguments);) {
     $option = $arguments[$index++];
@@ -69,6 +73,10 @@ for ($index = 0; $index < count($arguments);) {
     }
     if ($option === '--require-bound-rehearsal' && !$requireBound) {
         $requireBound = true;
+        continue;
+    }
+    if ($option === '--require-same-dataset' && !$requireSameDataset) {
+        $requireSameDataset = true;
         continue;
     }
     if ($stdin === null && in_array($option, ['--maintenance-plan-stdin', '--staging-rehearsal-stdin', '--operational-evidence-stdin'], true)) {
@@ -87,9 +95,15 @@ for ($index = 0; $index < count($arguments);) {
     }
     $evidence[$group][$field] = $value;
 }
+$observationArguments = count($evidence['operational']);
 $valid = $valid && ($stdin === null || $checklist)
     && (!$requireBound || $stdin === '--operational-evidence-stdin')
-    && count($evidence['operational']) === ($stdin === '--operational-evidence-stdin' ? 4 : 0);
+    && (!$requireSameDataset || $stdin === '--staging-rehearsal-stdin')
+    && match (true) {
+        $stdin === '--operational-evidence-stdin' => $observationArguments === 4,
+        $requireSameDataset => in_array($observationArguments, [0, 4], true),
+        default => $observationArguments === 0,
+    };
 $report = $valid
     ? ReleaseReadiness::inspect($evidence['source'], $evidence['backup'], $evidence['expected'])
     : ReleaseReadiness::invalidOptions();
@@ -103,7 +117,7 @@ if ($valid && $stdin !== null) {
     $json = is_string($bytes) ? $bytes : '';
     $report = match ($stdin) {
         '--maintenance-plan-stdin' => $report->withMaintenancePlan($json),
-        '--staging-rehearsal-stdin' => $report->withStagingRehearsal($json),
+        '--staging-rehearsal-stdin' => $report->withStagingRehearsal($json, $requireSameDataset, $evidence['operational']),
         '--operational-evidence-stdin' => $report->withOperationalEvidence($json, ...($evidence['operational'] + ['requireBound' => $requireBound])),
     };
 }

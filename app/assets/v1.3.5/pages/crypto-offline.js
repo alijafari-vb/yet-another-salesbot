@@ -3,7 +3,7 @@ import { escapeHtml, copyToClipboard, toast, blobToDataUrl } from '../utils.js?v
 import { icon } from '../icons.js?v=0.0.52';
 import { hapticImpact, hapticNotify, showConfirm } from '../telegram.js?v=0.0.52';
 import { startGatewayWatch } from './gateway-watch.js?v=9';
-import { describePayment, offlineCryptoContinuation } from '../pending-payment-view.js?v=3';
+import { describePayment, offlineCryptoContinuation, OFFLINE_CRYPTO_METHOD } from '../pending-payment-view.js?v=3';
 import { paymentContext, paymentOrderId, postCardForm, receiptForm, showPaymentOutcome, showRecovery, validCardImage, watchHref, wireStatusLink } from '../card-verify.js?v=0.0.9';
 
 
@@ -62,6 +62,11 @@ export function renderCryptoOffline(view, opts = {}) {
         showRecovery(view, orderId, title, 'پیش از اقدام دیگری وضعیت پرداخت را بررسی کنید.');
     }
 
+    function receiptUnconfirmed(orderId) {
+        showRecovery(view, orderId, 'نتیجهٔ ارسال رسید مشخص نیست',
+            'ابتدا وضعیت همین پرداخت را بررسی کنید. اگر نتیجه مشخص نشد، کد پیگیری را به پشتیبانی بدهید.', { support: true });
+    }
+
     const state = {
         amount: Number(opts.amount || 0),
         checkoutId: opts.checkoutId || '',
@@ -73,13 +78,13 @@ export function renderCryptoOffline(view, opts = {}) {
         cleanup: null,
     };
 
-    async function checkAction(control, action, requiredStatus) {
+    async function checkAction(control, action) {
         const orderId = state.invoice.order_id;
         const response = await call('payment_status', { params: { order_id: orderId } });
         if (!current(control)) return null;
         const info = response?.obj;
         const proof = offlineCryptoContinuation(info, orderId, flow);
-        if (proof?.action === action && (!requiredStatus || info.payment_status === requiredStatus)) return proof;
+        if (action === 'cancel' ? proof?.canCancel : proof?.action === action) return proof;
         showPaymentOutcome(view, orderId, describePayment(info, orderId, flow), context, true);
         return null;
     }
@@ -96,7 +101,7 @@ export function renderCryptoOffline(view, opts = {}) {
         try {
             const ok = await showConfirm('فاکتور لغو شود؟ این فاکتور به‌صورت خودکار باطل می‌شود و نمی‌توانید با همان مبلغ مجدداً پرداخت کنید.').catch(() => false);
             if (!ok || !current(control)) return;
-            if (verifyUnpaid && (!await checkAction(control, 'hash', 'Unpaid') || !current(control))) return;
+            if (verifyUnpaid && (!await checkAction(control, 'cancel') || !current(control))) return;
             const response = await call('crypto_cancel_invoice', { method: 'POST', body: { order_id: orderId } });
             if (!current(control)) return;
             if (response?.obj?.kind === 'cancelled' && (response.obj.order_id == null || response.obj.order_id === orderId)) {
@@ -415,7 +420,7 @@ export function renderCryptoOffline(view, opts = {}) {
                             : 'پس از ثبت، ربات هر ۱-۲ دقیقه یک‌بار شبکه را بررسی می‌کند.'}
                     </p>
                     ${resumed ? `<p class="muted">کد پیگیری: <bdi>${escapeHtml(inv.order_id)}</bdi></p>` : ''}
-                    ${resumed?.payment_status === 'Unpaid' ? '<button type="button" class="btn btn-ghost btn-block" id="crypto-resume-cancel">لغو فاکتور</button>' : ''}
+                    ${resumed && offlineCryptoContinuation(resumed, inv.order_id, flow)?.canCancel ? '<button type="button" class="btn btn-ghost btn-block" id="crypto-resume-cancel">لغو فاکتور</button>' : ''}
                 </div>
             </article>`;
         if (resumed) wireStatusLink(view.querySelector('#crypto-back'), () => !writing && current());
@@ -555,10 +560,19 @@ export function renderCryptoOffline(view, opts = {}) {
                 }
                 await postCardForm('crypto_upload_receipt', receiptForm(inv.order_id, selected), context, inv.order_id);
                 if (!current($submit)) return;
-                hapticNotify('success');
-                step6ManualPending('رسید برای بررسی ارسال شد. نتیجهٔ پرداخت جداگانه بررسی می‌شود.');
+                const fresh = await call('payment_status', { params: { order_id: inv.order_id } });
+                if (!current($submit)) return;
+                const outcome = describePayment(fresh?.obj, inv.order_id, flow);
+                if (offlineCryptoContinuation(fresh?.obj, inv.order_id, flow)?.receiptReceived) {
+                    hapticNotify('success');
+                    step6ManualPending('ثبت رسید تأیید شد. نتیجهٔ پرداخت جداگانه بررسی می‌شود.');
+                } else if (['recharged', 'ready', 'applied', 'settling', 'rejected', 'expired', 'canceled', 'refunded', 'wallet-credit'].includes(outcome.kind)) {
+                    showPaymentOutcome(view, inv.order_id, outcome, context, true);
+                } else {
+                    receiptUnconfirmed(inv.order_id);
+                }
             } catch (_) {
-                if (current($submit)) unknown('نتیجهٔ ارسال رسید مشخص نیست', inv.order_id);
+                if (current($submit)) receiptUnconfirmed(inv.order_id);
             } finally {
                 writing = false;
             }
@@ -575,7 +589,7 @@ export function renderCryptoOffline(view, opts = {}) {
                     <div style="font-size:42px;line-height:1;color:var(--gold-bright);margin:4px 0 10px">
                         ${icon('checkCircle', 'class="ico ico-xxl"')}
                     </div>
-                    <h2 style="margin:6px 0;font-size:18px">در انتظار تایید ادمین</h2>
+                    <h2 tabindex="-1" data-crypto-confirmed style="margin:6px 0;font-size:18px">در انتظار تایید ادمین</h2>
                     <p class="muted">${escapeHtml(message)}</p>
                     <div class="kv mt-md"><span class="kv-label">کد فاکتور</span><span class="kv-value mono gold">${escapeHtml(inv.order_id)}</span></div>
                     <div class="row-spread mt-md stack-on-mobile" style="gap:10px">
@@ -586,6 +600,7 @@ export function renderCryptoOffline(view, opts = {}) {
                 </div>
             </article>`;
         wireStatusLink(view.querySelector('[data-crypto-status]'), () => current());
+        view.querySelector('[data-crypto-confirmed]').focus({ preventScroll: true });
     }
 
 
@@ -596,11 +611,11 @@ export function renderCryptoOffline(view, opts = {}) {
             orderId,
             title: 'در حال بررسی هش تراکنش…',
             subtitle: 'ربات هر ۱-۲ دقیقه یک‌بار شبکه را چک می‌کند. تا تایید شدن منتظر بمانید.',
-            isCrypto: true, mode: flow, timeoutSec: 1800, pollEverySec: 5,
+            isCrypto: true, method: OFFLINE_CRYPTO_METHOD, mode: flow, timeoutSec: 1800, pollEverySec: 5,
             resumed: {
                 initialStatus: { flow },
                 isCurrent: context.current,
-                statusOnly: Boolean(resumed),
+                statusOnly: true,
                 onSessionChanged: () => { if (context.mounted()) current(); },
                 onOutcome: outcome => {
                     if (!current()) return;
