@@ -15,7 +15,8 @@ jobs:
         php: ['8.2', '8.4']
     services:
       mariadb:
-        image: mariadb:11.4
+        # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
+        image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
         env:
           MARIADB_ROOT_PASSWORD: ci-local-password
         ports:
@@ -80,7 +81,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       mysql:
-        image: mysql:8.0
+        # Official MySQL 8.0, mirrored and pinned for the same reason as MariaDB above.
+        image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
           MYSQL_ROOT_PASSWORD: ci-local-password
           MYSQL_ROOT_HOST: '%'
