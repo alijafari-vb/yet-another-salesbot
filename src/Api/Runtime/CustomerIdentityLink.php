@@ -2,23 +2,27 @@
 
 declare(strict_types=1);
 
+namespace Faoxima\Api\Runtime;
+
+use DomainException;
 use Faoxima\Admin\Telegram\ChannelNavigation;
 use Faoxima\Api\Handlers\VerifyHandler;
-use Faoxima\Api\Runtime\Auth;
-use Faoxima\Core\Database\Db;
 use Faoxima\Payments\Fulfillment\Store;
+use InvalidArgumentException;
+use PDO;
+use RuntimeException;
 
-/** Experimental contract. The caller supplies the subject of an authenticated browser principal. */
 final class CustomerIdentityLink
 {
-    private readonly PDO $pdo;
-
-    public function __construct(private readonly string $webIssuer, private readonly string $botToken)
+    public function __construct(
+        private readonly PDO $pdo,
+        private readonly string $webIssuer,
+        private readonly string $botToken,
+    )
     {
         if ($webIssuer === '' || strlen($webIssuer) > 191 || $botToken === '') {
             throw new InvalidArgumentException('Identity issuers must be configured.');
         }
-        $this->pdo = Db::getDatabaseConnection();
     }
 
     public function begin(string $verifiedWebSubject, string $browserBinding, int $telegramId): string
@@ -28,7 +32,7 @@ final class CustomerIdentityLink
             throw new InvalidArgumentException('A web principal, browser session and Telegram customer are required.');
         }
         $challenge = bin2hex(random_bytes(24));
-        $this->pdo->prepare('INSERT INTO identity_link_request
+        $this->pdo->prepare('INSERT INTO customer_identity_request
             (challenge_hash, issuer, external_id, browser_hash, expected_user_id, expires_at)
             VALUES (UNHEX(?), ?, ?, UNHEX(?), ?, ?)')
             ->execute([hash('sha256', $challenge), $this->webIssuer, $verifiedWebSubject,
@@ -52,7 +56,7 @@ final class CustomerIdentityLink
             throw new DomainException('Invalid Telegram confirmation.');
         }
 
-        $confirm = $this->pdo->prepare('UPDATE identity_link_request SET confirmed = 1
+        $confirm = $this->pdo->prepare('UPDATE customer_identity_request SET confirmed = 1
             WHERE challenge_hash = UNHEX(?) AND issuer = ? AND expected_user_id = ? AND expires_at > ? AND confirmed = 0');
         $confirm->execute([hash('sha256', $challenge), $this->webIssuer, (string) $telegramId, time()]);
         if ($confirm->rowCount() !== 1) {
@@ -69,19 +73,19 @@ final class CustomerIdentityLink
 
         return Store::tx($this->pdo, function (PDO $pdo) use ($verifiedWebSubject, $browserBinding, $challenge, $userId, $channels): string {
             $approved = $this->approvedRequest($verifiedWebSubject, $browserBinding, $challenge, true);
-            $pdo->prepare("INSERT INTO identity_method (type, issuer, external_id, user_id) VALUES ('web', ?, ?, ?)
+            $pdo->prepare("INSERT INTO customer_identity_method (type, issuer, external_id, user_id) VALUES ('web', ?, ?, ?)
                 ON DUPLICATE KEY UPDATE user_id = user_id")
                 ->execute([$this->webIssuer, $verifiedWebSubject, $approved['expected_user_id']]);
             if ($this->linkedUser($verifiedWebSubject, true) !== $userId) {
                 throw new DomainException('Web identity already belongs to another customer.');
             }
-            $token = $this->issueWithCurrentPolicy($userId, $channels);
-            $pdo->prepare('DELETE FROM identity_link_request WHERE challenge_hash = UNHEX(?)')->execute([hash('sha256', $challenge)]);
+            $token = $this->issueWithCurrentPolicy($verifiedWebSubject, $browserBinding, $userId, $channels);
+            $pdo->prepare('DELETE FROM customer_identity_request WHERE challenge_hash = UNHEX(?)')->execute([hash('sha256', $challenge)]);
             return $token;
         });
     }
 
-    public function issueSession(string $verifiedWebSubject): string
+    public function issueSession(string $verifiedWebSubject, string $browserBinding): string
     {
         $userId = $this->linkedUser($verifiedWebSubject);
         if ($userId === null) {
@@ -90,17 +94,45 @@ final class CustomerIdentityLink
         $channels = $this->requiredChannels($userId);
         self::requireMembership($channels, $userId);
 
-        return Store::tx($this->pdo, function () use ($verifiedWebSubject, $userId, $channels): string {
+        return Store::tx($this->pdo, function () use ($verifiedWebSubject, $browserBinding, $userId, $channels): string {
             if ($this->linkedUser($verifiedWebSubject, true) !== $userId) {
                 throw new DomainException('Web identity has no customer link.');
             }
-            return $this->issueWithCurrentPolicy($userId, $channels);
+            return $this->issueWithCurrentPolicy($verifiedWebSubject, $browserBinding, $userId, $channels);
+        });
+    }
+
+    public function customerForSession(string $subject, string $browserBinding, string $token): ?string
+    {
+        $query = $this->pdo->prepare("SELECT web.user_id FROM customer_web_session AS web
+            JOIN customer_identity_method AS method
+                ON method.type = 'web' AND method.issuer = web.issuer AND method.external_id = web.external_id
+                AND method.user_id = web.user_id
+            WHERE web.issuer = ? AND web.external_id = ? AND web.browser_hash = UNHEX(?)
+                AND web.token_hash = UNHEX(?) AND web.expires_at > ?");
+        $query->execute([$this->webIssuer, $subject, hash('sha256', $browserBinding), hash('sha256', $token), time()]);
+        $userId = $query->fetchColumn();
+        if ($userId === false) {
+            return null;
+        }
+        self::requireMembership($this->requiredChannels($userId), $userId);
+        return $userId;
+    }
+
+    public function logout(string $subject, string $browserBinding): void
+    {
+        Store::tx($this->pdo, function (PDO $pdo) use ($subject, $browserBinding): void {
+            $binding = [$this->webIssuer, $subject, hash('sha256', $browserBinding)];
+            $pdo->prepare('DELETE FROM customer_identity_request WHERE issuer = ? AND external_id = ? AND browser_hash = UNHEX(?)')
+                ->execute($binding);
+            $pdo->prepare('DELETE FROM customer_web_session WHERE issuer = ? AND external_id = ? AND browser_hash = UNHEX(?)')
+                ->execute($binding);
         });
     }
 
     private function approvedRequest(string $subject, string $browserBinding, string $challenge, bool $lock = false): array
     {
-        $request = $this->pdo->prepare('SELECT expected_user_id, expires_at FROM identity_link_request
+        $request = $this->pdo->prepare('SELECT expected_user_id, expires_at FROM customer_identity_request
             WHERE challenge_hash = UNHEX(?) AND issuer = ? AND external_id = ? AND browser_hash = UNHEX(?) AND confirmed = 1'
             . ($lock ? ' FOR UPDATE' : ''));
         $request->execute([hash('sha256', $challenge), $this->webIssuer, $subject, hash('sha256', $browserBinding)]);
@@ -113,7 +145,7 @@ final class CustomerIdentityLink
 
     private function linkedUser(string $verifiedWebSubject, bool $lock = false): ?string
     {
-        $query = $this->pdo->prepare("SELECT user_id FROM identity_method
+        $query = $this->pdo->prepare("SELECT user_id FROM customer_identity_method
             WHERE type = 'web' AND issuer = ? AND external_id = ?" . ($lock ? ' FOR UPDATE' : ''));
         $query->execute([$this->webIssuer, $verifiedWebSubject]);
         $userId = $query->fetchColumn();
@@ -144,12 +176,20 @@ final class CustomerIdentityLink
         }
     }
 
-    private function issueWithCurrentPolicy(string $userId, array $checkedChannels): string
+    private function issueWithCurrentPolicy(string $subject, string $browserBinding, string $userId, array $checkedChannels): string
     {
         // Telegram I/O runs before taking SQL locks. Changed local policy requires a fresh check.
         if ($this->requiredChannels($userId, true) !== $checkedChannels) {
             throw new DomainException('Customer verification policy changed.');
         }
-        return Auth::issueToken((int) $userId);
+        $token = bin2hex(random_bytes(32));
+        $digest = hash('sha256', $token);
+        $expiry = time() + 86400;
+        $this->pdo->prepare('INSERT INTO customer_web_session
+            (issuer, external_id, browser_hash, token_hash, user_id, expires_at) VALUES (?, ?, UNHEX(?), UNHEX(?), ?, ?)
+            ON DUPLICATE KEY UPDATE token_hash = UNHEX(?), user_id = ?, expires_at = ?')
+            ->execute([$this->webIssuer, $subject, hash('sha256', $browserBinding), $digest, $userId, $expiry,
+                $digest, $userId, $expiry]);
+        return $token;
     }
 }

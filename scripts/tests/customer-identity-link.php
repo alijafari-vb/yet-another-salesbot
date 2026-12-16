@@ -7,9 +7,10 @@ use Faoxima\Admin\Reporting\ManualSalesAssignments as Assignments;
 use Faoxima\Admin\Reporting\ManualSalesDossier as Dossier;
 use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
 use Faoxima\Api\Runtime\Auth;
+use Faoxima\Api\Runtime\CustomerIdentityLink;
+use Faoxima\Api\Runtime\CustomerIdentitySchema;
 
 require_once dirname(__DIR__, 2) . '/src/bootstrap.php';
-require_once dirname(__DIR__, 2) . '/docs/recovery/spike/customer-identity-link.php';
 restore_exception_handler();
 
 function check(bool $valid, string $reason): void
@@ -44,26 +45,38 @@ function signedConfirmation(int $id, string $challenge, string $botToken): strin
 final class IdentityHttpClient
 {
     public ?string $cookie = null;
+    private array $gatewayHeaders = [];
 
     public function __construct(private readonly string $url) {}
 
-    public function post(string $path, array $data, int $expected, ?string $fixtureKey = null): array
+    public function authenticateAtGateway(string $subject, string $fixtureKey): void
     {
-        $headers = ['Content-Type: application/json'];
+        $this->gatewayHeaders = ['X-Fixture-Key: ' . $fixtureKey, 'X-Fixture-Subject: ' . $subject];
+        $this->post('customer', [], 401);
+    }
+
+    public function post(string $action, array $data, int $expected, array $extraHeaders = [],
+        string $origin = 'https://storefront.example.test'): array
+    {
+        $headers = array_merge(['Content-Type: application/json', 'Origin: ' . $origin],
+            $this->gatewayHeaders, $extraHeaders);
         if ($this->cookie !== null) {
             $headers[] = 'Cookie: ' . $this->cookie;
         }
-        if ($fixtureKey !== null) {
-            $headers[] = 'X-Fixture-Key: ' . $fixtureKey;
+        if ($action === 'confirm') {
+            $data += ['approved' => true];
         }
+        $path = $action === 'default-off' ? '/default-off' : '/api/customer-identity.php';
         $raw = file_get_contents($this->url . $path, false, stream_context_create(['http' => [
-            'method' => 'POST', 'header' => $headers, 'content' => json_encode($data, JSON_THROW_ON_ERROR),
+            'method' => 'POST', 'header' => $headers, 'content' => json_encode(['action' => $action] + $data, JSON_THROW_ON_ERROR),
             'ignore_errors' => true, 'timeout' => 5,
         ]]));
         check(preg_match("~^HTTP/\S+ $expected(?: |$)~", $http_response_header[0] ?? '') === 1,
-            "Expected HTTP $expected for $path, got " . ($http_response_header[0] ?? 'no response'));
+            "Expected HTTP $expected for $action, got " . ($http_response_header[0] ?? 'no response'));
         foreach ($http_response_header as $header) {
-            if (preg_match('/^Set-Cookie: (identity_fixture=[^;]+)/i', $header, $match) === 1) {
+            if (preg_match('/^Set-Cookie: (yasb_customer_web=[^;]+)/i', $header, $match) === 1) {
+                check(str_contains(strtolower($header), '; secure') && str_contains(strtolower($header), '; httponly')
+                    && str_contains(strtolower($header), '; samesite=strict'), 'Missing browser cookie protection');
                 $this->cookie = $match[1];
             }
         }
@@ -81,15 +94,7 @@ $pdo->exec('CREATE TABLE user (id VARCHAR(500) PRIMARY KEY, username VARCHAR(40)
 $pdo->exec("INSERT INTO user VALUES ('710000000001', 'same_fixture_name', 'active', 'none', 0),
     ('710000000002', 'same_fixture_name', 'active', 'none', 0)");
 $pdo->exec(Auth::sessionTableDefinition());
-$pdo->exec('CREATE TABLE identity_method (
-    type VARBINARY(24) NOT NULL, issuer VARBINARY(191) NOT NULL, external_id VARBINARY(255) NOT NULL,
-    user_id VARCHAR(32) NOT NULL, PRIMARY KEY (type, issuer, external_id)
-) ENGINE=InnoDB');
-$pdo->exec('CREATE TABLE identity_link_request (
-    challenge_hash BINARY(32) PRIMARY KEY, issuer VARBINARY(191) NOT NULL, external_id VARBINARY(255) NOT NULL,
-    browser_hash BINARY(32) NOT NULL, expected_user_id VARCHAR(32) NOT NULL, expires_at INT UNSIGNED NOT NULL,
-    confirmed TINYINT NOT NULL DEFAULT 0
-) ENGINE=InnoDB');
+CustomerIdentitySchema::installV1($pdo);
 $pdo->exec('CREATE TABLE admin (id_admin VARCHAR(40) PRIMARY KEY)');
 $pdo->exec('CREATE TABLE setting (get_number VARCHAR(50), iran_number VARCHAR(50), verifystart VARCHAR(50))');
 $pdo->exec("INSERT INTO setting VALUES ('off', 'off', 'off')");
@@ -142,89 +147,123 @@ try {
     $otherBrowserA = new IdentityHttpClient($address[1]);
     $browserB = new IdentityHttpClient($address[1]);
     $webview = new IdentityHttpClient($address[1]);
-    $browserA->post('/browser/login', ['subject' => $webA], 204, $fixtureKey);
-    $otherBrowserA->post('/browser/login', ['subject' => $webA], 204, $fixtureKey);
-    $browserB->post('/browser/login', ['subject' => $webB], 204, $fixtureKey);
+    $webview->post('default-off', [], 404);
+    $webview->post('begin', ['subject' => $webA, 'telegramId' => $telegramA], 401,
+        ['Remote-User: ' . $webA, 'Faoxima-Authenticated-Subject: ' . $webA]);
+    $browserA->authenticateAtGateway($webA, $fixtureKey);
+    $otherBrowserA->authenticateAtGateway($webA, $fixtureKey);
+    $browserB->authenticateAtGateway($webB, $fixtureKey);
+    $browserA->post('begin', ['telegramId' => $telegramA], 403, [], 'https://another.example.test');
     check($browserA->cookie !== null && $otherBrowserA->cookie !== null && $browserA->cookie !== $otherBrowserA->cookie,
         'Same web principal must have independent browser sessions');
 
-    $challengeA = $browserA->post('/browser/begin', ['telegramId' => $telegramA], 201)['challenge'];
+    $challengeA = $browserA->post('begin', ['telegramId' => $telegramA], 201)['challenge'];
     $tryA = ['challenge' => $challengeA];
     $proofA = ['initData' => signedConfirmation($telegramA, $challengeA, $botToken)];
-    $browserA->post('/browser/issue', [], 403);
-    $browserA->post('/browser/redeem', $tryA, 403);
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramB, $challengeA, $botToken)], 403);
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramA, $challengeA, 'other-fixture-bot')], 403);
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramA, bin2hex(random_bytes(24)), $botToken)], 403);
-    $anotherIssuer = new CustomerIdentityLink('https://other.example.test', $botToken);
+    $browserA->post('issue', [], 403);
+    $browserA->post('redeem', $tryA, 403);
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $challengeA, $botToken)], 403);
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramA, $challengeA, 'other-fixture-bot')], 403);
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramA, bin2hex(random_bytes(24)), $botToken)], 403);
+    $anotherIssuer = new CustomerIdentityLink($pdo, 'https://other.example.test', $botToken);
     rejects(fn () => $anotherIssuer->confirmFromTelegram($proofA['initData']), 'Another issuer confirmed A’s request');
-    $webview->post('/webview/confirm', $proofA, 204);
+    $webview->post('confirm', $proofA + ['approved' => false], 400);
+    $webview->post('confirm', $proofA, 204);
     check($webview->cookie === null, 'WebView approval must not create a browser session');
-    $webview->post('/webview/confirm', $proofA, 403);
-    $otherBrowserA->post('/browser/redeem', $tryA, 403);
-    $browserB->post('/browser/redeem', $tryA, 403);
-    $webview->post('/browser/redeem', $tryA, 401);
-    check((int) $pdo->query('SELECT COUNT(*) FROM identity_method')->fetchColumn() === 0
+    $webview->post('confirm', $proofA, 403);
+    $otherBrowserA->post('redeem', $tryA, 403);
+    $browserB->post('redeem', $tryA, 403);
+    $webview->post('redeem', $tryA, 401);
+    check((int) $pdo->query('SELECT COUNT(*) FROM customer_identity_method')->fetchColumn() === 0
+        && (int) $pdo->query('SELECT COUNT(*) FROM customer_web_session')->fetchColumn() === 0
         && (int) $pdo->query('SELECT COUNT(*) FROM miniapp_session')->fetchColumn() === 1,
         'Telegram confirmation and other browsers must not create a link or session');
 
     $pdo->exec("UPDATE setting SET get_number = 'onAuthenticationphone', verifystart = 'onverify'");
-    $browserA->post('/browser/redeem', $tryA, 403);
+    $browserA->post('redeem', $tryA, 403);
     $pdo->exec("UPDATE user SET number = '989000000001' WHERE id = '710000000001'");
-    $browserA->post('/browser/redeem', $tryA, 403);
+    $browserA->post('redeem', $tryA, 403);
     $pdo->exec("UPDATE user SET verify = 1 WHERE id = '710000000001'");
     $pdo->exec("INSERT INTO channels VALUES ('@identity_fixture')");
-    $browserA->post('/browser/redeem', $tryA, 403);
+    $browserA->post('redeem', $tryA, 403);
     $pdo->exec("INSERT INTO fixture_membership VALUES ('710000000001', 'unavailable')");
-    $browserA->post('/browser/redeem', $tryA, 403);
-    check((int) $pdo->query('SELECT COUNT(*) FROM identity_method')->fetchColumn() === 0,
+    $browserA->post('redeem', $tryA, 403);
+    check((int) $pdo->query('SELECT COUNT(*) FROM customer_identity_method')->fetchColumn() === 0,
         'Customer verification and membership refusals must not bind the identity');
     $pdo->exec("UPDATE fixture_membership SET status = 'member'");
-    $pdo->exec("CREATE TRIGGER fixture_fail_session BEFORE INSERT ON miniapp_session FOR EACH ROW
+    $pdo->exec("CREATE TRIGGER fixture_fail_session BEFORE INSERT ON customer_web_session FOR EACH ROW
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Fixture session write failed'");
     try {
-        $browserA->post('/browser/redeem', $tryA, 500);
-        check((int) $pdo->query('SELECT COUNT(*) FROM identity_method')->fetchColumn() === 0,
+        $browserA->post('redeem', $tryA, 500);
+        check((int) $pdo->query('SELECT COUNT(*) FROM customer_identity_method')->fetchColumn() === 0,
             'A failed session write left a partial identity link');
     } finally {
         $pdo->exec('DROP TRIGGER fixture_fail_session');
     }
-    $browserA->post('/browser/redeem', $tryA, 204);
-    $browserA->post('/browser/redeem', $tryA, 403);
-    $webview->post('/webview/confirm', $proofA, 403);
-    $otherBrowserA->post('/browser/customer', [], 401);
-    check($browserA->post('/browser/customer', [], 200) === ['id' => (string) $telegramA],
+    $browserA->post('redeem', $tryA, 204);
+    $browserA->post('redeem', $tryA, 403);
+    $webview->post('confirm', $proofA, 403);
+    $otherBrowserA->post('customer', [], 401);
+    check($browserA->post('customer', [], 200) === ['id' => (string) $telegramA],
         'Only the original cookie received the first customer session');
 
-    $expire = $pdo->prepare('UPDATE identity_link_request SET expires_at = 0 WHERE challenge_hash = UNHEX(?)');
-    $expired = $browserB->post('/browser/begin', ['telegramId' => $telegramB], 201)['challenge'];
+    $expire = $pdo->prepare('UPDATE customer_identity_request SET expires_at = 0 WHERE challenge_hash = UNHEX(?)');
+    $expired = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
     $expire->execute([hash('sha256', $expired)]);
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
-    $expiredAfterApproval = $browserB->post('/browser/begin', ['telegramId' => $telegramB], 201)['challenge'];
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramB, $expiredAfterApproval, $botToken)], 204);
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
+    $expiredAfterApproval = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $expiredAfterApproval, $botToken)], 204);
     $expire->execute([hash('sha256', $expiredAfterApproval)]);
-    $browserB->post('/browser/redeem', ['challenge' => $expiredAfterApproval], 403);
+    $browserB->post('redeem', ['challenge' => $expiredAfterApproval], 403);
 
     $pdo->exec("UPDATE setting SET get_number = 'off', verifystart = 'off'");
     $pdo->exec("INSERT INTO fixture_membership VALUES ('710000000002', 'member')");
-    $challengeB = $browserB->post('/browser/begin', ['telegramId' => $telegramB], 201)['challenge'];
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramB, $challengeB, $botToken)], 204);
-    $browserB->post('/browser/redeem', ['challenge' => $challengeB], 204);
-    check($browserB->post('/browser/customer', [], 200) === ['id' => (string) $telegramB],
+    $challengeB = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $challengeB, $botToken)], 204);
+    $browserB->post('redeem', ['challenge' => $challengeB], 204);
+    check($browserB->post('customer', [], 200) === ['id' => (string) $telegramB],
         'The second browser must receive its own customer session');
-    $conflict = $browserA->post('/browser/begin', ['telegramId' => $telegramB], 201)['challenge'];
-    $webview->post('/webview/confirm', ['initData' => signedConfirmation($telegramB, $conflict, $botToken)], 204);
-    $browserA->post('/browser/redeem', ['challenge' => $conflict], 403);
-    check((int) $pdo->query('SELECT COUNT(*) FROM miniapp_session')->fetchColumn() === 3
+    $conflict = $browserA->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $conflict, $botToken)], 204);
+    $browserA->post('redeem', ['challenge' => $conflict], 403);
+    check((int) $pdo->query('SELECT COUNT(*) FROM customer_web_session')->fetchColumn() === 2
+        && (int) $pdo->query('SELECT COUNT(*) FROM miniapp_session')->fetchColumn() === 1
         && Auth::userFromToken($miniAppToken)['id'] === (string) $telegramA,
         'Exactly one web session per successful redemption, alongside the existing Mini App session');
-    rejects(fn () => $anotherIssuer->issueSession($webA), 'A web method resolved under another issuer');
+    rejects(fn () => $anotherIssuer->issueSession($webA, bin2hex(random_bytes(32))), 'A web method resolved under another issuer');
+
+    CustomerIdentitySchema::installV1($pdo);
+    $currentHash = $pdo->query("SELECT HEX(token_hash) FROM customer_web_session WHERE external_id = 'browser-a'")->fetchColumn();
+    $browserA->post('issue', [], 204);
+    $rotatedHash = $pdo->query("SELECT HEX(token_hash) FROM customer_web_session WHERE external_id = 'browser-a'")->fetchColumn();
+    check(is_string($currentHash) && is_string($rotatedHash) && $currentHash !== $rotatedHash
+        && (int) $pdo->query('SELECT COUNT(*) FROM customer_web_session')->fetchColumn() === 2,
+        'Issuing in the same browser must rotate its only live credential');
+    $otherBrowserA->post('issue', [], 204);
+    check($otherBrowserA->post('customer', [], 200) === ['id' => (string) $telegramA],
+        'An independently authenticated browser can subsequently sign in through an established link');
+    $cancelled = $browserA->post('begin', ['telegramId' => $telegramA], 201)['challenge'];
+    $browserA->post('logout', [], 204);
+    $browserA->post('logout', [], 204);
+    $browserA->post('customer', [], 401);
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramA, $cancelled, $botToken)], 403);
+    check($otherBrowserA->post('customer', [], 200) === ['id' => (string) $telegramA]
+        && $browserB->post('customer', [], 200) === ['id' => (string) $telegramB]
+        && Auth::userFromToken($miniAppToken)['id'] === (string) $telegramA,
+        'Logging out one browser must preserve other browsers and the Mini App session');
 
     $pdo->exec("UPDATE user SET User_Status = 'block' WHERE id = '710000000002'");
-    $browserB->post('/browser/issue', [], 403);
-    $otherBrowserA->post('/browser/issue', [], 204);
-    check($otherBrowserA->post('/browser/customer', [], 200) === ['id' => (string) $telegramA],
-        'An independently authenticated browser can subsequently sign in through an established link');
+    $browserB->post('customer', [], 403);
+    $browserB->post('issue', [], 403);
+    $pdo->exec("UPDATE user SET User_Status = 'active' WHERE id = '710000000002'");
+    $pdo->exec("UPDATE customer_web_session SET expires_at = 0 WHERE external_id = 'browser-b'");
+    $browserB->post('customer', [], 401);
+    $activeRequest = $otherBrowserA->post('begin', ['telegramId' => $telegramA], 201)['challenge'];
+    check(CustomerIdentitySchema::pruneExpired($pdo) === ['customer_identity_request' => 2, 'customer_web_session' => 1]
+        && CustomerIdentitySchema::pruneExpired($pdo) === ['customer_identity_request' => 0, 'customer_web_session' => 0],
+        'Cleanup should remove only expired requests and sessions and be safely repeatable');
+    $webview->post('confirm', ['initData' => signedConfirmation($telegramA, $activeRequest, $botToken)], 204);
+    $otherBrowserA->post('customer', [], 200);
 } finally {
     if (is_resource($server)) {
         proc_terminate($server);
@@ -240,4 +279,4 @@ check(Dossier::person($pdo, $debtor) === $debtorBefore && Dossier::person($pdo, 
     'Identity linking changed debtor, owner, or balance');
 
 echo 'Customer identity HTTP handoff passed on ' . PHP_VERSION . ' / ' . $pdo->getAttribute(PDO::ATTR_SERVER_VERSION)
-    . ": browser binding, customer gates, replay, expiry, two accounts and unchanged dossiers.\n";
+    . ": gateway identity, browser binding, rotation, logout, cleanup, customer gates and unchanged dossiers.\n";
