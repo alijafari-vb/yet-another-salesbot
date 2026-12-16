@@ -32,6 +32,12 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, capture_output=True, timeout=120, **kwargs).stdout
 
 
+def ci_run():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return None
+    return {"id": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+
+
 def mysql_command():
     client = shutil.which("mariadb") or "mysql"
     return [client, "--host=127.0.0.1", "--batch", "--skip-column-names", "--user=root"]

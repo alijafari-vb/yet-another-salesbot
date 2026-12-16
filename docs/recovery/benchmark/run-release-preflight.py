@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import time
 
-from run import SYSTEM_SCHEMAS, archive_checkout, mysql, prepare_config, run, schema
+from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config, run, schema
 
 
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
@@ -166,7 +166,8 @@ def preflight(repo, baseline, candidate, fpm):
             if path != "clean" and mysql(f"USE {upgrade_db}; SELECT Balance FROM user WHERE id='101'") != str(FIXTURE_BALANCE):
                 raise RuntimeError(f"Wallet balance changed after {path}")
             evidence[path] = report
-        return {"baseline": baseline, "candidate": candidate, "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
+        return {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
+                "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
 
 
 if __name__ == "__main__":

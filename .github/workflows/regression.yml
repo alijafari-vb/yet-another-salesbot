@@ -145,12 +145,24 @@ jobs:
           printf '### Alpha receipt recovery rehearsal\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
           tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the same-candidate alpha readiness decision
+        run: |
+          evidence="$RUNNER_TEMP/yasb-alpha-readiness.json"
+          python3 docs/recovery/benchmark/test-alpha-readiness.py "$RUNNER_TEMP"
+          python3 docs/recovery/benchmark/report-alpha-readiness.py \
+            --candidate "$(git rev-parse HEAD)" \
+            --installation "$RUNNER_TEMP/yasb-release-preflight.json" \
+            --recovery "$RUNNER_TEMP/yasb-receipt-recovery.json" > "$evidence"
+          printf '### Alpha readiness · HOLD on target evidence\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yasb-release-preflight
           path: |
             ${{ runner.temp }}/yasb-release-preflight.json
             ${{ runner.temp }}/yasb-receipt-recovery.json
+            ${{ runner.temp }}/yasb-alpha-readiness.json
 
   miniapp:
     runs-on: ubuntu-latest

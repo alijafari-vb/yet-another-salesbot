@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from run import SYSTEM_SCHEMAS, archive_checkout, mysql, mysql_command, run, schema
+from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, mysql_command, run, schema
 
 
 ROLLBACK = "419668245d1c1019a155a1026cf236e32578ea2d"
@@ -81,7 +81,7 @@ def recover(repo, candidate, rollback):
         if mutated != restored or mutated["after"] == seed["projection"]:
             raise RuntimeError("The source mutation must be absent from the snapshot and reproducible after restore")
 
-        return {"candidate": candidate, "rollback": rollback, "database": mysql("SELECT VERSION()"),
+        return {"candidate": candidate, "rollback": rollback, "ci_run": ci_run(), "database": mysql("SELECT VERSION()"),
                 "catalog": expected_schema, "snapshot_bytes": dump_bytes, "import_ms": timings,
                 "rollback_projection": older_projection, "candidate_recovery": restored}
 
