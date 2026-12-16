@@ -158,14 +158,32 @@ final class CustomerIdentityLink
         });
     }
 
-    private function approvedRequest(string $subject, string $browserBinding, string $challenge, bool $lock = false): array
+    public function browserRequest(string $subject, string $browserBinding, string $challenge, bool $lock = false): ?array
     {
-        $request = $this->pdo->prepare('SELECT expected_user_id, expires_at FROM customer_identity_request
-            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND external_id = ? AND browser_hash = UNHEX(?) AND confirmed = 1'
+        $request = $this->pdo->prepare('SELECT expected_user_id, expires_at, confirmed FROM customer_identity_request
+            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND external_id = ? AND browser_hash = UNHEX(?)'
             . ($lock ? ' FOR UPDATE' : ''));
         $request->execute([hash('sha256', $challenge), $this->webIssuer, $subject, hash('sha256', $browserBinding)]);
-        $approved = $request->fetch(PDO::FETCH_ASSOC);
-        if ($approved === false || (int) $approved['expires_at'] <= time()) {
+        $row = $request->fetch(PDO::FETCH_ASSOC);
+        return $row === false || (int) $row['expires_at'] <= time() ? null : $row;
+    }
+
+    public function cancelRequest(string $subject, string $browserBinding, string $challenge): void
+    {
+        $statement = $this->pdo->prepare('DELETE FROM customer_identity_request
+            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND external_id = ? AND browser_hash = UNHEX(?)');
+        $statement->execute([hash('sha256', $challenge), $this->webIssuer, $subject, hash('sha256', $browserBinding)]);
+    }
+
+    public function hasWebLink(string $subject): bool
+    {
+        return $this->linkedUser($subject) !== null;
+    }
+
+    private function approvedRequest(string $subject, string $browserBinding, string $challenge, bool $lock = false): array
+    {
+        $approved = $this->browserRequest($subject, $browserBinding, $challenge, $lock);
+        if ($approved === null || (int) $approved['confirmed'] !== 1) {
             throw new DomainException('Link request is invalid, unconfirmed or expired.');
         }
         return $approved;

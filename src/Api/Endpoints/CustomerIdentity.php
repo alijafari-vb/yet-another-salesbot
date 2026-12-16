@@ -99,14 +99,22 @@ final class CustomerIdentity
                     throw new InvalidArgumentException('A Telegram customer is required.');
                 }
                 $challenge = $link->begin($subject, $binding, $input['telegramId']);
-                self::respond(201, ['challenge' => $challenge, 'startParam' => CustomerIdentityLink::START_PREFIX . $challenge,
-                    'matchCode' => CustomerIdentityLink::matchCode($challenge)]);
+                $_SESSION['identity_request'] = $challenge;
+                self::respond(201, self::describeRequest($challenge) + ['state' => 'pending', 'telegramId' => (string) $input['telegramId']]);
+                break;
+            case 'browser-status':
+                self::respond(200, self::browserStatus($link, $subject, $binding));
                 break;
             case 'redeem':
-                if (!is_string($input['challenge'] ?? null)) {
-                    throw new InvalidArgumentException('A link request is required.');
-                }
-                $_SESSION['customer_token'] = $link->redeem($subject, $binding, $input['challenge']);
+                $challenge = self::challenge($input);
+                $_SESSION['customer_token'] = $link->redeem($subject, $binding, $challenge);
+                self::forgetRequest($challenge);
+                self::respond(204);
+                break;
+            case 'cancel':
+                $challenge = self::challenge($input);
+                $link->cancelRequest($subject, $binding, $challenge);
+                self::forgetRequest($challenge);
                 self::respond(204);
                 break;
             case 'issue':
@@ -120,12 +128,55 @@ final class CustomerIdentity
                 break;
             case 'logout':
                 $link->logout($subject, $binding);
-                unset($_SESSION['customer_token']);
+                unset($_SESSION['customer_token'], $_SESSION['identity_request']);
                 $_SESSION['binding'] = bin2hex(random_bytes(32));
                 self::respond(204);
                 break;
             default:
                 self::respond(404);
+        }
+    }
+
+    private static function browserStatus(CustomerIdentityLink $link, string $subject, string $binding): array
+    {
+        $token = $_SESSION['customer_token'] ?? null;
+        if ($token !== null && ($id = $link->customerForSession($subject, $binding, $token)) !== null) {
+            return ['state' => 'connected', 'telegramId' => $id];
+        }
+        $challenge = $_SESSION['identity_request'] ?? null;
+        if ($challenge !== null) {
+            $request = $link->browserRequest($subject, $binding, $challenge);
+            if ($request === null) {
+                unset($_SESSION['identity_request']);
+                return ['state' => 'expired'];
+            }
+            return self::describeRequest($challenge) + [
+                'state' => (int) $request['confirmed'] === 1 ? 'confirmed' : 'pending',
+                'telegramId' => $request['expected_user_id'],
+            ];
+        }
+        return ['state' => $link->hasWebLink($subject) ? 'linked' : 'new'];
+    }
+
+    private static function describeRequest(string $challenge): array
+    {
+        return ['challenge' => $challenge, 'startParam' => CustomerIdentityLink::START_PREFIX . $challenge,
+            'matchCode' => CustomerIdentityLink::matchCode($challenge)];
+    }
+
+    private static function challenge(array $input): string
+    {
+        $challenge = $input['challenge'] ?? null;
+        if (!is_string($challenge) || preg_match('/\A[0-9a-f]{48}\z/', $challenge) !== 1) {
+            throw new InvalidArgumentException('A valid link request is required.');
+        }
+        return $challenge;
+    }
+
+    private static function forgetRequest(string $challenge): void
+    {
+        if (($_SESSION['identity_request'] ?? null) === $challenge) {
+            unset($_SESSION['identity_request']);
         }
     }
 

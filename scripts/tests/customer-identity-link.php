@@ -134,15 +134,20 @@ $miniAppToken = Auth::issueToken($telegramA);
 $fixtureKey = bin2hex(random_bytes(32));
 $sessionDir = sys_get_temp_dir() . '/yasb-identity-' . bin2hex(random_bytes(12));
 check(mkdir($sessionDir, 0700), 'Could not create fixture session directory');
+$serverLog = $sessionDir . '/http.log';
 putenv('FAOXIMA_IDENTITY_FIXTURE_KEY=' . $fixtureKey);
 $server = proc_open([PHP_BINARY, '-d', "session.save_path=$sessionDir", '-S', '127.0.0.1:0',
-    '-t', __DIR__ . '/fixtures', __DIR__ . '/fixtures/customer-identity-router.php'], [2 => ['pipe', 'w']], $pipes);
+    '-t', __DIR__ . '/fixtures', __DIR__ . '/fixtures/customer-identity-router.php'], [2 => ['file', $serverLog, 'a']], $pipes);
 putenv('FAOXIMA_IDENTITY_FIXTURE_KEY');
 try {
     check(is_resource($server), 'Could not start fixture server');
-    stream_set_timeout($pipes[2], 5);
-    $startup = fgets($pipes[2]) ?: '';
-    check(preg_match('~(http://127\.0\.0\.1:[0-9]+)~', $startup, $address) === 1, 'Fixture server did not start');
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($serverLog) ?: '', $address) === 1) {
+            break;
+        }
+        usleep(100000);
+    }
+    check(isset($address[1]), 'Fixture server did not start');
     $browserA = new IdentityHttpClient($address[1]);
     $otherBrowserA = new IdentityHttpClient($address[1]);
     $browserB = new IdentityHttpClient($address[1]);
@@ -156,11 +161,15 @@ try {
     $browserA->post('begin', ['telegramId' => $telegramA], 403, [], 'https://another.example.test');
     check($browserA->cookie !== null && $otherBrowserA->cookie !== null && $browserA->cookie !== $otherBrowserA->cookie,
         'Same web principal must have independent browser sessions');
+    check($browserA->post('browser-status', [], 200) === ['state' => 'new'], 'New browser must start unlinked');
 
     $startA = $browserA->post('begin', ['telegramId' => $telegramA], 201);
     $challengeA = $startA['challenge'];
     check($startA['startParam'] === 'identity_' . $challengeA && $startA['matchCode'] === strtoupper(substr($challengeA, -6)),
         'The browser must receive both the signed launch parameter and the matching code');
+    check($browserA->post('browser-status', [], 200) === $startA
+        && $otherBrowserA->post('browser-status', [], 200) === ['state' => 'new'],
+        'Only the initiating cookie can recover its pending request');
     $tryA = ['challenge' => $challengeA];
     $proofA = ['initData' => signedConfirmation($telegramA, $startA['startParam'], $botToken)];
     check($webview->post('review', $proofA, 200) === ['matchCode' => $startA['matchCode'], 'confirmed' => false],
@@ -175,6 +184,9 @@ try {
     rejects(fn () => $anotherIssuer->confirmFromTelegram($proofA['initData']), 'Another issuer confirmed A’s request');
     $webview->post('confirm', $proofA + ['approved' => false], 400);
     $webview->post('confirm', $proofA, 204);
+    $otherBrowserA->post('cancel', $tryA, 204);
+    check($browserA->post('browser-status', [], 200) === array_replace($startA, ['state' => 'confirmed']),
+        'Cancellation from a second browser cannot remove the approved request');
     check($webview->post('review', $proofA, 200) === ['matchCode' => $startA['matchCode'], 'confirmed' => true],
         'A lost confirmation response can be recovered through a read-only review');
     check($webview->cookie === null, 'WebView approval must not create a browser session');
@@ -215,10 +227,13 @@ try {
     $otherBrowserA->post('customer', [], 401);
     check($browserA->post('customer', [], 200) === ['id' => (string) $telegramA],
         'Only the original cookie received the first customer session');
+    check($browserA->post('browser-status', [], 200) === ['state' => 'connected', 'telegramId' => (string) $telegramA],
+        'Status must recover the successful customer session after redemption');
 
     $expire = $pdo->prepare('UPDATE customer_identity_request SET expires_at = 0 WHERE challenge_hash = UNHEX(?)');
     $expired = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
     $expire->execute([hash('sha256', $expired)]);
+    check($browserB->post('browser-status', [], 200) === ['state' => 'expired'], 'Browser can restart an expired request');
     $webview->post('review', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
     $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
     $expiredAfterApproval = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
@@ -268,6 +283,11 @@ try {
     $pdo->exec("UPDATE user SET User_Status = 'active' WHERE id = '710000000002'");
     $pdo->exec("UPDATE customer_web_session SET expires_at = 0 WHERE external_id = 'browser-b'");
     $browserB->post('customer', [], 401);
+    $cancelledDirectly = $browserB->post('begin', ['telegramId' => $telegramB], 201);
+    $browserB->post('cancel', ['challenge' => $cancelledDirectly['challenge']], 204);
+    $webview->post('review', ['initData' => signedConfirmation($telegramB, $cancelledDirectly['startParam'], $botToken)], 403);
+    check($browserB->post('browser-status', [], 200) === ['state' => 'linked'],
+        'Cancelling a request returns the browser to the established web identity');
     $activeRequest = $otherBrowserA->post('begin', ['telegramId' => $telegramA], 201)['challenge'];
     check(CustomerIdentitySchema::pruneExpired($pdo) === ['customer_identity_request' => 2, 'customer_web_session' => 1]
         && CustomerIdentitySchema::pruneExpired($pdo) === ['customer_identity_request' => 0, 'customer_web_session' => 0],
@@ -277,8 +297,10 @@ try {
 } finally {
     if (is_resource($server)) {
         proc_terminate($server);
-        fclose($pipes[2]);
         proc_close($server);
+    }
+    if (is_file($serverLog)) {
+        unlink($serverLog);
     }
     foreach (glob($sessionDir . '/sess_*') ?: [] as $sessionFile) {
         unlink($sessionFile);

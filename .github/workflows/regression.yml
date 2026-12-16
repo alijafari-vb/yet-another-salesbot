@@ -179,3 +179,4 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node scripts/tests/miniapp-subscriptions.cjs
       - run: node scripts/tests/miniapp-identity.cjs
+      - run: node scripts/tests/customer-identity-browser.cjs

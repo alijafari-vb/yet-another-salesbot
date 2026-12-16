@@ -1,0 +1,137 @@
+@font-face {
+    font-family: Vazirmatn;
+    src: url('../../app/fonts/Vazirmatn-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-display: swap;
+}
+@font-face {
+    font-family: Vazirmatn;
+    src: url('../../app/fonts/Vazirmatn-Bold.woff2') format('woff2');
+    font-weight: 700;
+    font-display: swap;
+}
+
+:root {
+    color-scheme: light;
+    --ground: #f3f2f8;
+    --surface: #fff;
+    --text: #20192f;
+    --muted: #5e566d;
+    --line: #ded8eb;
+    --tint: #f3eefb;
+    --accent: #5030a1;
+    --button: #5836b6;
+    --button-hover: #47268e;
+    --border-focus: #6740bb;
+    --shadow: 0 18px 56px #29204414;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --ground: #191623;
+        --surface: #241e31;
+        --text: #fbf8ff;
+        --muted: #c9c0d7;
+        --line: #4a3f5b;
+        --tint: #332944;
+        --accent: #dfcfff;
+        --button: #6b47c9;
+        --button-hover: #5939ae;
+        --border-focus: #ba9eff;
+        --shadow: 0 18px 62px #0e0a1a77;
+    }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+    min-width: 0;
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    font: 400 1rem/1.75 Vazirmatn, system-ui, sans-serif;
+    background: var(--ground);
+    color: var(--text);
+}
+.topbar {
+    padding: 18px clamp(16px, 5vw, 56px);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-block-end: 1px solid var(--line);
+    font-weight: 700;
+}
+.brand-mark {
+    display: grid;
+    place-items: center;
+    inline-size: 32px;
+    block-size: 32px;
+    border-radius: 9px;
+    color: #fff;
+    background: var(--button);
+    font: 700 16px/1 system-ui, sans-serif;
+}
+main {
+    display: grid;
+    place-items: center;
+    padding: clamp(24px, 5vw, 60px) 16px;
+}
+.identity-card {
+    inline-size: min(100%, 520px);
+    padding: clamp(20px, 6vw, 38px);
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+}
+h1 { margin: 0 0 6px; font-size: clamp(1.35rem, 3.5vw, 1.8rem); line-height: 1.4; }
+h1:focus { outline: none; }
+p { margin: 0; color: var(--muted); }
+#feedback { margin-block-start: 16px; border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text); }
+form, .actions { display: grid; gap: 10px; margin-block-start: 24px; }
+label { font-weight: 700; }
+input, button, .primary { font: inherit; }
+input {
+    inline-size: 100%;
+    min-height: 48px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    color: var(--text);
+    padding: 8px 12px;
+    font-variant-numeric: tabular-nums;
+    background: var(--surface);
+}
+input::placeholder { color: var(--muted); }
+.hint { font-size: 0.875rem; }
+button, a.primary {
+    min-height: 48px;
+    display: grid;
+    place-items: center;
+    border: 1px solid transparent;
+    border-radius: 11px;
+    color: var(--text);
+    padding: 8px 12px;
+    background: var(--surface);
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+}
+button.primary, a.primary { color: #fff; background: var(--button); }
+button.primary:hover, button.primary:active, a.primary:hover, a.primary:active { background: var(--button-hover); }
+.secondary { border-color: var(--line); }
+.quiet { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+button:disabled { opacity: .6; cursor: wait; }
+:is(a, button, input):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.request-data {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 6px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--tint);
+}
+.request-data div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.request-data dt { color: var(--muted); font-size: .9rem; }
+.request-data dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#match-code { font-family: ui-monospace, monospace; letter-spacing: .13em; font-weight: 700; color: var(--accent); }
