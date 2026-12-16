@@ -72,8 +72,23 @@ async function run() {
         await page.locator('#panel-menu-toggle').click();
         await page.waitForFunction(() => document.getElementById('main-content').getBoundingClientRect().width >= innerWidth * .95);
         assert.equal(await nav.evaluate(el => el.inert), true);
+
+        for (const width of [320, 390, 768, 1024, 1440]) {
+            await page.setViewportSize({width, height: 900});
+            await page.goto('index.php');
+            await main.getByRole('heading', {name: 'نمای کلی مدیریت'}).waitFor();
+            const queues = main.locator('.dashboard-queue__disclosure');
+            if (await queues.count()) {
+                const emptyQueue = queues.locator('.dashboard-queue__item').first();
+                assert.equal(await emptyQueue.isVisible(), false);
+                await queues.locator('summary').click();
+                assert.ok(await emptyQueue.isVisible());
+            }
+            assert.ok(await main.getByRole('link', {name: 'ابزارهای مدیریت', exact: true}).isVisible());
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `dashboard overflow at ${width}px`);
+        }
         assert.deepEqual(errors, []);
-        console.log('Admin navigation, favorites, keyboard drawer, settings and widths 320–1440px passed.');
+        console.log('Admin navigation, favorites, keyboard drawer, settings, dashboard and widths 320–1440px passed.');
     } finally {
         await browser.close();
     }

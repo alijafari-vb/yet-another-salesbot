@@ -507,7 +507,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 <div class="sidebar-overlay"></div>
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
-<link rel="stylesheet" href="css/panel-directory.css?v=5">
+<link rel="stylesheet" href="css/panel-directory.css?v=6">
 <link rel="stylesheet" href="css/panel-shell.css?v=1">
 <script src="js/panel-navigation.js?v=3" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
