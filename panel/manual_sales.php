@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
+use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -18,8 +19,8 @@ require_once __DIR__ . '/lib/ad_boot.php';
 $admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $adminId = (string) $admin['id_admin'];
 $receiptFormSecret = $_SESSION['fx_manual_receipt_form_secret'] ??= bin2hex(random_bytes(32));
-$signReceipt = static fn (string $order, int $revision, string $key, ?int $receipt): string =>
-    hash_hmac('sha256', implode(':', [$order, $revision, $key, $receipt]), $receiptFormSecret);
+$signReceipt = static fn (string $order, int $revision, string $key, ?int $receipt, string $generation): string =>
+    hash_hmac('sha256', implode(':', [$order, $revision, $key, $receipt, $generation]), $receiptFormSecret);
 header('Referrer-Policy: no-referrer');
 require_once dirname(__DIR__) . '/jdf.php';
 
@@ -65,6 +66,7 @@ $order = $sub = $preview = $selected = $live = $qr = $editDraft = null;
 $showDelivery = false;
 $term = '';
 $debtOnly = $input($_GET, 'debt') === '1';
+$receiptGeneration = null;
 
 try {
     if (!$ready) {
@@ -205,10 +207,11 @@ try {
                 throw new InvalidArgumentException('نسخهٔ سند معتبر نیست.');
             }
             $command = $input($_POST, 'command_key');
+            $generation = $input($_POST, 'receipt_generation');
             $reason = $input($_POST, 'reason');
             $receipt = $action === 'reverse_receipt' ? ManualSales::number($input($_POST, 'receipt_revision'), 1, 4294967295) : null;
             if (($action === 'reverse_receipt' && $receipt === null)
-                || !hash_equals($signReceipt($order['id'], $revision, $command, $receipt), $input($_POST, 'receipt_scope'))) {
+                || !hash_equals($signReceipt($order['id'], $revision, $command, $receipt, $generation), $input($_POST, 'receipt_scope'))) {
                 throw new InvalidArgumentException('فرم به این سفارش تعلق ندارد. صفحه را دوباره باز کنید.');
             }
             if ($action === 'receive_part') {
@@ -217,9 +220,9 @@ try {
                     throw new InvalidArgumentException('مبلغ دریافت را به تومان صحیح وارد کنید.');
                 }
                 $recorded = ManualSaleReceipts::receive($pdo, $order['id'], $adminId, $command, $revision,
-                    $amount, $input($_POST, 'receipt_method'), $reason);
+                    $amount, $input($_POST, 'receipt_method'), $reason, $generation);
             } else {
-                $recorded = ManualSaleReceipts::reverse($pdo, $order['id'], $adminId, $command, $revision, $receipt, $reason);
+                $recorded = ManualSaleReceipts::reverse($pdo, $order['id'], $adminId, $command, $revision, $receipt, $reason, $generation);
             }
             $_SESSION['fx_manual_notice'] = !$recorded ? 'این درخواست قبلاً ثبت شده است.'
                 : ($action === 'receive_part' ? 'دریافت ثبت شد.' : 'ابطال دریافت ثبت شد.');
@@ -259,7 +262,11 @@ try {
 try {
     if ($ready) {
         if ($order !== null) {
-            $events = ManualSales::history($pdo, $order['id'], $eventPage, ManualSales::usesReceipts($order));
+            $managedReceipts = ManualSales::usesReceipts($order);
+            $events = ManualSales::history($pdo, $order['id'], $eventPage, $managedReceipts);
+            if ($managedReceipts) {
+                $receiptGeneration = ManualReceiptControl::generation($pdo);
+            }
         } elseif ($tab === 'subscriptions' && $sub !== null) {
             $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
             $rows = ManualSales::listing($pdo, 'all', $page, subscription: $sub['id'], sort: $sort);
@@ -339,7 +346,7 @@ $formatKind = ManualSales::kindLabel(...);
     <title>فروش دستی مدیریت | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=8">
+    <link rel="stylesheet" href="css/manual-sales.css?v=9">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/subscriptions.js?v=1" defer></script>
 </head>
@@ -459,7 +466,7 @@ $formatKind = ManualSales::kindLabel(...);
                             <?php if ($event['reverses_revision'] !== null): ?> · دریافت <?= $number($event['reverses_revision']) ?><?php endif; ?>
                         </small><?php endif; ?>
                         </td><td data-label="توضیحات"><?= $escape($event['reason']) ?>
-                        <?php if (!empty($event['reversible'])):
+                        <?php if ($receiptGeneration !== null && !empty($event['reversible'])):
                             $retryReverse = $input($_POST, '_action') === 'reverse_receipt'
                                 && $input($_POST, 'receipt_revision') === (string) $event['revision'];
                         ?>
@@ -471,7 +478,8 @@ $formatKind = ManualSales::kindLabel(...);
                                     <?php $commandKey = bin2hex(random_bytes(16)); ?>
                                     <input type="hidden" name="command_key" value="<?= $commandKey ?>">
                                     <input type="hidden" name="receipt_revision" value="<?= (int) $event['revision'] ?>">
-                                    <input type="hidden" name="receipt_scope" value="<?= $signReceipt($order['id'], (int) $order['payment_revision'], $commandKey, (int) $event['revision']) ?>">
+                                    <input type="hidden" name="receipt_generation" value="<?= $receiptGeneration ?>">
+                                    <input type="hidden" name="receipt_scope" value="<?= $signReceipt($order['id'], (int) $order['payment_revision'], $commandKey, (int) $event['revision'], $receiptGeneration) ?>">
                                     <label class="aw-field">دلیل ابطال <?= $number($event['amount']) ?> تومان
                                         <input name="reason" maxlength="250" required value="<?= $escape($retryReverse ? $input($_POST, 'reason') : '') ?>">
                                     </label>

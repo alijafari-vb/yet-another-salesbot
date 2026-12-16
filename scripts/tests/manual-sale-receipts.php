@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualReceiptControl as Control;
 use Faoxima\Admin\Reporting\ManualReceiptReadiness;
 use Faoxima\Admin\Reporting\ManualSaleReceipts as Receipts;
 use Faoxima\Admin\Reporting\ManualSales;
@@ -38,12 +39,26 @@ $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a d
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 $raceOrder = 'd000000000000003';
+if (($argv[1] ?? '') === 'pause-worker') {
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout=1');
+    try {
+        Control::setAccepting($pdo, false);
+        echo "paused\n";
+    } catch (PDOException $error) {
+        if ((int) ($error->errorInfo[1] ?? 0) !== 1205) {
+            throw $error;
+        }
+        echo "waiting\n";
+    }
+    exit;
+}
 if (($argv[1] ?? '') === 'worker') {
+    $generation = Control::generation($pdo);
     echo "READY\n";
     flush();
     fgets(STDIN);
     try {
-        Receipts::receive($pdo, $raceOrder, '101', $argv[2], 0, 80000, 'cash', 'Race receipt');
+        Receipts::receive($pdo, $raceOrder, '101', $argv[2], 0, 80000, 'cash', 'Race receipt', $generation);
         echo "accepted\n";
     } catch (InvalidArgumentException $error) {
         echo "refused\n";
@@ -56,6 +71,12 @@ ManualSales::install($pdo);
 PeopleSchema::install($pdo);
 Receipts::install($pdo);
 Receipts::install($pdo);
+requireReceipt(Control::generation($pdo) === null, 'A newly installed control starts paused');
+Control::setAccepting($pdo, true);
+$generation = Control::generation($pdo);
+Receipts::install($pdo);
+Control::setAccepting($pdo, true);
+requireReceipt(is_string($generation) && Control::generation($pdo) === $generation, 'Setup and repeated resume preserve the active generation');
 
 $debtor = 'b000000000000001';
 $buyer = 'b000000000000002';
@@ -87,10 +108,10 @@ $report = static fn (string $mode): int => (int) PanelReport::load($pdo, PanelRe
 ]))['all']['net'];
 $key = static fn (): string => bin2hex(random_bytes(16));
 $first = $key();
-requireReceipt(Receipts::receive($pdo, $order, '101', $first, 0, 300000, 'transfer', 'Bank reference'), 'First partial receipt');
-requireReceipt(!Receipts::receive($pdo, $order, '101', $first, 0, 300000, 'transfer', 'Bank reference'), 'Exact retry is idempotent');
-rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $first, 0, 300001, 'transfer', 'Bank reference'));
-rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 1, 480001, 'cash', 'Exceeds balance'));
+requireReceipt(Receipts::receive($pdo, $order, '101', $first, 0, 300000, 'transfer', 'Bank reference', $generation), 'First partial receipt');
+requireReceipt(!Receipts::receive($pdo, $order, '101', $first, 0, 300000, 'transfer', 'Bank reference', $generation), 'Exact retry is idempotent');
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $first, 0, 300001, 'transfer', 'Bank reference', $generation));
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 1, 480001, 'cash', 'Exceeds balance', $generation));
 rejectsReceipt(InvalidArgumentException::class, fn () => ManualSales::changePayment($pdo, $order, '101', 1, true));
 rejectsReceipt(InvalidArgumentException::class, fn () => ManualSales::changeAmount($pdo, $order, '101', 1, 800000, 'Would change billed amount'));
 rejectsReceipt(InvalidArgumentException::class, fn () => ManualSales::deleteOrder($pdo, $order, 1));
@@ -105,13 +126,13 @@ requireReceipt(ManualSales::status($partial) === 'دریافت جزئی' && Manu
     && $report('unpaid') === 580000 && $report('collected') === 300000,
     'Order, historical debtor, subscription and reports agree. Legacy flag-only settlement remains a legacy display, not a posted receipt.');
 
-Receipts::receive($pdo, $order, '101', $key(), 1, 480000, 'card', 'Remaining balance');
+Receipts::receive($pdo, $order, '101', $key(), 1, 480000, 'card', 'Remaining balance', $generation);
 requireReceipt(ManualSales::find($pdo, $order)['paid_at'] !== null && $report('collected') === 780000, 'The final payment settles the order');
-rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::reverse($pdo, $raceOrder, '101', $key(), 0, 1, 'Wrong order'));
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::reverse($pdo, $raceOrder, '101', $key(), 0, 1, 'Wrong order', $generation));
 $reverse = $key();
-requireReceipt(Receipts::reverse($pdo, $order, '102', $reverse, 2, 1, 'Reverse first receipt')
-    && !Receipts::reverse($pdo, $order, '102', $reverse, 2, 1, 'Reverse first receipt'), 'Specific reversal and exact retry');
-rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::reverse($pdo, $order, '102', $key(), 3, 1, 'Duplicate reversal'));
+requireReceipt(Receipts::reverse($pdo, $order, '102', $reverse, 2, 1, 'Reverse first receipt', $generation)
+    && !Receipts::reverse($pdo, $order, '102', $reverse, 2, 1, 'Reverse first receipt', $generation), 'Specific reversal and exact retry');
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::reverse($pdo, $order, '102', $key(), 3, 1, 'Duplicate reversal', $generation));
 $history = ManualSales::history($pdo, $order, withReceipts: true);
 requireReceipt((int) $history[0]['amount'] === -300000 && (int) $history[0]['reverses_revision'] === 1
     && $history[0]['method'] === 'transfer' && (int) $history[1]['reversible'] === 1 && (int) $history[2]['reversible'] === 0,
@@ -120,10 +141,39 @@ requireReceipt(ManualSales::find($pdo, $order)['paid_at'] === null && $report('u
 
 $pdo->exec("CREATE TRIGGER reject_fixture_receipt BEFORE INSERT ON admin_manual_sale_receipt
     FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Fixture receipt write failed'");
-rejectsReceipt(PDOException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 3, 100000, 'cash', 'Rollback fixture'));
+rejectsReceipt(PDOException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 3, 100000, 'cash', 'Rollback fixture', $generation));
 $pdo->exec('DROP TRIGGER reject_fixture_receipt');
 requireReceipt((int) ManualSales::find($pdo, $order)['payment_revision'] === 3 && $report('collected') === 480000,
     'Failure after appending the journal rolls back the journal and the running balance');
+
+$pdo->beginTransaction();
+try {
+    requireReceipt(Control::generation($pdo, true) === $generation, 'In-flight writers hold a shared control lock');
+    $process = proc_open([PHP_BINARY, __FILE__, 'pause-worker'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    requireReceipt(is_resource($process), 'Start independent pause worker');
+    fclose($pipes[0]);
+    $state = trim(stream_get_contents($pipes[1]));
+    $error = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    requireReceipt(proc_close($process) === 0 && $state === 'waiting', 'Pause waits for the writer lock. ' . $error);
+} finally {
+    $pdo->commit();
+}
+Control::setAccepting($pdo, false);
+Control::setAccepting($pdo, false);
+requireReceipt(Control::generation($pdo) === null && $report('collected') === 480000, 'Paused control preserves reads');
+requireReceipt(!Receipts::receive($pdo, $order, '101', $first, 0, 300000, 'transfer', 'Bank reference', $generation),
+    'An exact retry of a committed receipt is acknowledged during pause');
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 3, 100000, 'cash', 'Paused form', $generation));
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::reverse($pdo, $order, '102', $key(), 3, 2, 'Paused reversal', $generation));
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::enable($pdo, $raceOrder));
+Control::setAccepting($pdo, true);
+$newGeneration = Control::generation($pdo);
+requireReceipt(is_string($newGeneration) && $newGeneration !== $generation, 'Resume rotates the write generation');
+rejectsReceipt(InvalidArgumentException::class, fn () => Receipts::receive($pdo, $order, '101', $key(), 3, 100000, 'cash', 'Stale form', $generation));
+requireReceipt((int) ManualSales::find($pdo, $order)['payment_revision'] === 3 && $report('collected') === 480000,
+    'Paused and pre-resume forms add no events');
 
 $workers = [];
 foreach ([1, 2] as $_) {
@@ -147,8 +197,24 @@ sort($outcomes);
 requireReceipt($outcomes === ['accepted', 'refused'] && ManualSales::collected(ManualSales::find($pdo, $raceOrder)) === 80000
     && $report('unpaid') === 320000 && $report('collected') === 560000, 'Competing receipts cannot oversettle or double-count');
 $readiness = ManualReceiptReadiness::inspect($pdo);
-requireReceipt($readiness['managed'] === 2 && $readiness['blocked'] === [
+requireReceipt($readiness['managed'] === 2 && $readiness['managed_verified'] === 2 && $readiness['managed_totals'] === [
+    'booked' => '880000', 'collected' => '560000', 'outstanding' => '320000',
+] && $readiness['blocked'] === [
     ['order' => $unproven, 'reason' => 'legacy_settlement_without_receipt'],
-], 'Legacy audit separates opted-in orders and a flag-only settlement');
+], 'Audit independently reconstructs managed receipts and keeps flag-only settlements separate');
+$pdo->exec("UPDATE admin_manual_sale SET received_amount=479999 WHERE id='$order'");
+$drift = ManualReceiptReadiness::inspect($pdo);
+requireReceipt($drift['managed_verified'] === 1 && $drift['eligible'] === 0
+    && in_array(['order' => $order, 'reason' => 'managed_receipt_projection_mismatch'], $drift['blocked'], true),
+    'Managed balance drift is detected and excluded from verified totals');
+$pdo->exec("UPDATE admin_manual_sale SET received_amount=NULL WHERE id='$order'");
+$drift = ManualReceiptReadiness::inspect($pdo);
+requireReceipt(in_array(['order' => $order, 'reason' => 'managed_receipt_mode_missing'], $drift['blocked'], true),
+    'Receipt metadata cannot disappear into the legacy cohort if the order marker is lost');
+$pdo->exec("UPDATE admin_manual_sale SET received_amount=480000 WHERE id='$order'");
+$pdo->exec("UPDATE admin_manual_sale_receipt SET method='cash' WHERE sale_id='$order' AND revision=3");
+$drift = ManualReceiptReadiness::inspect($pdo);
+requireReceipt(in_array(['order' => $order, 'reason' => 'managed_receipt_reversal_invalid'], $drift['blocked'], true),
+    'A reversal with mismatched receipt metadata fails reconciliation');
 
-echo "M01.5b receipts: opt-in, legacy isolation, projections, full settlement, replay, reversal, and concurrent balance passed.\n";
+echo "M01.5c receipts: pause drain, read-only totals, replay, stale generation, reversal, concurrency and managed reconciliation passed.\n";

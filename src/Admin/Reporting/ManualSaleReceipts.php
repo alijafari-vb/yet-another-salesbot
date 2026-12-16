@@ -38,6 +38,7 @@ final class ManualSaleReceipts
             CONSTRAINT fk_amsr_receipt FOREIGN KEY (sale_id, reverses_revision) REFERENCES admin_manual_sale_receipt (sale_id, revision)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         self::assertSchema($pdo);
+        ManualReceiptControl::install($pdo);
     }
 
     /** Explicitly opt a reconciled, unpaid order into the partial-receipt workflow. */
@@ -58,6 +59,7 @@ final class ManualSaleReceipts
         }
         try {
             Store::tx($pdo, static function () use ($pdo, $id, $sub): void {
+                ManualReceiptControl::requireOpen(ManualReceiptControl::generation($pdo, true));
                 $order = ManualSales::find($pdo, $id, true);
                 if ($order === null || $order['state'] !== 'delivered' || $order['subscription_id'] !== $sub['id']
                     || (int) $order['amount'] <= 0) {
@@ -85,22 +87,22 @@ final class ManualSaleReceipts
         }
     }
 
-    public static function receive(PDO $pdo, string $id, string $actor, string $key, int $revision, int $amount, string $method, string $reason): bool
+    public static function receive(PDO $pdo, string $id, string $actor, string $key, int $revision, int $amount, string $method, string $reason, string $generation): bool
     {
         if ($amount < 1 || $amount > ManualSales::MAX_PRICE || !isset(self::METHODS[$method])) {
             throw new InvalidArgumentException('مبلغ صحیح به تومان و روش دریافت را وارد کنید.');
         }
-        return self::post($pdo, $id, $actor, $key, $revision, $amount, $method, null, $reason);
+        return self::post($pdo, $id, $actor, $key, $revision, $amount, $method, null, $reason, $generation);
     }
 
-    public static function reverse(PDO $pdo, string $id, string $actor, string $key, int $revision, int $receipt, string $reason): bool
+    public static function reverse(PDO $pdo, string $id, string $actor, string $key, int $revision, int $receipt, string $reason, string $generation): bool
     {
-        return self::post($pdo, $id, $actor, $key, $revision, null, null, $receipt, $reason);
+        return self::post($pdo, $id, $actor, $key, $revision, null, null, $receipt, $reason, $generation);
     }
 
     /** Returns false for an exact retry. The journal and order projection commit atomically. */
     private static function post(PDO $pdo, string $id, string $actor, string $key, int $revision,
-        ?int $amount, ?string $method, ?int $reverses, string $reason): bool
+        ?int $amount, ?string $method, ?int $reverses, string $reason, string $generation): bool
     {
         $reason = trim($reason);
         if (!preg_match('/\A[a-f0-9]{32}\z/', $key) || !preg_match('/\A[0-9]{1,32}\z/', $actor)) {
@@ -110,7 +112,8 @@ final class ManualSaleReceipts
             || str_contains($reason, '://') || preg_match('/[\x00-\x1F\x7F]/', $reason)) {
             throw new InvalidArgumentException('توضیح را تا ۲۵۰ نویسه و بدون لینک وارد کنید.');
         }
-        return Store::tx($pdo, static function () use ($pdo, $id, $actor, $key, $revision, $amount, $method, $reverses, $reason): bool {
+        return Store::tx($pdo, static function () use ($pdo, $id, $actor, $key, $revision, $amount, $method, $reverses, $reason, $generation): bool {
+            $currentGeneration = ManualReceiptControl::generation($pdo, true);
             $order = ManualSales::find($pdo, $id, true);
             if ($order === null || $order['state'] !== 'delivered' || !ManualSales::usesReceipts($order)) {
                 throw new InvalidArgumentException('ثبت جزئی برای این سفارش فعال نیست.');
@@ -125,6 +128,10 @@ final class ManualSaleReceipts
                     throw new InvalidArgumentException('شناسهٔ ثبت قبلاً برای درخواست دیگری استفاده شده است.');
                 }
                 return false;
+            }
+            ManualReceiptControl::requireOpen($currentGeneration);
+            if (!hash_equals($currentGeneration, $generation)) {
+                throw new InvalidArgumentException('این فرم پیش از آخرین بازگشایی دفتر صادر شده است. صفحه را دوباره باز کنید.');
             }
             if ($revision !== (int) $order['payment_revision'] || $revision >= 4294967295) {
                 throw new InvalidArgumentException('ماندهٔ سفارش تغییر کرده است. مبلغ و سوابق تازه را بررسی کنید.');

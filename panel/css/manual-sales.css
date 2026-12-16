@@ -170,3 +170,16 @@
         margin-inline-end: 8px;
     }
 }
+.ms-receipt-paused {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 0;
+    padding: 11px 12px;
+    border-radius: 10px;
+    color: var(--sem-warning-fg);
+    background: var(--sem-warning-bg);
+    line-height: 1.65;
+}
+.ms-receipt-paused .svg-icon { flex: 0 0 17px; width: 17px; height: 17px; margin-block-start: 2px; }
+.ms-receipt-paused small { display: block; color: var(--text-main); }

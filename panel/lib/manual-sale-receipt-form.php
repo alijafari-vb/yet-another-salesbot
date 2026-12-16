@@ -18,13 +18,18 @@ $retryReceipt = $input($_POST, '_action') === 'receive_part';
         <div><dt>دریافت‌شده</dt><dd><bdi><?= $number($received) ?></bdi> <small>تومان</small></dd></div>
         <div class="ms-receipt-metrics__balance"><dt>مانده</dt><dd><bdi><?= $number($balance) ?></bdi> <small>تومان</small></dd></div>
     </dl>
-    <?php if ($balance > 0): ?>
+    <?php if ($receiptGeneration === null): ?>
+        <p class="ms-receipt-paused" role="status"><?= Icons::icon('clock') ?>
+            <span><strong>ثبت و ابطال موقتاً متوقف است</strong><small>مانده و سوابق دریافت همچنان قابل مشاهده‌اند.</small></span>
+        </p>
+    <?php elseif ($balance > 0): ?>
         <form class="aw-form ms-receipt-form" method="post" action="<?= $escape($url($orderHref)) ?>">
             <?= $csrf ?>
             <input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
             <?php $commandKey = bin2hex(random_bytes(16)); ?>
             <input type="hidden" name="command_key" value="<?= $commandKey ?>">
-            <input type="hidden" name="receipt_scope" value="<?= $signReceipt($order['id'], (int) $order['payment_revision'], $commandKey, null) ?>">
+            <input type="hidden" name="receipt_generation" value="<?= $receiptGeneration ?>">
+            <input type="hidden" name="receipt_scope" value="<?= $signReceipt($order['id'], (int) $order['payment_revision'], $commandKey, null, $receiptGeneration) ?>">
             <div class="aw-field-grid">
                 <label class="aw-field">مبلغ دریافت به تومان <input name="amount" inputmode="numeric" maxlength="20" required value="<?= $escape($retryReceipt ? $input($_POST, 'amount') : '') ?>"></label>
                 <label class="aw-field">روش دریافت

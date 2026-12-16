@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Reporting\ManualReceiptReadiness;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
@@ -12,8 +13,9 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-install', 'receipts-enable'], true)) {
-    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-enable <order-id>\n");
+if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-install', 'receipts-enable',
+    'receipts-status', 'receipts-pause', 'receipts-resume'], true)) {
+    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-enable <order-id>|receipts-status|receipts-pause|receipts-resume\n");
     exit(2);
 }
 
@@ -36,6 +38,13 @@ try {
     if ($command === 'receipts-install') {
         ManualSaleReceipts::install($pdo);
         echo "MANUAL RECEIPT SCHEMA READY\n";
+        exit(0);
+    }
+    if (in_array($command, ['receipts-status', 'receipts-pause', 'receipts-resume'], true)) {
+        if ($command !== 'receipts-status') {
+            ManualReceiptControl::setAccepting($pdo, $command === 'receipts-resume');
+        }
+        echo ManualReceiptControl::generation($pdo) === null ? "MANUAL RECEIPTS PAUSED\n" : "MANUAL RECEIPTS OPEN\n";
         exit(0);
     }
     if ($command === 'receipts-enable') {
