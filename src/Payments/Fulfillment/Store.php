@@ -46,6 +46,7 @@ final class Store
         }
     }
 
+    /** Transactions that need both rows lock the payment before the fulfillment record. */
     public static function lockPayment(PDO $pdo, string $orderId): ?array
     {
         $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT 1 FOR UPDATE");

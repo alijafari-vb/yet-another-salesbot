@@ -45,6 +45,10 @@ final class Settlement
         try {
             $status = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $resultState, $statements) {
                 $now = time();
+                $payment = Store::lockPayment($pdo, $orderId);
+                if ($payment === null) {
+                    return 'missing';
+                }
                 $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
                 if ($record === null) {
                     return 'missing';
@@ -57,10 +61,6 @@ final class Settlement
                 }
                 if (!in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)) {
                     return 'invalid_state';
-                }
-                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-                if ($payment === null) {
-                    return 'missing';
                 }
                 $alreadyDone = (int) ($payment['direct_payment_done'] ?? 0) === 1;
                 if (!$alreadyDone) {
@@ -89,6 +89,9 @@ final class Settlement
         try {
             $out = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $fromStates, $toState, $reason, $paymentStatus, $renewLease, $countAttempt) {
                 $now = time();
+                if (Store::lockPayment($pdo, $orderId) === null) {
+                    return 'missing';
+                }
                 $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
                 if ($record === null) {
                     return 'missing';

@@ -5,6 +5,7 @@ namespace Faoxima\Wallet\Ledger;
 use PDO;
 use Throwable;
 use RuntimeException;
+use Faoxima\Payments\Fulfillment\Store;
 
 final class FulfillmentCredit
 {
@@ -19,7 +20,11 @@ final class FulfillmentCredit
         try {
             $status = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $userId, $amount, $category, $description) {
                 $now = time();
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                $payment = Store::lockPayment($pdo, $orderId);
+                if ($payment === null) {
+                    return 'missing';
+                }
+                $record = Store::lockRecord($pdo, $orderId);
                 if ($record === null) {
                     return 'missing';
                 }
@@ -31,10 +36,6 @@ final class FulfillmentCredit
                 }
                 if (!in_array((string) $record['state'], ['claimed', 'reconciling'], true)) {
                     return 'invalid_state';
-                }
-                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-                if ($payment === null) {
-                    return 'missing';
                 }
                 if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentAllowed($payment, $now)) {
                     return 'cron_window_elapsed';

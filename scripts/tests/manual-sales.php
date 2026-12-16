@@ -9,6 +9,7 @@ use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Reporting\ManualReceiptControl;
+use Faoxima\Admin\Reporting\ManualSalesDossier;
 use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\Statistics;
@@ -886,8 +887,20 @@ ManualReceiptControl::setAccepting($pdo, true);
 $pdo->exec("INSERT INTO admin_manual_person VALUES ('$debtor','Fixture debtor',1700000000)");
 $pdo->exec("INSERT INTO admin_manual_order_debtor VALUES ('$receiptOrder','$receiptOrder','$debtor','10',1700000000)");
 ManualSaleReceipts::enable($pdo, $receiptOrder);
+$orderDay = date('Y-m-d', (int) ManualSales::find($pdo, $receiptOrder)['created_at']);
+$outstandingFilter = PanelReport::filters(['tab' => 'manual_sales', 'manual_view' => 'unpaid',
+    'period' => 'custom', 'from' => $orderDay, 'to' => $orderDay]);
+$collectedBefore = $manual('collected');
+$outstandingBefore = (int) PanelReport::load($pdo, $outstandingFilter)['all']['net'];
 $revision = (int) ManualSales::find($pdo, $receiptOrder)['payment_revision'];
 ManualSaleReceipts::receive($pdo, $receiptOrder, '10', bin2hex(random_bytes(16)), $revision, 80000, 'cash', 'Telegram projection fixture', ManualReceiptControl::generation($pdo));
+$currentOrder = ManualSales::find($pdo, $receiptOrder);
+$dossier = ManualSalesDossier::person($pdo, $debtor);
+checkSale(ManualSales::collected($currentOrder) === 80000 && (int) $currentOrder['amount'] - ManualSales::collected($currentOrder) === 700000
+    && (int) $dossier['totals']['collected'] === 80000 && (int) $dossier['totals']['outstanding'] === 700000
+    && $manual('collected') - $collectedBefore === 80000
+    && $outstandingBefore - (int) PanelReport::load($pdo, $outstandingFilter)['all']['net'] === 80000,
+    'The order, dossier and report read the same receipt and balance change before Telegram renders them');
 $command('adminsale:view:' . $receiptOrder);
 $partialReply = end($manualReplies);
 $partialKeys = array_column(array_merge(...$partialReply[2]['inline_keyboard']), 'callback_data');
@@ -895,4 +908,4 @@ checkSale(str_contains($partialReply[1], 'دریافت جزئی') && str_contain
     && !in_array('adminsale:pay:' . $receiptOrder, $partialKeys, true)
     && !in_array('adminsale:amount:' . $receiptOrder, $partialKeys, true),
     'Telegram shows the shared receipt and balance and routes edits to the web order');
-echo "Telegram partial receipt projection passed.\n";
+echo "Order, dossier, report and Telegram partial receipt projections agree.\n";
