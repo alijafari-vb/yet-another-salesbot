@@ -35,3 +35,9 @@
 `python3 docs/recovery/benchmark/run.py --repo /app --dependencies /bench --samples 20` در شبکهٔ جدا با PHP 8.2.35/MariaDB 11.4.14 PASS. CORE-054 در ۲۰ اجرای ثبت‌شده روی هر SHA و یک warmup، همه assertionهای دفتر کیف پول، خرید، تمدید و تحویل بازیابی را پاس کرد. پذیرش و replay webhook واقعی Rialit در PHP مستقیم روی هر دو SHA و Slim/Laravel روی integration بررسی و ردیف‌های صف با payload مصنوعی تطبیق داده شدند. [روش و اعداد](benchmark/README.md) · [داده JSON](benchmark/result.json)
 
 Playwright نمونهٔ پرونده مشتری همان suite اصلی را با دو assertion جدید برای مانده قبل از دریافت و بعد از دریافت پاس کرد. پیش‌نمایش با مبلغ بیش از مانده، نتیجهٔ قابل ثبت نشان نمی‌دهد. [نمونه پنجره دریافت](prototype/screens/receipt-preview.png)
+
+## شواهد R0.5 · M01.3
+
+- `php scripts/tests/manual-sales-dossier.php` در PHP 8.2.35/MariaDB 11.4 روی schema اختصاصی PASS. جدول غایب یا کلید اصلی ناسازگار، فقط انتساب صریح سفارش تحویل‌شده، رد پیوند متعارض، تفکیک صاحب فعلی از بدهکار، جست‌وجوی لفظی و شناسه، مجموع دقیق و صفحه‌بندی پایدار پوشش دارند.
+- Chromium با sessionهای آزمایشی ساخته‌شده با `PanelAccess::authenticate` روی مسیر واقعی `/panel/manual_sales_people.php` و CSS پنل PASS. درخواست بدون ورود به login می‌رود و شناسه پرونده را حفظ می‌کند. پشتیبان ۴۰۳ می‌گیرد. جست‌وجو، مجموع ۷۸۰٬۰۰۰ بدهی و ۴۲۰٬۰۰۰ دریافت، حذف سفارش بدون انتساب از پرونده، نمایش مالک جدید و ۴۰۴ برای شناسه نامعتبر آزموده شد. در عرض ۳۹۰، باز و بسته کردن منو و بازگشت به عرض کامل محتوا بررسی شد. [دسکتاپ](screens/dossier-desktop.png) · [موبایل](screens/dossier-mobile.png)
+- برای نصب مصنوعی، `table.php` روی DB ایزوله اجرا و قرارداد صریح سه جدول شخص V1 با داده ساختگی seed شد. درخواست‌های مرورگر از حسابی با SELECT روی همان schema استفاده کردند. سه سطر سفارش و مجموع ۱٬۲۵۵٬۰۰۰ بعد از مرور ثابت ماندند. اتصال واقعی Rebecca و مهاجرت عملیاتی جزء این fixture نیستند.

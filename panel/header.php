@@ -39,7 +39,7 @@ $__area = $__current === 'workspace.php' && is_string($_GET['area'] ?? null)
 if ($__current === 'workspace.php' && isset($__areas[$__area])) {
     $__title = $__areas[$__area][0];
 }
-if (method_exists(\Faoxima\Admin\Web\Support\Schema::class, 'faoxima_schema_ready') && isset($pdo) && $pdo instanceof PDO) {
+if (($panelHeaderSchemaSetup ?? true) && method_exists(\Faoxima\Admin\Web\Support\Schema::class, 'faoxima_schema_ready') && isset($pdo) && $pdo instanceof PDO) {
     try { \Faoxima\Admin\Web\Support\Schema::faoxima_schema_ready($pdo); } catch (\Throwable $e) { error_log('[header] schema_ready failed: ' . $e->getMessage()); }
 }
 

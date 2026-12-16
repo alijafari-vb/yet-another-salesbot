@@ -320,6 +320,7 @@ $formatKind = ManualSales::kindLabel(...);
         <h1>فروش دستی مدیریت</h1>
         <div class="aw-filter__actions">
             <a class="btn btn-outline" href="<?= $escape($previous) ?>"><?= Icons::icon('arrow-right') ?> بازگشت</a>
+            <a class="btn btn-outline" href="manual_sales_people.php">پرونده مشتریان</a>
             <a class="btn btn-outline" href="reports.php?tab=manual_sales"><?= Icons::icon('chart-bar') ?> گزارش فروش دستی</a>
         </div>
     </header>

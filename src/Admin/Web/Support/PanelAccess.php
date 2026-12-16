@@ -161,6 +161,10 @@ final class PanelAccess
         if (!preg_match('/^[a-z][a-z0-9_]*\.php$/D', $page) || in_array($page, ['logout.php', 'login.php'], true)) return '';
         $keys = ['id', 'owner', 't', 'p', 'section', 'tab', 'type', 'status', 'area'];
         if ($page === 'user.php') $keys[] = 'profile_view';
+        if ($page === 'manual_sales_people.php' && is_string($query['person'] ?? null)
+            && preg_match('/\A[a-f0-9]{16}\z/', $query['person'])) {
+            $keys[] = 'person';
+        }
         $safe = array_filter(array_intersect_key($query, array_flip($keys)),
             static fn ($value): bool => is_string($value) && strlen($value) <= 200 && !str_contains($value, '://'));
         $query = http_build_query($safe);
