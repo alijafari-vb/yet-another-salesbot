@@ -120,7 +120,7 @@
 .ms-assignment__matches label:has(input:checked) { border-color: var(--accent-ink); background: var(--accent-soft); }
 .ms-assignment__matches label:focus-within { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
 .ms-assignment__matches input[type="radio"] { flex: 0 0 17px; width: 17px; min-height: 17px; accent-color: var(--accent-ink); }
-.ms-assignment__impact { margin-block: 12px; padding: 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text-main); }
+.ms-assignment__impact { margin: 0; padding: 10px; border-radius: 10px; background: var(--accent-soft); color: var(--text-main); }
 .ms-assignment .aw-note { margin-block-start: 12px; }
 .ms-dossier-new summary { min-height: 44px; align-content: center; }
 @media (max-width: 760px) {

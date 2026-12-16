@@ -8,7 +8,7 @@ $assign = $input('assign');
 $targetId = $input('id');
 $assignmentArgs = ['assign' => $assign, 'id' => $targetId];
 $action = $post('_action');
-$target = $candidates = $review = null;
+$target = $candidates = null;
 $isPost = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 $peopleWriteReady = ManualSalesDossierSchema::writable($pdo);
 
@@ -19,12 +19,12 @@ if ($assign !== '') {
         $error = 'ثبت انتساب هنوز برای این نصب آماده نیست. پس از آماده‌سازی جدول‌های پرونده دوباره تلاش کنید.';
         return;
     }
+    if ($search !== '') {
+        $candidates = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
+    }
 }
 
 if (!$isPost) {
-    if ($target !== null && $search !== '') {
-        $candidates = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
-    }
     return;
 }
 
@@ -46,31 +46,24 @@ if ($personId === '' && $action === 'create_person') {
     header('Location: ' . $url($destination), true, 303);
     exit;
 }
-if ($target === null) {
+if ($target === null || $action !== 'assign_person') {
     throw new InvalidArgumentException('درخواست برای این صفحه معتبر نیست.');
 }
 
-if ($action === 'preview') {
-    $candidates = $search === '' ? null : ManualSalesDossier::people($pdo, $search, (int) $input('page'));
-    $review = Assignments::preview($pdo, $assign, $targetId, $post('person_id'), $post('reason'));
-    $target = $review['target'];
-    $confirmToken = bin2hex(random_bytes(16));
-    $pending = array_filter($_SESSION['fx_dossier_previews'] ?? [], static fn (array $entry): bool => $entry['until'] >= time());
-    $pending[$confirmToken] = ['review' => $review, 'actor' => $actorId, 'args' => $assignmentArgs, 'until' => time() + 600];
-    $_SESSION['fx_dossier_previews'] = array_slice($pending, -6, null, true);
-    return;
+$token = $post('assignment_token');
+$entry = $_SESSION['fx_dossier_forms'][$token] ?? null;
+$personIdToAssign = $post('person_id');
+if ($entry === null || $entry['until'] < time() || $entry['actor'] !== $actorId || $entry['args'] !== $assignmentArgs
+    || !isset($entry['candidates'][$personIdToAssign])) {
+    throw new InvalidArgumentException('فرم معتبر نیست. پرونده را دوباره از نتایج انتخاب کنید.');
 }
-if ($action !== 'confirm') {
-    throw new InvalidArgumentException('روش ثبت انتساب معتبر نیست.');
+unset($_SESSION['fx_dossier_forms'][$token]);
+
+$assignment = Assignments::preview($pdo, $assign, $targetId, $personIdToAssign, $post('reason'));
+if ($assignment['target'] !== $entry['target'] || $assignment['customer'] !== $entry['candidates'][$personIdToAssign]) {
+    throw new InvalidArgumentException('اطلاعات سفارش، اشتراک یا پرونده تغییر کرده است. فرم را دوباره بررسی کنید.');
 }
-$token = $post('preview_token');
-$entry = $_SESSION['fx_dossier_previews'][$token] ?? null;
-if ($entry === null || $entry['until'] < time() || $entry['actor'] !== $actorId || $entry['args'] !== $assignmentArgs) {
-    throw new InvalidArgumentException('پیش‌نمایش منقضی شده یا به این صفحه تعلق ندارد. دوباره پیش‌نمایش بگیرید.');
-}
-// Consume the review before attempting the write; any retry needs a fresh review.
-unset($_SESSION['fx_dossier_previews'][$token]);
-Assignments::confirm($pdo, $entry['review'], $actorId, $token);
+Assignments::confirm($pdo, $assignment, $actorId, $token);
 $_SESSION['fx_dossier_notice'] = $assign === 'debtor' ? 'بدهکار سفارش ثبت شد.' : 'مالک فعلی اشتراک ثبت شد.';
-header('Location: ' . $url(['person' => $entry['review']['customer']['id']]), true, 303);
+header('Location: ' . $url(['person' => $personIdToAssign]), true, 303);
 exit;

@@ -27,29 +27,11 @@ $searchArgs = $assignmentArgs + ['q' => $search, 'page' => $input('page')];
         </dl>
         <a class="btn btn-outline" href="<?= $escape('manual_sales.php?' . http_build_query($source)) ?>">بازگشت به جزئیات</a>
     </section>
-    <?php if ($review !== null): ?>
-        <section class="aw-card ms-assignment__review">
-            <header class="aw-card__head ms-dossier-section-head">
-                <span class="ms-dossier-metric-icon"><?= Icons::icon('check') ?></span>
-                <div><h2>پیش‌نمایش انتساب</h2><p>پرونده و نتیجه را پیش از ثبت بررسی کنید.</p></div>
-            </header>
-            <dl class="ms-facts">
-                <div><dt>پروندهٔ انتخاب‌شده</dt><dd><strong><?= $escape($review['customer']['display_name']) ?></strong>
-                    <small><bdi><?= $escape($review['customer']['id']) ?></bdi></small></dd></div>
-                <div><dt>علت ثبت</dt><dd><?= $escape($review['reason']) ?></dd></div>
-            </dl>
-            <p class="ms-assignment__impact"><?= $assign === 'debtor'
-                ? ($target['paid_at'] === null ? 'ماندهٔ این سفارش در پروندهٔ انتخاب‌شده دیده می‌شود.' : 'این سفارش پرداخت‌شده در سوابق پروندهٔ انتخاب‌شده دیده می‌شود.')
-                : 'اشتراک به فهرست اشتراک‌های فعلی این پرونده می‌رود. بدهکار سفارش‌های پیشین همان فرد ثبت‌شده باقی می‌ماند.' ?></p>
-            <form method="post" action="<?= $escape($url($assignmentArgs)) ?>" class="aw-filter__actions">
-                <?= Csrf::fx_csrf_field() ?>
-                <input type="hidden" name="preview_token" value="<?= $escape($confirmToken) ?>">
-                <button class="btn btn-primary" type="submit" name="_action" value="confirm">تأیید و ثبت انتساب</button>
-                <a class="btn btn-outline" href="<?= $escape($url($searchArgs)) ?>">بازگشت به انتخاب پرونده</a>
-            </form>
+    <?php if ($assign === 'debtor' && $target['person_id'] !== null): ?>
+        <section class="aw-card">
+            <p>این سفارش بدهکار ثبت‌شده دارد.</p>
+            <a class="btn btn-outline" href="<?= $escape($url(['person' => $target['person_id']])) ?>">مشاهدهٔ پرونده</a>
         </section>
-    <?php elseif ($assign === 'debtor' && $target['person_id'] !== null): ?>
-        <p class="aw-notice" role="status">این سفارش قبلاً بدهکار ثبت‌شده دارد.</p>
     <?php else: ?>
         <section class="aw-card">
             <header class="aw-card__head ms-dossier-section-head">
@@ -66,9 +48,16 @@ $searchArgs = $assignmentArgs + ['q' => $search, 'page' => $input('page')];
             </form>
             <?php if ($candidates !== null && $candidates['items'] === []): ?>
                 <p class="aw-note">پرونده‌ای پیدا نشد.</p>
-            <?php elseif ($candidates !== null): ?>
+            <?php elseif ($candidates !== null):
+                $assignmentToken = bin2hex(random_bytes(16));
+                $forms = array_filter($_SESSION['fx_dossier_forms'] ?? [], static fn (array $form): bool => $form['until'] >= time());
+                $forms[$assignmentToken] = ['target' => $target, 'candidates' => array_column($candidates['items'], null, 'id'),
+                    'actor' => $actorId, 'args' => $assignmentArgs, 'until' => time() + 600];
+                $_SESSION['fx_dossier_forms'] = array_slice($forms, -6, null, true);
+            ?>
                 <form method="post" action="<?= $escape($url($searchArgs)) ?>" class="aw-form ms-assignment__form">
                     <?= Csrf::fx_csrf_field() ?>
+                    <input type="hidden" name="assignment_token" value="<?= $escape($assignmentToken) ?>">
                     <fieldset class="ms-assignment__matches">
                         <legend>نتیجهٔ جست‌وجو</legend>
                         <?php foreach ($candidates['items'] as $candidate): ?>
@@ -79,7 +68,14 @@ $searchArgs = $assignmentArgs + ['q' => $search, 'page' => $input('page')];
                         <?php endforeach; ?>
                     </fieldset>
                     <label class="aw-field">علت انتساب <input type="text" name="reason" maxlength="250" required value="<?= $escape($post('reason')) ?>"></label>
-                    <div class="aw-filter__actions"><button type="submit" class="btn btn-primary" name="_action" value="preview">بررسی پیش‌نمایش</button></div>
+                    <p class="ms-assignment__impact" id="assignment-impact"><?= $assign === 'debtor'
+                        ? ($target['paid_at'] === null ? 'ماندهٔ این سفارش به پروندهٔ انتخاب‌شده منتسب می‌شود.' : 'این سفارش پرداخت‌شده در سوابق پروندهٔ انتخاب‌شده دیده می‌شود.')
+                        : 'اشتراک به فهرست اشتراک‌های فعلی این پرونده می‌رود. بدهکار سفارش‌های پیشین همان فرد ثبت‌شده باقی می‌ماند.' ?></p>
+                    <div class="aw-filter__actions">
+                        <button type="submit" class="btn btn-primary" name="_action" value="assign_person" aria-describedby="assignment-impact">
+                            <?= $assign === 'debtor' ? 'ثبت بدهکار سفارش' : ($target['person_id'] === null ? 'ثبت مالک اشتراک' : 'انتقال مالک اشتراک') ?>
+                        </button>
+                    </div>
                 </form>
                 <?php $pager($candidates, 'page', $assignmentArgs + ['q' => $search]); ?>
             <?php endif; ?>

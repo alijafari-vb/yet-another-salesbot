@@ -30,7 +30,7 @@ $number = static fn (string $value): string => Pagination::fx_persian_num(preg_r
 $url = static fn (array $args = []): string => 'manual_sales_people.php' . ($args ? '?' . http_build_query($args) : '');
 $personId = $input('person');
 $search = mb_substr($input('q'), 0, 120, 'UTF-8');
-$profile = $people = $target = $review = null;
+$profile = $people = $target = null;
 $history = [];
 $assign = $input('assign');
 $peopleWriteReady = false;
@@ -91,7 +91,7 @@ $pager = static function (array $result, string $key, array $args) use ($escape,
     <title>پرونده مشتریان | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=6">
+    <link rel="stylesheet" href="css/manual-sales.css?v=7">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
