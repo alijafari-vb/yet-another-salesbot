@@ -91,7 +91,7 @@ $pager = static function (array $result, string $key, array $args) use ($escape,
     <title>پرونده مشتریان | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=7">
+    <link rel="stylesheet" href="css/manual-sales.css?v=8">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
@@ -156,7 +156,7 @@ require __DIR__ . '/header.php';
                             <div><strong><?= $escape(ManualSales::kindLabel($order)) ?> · <bdi><?= $escape($order['username']) ?></bdi></strong>
                             <small>مالک فعلی اشتراک: <?= $escape($order['owner_name'] ?? 'مشخص نشده') ?></small></div>
                             <div class="ms-dossier-order-value"><strong><bdi><?= $number($order['amount']) ?></bdi> تومان</strong>
-                            <small class="ms-state" data-state="<?= $order['paid_at'] === null ? 'due' : 'paid' ?>"><?= $escape(ManualSales::status($order)) ?></small></div>
+                            <small class="ms-state" data-state="<?= $order['paid_at'] !== null ? 'paid' : (ManualSales::collected($order) > 0 ? 'partial' : 'due') ?>"><?= $escape(ManualSales::status($order)) ?></small></div>
                             <?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?>
                         </a></li>
                     <?php endforeach; ?>

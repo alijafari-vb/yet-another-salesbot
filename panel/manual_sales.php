@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
 use Faoxima\Admin\Web\Support\Pagination;
@@ -16,6 +17,9 @@ require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
 $admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $adminId = (string) $admin['id_admin'];
+$receiptFormSecret = $_SESSION['fx_manual_receipt_form_secret'] ??= bin2hex(random_bytes(32));
+$signReceipt = static fn (string $order, int $revision, string $key, ?int $receipt): string =>
+    hash_hmac('sha256', implode(':', [$order, $revision, $key, $receipt]), $receiptFormSecret);
 header('Referrer-Policy: no-referrer');
 require_once dirname(__DIR__) . '/jdf.php';
 
@@ -195,6 +199,32 @@ try {
                 ? 'حذف اشتراک از پنل و دفتر دستی تأیید شد.' : 'اشتراک و ماندهٔ آن از دفتر دستی حذف شد.';
             $go(['tab' => 'subscriptions']);
         }
+        if ($order !== null && in_array($action, ['receive_part', 'reverse_receipt'], true)) {
+            $revision = ManualSales::number($input($_POST, 'revision'), 0, 4294967295);
+            if ($revision === null) {
+                throw new InvalidArgumentException('نسخهٔ سند معتبر نیست.');
+            }
+            $command = $input($_POST, 'command_key');
+            $reason = $input($_POST, 'reason');
+            $receipt = $action === 'reverse_receipt' ? ManualSales::number($input($_POST, 'receipt_revision'), 1, 4294967295) : null;
+            if (($action === 'reverse_receipt' && $receipt === null)
+                || !hash_equals($signReceipt($order['id'], $revision, $command, $receipt), $input($_POST, 'receipt_scope'))) {
+                throw new InvalidArgumentException('فرم به این سفارش تعلق ندارد. صفحه را دوباره باز کنید.');
+            }
+            if ($action === 'receive_part') {
+                $amount = ManualSales::number($input($_POST, 'amount'), 1, ManualSales::MAX_PRICE);
+                if ($amount === null) {
+                    throw new InvalidArgumentException('مبلغ دریافت را به تومان صحیح وارد کنید.');
+                }
+                $recorded = ManualSaleReceipts::receive($pdo, $order['id'], $adminId, $command, $revision,
+                    $amount, $input($_POST, 'receipt_method'), $reason);
+            } else {
+                $recorded = ManualSaleReceipts::reverse($pdo, $order['id'], $adminId, $command, $revision, $receipt, $reason);
+            }
+            $_SESSION['fx_manual_notice'] = !$recorded ? 'این درخواست قبلاً ثبت شده است.'
+                : ($action === 'receive_part' ? 'دریافت ثبت شد.' : 'ابطال دریافت ثبت شد.');
+            $go($orderHref);
+        }
         if ($order !== null && in_array($action, ['payment', 'amount'], true)) {
             $revision = ManualSales::number($input($_POST, 'revision'), 0, 4294967295);
             $reason = $input($_POST, 'reason');
@@ -229,7 +259,7 @@ try {
 try {
     if ($ready) {
         if ($order !== null) {
-            $events = ManualSales::history($pdo, $order['id'], $eventPage);
+            $events = ManualSales::history($pdo, $order['id'], $eventPage, ManualSales::usesReceipts($order));
         } elseif ($tab === 'subscriptions' && $sub !== null) {
             $live = ManualSaleProvisioning::live($pdo, $provider(), $sub);
             $rows = ManualSales::listing($pdo, 'all', $page, subscription: $sub['id'], sort: $sort);
@@ -309,7 +339,7 @@ $formatKind = ManualSales::kindLabel(...);
     <title>فروش دستی مدیریت | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=3">
+    <link rel="stylesheet" href="css/manual-sales.css?v=8">
     <script src="js/theme.js?v=contrast1" defer></script>
     <script src="js/subscriptions.js?v=1" defer></script>
 </head>
@@ -375,7 +405,7 @@ $formatKind = ManualSales::kindLabel(...);
                 <div><dt>👤 مدیر ثبت‌کننده</dt><dd><bdi><?= $escape($order['admin_id']) ?></bdi></dd></div>
                 <div><dt>🗓 زمان ثبت</dt><dd><bdi><?= $escape($date($order['created_at'])) ?></bdi></dd></div>
                 <?php if ($order['order_kind'] !== 'debt'): ?><div><dt>📦 تأیید تحویل</dt><dd><bdi><?= $escape($date($order['delivery_at'])) ?></bdi></dd></div><?php endif; ?>
-                <div><dt>💵 دریافت ثبت‌شده</dt><dd><bdi><?= $escape($date($order['paid_at'])) ?></bdi></dd></div>
+                <div><dt><?= ManualSales::usesReceipts($order) ? 'زمان تسویه' : '💵 دریافت ثبت‌شده' ?></dt><dd><bdi><?= $escape($date($order['paid_at'])) ?></bdi></dd></div>
             </dl>
             <?php if ($review !== null): ?><p class="aw-note"><?= $escape($review) ?></p><?php endif; ?>
             <div class="aw-filter__actions">
@@ -385,12 +415,14 @@ $formatKind = ManualSales::kindLabel(...);
                 <?php endif; ?>
                 <?php if (in_array($order['state'], ['review', 'provisioning'], true)): ?>
                     <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>
-                <?php else: ?>
+                <?php elseif (!ManualSales::usesReceipts($order)): ?>
                     <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'order'] + $orderHref)) ?>">🗑 حذف سفارش</a>
                 <?php endif; ?>
             </div>
         </section>
-        <?php if ($order['state'] === 'delivered'): ?>
+        <?php if ($order['state'] === 'delivered' && ManualSales::usesReceipts($order)): ?>
+            <?php require __DIR__ . '/lib/manual-sale-receipt-form.php'; ?>
+        <?php elseif ($order['state'] === 'delivered'): ?>
             <div class="aw-report-grid">
                 <form class="aw-card aw-form" method="post" action="<?= $escape($url($orderHref)) ?>">
                     <?= $csrf ?><input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
@@ -411,16 +443,42 @@ $formatKind = ManualSales::kindLabel(...);
                 <?php endif; ?>
             </div>
         <?php endif; ?>
-        <section class="aw-card">
+        <section class="aw-card<?= ManualSales::usesReceipts($order) ? ' ms-receipt-events' : '' ?>">
             <div class="aw-card__head"><h2>سوابق مالی سفارش</h2></div>
             <?php if ($events === []): ?><p class="aw-note">سابقه‌ای ثبت نشده است.</p><?php else: ?>
                 <div class="aw-table-wrap"><table class="aw-table"><thead><tr><th>زمان</th><th>مدیر</th><th>سند</th><th>توضیحات</th></tr></thead><tbody>
                 <?php foreach (array_slice($events, 0, 8) as $event): ?>
-                    <tr><td><bdi><?= $escape($date($event['occurred_at'])) ?></bdi></td><td><bdi><?= $escape($event['actor_id']) ?></bdi></td>
-                        <td><?= match ($event['action']) {
+                    <tr><td data-label="زمان"><bdi><?= $escape($date($event['occurred_at'])) ?></bdi></td>
+                        <td data-label="مدیر"><bdi><?= $escape($event['actor_id']) ?></bdi></td>
+                        <td data-label="سند"><?= match ($event['action']) {
                             'received' => 'دریافت ' . $number($event['amount']), 'reversed' => 'ابطال دریافت ' . $number(abs((int) $event['amount'])),
                             default => 'اصلاح ' . $number($event['old_amount']) . ' به ' . $number($event['new_amount']),
-                        } ?> تومان</td><td><?= $escape($event['reason']) ?></td></tr>
+                        } ?> تومان
+                        <?php if (isset($event['method'])): ?><small class="ms-receipt-meta">
+                            <?= $escape(ManualSaleReceipts::METHODS[$event['method']] ?? $event['method']) ?>
+                            <?php if ($event['reverses_revision'] !== null): ?> · دریافت <?= $number($event['reverses_revision']) ?><?php endif; ?>
+                        </small><?php endif; ?>
+                        </td><td data-label="توضیحات"><?= $escape($event['reason']) ?>
+                        <?php if (!empty($event['reversible'])):
+                            $retryReverse = $input($_POST, '_action') === 'reverse_receipt'
+                                && $input($_POST, 'receipt_revision') === (string) $event['revision'];
+                        ?>
+                            <details class="ms-receipt-reverse"<?= $retryReverse ? ' open' : '' ?>>
+                                <summary>ابطال این دریافت</summary>
+                                <form class="aw-form" method="post" action="<?= $escape($url($orderHref)) ?>">
+                                    <?= $csrf ?>
+                                    <input type="hidden" name="revision" value="<?= (int) $order['payment_revision'] ?>">
+                                    <?php $commandKey = bin2hex(random_bytes(16)); ?>
+                                    <input type="hidden" name="command_key" value="<?= $commandKey ?>">
+                                    <input type="hidden" name="receipt_revision" value="<?= (int) $event['revision'] ?>">
+                                    <input type="hidden" name="receipt_scope" value="<?= $signReceipt($order['id'], (int) $order['payment_revision'], $commandKey, (int) $event['revision']) ?>">
+                                    <label class="aw-field">دلیل ابطال <?= $number($event['amount']) ?> تومان
+                                        <input name="reason" maxlength="250" required value="<?= $escape($retryReverse ? $input($_POST, 'reason') : '') ?>">
+                                    </label>
+                                    <button class="btn ms-danger" name="_action" value="reverse_receipt">ثبت ابطال</button>
+                                </form>
+                            </details>
+                        <?php endif; ?></td></tr>
                 <?php endforeach; ?>
                 </tbody></table></div>
             <?php endif; ?>
@@ -490,7 +548,9 @@ $formatKind = ManualSales::kindLabel(...);
                         <a class="btn btn-primary" href="<?= $escape($url(['tab' => 'renew'] + $subscriptionHref)) ?>">🔄 تمدید اشتراک</a>
                         <a class="btn btn-outline" href="<?= $escape('manual_sales_people.php?' . http_build_query(['assign' => 'owner', 'id' => $sub['id']])) ?>"><?= Icons::icon('users') ?> انتساب مالک</a>
                         <?php if ($link !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">🔗 لینک و QR</a><?php endif; ?>
-                        <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'choose'] + $subscriptionHref)) ?>">🗑 حذف اشتراک</a>
+                        <?php if (empty($sub['has_receipt_orders'])): ?>
+                            <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'choose'] + $subscriptionHref)) ?>">🗑 حذف اشتراک</a>
+                        <?php endif; ?>
                     </div>
                 </div>
                 <dl class="ms-facts">

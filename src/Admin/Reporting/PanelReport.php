@@ -45,7 +45,7 @@ final class PanelReport
             throw new InvalidArgumentException('مقدار فیلتر معتبر نیست.');
         }
         $manualView = self::choice($input['manual_view'] ?? null, self::MANUAL_VIEWS, 'booked');
-        if ($tab === 'manual_sales' && !in_array($kind, $manualView === 'collected' ? ['received', 'reversed'] : ['paid', 'unpaid'], true)) {
+        if ($tab === 'manual_sales' && !in_array($kind, $manualView === 'collected' ? ['received', 'reversed'] : ['paid', 'unpaid', 'partial'], true)) {
             $kind = '';
         }
 
@@ -291,11 +291,13 @@ final class PanelReport
                     JOIN admin_manual_sale m ON m.id=e.sale_id WHERE m.state='delivered' AND e.amount<>0",
                     ['received' => 'دریافت وجه', 'reversed' => 'اصلاح دریافت'], $view, 'موقعیت'];
             }
+            $received = ManualSales::collectedSql($pdo);
             $unpaid = $manualView === 'unpaid' ? ' AND m.paid_at IS NULL' : '';
+            $amount = $manualView === 'unpaid' ? "CAST(m.amount AS DECIMAL(20,0)) - $received" : 'm.amount';
             return ["SELECT m.created_at AS event_at, m.customer_id AS member_id,
-                CASE WHEN m.paid_at IS NULL THEN 'unpaid' ELSE 'paid' END AS kind,
-                m.panel_name AS dimension, m.amount AS amount, m.id AS reference FROM admin_manual_sale m WHERE m.state='delivered' $unpaid",
-                ['paid' => 'پرداخت‌شده', 'unpaid' => 'پرداخت‌نشده'], $view, 'موقعیت'];
+                CASE WHEN m.paid_at IS NOT NULL THEN 'paid' WHEN $received>0 THEN 'partial' ELSE 'unpaid' END AS kind,
+                m.panel_name AS dimension, $amount AS amount, m.id AS reference FROM admin_manual_sale m WHERE m.state='delivered' $unpaid",
+                ['paid' => 'پرداخت‌شده', 'unpaid' => 'پرداخت‌نشده', 'partial' => 'دریافت جزئی'], $view, 'موقعیت'];
         }
         if ($tab === 'sales') {
             $purchase = Statistics::rx_stats_sales_source($pdo);

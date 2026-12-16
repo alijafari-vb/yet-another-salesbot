@@ -133,3 +133,40 @@
 .ms-dossier .aw-notice--success { color: var(--sem-success-fg); background: var(--sem-success-bg); }
 .ms-dossier .aw-notice--error { color: var(--sem-danger-fg); background: var(--sem-danger-bg); }
 .ms-assignment__matches input[type="radio"] { padding: 0; }
+
+.ms-receipt-card { border-radius: 16px; }
+.ms-receipt-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 15px; }
+.ms-receipt-metrics > div { padding: clamp(8px, 1.4vw, 14px); border: 1px solid var(--border-mid); border-radius: 11px; background: var(--surface-2); }
+.ms-receipt-metrics .ms-receipt-metrics__balance { border-color: var(--accent-mid); background: var(--accent-soft); }
+.ms-receipt-metrics dt, .ms-receipt-metrics small, .ms-receipt-meta { color: var(--text-muted); font-size: .75rem; }
+.ms-receipt-metrics dd { margin: 4px 0 0; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ms-receipt-form .btn, .ms-receipt-reverse .btn { min-height: 44px; margin: 0; }
+.ms-receipt-meta { display: block; }
+.ms-receipt-reverse { margin-block-start: 4px; }
+.ms-receipt-reverse summary { min-height: 44px; align-content: center; cursor: pointer; color: var(--accent-ink); }
+.ms-receipt-reverse form { min-width: 0; }
+.ms-receipt-settled { color: var(--sem-success-fg); margin: 0; }
+.ms-dossier-list .ms-state[data-state="partial"] { color: var(--sem-warning-fg); background: var(--sem-warning-bg); }
+@media (max-width: 600px) {
+    .ms-receipt-events .aw-table :is(tbody, tr, td) { display: block; }
+    .ms-receipt-events .aw-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    .ms-receipt-events .aw-table tr {
+        padding: 5px 10px;
+        border: 1px solid var(--border-mid);
+        border-radius: 11px;
+        margin-block-end: 8px;
+    }
+    .ms-receipt-events .aw-table td { border: 0; padding: 6px 0; }
+    .ms-receipt-events .aw-table td::before {
+        content: attr(data-label) " ";
+        color: var(--text-muted);
+        margin-inline-end: 8px;
+    }
+}

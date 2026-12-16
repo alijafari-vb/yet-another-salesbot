@@ -62,21 +62,22 @@ final class ManualSalesDossier
             return null;
         }
 
+        $received = ManualSales::collectedSql($pdo);
         $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-        return Store::tx($pdo, static function () use ($pdo, $id, $orderPage, $subscriptionPage): ?array {
+        return Store::tx($pdo, static function () use ($pdo, $id, $orderPage, $subscriptionPage, $received): ?array {
             $person = self::query($pdo, 'SELECT id,display_name FROM admin_manual_person WHERE id=?', [$id])->fetch(PDO::FETCH_ASSOC);
             if ($person === false) {
                 return null;
             }
 
-            $totals = self::query($pdo, 'SELECT COUNT(*) AS orders, CAST(COALESCE(SUM(m.amount),0) AS CHAR) AS booked,
-                CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount ELSE 0 END),0) AS CHAR) AS outstanding,
-                CAST(COALESCE(SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount ELSE 0 END),0) AS CHAR) AS collected '
+            $totals = self::query($pdo, "SELECT COUNT(*) AS orders, CAST(COALESCE(SUM(m.amount),0) AS CHAR) AS booked,
+                CAST(COALESCE(SUM(CAST(m.amount AS DECIMAL(20,0)) - $received),0) AS CHAR) AS outstanding,
+                CAST(COALESCE(SUM($received),0) AS CHAR) AS collected "
                 . self::BOOKED_ORDERS . ' WHERE d.person_id=?', [$id])->fetch(PDO::FETCH_ASSOC);
 
-            $orders = self::page($pdo, 'SELECT m.id,m.order_kind,m.state,m.created_at,m.paid_at,
-                CAST(m.amount AS CHAR) AS amount, s.id AS subscription_id,s.username,owner.display_name AS owner_name,
-                owner.id AS owner_id ' . self::BOOKED_ORDERS . '
+            $orders = self::page($pdo, "SELECT m.id,m.order_kind,m.state,m.created_at,m.paid_at,
+                CAST($received AS CHAR) AS collected, CAST(m.amount AS CHAR) AS amount,
+                s.id AS subscription_id,s.username,owner.display_name AS owner_name,owner.id AS owner_id " . self::BOOKED_ORDERS . '
                 LEFT JOIN admin_manual_subscription_person b ON b.subscription_id=s.id
                 LEFT JOIN admin_manual_person owner ON owner.id=b.person_id
                 WHERE d.person_id=? ORDER BY m.created_at DESC,m.id DESC', [$id], $orderPage);

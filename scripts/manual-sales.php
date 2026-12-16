@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualReceiptReadiness;
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
 
 if (PHP_SAPI !== 'cli') {
@@ -11,8 +12,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check'], true)) {
-    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-check [after-order-id]\n");
+if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-install', 'receipts-enable'], true)) {
+    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-enable <order-id>\n");
     exit(2);
 }
 
@@ -32,6 +33,16 @@ try {
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
         exit($report['blocked'] === [] ? 0 : 3);
     }
+    if ($command === 'receipts-install') {
+        ManualSaleReceipts::install($pdo);
+        echo "MANUAL RECEIPT SCHEMA READY\n";
+        exit(0);
+    }
+    if ($command === 'receipts-enable') {
+        ManualSaleReceipts::enable($pdo, $argv[2] ?? '');
+        echo "MANUAL RECEIPTS ENABLED FOR ORDER\n";
+        exit(0);
+    }
     if ($command !== 'install') {
         $state = ManualSalesDossierSchema::inspect($pdo);
         echo json_encode($state, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
@@ -50,6 +61,7 @@ try {
     }
     echo "MANUAL SALES READY\n";
 } catch (Throwable $error) {
-    fwrite(STDERR, 'Manual sales setup failed (' . $error::class . ' ' . $error->getCode() . ").\n");
+    $reason = preg_match('/\A[a-z_]+\z/', $error->getMessage()) ? $error->getMessage() : (string) $error->getCode();
+    fwrite(STDERR, 'Manual sales setup failed (' . $error::class . ' ' . $reason . ").\n");
     exit(1);
 }

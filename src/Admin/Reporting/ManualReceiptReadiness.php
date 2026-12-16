@@ -6,6 +6,7 @@ namespace Faoxima\Admin\Reporting;
 
 use DomainException;
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Core\Database\Db;
 use InvalidArgumentException;
 use PDO;
 
@@ -18,10 +19,11 @@ final class ManualReceiptReadiness
             throw new InvalidArgumentException('Use a valid order ID and a limit between 1 and 500.');
         }
 
+        $receiptColumn = Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount') ? 'received_amount' : 'NULL AS received_amount';
         $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-        return Store::tx($pdo, static function () use ($pdo, $after, $limit): array {
+        return Store::tx($pdo, static function () use ($pdo, $after, $limit, $receiptColumn): array {
             $fetch = $limit + 1;
-            $orders = $pdo->prepare("SELECT id, amount, paid_at, payment_revision FROM admin_manual_sale
+            $orders = $pdo->prepare("SELECT id, amount, paid_at, payment_revision, $receiptColumn FROM admin_manual_sale
                 WHERE state='delivered' AND id>? ORDER BY id LIMIT $fetch");
             $orders->execute([$after]);
             $orders = $orders->fetchAll(PDO::FETCH_ASSOC);
@@ -29,9 +31,13 @@ final class ManualReceiptReadiness
             $orders = array_slice($orders, 0, $limit);
             $journal = self::journal($pdo, array_column($orders, 'id'));
             $blocked = [];
-            $total = $collected = $replayed = 0;
+            $total = $collected = $replayed = $managed = 0;
 
             foreach ($orders as $order) {
+                if (ManualSales::usesReceipts($order)) {
+                    $managed++;
+                    continue;
+                }
                 try {
                     $amount = filter_var($order['amount'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => ManualSales::MAX_PRICE]]);
                     if ($amount === false) {
@@ -56,7 +62,8 @@ final class ManualReceiptReadiness
             return [
                 'unit' => 'whole_toman',
                 'checked' => count($orders),
-                'eligible' => count($orders) - count($blocked),
+                'eligible' => count($orders) - count($blocked) - $managed,
+                'managed' => $managed,
                 'blocked' => $blocked,
                 'eligible_totals' => ['booked' => (string) $total, 'legacy_collected' => (string) $collected,
                     'journal_collected' => (string) $replayed, 'outstanding' => (string) ($total - $replayed)],
@@ -65,7 +72,7 @@ final class ManualReceiptReadiness
         });
     }
 
-    private static function journal(PDO $pdo, array $ids): array
+    public static function journal(PDO $pdo, array $ids): array
     {
         if ($ids === []) {
             return [];

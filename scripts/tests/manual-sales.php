@@ -7,6 +7,8 @@ use Faoxima\Admin\Keyboard\AdminDashboardMenu;
 use Faoxima\Admin\Keyboard\SettingsMenus;
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSaleReceipts;
+use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
 use Faoxima\Admin\Reporting\PanelReport;
 use Faoxima\Admin\Reporting\Statistics;
 use Faoxima\Admin\Security\TelegramAccess;
@@ -873,3 +875,22 @@ echo "Manual management access, migration, issuance and QR, renewal, independent
 
 require_once dirname(__DIR__, 2) . '/docs/recovery/spike/projection-test.php';
 checkMigratedManualDossier($pdo);
+
+// The reconciled projection fixture includes a fully reversed legacy order, available for explicit receipt opt-in.
+$receiptOrder = 'a100000000000001';
+$debtor = 'b100000000000001';
+ManualSalesDossierSchema::install($pdo);
+ManualSaleReceipts::install($pdo);
+$pdo->exec("INSERT INTO admin_manual_person VALUES ('$debtor','Fixture debtor',1700000000)");
+$pdo->exec("INSERT INTO admin_manual_order_debtor VALUES ('$receiptOrder','$receiptOrder','$debtor','10',1700000000)");
+ManualSaleReceipts::enable($pdo, $receiptOrder);
+$revision = (int) ManualSales::find($pdo, $receiptOrder)['payment_revision'];
+ManualSaleReceipts::receive($pdo, $receiptOrder, '10', bin2hex(random_bytes(16)), $revision, 80000, 'cash', 'Telegram projection fixture');
+$command('adminsale:view:' . $receiptOrder);
+$partialReply = end($manualReplies);
+$partialKeys = array_column(array_merge(...$partialReply[2]['inline_keyboard']), 'callback_data');
+checkSale(str_contains($partialReply[1], 'دریافت جزئی') && str_contains($partialReply[1], '80,000') && str_contains($partialReply[1], '700,000')
+    && !in_array('adminsale:pay:' . $receiptOrder, $partialKeys, true)
+    && !in_array('adminsale:amount:' . $receiptOrder, $partialKeys, true),
+    'Telegram shows the shared receipt and balance and routes edits to the web order');
+echo "Telegram partial receipt projection passed.\n";
