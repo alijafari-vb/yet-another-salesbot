@@ -69,6 +69,8 @@ erDiagram
 - منبع مانده سفارش `billed - applied allocations + reversals` با محدودیت‌های policy. گزارش پولی بدون هزینه مستند باید unknown نشان دهد. مانده افتتاحیه با حساب counterpart صریح و ثبت تاریخ cutover.
 - در R1 پیاده‌سازی فقط ستون و رابطه لازم برای داده دستی را می‌سازد. اتصال از مسیر use case مشترک باید با یک writer اقتصادی و مسیر بازگشت قابل آزمون باشد. سطرهای قدیمی با mapping یکتای `(legacy_source, legacy_id)` و evidence خواندنی باقی می‌مانند.
 
+برای آغاز R2، نمونهٔ `identity_method` در شِمای آزمایشی یک روش وب را با کلید `(type, issuer, external_id)` به `user.id` موجود پیوند می‌دهد. شناسه‌های شخص در پروندهٔ فروش دستی و روابط بدهکار و مالک در مدل خودشان باقی می‌مانند. [قرارداد، مسیر فعلی و آزمون](CUSTOMER-IDENTITY.md)
+
 ## تمرین مهاجرت و بازگشت
 
 ۱. از copy ایزوله metadata schema، counts، مجموع exact per source، یتیم‌ها، مانده/قیمت/پرداخت، مالک و شناسه remote، رزرو و lifecycle استخراج کن. از چاپ داده خام و credential پرهیز کن. metadata fresh bootstrap در [catalog](schema/) به تطبیق snapshot کمک می‌کند.
