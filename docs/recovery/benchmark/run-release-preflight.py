@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -30,7 +32,10 @@ def archive(repo, revision, target):
 
 
 def fixture_environment(database):
-    return dict(os.environ, YASB_BENCH_SCHEMA=database, YASB_BENCH_USER="root", YASB_BENCH_DB_HOST="127.0.0.1")
+    # Legacy installation attempts webhook registration even with an empty fixture token.
+    proxy = "http://127.0.0.1:1"
+    return dict(os.environ, YASB_BENCH_SCHEMA=database, YASB_BENCH_USER="root", YASB_BENCH_DB_HOST="127.0.0.1",
+                http_proxy=proxy, https_proxy=proxy, ALL_PROXY=proxy, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
 
 
 def release_cli(root, environment):
@@ -44,6 +49,44 @@ def release_cli(root, environment):
     if audit["checked"] != 0 or audit["blocked_total"] != 0:
         raise RuntimeError("The empty fixture receipt ledger did not pass its readiness audit")
     return json.loads(run(["php", "scripts/release-evidence.php"], cwd=root, env=environment))
+
+
+def fastcgi_get(address, root, route):
+    parameters = {
+        "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": route,
+        "REQUEST_URI": route, "REQUEST_METHOD": "GET", "QUERY_STRING": "", "REMOTE_ADDR": "127.0.0.1",
+        "SERVER_NAME": "localhost", "SERVER_PORT": "80", "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1",
+    }
+
+    def length(value):
+        return bytes([len(value)]) if len(value) < 128 else struct.pack("!I", len(value) | 0x80000000)
+
+    block = bytearray()
+    for key, value in parameters.items():
+        name, encoded = key.encode(), value.encode()
+        block.extend(length(name) + length(encoded) + name + encoded)
+
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(10)
+        connection.connect(str(address))
+        # FastCGI responder, parameters, then empty parameter and request-body terminators.
+        for kind, payload in ((1, struct.pack("!HB5x", 1, 0)), (4, block), (4, b""), (5, b"")):
+            connection.sendall(struct.pack("!BBHHBB", 1, kind, 1, len(payload), 0, 0) + payload)
+        response = bytearray()
+        with connection.makefile("rb") as stream:
+            while header := stream.read(8):
+                version, kind, request_id, size, padding, _ = struct.unpack("!BBHHBB", header)
+                record = stream.read(size + padding)
+                if version != 1 or request_id != 1 or len(record) != size + padding:
+                    raise RuntimeError("Invalid FastCGI response record")
+                if kind == 6:  # FCGI_STDOUT
+                    response.extend(record[:size])
+                if kind == 3:  # FCGI_END_REQUEST
+                    app_status, protocol_status = struct.unpack("!IB3x", record[:size])
+                    if app_status or protocol_status:
+                        raise RuntimeError(f"FastCGI request failed ({app_status}, {protocol_status})")
+                    return response.decode("utf-8").replace("\r\n", "\n")
+    raise RuntimeError("FastCGI response ended before FCGI_END_REQUEST")
 
 
 def fpm_login(work, root, environment, executable):
@@ -64,6 +107,9 @@ env[MYSQL_PWD] = $MYSQL_PWD
 env[YASB_BENCH_SCHEMA] = $YASB_BENCH_SCHEMA
 env[YASB_BENCH_USER] = $YASB_BENCH_USER
 env[YASB_BENCH_DB_HOST] = $YASB_BENCH_DB_HOST
+env[http_proxy] = $http_proxy
+env[https_proxy] = $https_proxy
+env[no_proxy] = $no_proxy
 php_admin_value[session.save_path] = {sessions}
 """)
     with tempfile.TemporaryFile(mode="w+") as log:
@@ -82,12 +128,7 @@ php_admin_value[session.save_path] = {sessions}
                 raise RuntimeError("PHP-FPM socket did not start")
 
             route = "/panel/login.php"
-            response = run(["cgi-fcgi", "-bind", "-connect", str(address)], cwd=root, env={
-                "PATH": os.environ["PATH"], "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root),
-                "SCRIPT_NAME": route, "REQUEST_URI": route, "REQUEST_METHOD": "GET", "QUERY_STRING": "",
-                "REMOTE_ADDR": "127.0.0.1", "SERVER_NAME": "localhost", "SERVER_PORT": "80",
-                "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1",
-            })
+            response = fastcgi_get(address, root, route)
             headers, _, body = response.partition("\n\n")
             status = re.search(r"^Status: (\d{3})\b", headers, re.MULTILINE | re.IGNORECASE)
             version = re.search(r"^X-Powered-By: PHP/([^\s]+)", headers, re.MULTILINE | re.IGNORECASE)

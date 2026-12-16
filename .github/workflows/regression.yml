@@ -110,7 +110,7 @@ jobs:
         run: *php-fixture-regressions
 
   release-preflight:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       mariadb: *mariadb-fixture
@@ -123,15 +123,15 @@ jobs:
           php-version: '8.3'
           extensions: *php-test-extensions
           coverage: none
-      - name: Prepare the baseline and PHP-FPM client
+      - name: Fetch the pinned baseline
         run: |
           git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends php8.3-fpm libfcgi-bin
       - name: Verify the exact candidate through install, upgrade and replay
         env:
           MYSQL_PWD: ci-local-password
-        run: python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" > "$RUNNER_TEMP/yasb-release-preflight.json"
+        run: |
+          fpm=$(command -v php-fpm8.3 || command -v php-fpm)
+          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" > "$RUNNER_TEMP/yasb-release-preflight.json"
       - uses: actions/upload-artifact@v4
         with:
           name: yasb-release-preflight
