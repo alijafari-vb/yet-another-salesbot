@@ -1,0 +1,90 @@
+rule_files:
+  - rialit-queue.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - interval: 30s
+    input_series:
+      - series: up{job="yasb-rialit",instance="staging"}
+        values: '1x8'
+      - series: yasb_rialit_queue_observed_at_seconds{job="yasb-rialit",instance="staging"}
+        values: '0+30x8'
+      - series: yasb_rialit_queue_attention{job="yasb-rialit",instance="staging"}
+        values: '0 0 1 1 1 0 0'
+    alert_rule_test:
+      - eval_time: 1m30s
+        alertname: YasbRialitQueueNeedsAttention
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: YasbRialitQueueNeedsAttention
+        exp_alerts:
+          - exp_labels: {job: yasb-rialit, instance: staging}
+            exp_annotations:
+              summary: Rialit webhook queue needs attention
+              description: Check reason and queue age metrics for this staging instance.
+      - eval_time: 2m30s
+        alertname: YasbRialitQueueNeedsAttention
+        exp_alerts: []
+
+  - interval: 30s
+    input_series:
+      - series: up{job="yasb-rialit",instance="staging"}
+        values: '1x10'
+      - series: yasb_rialit_queue_observed_at_seconds{job="yasb-rialit",instance="staging"}
+        values: '0x9 300'
+      - series: yasb_rialit_queue_attention{job="yasb-rialit",instance="staging"}
+        values: '1x9 0'
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: YasbRialitQueueProbeUnavailable
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: YasbRialitQueueProbeUnavailable
+        exp_alerts:
+          - exp_labels: {job: yasb-rialit, instance: staging}
+            exp_annotations:
+              summary: Rialit webhook queue observation is unavailable
+              description: Check the probe schedule, read-only database access and the textfile collector.
+      - eval_time: 4m
+        alertname: YasbRialitQueueNeedsAttention
+        exp_alerts:
+          - exp_labels: {job: yasb-rialit, instance: staging}
+            exp_annotations:
+              summary: Rialit webhook queue needs attention
+              description: Check reason and queue age metrics for this staging instance.
+      - eval_time: 5m
+        alertname: YasbRialitQueueNeedsAttention
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: YasbRialitQueueProbeUnavailable
+        exp_alerts: []
+
+  - interval: 30s
+    input_series:
+      - series: up{job="yasb-rialit",instance="missing-metrics"}
+        values: '1x3'
+      - series: up{job="yasb-rialit",instance="offline"}
+        values: '0x3'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: YasbRialitQueueProbeUnavailable
+        exp_alerts:
+          - exp_labels: {job: yasb-rialit, instance: missing-metrics}
+            exp_annotations:
+              summary: Rialit webhook queue observation is unavailable
+              description: Check the probe schedule, read-only database access and the textfile collector.
+          - exp_labels: {job: yasb-rialit, instance: offline}
+            exp_annotations:
+              summary: Rialit webhook queue observation is unavailable
+              description: Check the probe schedule, read-only database access and the textfile collector.
+
+  - interval: 30s
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: YasbRialitQueueProbeUnavailable
+        exp_alerts:
+          - exp_labels: {job: yasb-rialit}
+            exp_annotations:
+              summary: Rialit webhook queue observation is unavailable
+              description: Check the probe schedule, read-only database access and the textfile collector.

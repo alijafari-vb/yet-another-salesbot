@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Payments\Gateways\Rialit\QueueHealth;
+use Faoxima\Payments\Gateways\Rialit\QueueMetrics;
 use Faoxima\Payments\Gateways\Rialit\WebhookQueue;
 
 require dirname(__DIR__, 2) . '/src/bootstrap.php';
@@ -81,6 +82,40 @@ $next = QueueHealth::inspect($pdo, 300, $now);
 verify($next['open']['ready']['events'] === 1 && $next['terminal_last_24h']['failed'] === 1
     && in_array('recent_failure', $next['reasons'], true), 'The following observation sees the concurrent terminal transition');
 $pdo->exec("DELETE FROM rialit_webhook_event WHERE event_id NOT IN ('private-event-boundary', 'private-event-scheduled', 'private-event-completed')");
-verify(QueueHealth::inspect($pdo, 300, $now)['status'] === 'ok', 'A young ready event and deliberately scheduled retry do not trigger alerts');
+$healthy = QueueHealth::inspect($pdo, 300, $now);
+verify($healthy['status'] === 'ok', 'A young ready event and deliberately scheduled retry do not trigger alerts');
+
+$directory = sys_get_temp_dir() . '/yasb-rialit-metrics-' . bin2hex(random_bytes(8));
+verify(mkdir($directory, 0700), 'Create a private collector directory');
+$metrics = $directory . '/rialit.prom';
+try {
+    QueueMetrics::publish($incident, $metrics);
+    $snapshot = file_get_contents($metrics);
+    verify(str_contains($snapshot, "yasb_rialit_queue_observed_at_seconds $now\n")
+        && str_contains($snapshot, "yasb_rialit_queue_attention 1\n")
+        && str_contains($snapshot, "yasb_rialit_queue_reason{reason=\"ready_age\"} 1\n")
+        && str_contains($snapshot, "yasb_rialit_queue_open_events{state=\"ready\"} 2\n")
+        && !str_contains($snapshot, 'private-'), 'Metrics contain only the aggregate incident evidence');
+    $blocked = $directory . '/blocked.prom';
+    verify(mkdir($blocked), 'Create a destination that rejects atomic replacement');
+    try {
+        QueueMetrics::publish($healthy, $blocked);
+        throw new LogicException('Publishing over a directory must fail');
+    } catch (RuntimeException $error) {
+        verify($error->getMessage() === 'metrics_publish_failed' && file_get_contents($metrics) === $snapshot
+            && glob($directory . '/.rialit-*') === [], 'Publication failure discards its temporary file and preserves the last complete report');
+    } finally {
+        rmdir($blocked);
+    }
+    QueueMetrics::publish($healthy, $metrics);
+    $snapshot = file_get_contents($metrics);
+    verify(str_contains($snapshot, "yasb_rialit_queue_attention 0\n") && !str_contains($snapshot, 'reason{'),
+        'The next complete snapshot clears the incident and its reasons');
+} finally {
+    if (is_file($metrics)) {
+        unlink($metrics);
+    }
+    rmdir($directory);
+}
 
 echo "Rialit queue health, incident threshold, privacy and snapshot regressions passed.\n";

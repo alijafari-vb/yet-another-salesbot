@@ -1,0 +1,20 @@
+groups:
+  - name: yasb-rialit-queue
+    rules:
+      - alert: YasbRialitQueueNeedsAttention
+        expr: last_over_time(yasb_rialit_queue_attention{job="yasb-rialit"}[1h]) == 1
+        for: 1m
+        annotations:
+          summary: Rialit webhook queue needs attention
+          description: Check reason and queue age metrics for this staging instance.
+
+      - alert: YasbRialitQueueProbeUnavailable
+        expr: |
+          (up{job="yasb-rialit"} == 0)
+          or (up{job="yasb-rialit"} == 1 unless on (job, instance) yasb_rialit_queue_observed_at_seconds{job="yasb-rialit"})
+          or (time() - yasb_rialit_queue_observed_at_seconds{job="yasb-rialit"} >= 180)
+          or absent(up{job="yasb-rialit"})
+        for: 1m
+        annotations:
+          summary: Rialit webhook queue observation is unavailable
+          description: Check the probe schedule, read-only database access and the textfile collector.
