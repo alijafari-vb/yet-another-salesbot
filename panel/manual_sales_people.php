@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Reporting\ManualSales;
+use Faoxima\Admin\Reporting\ManualSalesAssignments;
 use Faoxima\Admin\Reporting\ManualSalesDossier;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
@@ -12,38 +13,56 @@ require_once dirname(__DIR__) . '/src/bootstrap.php';
 Csrf::fx_session_start();
 require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
-Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
+$actorId = (string) Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null)['id_admin'];
 header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
 
-if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
-    header('Allow: GET, HEAD');
+if (!in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'POST'], true)) {
+    header('Allow: GET, HEAD, POST');
     http_response_code(405);
     exit;
 }
 
 $input = static fn (string $key): string => is_string($_GET[$key] ?? null) ? trim($_GET[$key]) : '';
+$post = static fn (string $key): string => is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
 $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $number = static fn (string $value): string => Pagination::fx_persian_num(preg_replace('/\B(?=(\d{3})+(?!\d))/', '٬', $value));
 $url = static fn (array $args = []): string => 'manual_sales_people.php' . ($args ? '?' . http_build_query($args) : '');
 $personId = $input('person');
 $search = mb_substr($input('q'), 0, 120, 'UTF-8');
-$profile = $people = null;
+$profile = $people = $target = $review = null;
+$history = [];
+$assign = $input('assign');
+$peopleWriteReady = false;
+$notice = $_SESSION['fx_dossier_notice'] ?? null;
+unset($_SESSION['fx_dossier_notice']);
 $error = '';
 try {
     if (!ManualSalesDossier::available($pdo)) {
         http_response_code(503);
         $error = 'پرونده مشتریان برای این نصب آماده نیست. پس از بررسی و آماده‌سازی اتصال سفارش‌ها، دوباره این صفحه را باز کنید.';
-    } elseif ($personId !== '') {
+    } else {
+        require __DIR__ . '/lib/manual-sales-assignment.php';
+    }
+    if ($error === '' && $assign === '' && $personId !== '') {
         $profile = ManualSalesDossier::person($pdo, $personId, (int) $input('orders'), (int) $input('subscriptions'));
         if ($profile === null) {
             http_response_code(404);
             $error = 'پرونده مشتری پیدا نشد.';
+        } elseif ($peopleWriteReady) {
+            $history = ManualSalesAssignments::history($pdo, $personId);
         }
-    } else {
+    } elseif ($error === '' && $assign === '') {
+        $people = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
+    }
+} catch (InvalidArgumentException $exception) {
+    http_response_code($target !== null ? 409 : 422);
+    $error = $exception->getMessage();
+    if ($assign === '' && $personId === '') {
         $people = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
     }
 } catch (Throwable $exception) {
-    error_log('[manual dossier] Read ' . $exception::class . ' ' . $exception->getCode());
+    error_log('[manual dossier] ' . $exception::class . ' ' . $exception->getCode());
     http_response_code(503);
     $error = 'پرونده مشتری فعلاً در دسترس نیست. دوباره تلاش کنید.';
 }
@@ -72,7 +91,7 @@ $pager = static function (array $result, string $key, array $args) use ($escape,
     <title>پرونده مشتریان | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=5">
+    <link rel="stylesheet" href="css/manual-sales.css?v=6">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
@@ -86,17 +105,22 @@ require __DIR__ . '/header.php';
             <span class="panel-workspace-intro__icon"><?= Icons::icon('users') ?></span>
             <div>
                 <?php if ($profile !== null): ?><span class="panel-workspace-intro__eyebrow">پرونده مشتری</span><?php endif; ?>
-                <h1><?= $escape($profile['person']['display_name'] ?? 'پرونده مشتریان') ?></h1>
+                <h1><?= $escape($assign === 'owner' ? 'انتساب مالک اشتراک' : ($assign === 'debtor' ? 'انتساب بدهکار سفارش' : ($profile['person']['display_name'] ?? 'پرونده مشتریان'))) ?></h1>
                 <?php if ($profile !== null): ?><p>شناسه پرونده <bdi><?= $escape($personId) ?></bdi></p><?php endif; ?>
             </div>
         </div>
-        <a class="btn btn-outline" href="<?= $personId !== '' ? $escape($url()) : 'manual_sales.php' ?>">
-            <?= Icons::icon('arrow-right') ?> <?= $personId !== '' ? 'فهرست مشتریان' : 'فروش دستی' ?>
+        <a class="btn btn-outline" href="<?= $personId !== '' || $assign !== '' ? $escape($url()) : 'manual_sales.php' ?>">
+            <?= Icons::icon('arrow-right') ?> <?= $personId !== '' || $assign !== '' ? 'فهرست مشتریان' : 'فروش دستی' ?>
         </a>
     </header>
-    <?php if ($error !== ''): ?>
-        <p class="aw-notice aw-notice--error" role="alert"><?= $escape($error) ?></p>
+    <?php if ($notice !== null): ?><p class="aw-notice aw-notice--success" role="status"><?= $escape($notice) ?></p><?php endif; ?>
+    <?php if ($error !== ''): ?><p class="aw-notice aw-notice--error" role="alert"><?= $escape($error) ?></p><?php endif; ?>
+    <?php if ($target !== null && $peopleWriteReady): ?>
+        <?php require __DIR__ . '/lib/manual-sales-assignment-view.php'; ?>
     <?php elseif ($people !== null): ?>
+        <?php if ($peopleWriteReady): ?>
+            <?php $newPersonUrl = $url(); require __DIR__ . '/lib/manual-sales-person-form.php'; ?>
+        <?php endif; ?>
         <section class="aw-card">
             <form class="aw-filter" method="get">
                 <label class="aw-field">نام یا شناسه مشتری <input name="q" maxlength="120" type="search" value="<?= $escape($search) ?>"></label>
@@ -156,5 +180,21 @@ require __DIR__ . '/header.php';
                 <?php $pager($profile['subscriptions'], 'subscriptions', ['person' => $personId, 'orders' => $profile['orders']['page']]); ?>
             </section>
         </div>
+        <?php if ($history !== []): ?>
+            <details class="aw-card aw-detail ms-dossier-new">
+                <summary>آخرین رویدادهای پرونده</summary>
+                <ul class="ms-assignment__history">
+                    <?php foreach ($history as $event): ?>
+                        <li><strong><?= ['created' => 'ایجاد پرونده', 'owner' => 'انتساب مالک', 'debtor' => 'انتساب بدهکار'][$event['operation']] ?? 'رویداد پرونده' ?></strong>
+                            <?php if ($event['reason'] !== ''): ?><span><?= $escape($event['reason']) ?></span><?php endif; ?>
+                            <small>اپراتور <bdi><?= $escape($event['actor_id']) ?></bdi>
+                                <?php if ($event['subscription_id'] !== null): ?> · اشتراک <bdi><?= $escape($event['subscription_id']) ?></bdi><?php endif; ?>
+                                <?php if ($event['order_id'] !== null): ?> · سفارش <bdi><?= $escape($event['order_id']) ?></bdi><?php endif; ?>
+                            </small>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+            </details>
+        <?php endif; ?>
     <?php endif; ?>
 </div></main></div></body></html>

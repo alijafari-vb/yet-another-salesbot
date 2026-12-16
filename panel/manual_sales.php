@@ -380,6 +380,9 @@ $formatKind = ManualSales::kindLabel(...);
             <?php if ($review !== null): ?><p class="aw-note"><?= $escape($review) ?></p><?php endif; ?>
             <div class="aw-filter__actions">
                 <?php if ($sub !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['subscription' => $sub['id'], 'from_order' => $order['id']])) ?>">📦 جزئیات اشتراک</a><?php endif; ?>
+                <?php if ($sub !== null && $order['state'] === 'delivered'): ?>
+                    <a class="btn btn-outline" href="<?= $escape('manual_sales_people.php?' . http_build_query(['assign' => 'debtor', 'id' => $order['id']])) ?>"><?= Icons::icon('users') ?> انتساب بدهکار</a>
+                <?php endif; ?>
                 <?php if (in_array($order['state'], ['review', 'provisioning'], true)): ?>
                     <form method="post" action="<?= $escape($url($orderHref)) ?>"><?= $csrf ?><button class="btn btn-primary" name="_action" value="verify">🔍 بررسی نتیجه از پنل</button></form>
                 <?php else: ?>
@@ -485,6 +488,7 @@ $formatKind = ManualSales::kindLabel(...);
                 <div class="aw-card__head"><h2>📦 جزئیات اشتراک</h2>
                     <div class="aw-filter__actions">
                         <a class="btn btn-primary" href="<?= $escape($url(['tab' => 'renew'] + $subscriptionHref)) ?>">🔄 تمدید اشتراک</a>
+                        <a class="btn btn-outline" href="<?= $escape('manual_sales_people.php?' . http_build_query(['assign' => 'owner', 'id' => $sub['id']])) ?>"><?= Icons::icon('users') ?> انتساب مالک</a>
                         <?php if ($link !== null): ?><a class="btn btn-outline" href="<?= $escape($url(['delivery' => '1'] + $subscriptionHref)) ?>#delivery">🔗 لینک و QR</a><?php endif; ?>
                         <a class="btn ms-danger" href="<?= $escape($url(['remove' => 'choose'] + $subscriptionHref)) ?>">🗑 حذف اشتراک</a>
                     </div>
