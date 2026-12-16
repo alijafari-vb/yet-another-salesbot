@@ -87,8 +87,9 @@ export async function home(view) {
             <a href="#/buy" class="action-tile home-shortcut-buy">
                 ${icon('cart', 'class="ico ico-xl action-icon is-green"')}
                 <span class="home-shortcut-copy">
+                    <span class="home-shortcut-eyebrow">یک اتصال تازه</span>
                     <span class="home-shortcut-title">خرید اشتراک</span>
-                    <span class="home-shortcut-description">مقایسه پلن‌ها و انتخاب اشتراک</span>
+                    <span class="home-shortcut-description">پلن مناسب خودت را انتخاب کن</span>
                 </span>
                 <span class="home-shortcut-go" aria-hidden="true">${icon('arrowLeft')}</span>
             </a>
