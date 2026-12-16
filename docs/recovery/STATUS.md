@@ -5,8 +5,8 @@
 | مرجع | [Issue #309](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) |
 | شاخه | `recovery/next`، مبنای پژوهش `982cf2369627f01ce38d8914611f33ec9371f25e` |
 | نسخه عملیاتی گزارش‌شده | بازگشت به نسخه پیش از V1. نام فایل version در مراجع Git برابر 1.3.5. SHA/درخت واقعی، schema و نسخه Rebecca نصب‌شده نامعلوم. |
-| هدف اولین نسخه | `2.0.0-alpha.1` برای گردش فروش دستی فقط در staging پس از گیت‌های مربوط. نسخه این انتشار تحقیقاتی `R0.1`، وضعیت **NOT DEPLOYED**. |
-| دامنه | [ممیزی رقبا و خط مبنا](AUDIT.md) · [۵۱ هدف و نیازهای اضافه](CAPABILITIES.md) · [ERD و انتقال داده](DATA.md) · [کاتالوگ MariaDB](schema/) · [پروتوتایپ UX](prototype/) |
+| هدف اولین نسخه | `2.0.0-alpha.1` برای گردش فروش دستی فقط در staging پس از گیت‌های مربوط. نسخه این انتشار تحقیقاتی `R0.2`، وضعیت **NOT DEPLOYED**. |
+| دامنه | [ممیزی رقبا و خط مبنا](AUDIT.md) · [۵۱ هدف و نیازهای اضافه](CAPABILITIES.md) · [ERD و انتقال داده](DATA.md) · [کاتالوگ MariaDB](schema/) · [پروتوتایپ UX](prototype/) · [آزمایش M01.1](spike/) |
 | پذیرش | پژوهش و نمونه آماده بازبینی. پذیرش محصول و release gate باز. ثبت مالی، provider و داده پروتوتایپ ساختگی و فقط حافظه نشست. |
 
 ## گزینه معماری و تصمیم
@@ -55,4 +55,10 @@
 
 از ریشه checkout، `python3 -m http.server 3000 --bind 127.0.0.1` و مسیر `/docs/recovery/prototype/` برای مشاهده محلی. برای پیش‌نمایش Cloud، فقط فایل‌های HTML/CSS/JS نمونه و فونت‌های repo را به درخت هم‌مسیر کپی و همان درخت را serve کن. [اسکرین‌شات دسکتاپ](prototype/screens/person-desktop.png) و [پرداخت موبایل](prototype/screens/checkout-mobile.png) از Chromium گرفته شده‌اند.
 
-`CHROMIUM_BIN=/usr/bin/chromium node docs/recovery/prototype/smoke.cjs` با Playwright موجود در محیط. گام اول نشست بعد: Issue #309 و SHA آخر → این فایل → آزمون نمونه و ادغام همان شاخه → بررسی فایل و schema نصب با metadata → اجرای benchmark و ادامه M01.1. نتیجه هر checkpoint شامل نسخه، تست، blocker و next step در Issue ثبت شود.
+`CHROMIUM_BIN=/usr/bin/chromium node docs/recovery/prototype/smoke.cjs` با Playwright موجود در محیط. گام اول نشست بعد: Issue #309 و SHA آخر → این فایل → آزمون نمونه و ادغام همان شاخه → بررسی فایل و schema نصب با metadata → اجرای benchmark و ادامه M01.2. نتیجه هر checkpoint شامل نسخه، تست، blocker و next step در Issue ثبت شود.
+
+### CHECKPOINT 02 · M01.1
+
+دریافت جزئی و ابطال، تکرار عین درخواست، دو writer هم‌زمان و مرز order/tenant روی schema ساختگی اثبات شد. هدف **M01.1** آماده بازبینی در fixture است. وزن پیشنهادی R0 همچنان ۶/۱۰ است. آزمون receipt جای گیت حضوری را کامل نمی‌کند. نتیجه browser دوباره‌اجرایی، rehearsal و شواهد جدید در [TESTS](TESTS.md) ثبت شده‌اند.
+
+گام بعد دقیق **M01.2**، عبور پرونده شخص و سفارش از خواندن projection واقعی Legacy در fixture مهاجرت‌یافته است. ابتدا یک dataset صریح به آزمون موجود `scripts/tests/manual-sales.php` با schema اختصاصی وصل کن. سپس اختلاف projection قبض/دریافت/ابطال را با SQL محاسبه و با `plat-033-person-order-workflow.php` در V1 تطبیق بده. سناریوی حفظ بدهکار در انتقال مالکیت، برابری مجموع، نقش اپراتور و ثبت علل و روش دریافت، عدم تغییر نتیجه بعد از replay و rollback نتایج قابل اندازه‌گیری هستند. اتصال UI رسمی به این مسیر به بازبینی مالک وابسته است. کار مستقل R0-07–10 طبق برنامه باقی است.

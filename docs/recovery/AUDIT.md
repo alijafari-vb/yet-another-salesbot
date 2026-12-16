@@ -46,6 +46,10 @@ Issue #309 دستور فعال است. سند مادر PDF، نسخه ۱.۰، ۴
 
 **مجوز**. YASB و Faoxima فایل GPLv3، AmoBot فایل MIT، Mirza فایل AGPLv3 و Rebecca فایل با متن AGPLv3 دارند. ShopVPN مجوز اختصاصی source-available با شروط شبکه، انتساب و محدودیت تجاری دارد. بررسی مسیرها برای شناخت رفتار است. نمونه UX و مدل دامنه recovery مستقل هستند. هر اقتباس سورس نیازمند بررسی مجوز همان فایل و attribution است.
 
+برای فروشگاه ShopVPN، روی هر دو درخت، `_web_main_only` درخواست tenant نماینده را در مسیر کاتالوگ و ورود وب رد می‌کند. این شاهد موضعیِ تفکیک فروشگاه اصلی از Mini App نماینده است. برای YASB باید پیش از خرید web، انتقال context از host معتبر تا tenant روی quote، payment و delivery تست شود. [پین](https://github.com/mehdirafatpanah/Shopvpn/blob/0963918c6c2fb62113d6f16a2f461a9bfb605d35/web_store/routes.py#L42) · [HEAD](https://github.com/mehdirafatpanah/Shopvpn/blob/8cf8a258cfa08893c1153a23f251cbba62655cb2/web_store/routes.py#L154)
+
+مسیریابی by-ID ربکا را در دو شاخه قابلیت `9a12b9fa143fb753ca1a2fb15c32606c396c2c9f` و `f23b634abe21a1bda577e6d5eb2f9d564f7839c0` تأیید کردم. handler شناسه عددی مثبت را به `UserTarget{ID}` تبدیل می‌کند. این مسیر در master مقایسه‌شده ثبت نیست؛ معلوم نیست کدام قرارداد روی محیط مالک نصب شده است. این اختلاف در staging به‌عنوان قابلیت قابل سنجش driver ثبت شود. [مسیریابی شاخه اختصاصی](https://github.com/alijafari-vb/Rebecca/blob/9a12b9fa143fb753ca1a2fb15c32606c396c2c9f/internal/app/api/routes.go#L233) · [handler](https://github.com/alijafari-vb/Rebecca/blob/9a12b9fa143fb753ca1a2fb15c32606c396c2c9f/internal/app/api/users.go#L173)
+
 ## ایده‌های تکمیلی و اولویت
 
 | ایده | ارزش و شاهد موفقیت | هزینه/پیش‌نیاز |
