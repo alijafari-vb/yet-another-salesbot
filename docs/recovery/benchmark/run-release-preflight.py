@@ -10,11 +10,10 @@ import secrets
 import socket
 import struct
 import subprocess
-import tarfile
 import tempfile
 import time
 
-from run import SYSTEM_SCHEMAS, mysql, prepare_config, run, schema
+from run import SYSTEM_SCHEMAS, archive_checkout, mysql, prepare_config, run, schema
 
 
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
@@ -23,11 +22,7 @@ LOGIN_TITLE = "ورود به پنل مدیریت"
 
 
 def archive(repo, revision, target):
-    with tempfile.TemporaryFile() as output:
-        subprocess.run(["git", "-C", str(repo), "archive", revision], stdout=output, check=True, timeout=30)
-        output.seek(0)
-        with tarfile.open(fileobj=output, mode="r:") as content:
-            content.extractall(target, filter="data")
+    archive_checkout(repo, revision, target)
     prepare_config(target)
 
 

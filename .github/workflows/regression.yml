@@ -123,9 +123,9 @@ jobs:
           php-version: '8.3'
           extensions: *php-test-extensions
           coverage: none
-      - name: Fetch the pinned baseline
+      - name: Fetch the pinned baseline and receipt rollback revision
         run: |
-          git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e
+          git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d
       - name: Verify the exact candidate through install, upgrade and replay
         env:
           MYSQL_PWD: ci-local-password
@@ -136,10 +136,21 @@ jobs:
           printf '### Alpha installation preflight\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
           tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the exact candidate through receipt snapshot and recovery
+        env:
+          MYSQL_PWD: ci-local-password
+        run: |
+          evidence="$RUNNER_TEMP/yasb-receipt-recovery.json"
+          python3 docs/recovery/benchmark/run-receipt-recovery.py --repo "$PWD" > "$evidence"
+          printf '### Alpha receipt recovery rehearsal\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yasb-release-preflight
-          path: ${{ runner.temp }}/yasb-release-preflight.json
+          path: |
+            ${{ runner.temp }}/yasb-release-preflight.json
+            ${{ runner.temp }}/yasb-receipt-recovery.json
 
   miniapp:
     runs-on: ubuntu-latest

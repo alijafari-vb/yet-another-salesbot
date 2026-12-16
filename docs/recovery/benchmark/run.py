@@ -32,9 +32,21 @@ def run(command, **kwargs):
     return subprocess.run(command, check=True, text=True, capture_output=True, timeout=120, **kwargs).stdout
 
 
-def mysql(statement):
+def mysql_command():
     client = shutil.which("mariadb") or "mysql"
-    return run([client, "--host=127.0.0.1", "--batch", "--skip-column-names", "--user=root", "-e", statement]).strip()
+    return [client, "--host=127.0.0.1", "--batch", "--skip-column-names", "--user=root"]
+
+
+def mysql(statement):
+    return run([*mysql_command(), "-e", statement]).strip()
+
+
+def archive_checkout(repo, revision, target, *paths):
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(["git", "-C", str(repo), "archive", revision, *paths], stdout=output, check=True, timeout=30)
+        output.seek(0)
+        with tarfile.open(fileobj=output, mode="r:") as content:
+            content.extractall(target, filter="data")
 
 
 @contextlib.contextmanager

@@ -50,7 +50,7 @@ $measure = static function () use ($pdo, $verify, $order, $debtor, $subscription
     $service = ManualSales::subscription($pdo, $subscription);
     $day = date('Y-m-d', (int) $sale['created_at']);
     $report = static fn (string $mode): int => (int) PanelReport::load($pdo, PanelReport::filters([
-        'tab' => 'manual_sales', 'manual_view' => $mode, 'period' => 'custom', 'from' => $day, 'to' => $day,
+        'tab' => 'manual_sales', 'manual_view' => $mode, 'period' => 'custom', 'from' => $day, 'to' => date('Y-m-d'),
     ]))['all']['net'];
     $collected = ManualSales::collected($sale);
     $outstanding = (int) $sale['amount'] - $collected + 55000;
@@ -110,6 +110,12 @@ $verify($summary['pages'] === 3 && $summary['blocked_total'] === 1
     'The complete audit did not preserve the synthetic snapshot totals.');
 $old = (string) getenv('YASB_REHEARSAL_OLD_GENERATION');
 $verify(preg_match('/\A[a-f0-9]{32}\z/', $old) === 1, 'Provide the discarded synthetic generation.');
+try {
+    Receipts::receive($pdo, $order, '101', str_repeat('5', 32), 3, 40000, 'cash', 'Fixture paused form', $old);
+    throw new RuntimeException('A receipt was accepted while the restored writer was paused.');
+} catch (InvalidArgumentException $expected) {
+    $verify($measure() === $before, 'Rejected paused write changed the snapshot.');
+}
 Control::setAccepting($pdo, true);
 $fresh = Control::generation($pdo);
 $verify(is_string($fresh) && $fresh !== $old, 'Restore must issue a new generation.');
@@ -124,5 +130,5 @@ $submit = static fn (): bool => Receipts::receive($pdo, $order, '101', str_repea
 $verify($submit() && !$submit(), 'The post-restore request should take effect once.');
 $after = $measure();
 $verify($after['order_revision'] === 4 && $after['collected'] === 340000, 'Expected exactly one new receipt.');
-$emit(['snapshot' => $before, 'audit' => $summary, 'stale_form_rejected' => true, 'replay_effects' => 1,
+$emit(['snapshot' => $before, 'audit' => $summary, 'paused_write_rejected' => true, 'stale_form_rejected' => true, 'replay_effects' => 1,
     'after' => $after]);
