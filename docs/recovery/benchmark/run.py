@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import statistics
 import subprocess
@@ -32,7 +33,8 @@ def run(command, **kwargs):
 
 
 def mysql(statement):
-    return run(["mariadb", "--host=127.0.0.1", "--batch", "--skip-column-names", "--user=root", "-e", statement]).strip()
+    client = shutil.which("mariadb") or "mysql"
+    return run([client, "--host=127.0.0.1", "--batch", "--skip-column-names", "--user=root", "-e", statement]).strip()
 
 
 @contextlib.contextmanager

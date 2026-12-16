@@ -14,7 +14,7 @@ jobs:
       matrix:
         php: ['8.2', '8.4']
     services:
-      mariadb:
+      mariadb: &mariadb-fixture
         # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
         image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
         env:
@@ -108,6 +108,34 @@ jobs:
           MYSQL_PWD: ci-local-password
         shell: bash
         run: *php-fixture-regressions
+
+  release-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mariadb: *mariadb-fixture
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: *php-test-extensions
+          coverage: none
+      - name: Prepare the baseline and PHP-FPM client
+        run: |
+          git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php8.3-fpm libfcgi-bin
+      - name: Verify the exact candidate through install, upgrade and replay
+        env:
+          MYSQL_PWD: ci-local-password
+        run: python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" > "$RUNNER_TEMP/yasb-release-preflight.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yasb-release-preflight
+          path: ${{ runner.temp }}/yasb-release-preflight.json
 
   miniapp:
     runs-on: ubuntu-latest
