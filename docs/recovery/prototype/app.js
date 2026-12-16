@@ -55,7 +55,7 @@ function personView() {
     <div class="actions"><button type="button" class="primary" data-action="sale">ثبت فروش دستی</button>
     <button type="button" class="secondary" data-action="receipt">ثبت دریافت</button></div>
   </section>
-  <dl class="hero">${metric('مانده کل', debt, 'تومان')}${metric('دریافت‌شده', receiptsTotal, 'تومان')}${metric('سفارش باز', orders.filter(due).length, 'سفارش')}</dl>
+  <dl class="hero">${metric('مانده بدهی مشتری', debt, 'تومان')}${metric('دریافت‌شده', receiptsTotal, 'تومان')}${metric('سفارش باز', orders.filter(due).length, 'سفارش')}</dl>
   <div class="grid">
     <section class="card"><div class="line card-head"><h2>سفارش‌ها</h2><span class="meta">مبالغ به تومان</span></div>${orderTable(orders)}</section>
     <div>
@@ -154,13 +154,17 @@ function notify(message) {
 function showDialog(kind, trigger) {
   const fields = document.querySelector('#fields');
   const serviceOptions = Object.entries(services).map(([key, service]) => `<option value="${key}">${service.name}</option>`).join('');
-  const orderOptions = orders.filter(due).map((order) => `<option value="${order.id}">${order.id} · ${amount(due(order))} مانده</option>`).join('');
+  const orderOptions = orders.filter(due).map((order) => `<option value="${order.id}">${order.label} · ${order.id}</option>`).join('');
   const views = {
     sale: ['ثبت فروش دستی', 'ثبت سفارش', `<label class="field">اشتراک <select name="service">${serviceOptions}</select></label>
       <label class="field">مبلغ توافق‌شده به تومان <input name="amount" type="number" inputmode="numeric" min="1" max="1000000000" step="1" required></label>`],
     receipt: ['ثبت دریافت', 'ثبت دریافت', `<div class="field"><label for="receipt-order">سفارش</label> <select id="receipt-order" name="order" required>${orderOptions || '<option value="">سفارش بازی وجود ندارد</option>'}</select></div>
       <label class="field">مبلغ به تومان <input name="amount" type="number" inputmode="numeric" min="1" step="1" required></label>
-      <label class="field">روش دریافت <select name="method"><option>واریز بانکی</option><option>نقدی</option></select></label>`],
+      <label class="field">روش دریافت <select name="method"><option>واریز بانکی</option><option>نقدی</option></select></label>
+      <dl class="receipt-preview" aria-live="polite">
+        <div><dt>مانده فعلی سفارش</dt><dd id="receipt-balance"></dd></div>
+        <div><dt>مانده پس از دریافت</dt><dd id="receipt-result"></dd></div>
+      </dl>`],
     reverse: ['ابطال دریافت', 'تأیید ابطال', '<p class="note">مانده سفارش به اندازه این دریافت افزایش می‌یابد و سابقه ابطال در پرونده می‌ماند.</p>'],
     renewal: ['پیش‌نمایش تمدید', 'ثبت درخواست آزمایشی', `<p class="note">تمدید ۳۰ روزه برای ${services[selected].name} · ${amount(420000)}. اعمال تمدید به تأیید پرداخت و تحویل وابسته است.</p>`],
   };
@@ -169,13 +173,25 @@ function showDialog(kind, trigger) {
   opener = trigger;
   document.querySelector('#dialog-title').textContent = title;
   document.querySelector('#submit-label').textContent = button;
+  document.querySelector('#submit-label').disabled = kind === 'receipt' && !orderOptions;
   document.querySelector('#form-error').textContent = '';
   fields.innerHTML = html;
+  if (kind === 'receipt') refreshReceiptPreview();
   dialog.showModal();
 }
 
 function selectedOrder(id) {
   return orders.find((order) => order.id === id);
+}
+
+function refreshReceiptPreview() {
+  const order = selectedOrder(form.elements.order.value);
+  const entered = form.elements.amount.valueAsNumber;
+  const balance = order ? due(order) : null;
+  document.querySelector('#receipt-balance').textContent = balance === null ? '—' : amount(balance);
+  document.querySelector('#receipt-result').textContent = balance !== null && Number.isInteger(entered) && entered > 0 && entered <= balance
+    ? amount(balance - entered)
+    : '—';
 }
 
 function applyAction(data) {
@@ -186,7 +202,7 @@ function applyAction(data) {
   }
   if (action === 'receipt') {
     const order = selectedOrder(data.get('order'));
-    if (!order || value <= 0 || value > due(order)) return '';
+    if (!order || !Number.isInteger(value) || value <= 0 || value > due(order)) return '';
     order.received += value;
     receipts.unshift({ id: receipts.length + 1, order, value, method: data.get('method'), reversed: false });
     return 'دریافت آزمایشی ثبت شد.';
@@ -204,6 +220,12 @@ function applyAction(data) {
   }
   return 'درخواست آزمایشی تمدید ثبت شد.';
 }
+
+form.addEventListener('input', () => {
+  if (action !== 'receipt') return;
+  document.querySelector('#form-error').textContent = '';
+  refreshReceiptPreview();
+});
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();

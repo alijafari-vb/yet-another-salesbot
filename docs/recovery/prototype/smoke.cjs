@@ -24,10 +24,16 @@ async function main() {
     const openReceipt = () => page.getByRole('button', { name: 'ثبت دریافت', exact: true }).click();
     await openReceipt();
     await page.getByLabel('سفارش', { exact: true }).selectOption('YS-1042');
+    assert.match(await page.locator('#receipt-balance').innerText(), /۲۸۰٬۰۰۰/);
     await page.getByLabel('مبلغ به تومان', { exact: true }).fill('281000');
+    assert.equal(await page.locator('#receipt-result').innerText(), '—');
     await page.getByRole('dialog').getByRole('button', { name: 'ثبت دریافت', exact: true }).click();
     assert.match(await page.getByRole('alert').innerText(), /حداکثر برابر مانده/);
     await page.getByLabel('مبلغ به تومان', { exact: true }).fill('80000');
+    assert.match(await page.locator('#receipt-result').innerText(), /۲۰۰٬۰۰۰/);
+    if (process.env.YASB_SCREENSHOTS) {
+      await page.getByRole('dialog').screenshot({ path: process.env.YASB_SCREENSHOTS + '/receipt-preview.png' });
+    }
     await page.getByRole('dialog').getByRole('button', { name: 'ثبت دریافت', exact: true }).click();
     assert.match(await page.locator('main dl').innerText(), /۵۲۰٬۰۰۰/);
     assert.match(await page.locator('main dl').innerText(), /۱٬۰۰۰٬۰۰۰/);

@@ -29,3 +29,9 @@
 - `php scripts/tests/manual-sales.php` روی PHP 8.2.35/MariaDB 11.4 در schema خالی اختصاصی، suite موجود را همراه با M01.2 اجرا می‌کند. مسیرهای `ManualSales::install`، `listing`، `subscription` و `history` مرجع تطبیق مستقل مانده و دریافت هستند. مبلغ خارج از محدوده، علامت paid بدون رسید، انتساب اشتباه و تغییر نقشه بدهکار رد شدند. ترتیب رویدادهای اصلاح مبلغ، receipt actor، timestamp و reason حفظ شدند. انتقال و rollback مالکیت، یک دریافت جزئی با روش و علت، رد support، replay، ابطال و rollback کل batch در suite پوشش دارند.
 - `php docs/recovery/spike/smoke.php` روی schema خالی loopback پاس شد. هم‌زمانی دو نویسنده، idempotency، مبلغ نامعتبر و جداسازی tenant دوباره بررسی شدند.
 - `php scripts/tests/plat-033-person-order-workflow.php` روی V1 پین‌شده `ff3021e9` با schema اختصاصیِ همان fixture پاس شد. شاهد مستقل نقش و CSRF، تفکیک صاحب اشتراک و بدهکار و حفظ صورت‌حساب Legacy است.
+
+## شواهد R0.4 · R0-09
+
+`python3 docs/recovery/benchmark/run.py --repo /app --dependencies /bench --samples 20` در شبکهٔ جدا با PHP 8.2.35/MariaDB 11.4.14 PASS. CORE-054 در ۲۰ اجرای ثبت‌شده روی هر SHA و یک warmup، همه assertionهای دفتر کیف پول، خرید، تمدید و تحویل بازیابی را پاس کرد. پذیرش و replay webhook واقعی Rialit در PHP مستقیم روی هر دو SHA و Slim/Laravel روی integration بررسی و ردیف‌های صف با payload مصنوعی تطبیق داده شدند. [روش و اعداد](benchmark/README.md) · [داده JSON](benchmark/result.json)
+
+Playwright نمونهٔ پرونده مشتری همان suite اصلی را با دو assertion جدید برای مانده قبل از دریافت و بعد از دریافت پاس کرد. پیش‌نمایش با مبلغ بیش از مانده، نتیجهٔ قابل ثبت نشان نمی‌دهد. [نمونه پنجره دریافت](prototype/screens/receipt-preview.png)
