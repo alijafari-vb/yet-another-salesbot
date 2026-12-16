@@ -81,7 +81,7 @@ final class Recovery
             if ($token === '') {
                 $created = \Faoxima\Payments\Gateways\Rialit\Client::createPayment($runtimePdo, $orderId, $expectedAmount, $expectedPayer);
                 if (empty($created['success']) || !\Faoxima\Payments\Gateways\Rialit\PaymentOrders::storePayment($runtimePdo, $orderId, $created)) {
-                    return ['state' => 'retry', 'reason' => 'creation_recovery_failed'];
+                    return ['state' => 'retry', 'reason' => !empty($created['rate_limited']) ? 'rate_limit_exceeded' : 'creation_recovery_failed'];
                 }
                 $token = (string) $created['token'];
             }

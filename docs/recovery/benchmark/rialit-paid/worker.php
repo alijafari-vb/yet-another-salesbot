@@ -6,6 +6,7 @@ namespace Faoxima\Services\Fulfillment {
     }
 }
 namespace {
+    use Faoxima\Payments\Gateways\Rialit\RateLimit;
     use Faoxima\Payments\Gateways\Rialit\WebhookQueue;
 
     require __DIR__ . '/config.php';
@@ -44,6 +45,45 @@ namespace {
     };
     $query = $pdo->prepare("INSERT INTO Payment_report (id_user,id_order,time,price,Payment_Method,payment_Status,id_invoice,rialit_token,rialit_payer_id)
         VALUES ('101',?,?,60000,'rialit','Unpaid','wallet',?,101)");
+    if (($argv[1] ?? '') === '--backlog') {
+        $enqueue = static function (int $number) use ($query, $ingress): void {
+            $order = 'bench-order-' . $number;
+            $token = 'Fixture' . $number;
+            $query->execute([$order, time(), $token]);
+            $ingress(['event_id' => 'event-' . $number, 'type' => 'payment.paid', 'data' => ['id' => $token, 'order_id' => $order]]);
+        };
+        for ($number = 1; $number <= 20; ++$number) {
+            $enqueue($number);
+        }
+        $batch = $sample(fn () => WebhookQueue::processWebhookEvents($pdo, $setting, 20));
+        $ledger = $pdo->query('SELECT COUNT(*) AS credits, COUNT(DISTINCT id_order) AS distinct_orders, SUM(amount) AS total FROM wallet_ledger')->fetch(PDO::FETCH_ASSOC);
+        $balance = (int) $pdo->query("SELECT Balance FROM user WHERE id = '101'")->fetchColumn();
+        $eventAttempts = (int) $pdo->query('SELECT SUM(attempts) FROM rialit_webhook_event')->fetchColumn();
+        $notifications = count($benchmarkMessages);
+        echo json_encode(compact('batch', 'ledger', 'balance', 'eventAttempts', 'notifications'), JSON_THROW_ON_ERROR), PHP_EOL;
+        if ($batch['result']['completed'] !== 20 || $eventAttempts !== 0 || (int) $ledger['credits'] !== 20
+            || (int) $ledger['distinct_orders'] !== 20 || (int) $ledger['total'] !== 1200000 || $balance !== 1200000 || $notifications !== 20) {
+            throw new RuntimeException('An immediately eligible batch must settle each payment once without spending attempts on quota waits');
+        }
+
+        $enqueue(21);
+        $enqueue(22);
+        $pdo->exec("UPDATE rialit_webhook_event SET attempts = 11, state = 'retry' WHERE event_id = 'event-21'");
+        $pdo->exec("UPDATE Payment_report SET rialit_created_at = UNIX_TIMESTAMP() WHERE id_order IN ('bench-order-21','bench-order-22')");
+        $openEvents = static fn (): array => $pdo->query("SELECT * FROM rialit_webhook_event WHERE event_id IN ('event-21','event-22') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+        $before = $openEvents();
+        RateLimit::rateLimitBlock('read', 60);
+        $blockedWebhook = $sample(fn () => WebhookQueue::processWebhookEvents($pdo, $setting, 20));
+        $blockedPoll = $sample(fn () => WebhookQueue::processPendingOrders($pdo, $setting, 20));
+        $stamped = (int) $pdo->query("SELECT COUNT(*) FROM Payment_report WHERE rialit_last_checked_at IS NOT NULL AND id_order IN ('bench-order-21','bench-order-22')")->fetchColumn();
+        echo json_encode(compact('blockedWebhook', 'blockedPoll', 'stamped'), JSON_THROW_ON_ERROR), PHP_EOL;
+        if ($blockedWebhook['result']['deferred'] !== 1 || $blockedWebhook['result']['processed'] !== 0
+            || $blockedPoll['result']['deferred'] !== 1 || $blockedPoll['result']['checked'] !== 0
+            || $before !== $openEvents() || $stamped !== 0 || count($benchmarkMessages) !== 20) {
+            throw new RuntimeException('A persistent quota block must preserve queue state, attempt counts and poll eligibility');
+        }
+        return;
+    }
     for ($i = 0; $i <= (int) ($argv[1] ?? 0); ++$i) {
         $order = 'bench-order-' . $i;
         $token = 'Fixture' . $i;

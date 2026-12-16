@@ -2,6 +2,7 @@
 
 namespace Faoxima\Payments\Gateways\Rialit;
 
+use Faoxima\Cron\Runtime\CronRuntime;
 use PDO;
 use Throwable;
 
@@ -70,7 +71,7 @@ final class WebhookQueue
     public static function processWebhookEvents($runtimePdo, $runtimeSetting, $limit = 20): array
     {
         $pdo = $runtimePdo;
-        $stats = ['processed' => 0, 'completed' => 0, 'retry' => 0, 'failed' => 0];
+        $stats = ['processed' => 0, 'completed' => 0, 'retry' => 0, 'failed' => 0, 'deferred' => 0];
         if (!($pdo instanceof PDO) || !\Faoxima\Payments\Gateways\Rialit\BotRuntime::rialitEnsureWebhookSchema($pdo)) {
             return $stats;
         }
@@ -79,7 +80,7 @@ final class WebhookQueue
         $now = time();
         try {
             $stmt = $pdo->prepare(
-                "SELECT * FROM rialit_webhook_event
+                "SELECT event_id, event_type, order_id, token, attempts FROM rialit_webhook_event
                   WHERE state IN ('pending','retry')
                     AND EXISTS (SELECT 1 FROM Payment_report WHERE Payment_report.id_order = rialit_webhook_event.order_id AND $rxPaymentWindow)
                     AND next_attempt_at <= ?
@@ -96,12 +97,12 @@ final class WebhookQueue
             if (method_exists(\Faoxima\Cron\Runtime\CronRuntime::class, 'rx_cron_time_up') && \Faoxima\Cron\Runtime\CronRuntime::rx_cron_time_up()) {
                 break;
             }
-            $stats['processed']++;
             $eventId = (string) ($row['event_id'] ?? '');
             $orderId = trim((string) ($row['order_id'] ?? ''));
             $token = trim((string) ($row['token'] ?? ''));
             $attempts = (int) ($row['attempts'] ?? 0);
             if ($orderId === '' || $token === '') {
+                $stats['processed']++;
                 try {
                     $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', last_error = ?, processed_at = ? WHERE event_id = ?")
                         ->execute(['missing_payment_reference', time(), $eventId]);
@@ -110,7 +111,13 @@ final class WebhookQueue
                 $stats['failed']++;
                 continue;
             }
-            $result = \Faoxima\Payments\Gateways\Rialit\Recovery::verifyPayment($runtimePdo, $runtimeSetting, $orderId, ['source' => 'webhook', 'token' => $token]);
+            $result = self::verifyQueuedPayment($pdo, $runtimeSetting, $orderId, ['source' => 'webhook', 'token' => $token]);
+            if (($result['reason'] ?? '') === 'rate_limit_exceeded') {
+                // Keep the entire remainder eligible for the next run without spending retry attempts.
+                $stats['deferred']++;
+                break;
+            }
+            $stats['processed']++;
             $state = (string) ($result['state'] ?? 'error');
             if ((string) ($row['event_type'] ?? '') === 'payment.paid' && in_array($state, ['pending','expired','cancelled'], true)) {
                 $state = 'retry';
@@ -166,7 +173,7 @@ final class WebhookQueue
     public static function processPendingOrders($runtimePdo, $runtimeSetting, $limit = 20): array
     {
         $pdo = $runtimePdo;
-        $stats = ['checked' => 0, 'paid' => 0, 'retry' => 0];
+        $stats = ['checked' => 0, 'paid' => 0, 'retry' => 0, 'deferred' => 0];
         if (!($pdo instanceof PDO)) {
             return $stats;
         }
@@ -209,9 +216,13 @@ final class WebhookQueue
             if ($orderId === '') {
                 continue;
             }
+            $result = self::verifyQueuedPayment($pdo, $runtimeSetting, $orderId, ['source' => 'poll']);
+            if (($result['reason'] ?? '') === 'rate_limit_exceeded') {
+                $stats['deferred']++;
+                break;
+            }
             $stats['checked']++;
-            \Faoxima\Payments\Gateways\Rialit\PaymentOrders::updateColumns($runtimePdo, $orderId, ['rialit_last_checked_at' => time()], false);
-            $result = \Faoxima\Payments\Gateways\Rialit\Recovery::verifyPayment($runtimePdo, $runtimeSetting, $orderId, ['source' => 'poll']);
+            PaymentOrders::updateColumns($pdo, $orderId, ['rialit_last_checked_at' => time()]);
             $state = (string) ($result['state'] ?? '');
             if ($state === 'paid') {
                 $stats['paid']++;
@@ -220,6 +231,24 @@ final class WebhookQueue
             }
         }
         return $stats;
+    }
+
+    private static function verifyQueuedPayment(PDO $pdo, $setting, string $orderId, array $options): array
+    {
+        $result = Recovery::verifyPayment($pdo, $setting, $orderId, $options);
+        if (($result['reason'] ?? '') !== 'rate_limit_exceeded') {
+            return $result;
+        }
+
+        // Verification has released the order lock. Wait once for a fresh quota window.
+        $waitMs = max(RateLimit::rateLimitLimits('read')[1], RateLimit::rateLimitLimits('send')[1]);
+        if (CronRuntime::rx_cron_deadline() - microtime(true) > $waitMs / 1000) {
+            usleep($waitMs * 1000);
+            if (!CronRuntime::rx_cron_time_up()) {
+                return Recovery::verifyPayment($pdo, $setting, $orderId, $options);
+            }
+        }
+        return $result;
     }
 
     public static function recoverPaidOrders($runtimePdo, $limit = 10): int

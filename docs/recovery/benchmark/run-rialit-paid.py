@@ -77,7 +77,7 @@ def php_server(root, log_file, env, server_args):
                 process.wait()
 
 
-def measure(repo, revision, count):
+def measure(repo, revision, count, backlog=False):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a dedicated MariaDB containing only the system schemas")
 
@@ -119,18 +119,20 @@ def measure(repo, revision, count):
                 assert_ingress_contract(ingress_port)
                 env["YASB_BENCH_INGRESS_PORT"] = str(ingress_port)
                 try:
-                    output = run(["php", "-d", "display_errors=stderr", "worker.php", str(count)], cwd=root, env=env)
+                    arguments = ["--backlog"] if backlog else [str(count)]
+                    output = run(["php", "-d", "display_errors=stderr", "worker.php", *arguments], cwd=root, env=env)
                 except subprocess.CalledProcessError as error:
-                    raise RuntimeError(error.stderr[-2000:] + (work / "ingress.log").read_text()[-1400:]) from error
+                    raise RuntimeError(error.stdout[-2000:] + error.stderr[-2000:] + (work / "ingress.log").read_text()[-1400:]) from error
 
         samples = [json.loads(line) for line in output.splitlines()]
+        environment = {"revision": revision, "php": run(["php", "-r", "echo PHP_VERSION;"]), "database": mysql("SELECT VERSION()")}
+        if backlog:
+            return environment | {"backlog": samples}
         if len(samples) != count:
             raise RuntimeError(f"Expected {count} measured runs after warmup, got {len(samples)}")
         return {
-            "revision": revision,
+            **environment,
             "samples": count,
-            "php": run(["php", "-r", "echo PHP_VERSION;"]),
-            "database": mysql("SELECT VERSION()"),
             "phases": {phase: {kind: summary([item[phase][kind] for item in samples]) for kind in ("ms", "sql")}
                        for phase in samples[0]},
         }
@@ -141,10 +143,11 @@ if __name__ == "__main__":
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--backlog", action="store_true", help="exercise a full worker batch and a persistent quota block")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
     repo = args.repo.resolve()
     revision = run(["git", "-c", f"safe.directory={repo}", "-C", str(repo), "rev-parse",
                     "--verify", "--end-of-options", args.ref + "^{commit}"]).strip()
-    print(json.dumps(measure(repo, revision, args.samples), indent=2))
+    print(json.dumps(measure(repo, revision, args.samples, args.backlog), indent=2))
