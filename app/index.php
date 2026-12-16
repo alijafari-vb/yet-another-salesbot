@@ -130,6 +130,7 @@ $config = [
     'assetPrefix' => $assetPrefix,
     'version'     => $version,
     'qrEnabled'   => $qrEnabled,
+    'customerIdentityEnabled' => getenv('FAOXIMA_CUSTOMER_IDENTITY_STAGING') === '1',
     'forceDark'   => ($brandMode === 'dark'),
     'brand'       => [
         'name'            => $brandName,

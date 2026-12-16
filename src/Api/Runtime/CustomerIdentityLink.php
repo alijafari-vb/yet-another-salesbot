@@ -14,6 +14,8 @@ use RuntimeException;
 
 final class CustomerIdentityLink
 {
+    public const START_PREFIX = 'identity_';
+
     public function __construct(
         private readonly PDO $pdo,
         private readonly string $webIssuer,
@@ -40,7 +42,36 @@ final class CustomerIdentityLink
         return $challenge;
     }
 
+    public static function matchCode(string $challenge): string
+    {
+        return strtoupper(substr($challenge, -6));
+    }
+
+    public function reviewTelegramRequest(string $initData): array
+    {
+        [$challenge, $telegramId] = $this->telegramRequest($initData);
+        $query = $this->pdo->prepare('SELECT confirmed FROM customer_identity_request
+            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND expected_user_id = ? AND expires_at > ?');
+        $query->execute([hash('sha256', $challenge), $this->webIssuer, $telegramId, time()]);
+        $confirmed = $query->fetchColumn();
+        if ($confirmed === false) {
+            throw new DomainException('Link request is invalid or expired.');
+        }
+        return ['matchCode' => self::matchCode($challenge), 'confirmed' => (int) $confirmed === 1];
+    }
+
     public function confirmFromTelegram(string $initData): void
+    {
+        [$challenge, $telegramId] = $this->telegramRequest($initData);
+        $confirm = $this->pdo->prepare('UPDATE customer_identity_request SET confirmed = 1
+            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND expected_user_id = ? AND expires_at > ? AND confirmed = 0');
+        $confirm->execute([hash('sha256', $challenge), $this->webIssuer, $telegramId, time()]);
+        if ($confirm->rowCount() !== 1) {
+            throw new DomainException('Link request is invalid, expired or already confirmed.');
+        }
+    }
+
+    private function telegramRequest(string $initData): array
     {
         parse_str($initData, $fields);
         try {
@@ -49,19 +80,16 @@ final class CustomerIdentityLink
             throw new DomainException('Invalid Telegram confirmation.', 0, $e);
         }
 
-        $challenge = $fields['start_param'] ?? null;
+        $startParam = $fields['start_param'] ?? null;
         $telegramId = $telegramUser['id'];
-        if (!is_string($challenge) || preg_match('/\A[0-9a-f]{48}\z/', $challenge) !== 1
+        if (is_string($startParam) && str_starts_with($startParam, self::START_PREFIX)) {
+            $startParam = substr($startParam, strlen(self::START_PREFIX));
+        }
+        if (!is_string($startParam) || preg_match('/\A[0-9a-f]{48}\z/', $startParam) !== 1
             || !is_int($telegramId) || $telegramId <= 0) {
             throw new DomainException('Invalid Telegram confirmation.');
         }
-
-        $confirm = $this->pdo->prepare('UPDATE customer_identity_request SET confirmed = 1
-            WHERE challenge_hash = UNHEX(?) AND issuer = ? AND expected_user_id = ? AND expires_at > ? AND confirmed = 0');
-        $confirm->execute([hash('sha256', $challenge), $this->webIssuer, (string) $telegramId, time()]);
-        if ($confirm->rowCount() !== 1) {
-            throw new DomainException('Link request is invalid, expired or already confirmed.');
-        }
+        return [$startParam, (string) $telegramId];
     }
 
     public function redeem(string $verifiedWebSubject, string $browserBinding, string $challenge): string

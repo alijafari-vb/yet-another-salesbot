@@ -5003,3 +5003,72 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .subscription-metrics dt { font-size:.72rem; }
 .subscription-metrics dd { margin:.25rem 0 0; font-size:.88rem; font-weight:600; overflow-wrap:anywhere; }
 .service-preview-head h2 { overflow-wrap:anywhere; }
+.app-shell--identity {
+    padding-block: max(16px, var(--tg-safe-area-top)) max(16px, var(--tg-safe-area-bottom));
+}
+.app-shell--identity .view { justify-content: center; }
+.app-shell--identity .tabbar { display: none; }
+
+.identity-link {
+    align-self: center;
+    width: min(100%, 460px);
+}
+.identity-link h1 {
+    margin: 14px 0 8px;
+    font-size: clamp(20px, 5vw, 27px);
+    line-height: 1.5;
+}
+.identity-link h1:focus { outline: none; }
+.identity-link__icon {
+    display: grid;
+    place-items: center;
+    inline-size: 46px;
+    block-size: 46px;
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+    color: var(--accent-bright);
+}
+[data-theme="light"] .identity-link__icon { color: var(--accent-ink); }
+.identity-link__message {
+    margin: 0;
+    color: var(--text-muted);
+    line-height: 1.9;
+}
+.identity-link__details {
+    margin: 18px 0 0;
+    padding: 2px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+}
+.identity-link__details > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding-block: 10px;
+}
+.identity-link__details > div + div { border-block-start: 1px solid var(--border); }
+.identity-link__details dt { color: var(--text-muted); }
+.identity-link__details dd {
+    min-width: 0;
+    margin: 0;
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+.identity-link__code { letter-spacing: 0.1em; font-weight: 700; }
+.identity-link__actions {
+    display: grid;
+    gap: 8px;
+    margin-block-start: 20px;
+}
+.identity-link__actions .btn { min-height: 48px; justify-content: center; }
+.identity-link__actions .btn-primary {
+    background: #6647db;
+    background: oklch(from var(--accent) min(l, 0.50) c h);
+    color: #fff;
+}
+.identity-link__actions .btn:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+[data-theme="light"] .identity-link__actions .btn:focus-visible { outline-color: var(--accent-ink); }
+.identity-link [hidden] { display: none; }

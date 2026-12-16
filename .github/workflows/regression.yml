@@ -171,6 +171,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/tests/miniapp-subscriptions.cjs
+      - run: node scripts/tests/miniapp-identity.cjs

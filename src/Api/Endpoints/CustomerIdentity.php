@@ -42,6 +42,13 @@ final class CustomerIdentity
             if (!is_string($action)) {
                 throw new InvalidArgumentException('A customer identity action is required.');
             }
+            if ($action === 'review') {
+                if (!is_string($input['initData'] ?? null)) {
+                    throw new InvalidArgumentException('Telegram confirmation data is required.');
+                }
+                self::respond(200, $link->reviewTelegramRequest($input['initData']));
+                return;
+            }
             if ($action === 'confirm') {
                 if (($input['approved'] ?? null) !== true || !is_string($input['initData'] ?? null)) {
                     throw new InvalidArgumentException('Explicit approval is required.');
@@ -91,7 +98,9 @@ final class CustomerIdentity
                 if (!is_int($input['telegramId'] ?? null)) {
                     throw new InvalidArgumentException('A Telegram customer is required.');
                 }
-                self::respond(201, ['challenge' => $link->begin($subject, $binding, $input['telegramId'])]);
+                $challenge = $link->begin($subject, $binding, $input['telegramId']);
+                self::respond(201, ['challenge' => $challenge, 'startParam' => CustomerIdentityLink::START_PREFIX . $challenge,
+                    'matchCode' => CustomerIdentityLink::matchCode($challenge)]);
                 break;
             case 'redeem':
                 if (!is_string($input['challenge'] ?? null)) {

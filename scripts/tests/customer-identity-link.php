@@ -157,9 +157,15 @@ try {
     check($browserA->cookie !== null && $otherBrowserA->cookie !== null && $browserA->cookie !== $otherBrowserA->cookie,
         'Same web principal must have independent browser sessions');
 
-    $challengeA = $browserA->post('begin', ['telegramId' => $telegramA], 201)['challenge'];
+    $startA = $browserA->post('begin', ['telegramId' => $telegramA], 201);
+    $challengeA = $startA['challenge'];
+    check($startA['startParam'] === 'identity_' . $challengeA && $startA['matchCode'] === strtoupper(substr($challengeA, -6)),
+        'The browser must receive both the signed launch parameter and the matching code');
     $tryA = ['challenge' => $challengeA];
-    $proofA = ['initData' => signedConfirmation($telegramA, $challengeA, $botToken)];
+    $proofA = ['initData' => signedConfirmation($telegramA, $startA['startParam'], $botToken)];
+    check($webview->post('review', $proofA, 200) === ['matchCode' => $startA['matchCode'], 'confirmed' => false],
+        'A valid signed launch must show its matching code without approving the request');
+    $webview->post('review', ['initData' => signedConfirmation($telegramB, $startA['startParam'], $botToken)], 403);
     $browserA->post('issue', [], 403);
     $browserA->post('redeem', $tryA, 403);
     $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $challengeA, $botToken)], 403);
@@ -169,6 +175,8 @@ try {
     rejects(fn () => $anotherIssuer->confirmFromTelegram($proofA['initData']), 'Another issuer confirmed A’s request');
     $webview->post('confirm', $proofA + ['approved' => false], 400);
     $webview->post('confirm', $proofA, 204);
+    check($webview->post('review', $proofA, 200) === ['matchCode' => $startA['matchCode'], 'confirmed' => true],
+        'A lost confirmation response can be recovered through a read-only review');
     check($webview->cookie === null, 'WebView approval must not create a browser session');
     $webview->post('confirm', $proofA, 403);
     $otherBrowserA->post('redeem', $tryA, 403);
@@ -202,6 +210,7 @@ try {
     }
     $browserA->post('redeem', $tryA, 204);
     $browserA->post('redeem', $tryA, 403);
+    $webview->post('review', $proofA, 403);
     $webview->post('confirm', $proofA, 403);
     $otherBrowserA->post('customer', [], 401);
     check($browserA->post('customer', [], 200) === ['id' => (string) $telegramA],
@@ -210,6 +219,7 @@ try {
     $expire = $pdo->prepare('UPDATE customer_identity_request SET expires_at = 0 WHERE challenge_hash = UNHEX(?)');
     $expired = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
     $expire->execute([hash('sha256', $expired)]);
+    $webview->post('review', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
     $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $expired, $botToken)], 403);
     $expiredAfterApproval = $browserB->post('begin', ['telegramId' => $telegramB], 201)['challenge'];
     $webview->post('confirm', ['initData' => signedConfirmation($telegramB, $expiredAfterApproval, $botToken)], 204);
