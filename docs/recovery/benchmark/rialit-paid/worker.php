@@ -83,6 +83,6 @@ namespace {
         if ($i > 0) {
             echo json_encode(compact('accept', 'replay', 'worker', 'workerRepeat', 'reverify'), JSON_THROW_ON_ERROR), PHP_EOL;
         }
-        usleep(450000); // Two status requests per sample; stay within the default five reads per second.
+        usleep(550000); // Two nearby status reads per sample. Three samples must span over one second.
     }
 }

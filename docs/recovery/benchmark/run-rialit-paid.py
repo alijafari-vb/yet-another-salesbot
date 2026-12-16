@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,32 @@ from run import SYSTEM_SCHEMAS, mysql, prepare_config, run, schema, summary
 
 FIXTURE = Path(__file__).resolve().parent / "rialit-paid"
 DATABASE = "yasb_bench_rialit_paid"
+
+
+def assert_ingress(port, method, body, expected, headers=None):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    request_headers = {"Content-Type": "application/json"} | (headers or {})
+    try:
+        connection.request(method, "/payment/rialit.php", body, request_headers)
+        response = connection.getresponse()
+        actual = response.status, response.read().strip()
+        if actual != expected or response.getheader("Cache-Control") != "no-store, max-age=0":
+            raise RuntimeError(f"Webhook contract changed: expected {expected}, got {actual[0]} {actual[1][:120]!r}")
+    finally:
+        connection.close()
+
+
+def assert_ingress_contract(port):
+    event = json.dumps({"type": "webhook.test", "event_id": "fixture-health"})
+    assert_ingress(port, "GET", None, (405, b"method not allowed"))
+    assert_ingress(port, "POST", "{", (400, b"invalid body"))
+    assert_ingress(port, "POST", event, (400, b"event mismatch"), {"X-Rialit-Event": "payment.paid"})
+    assert_ingress(port, "POST", event, (200, b"ok"))
+    try:
+        mysql(f"USE {DATABASE}; UPDATE PaySetting SET ValuePay='192.0.2.10' WHERE NamePay='rialit_trusted_ips'")
+        assert_ingress(port, "POST", event, (403, b"forbidden"))
+    finally:
+        mysql(f"USE {DATABASE}; UPDATE PaySetting SET ValuePay='127.0.0.1' WHERE NamePay='rialit_trusted_ips'")
 
 
 @contextlib.contextmanager
@@ -89,6 +116,7 @@ def measure(repo, revision, count):
             with php_server(root, work / "ingress.log", env,
                             lambda port: ["-d", f"auto_prepend_file={root / 'ingress-profile.php'}",
                                           "-S", f"127.0.0.1:{port}", "-t", str(root)]) as ingress_port:
+                assert_ingress_contract(ingress_port)
                 env["YASB_BENCH_INGRESS_PORT"] = str(ingress_port)
                 try:
                     output = run(["php", "-d", "display_errors=stderr", "worker.php", str(count)], cwd=root, env=env)

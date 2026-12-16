@@ -1,11 +1,7 @@
 <?php
 ini_set('error_log', 'error_log');
-require_once __DIR__ . '/../config.php';
-require_once __DIR__ . '/../jdf.php';
-require_once __DIR__ . '/../botapi.php';
-require_once __DIR__ . '/../function.php';
-require_once __DIR__ . '/../panels.php';
-require_once __DIR__ . '/../keyboard.php';
+require_once __DIR__ . '/../src/Core/Logging/functions.php';
+require_once __DIR__ . '/../src/bootstrap.php';
 
 if (!headers_sent()) {
     header('Content-Type: text/plain; charset=utf-8');
@@ -23,6 +19,15 @@ if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? '')) !== 'POST') {
     echo 'method not allowed';
     return;
 }
+
+// Ingress persists the event. The worker loads the payment and bot runtimes when it processes it.
+if (!defined('FAOXIMA_LAZY_MYSQLI')) {
+    define('FAOXIMA_LAZY_MYSQLI', true);
+}
+if (!defined('RX_INSTALLER_RUNNING')) {
+    define('RX_INSTALLER_RUNNING', true);
+}
+require_once __DIR__ . '/../config.php';
 
 $clientIp = \Faoxima\Payments\Gateways\Rialit\Access::clientIp($pdo);
 if (!\Faoxima\Payments\Gateways\Rialit\Access::webhookAllowed($pdo, $clientIp)) {
