@@ -246,8 +246,8 @@ final class Tickets
                 sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
                 return;
             }
-            $msgs = $pdo->prepare("SELECT * FROM support_message WHERE Tracking = ? ORDER BY id ASC");
-            $msgs->execute([$idtraking]);
+            $msgs = $pdo->prepare("SELECT * FROM support_message WHERE Tracking = ? AND iduser = ? ORDER BY id ASC");
+            $msgs->execute([$idtraking, (string)$from_id]);
             $allmsgs = $msgs->fetchAll(PDO::FETCH_ASSOC);
             $subject = '';
             if (isset($allmsgs[0]['text']) && preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$allmsgs[0]['text'], $sm)) {
@@ -303,8 +303,8 @@ final class Tickets
                 sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
                 return;
             }
-            $rws = $pdo->prepare("SELECT text FROM support_message WHERE Tracking = ? ORDER BY id ASC");
-            $rws->execute([$idtraking]);
+            $rws = $pdo->prepare("SELECT text FROM support_message WHERE Tracking = ? AND iduser = ? ORDER BY id ASC");
+            $rws->execute([$idtraking, (string)$from_id]);
             $allMedia = [];
             foreach ($rws->fetchAll(PDO::FETCH_ASSOC) as $rr) {
                 if (preg_match_all('/\[\[(photo|video):([^\]]+)\]\]/', (string)$rr['text'], $mmm, PREG_SET_ORDER)) {
@@ -323,21 +323,27 @@ final class Tickets
                 return;
             }
             $idtraking = $dataget[1];
-            $tkdetail = \Faoxima\Core\Database\Db::select("support_message", "*", "Tracking", $idtraking);
+            $tkdetail = \Faoxima\Telegram\Support\TicketReplies::find($pdo, $idtraking);
             if (!is_array($tkdetail) || (string)($tkdetail['iduser'] ?? '') !== (string)$from_id) {
                 sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
                 return;
             }
-            \Faoxima\Core\Database\Db::update("support_message", "status", "close", "Tracking", $idtraking);
-            $reportTopic = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "otherservice", "select")['idreport'] ?? null;
-            $closetext = "🔒 کاربر <a href=\"tg://user?id=$from_id\">$from_id</a> تیکت <code>$idtraking</code> را بست.";
-            $adminpv = (string)($tkdetail['idsupport'] ?? '');
-            $mainadmin = trim((string)($GLOBALS['adminnumber'] ?? ''));
-            foreach (\Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxTicketReportTargets($adminpv, $mainadmin) as $tg) {
-                sendmessage($tg, $closetext, null, 'HTML');
+            $outcome = \Faoxima\Telegram\Support\TicketReplies::close($pdo, $idtraking, (string)$from_id);
+            if ($outcome === 'missing') {
+                sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
+                return;
             }
-            if (strlen($setting['Channel_Report'] ?? '') > 0) {
-                telegram('sendmessage', ['chat_id' => $setting['Channel_Report'], 'message_thread_id' => $reportTopic, 'text' => $closetext, 'parse_mode' => 'HTML']);
+            if ($outcome === 'changed') {
+                $reportTopic = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "otherservice", "select")['idreport'] ?? null;
+                $closetext = "🔒 کاربر <a href=\"tg://user?id=$from_id\">$from_id</a> تیکت <code>$idtraking</code> را بست.";
+                $adminpv = (string)($tkdetail['idsupport'] ?? '');
+                $mainadmin = trim((string)($GLOBALS['adminnumber'] ?? ''));
+                foreach (\Faoxima\Telegram\Support\FeatureFunctionsHelpers::rxTicketReportTargets($adminpv, $mainadmin) as $tg) {
+                    sendmessage($tg, $closetext, null, 'HTML');
+                }
+                if (strlen($setting['Channel_Report'] ?? '') > 0) {
+                    telegram('sendmessage', ['chat_id' => $setting['Channel_Report'], 'message_thread_id' => $reportTopic, 'text' => $closetext, 'parse_mode' => 'HTML']);
+                }
             }
             $rxTkClosedTpl = $datatextbot['dyn_tickets_closed_confirm'] ?? "🔒 تیکت <code>%s</code> بسته شد. برای ارسال پیام جدید باید پشتیبانی پاسخ دهد یا آن را باز کند.";
             $_rx_nav_s = (isset($_rx_nav_styles) && is_array($_rx_nav_styles)) ? $_rx_nav_styles : [];

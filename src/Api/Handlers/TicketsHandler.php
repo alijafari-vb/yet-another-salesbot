@@ -137,15 +137,17 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
 
-        $all = \Faoxima\Api\Runtime\Db::fetchAll("SELECT * FROM support_message WHERE Tracking = :t ORDER BY id ASC", [':t' => $T]);
+        $all = \Faoxima\Api\Runtime\Db::fetchAll(
+            "SELECT * FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id ASC", [':t' => $T, ':u' => $uid]
+        );
 
         $ids = array_map(function ($m) { return (int)$m['id']; }, $all);
         $reactionsByMsg = $this->fetchReactions($ids);
 
         // Mark the counterparty's messages as seen by the current viewer (mini-app user).
         \Faoxima\Api\Runtime\Db::execute(
-            "UPDATE support_message SET seen_by_user = 1 WHERE Tracking = :t AND result = 'admin' AND seen_by_user = 0",
-            [':t' => $T]
+            "UPDATE support_message SET seen_by_user = 1 WHERE Tracking = :t AND iduser = :u AND result = 'admin' AND seen_by_user = 0",
+            [':t' => $T, ':u' => $uid]
         );
 
         $bodyById = [];
@@ -231,12 +233,11 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::badRequest('invalid emoji');
         }
 
-        $msg = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id, Tracking, result FROM support_message WHERE id = :id", [':id' => $messageId]);
+        $msg = \Faoxima\Api\Runtime\Db::fetchOne("SELECT iduser, result FROM support_message WHERE id = :id", [':id' => $messageId]);
         if ($msg === null) {
             \Faoxima\Api\Runtime\Response::notFound('message not found');
         }
-        $own = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id FROM support_message WHERE Tracking = :t AND iduser = :u LIMIT 1", [':t' => $msg['Tracking'], ':u' => $uid]);
-        if ($own === null) {
+        if ((string)$msg['iduser'] !== $uid) {
             \Faoxima\Api\Runtime\Response::fail(403, 'forbidden');
         }
         if ((string)$msg['result'] !== 'admin') {
@@ -344,7 +345,9 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
 
-        $cur = \Faoxima\Api\Runtime\Db::fetchOne("SELECT status FROM support_message WHERE Tracking = :t ORDER BY id DESC LIMIT 1", [':t' => $T]);
+        $cur = \Faoxima\Api\Runtime\Db::fetchOne(
+            "SELECT status FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id DESC LIMIT 1", [':t' => $T, ':u' => $uid]
+        );
         if (($cur['status'] ?? '') === 'close') {
             \Faoxima\Api\Runtime\Response::fail(409, 'این تیکت بسته است؛ تا زمانی که پشتیبانی پاسخ ندهد یا آن را باز نکند نمی‌توانید پیام ارسال کنید.');
         }
@@ -385,16 +388,19 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         if ($T === '') {
             \Faoxima\Api\Runtime\Response::badRequest('t is required');
         }
-        $tk = \Faoxima\Api\Runtime\Db::fetchOne(
-            "SELECT * FROM support_message WHERE Tracking = :t AND iduser = :u ORDER BY id ASC LIMIT 1",
-            [':t' => $T, ':u' => $uid]
-        );
-        if ($tk === null) {
+        $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        $tk = \Faoxima\Telegram\Support\TicketReplies::find($pdo, $T);
+        if ($tk === null || (string)$tk['iduser'] !== $uid) {
             \Faoxima\Api\Runtime\Response::notFound('ticket not found');
         }
-        \Faoxima\Core\Database\Db::update('support_message', 'status', 'close', 'Tracking', $T);
-        $report = "🔒 کاربر <a href=\"tg://user?id=$uid\">$uid</a> تیکت <code>$T</code> را از مینی‌اپ بست.";
-        $this->notifyAdmins((string)($tk['idsupport'] ?? ''), $report, [], '');
+        $outcome = \Faoxima\Telegram\Support\TicketReplies::close($pdo, $T, $uid);
+        if ($outcome === 'missing') {
+            \Faoxima\Api\Runtime\Response::notFound('ticket not found');
+        }
+        if ($outcome === 'changed') {
+            $report = "🔒 کاربر <a href=\"tg://user?id=$uid\">$uid</a> تیکت <code>$T</code> را از مینی‌اپ بست.";
+            $this->notifyAdmins((string)($tk['idsupport'] ?? ''), $report, [], '');
+        }
         \Faoxima\Api\Runtime\Response::ok(['message' => '🔒 تیکت بسته شد.']);
     }
 
@@ -406,13 +412,12 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
             http_response_code(404);
             exit;
         }
-        $row = \Faoxima\Api\Runtime\Db::fetchOne("SELECT Tracking, text FROM support_message WHERE id = :id LIMIT 1", [':id' => $id]);
+        $row = \Faoxima\Api\Runtime\Db::fetchOne("SELECT iduser, text FROM support_message WHERE id = :id LIMIT 1", [':id' => $id]);
         if ($row === null) {
             http_response_code(404);
             exit;
         }
-        $own = \Faoxima\Api\Runtime\Db::fetchOne("SELECT id FROM support_message WHERE Tracking = :t AND iduser = :u LIMIT 1", [':t' => $row['Tracking'], ':u' => $uid]);
-        if ($own === null) {
+        if ((string)$row['iduser'] !== $uid) {
             http_response_code(403);
             exit;
         }
