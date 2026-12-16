@@ -55,8 +55,25 @@ async function run() {
             await selector.locator('summary').click();
             assert.ok(await selector.locator('a[aria-current="page"]').isVisible());
         }
+        for (const width of [320, 360, 390, 768, 992, 993, 1024, 1440]) {
+            await page.setViewportSize({width, height: 900});
+            await page.goto('settings.php?section=reporting');
+            await page.waitForFunction(() => document.getElementById('panel-menu-toggle').hasAttribute('aria-expanded'));
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `settings overflow at ${width}px`);
+            assert.equal(await page.locator('.hdr-context__title').evaluate(el => getComputedStyle(el).textDecorationLine), 'none');
+            if (width <= 992) {
+                assert.ok((await main.boundingBox()).width >= width * .95, `unused mobile space at ${width}px`);
+                assert.equal(await nav.evaluate(el => el.inert), true);
+            } else {
+                const [drawerRect, mainRect] = await Promise.all([nav.boundingBox(), main.boundingBox()]);
+                assert.ok(mainRect.x + mainRect.width <= drawerRect.x + 1, `desktop content overlaps the sidebar at ${width}px`);
+            }
+        }
+        await page.locator('#panel-menu-toggle').click();
+        await page.waitForFunction(() => document.getElementById('main-content').getBoundingClientRect().width >= innerWidth * .95);
+        assert.equal(await nav.evaluate(el => el.inert), true);
         assert.deepEqual(errors, []);
-        console.log('Admin submenus, tool search, persistent favorites, keyboard drawer and mobile settings passed.');
+        console.log('Admin navigation, favorites, keyboard drawer, settings and widths 320–1440px passed.');
     } finally {
         await browser.close();
     }

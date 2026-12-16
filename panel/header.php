@@ -444,9 +444,12 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 </header>
 
 <aside class="app-sidebar" id="panel-sidebar">
-    <div class="panel-nav-mobile-head">
-        <strong>منوی مدیریت</strong>
+    <div class="panel-rail-brand">
         <button type="button" class="btn-icon" data-close-menu aria-label="بستن منو"><?= Icons::icon('xmark') ?></button>
+        <a href="index.php" class="panel-rail-brand__link">
+            <img src="logo/faoxima.jpg" width="38" height="38" alt="">
+            <span><strong>فاکسیما</strong><small>پنل مدیریت</small></span>
+        </a>
     </div>
     <nav class="sidebar-scroll" aria-label="منوی پنل مدیریت">
         <ul class="sidebar-menu">
@@ -495,14 +498,9 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
         </div>
     </nav>
 
-    <div class="sidebar-version" style="padding:14px 16px; border-top:1px solid var(--border-soft); display:flex; align-items:center;">
-        <span class="version-pill">
-            <span class="logo" title="فاکسیما">
-                <img src="logo/faoxima.jpg" alt="faoxima" loading="lazy" width="34" height="34">
-            </span>
-            <span class="version-pill__label">Version</span>
-            <span class="version-pill__num"><?php echo htmlspecialchars($__panelVersionRaw, ENT_QUOTES, 'UTF-8'); ?></span>
-        </span>
+    <div class="panel-rail-footer">
+        <span>نسخه پنل</span>
+        <bdi><?php echo htmlspecialchars($__panelVersionRaw, ENT_QUOTES, 'UTF-8'); ?></bdi>
     </div>
 </aside>
 
@@ -510,6 +508,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
 <link rel="stylesheet" href="css/panel-directory.css?v=5">
+<link rel="stylesheet" href="css/panel-shell.css?v=1">
 <script src="js/panel-navigation.js?v=3" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
 <div id="fxAdModalHost" data-endpoint="ad_api.php" hidden></div>

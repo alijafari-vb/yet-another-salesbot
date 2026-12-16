@@ -65,25 +65,29 @@ $escape = static fn ($value): string => htmlspecialchars((string) $value, ENT_QU
     <title>تنظیمات ربات و مینی‌اپ | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
+    <link rel="stylesheet" href="css/settings-workspace.css?v=1">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
 <?php require __DIR__ . '/header.php'; ?>
-<main id="main-content"><div class="wrapper aw aw-editor">
-    <header class="aw-page-title">
-        <h1>تنظیمات ربات و مینی‌اپ</h1>
+<main id="main-content"><div class="wrapper aw aw-editor settings-workspace">
+    <header class="aw-page-title panel-workspace-intro">
+        <div class="panel-workspace-intro__identity">
+            <span class="panel-workspace-intro__icon"><?= Icons::icon('gear') ?></span>
+            <div><h1>تنظیمات ربات و مینی‌اپ</h1><p>مدیریت دسترسی، رفتار ربات و گزارش‌های تلگرام</p></div>
+        </div>
         <a class="btn btn-outline" href="activity.php?activity_source=panel_settings"><?= Icons::icon('clock') ?> سوابق تغییرات</a>
     </header>
     <div class="aw-workbench">
         <details class="panel-section-switch" open>
-            <summary><span>بخش تنظیمات</span><strong><?= $escape($sectionsNav[$activeSection][0]) ?></strong><?= Icons::icon('chevron-down') ?></summary>
+            <summary><?= Icons::icon($sectionsNav[$activeSection][1], 'svg-icon settings-section-icon') ?><span><small>بخش تنظیمات</small><strong><?= $escape($sectionsNav[$activeSection][0]) ?></strong></span><?= Icons::icon('chevron-down') ?></summary>
             <nav class="aw-side-tabs" aria-label="تنظیمات ربات و مینی‌اپ">
                 <?php foreach ($sectionsNav as $key => [$label, $icon]): ?>
                     <a href="settings.php?section=<?= $escape($key) ?>"<?= $key === $activeSection ? ' aria-current="page"' : '' ?>>
-                        <?= Icons::icon($icon) ?><span><?= $escape($label) ?></span>
+                        <span class="settings-section-icon"><?= Icons::icon($icon) ?></span><span><?= $escape($label) ?></span>
                     </a>
                 <?php endforeach; ?>
-                <a class="aw-side-tabs__link" href="finance.php"><?= Icons::icon('wallet') ?> تنظیمات پرداخت</a>
+                <a class="aw-side-tabs__link" href="finance.php"><span class="settings-section-icon"><?= Icons::icon('wallet') ?></span><span>تنظیمات پرداخت</span></a>
             </nav>
         </details>
         <div class="aw-workbench__body">

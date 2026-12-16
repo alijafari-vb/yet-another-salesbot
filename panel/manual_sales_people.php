@@ -72,7 +72,7 @@ $pager = static function (array $result, string $key, array $args) use ($escape,
     <title>پرونده مشتریان | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=4">
+    <link rel="stylesheet" href="css/manual-sales.css?v=5">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
@@ -81,9 +81,14 @@ $panelHeaderSchemaSetup = false;
 require __DIR__ . '/header.php';
 ?>
 <main id="main-content"><div class="wrapper aw ms-workspace ms-dossier">
-    <header class="aw-page-title">
-        <div><h1><?= $escape($profile['person']['display_name'] ?? 'پرونده مشتریان') ?></h1>
-            <?php if ($profile !== null): ?><p>شناسه پرونده <bdi><?= $escape($personId) ?></bdi></p><?php endif; ?>
+    <header class="aw-page-title panel-workspace-intro">
+        <div class="panel-workspace-intro__identity">
+            <span class="panel-workspace-intro__icon"><?= Icons::icon('users') ?></span>
+            <div>
+                <?php if ($profile !== null): ?><span class="panel-workspace-intro__eyebrow">پرونده مشتری</span><?php endif; ?>
+                <h1><?= $escape($profile['person']['display_name'] ?? 'پرونده مشتریان') ?></h1>
+                <?php if ($profile !== null): ?><p>شناسه پرونده <bdi><?= $escape($personId) ?></bdi></p><?php endif; ?>
+            </div>
         </div>
         <a class="btn btn-outline" href="<?= $personId !== '' ? $escape($url()) : 'manual_sales.php' ?>">
             <?= Icons::icon('arrow-right') ?> <?= $personId !== '' ? 'فهرست مشتریان' : 'فروش دستی' ?>
@@ -100,43 +105,51 @@ require __DIR__ . '/header.php';
             <?php if ($people['items'] === []): ?><p>پرونده‌ای پیدا نشد.</p><?php endif; ?>
             <ul class="ms-dossier-list">
                 <?php foreach ($people['items'] as $entry): ?>
-                    <li><a href="<?= $escape($url(['person' => $entry['id']])) ?>"><strong><?= $escape($entry['display_name']) ?></strong>
-                        <small>شناسه <bdi><?= $escape($entry['id']) ?></bdi></small></a></li>
+                    <li><a href="<?= $escape($url(['person' => $entry['id']])) ?>"><span><strong><?= $escape($entry['display_name']) ?></strong>
+                        <small>شناسه <bdi><?= $escape($entry['id']) ?></bdi></small></span><?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?></a></li>
                 <?php endforeach; ?>
             </ul>
             <?php $pager($people, 'page', $search !== '' ? ['q' => $search] : []); ?>
         </section>
     <?php elseif ($profile !== null): ?>
         <dl class="ms-dossier-totals" aria-label="جمع سفارش‌های تحویل‌شده">
-            <?php foreach (['outstanding' => 'مانده بدهی', 'collected' => 'دریافت‌شده', 'booked' => 'مبلغ کل سفارش‌ها'] as $key => $label): ?>
+            <?php foreach (['outstanding' => ['مانده بدهی', 'wallet'], 'collected' => ['دریافت‌شده', 'check'], 'booked' => ['مبلغ کل سفارش‌ها', 'receipt']] as $key => [$label, $icon]): ?>
                 <div class="aw-card<?= $key === 'outstanding' ? ' ms-dossier-balance' : '' ?>">
-                    <dt><?= $label ?></dt><dd><bdi><?= $number($profile['totals'][$key]) ?></bdi> <small>تومان</small></dd>
+                    <dt><span class="ms-dossier-metric-icon"><?= Icons::icon($icon) ?></span><?= $label ?></dt><dd><bdi><?= $number($profile['totals'][$key]) ?></bdi> <small>تومان</small></dd>
                 </div>
             <?php endforeach; ?>
         </dl>
         <div class="ms-dossier-grid">
             <section class="aw-card ms-dossier-orders">
-                <header class="aw-card__head"><h2>سفارش‌های منتسب به این مشتری</h2><p><?= $number((string) $profile['totals']['orders']) ?> سفارش تحویل‌شده</p></header>
+                <header class="aw-card__head ms-dossier-section-head">
+                    <span class="ms-dossier-metric-icon"><?= Icons::icon('receipt') ?></span>
+                    <div><h2>سفارش‌های این مشتری</h2><p><?= $number((string) $profile['totals']['orders']) ?> سفارش تحویل‌شده</p></div>
+                </header>
                 <?php if ($profile['orders']['items'] === []): ?><p>سفارش تحویل‌شده‌ای به این مشتری منتسب نشده است.</p><?php endif; ?>
                 <ul class="ms-dossier-list">
                     <?php foreach ($profile['orders']['items'] as $order): ?>
                         <li><a href="<?= $escape('manual_sales.php?' . http_build_query(['order' => $order['id']])) ?>">
                             <div><strong><?= $escape(ManualSales::kindLabel($order)) ?> · <bdi><?= $escape($order['username']) ?></bdi></strong>
                             <small>مالک فعلی اشتراک: <?= $escape($order['owner_name'] ?? 'مشخص نشده') ?></small></div>
-                            <div><strong><bdi><?= $number($order['amount']) ?></bdi> تومان</strong>
+                            <div class="ms-dossier-order-value"><strong><bdi><?= $number($order['amount']) ?></bdi> تومان</strong>
                             <small class="ms-state" data-state="<?= $order['paid_at'] === null ? 'due' : 'paid' ?>"><?= $escape(ManualSales::status($order)) ?></small></div>
+                            <?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?>
                         </a></li>
                     <?php endforeach; ?>
                 </ul>
                 <?php $pager($profile['orders'], 'orders', ['person' => $personId, 'subscriptions' => $profile['subscriptions']['page']]); ?>
             </section>
             <section class="aw-card">
-                <header class="aw-card__head"><h2>اشتراک‌های فعلی مشتری</h2></header>
+                <header class="aw-card__head ms-dossier-section-head">
+                    <span class="ms-dossier-metric-icon"><?= Icons::icon('server-stack') ?></span>
+                    <h2>اشتراک‌های فعلی مشتری</h2>
+                </header>
                 <?php if ($profile['subscriptions']['items'] === []): ?><p>اشتراک فعلی به این پرونده پیوند نخورده است.</p><?php endif; ?>
                 <ul class="ms-dossier-list">
                     <?php foreach ($profile['subscriptions']['items'] as $subscription): ?>
                         <li><a href="<?= $escape('manual_sales.php?' . http_build_query(['subscription' => $subscription['id']])) ?>">
-                            <strong><bdi><?= $escape($subscription['username']) ?></bdi></strong><small><?= $escape($subscription['panel_name']) ?></small>
+                            <span><strong><bdi><?= $escape($subscription['username']) ?></bdi></strong><small><?= $escape($subscription['panel_name']) ?></small></span>
+                            <?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?>
                         </a></li>
                     <?php endforeach; ?>
                 </ul>

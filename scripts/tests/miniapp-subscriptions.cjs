@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { chromium } = require('playwright');
 
 const assets = join(__dirname, '../../app/assets');
+const primaryNav = readFileSync(join(assets, '../index.php'), 'utf8').match(/<nav class="tabbar"[^>]*>[\s\S]+?<\/nav>/)[0];
 const secret = 'https://panel.example.test/sub/test-key';
 const paymentFailureReason = '<strong>توضیح آزمایشی درگاه</strong>';
 const name = 'customer-with-a-long-username-1234567890';
@@ -19,7 +20,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <link rel="stylesheet" href="/css/app.css"><div class="app-shell"><main id="view"></main></div><div id="toast-host"></div>
+            <link rel="stylesheet" href="/css/app.css"><div id="app" class="app-shell"><main id="view"></main>${primaryNav}</div><div id="toast-host"></div>
             <script type="module">import {start} from '/v1.3.5/router.js';
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
             sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
@@ -116,6 +117,12 @@ const server = createServer(async (request, response) => {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(`${origin}/#/`);
+        const tabbar = page.getByRole('navigation', { name: 'ناوبری اصلی' });
+        assert.equal(await tabbar.locator('[aria-current="page"]').getAttribute('data-route'), '/');
+        for (const tab of await tabbar.getByRole('link').all()) {
+            assert.ok((await tab.boundingBox()).height >= 44);
+            assert.equal(await tab.evaluate(link => getComputedStyle(link).textDecorationLine), 'none');
+        }
         const recent = page.locator('#home-services-list .list-item').first();
         await recent.locator('.li-title').getByText(name).waitFor();
         assert.equal(await recent.locator('.li-sub').innerText(), 'پنل اصلی');
@@ -129,6 +136,7 @@ const server = createServer(async (request, response) => {
         assert.ok(calls.some(call => call.action === 'service' && call.data.order_id === 'my-order'));
 
         await page.goto(`${origin}/?view=services`);
+        assert.equal(await tabbar.locator('[aria-current="page"]').getAttribute('data-route'), '/services');
         const card = page.locator('.service-preview').first();
         await card.getByText(name).waitFor();
         assert.equal(await page.locator('#subscriptions-scope').isVisible(), false);

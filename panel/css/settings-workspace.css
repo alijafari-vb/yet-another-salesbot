@@ -1,0 +1,46 @@
+.settings-workspace .aw-workbench { grid-template-columns: minmax(190px, 222px) minmax(0, 1fr); }
+.settings-workspace .aw-side-tabs { align-content: start; padding: 8px; gap: 4px; border-radius: 15px; }
+.settings-workspace .aw-side-tabs a { min-height: 48px; }
+.settings-section-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 30px;
+    width: 30px;
+    height: 30px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    border-radius: 8px;
+}
+.settings-section-icon svg { width: 16px; height: 16px; }
+.settings-workspace .aw-sheet { border-radius: 16px; }
+.settings-workspace .aw-sheet.aw-form > .aw-sheet__head {
+    border-radius: 15px 15px 0 0;
+    background: linear-gradient(110deg, var(--accent-soft), transparent 65%), var(--surface-1);
+    box-shadow: 0 1px 0 var(--border-mid);
+}
+.settings-workspace .aw-sheet__head .btn { min-height: 44px; }
+.settings-workspace .aw-sheet__group > :is(h3, summary) { color: var(--text-main); font-size: .96rem; }
+.settings-workspace .aw-edit-grid { gap: 12px; }
+.settings-workspace :is(.aw-edit-grid, .aw-subfields) > .aw-field {
+    align-content: start;
+    height: 100%;
+    padding: 11px;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+    background: var(--surface-2);
+}
+.settings-workspace .aw-edit-grid .aw-field > span:first-child { font-weight: 650; }
+.settings-workspace .aw-toggle { min-height: 44px; background: var(--surface-1); }
+.settings-workspace :is(a, summary, button, select, input):focus-visible {
+    outline: 2px solid var(--accent-ink);
+    outline-offset: 2px;
+}
+.settings-workspace :is(.aw-side-tabs a, .aw-subtabs a):hover { text-decoration: none; }
+@media (max-width: 760px) {
+    .settings-workspace .aw-workbench { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .settings-workspace .panel-section-switch > summary { min-height: 54px; }
+    .settings-workspace .panel-section-switch > summary > span:not(.settings-section-icon) { display: grid; }
+    .settings-workspace .panel-section-switch > summary strong { color: var(--text-main); }
+    .settings-workspace .panel-section-switch > summary > svg.settings-section-icon { width: 30px; margin: 0; padding: 7px; transform: none; }
+    .settings-workspace .aw-sheet.aw-form > .aw-sheet__head { position: static; }
+}
