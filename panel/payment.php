@@ -39,6 +39,10 @@ if (\Faoxima\Admin\Web\Pages\PaymentRequest::handle(
 }
 
 unset($adminWebPage);
+$recordFilterLabels = array_diff_key($payFilterCriteria, ['جستجو' => true]);
+
+$payDeliveryQueue = ($payExtraKeep['delivery'] ?? '') === 'open';
+$payPurchaseLinks = \Faoxima\Admin\Web\Pages\PaymentRequest::purchaseLinks($pdo, $listpayment);
 ?>
 <!DOCTYPE html>
 <html lang="fa" dir="rtl" data-theme="dark">
@@ -47,9 +51,9 @@ unset($adminWebPage);
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>تراکنش‌ها | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-<script src="js/theme.js?v=contrast1" defer>
-
-</script>
+    <link rel="stylesheet" href="css/record-list.css?v=1">
+    <script src="js/theme.js?v=record-list1" defer></script>
+    <script src="js/payment-reference.js?v=1" defer></script>
 </head>
 <body>
 
@@ -57,40 +61,40 @@ unset($adminWebPage);
     <?php include("header.php"); ?>
 
     <section id="main-content">
-        <div class="wrapper fx-page-list fx-page-payments">
+        <div class="wrapper fx-page-list fx-page-payments record-workspace">
 
-            <div class="page-head">
-                <div>
-                    <div class="page-head__title">
-                        <svg class="svg-icon svg-lg" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M21.9883291,10.9947074 L21.9888849,16.275793 C21.9888849,17.7383249 20.8471803,18.9341973 19.4064072,19.0207742 L19.2388849,19.025793 L4.76104885,19.025793 C3.29851702,19.025793 2.10264457,17.8840884 2.01606765,16.4433154 L2.01104885,16.275793 L2.01032912,10.9947074 L21.9883291,10.9947074 Z M18.2529045,14.5 L15.7529045,14.5 L15.6511339,14.5068466 C15.2850584,14.556509 15.0029045,14.8703042 15.0029045,15.25 C15.0029045,15.6296958 15.2850584,15.943491 15.6511339,15.9931534 L15.7529045,16 L18.2529045,16 L18.3546751,15.9931534 C18.7207506,15.943491 19.0029045,15.6296958 19.0029045,15.25 C19.0029045,14.8703042 18.7207506,14.556509 18.3546751,14.5068466 L18.2529045,14.5 Z M19.2388849,5.0207074 C20.7014167,5.0207074 21.8972891,6.162412 21.9838661,7.60318507 L21.9888849,7.7707074 L21.9883291,9.4947074 L2.01032912,9.4947074 L2.01104885,7.7707074 C2.01104885,6.30817556 3.15275345,5.11230312 4.59352652,5.02572619 L4.76104885,5.0207074 L19.2388849,5.0207074 Z"/></svg>
-                        گزارش تراکنش‌ها
-                    </div>
-                    <div class="page-head__sub">آرشیو پرداخت‌های انجام شده</div>
+            <header class="record-heading">
+                <span class="record-heading__icon" aria-hidden="true"><?= \Faoxima\Admin\Web\Support\Icons::icon('coins') ?></span>
+                <div class="record-heading__text">
+                    <h1>تراکنش‌ها</h1>
+                    <p>پرداخت‌ها را پیدا کنید و وضعیت تحویل خرید را پیگیری کنید.</p>
                 </div>
+                <a class="record-action" href="<?= $payDeliveryQueue ? 'payment.php' : 'payment.php?delivery=open' ?>">
+                    <?= $payDeliveryQueue ? 'همهٔ تراکنش‌ها' : 'صف پیگیری تحویل' ?> <?= \Faoxima\Admin\Web\Support\Icons::icon('arrow-left') ?>
+                </a>
+            </header>
+
+            <?= \Faoxima\Admin\Web\Support\BulkDelete::fx_bulk_delete_flash_html() ?>
+            <?= \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_flash_html() ?>
+
+            <div class="record-search">
+                <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('payment.php', $payQ, array_merge(['status' => $payStatus !== '' ? $payStatus : null], $payDateKeep, $payExtraKeep), 'کد پیگیری یا شناسهٔ تلگرام'); ?>
+                <?php if ($recordFilterLabels !== []): ?>
+                    <div class="record-filters">
+                        <?php foreach ($recordFilterLabels as $label): ?>
+                            <span><?= htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
+                        <?php endforeach; ?>
+                        <a class="record-action" href="<?= $payDeliveryQueue ? 'payment.php?delivery=open' : 'payment.php' ?>">پاک‌کردن فیلترها</a>
+                    </div>
+                <?php endif; ?>
             </div>
 
-            <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_bulk_delete_flash_html(); ?>
-
-            <?php if (($_GET['delivery'] ?? '') === 'open'): ?>
-                <p class="aw-notice">پرداخت‌های در انتظار بررسی تحویل · <a class="text-link" href="payment.php">همهٔ تراکنش‌ها</a></p>
-            <?php endif; ?>
-            <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_flash_html(); ?>
-
-            <div class="invoice-overview">
-                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('coins', 'svg-icon'); ?></span><div><span><?php echo $payFilterActive ? 'تراکنش‌های مطابق فیلتر' : 'کل تراکنش‌های ثبت‌شده'; ?></span><strong><?php echo strtr(number_format((int)$pg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?><small>تراکنش</small></strong></div></div>
-                <div class="invoice-overview__detail"><span>وضعیت انتخاب‌شده</span><b><?php echo htmlspecialchars($payStatusActive ? $payStatusOptions[$payStatus] : 'همهٔ وضعیت‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($df['active'] ? $df['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <?php if ($payFilterActive): ?><a href="payment.php" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
-            </div>
-
-            <details class="wrapper fx-page-list fx-filter-drawer fx-page-payments">
+            <details class="wrapper fx-page-list fx-filter-drawer fx-page-payments record-filter-drawer">
                 <summary class="fx-filter-drawer__summary">
-                    <span class="fx-filter-drawer__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('filter', 'svg-icon'); ?></span>
-                    <span class="fx-filter-drawer__text"><strong>جستجو و فیلترها</strong><small>جستجو، وضعیت و بازهٔ زمانی</small></span>
-                    <span class="fx-filter-drawer__action"><span class="fx-filter-drawer__show">نمایش فیلترها</span><span class="fx-filter-drawer__hide">بستن فیلترها</span></span>
-                    <span class="fx-filter-drawer__chevron" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('chevron-down', 'svg-icon'); ?></span>
+                    <span class="fx-filter-drawer__icon" aria-hidden="true"><?= \Faoxima\Admin\Web\Support\Icons::icon('filter') ?></span>
+                    <span class="fx-filter-drawer__text"><strong>فیلترهای بیشتر</strong><small>وضعیت و بازهٔ زمانی</small></span>
+                    <span class="fx-filter-drawer__chevron" aria-hidden="true"><?= \Faoxima\Admin\Web\Support\Icons::icon('chevron-down') ?></span>
                 </summary>
-            <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('payment.php', $payQ, array_merge(['status' => $payStatus !== '' ? $payStatus : null], $payDateKeep, $payExtraKeep), 'جستجو در آیدی کاربر یا کد پیگیری…'); ?>
 
             <?php echo \Faoxima\Admin\Web\Support\StatusFilter::fx_status_filter_ui('payment.php', $payStatusOptions, $payStatus, array_merge(['q' => $payQ !== '' ? $payQ : null], $payDateKeep, $payExtraKeep)); ?>
 
@@ -99,53 +103,72 @@ unset($adminWebPage);
             </details>
 
             <div class="card invoice-results">
-                <div class="invoice-results__head"><div><h2>آرشیو تراکنش‌ها</h2><p>پرداخت‌ها و واریزهای ثبت‌شده، با مبلغ و روش پرداخت</p></div><span class="invoice-page-count"><?php echo strtr(number_format(count($listpayment)), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> تراکنش در این صفحه</span></div>
+                <div class="invoice-results__head">
+                    <h2><?= $payDeliveryQueue ? 'پرداخت‌های در صف تحویل' : 'همهٔ تراکنش‌ها' ?></h2>
+                    <span class="record-count"><bdi><?= number_format((int) $pg['total']) ?></bdi> تراکنش</span>
+                </div>
+                <?php if ($listpayment === []): ?>
+                    <p class="record-empty"><?= $payFilterActive ? 'موردی برای این انتخاب پیدا نشد.' : 'هنوز تراکنشی ثبت نشده است.' ?></p>
+                <?php endif; ?>
                 <form method="POST" action="payment.php" id="bulk-form">
                 <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
                 <input type="hidden" name="action" value="bulk_delete">
+                <?php if ($listpayment !== []): ?>
                 <div class="table-wrap">
                     <table id="paymentTable" class="display app-table app-table--summary" style="width:100%">
                         <thead>
                             <tr>
                                 <th><input type="checkbox" id="check-all" aria-label="انتخاب همه ردیف‌های این صفحه" onclick="faoximaToggleAll(this)"></th>
-                                <th>شناسهٔ تلگرام کاربر</th>
+                                <th class="record-compact-hidden">شناسهٔ تلگرام کاربر</th>
                                 <th>کد پیگیری پرداخت</th>
                                 <th>مبلغ (تومان)</th>
-                                <th>زمان</th>
+                                <th class="record-compact-hidden">زمان</th>
                                 <th>روش پرداخت</th>
                                 <th>وضعیت</th>
+                                <th>پیگیری</th>
                             </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($listpayment as $list):
                             $method = $list['Payment_Method'];
                             if (is_string($method) && isset($payMethodLabels[$method])) $method = $payMethodLabels[$method];
-                            $statusText = $list['payment_Status']; $badgeClass = 'badge-gray';
+                            $statusText = $list['payment_Status'] ?: 'وضعیت نامشخص'; $badgeClass = 'badge-gray';
                             switch ($list['payment_Status']) {
                                 case 'paid':    $statusText='پرداخت موفق';    $badgeClass='badge-success'; break;
                                 case 'Unpaid':  $statusText='ناموفق';        $badgeClass='badge-danger';  break;
                                 case 'expire':  $statusText='منقضی شده';     $badgeClass='badge-gray';    break;
                                 case 'reject':  $statusText='رد شده';        $badgeClass='badge-danger';  break;
                                 case 'cancelled': $statusText='لغو شده';     $badgeClass='badge-gray';    break;
+                                case 'manual_review': $statusText='نیازمند بررسی'; $badgeClass='badge-warning'; break;
+                                case 'processing': $statusText='در حال پردازش'; $badgeClass='badge-info'; break;
+                                case 'reconciling': $statusText='در حال تطبیق'; $badgeClass='badge-info'; break;
                                 case 'waiting': $statusText='در انتظار تایید'; $badgeClass='badge-warning'; break;
                             }
                         ?>
                             <tr data-detail-row data-detail-title="پرداخت <?php echo htmlspecialchars($list['id_order'], ENT_QUOTES, 'UTF-8'); ?>">
-                                <td><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب تراکنش <?= htmlspecialchars((string) $list['id_order'], ENT_QUOTES, 'UTF-8') ?>" value="<?php echo (int)$list['id']; ?>"></label></td>
-                                <td data-label="شناسهٔ تلگرام کاربر">
-                                    <a href="user.php?id=<?php echo $list['id_user']; ?>" class="text-link">
-                                        <?php echo $list['id_user']; ?>
+                                <td class="record-select"><label class="fx-check-row"><input type="checkbox" name="ids[]" aria-label="انتخاب تراکنش <?= htmlspecialchars((string) $list['id_order'], ENT_QUOTES, 'UTF-8') ?>" value="<?php echo (int)$list['id']; ?>"></label></td>
+                                <td class="record-compact-hidden" data-label="شناسهٔ تلگرام کاربر">
+                                    <a href="user.php?id=<?= rawurlencode((string) $list['id_user']) ?>" class="record-link">
+                                        <?= htmlspecialchars((string) $list['id_user'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
                                     </a>
                                 </td>
-                                <td data-label="کد پیگیری پرداخت" data-summary="1">
-                                    <span class="track-id invoice-reference" onclick="copyToClipboard('<?php echo addslashes($list['id_order']); ?>')" title="کپی کردن">
-                                        <?php echo htmlspecialchars($list['id_order'], ENT_QUOTES, 'UTF-8'); ?>
+                                <td class="record-reference" data-label="کد پیگیری پرداخت" data-summary="1">
+                                    <span class="record-copy">
+                                        <bdi class="invoice-reference" data-reference-text><?= htmlspecialchars((string) $list['id_order'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></bdi>
+                                        <button class="record-copy__button" type="button" data-copy-reference aria-label="کپی کد پیگیری" title="کپی کد پیگیری"><?= \Faoxima\Admin\Web\Support\Icons::icon('copy') ?></button>
+                                        <span class="record-copy__status" role="status"></span>
                                     </span>
                                 </td>
-                                <td data-label="مبلغ (تومان)"><span class="invoice-amount"><bdi><?php echo number_format($list['price']); ?></bdi><small class="currency-unit">تومان</small></span></td>
-                                <td data-label="زمان" style="direction:ltr; text-align:right;"><span class="invoice-date"><?php echo htmlspecialchars($list['time'], ENT_QUOTES, 'UTF-8'); ?></span></td>
-                                <td data-label="روش پرداخت"><span class="payment-method"><?php echo htmlspecialchars($method, ENT_QUOTES, 'UTF-8'); ?></span></td>
-                                <td data-label="وضعیت" data-summary="1"><span class="badge <?php echo $badgeClass; ?>"><?php echo $statusText; ?></span></td>
+                                <td class="record-money" data-label="مبلغ (تومان)" data-summary="1"><span class="invoice-amount"><bdi><?php echo number_format($list['price']); ?></bdi><small class="currency-unit">تومان</small></span></td>
+                                <td class="record-compact-hidden" data-label="زمان"><bdi class="invoice-date"><?= htmlspecialchars(ctype_digit((string) $list['time']) ? jdate('Y/m/d | H:i', (int) $list['time']) : (string) $list['time'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></bdi></td>
+                                <td class="record-name" data-label="روش پرداخت" data-summary="1"><span class="payment-method"><?php echo htmlspecialchars((string) $method, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?></span></td>
+                                <td class="record-status" data-label="وضعیت" data-summary="1"><span class="badge <?= $badgeClass ?>"><?= htmlspecialchars($statusText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></td>
+                                <td class="record-row-actions" data-label="پیگیری" data-summary="1">
+                                    <?php if (isset($payPurchaseLinks[$list['id']])): ?>
+                                        <a class="record-link" href="invoice.php?q=<?= rawurlencode('order:' . $payPurchaseLinks[$list['id']]) ?>">مشاهدهٔ سفارش <?= \Faoxima\Admin\Web\Support\Icons::icon('arrow-left') ?></a>
+                                    <?php endif; ?>
+                                    <button class="record-action record-details" type="button" data-record-details aria-haspopup="dialog">جزئیات <?= \Faoxima\Admin\Web\Support\Icons::icon('chevron-left') ?></button>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
@@ -158,7 +181,8 @@ unset($adminWebPage);
                     echo \Faoxima\Admin\Web\Support\Pagination::fx_pager_html($pg['page'], $pg['pages'], $pg['total'], count($listpayment), 'payment.php', $payKeep);
                     ?>
                 </div>
-                <div style="padding:12px 0;">
+                <?php endif; ?>
+                <div class="record-bulk">
                     <button type="submit" class="btn btn-soft-danger btn-sm js-bulk-delete-btn" style="display:none;" onclick="return confirm('آیا از حذف تراکنش‌های انتخاب‌شده مطمئن هستید؟')">
                         <?php echo \Faoxima\Admin\Web\Support\Icons::icon('trash', 'svg-icon'); ?> حذف انتخاب‌شده‌ها
                     </button>
@@ -187,13 +211,6 @@ unset($adminWebPage);
     deleteButtonSelector: '.js-bulk-delete-btn',
     clearOnQueryFlags: ['bulk']
   });
-function copyToClipboard(text) {
-    if (navigator.clipboard) {
-        navigator.clipboard.writeText(text).then(function () {
-            alert('کد پیگیری کپی شد: ' + text);
-        });
-    }
-}
 </script>
 </body>
 </html>

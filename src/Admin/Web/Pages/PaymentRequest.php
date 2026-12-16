@@ -3,6 +3,7 @@
 namespace Faoxima\Admin\Web\Pages;
 
 use PDO;
+use PDOException;
 
 /**
  * Handler stage. Inherited by value: $pdo.
@@ -40,7 +41,7 @@ final class PaymentRequest
             \Faoxima\Admin\Web\Support\BulkDelete::fx_bulk_delete_redirect('payment.php', count($requestedIds), $deletedCount);
         }
 
-        $payQ = trim((string)($_GET['q'] ?? ''));
+        $payQ = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
         $df = \Faoxima\Admin\Web\Support\DateFilter::fx_date_filter_resolve();
         $payStatusOptions = [
             'paid'    => 'پرداخت موفق',
@@ -130,5 +131,38 @@ final class PaymentRequest
         $listpayment = $query->fetchAll();
 
         return true;
+    }
+
+    /** Orders explicitly recorded by completed purchases on the current page. */
+    public static function purchaseLinks(PDO $pdo, array $payments): array
+    {
+        if ($payments === []) {
+            return [];
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($payments), '?'));
+        $recordedInvoice = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(f.result_state), f.result_state, NULL), '$.invoice_id'))";
+        try {
+            $query = $pdo->prepare("SELECT p.id, i.id_invoice
+                FROM Payment_report p
+                JOIN payment_fulfillment f ON f.id_order = p.id_order
+                    AND BINARY f.id_order = BINARY p.id_order AND f.payment_report_id = p.id
+                JOIN invoice i ON i.id_invoice = CONVERT($recordedInvoice USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                    AND BINARY i.id_invoice = BINARY $recordedInvoice AND BINARY i.id_user = BINARY p.id_user
+                WHERE p.id IN ($placeholders) AND p.payment_Status = 'paid'
+                    AND f.operation_type = 'getconfigafterpay' AND f.state = 'completed'
+                    AND JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(f.result_state), f.result_state, NULL), '$.invoice_id')) = 'STRING'");
+            $query->execute(array_column($payments, 'id'));
+        } catch (PDOException $e) {
+            // Older installations can list payments before fulfillment has created its table.
+            if ($e->getCode() === '42S02') {
+                return [];
+            }
+            throw $e;
+        }
+
+        return array_filter($query->fetchAll(PDO::FETCH_KEY_PAIR), static function ($invoiceId) {
+            return preg_match('/\A[A-Za-z0-9_-]{1,200}\z/', $invoiceId) === 1;
+        });
     }
 }
