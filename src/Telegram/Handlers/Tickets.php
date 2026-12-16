@@ -73,11 +73,9 @@ final class Tickets
                 $showTicketMiniApp($from_id, $message_id, $user['first_name'] ?? '', $domainhosts ?? null, $datatextbot['miniapp_ticket_suggest'] ?? '');
                 return;
             }
-            $myt = $pdo->prepare("SELECT Tracking, name_departman, MAX(id) lid, MAX(time) lt, MAX(status) st FROM support_message WHERE iduser = ? GROUP BY Tracking, name_departman ORDER BY lid DESC LIMIT 20");
-            $myt->execute([$from_id]);
             $ticketmenu = ['inline_keyboard' => []];
-            foreach ($myt->fetchAll(PDO::FETCH_ASSOC) as $rowt) {
-                $stt = $rowt['st'] == 'close' ? '🔒' : '🟢';
+            foreach (\Faoxima\Telegram\Support\TicketInbox::forCustomer($pdo, (string)$from_id, 20) as $rowt) {
+                $stt = $rowt['status'] === 'close' ? '🔒' : '🟢';
                 $ticketmenu['inline_keyboard'][] = [['text' => $stt . ' ' . $rowt['name_departman'] . ' | #' . $rowt['Tracking'], 'callback_data' => 'ticketopen_' . $rowt['Tracking']]];
             }
             $_rx_nav_s = (isset($_rx_nav_styles) && is_array($_rx_nav_styles)) ? $_rx_nav_styles : [];
@@ -241,14 +239,13 @@ final class Tickets
                 return;
             }
             $idtraking = $dataget[1];
-            $tkdetail = \Faoxima\Core\Database\Db::select("support_message", "*", "Tracking", $idtraking);
-            if (!is_array($tkdetail) || (string)($tkdetail['iduser'] ?? '') !== (string)$from_id) {
-                sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
-                return;
-            }
             $msgs = $pdo->prepare("SELECT * FROM support_message WHERE Tracking = ? AND iduser = ? ORDER BY id ASC");
             $msgs->execute([$idtraking, (string)$from_id]);
             $allmsgs = $msgs->fetchAll(PDO::FETCH_ASSOC);
+            if ($allmsgs === []) {
+                sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
+                return;
+            }
             $subject = '';
             if (isset($allmsgs[0]['text']) && preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$allmsgs[0]['text'], $sm)) {
                 $subject = trim($sm[1]);
@@ -262,9 +259,9 @@ final class Tickets
                 if ($bodyline === '') { $bodyline = '—'; }
                 $lines .= "$who:\n$bodyline\n— — —\n";
             }
-            $isclosed = $tkdetail['status'] == 'close';
+            $isclosed = $allmsgs[array_key_last($allmsgs)]['status'] === 'close';
             $statelabel = $isclosed ? \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_state_closed') : \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_state_open');
-            $tickethead = \Faoxima\Telegram\Support\MessageTemplates::get('ticket_detail_header', [], ['ticket_id' => $idtraking, 'department' => $tkdetail['name_departman'], 'subject' => ($subject !== '' ? $subject : '—'), 'state' => $statelabel, 'lines' => $lines]);
+            $tickethead = \Faoxima\Telegram\Support\MessageTemplates::get('ticket_detail_header', [], ['ticket_id' => $idtraking, 'department' => $allmsgs[0]['name_departman'], 'subject' => ($subject !== '' ? $subject : '—'), 'state' => $statelabel, 'lines' => $lines]);
             $kbrows = [];
             if ($hasMedia) {
                 $kbrows[] = [['text' => \Faoxima\Telegram\Support\MessageTemplates::plain('ticket_btn_media'), 'callback_data' => 'tk_album_' . $idtraking]];
@@ -283,12 +280,14 @@ final class Tickets
                 return;
             }
             $idtraking = $dataget[1];
-            $tkdetail = \Faoxima\Core\Database\Db::select("support_message", "*", "Tracking", $idtraking);
-            if (!is_array($tkdetail) || (string)($tkdetail['iduser'] ?? '') !== (string)$from_id) {
+            $recent = $pdo->prepare('SELECT status FROM support_message WHERE Tracking = ? AND iduser = ? ORDER BY id DESC LIMIT 1');
+            $recent->execute([$idtraking, (string)$from_id]);
+            $status = $recent->fetchColumn();
+            if ($status === false) {
                 sendmessage($from_id, $datatextbot['dyn_tickets_not_available'] ?? "❌ این تیکت در دسترس نیست.", null, 'HTML');
                 return;
             }
-            if ($tkdetail['status'] == 'close') {
+            if ($status === 'close') {
                 sendmessage($from_id, $datatextbot['dyn_tickets_closed_locked'] ?? "🔒 این تیکت بسته است؛ تا زمانی که پشتیبانی پاسخ ندهد یا آن را باز نکند نمی‌توانید پیام ارسال کنید.", null, 'HTML');
                 return;
             }

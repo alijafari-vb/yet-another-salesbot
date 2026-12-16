@@ -80,12 +80,7 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         );
         $totalPages = $totalItems > 0 ? (int)ceil($totalItems / $limit) : 0;
 
-        $rows = \Faoxima\Api\Runtime\Db::fetchAll(
-            "SELECT Tracking, name_departman, MAX(id) last_id, MAX(time) last_time, MAX(status) status, COUNT(*) cnt
-               FROM support_message WHERE iduser = :u
-               GROUP BY Tracking, name_departman ORDER BY last_id DESC LIMIT :limit OFFSET :offset",
-            [':u' => $uid, ':limit' => $limit, ':offset' => $offset]
-        );
+        $rows = \Faoxima\Telegram\Support\TicketInbox::forCustomer(\Faoxima\Api\Runtime\Db::pdo(), $uid, $limit, $offset);
 
         $subjects = [];
         foreach (\Faoxima\Api\Runtime\Db::fetchAll(
@@ -409,37 +404,31 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $uid = $this->uid();
         $id = \Faoxima\Api\Runtime\Input::int($this->data, 'id');
         if ($id <= 0) {
-            http_response_code(404);
-            exit;
+            \Faoxima\Api\Runtime\Response::notFound('Ticket media not found');
         }
         $row = \Faoxima\Api\Runtime\Db::fetchOne("SELECT iduser, text FROM support_message WHERE id = :id LIMIT 1", [':id' => $id]);
         if ($row === null) {
-            http_response_code(404);
-            exit;
+            \Faoxima\Api\Runtime\Response::notFound('Ticket media not found');
         }
         if ((string)$row['iduser'] !== $uid) {
-            http_response_code(403);
-            exit;
+            \Faoxima\Api\Runtime\Response::forbidden();
         }
         $info = $this->parseMedia($row['text']);
         $idx = \Faoxima\Api\Runtime\Input::int($this->data, 'i');
         if ($idx < 0) $idx = 0;
         $item = $info['media'][$idx] ?? null;
         if ($item === null) {
-            http_response_code(404);
-            exit;
+            \Faoxima\Api\Runtime\Response::notFound('Ticket media not found');
         }
         global $APIKEY;
         $f = telegram('getFile', ['file_id' => $item['file_id']]);
         $path = $f['result']['file_path'] ?? '';
         if ($path === '') {
-            http_response_code(404);
-            exit;
+            \Faoxima\Api\Runtime\Response::notFound('Ticket media not found');
         }
         $bin = @file_get_contents("https://api.telegram.org/file/bot{$APIKEY}/{$path}");
         if ($bin === false) {
-            http_response_code(502);
-            exit;
+            \Faoxima\Api\Runtime\Response::fail(502, 'Ticket media is currently unavailable');
         }
         while (ob_get_level() > 0) {
             @ob_end_clean();
@@ -447,7 +436,9 @@ final class TicketsHandler extends \Faoxima\Api\Handlers\BaseHandler
         $ext = strtolower((string)pathinfo($path, PATHINFO_EXTENSION));
         $ct = $item['type'] === 'video' ? 'video/mp4' : ($ext === 'png' ? 'image/png' : ($ext === 'gif' ? 'image/gif' : 'image/jpeg'));
         header('Content-Type: ' . $ct);
-        header('Cache-Control: private, max-age=3600');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        $GLOBALS['__miniapp_response_sent'] = true;
         echo $bin;
         exit;
     }

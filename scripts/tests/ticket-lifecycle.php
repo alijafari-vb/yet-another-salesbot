@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Web\Support\PanelAccess;
+use Faoxima\Telegram\Support\TicketInbox;
 use Faoxima\Telegram\Support\TicketReplies;
 
 require dirname(__DIR__, 2) . '/src/bootstrap.php';
@@ -80,4 +81,18 @@ verify(TicketReplies::close($pdo, 'case-one', '10') === 'changed'
     && TicketReplies::recordStaff($pdo, 'case-one', '10', 'Support reopens by answering', 1)
     && TicketReplies::record($pdo, 'case-one', '10', 'Customer continues') === 'recorded',
     'An authorized staff reply reopens a closed ticket for the same customer');
-echo "Ticket roles, repeat transitions, rollback, root lock and reply ownership regressions passed.\n";
+
+$pdo->exec("INSERT INTO support_message (Tracking,idsupport,iduser,name_departman,text,result,status) VALUES
+    ('legacy-mixed','90','10','Fixture','Older closed message','user','close'),
+    ('legacy-mixed','90','10','Fixture','Current staff reply','admin','Answered')");
+$legacy = TicketInbox::forCustomer($pdo, '10', 1);
+verify(count($legacy) === 1 && $legacy[0]['Tracking'] === 'legacy-mixed'
+    && $legacy[0]['status'] === 'Answered' && (int) $legacy[0]['cnt'] === 2,
+    'The latest message determines the status of an upgraded thread with mixed statuses');
+$nextPage = TicketInbox::forCustomer($pdo, '10', 1, 1);
+verify(count($nextPage) === 1 && $nextPage[0]['Tracking'] === 'case-one'
+    && TicketInbox::forCustomer($pdo, '10', 1, 2) === [], 'Customer pagination preserves ordering');
+$otherCustomer = TicketInbox::forCustomer($pdo, '20', 20);
+verify(count($otherCustomer) === 1 && $otherCustomer[0]['Tracking'] === 'case-two', 'Customer lists only include owned threads');
+
+echo "Ticket roles, transitions, rollback, root lock, reply ownership and legacy inbox regressions passed.\n";
