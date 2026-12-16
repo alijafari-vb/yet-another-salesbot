@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>YASB · میز فروش</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#content">رفتن به محتوا</a>
+  <div class="workspace">
+    <aside class="nav">
+      <div class="brand"><span class="mark" aria-hidden="true">Y</span><div><strong>YASB</strong><small>میز فروش</small></div></div>
+      <nav aria-label="گردش‌های نمونه">
+        <a href="#person">پرونده مشتری</a>
+        <a href="#subscription">اشتراک و تمدید</a>
+        <a href="#queue">صف پیگیری</a>
+        <a href="#checkout">خرید مشتری</a>
+      </nav>
+      <div class="nav-footer">پیش‌نمایش تعاملی <span>داده‌های ساختگی</span></div>
+    </aside>
+    <div class="body">
+      <header class="topbar"><span id="breadcrumb">میز فروش / پرونده مشتری</span><span class="mode"><i></i> محیط نمونه</span></header>
+      <main id="content" tabindex="-1"></main>
+    </div>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <form id="action-form">
+      <div class="line"><h2 id="dialog-title"></h2><button class="close" type="button" aria-label="بستن">×</button></div>
+      <div id="fields"></div>
+      <p class="form-error" id="form-error" role="alert"></p>
+      <div class="actions"><button type="submit" class="primary" id="submit-label"></button><button type="button" class="secondary close-dialog">انصراف</button></div>
+    </form>
+  </dialog>
+  <div class="toast" role="status" hidden></div>
+</body>
+</html>

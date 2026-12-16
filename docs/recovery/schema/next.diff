@@ -1,0 +1,48 @@
+--- main.tsv
++++ next.tsv
+@@ -594,22 +594,23 @@
+-COLUMN	invoice	8	Volume	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	9	Volume_unit	varchar(10)	NO	8d3ff4c74a38dece	utf8mb4_unicode_ci	-
+-COLUMN	invoice	10	Service_time	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	11	uuid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	12	note	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	13	user_info	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	14	bottype	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	15	refral	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	16	time_cron	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	17	notifctions	text	NO	<none>	utf8mb4_unicode_ci	-
+-COLUMN	invoice	18	Status	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	19	ip_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+-COLUMN	invoice	20	hwid_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+-COLUMN	invoice	21	ip_last_seen	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	22	symbolic_limit_enabled	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+-COLUMN	invoice	23	symbolic_limit_users	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+-COLUMN	invoice	24	invalidated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+-COLUMN	invoice	25	discount_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	26	discount_amount	varchar(200)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+-COLUMN	invoice	27	price_before_discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	28	source_panel_code	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+-COLUMN	invoice	29	inboundid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	8	pricing_snapshot	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	9	Volume	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	10	Volume_unit	varchar(10)	NO	8d3ff4c74a38dece	utf8mb4_unicode_ci	-
++COLUMN	invoice	11	Service_time	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	12	uuid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	13	note	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	14	user_info	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	15	bottype	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	16	refral	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	17	time_cron	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	18	notifctions	text	NO	<none>	utf8mb4_unicode_ci	-
++COLUMN	invoice	19	Status	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	20	ip_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
++COLUMN	invoice	21	hwid_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
++COLUMN	invoice	22	ip_last_seen	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	23	symbolic_limit_enabled	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
++COLUMN	invoice	24	symbolic_limit_users	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
++COLUMN	invoice	25	invalidated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
++COLUMN	invoice	26	discount_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	27	discount_amount	varchar(200)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
++COLUMN	invoice	28	price_before_discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	29	source_panel_code	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
++COLUMN	invoice	30	inboundid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
