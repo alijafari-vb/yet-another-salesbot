@@ -19,73 +19,133 @@ final class ManualReceiptReadiness
             throw new InvalidArgumentException('Use a valid order ID and a limit between 1 and 500.');
         }
 
-        $receiptColumn = Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount') ? 'received_amount' : 'NULL AS received_amount';
-        $withReceipts = Db::rxTableColumnPresent($pdo, 'admin_manual_sale_receipt', 'command_key');
-        $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-        return Store::tx($pdo, static function () use ($pdo, $after, $limit, $receiptColumn, $withReceipts): array {
-            $fetch = $limit + 1;
-            $orders = $pdo->prepare("SELECT id, amount, paid_at, payment_revision, $receiptColumn FROM admin_manual_sale
-                WHERE state='delivered' AND id>? ORDER BY id LIMIT $fetch");
-            $orders->execute([$after]);
-            $orders = $orders->fetchAll(PDO::FETCH_ASSOC);
-            $more = count($orders) > $limit;
-            $orders = array_slice($orders, 0, $limit);
-            $journal = self::journal($pdo, array_column($orders, 'id'), $withReceipts);
+        return self::snapshot($pdo, fn (bool $receiptColumn, bool $withReceipts): array =>
+            self::page($pdo, $after, $limit, $receiptColumn, $withReceipts));
+    }
+
+    /** Sweep a fixed database view with bounded pages and keep customer IDs out of the summary. */
+    public static function inspectAll(PDO $pdo, int $limit = 200): array
+    {
+        if ($limit < 1 || $limit > 500) {
+            throw new InvalidArgumentException('Use a limit between 1 and 500.');
+        }
+
+        return self::snapshot($pdo, static function (bool $receiptColumn, bool $withReceipts) use ($pdo, $limit): array {
+            $counts = ['checked' => 0, 'eligible' => 0, 'managed' => 0, 'managed_verified' => 0];
+            $amounts = [
+                'managed_totals' => ['booked' => 0, 'collected' => 0, 'outstanding' => 0],
+                'eligible_totals' => ['booked' => 0, 'legacy_collected' => 0, 'journal_collected' => 0, 'outstanding' => 0],
+            ];
             $blocked = [];
-            $total = $collected = $replayed = $eligible = $managed = $managedVerified = $managedBooked = $managedReceived = 0;
-
-            foreach ($orders as $order) {
-                $active = ManualSales::usesReceipts($order);
-                $managed += (int) $active;
-                try {
-                    $amount = filter_var($order['amount'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => ManualSales::MAX_PRICE]]);
-                    if ($amount === false) {
-                        throw new DomainException($active ? 'managed_amount_requires_review' : 'legacy_amount_requires_review');
-                    }
-                    $events = $journal[$order['id']] ?? [];
-                    if ($active) {
-                        if (!$withReceipts) {
-                            throw new DomainException('managed_receipt_schema_missing');
-                        }
-                        $managedReceived += self::managedNet($order, $amount, $events);
-                        $managedBooked += $amount;
-                        $managedVerified++;
-                        continue;
-                    }
-                    if (array_filter($events, static fn (array $event): bool => isset($event['command_key'])) !== []) {
-                        throw new DomainException('managed_receipt_mode_missing');
-                    }
-                    $paid = $order['paid_at'] !== null;
-                    $receipts = LegacyManualReceiptHistory::receipts($order['id'], $amount, $paid,
-                        (int) $order['payment_revision'], $events);
-                    $net = array_sum(array_map(static fn (array $row): int => $row[2] === null ? $row[1] : -$row[1], $receipts));
-                    $expected = $paid ? $amount : 0;
-                    if ($net !== $expected) {
-                        throw new DomainException('legacy_totals_mismatch');
-                    }
-                    $eligible++;
-                    $total += $amount;
-                    $collected += $expected;
-                    $replayed += $net;
-                } catch (DomainException $error) {
-                    $blocked[] = ['order' => $order['id'], 'reason' => $error->getMessage()];
+            $pages = 0;
+            $after = '';
+            do {
+                $page = self::page($pdo, $after, $limit, $receiptColumn, $withReceipts);
+                $pages++;
+                foreach ($counts as $field => $count) {
+                    $counts[$field] = $count + $page[$field];
                 }
-            }
+                foreach ($amounts as $group => $totals) {
+                    foreach ($totals as $field => $total) {
+                        $amount = (int) $page[$group][$field];
+                        if ($amount > PHP_INT_MAX - $total) {
+                            throw new \OverflowException('receipt_audit_total_out_of_range');
+                        }
+                        $amounts[$group][$field] = $total + $amount;
+                    }
+                }
+                foreach ($page['blocked'] as $row) {
+                    $reason = $row['reason'];
+                    $blocked[$reason] = ($blocked[$reason] ?? 0) + 1;
+                }
+                $after = $page['next'];
+            } while ($after !== null);
 
-            return [
-                'unit' => 'whole_toman',
-                'checked' => count($orders),
-                'eligible' => $eligible,
-                'managed' => $managed,
-                'managed_verified' => $managedVerified,
-                'blocked' => $blocked,
-                'managed_totals' => ['booked' => (string) $managedBooked, 'collected' => (string) $managedReceived,
-                    'outstanding' => (string) ($managedBooked - $managedReceived)],
-                'eligible_totals' => ['booked' => (string) $total, 'legacy_collected' => (string) $collected,
-                    'journal_collected' => (string) $replayed, 'outstanding' => (string) ($total - $replayed)],
-                'next' => $more ? $orders[array_key_last($orders)]['id'] : null,
+            ksort($blocked);
+            return ['unit' => 'whole_toman', 'pages' => $pages] + $counts + [
+                'blocked_total' => array_sum($blocked),
+                'blocked_reasons' => (object) $blocked,
+                'managed_totals' => array_map('strval', $amounts['managed_totals']),
+                'eligible_totals' => array_map('strval', $amounts['eligible_totals']),
             ];
         });
+    }
+
+    private static function snapshot(PDO $pdo, callable $audit): array
+    {
+        $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+        return Store::tx($pdo, static function () use ($pdo, $audit): array {
+            $receiptColumn = Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount');
+            $withReceipts = Db::rxTableColumnPresent($pdo, 'admin_manual_sale_receipt', 'command_key');
+            return $audit($receiptColumn, $withReceipts);
+        });
+    }
+
+    private static function page(PDO $pdo, string $after, int $limit, bool $receiptColumn, bool $withReceipts): array
+    {
+        $received = $receiptColumn ? 'received_amount' : 'NULL AS received_amount';
+        $fetch = $limit + 1;
+        $orders = $pdo->prepare("SELECT id, amount, paid_at, payment_revision, $received FROM admin_manual_sale
+            WHERE state='delivered' AND id>? ORDER BY id LIMIT $fetch");
+        $orders->execute([$after]);
+        $orders = $orders->fetchAll(PDO::FETCH_ASSOC);
+        $more = count($orders) > $limit;
+        $orders = array_slice($orders, 0, $limit);
+        $journal = self::journal($pdo, array_column($orders, 'id'), $withReceipts);
+        $blocked = [];
+        $total = $collected = $replayed = $eligible = $managed = $managedVerified = $managedBooked = $managedReceived = 0;
+
+        foreach ($orders as $order) {
+            $active = ManualSales::usesReceipts($order);
+            $managed += (int) $active;
+            try {
+                $amount = filter_var($order['amount'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => ManualSales::MAX_PRICE]]);
+                if ($amount === false) {
+                    throw new DomainException($active ? 'managed_amount_requires_review' : 'legacy_amount_requires_review');
+                }
+                $events = $journal[$order['id']] ?? [];
+                if ($active) {
+                    if (!$withReceipts) {
+                        throw new DomainException('managed_receipt_schema_missing');
+                    }
+                    $managedReceived += self::managedNet($order, $amount, $events);
+                    $managedBooked += $amount;
+                    $managedVerified++;
+                    continue;
+                }
+                if (array_filter($events, static fn (array $event): bool => isset($event['command_key'])) !== []) {
+                    throw new DomainException('managed_receipt_mode_missing');
+                }
+                $paid = $order['paid_at'] !== null;
+                $receipts = LegacyManualReceiptHistory::receipts($order['id'], $amount, $paid,
+                    (int) $order['payment_revision'], $events);
+                $net = array_sum(array_map(static fn (array $row): int => $row[2] === null ? $row[1] : -$row[1], $receipts));
+                $expected = $paid ? $amount : 0;
+                if ($net !== $expected) {
+                    throw new DomainException('legacy_totals_mismatch');
+                }
+                $eligible++;
+                $total += $amount;
+                $collected += $expected;
+                $replayed += $net;
+            } catch (DomainException $error) {
+                $blocked[] = ['order' => $order['id'], 'reason' => $error->getMessage()];
+            }
+        }
+
+        return [
+            'unit' => 'whole_toman',
+            'checked' => count($orders),
+            'eligible' => $eligible,
+            'managed' => $managed,
+            'managed_verified' => $managedVerified,
+            'blocked' => $blocked,
+            'managed_totals' => ['booked' => (string) $managedBooked, 'collected' => (string) $managedReceived,
+                'outstanding' => (string) ($managedBooked - $managedReceived)],
+            'eligible_totals' => ['booked' => (string) $total, 'legacy_collected' => (string) $collected,
+                'journal_collected' => (string) $replayed, 'outstanding' => (string) ($total - $replayed)],
+            'next' => $more ? $orders[array_key_last($orders)]['id'] : null,
+        ];
     }
 
     private static function managedNet(array $order, int $total, array $events): int

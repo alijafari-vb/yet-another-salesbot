@@ -202,6 +202,10 @@ sort($outcomes);
 requireReceipt($outcomes === ['accepted', 'refused'] && ManualSales::collected(ManualSales::find($pdo, $raceOrder)) === 80000
     && $report('unpaid') === 320000 && $report('collected') === 560000, 'Competing receipts cannot oversettle or double-count');
 $readiness = ManualReceiptReadiness::inspect($pdo);
+$complete = ManualReceiptReadiness::inspectAll($pdo, 1);
+requireReceipt($complete['pages'] === $readiness['checked'] && $complete['managed_totals'] === $readiness['managed_totals']
+    && $complete['managed_verified'] === $readiness['managed_verified'] && $complete['blocked_total'] === count($readiness['blocked']),
+    'Complete audit preserves managed receipt totals across page boundaries');
 requireReceipt($readiness['managed'] === 2 && $readiness['managed_verified'] === 2 && $readiness['managed_totals'] === [
     'booked' => '880000', 'collected' => '560000', 'outstanding' => '320000',
 ] && $readiness['blocked'] === [

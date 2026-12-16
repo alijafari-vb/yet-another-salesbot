@@ -13,9 +13,9 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-install', 'receipts-enable',
+if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-check-all', 'receipts-install', 'receipts-enable',
     'receipts-status', 'receipts-pause', 'receipts-resume'], true)) {
-    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-enable <order-id>|receipts-status|receipts-pause|receipts-resume\n");
+    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-check-all|receipts-enable <order-id>|receipts-status|receipts-pause|receipts-resume\n");
     exit(2);
 }
 
@@ -34,6 +34,11 @@ try {
         $report = ManualReceiptReadiness::inspect($pdo, $argv[2] ?? '');
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
         exit($report['blocked'] === [] ? 0 : 3);
+    }
+    if ($command === 'receipts-check-all') {
+        $report = ManualReceiptReadiness::inspectAll($pdo);
+        echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+        exit($report['blocked_total'] === 0 ? 0 : 3);
     }
     if ($command === 'receipts-install') {
         ManualSaleReceipts::install($pdo);
