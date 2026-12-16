@@ -131,8 +131,12 @@ jobs:
           MYSQL_PWD: ci-local-password
         run: |
           fpm=$(command -v php-fpm8.3 || command -v php-fpm)
-          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" > "$RUNNER_TEMP/yasb-release-preflight.json"
-      - uses: actions/upload-artifact@v4
+          evidence="$RUNNER_TEMP/yasb-release-preflight.json"
+          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" > "$evidence"
+          printf '### Alpha installation preflight\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yasb-release-preflight
           path: ${{ runner.temp }}/yasb-release-preflight.json

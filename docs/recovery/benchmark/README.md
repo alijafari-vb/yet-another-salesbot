@@ -56,4 +56,4 @@ PHP 8.2.35، MariaDB 11.4.14 و PHP Development Server با یک worker. زما�
 python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --candidate HEAD
 ```
 
-artefact `yasb-release-preflight` در هر اجرای موفق CI شامل SHA نامزد و مبنا، نسخه‌ها، اثرانگشت شِما و نتیجهٔ مسیرهای آزمایشی است. پذیرش A8 روی staging متناظر با فرادادهٔ نصب هدف انجام می‌شود.
+خلاصهٔ کار CI و artefact `yasb-release-preflight` شامل SHA نامزد و مبنا، نسخه‌ها، اثرانگشت شِما و نتیجهٔ مسیرهای آزمایشی هستند. پذیرش A8 روی staging متناظر با فرادادهٔ نصب هدف انجام می‌شود.
