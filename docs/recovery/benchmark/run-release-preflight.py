@@ -50,9 +50,10 @@ def fpm_login(work, root, environment, executable):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
     sessions = work / "sessions"
+    error_log = work / "php-fpm.log"
     sessions.mkdir(exist_ok=True)
     config.write_text(f"""[global]
-error_log = stderr
+error_log = {error_log}
 [preflight]
 listen = {address}
 listen.mode = 0600
@@ -72,7 +73,8 @@ php_admin_value[session.save_path] = {sessions}
             for _ in range(100):
                 if process.poll() is not None:
                     log.seek(0)
-                    raise RuntimeError("PHP-FPM exited: " + log.read()[-1500:])
+                    details = error_log.read_text() if error_log.is_file() else log.read()
+                    raise RuntimeError("PHP-FPM exited: " + details[-1500:])
                 if address.is_socket():
                     break
                 time.sleep(0.05)
