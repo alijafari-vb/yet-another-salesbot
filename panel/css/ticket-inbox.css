@@ -1,0 +1,88 @@
+.tk-inbox-heading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.tk-queues {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 5px;
+    margin-block-end: 10px;
+    border: 1px solid var(--border-soft);
+    border-radius: 14px;
+    background: var(--surface-1);
+}
+
+.tk-queues a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 40px;
+    padding: 4px 14px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    color: var(--text-muted);
+    font-weight: 650;
+    text-decoration: none;
+}
+
+.tk-queues a:is(:hover, [aria-current="page"]) {
+    border-color: var(--accent-mid);
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    text-decoration: none;
+}
+
+.tk-subject-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 34px;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    color: var(--text-main);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.tk-subject-link:hover { color: var(--accent-text); text-decoration: none; }
+.tk-list-user { color: var(--accent-text); font-weight: 650; text-decoration: none; }
+.tk-list-user:hover { color: var(--accent-ink); text-decoration: none; }
+:is(.tk-subject-link, .tk-queues a, .tk-list-user):focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+#main-content .wrapper.fx-ticket-inbox #ticketsTable { min-width: 0; }
+#main-content .wrapper.fx-ticket-inbox #ticketsTable .tk-list-subject { white-space: normal; }
+
+@media (min-width: 769px) and (max-width: 1200px) and (pointer: fine), (min-width: 993px) and (max-width: 1200px) {
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable { table-layout: fixed; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable :is(th, td) { padding-inline: 5px; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable th.tk-list-subject { width: 30%; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable .invoice-reference { white-space: normal; overflow-wrap: anywhere; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable .tk-list-secondary { display: none; }
+}
+
+@media (max-width: 768px), (max-width: 992px) and (pointer: coarse) {
+    .tk-inbox-heading-actions { flex: 1 1 100%; }
+    .tk-inbox-heading-actions :is(.record-action, .btn) { min-block-size: 44px; }
+    .tk-queues a { flex: 1 1 auto; min-block-size: 44px; padding-inline: 8px; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable tbody tr[data-detail-row] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 2px 8px;
+        padding: 8px 12px !important;
+        background-image: none !important;
+        border-color: var(--border-mid) !important;
+    }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable td.tk-list-subject { grid-column: 1 / -1; grid-row: 1; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable td.tk-list-reference { grid-column: 1; min-inline-size: 0; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable td.tk-list-status { justify-content: flex-end; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable td[data-summary="1"]::before { display: none; }
+    #main-content .wrapper.fx-ticket-inbox #ticketsTable td:first-child:has(input[type="checkbox"]) {
+        grid-column: 1 / -1;
+        justify-content: flex-end;
+        margin: 0;
+    }
+    .tk-subject-link { min-block-size: 44px; }
+}
