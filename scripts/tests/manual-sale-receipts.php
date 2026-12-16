@@ -69,7 +69,12 @@ if (($argv[1] ?? '') === 'worker') {
 $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY,bottype VARCHAR(32),user_info TEXT)');
 ManualSales::install($pdo);
 PeopleSchema::install($pdo);
+// Match the old installer conversion on an existing legacy journal.
+$pdo->exec('ALTER TABLE admin_manual_sale_payment CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
 Receipts::install($pdo);
+requireReceipt($pdo->query("SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='admin_manual_sale_receipt' AND COLUMN_NAME='sale_id'")->fetchColumn() === 'utf8mb4_unicode_ci',
+    'Receipt migration preserves the existing payment key collation');
 Receipts::install($pdo);
 requireReceipt(Control::generation($pdo) === null, 'A newly installed control starts paused');
 Control::setAccepting($pdo, true);

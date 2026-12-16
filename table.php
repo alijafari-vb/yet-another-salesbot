@@ -126,13 +126,18 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
                     error_log('[table.php] utf8mb4 database default: ' . $e->getMessage());
                 }
             }
-            $tablesResult = $connection->query("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4' UNION SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION IS NOT NULL AND TABLE_COLLATION NOT LIKE 'utf8mb4%'");
+            $tablesResult = $connection->query("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4'
+                    AND COLLATION_NAME <> 'ascii_bin'
+                UNION SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION IS NOT NULL AND TABLE_COLLATION NOT LIKE 'utf8mb4%'");
             if (!$tablesResult) {
                 return;
             }
             while ($tableRow = $tablesResult->fetch_assoc()) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
-                if ($tableName === '') {
+                // Manual sales use explicit binary keys, including foreign keys between receipt tables.
+                if ($tableName === '' || str_starts_with($tableName, 'admin_manual_')) {
                     continue;
                 }
                 $safeTable = str_replace('`', '``', $tableName);
@@ -1151,7 +1156,6 @@ try {
     rxSafeAddColumn($connect, "fx_rate_cache", "stale_notified_at", "INT UNSIGNED NOT NULL DEFAULT 0");
     rxSafeAddColumn($connect, "marzban_panel", "fx_pricing_config", "TEXT NULL");
     rxSafeAddColumn($connect, "marzban_panel", "custom_duration_pricing", "TEXT NULL");
-    rxSafeAddColumn($connect, "invoice", "pricing_snapshot", "TEXT NULL");
 } catch (Exception $e) {
     error_log('[fx-pricing-migrate] ' . $e->getMessage());
 }
@@ -4324,6 +4328,7 @@ if ($rxRenewalIdentifierProblems !== []) {
 // These migrations depend on tables created by the earlier installation stages.
 rxSafeAddColumn($connect, 'user', 'ui_section', 'VARCHAR(24) NULL');
 rxSafeAddColumn($connect, 'invoice', 'inboundid', 'TEXT NULL');
+rxSafeAddColumn($connect, 'invoice', 'pricing_snapshot', 'TEXT NULL');
 rxSafeAddColumn($connect, 'service_other', 'recheck_after', 'INT UNSIGNED NOT NULL DEFAULT 0');
 rxSafeAddCompositeIndex($connect, 'service_other', 'idx_service_other_recheck', ['recheck_after', 'id']);
 foreach (['user' => ['ui_section'], 'invoice' => ['inboundid'], 'service_other' => ['recheck_after']] as $rxTable => $rxColumns) {

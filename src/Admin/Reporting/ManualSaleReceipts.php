@@ -22,11 +22,20 @@ final class ManualSaleReceipts
             throw new RuntimeException('manual_sales_unavailable');
         }
         self::assertTransactional($pdo, ['admin_manual_sale', 'admin_manual_sale_payment', 'admin_manual_sale_price']);
+        $parentCollation = $pdo->query("SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='admin_manual_sale_payment' AND COLUMN_NAME='sale_id' AND DATA_TYPE='char'
+            AND CHARACTER_MAXIMUM_LENGTH=16")->fetchColumn();
+        // Earlier installers converted existing tables to utf8mb4, including the financial journal.
+        $saleKey = match ($parentCollation) {
+            'ascii_bin' => 'CHARACTER SET ascii COLLATE ascii_bin',
+            'utf8mb4_unicode_ci' => 'CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',
+            default => throw new RuntimeException('receipt_payment_key_incompatible'),
+        };
         if (!Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount')) {
             $pdo->exec('ALTER TABLE admin_manual_sale ADD COLUMN received_amount BIGINT UNSIGNED NULL');
         }
         $pdo->exec("CREATE TABLE IF NOT EXISTS admin_manual_sale_receipt (
-            sale_id CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+            sale_id CHAR(16) $saleKey NOT NULL,
             revision INT UNSIGNED NOT NULL,
             command_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             method VARCHAR(16) NOT NULL,
