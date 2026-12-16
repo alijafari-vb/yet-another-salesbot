@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualReceiptReadiness;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
 
@@ -10,8 +11,8 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 $command = $argv[1] ?? '';
-if (!in_array($command, ['install', 'people-check', 'people-install'], true)) {
-    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install\n");
+if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check'], true)) {
+    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-check [after-order-id]\n");
     exit(2);
 }
 
@@ -25,6 +26,11 @@ require 'config.php';
 try {
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+    if ($command === 'receipts-check') {
+        $report = ManualReceiptReadiness::inspect($pdo, $argv[2] ?? '');
+        echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+        exit($report['blocked'] === [] ? 0 : 3);
     }
     if ($command !== 'install') {
         $state = ManualSalesDossierSchema::inspect($pdo);

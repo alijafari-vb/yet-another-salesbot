@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Yasb\RecoverySpike;
 
 use DomainException;
+use Faoxima\Admin\Reporting\LegacyManualReceiptHistory;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
@@ -48,7 +49,9 @@ final class LegacyDossier
                     SELECT revision, actor_id, occurred_at, 'price', NULL, reason, old_amount, new_amount
                     FROM admin_manual_sale_price WHERE sale_id=?
                     ORDER BY revision", [$id, $id])->fetchAll(PDO::FETCH_ASSOC);
-                $receipts = $this->reconstructReceipts($id, $billed, $order['paid_at'] !== null, (int) $order['payment_revision'], $events);
+                $receipts = LegacyManualReceiptHistory::receipts(
+                    $id, $billed, $order['paid_at'] !== null, (int) $order['payment_revision'], $events,
+                );
                 $digest = hash('sha256', json_encode([$binding['subscription'], $binding['debtor'], $billed, $order['paid_at'], $events], JSON_THROW_ON_ERROR));
                 $previous = $this->query('SELECT tenant_id, source_digest FROM recovery_legacy_order WHERE order_id=?', [$id])
                     ->fetch(PDO::FETCH_ASSOC);
@@ -87,45 +90,6 @@ final class LegacyDossier
             WHERE o.tenant_id=? AND o.debtor_id=?
             GROUP BY o.id, s.subscription_id, s.owner_id, o.debtor_id, o.billed ORDER BY o.id',
             [$tenant, $debtor])->fetchAll(PDO::FETCH_ASSOC);
-    }
-
-    private function reconstructReceipts(string $id, int $billed, bool $paid, int $revision, array $events): array
-    {
-        $price = $billed;
-        foreach ($events as $event) {
-            if ($event['action'] === 'price') {
-                $price = filter_var((string) $event['old_amount'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-                break;
-            }
-        }
-
-        $open = null;
-        $receipts = [];
-        foreach ($events as $index => $event) {
-            if ((int) $event['revision'] !== $index + 1) {
-                throw new DomainException('legacy_journal_requires_review');
-            }
-            $key = "legacy:$id:{$event['revision']}";
-            $amount = filter_var((string) $event['amount'], FILTER_VALIDATE_INT);
-            $actor = (string) $event['actor_id'];
-            if ($event['action'] === 'received' && $open === null && $amount === $price && $amount > 0) {
-                $open = $key;
-                $receipts[] = [$key, $amount, null, $actor, $event['reason'], $event['occurred_at']];
-            } elseif ($event['action'] === 'reversed' && $open !== null && $amount === -$price) {
-                $receipts[] = [$key, $price, $open, $actor, $event['reason'], $event['occurred_at']];
-                $open = null;
-            } elseif ($event['action'] === 'price' && $open === null && $price !== false && (string) $price === (string) $event['old_amount']) {
-                $price = filter_var((string) $event['new_amount'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
-            } else {
-                throw new DomainException('legacy_journal_requires_review');
-            }
-        }
-        // Zero-price legacy orders can have a settlement marker without a receipt.
-        if (count($events) !== $revision || $price !== $billed || ($billed > 0 && ($open !== null) !== $paid)) {
-            throw new DomainException('legacy_journal_requires_review');
-        }
-
-        return $receipts;
     }
 
     private function query(string $sql, array $parameters): PDOStatement

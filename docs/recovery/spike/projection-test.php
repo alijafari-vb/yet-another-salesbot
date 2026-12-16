@@ -72,7 +72,7 @@ function checkMigratedManualDossier(PDO $pdo): void
         [$sale, $renewal, $other, $unassigned, $badJournal],
     );
     $sourceBefore = $snapshot();
-    $assertRefusal('legacy_journal_requires_review', fn () => $dossier->import(1, [
+    $assertRefusal('legacy_settlement_without_receipt', fn () => $dossier->import(1, [
         $sale => $bindings[$sale], $badJournal => ['subscription' => $badJournal, 'debtor' => 208],
     ]));
     foreach (['manual_orders', 'receipt_events', 'recovery_legacy_order'] as $table) {
