@@ -342,6 +342,14 @@ final class Renewal
             "UPDATE service_other SET value = ?, status = 'paid', price = ?, output = ?, time = ? WHERE id = ? AND id_user = ?",
             [$historyJson, $paidAmount, json_encode($extend, JSON_THROW_ON_ERROR), date('Y/m/d H:i:s'), $data_order['id'], $Balance_id['id']],
         ];
+        if (empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
+            $clearInvalidation = array_key_exists('invalidated_at', $nameloc) ? ', invalidated_at = NULL' : '';
+            $rxStatements[] = [
+                "UPDATE invoice SET Status = 'active'$clearInvalidation WHERE id_invoice = ? AND id_user = ?
+                    AND (Status IS NULL OR Status <> 'disablebyadmin')",
+                [$nameloc['id_invoice'], $Balance_id['id']],
+            ];
+        }
         $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete($pdo, $order_id, $rxToken, ['operation' => 'getextenduser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extend, 'target' => $rxTargetState ?? null], $rxStatements);
         if ($rxCompletion !== 'completed') {
             return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
@@ -435,9 +443,6 @@ final class Renewal
                 'panel_name' => $marzban_list_get['name_panel'] ?? '',
                 'category'   => $prodcut['category'] ?? '',
             ], $setting);
-        }
-        if (empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
-            \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         }
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
 

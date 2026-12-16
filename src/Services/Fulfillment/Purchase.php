@@ -856,7 +856,8 @@ final class Purchase
         $rxFmtPaymentReportPrice = \Faoxima\Core\Support\Formatting::rxFormatToman($Payment_report['price']);
         $timejalali = jdate('Y/m/d H:i:s');
         $textonebuy = "";
-        if ($countinvoice == 1) {
+        if ($setting['Channel_Report'] !== ''
+            && \Faoxima\Cashback\AffiliateCommissions::affiliatePaidInvoiceCount($pdo, $get_invoice['id_user']) === 1) {
             $textonebuy = \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_first_buy_flag', "📌 خرید اول کاربر");
         }
         // [fallback] اگه textbotlang در cron context کامل لود نشده، text رو با مقدار default پر کن تا تلگرام reject نکنه
