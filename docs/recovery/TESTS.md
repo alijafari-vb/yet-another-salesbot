@@ -23,3 +23,9 @@
 - **کش گرم**. `CHROMIUM_BIN=/usr/bin/chromium node docs/recovery/cache-check.cjs`، در هر دو SHA URL وارد‌شده `state.js?v=0.0.52` است. Chromium با ماژول کش قدیمی خطای named export برای `getSession` داد و با blob V1 موفق شد. تست انتخاب blob قدیمی در fixture است. رفتار cache واقعی WebView در staging باز است.
 - **ShopVPN pinned و HEAD**. `python3 -m unittest test_accounting_ledger test_web_store_custom test_payg_color test_account_naming` دو checkout مستقل. هر checkout ۲۸ آزمون با ۲ مورد skip. دسته account naming طی اجرا پیام fixture ناقص مربوط به `bulk_gift_items` نیز داشت. این شاهد محدود پول/نمایش/نام‌گذاری است و مهر پذیرش workflow یکپارچه نیست.
 - **GitHub Actions روی R0.1**. چهار job روی push و چهار job روی Draft PR سبز شدند. CLI PHP 8.2/8.4، فعالیت MySQL و Mini App. [push](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/49762393134) · [PR](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/49762443513)
+
+## شواهد R0.3 · M01.2
+
+- `php scripts/tests/manual-sales.php` روی PHP 8.2.35/MariaDB 11.4 در schema خالی اختصاصی، suite موجود را همراه با M01.2 اجرا می‌کند. مسیرهای `ManualSales::install`، `listing`، `subscription` و `history` مرجع تطبیق مستقل مانده و دریافت هستند. مبلغ خارج از محدوده، علامت paid بدون رسید، انتساب اشتباه و تغییر نقشه بدهکار رد شدند. ترتیب رویدادهای اصلاح مبلغ، receipt actor، timestamp و reason حفظ شدند. انتقال و rollback مالکیت، یک دریافت جزئی با روش و علت، رد support، replay، ابطال و rollback کل batch در suite پوشش دارند.
+- `php docs/recovery/spike/smoke.php` روی schema خالی loopback پاس شد. هم‌زمانی دو نویسنده، idempotency، مبلغ نامعتبر و جداسازی tenant دوباره بررسی شدند.
+- `php scripts/tests/plat-033-person-order-workflow.php` روی V1 پین‌شده `ff3021e9` با schema اختصاصیِ همان fixture پاس شد. شاهد مستقل نقش و CSRF، تفکیک صاحب اشتراک و بدهکار و حفظ صورت‌حساب Legacy است.

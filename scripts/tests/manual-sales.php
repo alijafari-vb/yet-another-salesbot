@@ -870,3 +870,6 @@ echo "Admin weekly dashboard and private subscription link and QR delivery passe
 echo "Telegram user and order directories, sorting, filters, expiry and receipt navigation passed.\n";
 
 echo "Manual management access, migration, issuance and QR, renewal, independent accounting, tables, navigation, recovery and both removal modes passed.\n";
+
+require_once dirname(__DIR__, 2) . '/docs/recovery/spike/projection-test.php';
+checkMigratedManualDossier($pdo);
