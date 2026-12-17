@@ -212,7 +212,7 @@ final class WebhookQueue
             $attempts++;
             if ($state === 'mismatch') {
                 $reason = $result['reason'] ?? '';
-                $error = in_array($reason, ['webhook_order_unresolved', 'webhook_order_changed'], true) ? $reason : $state;
+                $error = in_array($reason, ['webhook_order_unresolved', 'webhook_order_changed', 'payment_binding_changed'], true) ? $reason : $state;
                 try {
                     $fail = $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', attempts = ?, last_error = ?, processed_at = ? WHERE event_id = ? AND state IN ('pending', 'retry')");
                     $fail->execute([$attempts, $error, time(), $eventId]);

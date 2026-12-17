@@ -5,10 +5,12 @@ namespace Faoxima\Payments\Settlement;
 use PDO;
 use Throwable;
 use RuntimeException;
+use Faoxima\Payments\Fulfillment\PaymentBinding;
+use Faoxima\Payments\Fulfillment\Store;
 
 final class Confirmation
 {
-    public static function recordPaid($runtimePdo, PDO $pdo, string $orderId): array
+    public static function recordPaid($runtimePdo, PDO $pdo, string $orderId, ?string $binding = null, bool $allowCancelled = false): array
     {
         if (!$pdo->inTransaction()) {
             if (!\Faoxima\Payments\Fulfillment\Schema::ensureSchema($runtimePdo)) {
@@ -28,13 +30,10 @@ final class Confirmation
                 $pdo->exec('SAVEPOINT ' . $savepoint);
             }
 
-            if (is_callable([\Faoxima\Payments\Fulfillment\Store::class, 'lockPayment'])) {
-                $report = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-            } else {
-                $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT 1 FOR UPDATE");
-                $stmt->execute([$orderId]);
-                $row = $stmt->fetch(PDO::FETCH_ASSOC);
-                $report = $row === false ? null : $row;
+            $report = Store::lockPayment($pdo, $orderId, $binding !== null);
+            if ($binding !== null && ($report === null || $report['id_order'] !== $orderId
+                || $report['Payment_Method'] !== 'rialit' || !hash_equals($binding, PaymentBinding::fingerprint($report)))) {
+                throw new RuntimeException('payment_binding_changed');
             }
             if (!is_array($report)) {
                 throw new RuntimeException('report_missing');
@@ -43,46 +42,56 @@ final class Confirmation
                 throw new RuntimeException('cron_window_elapsed');
             }
             $currentStatus = strtolower(trim((string)($report['payment_Status'] ?? '')));
-            if ($currentStatus === 'cancelled') {
+            $canAcceptCancelled = $binding !== null && $allowCancelled;
+            if ($currentStatus === 'cancelled' && !$canAcceptCancelled) {
                 throw new RuntimeException('cancelled');
             }
+            $paymentId = isset($report['id']) && is_numeric($report['id']) ? (int) $report['id'] : null;
+            $record = Store::lockRecord($pdo, $orderId);
+            if (!PaymentBinding::matches($pdo, $report, $record)
+                || ($binding !== null && $record !== null && (string) $record['payment_report_id'] !== (string) $paymentId)) {
+                throw new RuntimeException('payment_binding_changed');
+            }
+            $bound = $binding !== null || ($record['payment_binding'] ?? null) !== null;
+            $scope = $bound ? ' AND id = ?' : '';
+            $scopeParameters = $bound ? [$paymentId] : [];
 
             $wasDelivered = (int)($report['direct_payment_done'] ?? 0) === 1;
             if ($wasDelivered && $currentStatus !== 'paid') {
-                $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 1")
-                    ->execute([$orderId]);
+                $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid' WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 1" . $scope)
+                    ->execute([$orderId, ...$scopeParameters]);
             }
             if (!$wasDelivered) {
-                if (defined('RX_CRON_INIT_LOADED') && $currentStatus === 'paid') {
-                    $existing = $pdo->prepare('SELECT id FROM payment_fulfillment WHERE id_order = ? LIMIT 1 FOR UPDATE');
-                    $existing->execute([$orderId]);
-                    if ($existing->fetchColumn() === false) {
-                        throw new RuntimeException('legacy_payment_requires_review');
-                    }
+                if (defined('RX_CRON_INIT_LOADED') && $currentStatus === 'paid' && $record === null) {
+                    throw new RuntimeException('legacy_payment_requires_review');
                 }
                 $now = time();
                 $atomic = $pdo->prepare(
                     "UPDATE Payment_report SET payment_Status = 'paid' "
-                    . "WHERE id_order = ? AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled' AND COALESCE(direct_payment_done, 0) = 0"
+                    . "WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0"
+                    . ($canAcceptCancelled ? '' : " AND LOWER(COALESCE(payment_Status, '')) <> 'cancelled'") . $scope
                 );
-                if (!$atomic->execute([$orderId])) {
+                if (!$atomic->execute([$orderId, ...$scopeParameters])) {
                     throw new RuntimeException('paid_status_not_persisted');
                 }
                 $transitioned = $atomic->rowCount() > 0;
 
-                $record = $pdo->prepare("SELECT id FROM payment_fulfillment WHERE id_order = ? LIMIT 1 FOR UPDATE");
-                $record->execute([$orderId]);
-                if ($record->fetchColumn() === false) {
+                if ($record === null) {
                     $operationType = \Faoxima\Payments\Fulfillment\Claims::operationType($report['id_invoice'] ?? '');
-                    $paymentId = isset($report['id']) && is_numeric($report['id']) ? (int)$report['id'] : null;
+                    $bindingColumn = $binding === null ? '' : ', payment_binding';
+                    $bindingValue = $binding === null ? '' : ', ?';
                     $ins = $pdo->prepare(
                         "INSERT INTO payment_fulfillment
-                                (id_order, payment_report_id, operation_type, state, processing_token, lease_expires_at, attempt_count, created_at, updated_at)
-                             VALUES (?, ?, ?, 'claimed', NULL, NULL, 0, ?, ?)"
+                                (id_order, payment_report_id, operation_type, state, processing_token, lease_expires_at, attempt_count, created_at, updated_at$bindingColumn)
+                             VALUES (?, ?, ?, 'claimed', NULL, NULL, 0, ?, ?$bindingValue)"
                     );
-                    if (!$ins->execute([$orderId, $paymentId, $operationType, $now, $now]) || $ins->rowCount() !== 1) {
+                    $parameters = [$orderId, $paymentId, $operationType, $now, $now];
+                    if ($binding !== null) $parameters[] = $binding;
+                    if (!$ins->execute($parameters) || $ins->rowCount() !== 1) {
                         throw new RuntimeException('delivery_claim_not_persisted');
                     }
+                } elseif ($binding !== null && $record['payment_binding'] === null) {
+                    $pdo->prepare('UPDATE payment_fulfillment SET payment_binding = ? WHERE id = ?')->execute([$binding, $record['id']]);
                 }
             }
 
@@ -105,7 +114,7 @@ final class Confirmation
                 }
             }
             $reason = $e->getMessage();
-            if ($reason === 'cancelled' || $reason === 'report_missing' || $reason === 'cron_window_elapsed' || $reason === 'legacy_payment_requires_review') {
+            if (in_array($reason, ['cancelled', 'report_missing', 'cron_window_elapsed', 'legacy_payment_requires_review', 'payment_binding_changed'], true)) {
                 return ['ok' => false, 'reason' => $reason];
             }
             return ['ok' => false, 'reason' => 'db_error'];
@@ -141,7 +150,7 @@ final class Confirmation
         return [$deliveryStatus, $delivered];
     }
 
-    public static function confirmPaid($runtimePdo, $runtimeSetting, string $orderId, string $cashbackKey, array $reportData = []): array
+    public static function confirmPaid($runtimePdo, $runtimeSetting, string $orderId, string $cashbackKey, array $reportData = [], ?string $binding = null, bool $allowCancelled = false): array
     {
         $pdo = $runtimePdo; $setting = $runtimeSetting;
 
@@ -149,7 +158,7 @@ final class Confirmation
             return ['ok' => false, 'reason' => 'pdo unavailable'];
         }
 
-        $recorded = self::recordPaid($runtimePdo, $pdo, $orderId);
+        $recorded = self::recordPaid($runtimePdo, $pdo, $orderId, $binding, $allowCancelled);
         if (!$recorded['ok']) {
             return $recorded;
         }

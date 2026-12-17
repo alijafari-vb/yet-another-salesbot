@@ -49,7 +49,7 @@ final class Settlement
         return $row === false ? null : $row;
     }
 
-    public static function resolveWalletShortfall(PDO $pdo, array $ck, string $orderId, string $userId, int $paid, int $now, string $reason = 'wallet_insufficient'): array
+    public static function resolveWalletShortfall(PDO $pdo, array $ck, string $orderId, string $userId, int $paid, int $now, string $reason = 'wallet_insufficient', ?int $paymentId = null): array
     {
         self::releaseDiscount($pdo, $ck);
         \Faoxima\Wallet\Balance\Balances::incrementLocked($pdo, $userId, $paid);
@@ -65,8 +65,9 @@ final class Settlement
         $pdo->prepare(
             "UPDATE payment_fulfillment SET state = 'completed', result_state = ?, lease_expires_at = NULL, completed_at = ?, updated_at = ? WHERE id_order = ?"
         )->execute([json_encode(['resolved' => 'wallet_credit', 'credited' => $paid, 'balance_after' => $balanceAfter]), $now, $now, $orderId]);
-        $paidRow = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0");
-        $paidRow->execute([$orderId]);
+        $paidRow = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0"
+            . ($paymentId !== null ? ' AND id = ?' : ''));
+        $paidRow->execute($paymentId !== null ? [$orderId, $paymentId] : [$orderId]);
         if ($paidRow->rowCount() < 1) {
             throw new RuntimeException('checkout_credit_finalize_failed');
         }
@@ -103,10 +104,13 @@ final class Settlement
                 if ($payment === null) {
                     return ['action' => 'error', 'checkout' => $ck0, 'code' => 'payment_missing'];
                 }
+                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (!\Faoxima\Payments\Fulfillment\PaymentBinding::matches($pdo, $payment, $record)) {
+                    return ['action' => 'error', 'checkout' => $ck0, 'code' => 'payment_binding_changed'];
+                }
                 if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
                     return ['action' => 'deny', 'checkout' => $ck0, 'code' => 'already_done', 'terminal' => true];
                 }
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
                 if ($record === null || !hash_equals((string) ($record['processing_token'] ?? ''), $token)
                     || !in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)) {
                     return ['action' => 'error', 'checkout' => $ck0, 'code' => 'not_owner'];
@@ -116,6 +120,7 @@ final class Settlement
                     return ['action' => 'error', 'checkout' => $ck0, 'code' => 'checkout_missing'];
                 }
                 $paid = (int) round((float) ($payment['price'] ?? 0));
+                $paymentId = ($record['payment_binding'] ?? null) !== null ? (int) $payment['id'] : null;
                 $wallet = (int) $ck['wallet_amount'];
                 $status = (string) $ck['status'];
                 $owner = (string) ($ck['settle_order_id'] ?? '');
@@ -138,7 +143,7 @@ final class Settlement
                     if ($paid <= 0) {
                         return $deny('discount_unavailable');
                     }
-                    return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now, 'discount_unavailable');
+                    return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now, 'discount_unavailable', $paymentId);
                 }
                 if ($wallet > 0) {
                     $lockStmt = $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE");
@@ -151,7 +156,7 @@ final class Settlement
                         if ($paid <= 0) {
                             return $deny('amount_mismatch');
                         }
-                        return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now);
+                        return self::resolveWalletShortfall($pdo, $ck, $orderId, $userId, $paid, $now, paymentId: $paymentId);
                     }
                     $pdo->prepare("UPDATE user SET Balance = Balance - ? WHERE id = ? AND Balance >= ?")->execute([$wallet, $userId, $wallet]);
                     $after = $pdo->prepare("SELECT Balance FROM user WHERE id = ?");
@@ -307,6 +312,12 @@ final class Settlement
         }
         try {
             $out = \Faoxima\Orders\Checkout\Checkout::tx($runtimePdo, function (PDO $pdo) use ($orderId, $reason) {
+                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
+                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (($record['payment_binding'] ?? null) !== null
+                    && ($payment === null || !\Faoxima\Payments\Fulfillment\PaymentBinding::matches($pdo, $payment, $record))) {
+                    return 'payment_binding_changed';
+                }
                 $stmt = $pdo->prepare("SELECT * FROM checkout_order WHERE settle_order_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
                 $stmt->execute([$orderId]);
                 $ck = $stmt->fetch(PDO::FETCH_ASSOC);

@@ -115,10 +115,13 @@ final class Claims
                 if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentAllowed($payment, $now)) {
                     return ['status' => 'not_eligible', 'reason' => 'cron_window_elapsed'];
                 }
+                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (!PaymentBinding::matches($pdo, $payment, $record)) {
+                    return ['status' => 'manual_review', 'reason' => 'payment_binding_changed'];
+                }
                 if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
                     return ['status' => 'already_completed', 'report' => $payment];
                 }
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
                 if ($record !== null) {
                     $state = (string) $record['state'];
                     $leaseActive = (int) ($record['lease_expires_at'] ?? 0) > $now;
@@ -162,6 +165,10 @@ final class Claims
                 }
                 $params[] = $orderId;
                 $params[] = (string) $payment['payment_Status'];
+                if (($record['payment_binding'] ?? null) !== null) {
+                    $sql .= ' AND id = ?';
+                    $params[] = $payment['id'];
+                }
                 $stmt = $pdo->prepare($sql);
                 $stmt->execute($params);
                 if ($stmt->rowCount() < 1) {
@@ -199,10 +206,13 @@ final class Claims
                 if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentAllowed($payment, $now)) {
                     return $deny(self::result('manual_review', 'cron_window_elapsed'));
                 }
+                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                if (!PaymentBinding::matches($pdo, $payment, $record)) {
+                    return $deny(self::result('manual_review', 'payment_binding_changed'));
+                }
                 if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
                     return $deny(self::result('already_completed', 'direct_payment_done'));
                 }
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
                 if ($record === null && defined('RX_CRON_INIT_LOADED') && strtolower((string) ($payment['payment_Status'] ?? '')) === 'paid') {
                     return $deny(self::result('manual_review', 'legacy_payment_requires_review'));
                 }
@@ -223,7 +233,7 @@ final class Claims
                     }
                     $stmt = $pdo->prepare("UPDATE payment_fulfillment SET lease_expires_at = ?, updated_at = ? WHERE id_order = ?");
                     $stmt->execute([$now + RX_PF_LEASE_SECONDS, $now, $orderId]);
-                    return ['proceed' => true, 'phase' => $state === 'claimed' ? 'fresh' : 'reconcile', 'token' => $token, 'record' => $record];
+                    return ['proceed' => true, 'phase' => $state === 'claimed' ? 'fresh' : 'reconcile', 'token' => $token, 'record' => $record, 'payment' => $payment];
                 }
                 if ($leaseActive && in_array($state, ['claimed', 'applying', 'reconciling'], true)) {
                     return $deny(self::result('already_processing', 'lease_active'));
@@ -238,10 +248,11 @@ final class Claims
                     self::writeClaim($pdo, $record, $orderId, $payment, 'reconciling', $newToken, $now, false);
                     $record['state'] = 'reconciling';
                     $record['processing_token'] = $newToken;
-                    return ['proceed' => true, 'phase' => 'reconcile', 'token' => $newToken, 'record' => $record];
+                    return ['proceed' => true, 'phase' => 'reconcile', 'token' => $newToken, 'record' => $record, 'payment' => $payment];
                 }
                 self::writeClaim($pdo, $record, $orderId, $payment, 'claimed', $newToken, $now, true);
-                return ['proceed' => true, 'phase' => 'fresh', 'token' => $newToken, 'record' => ['state' => 'claimed', 'processing_token' => $newToken]];
+                return ['proceed' => true, 'phase' => 'fresh', 'token' => $newToken,
+                    'record' => ['state' => 'claimed', 'processing_token' => $newToken, 'payment_binding' => $record['payment_binding'] ?? null], 'payment' => $payment];
             });
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_BEGIN_FAILED', $e->getMessage(), ['id_order' => $orderId]);

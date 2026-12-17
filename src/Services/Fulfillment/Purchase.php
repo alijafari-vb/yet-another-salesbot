@@ -432,6 +432,7 @@ final class Purchase
         $Balance_id = $context['payment']['customer'];
         $rxCk = $context['payment']['checkout'];
         $rxToken = $context['fulfillment']['token'];
+        $rxBound = $context['fulfillment']['bound'] ?? false;
         $rxPhase = $context['fulfillment']['phase'];
         $rxBeforeState = $context['fulfillment']['before'];
         $rxTargetState = $context['fulfillment']['target'];
@@ -575,7 +576,13 @@ final class Purchase
             $username_ac = preg_replace('/[^A-Za-z0-9-]/', '', str_replace('_', '-', (string)$Balance_id['id'])) . '-' . bin2hex(random_bytes(4));
             if (strlen($username_ac) < 3) $username_ac = 'u' . bin2hex(random_bytes(4));
             // فقط وقتی id_invoice معتبره update کن (جلوی خطای "Column id_invoice cannot be null" گرفته میشه)
-            if (!empty($get_invoice['id_invoice'])) {
+            if ($rxBound) {
+                if (!\Faoxima\Payments\Fulfillment\Settlement::renameBoundPurchase($pdo, $order_id, $rxToken,
+                    (string) ($get_invoice['id_invoice'] ?? ''), (string) ($get_invoice['username'] ?? ''), $username_ac)) {
+                    return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'buy_invoice_rename_conflict');
+                }
+                $get_invoice['username'] = $username_ac;
+            } elseif (!empty($get_invoice['id_invoice'])) {
                 try { \Faoxima\Core\Database\Db::update("invoice", "username", $username_ac, "id_invoice", $get_invoice['id_invoice']); } catch (Throwable $__e) { /* fail-open */ }
                 try { \Faoxima\Core\Database\Db::update("Payment_report", "id_invoice", "getconfigafterpay|" . $username_ac, "id_order", $order_id); } catch (Throwable $__e) {}
             }
@@ -701,8 +708,16 @@ final class Purchase
                 return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'buy_panel_exception: ' . $rxPanelError->getMessage());
             }
             if (!empty($dataoutput['renamed_from'])) {
-                $username_ac = \Faoxima\Services\Panels\PanelMessages::rx_adopt_created_username($dataoutput, $username_ac, $get_invoice['id_invoice'] ?? null);
-                try { \Faoxima\Core\Database\Db::update("Payment_report", "id_invoice", "getconfigafterpay|" . $username_ac, "id_order", $order_id); } catch (Throwable $__e2) {}
+                if ($rxBound) {
+                    if (!\Faoxima\Payments\Fulfillment\Settlement::renameBoundPurchase($pdo, $order_id, $rxToken,
+                        (string) ($get_invoice['id_invoice'] ?? ''), (string) ($get_invoice['username'] ?? ''), (string) ($dataoutput['username'] ?? ''))) {
+                        return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'buy_provider_rename_conflict');
+                    }
+                    $username_ac = $get_invoice['username'] = (string) $dataoutput['username'];
+                } else {
+                    $username_ac = \Faoxima\Services\Panels\PanelMessages::rx_adopt_created_username($dataoutput, $username_ac, $get_invoice['id_invoice'] ?? null);
+                    try { \Faoxima\Core\Database\Db::update("Payment_report", "id_invoice", "getconfigafterpay|" . $username_ac, "id_order", $order_id); } catch (Throwable $__e2) {}
+                }
                 \Faoxima\Services\Panels\PanelMessages::rx_notify_username_renamed($Balance_id['id'], $dataoutput, $marzban_list_get);
             }
         }

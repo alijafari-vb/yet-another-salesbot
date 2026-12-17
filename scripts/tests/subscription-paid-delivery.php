@@ -21,6 +21,7 @@ namespace {
     use Faoxima\Admin\Web\Pages\PaymentRequest;
     use Faoxima\Orders\Checkout\Schema;
     use Faoxima\Payments\Fulfillment\Claims;
+    use Faoxima\Payments\Fulfillment\PaymentBinding;
     use Faoxima\Payments\Fulfillment\Recovery;
     use Faoxima\Payments\Fulfillment\Store;
     use Faoxima\Payments\Settlement\Confirmation;
@@ -169,7 +170,8 @@ namespace {
     $reference = ['invoice_id' => 'fixture-subscription', 'invoice_panel' => 'Fixture panel'];
     $seed('buy', 'getconfigafterpay', 'getconfigafterpay|fixture-customer', $reference, 2000, 317);
 
-    check(Confirmation::recordPaid($pdo, $pdo, 'buy')['transitioned'], 'External purchase amount is acknowledged');
+    $buyProof = PaymentBinding::fingerprint($read("SELECT * FROM Payment_report WHERE id_order = 'buy'")[0]);
+    check(Confirmation::recordPaid($pdo, $pdo, 'buy', $buyProof)['transitioned'], 'External purchase amount is acknowledged');
     $purchase = $deliver('buy');
     check($purchase['status'] === 'requires_reconciliation' && $queue() === ['buy'], 'Lost purchase response queues reconciliation');
     check(!Confirmation::recordPaid($pdo, $pdo, 'buy')['transitioned'], 'Replay cannot confirm the same purchase again');
@@ -193,7 +195,8 @@ namespace {
         if ($order === 'renew') {
             $pdo->exec("UPDATE invoice SET Status = 'end_of_time', invalidated_at = 1");
         }
-        check(Confirmation::recordPaid($pdo, $pdo, $order)['transitioned'], 'External renewal amount is acknowledged');
+        $renewalProof = PaymentBinding::fingerprint($read('SELECT * FROM Payment_report WHERE id_order = ?', [$order])[0]);
+        check(Confirmation::recordPaid($pdo, $pdo, $order, $renewalProof)['transitioned'], 'External renewal amount is acknowledged');
         $renewal = $deliver($order);
         check($renewal['status'] === 'requires_reconciliation' && $queue() === [$order], 'Lost renewal response queues reconciliation');
         if ($order === 'renew') {

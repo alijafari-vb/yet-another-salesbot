@@ -24,10 +24,7 @@ final class PaymentDelivery
         $errorreport = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "errorreport", "select")['idreport'];
         $porsantreport = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "porsantreport", "select")['idreport'];
         $setting = \Faoxima\Core\Database\Db::select("setting", "*");
-        $Payment_report = \Faoxima\Core\Database\Db::select("Payment_report", "*", "id_order", $order_id, "select", ['cache' => false]);
-        if (!is_array($Payment_report)) {
-            return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'payment_report_unavailable', true);
-        }
+        $Payment_report = $rxPf['payment'];
         if ((string) ($Payment_report['Payment_Method'] ?? '') === 'rialit' && (int) ($Payment_report['rialit_abandoned_at'] ?? 0) > 0) {
             $rxLateCredit = \Faoxima\Wallet\Ledger\FulfillmentCredit::walletCredit($pdo, $order_id, $rxToken, $Payment_report['id_user'], (int) $Payment_report['price'], 'topup_gateway', 'تأیید پرداخت ریالیت پس از انصراف');
             if ($rxLateCredit === 'already_completed') {
@@ -98,6 +95,7 @@ final class PaymentDelivery
                 'checkout' => $rxCk,
             ],
             'fulfillment' => [
+                'bound' => ($rxPf['record']['payment_binding'] ?? null) !== null,
                 'token' => $rxToken,
                 'phase' => $rxPhase,
                 'before' => $rxBeforeState,

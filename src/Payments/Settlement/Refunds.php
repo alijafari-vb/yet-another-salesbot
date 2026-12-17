@@ -7,6 +7,8 @@ use Faoxima\Wallet\Ledger\Ledger;
 use PDO;
 use RuntimeException;
 use Throwable;
+use Faoxima\Payments\Fulfillment\PaymentBinding;
+use Faoxima\Payments\Fulfillment\Store;
 
 final class Refunds
 {
@@ -102,14 +104,27 @@ final class Refunds
             } else {
                 $pdo->exec('SAVEPOINT ' . $savepoint);
             }
+            $paymentId = null;
+            $payment = Store::lockPayment($pdo, $orderId);
+            $record = Store::lockRecord($pdo, $orderId);
+            if (($record['payment_binding'] ?? null) !== null) {
+                if ($payment === null || !PaymentBinding::matches($pdo, $payment, $record) || (string) $payment['id_user'] !== $userId
+                    || (int) $payment['price'] !== $amount) {
+                    throw new RuntimeException('payment_binding_changed');
+                }
+                $paymentId = (int) $payment['id'];
+            }
             $note = '[auto-refund: ' . $description . ' at ' . date('Y-m-d H:i:s') . ']';
             $claim = $pdo->prepare(
                 "UPDATE Payment_report SET direct_payment_done = 1, "
                 . "dec_not_confirmed = CASE WHEN dec_not_confirmed IS NULL OR dec_not_confirmed = '' THEN :n1 ELSE CONCAT(dec_not_confirmed, ' | ', :n2) END "
                 . "WHERE id_order = :o AND id_user = :u AND (direct_payment_done IS NULL OR direct_payment_done = 0) "
                 . "AND (dec_not_confirmed IS NULL OR dec_not_confirmed NOT LIKE '%auto-refund%')"
+                . ($paymentId !== null ? ' AND id = :id' : '')
             );
-            $claim->execute([':n1' => $note, ':n2' => $note, ':o' => $orderId, ':u' => $userId]);
+            $parameters = [':n1' => $note, ':n2' => $note, ':o' => $orderId, ':u' => $userId];
+            if ($paymentId !== null) $parameters[':id'] = $paymentId;
+            $claim->execute($parameters);
             if ($claim->rowCount() < 1) {
                 if ($ownTx) {
                     $pdo->rollBack();

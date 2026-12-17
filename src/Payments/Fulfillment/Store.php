@@ -47,12 +47,13 @@ final class Store
     }
 
     /** Transactions that need both rows lock the payment before the fulfillment record. */
-    public static function lockPayment(PDO $pdo, string $orderId): ?array
+    public static function lockPayment(PDO $pdo, string $orderId, bool $unique = false): ?array
     {
-        $stmt = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT 1 FOR UPDATE");
+        $limit = $unique ? 2 : 1;
+        $stmt = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT ' . $limit . ' FOR UPDATE');
         $stmt->execute([$orderId]);
-        $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        return $row === false ? null : $row;
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return count($rows) === 1 ? $rows[0] : null;
     }
 
     public static function lockRecord(PDO $pdo, string $orderId): ?array
@@ -75,7 +76,7 @@ final class Store
         return $row === false ? null : $row;
     }
 
-    public static function setPaymentStatus(PDO $pdo, string $orderId, string $status, array $fromStatuses, ?string $decNote = null): int
+    public static function setPaymentStatus(PDO $pdo, string $orderId, string $status, array $fromStatuses, ?string $decNote = null, ?int $paymentId = null): int
     {
         $placeholders = implode(', ', array_fill(0, count($fromStatuses), '?'));
         $sql = "UPDATE Payment_report SET payment_Status = ?" . ($decNote !== null ? ", dec_not_confirmed = ?" : "")
@@ -88,18 +89,23 @@ final class Store
         foreach ($fromStatuses as $from) {
             $params[] = $from;
         }
+        if ($paymentId !== null) {
+            $sql .= ' AND id = ?';
+            $params[] = $paymentId;
+        }
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         return $stmt->rowCount();
     }
 
-    public static function markPaidDone(PDO $pdo, string $orderId): int
+    public static function markPaidDone(PDO $pdo, string $orderId, ?int $paymentId = null): int
     {
         $stmt = $pdo->prepare(
             "UPDATE Payment_report SET direct_payment_done = 1, payment_Status = CASE WHEN payment_Status IN ('processing', 'reconciling') THEN 'paid' ELSE payment_Status END "
             . "WHERE id_order = ? AND (COALESCE(direct_payment_done, 0) = 0 OR payment_Status IN ('processing', 'reconciling'))"
+            . ($paymentId !== null ? ' AND id = ?' : '')
         );
-        $stmt->execute([$orderId]);
+        $stmt->execute($paymentId !== null ? [$orderId, $paymentId] : [$orderId]);
         return $stmt->rowCount();
     }
 }
