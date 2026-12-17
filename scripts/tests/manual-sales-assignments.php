@@ -36,6 +36,26 @@ $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a d
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
+
+if (($argv[1] ?? '') === 'submit-dossier-form') {
+    [$order, $person, $token] = array_slice($argv, 2);
+    $actorId = '101';
+    $personId = $search = '';
+    $_GET = ['assign' => 'debtor', 'id' => $order];
+    $_POST = ['_action' => 'assign_person', 'assignment_token' => $token, 'person_id' => $person, 'reason' => 'ثبت از فرم پرونده'];
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_SESSION['fx_dossier_forms'][$token] = [
+        'target' => Assignments::target($pdo, 'debtor', $order),
+        'candidates' => array_column(Dossier::people($pdo, $person)['items'], null, 'id'),
+        'actor' => $actorId, 'args' => $_GET, 'until' => time() + 60,
+    ];
+    $input = static fn (string $key): string => $_GET[$key] ?? '';
+    $post = static fn (string $key): string => $_POST[$key] ?? '';
+    $url = static fn (array $args): string => 'manual_sales_people.php?' . http_build_query($args);
+    require dirname(__DIR__, 2) . '/panel/lib/manual-sales-assignment.php';
+    throw new RuntimeException('The successful assignment handler must redirect.');
+}
+
 $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY,bottype VARCHAR(32),user_info TEXT)');
 ManualSales::install($pdo);
 check(Schema::inspect($pdo)['legacy_ready'] && count(Schema::inspect($pdo)['missing']) === 4, 'Absent tables are detected');
@@ -105,6 +125,11 @@ $events = Assignments::history($pdo, $newPerson);
 $transfer = array_values(array_filter($events, static fn (array $row): bool => $row['operation'] === 'owner'))[0];
 check($transfer['actor_id'] === '102' && $transfer['reason'] === 'انتقال ثبت‌شده در پرونده'
     && $transfer['previous_person_id'] === $legacyPerson, 'Transfer audit records actor, explanation and previous owner');
+$form = proc_open([PHP_BINARY, __FILE__, 'submit-dossier-form', $otherOrder, $newPerson, $event()],
+    [1 => STDOUT, 2 => STDERR], $pipes);
+check(is_resource($form) && proc_close($form) === 0, 'Submitting the reviewed directory result succeeds');
+check(Assignments::target($pdo, 'debtor', $otherOrder)['person_id'] === $newPerson,
+    'Directory totals are display fields and do not prevent form assignment');
 check((string) $pdo->query('SELECT SUM(amount) FROM admin_manual_sale')->fetchColumn() === '1560000'
     && (int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale_payment')->fetchColumn() === 0,
     'Assignments do not write to the legacy payment ledger');

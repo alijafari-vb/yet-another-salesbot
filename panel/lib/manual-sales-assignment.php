@@ -60,7 +60,8 @@ if ($entry === null || $entry['until'] < time() || $entry['actor'] !== $actorId 
 unset($_SESSION['fx_dossier_forms'][$token]);
 
 $assignment = Assignments::preview($pdo, $assign, $targetId, $personIdToAssign, $post('reason'));
-if ($assignment['target'] !== $entry['target'] || $assignment['customer'] !== $entry['candidates'][$personIdToAssign]) {
+$reviewedCustomer = array_intersect_key($entry['candidates'][$personIdToAssign], ['id' => true, 'display_name' => true]);
+if ($assignment['target'] !== $entry['target'] || $assignment['customer'] !== $reviewedCustomer) {
     throw new InvalidArgumentException('اطلاعات سفارش، اشتراک یا پرونده تغییر کرده است. فرم را دوباره بررسی کنید.');
 }
 Assignments::confirm($pdo, $assignment, $actorId, $token);
