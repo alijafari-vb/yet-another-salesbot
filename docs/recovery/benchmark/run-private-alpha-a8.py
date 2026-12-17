@@ -1,4 +1,4 @@
-"""Install the pinned alpha into an empty schema and into a verified backup copy."""
+"""Rehearse the pinned alpha installation or audit receipts on a verified backup copy."""
 
 import argparse
 import contextlib
@@ -116,12 +116,13 @@ def worker(role):
 
         database = os.environ["YASB_BENCH_SCHEMA"]
         env = preflight.fixture_environment(database)
-        env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{role}",
+        account = "upgrade" if role == "audit" else role
+        env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{account}",
                    PHPRC=str(php_ini), PHP_INI_SCAN_DIR="")
 
-        def cli(*args):
+        def cli(*args, accepted=(0,)):
             result = subprocess.run(["php8.3", *args], cwd=root, env=env, text=True, capture_output=True, timeout=300)
-            if result.returncode:
+            if result.returncode not in accepted:
                 sys.stderr.write(result.stdout + result.stderr)
                 result.check_returncode()
             return result.stdout
@@ -130,10 +131,25 @@ def worker(role):
             result = json.loads(cli("scripts/release-evidence.php"))
             return {"database": result["database"], "php": result["php"]["version"]}
 
+        def audit():
+            return json.loads(cli("scripts/manual-sales.php", "receipts-check-all", accepted=(0, 3)))
+
         before = evidence() if role == "upgrade" else None
+        before_audit = audit() if role == "audit" else None
         cli("table.php")
         for action in ("install", "people-install", "receipts-install"):
             cli("scripts/manual-sales.php", action)
+        if before_audit is not None:
+            after_audit = audit()
+            groups = ("eligible_totals", "managed_totals")
+            print(json.dumps({"private_receipt_totals": {
+                "before": {group: before_audit[group] for group in groups},
+                "after": {group: after_audit[group] for group in groups},
+            }}), file=sys.stderr)
+            fields = ("pages", "checked", "eligible", "managed", "managed_verified", "blocked_total", "blocked_reasons")
+            return {"before": {field: before_audit[field] for field in fields},
+                    "after": {field: after_audit[field] for field in fields},
+                    "totals_match": all(before_audit[group] == after_audit[group] for group in groups)}
         installed = evidence()
         installed["web"] = preflight.fpm_login(work, root, env, "php-fpm8.3")
         if installed["php"] != installed["web"]["php"]:
@@ -143,7 +159,7 @@ def worker(role):
         return installed
 
 
-def stage(repo, backup, log, system_root=Path("/")):
+def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
     state = {}
     suffix = secrets.token_hex(5)
     prefix = f"yasb-a8-{suffix}"
@@ -255,8 +271,9 @@ def stage(repo, backup, log, system_root=Path("/")):
                 raise RuntimeError("ambiguous_snapshot_schema")
             source = names[0]
             state["snapshot_schema"] = json.loads(mysql(SCHEMA_QUERY, source))
-            mysql(f"CREATE DATABASE `{clean}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-            grant("clean", clean)
+            if not receipt_audit:
+                mysql(f"CREATE DATABASE `{clean}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+                grant("clean", clean)
             grant("upgrade", source)
 
             # The dump may contain objects whose original DEFINER does not exist on a fresh instance.
@@ -274,6 +291,13 @@ def stage(repo, backup, log, system_root=Path("/")):
                 mysql(f"CREATE USER IF NOT EXISTS {principal} ACCOUNT LOCK")
                 mysql(f"GRANT ALL PRIVILEGES ON `{source}`.* TO {principal}")
 
+            if receipt_audit:
+                phase("audit_receipts")
+                audit = install("audit", source)
+                status = "blocked" if audit["after"]["blocked_total"] or not audit["totals_match"] else "passed"
+                return {"status": status, "candidate": CANDIDATE, "scope": "a9_full_receipt_audit",
+                        "receipt_audit": audit, "private_log": Path(log_path).name, "recovery_rollback": "pending"}
+
             for case, schema in (("clean", clean), ("upgrade", source)):
                 phase(case)
                 state[case] = install(case, schema)
@@ -290,7 +314,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--backup", type=Path)
-    parser.add_argument("--worker", choices=("clean", "upgrade"))
+    parser.add_argument("--receipt-audit", action="store_true", help="Audit the backup copy before and after the candidate upgrade")
+    parser.add_argument("--worker", choices=("clean", "upgrade", "audit"))
     args = parser.parse_args()
     if args.worker:
         print(json.dumps(worker(args.worker)))
@@ -299,8 +324,9 @@ def main():
         parser.error("--repo and --backup are required")
     os.umask(0o077)
     backup = args.backup.resolve()
-    with tempfile.NamedTemporaryFile(mode="w+", prefix="a8-private-", suffix=".log", dir=backup.parent, delete=False) as log:
-        result = stage(args.repo.resolve(), backup, log)
+    prefix = "a9-private-" if args.receipt_audit else "a8-private-"
+    with tempfile.NamedTemporaryFile(mode="w+", prefix=prefix, suffix=".log", dir=backup.parent, delete=False) as log:
+        result = stage(args.repo.resolve(), backup, log, receipt_audit=args.receipt_audit)
     print(json.dumps(result, ensure_ascii=False))
     return int(result["status"] != "passed")
 
