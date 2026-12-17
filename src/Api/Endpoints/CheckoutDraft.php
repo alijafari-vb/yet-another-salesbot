@@ -7,6 +7,7 @@ namespace Faoxima\Api\Endpoints;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
+use Faoxima\Orders\Checkout\CheckoutInvoices;
 use InvalidArgumentException;
 use JsonException;
 use RuntimeException;
@@ -38,6 +39,14 @@ final class CheckoutDraft
             $customerId = self::authenticateCustomer($channel['botToken']);
 
             if ($method === 'GET') {
+                if (array_key_exists('invoiceId', $_GET)) {
+                    $invoiceId = $_GET['invoiceId'];
+                    if (count($_GET) !== 2 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)) {
+                        Response::badRequest('An invoice ID is required');
+                    }
+                    self::sendInvoice(CheckoutInvoices::find($connect(), $sellerId, $customerId, $invoiceId));
+                    return;
+                }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 if (count($_GET) !== 2 || $id === false) {
                     Response::badRequest('A draft ID is required');
@@ -47,7 +56,17 @@ final class CheckoutDraft
                     Response::notFound();
                 }
             } else {
-                [$reference, $offerName] = self::quoteRequest();
+                $payload = self::postPayload();
+                if (array_key_exists('draftId', $payload)) {
+                    $draftId = $payload['draftId'];
+                    if (count($payload) !== 1 || (!is_string($draftId) && !is_int($draftId))
+                        || ($id = filter_var($draftId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
+                        Response::badRequest('Only a draft ID is accepted');
+                    }
+                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time()));
+                    return;
+                }
+                [$reference, $offerName] = self::quoteRequest($payload);
                 $offer = $channel['offers'][$offerName] ?? null;
                 if ($offer === null) {
                     Response::notFound();
@@ -67,6 +86,19 @@ final class CheckoutDraft
         }
     }
 
+    private static function sendInvoice(?array $invoice): void
+    {
+        if ($invoice === null) {
+            Response::notFound();
+        }
+        $status = $invoice['state'];
+        if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= time())) {
+            $status = 'expired';
+        }
+        Response::ok(['invoiceId' => $invoice['invoice_id'], 'status' => $status,
+            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']]);
+    }
+
     private static function authenticateCustomer(string $botToken): string
     {
         $proof = $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? '';
@@ -81,7 +113,7 @@ final class CheckoutDraft
         return (string) $id;
     }
 
-    private static function quoteRequest(): array
+    private static function postPayload(): array
     {
         if (count($_GET) !== 1) {
             Response::badRequest('Unexpected query fields');
@@ -99,9 +131,17 @@ final class CheckoutDraft
         } catch (JsonException) {
             Response::badRequest('Invalid JSON');
         }
+        if (!is_array($payload)) {
+            Response::badRequest('An object is required');
+        }
+        return $payload;
+    }
+
+    private static function quoteRequest(array $payload): array
+    {
         $reference = $payload['requestReference'] ?? null;
         $offer = $payload['offer'] ?? null;
-        if (!is_array($payload) || count($payload) !== 2 || !is_string($reference) || $reference === ''
+        if (count($payload) !== 2 || !is_string($reference) || $reference === ''
             || strlen($reference) > 128 || !is_string($offer) || $offer === '') {
             Response::badRequest('Only a request reference and offer are accepted');
         }

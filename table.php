@@ -3902,6 +3902,14 @@ try {
     }
 
     try {
+        foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
+            $connect->query($sellerCheckoutStatement);
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
+    }
+
+    try {
         $connect->query("CREATE TABLE IF NOT EXISTS PublicLog_Queue (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             chat_id VARCHAR(600) NOT NULL,

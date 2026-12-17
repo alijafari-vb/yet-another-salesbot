@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutDrafts;
+use Faoxima\Orders\Checkout\CheckoutInvoices;
 
 $root = dirname(__DIR__, 2);
 require_once $root . '/src/bootstrap.php';
@@ -26,6 +27,9 @@ function signDraftCustomer(int $id, string $botToken, ?int $authDate = null): st
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 $pdo->exec(CheckoutDrafts::tableDdl());
+foreach (CheckoutInvoices::schema() as $statement) {
+    $pdo->exec($statement);
+}
 
 $alphaToken = '101:' . bin2hex(random_bytes(24));
 $betaToken = '202:' . bin2hex(random_bytes(24));
@@ -134,6 +138,51 @@ try {
         ['21', '420001', 'shared-request', 'getconfigafterpay|alpha-standard', '1000'],
         ['22', '420001', 'shared-request', 'getconfigafterpay|beta-standard', '3000'],
     ], 'Only authenticated and authorized writes are persisted in the correct seller scopes');
+
+    $alphaInvoice = $request('alpha', $alphaProof, 200, ['draftId' => $firstId]);
+    $betaInvoice = $request('beta', $betaProof, 200, ['draftId' => $secondId]);
+    $alphaInvoiceId = $alphaInvoice['invoiceId'];
+    $betaInvoiceId = $betaInvoice['invoiceId'];
+    verifyDraftApi($alphaInvoiceId !== $betaInvoiceId && $alphaInvoice['finalPrice'] === 1000 && $betaInvoice['finalPrice'] === 3000
+        && $alphaInvoice['status'] === 'awaiting_payment' && $betaInvoice['status'] === 'awaiting_payment',
+        'Each seller receives a separate invoice against the original quoted amount');
+    verifyDraftApi($request('alpha', $alphaProof, 200, ['draftId' => $firstId]) === $alphaInvoice
+        && $request("alpha&invoiceId=$alphaInvoiceId", $alphaProof, 200) === $alphaInvoice
+        && $request("beta&invoiceId=$betaInvoiceId", $betaProof, 200) === $betaInvoice,
+        'Invoice retries and scoped lookups return the original invoice');
+    $request('beta', $betaProof, 404, ['draftId' => $firstId]);
+    $request('alpha', $otherCustomer, 404, ['draftId' => $firstId]);
+    $request("beta&invoiceId=$alphaInvoiceId", $betaProof, 404);
+    $request("alpha&invoiceId=$alphaInvoiceId", $otherCustomer, 404);
+    $request('alpha', $alphaProof, 400, ['draftId' => $firstId, 'finalPrice' => 1]);
+    $request('alpha', $alphaProof, 400, ['draftId' => $firstId, 'sellerId' => 22]);
+    $request('alpha', $alphaProof, 400, ['draftId' => $firstId, 'status' => 'paid']);
+
+    $delivery = $pdo->query('SELECT d.tenant_id, d.customer_id, d.operation_key, d.final_price, delivery.state
+        FROM checkout_seller_delivery AS delivery JOIN checkout_seller_invoice AS i ON i.id = delivery.invoice_id
+        JOIN checkout_draft AS d ON d.id = i.draft_id ORDER BY d.tenant_id')->fetchAll(PDO::FETCH_NUM);
+    verifyDraftApi(array_map(static fn (array $row): array => array_map('strval', $row), $delivery) === [
+        ['21', '420001', 'getconfigafterpay|alpha-standard', '1000', 'awaiting_payment'],
+        ['22', '420001', 'getconfigafterpay|beta-standard', '3000', 'awaiting_payment'],
+    ], 'Each delivery job resolves its seller, customer, target and amount from its own immutable draft');
+
+    $expired = $request('alpha', $alphaProof, 200, ['requestReference' => 'expired-uninvoiced', 'offer' => 'standard']);
+    $pdo->prepare('UPDATE checkout_draft SET expires_at = 1 WHERE id IN (?, ?)')->execute([$expired['draftId'], $firstId]);
+    $request('alpha', $alphaProof, 404, ['draftId' => $expired['draftId']]);
+    $pastInvoice = $request('alpha', $alphaProof, 200, ['draftId' => $firstId]);
+    verifyDraftApi($pastInvoice['invoiceId'] === $alphaInvoiceId && $pastInvoice['status'] === 'expired',
+        'Expiry prevents new invoices and leaves the existing invoice readable');
+
+    $retry = $request('alpha', $alphaProof, 200, ['requestReference' => 'retry-after-db-error', 'offer' => 'standard']);
+    $pdo->exec("CREATE TRIGGER reject_delivery_insert BEFORE INSERT ON checkout_seller_delivery
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture delivery error'");
+    $request('alpha', $alphaProof, 503, ['draftId' => $retry['draftId']]);
+    verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 2,
+        'An error writing a delivery job rolls back invoice issuance');
+    $pdo->exec('DROP TRIGGER reject_delivery_insert');
+    $request('alpha', $alphaProof, 200, ['draftId' => $retry['draftId']]);
+    verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_delivery')->fetchColumn() === 3,
+        'A retry creates exactly one delivery job after the error clears');
 } finally {
     if (is_resource($server)) {
         proc_terminate($server);
@@ -148,4 +197,4 @@ try {
     rmdir($fixture);
 }
 
-echo "2.1 checkout draft HTTP: seller and customer authentication, scoped offers and safe replay passed.\n";
+echo "2.1 checkout HTTP: seller and customer authentication, scoped offers, invoices and delivery jobs passed.\n";

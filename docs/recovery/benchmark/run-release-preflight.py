@@ -22,6 +22,7 @@ from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config,
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
 FIXTURE_BALANCE = 432100
 FIXTURE_WEBHOOK = "baseline-alpha"
+FIXTURE_SELLER_INVOICE = "102030405060708090a0b0c0d0e0f010"
 LOGIN_TITLE = "ورود به پنل مدیریت"
 
 
@@ -40,10 +41,10 @@ def fixture_environment(database):
 def release_cli(root, environment):
     run(["php", "table.php"], cwd=root, env=environment)
     database = environment["YASB_BENCH_SCHEMA"]
-    draft_table = mysql(f"SELECT TABLE_NAME FROM information_schema.TABLES "
-                        f"WHERE TABLE_SCHEMA = '{database}' AND TABLE_NAME = 'checkout_draft'")
-    if draft_table != "checkout_draft":
-        raise RuntimeError("The installer did not create the checkout draft table")
+    checkout_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{database}' "
+                            "AND TABLE_NAME IN ('checkout_draft','checkout_seller_invoice','checkout_seller_delivery')")
+    if checkout_tables != "3":
+        raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)
     status = run(["php", "scripts/manual-sales.php", "receipts-status"], cwd=root, env=environment).strip()
@@ -196,10 +197,15 @@ def verify_upgrade_data(database):
     webhook = mysql(f"USE {database}; SELECT state, attempts, order_id FROM rialit_webhook_event WHERE event_id='{FIXTURE_WEBHOOK}'")
     draft = mysql(f"USE {database}; SELECT tenant_id,customer_id,final_price,expired_at FROM checkout_draft "
                   "WHERE request_reference='alpha-fixture-draft'")
+    seller_delivery = mysql(f"""USE {database}; SELECT LOWER(HEX(i.id)), d.operation_key, j.state
+        FROM checkout_seller_invoice AS i JOIN checkout_seller_delivery AS j ON j.invoice_id = i.id
+        JOIN checkout_draft AS d ON d.id = i.draft_id WHERE d.request_reference='alpha-fixture-draft'""")
     if balance != str(FIXTURE_BALANCE) or webhook != "pending\t0\talpha-fixture":
         raise RuntimeError(f"Upgraded wallet or queued webhook changed in {database}")
     if draft != "921\tfixture-customer\t2500\tNULL":
         raise RuntimeError(f"Seller draft changed in {database}")
+    if seller_delivery != f"{FIXTURE_SELLER_INVOICE}\tgetconfigafterpay|fixture\tawaiting_payment":
+        raise RuntimeError(f"Seller invoice or held delivery changed in {database}")
 
 
 def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
@@ -254,6 +260,10 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                 mysql(f"""USE {upgrade_db}; INSERT INTO checkout_draft
                     (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
                     VALUES (921,'fixture-customer','alpha-fixture-draft','getconfigafterpay|fixture',2500,4102443000,4102444800)""")
+                mysql(f"""USE {upgrade_db}; INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+                    SELECT UNHEX('{FIXTURE_SELLER_INVOICE}'),id,4102443000 FROM checkout_draft
+                    WHERE tenant_id=921 AND customer_id='fixture-customer' AND request_reference='alpha-fixture-draft';
+                    INSERT INTO checkout_seller_delivery (invoice_id) VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'))""")
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
             evidence[path] = report
