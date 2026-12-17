@@ -247,6 +247,10 @@ try {
         'The same transaction reference is independent across sellers, and each seller records it once');
 
     $setDeliveryState->execute(['ready_for_delivery', $valid['invoiceId']]);
+    $exportBeforeDelivery = $request('alpha&export=invoices', $alphaProof, 200);
+    $beforeById = array_column($exportBeforeDelivery['invoices'], null, 'invoiceId');
+    verifyDraftApi($beforeById[$valid['invoiceId']]['status'] === 'ready_for_delivery',
+        'The export shows the current delivery state');
     $statePath = $fixture . '/marzban.json';
     $emptyPanel = ['accounts' => [], 'creates' => 0, 'readUnavailable' => false];
     file_put_contents($statePath, json_encode(['alpha' => $emptyPanel, 'beta' => $emptyPanel], JSON_THROW_ON_ERROR));
@@ -350,6 +354,40 @@ try {
         'The payment verifier receives the state and no subscription link');
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_delivery_intent')->fetchColumn() === 2,
         'Each delivered invoice keeps one durable binding');
+
+    $request('alpha&export=invoices', $betaProof, 401);
+    $request('alpha&export=invoices&sellerId=22', $alphaProof, 400);
+    $request('alpha&export=invoices&after[]=invalid', $alphaProof, 400);
+    verifyDraftApi($request('alpha&export=invoices', $otherCustomer, 200) === ['invoices' => [], 'next' => null],
+        'A different authenticated customer starts with an empty export');
+    $alphaExport = $request('alpha&export=invoices', $alphaProof, 200);
+    $byId = array_column($alphaExport['invoices'], null, 'invoiceId');
+    verifyDraftApi(count($byId) === 3 && $byId[$id]['status'] === 'delivered'
+        && array_keys($byId[$id]) === ['invoiceId', 'status', 'finalPrice', 'expiresAt', 'issuedAt'],
+        'Repeating an export returns the new state and a summary with no subscription or internal fields');
+    $betaExport = $request('beta&export=invoices', $betaProof, 200);
+    verifyDraftApi(array_column($betaExport['invoices'], 'invoiceId') === [$betaInvoiceId],
+        'A second seller with the same Telegram customer only exports its invoice');
+    $request("alpha&export=invoices&after=$betaInvoiceId", $alphaProof, 404);
+    $request("alpha&export=invoices&after=$id", $otherCustomer, 404);
+
+    $ids = array_keys($byId);
+    $at = time();
+    for ($index = 0; $index < 103; $index++) {
+        $draft = CheckoutDrafts::open($pdo, 21, '420001', "export-page-$index", 'getconfigafterpay|alpha-standard', 1000, $at);
+        $ids[] = CheckoutInvoices::issue($pdo, 21, '420001', (int) $draft['id'], $at)['invoice_id'];
+    }
+    $page1 = $request('alpha&export=invoices', $alphaProof, 200);
+    $cursor = $page1['next'];
+    verifyDraftApi(count($page1['invoices']) === 100 && $cursor === $page1['invoices'][99]['invoiceId'],
+        'The first page is bounded and returns its last visible invoice as the cursor');
+    $page2 = $request("alpha&export=invoices&after=$cursor", $alphaProof, 200);
+    $exportIds = array_column(array_merge($page1['invoices'], $page2['invoices']), 'invoiceId');
+    sort($exportIds);
+    sort($ids);
+    verifyDraftApi($page2['next'] === null && $exportIds === $ids,
+        'Paging exports all and only the owner invoices, including invoices issued in the same second');
+    $request("beta&export=invoices&after=$cursor", $betaProof, 404);
 } finally {
     foreach ([$provider, $server] as $process) {
         if (is_resource($process)) {

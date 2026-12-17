@@ -43,6 +43,10 @@ final class CheckoutDraft
             $customerId = self::authenticateCustomer($channel['botToken']);
 
             if ($method === 'GET') {
+                if (array_key_exists('export', $_GET)) {
+                    self::sendInvoiceExport($connect, $sellerId, $customerId);
+                    return;
+                }
                 if (array_key_exists('invoiceId', $_GET)) {
                     $invoiceId = $_GET['invoiceId'];
                     if (count($_GET) !== 2 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)) {
@@ -143,16 +147,38 @@ final class CheckoutDraft
         if ($invoice === null) {
             Response::notFound();
         }
-        $status = $invoice['state'];
-        if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= time())) {
-            $status = 'expired';
-        }
-        $body = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
-            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']];
+        $body = self::invoiceSummary($invoice, time());
         if ($link !== null) {
             $body['subscriptionUrl'] = $link;
         }
         Response::ok($body);
+    }
+
+    private static function sendInvoiceExport(callable $connect, int $sellerId, string $customerId): void
+    {
+        $after = $_GET['after'] ?? null;
+        if ($_GET['export'] !== 'invoices' || count($_GET) !== ($after === null ? 2 : 3)
+            || ($after !== null && (!is_string($after) || !preg_match('/\A[0-9a-f]{32}\z/', $after)))) {
+            Response::badRequest('An invoice export with an optional invoice cursor is required');
+        }
+        $page = CheckoutInvoices::exportPage($connect(), $sellerId, $customerId, $after);
+        if ($page === null) {
+            Response::notFound();
+        }
+        $now = time();
+        $invoices = array_map(static fn (array $invoice): array =>
+            self::invoiceSummary($invoice, $now) + ['issuedAt' => (int) $invoice['issued_at']], $page['invoices']);
+        Response::ok(['invoices' => $invoices, 'next' => $page['next']]);
+    }
+
+    private static function invoiceSummary(array $invoice, int $now): array
+    {
+        $status = $invoice['state'];
+        if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now)) {
+            $status = 'expired';
+        }
+        return ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
+            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']];
     }
 
     private static function authenticateCustomer(string $botToken): string

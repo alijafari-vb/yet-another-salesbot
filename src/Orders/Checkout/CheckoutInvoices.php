@@ -12,8 +12,9 @@ use RuntimeException;
 /** Seller invoices and delivery jobs share the immutable scope and terms of their quote. */
 final class CheckoutInvoices
 {
+    private const EXPORT_PAGE_SIZE = 100;
     private const SELECT_INVOICE = 'SELECT LOWER(HEX(i.id)) AS invoice_id,
-        d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state
+        i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state
         FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
         JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
@@ -90,6 +91,29 @@ final class CheckoutInvoices
         $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND i.id = UNHEX(?)');
         $statement->execute([$tenantId, $customerId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public static function exportPage(PDO $pdo, int $tenantId, string $customerId, ?string $after): ?array
+    {
+        $sql = self::SELECT_INVOICE;
+        $params = [$tenantId, $customerId];
+        if ($after !== null) {
+            $cursor = self::find($pdo, $tenantId, $customerId, $after);
+            if ($cursor === null) {
+                return null;
+            }
+            $sql .= ' AND (i.issued_at > ? OR (i.issued_at = ? AND i.id > UNHEX(?)))';
+            array_push($params, $cursor['issued_at'], $cursor['issued_at'], $after);
+        }
+        $statement = $pdo->prepare($sql . ' ORDER BY i.issued_at, i.id LIMIT ' . (self::EXPORT_PAGE_SIZE + 1));
+        $statement->execute($params);
+        $invoices = $statement->fetchAll(PDO::FETCH_ASSOC);
+        $next = null;
+        if (count($invoices) > self::EXPORT_PAGE_SIZE) {
+            array_pop($invoices);
+            $next = $invoices[self::EXPORT_PAGE_SIZE - 1]['invoice_id'];
+        }
+        return ['invoices' => $invoices, 'next' => $next];
     }
 
     public static function subscriptionUrl(PDO $pdo, int $tenantId, string $customerId, string $invoiceId): ?string
