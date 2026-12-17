@@ -41,7 +41,7 @@
 
 ## تمرین خودکار R0.25
 
-کار `release-preflight` پس از آزمون نصب به تمرین snapshot دریافت روی SHA نامزد می‌رسد. تمرین از سه شِمای مصنوعی جدا روی MariaDB یا MySQL اختصاصی و خالی در `127.0.0.1` استفاده می‌کند. Python 3.12 به بالا، PHP CLI با PDO MySQL و کلاینت و ابزار dump هم‌خانوادهٔ پایگاه داده لازم‌اند. `MYSQL_PWD` گذرواژهٔ کاربر آزمایشی `root` است.
+کارهای `release-preflight` و `release-preflight-mysql` پس از آزمون نصب به تمرین snapshot دریافت روی SHA نامزد می‌رسند. هر تمرین از سه شِمای مصنوعی جدا روی MariaDB یا MySQL اختصاصی و خالی در `127.0.0.1` استفاده می‌کند. Python 3.12 به بالا، PHP CLI با PDO MySQL و کلاینت و ابزار dump هم‌خانوادهٔ پایگاه داده لازم‌اند. `MYSQL_PWD` گذرواژهٔ کاربر آزمایشی `root` است.
 
 ```bash
 python3 docs/recovery/benchmark/run-receipt-recovery.py --repo "$PWD" --candidate HEAD

@@ -80,7 +80,7 @@ jobs:
   activity-mysql:
     runs-on: ubuntu-latest
     services:
-      mysql:
+      mysql: &mysql-fixture
         # Official MySQL 8.0, mirrored and pinned for the same reason as MariaDB above.
         image: mirror.gcr.io/library/mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
         env:
@@ -114,7 +114,11 @@ jobs:
     timeout-minutes: 10
     services:
       mariadb: *mariadb-fixture
-    steps:
+    env:
+      MYSQL_PWD: ci-local-password
+      PREFLIGHT_ENGINE: mariadb
+      PREFLIGHT_ARTIFACT: yasb-release-preflight
+    steps: &release-preflight-steps
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -126,9 +130,16 @@ jobs:
       - name: Fetch the pinned baseline and receipt rollback revision
         run: |
           git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d
+      - name: Verify the fixture database engine
+        run: |
+          engine=$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute="
+            SELECT CASE WHEN VERSION() LIKE '%MariaDB%' THEN 'mariadb'
+                        WHEN @@version_comment LIKE 'MySQL%' THEN 'mysql' ELSE 'unknown' END")
+          if [[ "$engine" != "$PREFLIGHT_ENGINE" ]]; then
+            printf 'Expected fixture database %s, got %s\n' "$PREFLIGHT_ENGINE" "$engine" >&2
+            exit 1
+          fi
       - name: Verify the exact candidate through install, upgrade and replay
-        env:
-          MYSQL_PWD: ci-local-password
         run: |
           fpm=$(command -v php-fpm8.3 || command -v php-fpm)
           evidence="$RUNNER_TEMP/yasb-release-preflight.json"
@@ -137,8 +148,6 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < "$evidence"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
       - name: Verify the exact candidate through receipt snapshot and recovery
-        env:
-          MYSQL_PWD: ci-local-password
         run: |
           evidence="$RUNNER_TEMP/yasb-receipt-recovery.json"
           python3 docs/recovery/benchmark/run-receipt-recovery.py --repo "$PWD" > "$evidence"
@@ -158,11 +167,22 @@ jobs:
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: yasb-release-preflight
+          name: ${{ env.PREFLIGHT_ARTIFACT }}
           path: |
             ${{ runner.temp }}/yasb-release-preflight.json
             ${{ runner.temp }}/yasb-receipt-recovery.json
             ${{ runner.temp }}/yasb-alpha-readiness.json
+
+  release-preflight-mysql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      mysql: *mysql-fixture
+    env:
+      MYSQL_PWD: ci-local-password
+      PREFLIGHT_ENGINE: mysql
+      PREFLIGHT_ARTIFACT: yasb-release-preflight-mysql
+    steps: *release-preflight-steps
 
   miniapp:
     runs-on: ubuntu-latest
