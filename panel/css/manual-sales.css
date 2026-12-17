@@ -58,6 +58,36 @@
 .ms-dossier-section-head h2 { font-size: 1rem; }
 .ms-dossier-section-head p { margin: 0; }
 .ms-dossier-section-head + p { padding: 12px; border: 1px dashed var(--border-mid); border-radius: 10px; color: var(--text-muted); font-size: .82rem; }
+.ms-dossier-directory-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: end;
+    gap: 12px 24px;
+    padding-block-end: 14px;
+    border-block-end: 1px solid var(--border-mid);
+}
+.ms-dossier-directory-head h2 { margin: 0 0 8px; font-size: 1rem; }
+.ms-dossier-directory-head .aw-filter { flex: 0 1 24rem; width: 100%; margin: 0; }
+.ms-dossier-directory-head .aw-field { flex: 1 1 10rem; min-width: 0; }
+.ms-dossier-directory-head :is(input[type="search"], .btn) { min-height: 44px; }
+.ms-dossier-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.ms-dossier-filters a {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 9px;
+    min-height: 44px;
+    border: 1px solid var(--border-mid);
+    border-radius: 10px;
+    color: var(--text-main);
+    font-size: .8rem;
+    text-decoration: none;
+}
+.ms-dossier-filters a:is(:hover, [aria-current="page"]) { background: var(--accent-soft); border-color: var(--accent-mid); color: var(--accent-ink); }
+.ms-dossier-filters a[aria-current="page"] { font-weight: 800; border-block-end-width: 3px; }
+.ms-dossier-filters a:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+.ms-dossier-empty { padding-block-start: 10px; }
+.ms-dossier-empty .btn { min-height: 44px; text-decoration: none; }
 .ms-dossier-list { margin: 0; padding: 0; list-style: none; }
 .ms-dossier form + .ms-dossier-list { margin-block-start: 14px; }
 .ms-dossier-list li + li { border-block-start: 1px solid var(--border-mid); }
@@ -78,6 +108,10 @@
 .ms-dossier-list a strong { font-size: .87rem; }
 .ms-dossier-list small { display: block; color: var(--text-muted); margin-block-start: 3px; font-size: .75rem; }
 .ms-dossier-orders .ms-dossier-list a { grid-template-columns: minmax(0, 1fr) minmax(0, 38%) auto; }
+.ms-dossier-clients .ms-dossier-list a { grid-template-columns: minmax(0, 1fr) fit-content(45%) auto; }
+.ms-dossier-client-balance { text-align: end; font-variant-numeric: tabular-nums; }
+.ms-dossier-client-balance strong { color: var(--sem-danger-fg); }
+.ms-dossier-client-balance strong span, .ms-dossier-client-balance .ms-state { font-size: .75rem; white-space: normal; }
 .ms-dossier-order-value { text-align: end; }
 .ms-dossier-list .ms-state { display: inline-flex; padding: 2px 7px; color: var(--text-main); }
 .ms-dossier-list .ms-state[data-state="due"] { color: var(--sem-danger-fg); background: var(--sem-danger-bg); }

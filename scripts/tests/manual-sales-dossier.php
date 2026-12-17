@@ -81,6 +81,29 @@ requireDossier(array_column($profile['orders']['items'], 'owner_id') === [$buyer
 $otherProfile = Dossier::person($pdo, $buyer);
 requireDossier($otherProfile['totals']['outstanding'] === '120000'
     && array_column($otherProfile['orders']['items'], 'id') === ['d000000000000004'], 'No transferred debt leaks into current owner totals');
+$settled = 'b000000000000003';
+$empty = 'b000000000000004';
+$insert->execute([$settled, 'تسویه‌شده']);
+$insert->execute([$empty, 'بدون سفارش تحویل‌شده']);
+$legacyPaid = 'd000000000000020';
+$order->execute([$legacyPaid, 5000, 'delivered', 1700000200, $covered]);
+$bind->execute([$legacyPaid, $covered, $settled]);
+$due = Dossier::people($pdo, '', 1, 'outstanding')['items'];
+requireDossier(array_column($due, 'id') === [$debtor, $buyer]
+    && array_column($due, 'outstanding') === [$profile['totals']['outstanding'], $otherProfile['totals']['outstanding']],
+    'Outstanding customers use the same balance as the dossier, largest debt first');
+requireDossier(array_column(Dossier::people($pdo, '', 1, 'settled')['items'], 'id') === [$settled]
+    && (int) Dossier::people($pdo, $empty)['items'][0]['orders'] === 0
+    && Dossier::people($pdo, '%', 1, 'settled')['items'] === [],
+    'Settled requires a delivered order and combines with literal search');
+requireDossier(count(Dossier::people($pdo, '', 1, 'unsupported')['items']) === 4,
+    'An unknown balance filter falls back to all customers');
+$pdo->exec('ALTER TABLE admin_manual_sale ADD COLUMN IF NOT EXISTS received_amount BIGINT UNSIGNED DEFAULT NULL');
+$pdo->exec("UPDATE admin_manual_sale SET received_amount=680000 WHERE id='d000000000000001'");
+$due = Dossier::people($pdo, '', 1, 'outstanding')['items'];
+requireDossier(array_column($due, 'id') === [$buyer, $debtor] && $due[1]['outstanding'] === '100000',
+    'A partial receipt changes the balance and rank without moving the historical debtor');
+$pdo->exec("UPDATE admin_manual_sale SET received_amount=NULL WHERE id='d000000000000001'");
 requireDossier(Dossier::person($pdo, 'nothing') === null && Dossier::person($pdo, 'e000000000000000') === null
     && array_column(Dossier::people($pdo, '%')['items'], 'id') === [$debtor]
     && array_column(Dossier::people($pdo, $buyer)['items'], 'id') === [$buyer],
@@ -100,7 +123,19 @@ $second = Dossier::person($pdo, $debtor, 2);
 requireDossier($first['orders']['more'] && count($first['orders']['items']) === 8 && count($second['orders']['items']) === 1
     && !$second['orders']['more'] && $first['totals'] === $second['totals']
     && $second['totals']['outstanding'] === '780007', 'Pagination keeps a stable total across pages');
+for ($i = 5; $i <= 12; $i++) {
+    $customer = sprintf('b%015x', $i);
+    $id = sprintf('d%015x', $i + 33);
+    $insert->execute([$customer, 'صفحه‌بندی']);
+    $order->execute([$id, 10, 'delivered', null, $shared]);
+    $bind->execute([$id, $shared, $customer]);
+}
+$firstDue = Dossier::people($pdo, 'صفحه‌بندی', 1, 'outstanding');
+$secondDue = Dossier::people($pdo, '', 2, 'outstanding');
+requireDossier(count($firstDue['items']) === 8 && !$firstDue['more']
+    && array_column($secondDue['items'], 'id') === ['b00000000000000b', 'b00000000000000c'] && !$secondDue['more'],
+    'Balance pagination is stable across equal names and balances');
 $pdo->exec('ALTER TABLE admin_manual_order_debtor DROP PRIMARY KEY, ADD PRIMARY KEY (order_id, person_id)');
 requireDossier(!Dossier::available($pdo), 'A non-unique order identifier cannot safely drive the projection');
 
-echo "M01.3 dossier: schema guard, explicit attribution, persistent debtor, exact totals and pagination passed.\n";
+echo "M01.3 dossier: schema guard, explicit attribution, receivables, exact totals and pagination passed.\n";

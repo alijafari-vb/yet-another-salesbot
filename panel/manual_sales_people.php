@@ -30,6 +30,16 @@ $number = static fn (string $value): string => Pagination::fx_persian_num(preg_r
 $url = static fn (array $args = []): string => 'manual_sales_people.php' . ($args ? '?' . http_build_query($args) : '');
 $personId = $input('person');
 $search = mb_substr($input('q'), 0, 120, 'UTF-8');
+$balances = ['' => 'همه مشتریان', 'outstanding' => 'دارای بدهی', 'settled' => 'تسویه‌شده'];
+$balance = $input('balance');
+if (!isset($balances[$balance])) {
+    $balance = '';
+}
+$searchArgs = $search !== '' ? ['q' => $search] : [];
+$balanceArgs = $balance !== '' ? ['balance' => $balance] : [];
+$directoryArgs = $searchArgs + $balanceArgs;
+$directoryPage = max(1, min(9999, (int) $input('page')));
+$directoryReturn = $directoryArgs + ($directoryPage > 1 ? ['page' => $directoryPage] : []);
 $profile = $people = $target = null;
 $history = [];
 $assign = $input('assign');
@@ -53,13 +63,13 @@ try {
             $history = ManualSalesAssignments::history($pdo, $personId);
         }
     } elseif ($error === '' && $assign === '') {
-        $people = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
+        $people = ManualSalesDossier::people($pdo, $search, $directoryPage, $balance);
     }
 } catch (InvalidArgumentException $exception) {
     http_response_code($target !== null ? 409 : 422);
     $error = $exception->getMessage();
     if ($assign === '' && $personId === '') {
-        $people = ManualSalesDossier::people($pdo, $search, (int) $input('page'));
+        $people = ManualSalesDossier::people($pdo, $search, $directoryPage, $balance);
     }
 } catch (Throwable $exception) {
     error_log('[manual dossier] ' . $exception::class . ' ' . $exception->getCode());
@@ -91,7 +101,7 @@ $pager = static function (array $result, string $key, array $args) use ($escape,
     <title>پرونده مشتریان | فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/manual-sales.css?v=8">
+    <link rel="stylesheet" href="css/manual-sales.css?v=9">
     <script src="js/theme.js?v=contrast1" defer></script>
 </head>
 <body><div id="container">
@@ -109,7 +119,7 @@ require __DIR__ . '/header.php';
                 <?php if ($profile !== null): ?><p>شناسه پرونده <bdi><?= $escape($personId) ?></bdi></p><?php endif; ?>
             </div>
         </div>
-        <a class="btn btn-outline" href="<?= $personId !== '' || $assign !== '' ? $escape($url()) : 'manual_sales.php' ?>">
+        <a class="btn btn-outline" href="<?= $personId !== '' || $assign !== '' ? $escape($url($directoryReturn)) : 'manual_sales.php' ?>">
             <?= Icons::icon('arrow-right') ?> <?= $personId !== '' || $assign !== '' ? 'فهرست مشتریان' : 'فروش دستی' ?>
         </a>
     </header>
@@ -121,19 +131,48 @@ require __DIR__ . '/header.php';
         <?php if ($peopleWriteReady): ?>
             <?php $newPersonUrl = $url(); require __DIR__ . '/lib/manual-sales-person-form.php'; ?>
         <?php endif; ?>
-        <section class="aw-card">
-            <form class="aw-filter" method="get">
-                <label class="aw-field">نام یا شناسه مشتری <input name="q" maxlength="120" type="search" value="<?= $escape($search) ?>"></label>
-                <button class="btn btn-primary" type="submit">جست‌وجو</button>
-            </form>
-            <?php if ($people['items'] === []): ?><p>پرونده‌ای پیدا نشد.</p><?php endif; ?>
+        <section class="aw-card ms-dossier-clients" aria-labelledby="directory-title">
+            <header class="ms-dossier-directory-head">
+                <div>
+                    <h2 id="directory-title">مانده حساب مشتریان</h2>
+                    <nav class="ms-dossier-filters" aria-label="وضعیت حساب">
+                        <?php foreach ($balances as $key => $label): ?>
+                            <a href="<?= $escape($url(($key !== '' ? ['balance' => $key] : []) + $searchArgs)) ?>"
+                                <?= $key === $balance ? 'aria-current="page"' : '' ?>><?= $label ?></a>
+                        <?php endforeach; ?>
+                    </nav>
+                </div>
+                <form class="aw-filter" method="get">
+                    <?php if ($balance !== ''): ?><input type="hidden" name="balance" value="<?= $escape($balance) ?>"><?php endif; ?>
+                    <label class="aw-field">نام یا شناسه مشتری <input name="q" maxlength="120" type="search" value="<?= $escape($search) ?>"></label>
+                    <button class="btn btn-primary" type="submit">جست‌وجو</button>
+                </form>
+            </header>
+            <?php if ($people['items'] === []): ?>
+                <div class="ms-dossier-empty">
+                    <p><?= $search === '' && $balance === '' ? 'هنوز پرونده‌ای ثبت نشده است.' : 'پرونده‌ای مطابق این جست‌وجو و فیلتر پیدا نشد.' ?></p>
+                    <?php if ($directoryArgs !== []): ?><a class="btn btn-outline" href="<?= $escape($url()) ?>">نمایش همه مشتریان</a><?php endif; ?>
+                </div>
+            <?php endif; ?>
             <ul class="ms-dossier-list">
                 <?php foreach ($people['items'] as $entry): ?>
-                    <li><a href="<?= $escape($url(['person' => $entry['id']])) ?>"><span><strong><?= $escape($entry['display_name']) ?></strong>
-                        <small>شناسه <bdi><?= $escape($entry['id']) ?></bdi></small></span><?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?></a></li>
+                    <li><a href="<?= $escape($url(['person' => $entry['id']] + $directoryReturn)) ?>">
+                        <span><strong><?= $escape($entry['display_name']) ?></strong><small>شناسه <bdi><?= $escape($entry['id']) ?></bdi></small></span>
+                        <span class="ms-dossier-client-balance">
+                            <?php if ((int) $entry['orders'] === 0): ?>
+                                <span class="ms-state">بدون سفارش تحویل‌شده</span>
+                            <?php elseif ($entry['outstanding'] === '0'): ?>
+                                <span class="ms-state" data-state="paid">تسویه‌شده</span>
+                            <?php else: ?>
+                                <strong><bdi><?= $number($entry['outstanding']) ?></bdi> <span>تومان</span></strong>
+                                <small>مانده حساب</small>
+                            <?php endif; ?>
+                        </span>
+                        <?= Icons::icon('chevron-left', 'svg-icon ms-dossier-chevron') ?>
+                    </a></li>
                 <?php endforeach; ?>
             </ul>
-            <?php $pager($people, 'page', $search !== '' ? ['q' => $search] : []); ?>
+            <?php $pager($people, 'page', $directoryArgs); ?>
         </section>
     <?php elseif ($profile !== null): ?>
         <dl class="ms-dossier-totals" aria-label="جمع سفارش‌های تحویل‌شده">
@@ -161,7 +200,7 @@ require __DIR__ . '/header.php';
                         </a></li>
                     <?php endforeach; ?>
                 </ul>
-                <?php $pager($profile['orders'], 'orders', ['person' => $personId, 'subscriptions' => $profile['subscriptions']['page']]); ?>
+                <?php $pager($profile['orders'], 'orders', ['person' => $personId, 'subscriptions' => $profile['subscriptions']['page']] + $directoryReturn); ?>
             </section>
             <section class="aw-card">
                 <header class="aw-card__head ms-dossier-section-head">
@@ -177,7 +216,7 @@ require __DIR__ . '/header.php';
                         </a></li>
                     <?php endforeach; ?>
                 </ul>
-                <?php $pager($profile['subscriptions'], 'subscriptions', ['person' => $personId, 'orders' => $profile['orders']['page']]); ?>
+                <?php $pager($profile['subscriptions'], 'subscriptions', ['person' => $personId, 'orders' => $profile['orders']['page']] + $directoryReturn); ?>
             </section>
         </div>
         <?php if ($history !== []): ?>
