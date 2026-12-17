@@ -114,6 +114,13 @@ jobs:
     timeout-minutes: 10
     services:
       mariadb: *mariadb-fixture
+      redis: &redis-fixture
+        image: mirror.gcr.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=3s --health-timeout=3s --health-retries=15
     env:
       MYSQL_PWD: ci-local-password
       PREFLIGHT_ENGINE: mariadb
@@ -125,7 +132,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: *php-test-extensions
+          extensions: mysqli, pdo_mysql, curl, mbstring, intl, gd, zip, redis
           coverage: none
       - name: Fetch the pinned baseline and receipt rollback revision
         run: |
@@ -152,6 +159,15 @@ jobs:
           printf '### Full alpha recovery rehearsal\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
           tee -a "$GITHUB_STEP_SUMMARY" < "$recovery"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise two sellers against a shared database and Redis
+        env:
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_checkout_isolation;charset=utf8mb4
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+          FAOXIMA_TEST_CHECKOUT_REDIS_PORT: '6380'
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_checkout_isolation CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/checkout-draft-api.php
       - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
         env:
           YASB_TICKET_FIXTURE_DB: yasb_ticket_flow
@@ -192,6 +208,7 @@ jobs:
     timeout-minutes: 10
     services:
       mysql: *mysql-fixture
+      redis: *redis-fixture
     env:
       MYSQL_PWD: ci-local-password
       PREFLIGHT_ENGINE: mysql

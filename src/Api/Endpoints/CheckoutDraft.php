@@ -6,6 +6,7 @@ namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
+use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use InvalidArgumentException;
@@ -39,6 +40,10 @@ final class CheckoutDraft
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;
             }
+            if (($_GET['export'] ?? null) === 'seller-invoices') {
+                self::sendSellerExport($method, $connect, $channel);
+                return;
+            }
             $sellerId = $channel['sellerId'];
             $customerId = self::authenticateCustomer($channel['botToken']);
 
@@ -63,7 +68,7 @@ final class CheckoutDraft
                 if (count($_GET) !== 2 || $id === false) {
                     Response::badRequest('A draft ID is required');
                 }
-                $draft = CheckoutDrafts::find($connect(), $sellerId, $customerId, $id);
+                $draft = CheckoutDraftCache::find($connect(), $sellerId, $customerId, $id);
                 if ($draft === null) {
                     Response::notFound();
                 }
@@ -156,18 +161,52 @@ final class CheckoutDraft
 
     private static function sendInvoiceExport(callable $connect, int $sellerId, string $customerId): void
     {
+        $after = self::exportCursor('invoices');
+        self::sendExportPage(CheckoutInvoices::exportPage($connect(), $sellerId, $customerId, $after), false);
+    }
+
+    private static function sendSellerExport(string $method, callable $connect, array $channel): void
+    {
+        $key = $channel['reportKey'] ?? null;
+        if ($key === null) {
+            Response::notFound();
+        }
+        if ($method !== 'GET') {
+            header('Allow: GET');
+            Response::methodNotAllowed('GET');
+        }
+        $proof = Auth::extractBearerToken();
+        if ($proof === null || !hash_equals($key, $proof)) {
+            Response::unauthorized('Invalid seller report credential');
+        }
+        $after = self::exportCursor('seller-invoices');
+        self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
+    }
+
+    private static function exportCursor(string $type): ?string
+    {
         $after = $_GET['after'] ?? null;
-        if ($_GET['export'] !== 'invoices' || count($_GET) !== ($after === null ? 2 : 3)
+        if ($_GET['export'] !== $type || count($_GET) !== ($after === null ? 2 : 3)
             || ($after !== null && (!is_string($after) || !preg_match('/\A[0-9a-f]{32}\z/', $after)))) {
             Response::badRequest('An invoice export with an optional invoice cursor is required');
         }
-        $page = CheckoutInvoices::exportPage($connect(), $sellerId, $customerId, $after);
+        return $after;
+    }
+
+    private static function sendExportPage(?array $page, bool $includeCustomer): void
+    {
         if ($page === null) {
             Response::notFound();
         }
         $now = time();
-        $invoices = array_map(static fn (array $invoice): array =>
-            self::invoiceSummary($invoice, $now) + ['issuedAt' => (int) $invoice['issued_at']], $page['invoices']);
+        $invoices = [];
+        foreach ($page['invoices'] as $invoice) {
+            $summary = self::invoiceSummary($invoice, $now) + ['issuedAt' => (int) $invoice['issued_at']];
+            if ($includeCustomer) {
+                $summary['customerId'] = $invoice['customer_id'];
+            }
+            $invoices[] = $summary;
+        }
         Response::ok(['invoices' => $invoices, 'next' => $page['next']]);
     }
 
@@ -239,7 +278,7 @@ final class CheckoutDraft
             throw new InvalidArgumentException('Checkout channels must be registered');
         }
         $botIds = [];
-        $paymentKeys = [];
+        $registeredKeys = [];
         foreach ($channels as $name => $channel) {
             $sellerId = $channel['sellerId'] ?? null;
             $token = $channel['botToken'] ?? null;
@@ -251,12 +290,14 @@ final class CheckoutDraft
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             $botIds[$bot[1]] = true;
-            if (array_key_exists('paymentSigningKey', $channel)) {
-                $key = $channel['paymentSigningKey'];
-                if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($paymentKeys[$key])) {
-                    throw new InvalidArgumentException('Invalid payment verifier registration');
+            foreach (['paymentSigningKey', 'reportKey'] as $keyName) {
+                if (array_key_exists($keyName, $channel)) {
+                    $key = $channel[$keyName];
+                    if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
+                        throw new InvalidArgumentException('Invalid or shared checkout credential');
+                    }
+                    $registeredKeys[$key] = true;
                 }
-                $paymentKeys[$key] = true;
             }
             foreach ($offers as $offer) {
                 $target = $offer['target'] ?? null;

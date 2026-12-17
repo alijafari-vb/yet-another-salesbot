@@ -13,12 +13,13 @@ use RuntimeException;
 final class CheckoutInvoices
 {
     private const EXPORT_PAGE_SIZE = 100;
-    private const SELECT_INVOICE = 'SELECT LOWER(HEX(i.id)) AS invoice_id,
+    private const SELECT_TENANT_INVOICE = 'SELECT LOWER(HEX(i.id)) AS invoice_id, d.customer_id,
         i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state
         FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
         JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
-        WHERE d.tenant_id = ? AND d.customer_id = ?';
+        WHERE d.tenant_id = ?';
+    private const SELECT_INVOICE = self::SELECT_TENANT_INVOICE . ' AND d.customer_id = ?';
 
     public static function schema(): array
     {
@@ -95,15 +96,26 @@ final class CheckoutInvoices
 
     public static function exportPage(PDO $pdo, int $tenantId, string $customerId, ?string $after): ?array
     {
-        $sql = self::SELECT_INVOICE;
-        $params = [$tenantId, $customerId];
+        return self::exportByScope($pdo, self::SELECT_INVOICE, [$tenantId, $customerId], $after);
+    }
+
+    public static function exportSellerPage(PDO $pdo, int $tenantId, ?string $after): ?array
+    {
+        return self::exportByScope($pdo, self::SELECT_TENANT_INVOICE, [$tenantId], $after);
+    }
+
+    private static function exportByScope(PDO $pdo, string $sql, array $params, ?string $after): ?array
+    {
         if ($after !== null) {
-            $cursor = self::find($pdo, $tenantId, $customerId, $after);
-            if ($cursor === null) {
+            $cursor = $pdo->prepare($sql . ' AND i.id = UNHEX(?)');
+            $cursor->execute([...$params, $after]);
+            $row = $cursor->fetch(PDO::FETCH_ASSOC);
+            $cursor->closeCursor();
+            if ($row === false) {
                 return null;
             }
             $sql .= ' AND (i.issued_at > ? OR (i.issued_at = ? AND i.id > UNHEX(?)))';
-            array_push($params, $cursor['issued_at'], $cursor['issued_at'], $after);
+            array_push($params, $row['issued_at'], $row['issued_at'], $after);
         }
         $statement = $pdo->prepare($sql . ' ORDER BY i.issued_at, i.id LIMIT ' . (self::EXPORT_PAGE_SIZE + 1));
         $statement->execute($params);

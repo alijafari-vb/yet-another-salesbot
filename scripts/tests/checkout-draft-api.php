@@ -30,17 +30,29 @@ $pdo->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
+$redisPort = getenv('FAOXIMA_TEST_CHECKOUT_REDIS_PORT');
+$redis = null;
+if ($redisPort !== false) {
+    verifyDraftApi(class_exists(Redis::class), 'The Redis-backed regression requires the Redis extension');
+    $redis = new Redis();
+    verifyDraftApi($redis->connect('127.0.0.1', (int) $redisPort, 1.5), 'Could not connect to the fixture Redis');
+    $pdo->exec("CREATE TABLE setting (redis_enabled VARCHAR(1) NOT NULL)");
+    $pdo->exec("INSERT INTO setting (redis_enabled) VALUES ('1')");
+}
+$cacheNamespace = 'checkout_fixture_' . bin2hex(random_bytes(6));
 
 $alphaToken = '101:' . bin2hex(random_bytes(24));
 $betaToken = '202:' . bin2hex(random_bytes(24));
 $alphaPaymentKey = bin2hex(random_bytes(32));
 $betaPaymentKey = bin2hex(random_bytes(32));
+$alphaReportKey = bin2hex(random_bytes(32));
+$betaReportKey = bin2hex(random_bytes(32));
 $channels = [
-    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'offers' => [
+    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
-    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'offers' => [
+    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
     ]],
@@ -56,6 +68,13 @@ try {
     <?php
     $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root',
         getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [PDO::ATTR_EMULATE_PREPARES => false]);
+    $redisPort = getenv('FAOXIMA_TEST_CHECKOUT_REDIS_PORT');
+    if ($redisPort !== false) {
+        $GLOBALS['dbname'] = getenv('FAOXIMA_TEST_CHECKOUT_CACHE_NAMESPACE');
+        $GLOBALS['dbhost'] = '127.0.0.1';
+        $GLOBALS['redis_host'] = '127.0.0.1';
+        $GLOBALS['redis_port'] = ($_SERVER['HTTP_X_FIXTURE_MODE'] ?? '') === 'redis-offline' ? 1 : (int) $redisPort;
+    }
     PHP);
     // The test HTTP server supplies the trusted HTTPS flag and configuration a gateway would set.
     file_put_contents($fixture . '/gateway.php', <<<'PHP'
@@ -67,22 +86,29 @@ try {
     if ($fixtureMode === 'disabled') {
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
     }
-    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel'], true)) {
+    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key', 'report-as-payment', 'no-report-key'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
         if ($fixtureMode === 'duplicate-bot') {
             $channels['beta']['botToken'] = $channels['alpha']['botToken'];
         } elseif ($fixtureMode === 'shared-payment-key') {
             $channels['beta']['paymentSigningKey'] = $channels['alpha']['paymentSigningKey'];
-        } else {
+        } elseif ($fixtureMode === 'unsigned-channel') {
             unset($channels['alpha']['paymentSigningKey']);
+        } elseif ($fixtureMode === 'shared-report-key') {
+            $channels['beta']['reportKey'] = $channels['alpha']['reportKey'];
+        } elseif ($fixtureMode === 'report-as-payment') {
+            $channels['alpha']['reportKey'] = $channels['beta']['paymentSigningKey'];
+        } else {
+            unset($channels['alpha']['reportKey']);
         }
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     }
     PHP);
 
-    $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0',
+    $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0', '-d', "sys_temp_dir=$fixture",
         '-S', '127.0.0.1:0', '-t', $fixture], [2 => ['file', $fixture . '/http.log', 'a']], $pipes, null,
-        array_replace(getenv(), ['FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR)]));
+        array_replace(getenv(), ['FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR),
+            'FAOXIMA_TEST_CHECKOUT_CACHE_NAMESPACE' => $cacheNamespace]));
     verifyDraftApi(is_resource($server), 'Could not start HTTP fixture');
     for ($attempt = 0; $attempt < 50; $attempt++) {
         if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/http.log') ?: '', $address)) {
@@ -92,10 +118,14 @@ try {
     }
     verifyDraftApi(isset($address[1]), 'HTTP fixture did not start');
 
-    $request = static function (string $query, string $proof, int $status, ?array $body = null, string $mode = '', string $signature = '') use ($address): array {
+    $request = static function (string $query, string $proof, int $status, ?array $body = null, string $mode = '',
+        string $signature = '', string $reportKey = '') use ($address): array {
         $headers = ['X-Telegram-Init-Data: ' . $proof, 'Content-Type: application/json', 'X-Fixture-Mode: ' . $mode];
         if ($signature !== '') {
             $headers[] = 'X-Checkout-Payment-Signature: ' . $signature;
+        }
+        if ($reportKey !== '') {
+            $headers[] = 'Authorization: Bearer ' . $reportKey;
         }
         $context = stream_context_create(['http' => [
             'method' => $body === null ? 'GET' : 'POST', 'header' => $headers,
@@ -136,6 +166,38 @@ try {
     $request("beta&draftId=$firstId", $betaProof, 404);
     $request("alpha&draftId=$secondId", $alphaProof, 404);
     $request("alpha&draftId=$firstId", $otherCustomer, 404);
+    if ($redis !== null) {
+        $prefix = 'faoxima:' . substr(sha1('127.0.0.1|' . $cacheNamespace), 0, 12) . ':checkout:draft:v1:';
+        $customerKey = hash('sha256', '420001');
+        $alphaCache = $prefix . "21:$customerKey:$firstId";
+        $betaCache = $prefix . "22:$customerKey:$secondId";
+        $alphaSnapshot = $redis->get($alphaCache);
+        $betaSnapshot = $redis->get($betaCache);
+        verifyDraftApi(is_string($alphaSnapshot) && is_string($betaSnapshot) && $alphaSnapshot !== $betaSnapshot,
+            'Both authorized quotes must occupy different keys in the shared Redis');
+        $ttl = $redis->ttl($alphaCache);
+        verifyDraftApi($ttl > 0 && $ttl <= 30, 'Cache entries have a bounded lifetime');
+        $before = $redis->info('stats')['keyspace_hits'];
+        verifyDraftApi($request("alpha&draftId=$firstId", $alphaProof, 200) === $first
+            && $request("beta&draftId=$secondId", $betaProof, 200) === $second
+            && $redis->info('stats')['keyspace_hits'] >= $before + 2, 'Authorized reads hit both warm cache entries');
+
+        $wrongSellerCache = $prefix . "22:$customerKey:$firstId";
+        $wrongCustomerCache = $prefix . '21:' . hash('sha256', '420002') . ":$firstId";
+        $redis->setex($wrongSellerCache, 15, $alphaSnapshot);
+        $redis->setex($wrongCustomerCache, 15, $alphaSnapshot);
+        $request("beta&draftId=$firstId", $betaProof, 404);
+        $request("alpha&draftId=$firstId", $otherCustomer, 404);
+        $redis->del($wrongSellerCache, $wrongCustomerCache);
+
+        $redis->setex($betaCache, 15, $alphaSnapshot);
+        verifyDraftApi($request("beta&draftId=$secondId", $betaProof, 200) === $second
+            && $redis->get($betaCache) === $betaSnapshot, 'A misfiled cache value is replaced from the correct seller data');
+        verifyDraftApi($request("alpha&draftId=$firstId", $alphaProof, 200, null, 'redis-offline') === $first,
+            'Redis unavailability falls back to the scoped database lookup');
+        $request("beta&draftId=$firstId", $betaProof, 404, null, 'redis-offline');
+        $redis->del($alphaCache, $betaCache);
+    }
     $request('beta', $alphaProof, 401, $quote);
     $request('beta', '', 401, $quote);
     $request('alpha', signDraftCustomer(420001, $alphaToken, time() - 3700), 401, $quote);
@@ -327,6 +389,9 @@ try {
         'A retry is deferred until the cooldown expires');
     $betaBatch = $readWorker($startDelivery(22, '--batch', $routes), 0);
     verifyDraftApi($betaBatch['selected'] === 1 && $betaBatch['delivered'] === 1, 'Beta only processes its own paid invoice');
+    verifyDraftApi($request("alpha&invoiceId=$id", $alphaProof, 200)['status'] === 'ready_for_delivery'
+        && (int) $pdo->query("SELECT COUNT(*) FROM checkout_seller_delivery_lease")->fetchColumn() === 1,
+        'The other seller batch preserves the Alpha invoice and its retry lease');
     $pdo->prepare('UPDATE checkout_seller_delivery_lease SET expires_at = 0 WHERE invoice_id = UNHEX(?)')->execute([$id]);
     $alphaBatch = $readWorker($startDelivery(21, '--batch', $routes), 0);
     verifyDraftApi($alphaBatch['selected'] === 1 && $alphaBatch['delivered'] === 1, 'An expired retry resumes at its original provider');
@@ -389,6 +454,43 @@ try {
         'Paging exports all and only the owner invoices, including invoices issued in the same second');
     $request("beta&export=invoices&after=$cursor", $betaProof, 404);
 
+    $sellerReport = static fn (string $query, string $key, int $status = 200, string $mode = ''): array =>
+        $request($query, '', $status, null, $mode, '', $key);
+    $anotherDraft = $request('alpha', $otherCustomer, 200, $quote);
+    $anotherInvoice = $request('alpha', $otherCustomer, 200, ['draftId' => $anotherDraft['draftId']]);
+    $sellerQuery = 'alpha&export=seller-invoices';
+    $request($sellerQuery, $alphaProof, 401);
+    $sellerReport($sellerQuery, '', 401);
+    $sellerReport($sellerQuery, $alphaPaymentKey, 401);
+    $sellerReport($sellerQuery, $betaReportKey, 401);
+    $sellerReport('beta&export=seller-invoices', $alphaReportKey, 401);
+    $sellerReport("$sellerQuery&sellerId=22", $alphaReportKey, 400);
+    $sellerReport("$sellerQuery&after=$betaInvoiceId", $alphaReportKey, 404);
+    $sellerReport($sellerQuery, $alphaReportKey, 404, 'no-report-key');
+    $sellerReport($sellerQuery, $alphaReportKey, 503, 'shared-report-key');
+    $sellerReport($sellerQuery, $alphaReportKey, 503, 'report-as-payment');
+    $request($sellerQuery, '', 405, $quote, '', '', $alphaReportKey);
+    $request("alpha&invoiceId=$id", '', 401, null, '', '', $alphaReportKey);
+    $pay('alpha', $alphaReportKey, $activePayment, 401);
+
+    $sellerPage = $sellerReport($sellerQuery, $alphaReportKey);
+    $sellerCursor = $sellerPage['next'];
+    verifyDraftApi(count($sellerPage['invoices']) === 100 && is_string($sellerCursor), 'The seller report is paginated');
+    $sellerLastPage = $sellerReport("$sellerQuery&after=$sellerCursor", $alphaReportKey);
+    $sellerRows = array_column(array_merge($sellerPage['invoices'], $sellerLastPage['invoices']), null, 'invoiceId');
+    $sellerIds = array_keys($sellerRows);
+    $expectedIds = [...$ids, $anotherInvoice['invoiceId']];
+    sort($sellerIds);
+    sort($expectedIds);
+    verifyDraftApi($sellerLastPage['next'] === null && $sellerIds === $expectedIds
+        && $sellerRows[$anotherInvoice['invoiceId']]['customerId'] === '420002'
+        && array_keys($sellerRows[$id]) === ['invoiceId', 'status', 'finalPrice', 'expiresAt', 'issuedAt', 'customerId'],
+        'Seller reports span own customers and contain only invoice summaries for that seller');
+    $otherSeller = $sellerReport('beta&export=seller-invoices', $betaReportKey);
+    verifyDraftApi($otherSeller['next'] === null && array_column($otherSeller['invoices'], 'invoiceId') === [$betaInvoiceId]
+        && $otherSeller['invoices'][0]['finalPrice'] === 3000, 'Beta reports exclude Alpha invoices and prices');
+    $sellerReport("beta&export=seller-invoices&after=$sellerCursor", $betaReportKey, 404);
+
     // An inconsistent restored record must not act as proof for a different seller or amount.
     $wrongInvoice = $otherInvoice['invoiceId'];
     $wrongPayment = ['invoiceId' => $wrongInvoice, 'paymentId' => 'fixture-inconsistent', 'amountToman' => 1000];
@@ -413,7 +515,7 @@ try {
             proc_close($process);
         }
     }
-    foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src',
+    foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src', '/rx_redis_unavailable.flag',
         '/scripts/checkout-delivery.php', '/marzban.log', '/marzban.json', '/marzban.json.release'] as $file) {
         if (file_exists($fixture . $file)) {
             unlink($fixture . $file);
@@ -426,4 +528,7 @@ try {
     rmdir($fixture);
 }
 
-echo "2.1 checkout HTTP: scoped invoices, verified payment and isolated Marzban delivery with response recovery passed.\n";
+echo "2.1 checkout HTTP: two-seller data, queue and reports passed.\n";
+if ($redis !== null) {
+    echo "2.1 checkout Redis: warm scoped reads, misfiled entries and database fallback passed.\n";
+}
