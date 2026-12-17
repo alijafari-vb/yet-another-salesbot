@@ -3,30 +3,140 @@
 set -euo pipefail
 umask 077
 
-read -r -p 'مسیر پوشه نصب YASB [پوشه فعلی]: ' yasb_dir </dev/tty
-cd -- "${yasb_dir:-.}"
-root=$(pwd -P)
-[[ -f table.php && -f panel/login.php ]] || { echo 'این مسیر پوشه نصب YASB نیست.' >&2; exit 1; }
+set +x
 base=$(cd -- "${YASB_EVIDENCE_PARENT:-$HOME}" && pwd -P)
 out=$(mktemp -d "$base/yasb-alpha.XXXXXXXX")
-case "$out/" in "$root/"*) rmdir -- "$out"; echo 'پوشه خروجی باید بیرون از نصب وب باشد.' >&2; exit 1;; esac
-trap 'rm -f -- "$out/db.sql.gz.part" "$out/code-private.tar.gz.part"; unset native_pass' EXIT
+trap 'rm -f -- "$out/db.sql.gz.part" "$out/code-private.tar.gz.part"; unset native_pass config_db' EXIT
+report="$out/report.txt"
+printf 'capture_start_utc=%s\n' "$(date -u +%FT%TZ)" > "$report"
 printf 'Private output: %s\n' "$out"
 
-services=$(docker compose ps --status running --services 2>/dev/null || true)
+fail() {
+  printf 'snapshot_status=not_exported\nreason=%s\n' "$1" >> "$report"
+  cat "$report"
+  exit 2
+}
+
+is_yasb() {
+  [[ -f "$1/config.php" && -f "$1/table.php" && -f "$1/panel/login.php" && -f "$1/botapi.php" ]] &&
+    grep -Eq 'Payment_report|Faoxima' "$1/table.php"
+}
+
+requested_root=${YASB_ROOT:-}
+if [[ -n "$requested_root" ]]; then
+  requested_root=$(cd -- "$requested_root" && pwd -P) || fail requested_root_unavailable
+  is_yasb "$requested_root" || fail requested_root_not_yasb
+fi
+
+declare -A compose_apps=() native_roots=()
+while IFS= read -r container; do
+  [[ -n "$container" ]] || continue
+  mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/www/faoxima"}}{{.Source}}{{end}}{{end}}' "$container" 2>/dev/null) || continue
+  [[ -n "$mount" ]] && is_yasb "$mount" || continue
+  mount=$(cd -- "$mount" && pwd -P)
+  [[ -z "$requested_root" || "$mount" == "$requested_root" ]] || continue
+  compose_apps[$container]=$mount
+done < <(docker ps --filter label=com.docker.compose.service=app --format '{{.ID}}' 2>/dev/null || true)
+
 mode=native
-if grep -qx app <<<"$services" && grep -qx db <<<"$services" &&
-   [[ $(docker compose exec -T app sh -c 'printf %s "${DB_HOST:-db}"') == db ]]; then
+if (( ${#compose_apps[@]} > 1 )); then
+  fail multiple_running_yasb_compose_apps
+elif (( ${#compose_apps[@]} == 1 )); then
   mode=compose
-  db_name=$(docker compose exec -T app sh -c 'printf %s "${DB_NAME:-}"')
+  for app_container in "${!compose_apps[@]}"; do root=${compose_apps[$app_container]}; done
+elif [[ -n "$requested_root" ]]; then
+  root=$requested_root
 else
-  read -r -p 'نام دیتابیس YASB: ' db_name </dev/tty
-  read -r -p 'میزبان دیتابیس [localhost]: ' db_host </dev/tty
-  read -r -p 'پورت دیتابیس [پیش‌فرض]: ' db_port </dev/tty
-  read -r -p 'کاربر مجاز بکاپ: ' db_user </dev/tty
-  read -r -s -p 'رمز دیتابیس [ورودی پنهان]: ' native_pass </dev/tty; printf '\n'
-  read -r -p 'نسخه PHP وبِ دامنه YASB [اگر معلوم نیست Enter]: ' web_php </dev/tty
-  [[ -n "$db_name" && -n "$db_user" ]]
+  candidate=$(pwd -P)
+  while [[ "$candidate" != / ]] && ! is_yasb "$candidate"; do candidate=$(dirname -- "$candidate"); done
+  if [[ "$candidate" != / ]]; then
+    native_roots[$candidate]=1
+  fi
+  # Look only in the standard installer path and common application/web roots.
+  while IFS= read -r -d '' config; do
+    candidate=${config%/config.php}
+    is_yasb "$candidate" || continue
+    candidate=$(cd -- "$candidate" && pwd -P)
+    native_roots[$candidate]=1
+  done < <(find /opt /var/www /srv/www /www/wwwroot /usr/share/nginx/html /home \
+    -maxdepth 6 -type f -name config.php -print0 2>/dev/null || true)
+  if (( ${#native_roots[@]} == 0 )); then fail yasb_installation_not_found; fi
+  if (( ${#native_roots[@]} > 1 )); then fail multiple_yasb_installations; fi
+  for root in "${!native_roots[@]}"; do :; done
+fi
+case "$out/" in "$root/"*) rm -f -- "$report"; rmdir -- "$out"; echo 'Output directory is inside the web installation.' >&2; exit 2;; esac
+cd -- "$root"
+printf 'install_mode=%s\n' "$mode" >> "$report"
+
+# Read literal PHP assignments only. Never load the installed application or print credentials.
+php_config_reader=$(cat <<'PHP'
+$names = array_flip(array_slice($argv, 2));
+$source = file_get_contents($argv[1]);
+if ($source === false) exit(2);
+$tokens = array_values(array_filter(token_get_all($source), static fn ($token) =>
+    !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+$values = [];
+foreach ($tokens as $i => $token) {
+    if (!is_array($token) || $token[0] !== T_VARIABLE || !isset($names[substr($token[1], 1)])) continue;
+    $literal = $tokens[$i + 2] ?? null;
+    if (($tokens[$i + 1] ?? null) !== '=' || ($tokens[$i + 3] ?? null) !== ';' ||
+        !is_array($literal) || $literal[0] !== T_CONSTANT_ENCAPSED_STRING) continue;
+    $value = substr($literal[1], 1, -1);
+    if ($literal[1][0] === "'") {
+        $value = strtr($value, ["\\'" => "'", "\\\\" => "\\"]);
+    } elseif (preg_match('/\\\\[^\\\\"$]/', $value)) {
+        exit(2);
+    } else {
+        $value = strtr($value, ['\\"' => '"', '\\$' => '$', '\\\\' => '\\']);
+    }
+    $key = substr($token[1], 1);
+    if (isset($values[$key]) && $values[$key] !== $value) exit(2);
+    $values[$key] = $value;
+}
+foreach ($names as $key => $_) {
+    if (!array_key_exists($key, $values) || preg_match('/[\r\n\x00]/', $values[$key])) exit(2);
+    echo $values[$key], "\n";
+}
+PHP
+)
+
+db_reason=''
+if [[ "$mode" == compose ]]; then
+  project=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$app_container") || fail compose_project_unavailable
+  [[ -n "$project" && "$project" != '<no value>' ]] || fail compose_project_unavailable
+  db_container=$(docker ps --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=db --format '{{.ID}}') || fail compose_db_unavailable
+  [[ -n "$db_container" && "$db_container" != *$'\n'* ]] || fail compose_db_ambiguous_or_unavailable
+  app_config=$(docker exec "$app_container" php -r "$php_config_reader" /var/www/faoxima/config.php dbname dbhost 2>/dev/null) || fail compose_app_config_is_not_literal
+  mapfile -t app_db <<< "$app_config"
+  db_name=${app_db[0]:-}
+  db_host=${app_db[1]:-}
+  if [[ -z "$db_name" || -z "$db_host" ]]; then
+    app_config=$(docker exec "$app_container" sh -c 'printf "%s\n%s\n" "${DB_NAME:-}" "${DB_HOST:-db}"' 2>/dev/null) || fail compose_app_settings_unavailable
+    mapfile -t app_env <<< "$app_config"
+    db_name=${db_name:-${app_env[0]:-}}
+    db_host=${db_host:-${app_env[1]:-}}
+  fi
+  [[ -n "$db_name" ]] || fail compose_database_name_unavailable
+  [[ "$db_host" == db ]] || fail compose_database_is_not_the_local_db_service
+else
+  if ! command -v php >/dev/null; then
+    db_reason=native_php_cli_unavailable
+  elif ! config_db=$(php -r "$php_config_reader" config.php dbname usernamedb dbhost passworddb 2>/dev/null); then
+    db_reason=native_db_config_is_not_literal
+  else
+    mapfile -t native_db <<< "$config_db"
+    db_name=${native_db[0]:-}
+    db_user=${native_db[1]:-}
+    db_host=${native_db[2]:-localhost}
+    native_pass=${native_db[3]:-}
+    unset native_db config_db
+    if [[ -z "$db_name" || -z "$db_user" ]]; then db_reason=native_database_name_or_user_unavailable; fi
+    db_port=''
+    if [[ "$db_host" =~ ^([^:]+):([0-9]+)$ ]]; then
+      db_host=${BASH_REMATCH[1]}
+      db_port=${BASH_REMATCH[2]}
+    fi
+  fi
 fi
 
 db_worker='set -eu
@@ -59,7 +169,7 @@ exec "$dump" --host="$host" --user="$user" "$@" -- "$schema"'
 db() {
   local action=$1; shift
   if [[ "$mode" == compose ]]; then
-    docker compose exec -T db sh -c "$db_worker" sh compose "$action" "$db_name" root "$@"
+    docker exec "$db_container" sh -c "$db_worker" sh compose "$action" "$db_name" root "$@"
   else
     YASB_DB_HOST="${db_host:-localhost}" YASB_DB_PORT="$db_port" MYSQL_PWD="$native_pass" \
       sh -c "$db_worker" sh native "$action" "$db_name" "$db_user" "$@"
@@ -73,7 +183,6 @@ code_stamp() {
 }
 before=$(code_stamp)
 {
-  printf 'capture_start_utc=%s\ninstall_mode=%s\n' "$(date -u +%FT%TZ)" "$mode"
   printf 'kernel_arch=%s\n' "$(uname -sm)"
   if [[ -r /etc/os-release ]]; then grep -E '^(ID|VERSION_ID)=' /etc/os-release || true; fi
   if git_top=$(git rev-parse --show-toplevel 2>/dev/null) && [[ "$git_top" == "$root" ]]; then
@@ -87,19 +196,19 @@ before=$(code_stamp)
   printf '\n[Installed file hashes]\n%s\n' "$before"
   printf '\n[PHP runtime]\n'
   if [[ "$mode" == compose ]]; then
-    docker compose exec -T app php -v | sed -n '1p'
-    docker compose exec -T app php-fpm -v | sed -n '1p' || echo 'web_php=unverified'
-    docker compose exec -T app php -m
-    for service in app db; do
-      printf '%s_image=' "$service"
-      docker inspect --format '{{.Image}}' "$(docker compose ps -q "$service")"
-    done
-    if grep -qx nginx <<<"$services"; then docker compose exec -T nginx nginx -v 2>&1 || true; fi
+    docker exec "$app_container" php -v | sed -n '1p' || echo 'php_cli=unverified'
+    docker exec "$app_container" php-fpm -v | sed -n '1p' || echo 'web_php=unverified'
+    docker exec "$app_container" php -m || true
+    printf 'app_image='; docker inspect --format '{{.Image}}' "$app_container"
+    printf 'db_image='; docker inspect --format '{{.Image}}' "$db_container"
+    nginx_container=$(docker ps --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=nginx --format '{{.ID}}' 2>/dev/null) || nginx_container=''
+    if [[ -n "$nginx_container" && "$nginx_container" != *$'\n'* ]]; then docker exec "$nginx_container" nginx -v 2>&1 || true; fi
   else
-    printf 'web_php_reported=%s\n' "${web_php:-unverified}"
+    versions=$(ps -eo comm= | sed -nE 's/^php-fpm([0-9]+\.[0-9]+)$/\1/p' | sort -u | paste -sd, -)
+    printf 'observed_php_fpm_versions=%s\nweb_php_routing=unverified\n' "${versions:-unverified}"
     if command -v php >/dev/null; then php -v | sed -n '1p'; php -m; else echo 'php_cli=unavailable'; fi
   fi
-} > "$out/report.txt"
+} >> "$report"
 
 # Keep the installed source together with the dump, omitting standard credentials and local backups.
 if tar --one-file-system --exclude='./.git' --exclude='.env*' --exclude='./config.php' \
@@ -113,10 +222,11 @@ else
   echo 'code_archive=incomplete' >> "$out/report.txt"
 fi
 
+if [[ -n "$db_reason" ]]; then fail "$db_reason"; fi
 printf '\n[Database metadata]\n' >> "$out/report.txt"
 db sql -e "SELECT CONCAT('database_version=',VERSION()), CONCAT('vendor=',@@version_comment), CONCAT('lower_case_table_names=',@@lower_case_table_names);
 SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=DATABASE();
-SELECT COALESCE(ENGINE,'n/a'), COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' GROUP BY ENGINE;" >> "$out/report.txt"
+SELECT COALESCE(ENGINE,'n/a'), COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' GROUP BY ENGINE;" >> "$report" 2>"$out/backup-private.log" || fail database_metadata_unavailable
 base_tables=$(db sql -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")
 anchors=$(db sql -e "SELECT COUNT(DISTINCT LOWER(TABLE_NAME)) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND LOWER(TABLE_NAME) IN ('user','invoice','payment_report','admin')")
 other_engines=$(db sql -e "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND COALESCE(ENGINE,'') <> 'InnoDB'")
