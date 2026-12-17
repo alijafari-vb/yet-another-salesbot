@@ -47,7 +47,7 @@ $channels = [
 ];
 $fixture = sys_get_temp_dir() . '/yasb-draft-api-' . bin2hex(random_bytes(12));
 verifyDraftApi(mkdir($fixture, 0700), 'Could not create HTTP fixture directory');
-$server = null;
+$server = $provider = null;
 try {
     mkdir($fixture . '/api', 0700);
     symlink($root . '/src', $fixture . '/src');
@@ -245,18 +245,103 @@ try {
     }
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 2,
         'The same transaction reference is independent across sellers, and each seller records it once');
-} finally {
-    if (is_resource($server)) {
-        proc_terminate($server);
-        proc_close($server);
+
+    $setDeliveryState->execute(['ready_for_delivery', $valid['invoiceId']]);
+    $statePath = $fixture . '/marzban.json';
+    $emptyPanel = ['accounts' => [], 'creates' => 0, 'readUnavailable' => false];
+    file_put_contents($statePath, json_encode(['alpha' => $emptyPanel, 'beta' => $emptyPanel], JSON_THROW_ON_ERROR));
+    $provider = proc_open([PHP_BINARY, '-S', '127.0.0.1:0', __DIR__ . '/fixtures/checkout-marzban.php'],
+        [2 => ['file', $fixture . '/marzban.log', 'a']], $pipes, null,
+        array_replace(getenv(), ['FAOXIMA_MARZBAN_FIXTURE_STATE' => $statePath]));
+    verifyDraftApi(is_resource($provider), 'Could not start the Marzban fixture');
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/marzban.log') ?: '', $providerAddress)) {
+            break;
+        }
+        usleep(100000);
     }
-    foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src'] as $file) {
+    verifyDraftApi(isset($providerAddress[1]), 'Marzban fixture did not start');
+    $pdo->exec('CREATE TABLE marzban_panel (id INT AUTO_INCREMENT PRIMARY KEY, code_panel VARCHAR(64),
+        type VARCHAR(20), status VARCHAR(16), url_panel VARCHAR(2000), username_panel VARCHAR(200), password_panel VARCHAR(200),
+        version_panel VARCHAR(60), conecton VARCHAR(100), proxies TEXT, inbounds TEXT)');
+    $panel = $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,password_panel,
+        version_panel,conecton,proxies,inbounds) VALUES (?,'marzban','active',?,?,?,'0','offconecton',?,NULL)");
+    foreach (['alpha', 'beta'] as $name) {
+        $panel->execute([$name, $providerAddress[1] . '/' . $name, $name, 'fixture-' . $name, '{"vless":{"id":"discard"}}']);
+    }
+    mkdir($fixture . '/scripts', 0700);
+    verifyDraftApi(copy($root . '/scripts/checkout-delivery.php', $fixture . '/scripts/checkout-delivery.php'), 'Could not copy delivery worker');
+    $routes = [21 => ['alpha-standard' => ['panelCode' => 'alpha', 'dataLimitBytes' => 1073741824, 'durationDays' => 30]],
+        22 => ['beta-standard' => ['panelCode' => 'beta', 'dataLimitBytes' => 2147483648, 'durationDays' => 10]]];
+    $startDelivery = static function (int $seller, string $invoice, array $config) use ($fixture): array {
+        $process = proc_open([PHP_BINARY, $fixture . '/scripts/checkout-delivery.php', (string) $seller, $invoice],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null,
+            array_replace(getenv(), ['FAOXIMA_CHECKOUT_DELIVERY_ROUTES' => json_encode($config, JSON_THROW_ON_ERROR)]));
+        verifyDraftApi(is_resource($process), 'The delivery worker must start');
+        return [$process, $pipes];
+    };
+    $finishDelivery = static function (array $worker, string $status): void {
+        [$process, $pipes] = $worker;
+        $output = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        verifyDraftApi(proc_close($process) === ($status === 'delivered' ? 0 : 3)
+            && (json_decode($output, true)['status'] ?? null) === $status,
+            "Expected worker status $status, received $output $error");
+    };
+
+    $finishDelivery($startDelivery(22, $valid['invoiceId'], $routes), 'not_found');
+    $finishDelivery($startDelivery(21, $otherInvoice['invoiceId'], $routes), 'not_ready');
+    $firstWorker = $startDelivery(21, $valid['invoiceId'], $routes);
+    try {
+        for ($count = 0; $count < 80; $count++) {
+            if ((json_decode(file_get_contents($statePath), true)['alpha']['creates'] ?? 0) === 1) {
+                break;
+            }
+            usleep(25000);
+        }
+        verifyDraftApi($count < 80, 'The first worker must reach the provider');
+        $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'busy');
+    } finally {
+        touch($statePath . '.release');
+    }
+    $finishDelivery($firstWorker, 'retry');
+    $moved = $routes;
+    $moved[21]['alpha-standard']['durationDays']++;
+    $finishDelivery($startDelivery(21, $valid['invoiceId'], $moved), 'retry');
+    $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'delivered');
+    $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'delivered');
+    $finishDelivery($startDelivery(22, $betaInvoiceId, $routes), 'delivered');
+
+    $delivered = json_decode(file_get_contents($statePath), true, 16, JSON_THROW_ON_ERROR);
+    foreach (['alpha' => [$valid['invoiceId'], $alphaProof, 1073741824], 'beta' => [$betaInvoiceId, $betaProof, 2147483648]] as $name => [$id, $proof, $limit]) {
+        verifyDraftApi($delivered[$name]['creates'] === 1 && count($delivered[$name]['accounts']) === 1
+            && $delivered[$name]['accounts'][$id]['data_limit'] === $limit
+            && $delivered[$name]['accounts'][$id]['proxies']['vless'] === []
+            && $request("$name&invoiceId=$id", $proof, 200)['status'] === 'delivered',
+            'Each seller provisions exactly one account at its own panel and terms');
+    }
+    verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_delivery_intent')->fetchColumn() === 2,
+        'Each delivered invoice keeps one durable binding');
+} finally {
+    foreach ([$provider, $server] as $process) {
+        if (is_resource($process)) {
+            proc_terminate($process);
+            proc_close($process);
+        }
+    }
+    foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src',
+        '/scripts/checkout-delivery.php', '/marzban.log', '/marzban.json', '/marzban.json.release'] as $file) {
         if (file_exists($fixture . $file)) {
             unlink($fixture . $file);
         }
+    }
+    if (is_dir($fixture . '/scripts')) {
+        rmdir($fixture . '/scripts');
     }
     rmdir($fixture . '/api');
     rmdir($fixture);
 }
 
-echo "2.1 checkout HTTP: seller and customer authentication, scoped invoices and verified payment passed.\n";
+echo "2.1 checkout HTTP: scoped invoices, verified payment and isolated Marzban delivery with response recovery passed.\n";

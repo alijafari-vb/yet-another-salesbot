@@ -45,6 +45,7 @@ final class CheckoutInvoices
                 CONSTRAINT fk_seller_payment_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB',
             CheckoutDelivery::leaseDdl(),
+            MarzbanCheckoutDelivery::intentDdl(),
         ];
     }
 
