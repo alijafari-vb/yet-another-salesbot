@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +15,10 @@ from run import mysql, mysql_command, run
 ROLLBACK = "419668245d1c1019a155a1026cf236e32578ea2d"
 FIXTURE = "docs/recovery/spike/receipt-restore-fixture.php"
 CATALOG = "docs/recovery/schema/catalog.sql"
+MYSQL_COLUMN_CHARSET = re.compile(
+    rb"^(  `(?:[^`\r\n]|``)+` [a-z]+(?:\((?:[^'()\r\n]|'(?:[^'\\\r\n]|\\.|'')*')*\))?)"
+    rb" CHARACTER SET utf8mb4(?= COLLATE utf8mb4_[a-z0-9_]+\b)"
+)
 
 
 def fixture(path, root, database, action, previous_generation="", post_snapshot_generation=""):
@@ -31,6 +36,16 @@ def fingerprint(database, catalog):
     return {"rows": len(rows), "sha256": hashlib.sha256("\n".join(rows).encode()).hexdigest()}
 
 
+def snapshot_fingerprint(output, mysql_dump):
+    digest = hashlib.sha256()
+    for line in output:
+        # MySQL can print the charset implied by the same column collation after import.
+        if mysql_dump and line.startswith(b"  `"):
+            line = MYSQL_COLUMN_CHARSET.sub(rb"\1", line, count=1)
+        digest.update(line)
+    return digest.hexdigest()
+
+
 def write_snapshot(database, output):
     dump_client = shutil.which("mariadb-dump")
     command = [dump_client or "mysqldump", "--host=127.0.0.1", "--user=root", "--single-transaction",
@@ -43,7 +58,7 @@ def write_snapshot(database, output):
     if not size:
         raise RuntimeError("The database dump was empty")
     output.seek(0)
-    digest = hashlib.file_digest(output, "sha256").hexdigest()
+    digest = snapshot_fingerprint(output, mysql_dump=dump_client is None)
     output.seek(0)
     return size, digest
 
