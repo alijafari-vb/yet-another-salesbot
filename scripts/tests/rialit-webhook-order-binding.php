@@ -41,6 +41,7 @@ namespace {
     $pdo->exec('CREATE TABLE PaySetting (NamePay VARCHAR(64) PRIMARY KEY, ValuePay VARCHAR(64))');
     $pdo->exec("INSERT INTO PaySetting VALUES ('apirialit', 'fixture-only')");
     $pdo->exec(WebhookQueue::webhookTableDdl());
+    $cleanColumns = $pdo->query('SHOW FULL COLUMNS FROM rialit_webhook_event')->fetchAll(PDO::FETCH_ASSOC);
     $pdo->exec('ALTER TABLE rialit_webhook_event DROP COLUMN payment_report_id, DROP COLUMN payment_owner_id');
     $pdo->exec("INSERT INTO rialit_webhook_event (event_id, event_type, order_id, token, payload) VALUES
         ('legacy', 'payment.expired', 'legacy-order', 'LegacyToken', '{}')");
@@ -70,6 +71,8 @@ namespace {
 
     try {
         verify($enqueue('replaced', 'replaced-order', 'ReplaceToken')['ok'], 'Enqueue and upgrade the existing queue');
+        verify($pdo->query('SHOW FULL COLUMNS FROM rialit_webhook_event')->fetchAll(PDO::FETCH_ASSOC) === $cleanColumns,
+            'Clean install and upgrade produce the same queue column catalog');
         $firstDelivery = $queue('replaced');
         verify((int) $firstDelivery['payment_report_id'] === 2 && $firstDelivery['payment_owner_id'] === '101', 'Bind from the local order at ingress');
         verify($enqueue('replaced', 'legacy-order', 'LegacyToken')['duplicate'] && $queue('replaced') === $firstDelivery, 'Replay preserves the original reference and binding');

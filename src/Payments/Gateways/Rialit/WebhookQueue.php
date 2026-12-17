@@ -17,8 +17,6 @@ final class WebhookQueue
             event_type VARCHAR(40) NOT NULL DEFAULT '',
             token VARCHAR(64) NULL,
             order_id VARCHAR(64) NULL,
-            payment_report_id INT UNSIGNED NULL,
-            payment_owner_id VARBINARY(800) NULL,
             payload MEDIUMTEXT NULL,
             state VARCHAR(20) NOT NULL DEFAULT 'pending',
             attempts INT NOT NULL DEFAULT 0,
@@ -26,6 +24,8 @@ final class WebhookQueue
             last_error VARCHAR(255) NULL,
             received_at BIGINT NOT NULL DEFAULT 0,
             processed_at BIGINT NULL,
+            payment_report_id INT UNSIGNED NULL,
+            payment_owner_id VARBINARY(800) NULL,
             UNIQUE KEY uniq_rialit_event (event_id),
             KEY idx_rialit_event_state (state, next_attempt_at),
             KEY idx_rialit_event_order (order_id)
