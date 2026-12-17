@@ -3712,23 +3712,11 @@ try {
     rxSafeAddIndex($connect, "Payment_report", "idx_pr_tetraminator_created", "tetraminator_created_at");
 
     try {
-        $connect->query("CREATE TABLE IF NOT EXISTS rialit_webhook_event (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            event_id VARCHAR(64) NOT NULL,
-            event_type VARCHAR(40) NOT NULL DEFAULT '',
-            token VARCHAR(64) NULL,
-            order_id VARCHAR(64) NULL,
-            payload MEDIUMTEXT NULL,
-            state VARCHAR(20) NOT NULL DEFAULT 'pending',
-            attempts INT NOT NULL DEFAULT 0,
-            next_attempt_at BIGINT NOT NULL DEFAULT 0,
-            last_error VARCHAR(255) NULL,
-            received_at BIGINT NOT NULL DEFAULT 0,
-            processed_at BIGINT NULL,
-            UNIQUE KEY uniq_rialit_event (event_id),
-            KEY idx_rialit_event_state (state, next_attempt_at),
-            KEY idx_rialit_event_order (order_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if ($pdo instanceof PDO) {
+            \Faoxima\Payments\Gateways\Rialit\WebhookQueue::ensureSchema($pdo);
+        } else {
+            $connect->query(\Faoxima\Payments\Gateways\Rialit\WebhookQueue::webhookTableDdl());
+        }
     } catch (Throwable $e) {
         error_log('[table.php] rialit_webhook_event create: ' . $e->getMessage());
     }

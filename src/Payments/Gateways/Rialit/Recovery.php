@@ -40,34 +40,32 @@ final class Recovery
         if ($orderId === '' || !($pdo instanceof PDO)) {
             return ['state' => 'error', 'reason' => 'unavailable'];
         }
-        $report = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::fetchReport($runtimePdo, $orderId);
-        if ($report === null) {
-            return ['state' => 'not_found', 'reason' => 'order_not_found'];
-        }
-        if ((string) ($report['Payment_Method'] ?? '') !== 'rialit') {
-            return ['state' => 'mismatch', 'reason' => 'payment_method'];
-        }
-        $token = trim((string) ($report['rialit_token'] ?? ''));
-        $expectedPayer = (int) ($report['rialit_payer_id'] ?? 0);
-        if ($expectedPayer <= 0) {
-            $expectedPayer = (int) ($report['id_user'] ?? 0);
-        }
-        $expectedAmount = (int) ($report['price'] ?? 0);
-        if ($expectedAmount <= 0) {
-            return ['state' => 'error', 'reason' => 'amount_missing'];
-        }
-
+        $webhookEventId = $options['webhook_event_id'] ?? null;
         $lockName = 'rialit_verify_' . substr(md5($orderId), 0, 24);
-        $lock = null;
+        $locked = false;
         try {
             $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
             $lock->execute([$lockName]);
             if ((int) $lock->fetchColumn() !== 1) {
                 return ['state' => 'busy', 'reason' => 'locked'];
             }
-            $report = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::fetchReport($runtimePdo, $orderId);
+            $locked = true;
+            $report = $webhookEventId === null ? PaymentOrders::fetchReport($pdo, $orderId) : PaymentOrders::fetchWebhookReport($pdo, $orderId);
             if ($report === null) {
-                return ['state' => 'retry', 'reason' => 'report_unavailable'];
+                return $webhookEventId === null
+                    ? ['state' => 'not_found', 'reason' => 'order_not_found']
+                    : ['state' => 'mismatch', 'reason' => 'webhook_order_unresolved'];
+            }
+            if ($webhookEventId !== null && !WebhookQueue::matchesPayment($pdo, $webhookEventId, $orderId, $report)) {
+                return ['state' => 'mismatch', 'reason' => 'webhook_order_changed'];
+            }
+            $expectedPayer = (int) ($report['rialit_payer_id'] ?? 0);
+            if ($expectedPayer <= 0) {
+                $expectedPayer = (int) ($report['id_user'] ?? 0);
+            }
+            $expectedAmount = (int) ($report['price'] ?? 0);
+            if ($expectedAmount <= 0) {
+                return ['state' => 'error', 'reason' => 'amount_missing'];
             }
             $token = trim((string) ($report['rialit_token'] ?? ''));
             $eventToken = trim((string) ($options['token'] ?? ''));
@@ -92,6 +90,13 @@ final class Recovery
                 return ['state' => 'mismatch', 'reason' => 'webhook_token'];
             }
             $check = \Faoxima\Payments\Gateways\Rialit\Client::checkPayment($runtimePdo, $token);
+            if ($webhookEventId !== null) {
+                $current = PaymentOrders::fetchWebhookReport($pdo, $orderId);
+                if ($current === null || (string) $current['id'] !== (string) $report['id']
+                    || (string) $current['id_user'] !== (string) $report['id_user']) {
+                    return ['state' => 'mismatch', 'reason' => 'webhook_order_changed'];
+                }
+            }
             if (!is_array($check) || (isset($check['success']) && $check['success'] === false)) {
                 $code = is_array($check) ? (string) ($check['error_code'] ?? 'ERROR') : 'ERROR';
                 if ($code === 'AUTH_FAILED') {
@@ -245,7 +250,7 @@ final class Recovery
             \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_VERIFY_FAILED', $e->getMessage(), ['order_id' => $orderId]);
             return ['state' => 'error', 'reason' => 'exception'];
         } finally {
-            if ($lock !== null) {
+            if ($locked) {
                 try {
                     $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
                     $release->execute([$lockName]);

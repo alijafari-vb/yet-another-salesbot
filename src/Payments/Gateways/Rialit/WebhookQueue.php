@@ -5,6 +5,7 @@ namespace Faoxima\Payments\Gateways\Rialit;
 use Faoxima\Cron\Runtime\CronRuntime;
 use PDO;
 use Throwable;
+use WeakMap;
 
 final class WebhookQueue
 {
@@ -16,6 +17,8 @@ final class WebhookQueue
             event_type VARCHAR(40) NOT NULL DEFAULT '',
             token VARCHAR(64) NULL,
             order_id VARCHAR(64) NULL,
+            payment_report_id INT UNSIGNED NULL,
+            payment_owner_id VARBINARY(800) NULL,
             payload MEDIUMTEXT NULL,
             state VARCHAR(20) NOT NULL DEFAULT 'pending',
             attempts INT NOT NULL DEFAULT 0,
@@ -29,6 +32,44 @@ final class WebhookQueue
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
     }
 
+    public static function ensureSchema(PDO $pdo): bool
+    {
+        static $ready;
+        $ready ??= new WeakMap();
+        if (isset($ready[$pdo])) {
+            return true;
+        }
+        $probe = 'SELECT payment_report_id, payment_owner_id FROM rialit_webhook_event LIMIT 0';
+        try {
+            $pdo->query($probe);
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                return false;
+            }
+            try {
+                $pdo->exec(self::webhookTableDdl());
+                $columns = $pdo->query('SHOW COLUMNS FROM rialit_webhook_event')->fetchAll(PDO::FETCH_COLUMN);
+                $definitions = ['payment_report_id' => 'INT UNSIGNED', 'payment_owner_id' => 'VARBINARY(800)'];
+                $additions = [];
+                foreach (array_diff_key($definitions, array_fill_keys($columns, true)) as $column => $type) {
+                    $additions[] = "ADD COLUMN $column $type NULL";
+                }
+                if ($additions !== []) {
+                    $pdo->exec('ALTER TABLE rialit_webhook_event ' . implode(', ', $additions));
+                }
+            } catch (Throwable $migrationError) {
+                // Another request may have upgraded the table after the column check.
+                try {
+                    $pdo->query($probe);
+                } catch (Throwable $schemaError) {
+                    Client::logEvent('RIALIT_WEBHOOK_SCHEMA_FAILED', $migrationError->getMessage());
+                    return false;
+                }
+            }
+        }
+        return $ready[$pdo] = true;
+    }
+
     public static function storeWebhookEvent($runtimePdo, $eventId, $eventType, $token, $orderId, $payload): array
     {
         $pdo = $runtimePdo;
@@ -40,25 +81,51 @@ final class WebhookQueue
             return ['ok' => false, 'duplicate' => false, 'message' => 'invalid_event_id'];
         }
         $now = time();
+        $orderId = $orderId !== '' ? mb_substr((string) $orderId, 0, 64) : null;
         try {
             $stmt = $pdo->prepare(
-                'INSERT IGNORE INTO rialit_webhook_event (event_id, event_type, token, order_id, payload, state, attempts, next_attempt_at, received_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)'
+                "INSERT IGNORE INTO rialit_webhook_event
+                    (event_id, event_type, token, order_id, payload, state, attempts, next_attempt_at, received_at, payment_report_id, payment_owner_id)
+                 SELECT ?, ?, ?, ?, ?, 'pending', 0, ?, ?, payment.id, payment.id_user
+                   FROM (SELECT 1) AS event_row
+                   LEFT JOIN Payment_report payment ON payment.id_order = ? AND payment.Payment_Method = 'rialit' AND payment.id_user <> ''
+                     AND NOT EXISTS (SELECT 1 FROM Payment_report other_payment
+                         WHERE other_payment.id_order = payment.id_order AND other_payment.id <> payment.id)"
             );
             $stmt->execute([
                 $eventId,
                 mb_substr((string) $eventType, 0, 40),
                 $token !== '' ? mb_substr((string) $token, 0, 64) : null,
-                $orderId !== '' ? mb_substr((string) $orderId, 0, 64) : null,
+                $orderId,
                 (string) $payload,
-                'pending',
                 $now,
                 $now,
+                $orderId,
             ]);
             return ['ok' => true, 'duplicate' => $stmt->rowCount() === 0, 'message' => ''];
         } catch (Throwable $e) {
             \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_WEBHOOK_STORE_FAILED', $e->getMessage(), ['event_id' => $eventId]);
             return ['ok' => false, 'duplicate' => false, 'message' => 'store_failed'];
         }
+    }
+
+    /** Called under the Rialit order lock with a uniquely resolved local payment. */
+    public static function matchesPayment(PDO $pdo, string $eventId, string $orderId, array $payment): bool
+    {
+        $bind = $pdo->prepare("UPDATE rialit_webhook_event SET payment_report_id = ?, payment_owner_id = ?
+            WHERE event_id = ? AND order_id = ? AND state IN ('pending', 'retry')
+                AND payment_report_id IS NULL AND payment_owner_id IS NULL");
+        $bind->execute([$payment['id'], $payment['id_user'], $eventId, $orderId]);
+        if ($bind->rowCount() === 1) {
+            return true;
+        }
+
+        $read = $pdo->prepare("SELECT payment_report_id, payment_owner_id FROM rialit_webhook_event
+            WHERE event_id = ? AND order_id = ? AND state IN ('pending', 'retry')");
+        $read->execute([$eventId, $orderId]);
+        $binding = $read->fetch(PDO::FETCH_ASSOC);
+        return $binding !== false && (string) $binding['payment_report_id'] === (string) $payment['id']
+            && $binding['payment_owner_id'] === (string) $payment['id_user'];
     }
 
     public static function webhookRetryDelay($attempts): int
@@ -104,14 +171,14 @@ final class WebhookQueue
             if ($orderId === '' || $token === '') {
                 $stats['processed']++;
                 try {
-                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', last_error = ?, processed_at = ? WHERE event_id = ?")
+                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', last_error = ?, processed_at = ? WHERE event_id = ? AND state IN ('pending', 'retry')")
                         ->execute(['missing_payment_reference', time(), $eventId]);
                 } catch (Throwable $e) {
                 }
                 $stats['failed']++;
                 continue;
             }
-            $result = self::verifyQueuedPayment($pdo, $runtimeSetting, $orderId, ['source' => 'webhook', 'token' => $token]);
+            $result = self::verifyQueuedPayment($pdo, $runtimeSetting, $orderId, ['source' => 'webhook', 'token' => $token, 'webhook_event_id' => $eventId]);
             if (($result['reason'] ?? '') === 'rate_limit_exceeded') {
                 // Keep the entire remainder eligible for the next run without spending retry attempts.
                 $stats['deferred']++;
@@ -124,7 +191,7 @@ final class WebhookQueue
             }
             if (in_array($state, ['paid', 'pending', 'expired', 'cancelled'], true)) {
                 try {
-                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'completed', processed_at = ?, last_error = NULL WHERE event_id = ?")
+                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'completed', processed_at = ?, last_error = NULL WHERE event_id = ? AND state IN ('pending', 'retry')")
                         ->execute([time(), $eventId]);
                 } catch (Throwable $e) {
                 }
@@ -133,9 +200,14 @@ final class WebhookQueue
             }
             $attempts++;
             if ($state === 'mismatch') {
+                $reason = $result['reason'] ?? '';
+                $error = in_array($reason, ['webhook_order_unresolved', 'webhook_order_changed'], true) ? $reason : $state;
                 try {
-                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', attempts = ?, last_error = ?, processed_at = ? WHERE event_id = ?")
-                        ->execute([$attempts, mb_substr($state, 0, 250), time(), $eventId]);
+                    $fail = $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', attempts = ?, last_error = ?, processed_at = ? WHERE event_id = ? AND state IN ('pending', 'retry')");
+                    $fail->execute([$attempts, $error, time(), $eventId]);
+                    if ($fail->rowCount() === 0) {
+                        continue;
+                    }
                 } catch (Throwable $e) {
                 }
                 $stats['failed']++;
@@ -143,12 +215,13 @@ final class WebhookQueue
                     'event_id' => $eventId,
                     'order_id' => $orderId,
                     'state' => $state,
+                    'reason' => $reason,
                 ]);
                 continue;
             }
             if ($attempts >= RIALIT_WEBHOOK_MAX_ATTEMPTS) {
                 try {
-                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', attempts = ?, last_error = ?, processed_at = ? WHERE event_id = ?")
+                    $pdo->prepare("UPDATE rialit_webhook_event SET state = 'failed', attempts = ?, last_error = ?, processed_at = ? WHERE event_id = ? AND state IN ('pending', 'retry')")
                         ->execute([$attempts, mb_substr($state, 0, 250), time(), $eventId]);
                 } catch (Throwable $e) {
                 }
@@ -161,7 +234,7 @@ final class WebhookQueue
                 continue;
             }
             try {
-                $pdo->prepare("UPDATE rialit_webhook_event SET state = 'retry', attempts = ?, next_attempt_at = ?, last_error = ? WHERE event_id = ?")
+                $pdo->prepare("UPDATE rialit_webhook_event SET state = 'retry', attempts = ?, next_attempt_at = ?, last_error = ? WHERE event_id = ? AND state IN ('pending', 'retry')")
                     ->execute([$attempts, time() + self::webhookRetryDelay($attempts), mb_substr($state, 0, 250), $eventId]);
             } catch (Throwable $e) {
             }

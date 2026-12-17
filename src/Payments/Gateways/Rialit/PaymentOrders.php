@@ -7,6 +7,19 @@ use Throwable;
 
 final class PaymentOrders
 {
+    public static function fetchWebhookReport(PDO $pdo, string $orderId): ?array
+    {
+        // Settlement still uses the public order reference across payment methods.
+        $stmt = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? LIMIT 2');
+        $stmt->execute([$orderId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) !== 1 || $rows[0]['Payment_Method'] !== 'rialit' || $rows[0]['id_order'] !== $orderId
+            || (string) $rows[0]['id_user'] === '') {
+            return null;
+        }
+        return $rows[0];
+    }
+
     public static function fetchReport($runtimePdo, $orderId)
     {
         $pdo = $runtimePdo;

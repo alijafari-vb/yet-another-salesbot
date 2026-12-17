@@ -115,28 +115,8 @@ final class BotRuntime
 
     public static function rialitEnsureWebhookSchema(?PDO $pdo = null): bool
     {
-        static $ready = false;
-        if ($ready) {
-            return true;
-        }
         $pdo = $pdo instanceof PDO ? $pdo : (isset($GLOBALS['pdo']) && $GLOBALS['pdo'] instanceof PDO ? $GLOBALS['pdo'] : null);
-        if (!($pdo instanceof PDO)) {
-            return false;
-        }
-        try {
-            $pdo->query('SELECT 1 FROM rialit_webhook_event LIMIT 1');
-            $ready = true;
-            return true;
-        } catch (Throwable $e) {
-        }
-        try {
-            $pdo->exec(\Faoxima\Payments\Gateways\Rialit\WebhookQueue::webhookTableDdl());
-            $ready = true;
-            return true;
-        } catch (Throwable $e) {
-            \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_WEBHOOK_SCHEMA_FAILED', $e->getMessage());
-            return false;
-        }
+        return $pdo instanceof PDO && WebhookQueue::ensureSchema($pdo);
     }
 
     public static function rialitProcessWebhookEvents($limit = 20): array
