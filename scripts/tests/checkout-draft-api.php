@@ -236,6 +236,13 @@ try {
     $paidInvoice = $request("alpha&invoiceId={$valid['invoiceId']}", $alphaProof, 200);
     verifyDraftApi($paidInvoice['status'] === 'ready_for_delivery', 'A paid invoice stays ready after quote expiry');
     $request("beta&invoiceId={$valid['invoiceId']}", $betaProof, 404);
+    $setDeliveryState = $pdo->prepare('UPDATE checkout_seller_delivery SET state = ? WHERE invoice_id = UNHEX(?)');
+    foreach (['delivering', 'delivered'] as $state) {
+        $setDeliveryState->execute([$state, $valid['invoiceId']]);
+        verifyDraftApi($pay('alpha', $alphaPaymentKey, $activePayment, 200)['status'] === $state
+            && $request("alpha&invoiceId={$valid['invoiceId']}", $alphaProof, 200)['status'] === $state,
+            'A payment retry returns the invoice’s current delivery state');
+    }
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 2,
         'The same transaction reference is independent across sellers, and each seller records it once');
 } finally {

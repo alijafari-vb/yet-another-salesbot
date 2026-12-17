@@ -44,6 +44,7 @@ final class CheckoutInvoices
                 UNIQUE KEY uniq_seller_payment_invoice (invoice_id),
                 CONSTRAINT fk_seller_payment_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB',
+            CheckoutDelivery::leaseDdl(),
         ];
     }
 
@@ -107,7 +108,7 @@ final class CheckoutInvoices
             $existing->execute([$invoiceId]);
             $recorded = $existing->fetchColumn();
             if ($recorded !== false) {
-                return hash_equals($recorded, $paymentId) ? 'accepted' : 'conflict';
+                return hash_equals($recorded, $paymentId) ? $invoice['state'] : 'conflict';
             }
 
             $now = time();
@@ -131,7 +132,7 @@ final class CheckoutInvoices
             if ($update->rowCount() !== 1) {
                 throw new RuntimeException('delivery_transition_unavailable');
             }
-            return 'accepted';
+            return 'ready_for_delivery';
         });
     }
 }

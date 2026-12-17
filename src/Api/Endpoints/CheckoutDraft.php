@@ -131,7 +131,7 @@ final class CheckoutDraft
         if ($result === 'conflict') {
             Response::fail(409, 'Payment does not match an active invoice or its recorded payment');
         }
-        Response::ok(['invoiceId' => $invoiceId, 'status' => 'ready_for_delivery']);
+        Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
     }
 
     private static function sendInvoice(?array $invoice): void

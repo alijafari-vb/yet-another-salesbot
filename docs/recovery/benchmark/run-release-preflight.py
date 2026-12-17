@@ -43,8 +43,8 @@ def release_cli(root, environment):
     database = environment["YASB_BENCH_SCHEMA"]
     checkout_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{database}' "
                             "AND TABLE_NAME IN ('checkout_draft','checkout_seller_invoice','checkout_seller_delivery',"
-                            "'checkout_seller_payment')")
-    if checkout_tables != "4":
+                            "'checkout_seller_payment','checkout_seller_delivery_lease')")
+    if checkout_tables != "5":
         raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)
@@ -199,18 +199,19 @@ def verify_upgrade_data(database):
     draft = mysql(f"USE {database}; SELECT tenant_id,customer_id,final_price,expired_at FROM checkout_draft "
                   "WHERE request_reference='alpha-fixture-draft'")
     seller_delivery = mysql(f"""USE {database}; SELECT LOWER(HEX(i.id)), d.operation_key, j.state,
-        p.tenant_id, p.payment_id, p.amount_toman, p.received_at
+        p.tenant_id, p.payment_id, p.amount_toman, p.received_at, LOWER(HEX(lease.token)), lease.expires_at
         FROM checkout_seller_invoice AS i JOIN checkout_seller_delivery AS j ON j.invoice_id = i.id
         JOIN checkout_seller_payment AS p ON p.invoice_id = i.id
+        JOIN checkout_seller_delivery_lease AS lease ON lease.invoice_id = i.id
         JOIN checkout_draft AS d ON d.id = i.draft_id WHERE d.request_reference='alpha-fixture-draft'""")
     if balance != str(FIXTURE_BALANCE) or webhook != "pending\t0\talpha-fixture":
         raise RuntimeError(f"Upgraded wallet or queued webhook changed in {database}")
     if draft != "921\tfixture-customer\t2500\tNULL":
         raise RuntimeError(f"Seller draft changed in {database}")
-    expected_delivery = (f"{FIXTURE_SELLER_INVOICE}\tgetconfigafterpay|fixture\tready_for_delivery"
-                         "\t921\tfixture-payment\t2500\t4102443001")
+    expected_delivery = (f"{FIXTURE_SELLER_INVOICE}\tgetconfigafterpay|fixture\tdelivering"
+                         "\t921\tfixture-payment\t2500\t4102443001\t0123456789abcdef0123456789abcdef\t4102443121")
     if seller_delivery != expected_delivery:
-        raise RuntimeError(f"Seller invoice, verified payment or delivery changed in {database}")
+        raise RuntimeError(f"Seller invoice, verified payment, delivery or lease changed in {database}")
 
 
 def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
@@ -271,7 +272,9 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                     INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
                     VALUES (921,'fixture-payment',UNHEX('{FIXTURE_SELLER_INVOICE}'),2500,4102443001);
                     INSERT INTO checkout_seller_delivery (invoice_id,state)
-                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),'ready_for_delivery')""")
+                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),'delivering');
+                    INSERT INTO checkout_seller_delivery_lease (invoice_id,token,expires_at)
+                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX('0123456789abcdef0123456789abcdef'),4102443121)""")
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
             evidence[path] = report
