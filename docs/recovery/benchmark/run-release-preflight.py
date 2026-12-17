@@ -1,6 +1,8 @@
 """Exercise clean install, upgrade and installer replay on a disposable loopback database."""
 
 import argparse
+from email.parser import Parser
+from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
@@ -13,6 +15,7 @@ import tempfile
 import time
 
 from receipt_recovery import ROLLBACK, rehearse_snapshot
+from rebecca_profile import REBECCA_MOUNT, REBECCA_REVISION, pool_settings
 from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config, run, schema
 
 
@@ -48,10 +51,13 @@ def release_cli(root, environment):
 
 
 def fastcgi_get(address, root, route):
+    mounted = REBECCA_MOUNT + route
     parameters = {
-        "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": route,
-        "REQUEST_URI": route, "REQUEST_METHOD": "GET", "QUERY_STRING": "", "REMOTE_ADDR": "127.0.0.1",
-        "SERVER_NAME": "localhost", "SERVER_PORT": "80", "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1",
+        "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": mounted,
+        "PHP_SELF": mounted, "REQUEST_URI": mounted, "REQUEST_METHOD": "GET", "QUERY_STRING": "",
+        "REMOTE_ADDR": "127.0.0.1", "SERVER_NAME": "fixture.invalid", "SERVER_PORT": "443",
+        "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_SOFTWARE": "Rebecca",
+        "REDIRECT_STATUS": "200", "HTTPS": "on",
     }
 
     def length(value):
@@ -85,20 +91,66 @@ def fastcgi_get(address, root, route):
     raise RuntimeError("FastCGI response ended before FCGI_END_REQUEST")
 
 
+def get_response(address, root, route):
+    headers, separator, body = fastcgi_get(address, root, route).partition("\n\n")
+    if not separator:
+        raise RuntimeError(f"PHP-FPM returned no headers for {route}")
+    headers = Parser().parsestr(headers, headersonly=True)
+    return int(headers.get("Status", "200").split()[0]), headers, body
+
+
+def verify_panel_profile(address, root):
+    # This file lives only inside the disposable checkout and is reached through the local socket.
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".php", dir=root) as probe:
+        probe.write('''<?php
+header('Content-Type: application/json');
+echo json_encode([
+    'sapi' => PHP_SAPI,
+    'version' => PHP_VERSION,
+    'scope' => ini_get('open_basedir') === __DIR__ . ':/tmp',
+    'sessions' => session_save_path() === __DIR__ . '/.sessions',
+    'process_execution_disabled' => !function_exists('exec') && !function_exists('proc_open'),
+]);
+''')
+        probe.flush()
+        status, headers, body = get_response(address, root, "/" + Path(probe.name).name)
+        runtime = json.loads(body)
+        if status != 200 or "X-Powered-By" in headers or runtime["sapi"] != "fpm-fcgi" or not all(
+                runtime[name] is True for name in ("scope", "sessions", "process_execution_disabled")):
+            raise RuntimeError("The PHP-FPM worker did not load the Rebecca fixture restrictions")
+
+    route = "/panel/login.php"
+    status, headers, body = get_response(address, root, route)
+    if status != 200 or "X-Powered-By" in headers or LOGIN_TITLE not in body or 'name="_csrf"' not in body:
+        raise RuntimeError("Panel login did not render its form through the Rebecca PHP-FPM profile")
+    cookies = SimpleCookie()
+    for header in headers.get_all("Set-Cookie", []):
+        cookies.load(header)
+    session = cookies.get("PHPSESSID")
+    if (session is None or not session["secure"] or not session["httponly"] or session["samesite"].lower() != "lax"
+            or not re.fullmatch(r"[a-zA-Z0-9,-]+", session.value)
+            or not (root / ".sessions" / f"sess_{session.value}").is_file()):
+        raise RuntimeError("Panel login did not create an HTTPS session with the expected cookie attributes")
+
+    redirect, protected_headers, _ = get_response(address, root, "/panel/index.php")
+    if redirect != 303 or protected_headers.get("Location") != "login.php?next=index.php":
+        raise RuntimeError("Anonymous access to the panel did not redirect within the application mount")
+    return {"route": route, "status": status, "php": runtime["version"],
+            "rebecca_profile": {"revision": REBECCA_REVISION, "https_session": True, "anonymous_redirect": redirect}}
+
+
 def fpm_login(work, root, environment, executable):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
-    sessions = work / "sessions"
-    error_log = work / "php-fpm.log"
-    sessions.mkdir(exist_ok=True)
+    for folder in (".sessions", ".logs", ".tmp"):
+        (root / folder).mkdir(mode=0o700, exist_ok=True)
+    error_log = root / ".logs/php-fpm.log"
     config.write_text(f"""[global]
 error_log = {error_log}
 [preflight]
 listen = {address}
 listen.mode = 0600
-pm = static
-pm.max_children = 1
-clear_env = yes
+env[PATH] = /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 env[MYSQL_PWD] = $MYSQL_PWD
 env[YASB_BENCH_SCHEMA] = $YASB_BENCH_SCHEMA
 env[YASB_BENCH_USER] = $YASB_BENCH_USER
@@ -106,10 +158,9 @@ env[YASB_BENCH_DB_HOST] = $YASB_BENCH_DB_HOST
 env[http_proxy] = $http_proxy
 env[https_proxy] = $https_proxy
 env[no_proxy] = $no_proxy
-php_admin_value[session.save_path] = {sessions}
-""")
+""" + pool_settings(root, error_log))
     with tempfile.TemporaryFile(mode="w+") as log:
-        process = subprocess.Popen([executable, "-F", "-y", str(config), "-d", "expose_php=1"], cwd=root,
+        process = subprocess.Popen([executable, "-F", "-y", str(config)], cwd=root,
                                    env=environment, stdout=log, stderr=log)
         try:
             for _ in range(100):
@@ -123,14 +174,7 @@ php_admin_value[session.save_path] = {sessions}
             else:
                 raise RuntimeError("PHP-FPM socket did not start")
 
-            route = "/panel/login.php"
-            response = fastcgi_get(address, root, route)
-            headers, _, body = response.partition("\n\n")
-            status = re.search(r"^Status: (\d{3})\b", headers, re.MULTILINE | re.IGNORECASE)
-            version = re.search(r"^X-Powered-By: PHP/([^\s]+)", headers, re.MULTILINE | re.IGNORECASE)
-            if (status and status[1] != "200") or LOGIN_TITLE not in body or not version:
-                raise RuntimeError("Panel login did not return 200 and render through PHP-FPM")
-            return {"route": route, "status": 200, "php": version[1]}
+            return verify_panel_profile(address, root)
         finally:
             if process.poll() is None:
                 process.terminate()

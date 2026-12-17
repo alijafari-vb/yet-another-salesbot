@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from rebecca_profile import REBECCA_PROFILE
 from run import ci_run
 
 
@@ -18,7 +19,7 @@ def fixture_catalog(rows, digest):
     return {"rows": rows, "sha256": digest}
 
 
-def summarize(candidate, installation, recovery, provenance, require_installed=False):
+def summarize(candidate, installation, recovery, provenance, require_installed=False, require_rebecca=False):
     require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", candidate), "Supply the full candidate SHA")
     require(installation["candidate"] == recovery["candidate"] == candidate, "Evidence must use the exact same candidate SHA")
     origin = installation.get("ci_run")
@@ -28,10 +29,15 @@ def summarize(candidate, installation, recovery, provenance, require_installed=F
     paths = installation["paths"]
     require(paths.keys() == {"clean", "upgrade", "replay"}, "Installation must include clean, upgrade and replay")
     clean = paths["clean"]
+    expected_web = {"route": "/panel/login.php", "status": 200, "php": clean["php"]["version"]}
+    profile = clean["web"].get("rebecca_profile")
+    if require_rebecca or profile is not None:
+        require(profile == REBECCA_PROFILE and profile["https_session"] is True,
+                "Installation must verify the pinned Rebecca HTTPS panel profile")
+        expected_web["rebecca_profile"] = profile
     for path, evidence in paths.items():
-        require(evidence["php"]["sapi"] == "cli" and evidence["web"] == {
-            "route": "/panel/login.php", "status": 200, "php": clean["php"]["version"],
-        }, f"Panel health or runtime mismatch after {path}")
+        require(evidence["php"]["sapi"] == "cli" and evidence["web"] == expected_web,
+                f"Panel health or runtime mismatch after {path}")
         require(evidence["php"] == clean["php"] and evidence["database"] == clean["database"]
                 and evidence["code"] == clean["code"], f"Installation evidence disagrees after {path}")
     database = clean["database"]
@@ -82,6 +88,7 @@ def summarize(candidate, installation, recovery, provenance, require_installed=F
                 "catalog": fixture_catalog(database["catalog_rows"], database["catalog_sha256"]),
                 "fixture_wallet_balance": installation["fixture_wallet_balance"],
                 "panel_http": {path: paths[path]["web"]["status"] for path in ("clean", "upgrade", "replay")},
+                **({"rebecca_profile": profile} if profile is not None else {}),
                 "required": ["target_runtime_and_code_provenance", "matching_staging_install_and_upgrade"],
             },
             "A9": {
@@ -104,10 +111,11 @@ if __name__ == "__main__":
     parser.add_argument("--installation", required=True, type=Path)
     parser.add_argument("--recovery", required=True, type=Path)
     parser.add_argument("--require-installed-snapshot", action="store_true")
+    parser.add_argument("--require-rebecca-profile", action="store_true")
     args = parser.parse_args()
     try:
         report = summarize(args.candidate, json.loads(args.installation.read_text()), json.loads(args.recovery.read_text()),
-                           ci_run(), require_installed=args.require_installed_snapshot)
+                           ci_run(), require_installed=args.require_installed_snapshot, require_rebecca=args.require_rebecca_profile)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         parser.exit(1, f"Alpha evidence rejected: {error}\n")
     print(json.dumps(report, indent=2))

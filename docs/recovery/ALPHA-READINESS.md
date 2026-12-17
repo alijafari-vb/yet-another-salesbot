@@ -10,12 +10,14 @@
 
 گزارش سوم در CI برابری SHA، شناسه و نوبت اجرای CI و اثرانگشت پشتیبان نصب ارتقایافته را می‌سنجد. بازگشت کاتالوگ شِما، صفحهٔ ورود پنل، ماندهٔ کیف پول و رویداد معوق صف در هر دو کپی، رد فرم‌های پیش و پس از گرفتن پشتیبان و یک‌بار ثبت‌شدن دریافت تازه نیز بررسی می‌شوند. گزارش متناقض یا ناقص باعث شکست مرحله می‌شود. در این گردش، `passed` به آزمون همان fixture و `HOLD` به آمادگی انتشار در محیط هدف مربوط است.
 
+آزمون پنل تنظیمات منتشرشدهٔ PHP-FPM برای Faoxima در External Apps ربکا را روی checkout موقت اعمال می‌کند. مسیر HTTPS آزمایشی با پیشوند `/bot0123456789ab`، محدودیت `open_basedir`، فایل نشست در `.sessions`، کوکی نشست با `Secure`، `HttpOnly` و `SameSite=Lax` و هدایت کاربر واردنشده به فرم ورود بررسی می‌شوند. درخواست به‌صورت FastCGI از سوکت خصوصی عبور می‌کند. ثبت دامنه، TLS و مسیریابی خود سرور ربکا در A8 محیط هدف بررسی می‌شوند. [تنظیمات PHP-FPM ربکا](https://github.com/alijafari-vb/Rebecca/blob/d36787338ee967404052a1a3435e9603623286f3/internal/app/externalapps/system.go#L299) · [پارامترهای FastCGI ربکا](https://github.com/alijafari-vb/Rebecca/blob/d36787338ee967404052a1a3435e9603623286f3/internal/app/api/external_apps_host.go#L335)
+
 برای بازبینی آفلاین، از checkout همان نامزد استفاده کنید و دو فایلِ نصب و بازیابی را از artefact همان موتور به فرمان بدهید. خروج موفق فرمان یعنی شواهد با هم سازگارند و خروجی JSON وضعیت انتشار را نشان می‌دهد.
 
 ```bash
 python3 docs/recovery/benchmark/report-alpha-readiness.py \
   --candidate "$(git rev-parse HEAD)" \
-  --require-installed-snapshot \
+  --require-installed-snapshot --require-rebecca-profile \
   --installation yasb-release-preflight.json \
   --recovery yasb-receipt-recovery.json
 ```

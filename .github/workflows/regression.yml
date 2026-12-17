@@ -158,7 +158,7 @@ jobs:
           python3 docs/recovery/benchmark/test-alpha-readiness.py "$RUNNER_TEMP"
           python3 docs/recovery/benchmark/report-alpha-readiness.py \
             --candidate "$(git rev-parse HEAD)" \
-            --require-installed-snapshot \
+            --require-installed-snapshot --require-rebecca-profile \
             --installation "$RUNNER_TEMP/yasb-release-preflight.json" \
             --recovery "$RUNNER_TEMP/yasb-receipt-recovery.json" > "$evidence"
           printf '### Alpha readiness · HOLD on target evidence\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
