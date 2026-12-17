@@ -184,8 +184,19 @@ final class WebhookQueue
                 $stats['deferred']++;
                 break;
             }
-            $stats['processed']++;
             $state = (string) ($result['state'] ?? 'error');
+            if ($state === 'busy') {
+                try {
+                    $defer = $pdo->prepare("UPDATE rialit_webhook_event SET next_attempt_at = ?
+                        WHERE event_id = ? AND state IN ('pending', 'retry') AND attempts = ? AND next_attempt_at <= ?");
+                    $defer->execute([time() + self::webhookRetryDelay(0), $eventId, $attempts, $now]);
+                    $stats['deferred'] += $defer->rowCount();
+                } catch (Throwable $e) {
+                    \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_WEBHOOK_DEFER_FAILED', $e->getMessage(), ['event_id' => $eventId]);
+                }
+                continue;
+            }
+            $stats['processed']++;
             if ((string) ($row['event_type'] ?? '') === 'payment.paid' && in_array($state, ['pending','expired','cancelled'], true)) {
                 $state = 'retry';
             }

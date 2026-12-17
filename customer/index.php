@@ -35,8 +35,8 @@ $browserApi = $browserApi ?: '../api/customer-identity.php';
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>حساب مشتری فاکسیما</title>
-    <link rel="stylesheet" href="assets/identity.css?v=1">
-    <script type="module" src="assets/identity.js?v=1"></script>
+    <link rel="stylesheet" href="assets/identity.css?v=2">
+    <script type="module" src="assets/identity.js?v=2"></script>
 </head>
 <body>
     <header class="topbar"><span class="brand-mark" aria-hidden="true">F</span> فاکسیما</header>
@@ -45,12 +45,13 @@ $browserApi = $browserApi ?: '../api/customer-identity.php';
         <section class="identity-card" aria-labelledby="page-title">
             <h1 id="page-title" tabindex="-1">اتصال حساب تلگرام</h1>
             <p id="description">در حال بررسی وضعیت حساب…</p>
-            <p id="feedback" role="status" hidden></p>
+            <p id="feedback" role="status"></p>
 
             <form id="new" hidden novalidate>
                 <label for="telegram-id">شناسهٔ عددی تلگرام</label>
                 <input id="telegram-id" dir="ltr" type="text" inputmode="numeric" autocomplete="off" maxlength="16"
                     placeholder="123456789" aria-describedby="id-hint" required>
+                <p id="id-error" class="field-error" hidden>شناسهٔ عددی معتبر تلگرام را وارد کنید.</p>
                 <p class="hint" id="id-hint">شناسهٔ حسابی را وارد کنید که در ربات فاکسیما استفاده می‌کنید.</p>
                 <button class="primary" type="submit">ساخت پیوند اتصال</button>
             </form>

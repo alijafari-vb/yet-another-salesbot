@@ -8,8 +8,10 @@ const title = byId('page-title');
 const description = byId('description');
 const feedback = byId('feedback');
 const input = byId('telegram-id');
+const inputError = byId('id-error');
 let pending = null;
 let busy = false;
+let renderedState;
 
 class RequestError extends Error {
     constructor(status) {
@@ -34,7 +36,6 @@ async function request(action, fields = {}) {
 }
 
 function showMessage(message = '') {
-    feedback.hidden = !message;
     feedback.textContent = message;
 }
 
@@ -85,7 +86,8 @@ function render(data, message = '') {
     }
     for (const view of views) view.hidden = view.id !== active;
     showMessage(message);
-    title.focus({ preventScroll: true });
+    if (renderedState !== data.state) title.focus({ preventScroll: true });
+    renderedState = data.state;
 }
 
 async function update(message) {
@@ -95,6 +97,7 @@ async function update(message) {
 async function run(operation, onPolicyFailure) {
     if (busy) return;
     busy = true;
+    const focused = document.activeElement;
     root.setAttribute('aria-busy', 'true');
     for (const control of root.querySelectorAll('button, input')) control.disabled = true;
     try {
@@ -111,19 +114,31 @@ async function run(operation, onPolicyFailure) {
         busy = false;
         root.removeAttribute('aria-busy');
         for (const control of root.querySelectorAll('button, input')) control.disabled = false;
+        if (document.activeElement === document.body && root.contains(focused) && !focused.closest('[hidden]')) {
+            focused.focus({ preventScroll: true });
+        }
     }
 }
+
+function showInputError(invalid) {
+    inputError.hidden = !invalid;
+    input.setAttribute('aria-describedby', invalid ? 'id-error id-hint' : 'id-hint');
+    if (invalid) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+}
+
+input.addEventListener('input', () => showInputError(false));
 
 byId('new').addEventListener('submit', event => {
     event.preventDefault();
     const id = normalizeDigits(input.value.trim());
     if (!/^[1-9]\d{0,15}$/.test(id) || !Number.isSafeInteger(Number(id))) {
-        input.setAttribute('aria-invalid', 'true');
-        showMessage('شناسهٔ عددی معتبر تلگرام را وارد کنید.');
+        showMessage();
+        showInputError(true);
         input.focus();
         return;
     }
-    input.removeAttribute('aria-invalid');
+    showInputError(false);
     run(async () => render(await request('begin', { telegramId: Number(id) })));
 });
 

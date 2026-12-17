@@ -20,6 +20,7 @@
     --line: #ded8eb;
     --tint: #f3eefb;
     --accent: #5030a1;
+    --error: #a1203e;
     --button: #5836b6;
     --button-hover: #47268e;
     --border-focus: #6740bb;
@@ -35,6 +36,7 @@
         --line: #4a3f5b;
         --tint: #332944;
         --accent: #dfcfff;
+        --error: #ffaec0;
         --button: #6b47c9;
         --button-hover: #5939ae;
         --border-focus: #ba9eff;
@@ -87,7 +89,7 @@ main {
 h1 { margin: 0 0 6px; font-size: clamp(1.35rem, 3.5vw, 1.8rem); line-height: 1.4; }
 h1:focus { outline: none; }
 p { margin: 0; color: var(--muted); }
-#feedback { margin-block-start: 16px; border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text); }
+#feedback:not(:empty) { margin-block-start: 16px; border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; color: var(--text); }
 form, .actions { display: grid; gap: 10px; margin-block-start: 24px; }
 label { font-weight: 700; }
 input, button, .primary { font: inherit; }
@@ -103,6 +105,8 @@ input {
 }
 input::placeholder { color: var(--muted); }
 .hint { font-size: 0.875rem; }
+input[aria-invalid="true"] { border-color: var(--error); }
+.field-error { color: var(--error); font-size: 0.875rem; font-weight: 700; }
 button, a.primary {
     min-height: 48px;
     display: grid;
@@ -119,7 +123,8 @@ button, a.primary {
 button.primary, a.primary { color: #fff; background: var(--button); }
 button.primary:hover, button.primary:active, a.primary:hover, a.primary:active { background: var(--button-hover); }
 .secondary { border-color: var(--line); }
-.quiet { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+.quiet { color: var(--accent); }
+.quiet:hover, .quiet:active { background: var(--tint); }
 button:disabled { opacity: .6; cursor: wait; }
 :is(a, button, input):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 .request-data {

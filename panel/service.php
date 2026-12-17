@@ -44,7 +44,7 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>عملیات اشتراک | ربات فاکسیما</title>
-    <link rel="stylesheet" href="css/theme.css?v=contrast1">
+    <link rel="stylesheet" href="css/theme.css?v=contrast1-service-heading">
     <link rel="stylesheet" href="css/activity.css?v=contrast1">
 <script src="js/theme.js?v=contrast1" defer>
 
@@ -60,10 +60,10 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
 
             <div class="page-head">
                 <div>
-                    <div class="page-head__title">
+                    <h1 class="page-head__title">
                         <svg class="svg-icon svg-lg" viewBox="0 0 138.518 138.518" aria-hidden="true"><g fill="currentColor" stroke="none"><path d="M20.547,112.328c2.083,0,3.771,1.691,3.771,3.776c0,2.079-1.688,3.765-3.771,3.765c-2.084,0-3.773-1.686-3.773-3.765C16.774,114.02,18.463,112.328,20.547,112.328z"/><path d="M20.547,78.709c2.083,0,3.771,1.69,3.771,3.775c0,2.08-1.688,3.766-3.771,3.766c-2.084,0-3.773-1.686-3.773-3.766C16.774,80.399,18.463,78.709,20.547,78.709z"/><circle cx="20.547" cy="48.862" r="3.771"/><path d="M14.478,126.589c-2.881,0-5.244-2.354-5.244-5.248v-10.484c0-2.895,2.363-5.247,5.244-5.247h48.603c0-0.011,0-0.011,0-0.022c0-4.422,0.792-8.656,2.169-12.618H14.478c-2.881,0-5.244-2.362-5.244-5.253V77.236c0-2.893,2.363-5.246,5.244-5.246h68.345c5.56-3.126,11.962-4.923,18.779-4.923c5.976,0,11.62,1.408,16.668,3.85l-1.686-9.757c1.708-1.866,2.782-4.331,2.782-7.058V43.617c0-0.117-0.057-0.208-0.057-0.32L108.848,5.211C108.53,2.35,105.654,0,102.446,0h-81.53c-3.207,0-6.09,2.35-6.404,5.211L4.049,43.297c0,0.112-0.055,0.203-0.055,0.32v10.484c0,2.722,1.071,5.192,2.78,7.058L4.049,76.914c0,0.115-0.055,0.208-0.055,0.322v10.485c0,2.719,1.071,5.192,2.78,7.059l-2.725,15.754c0,0.114-0.055,0.207-0.055,0.322v10.484c0,5.784,4.706,10.49,10.484,10.49h58.999c-1.521-1.631-2.91-3.371-4.13-5.242H14.478L14.478,126.589z M9.239,43.617c0-2.893,2.365-5.25,5.246-5.25h94.401c2.885,0,5.248,2.358,5.248,5.25v10.484c0,2.893-2.363,5.25-5.248,5.25H14.478c-2.881,0-5.244-2.357-5.244-5.25V43.617H9.239z"/><path d="M101.603,72.679c-18.178,0-32.919,14.73-32.919,32.92c0,18.178,14.741,32.919,32.919,32.919c18.181,0,32.921-14.741,32.921-32.919C134.523,87.42,119.783,72.679,101.603,72.679z M118.064,110.534h-11.531v11.519h-9.871v-11.519H85.133v-9.883h11.529V89.133h9.871v11.519h11.531V110.534z"/></g></svg>
                         عملیات اشتراک
-                    </div>
+                    </h1>
                     <div class="page-head__sub">گزارش تمدید، انتقال، تغییر موقعیت و سایر عملیات</div>
                 </div>
             </div>
@@ -112,7 +112,7 @@ $serviceEscape = static fn ($value): string => htmlspecialchars((string) $value,
             </details>
 
             <div class="card invoice-results">
-                <div class="invoice-results__head"><div><h2>آرشیو عملیات اشتراک</h2><p>جزئیات تمدید، انتقال، تغییر موقعیت و سایر عملیات</p></div><span class="invoice-page-count"><?php echo strtr(number_format(count($listservices)), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> خدمت در این صفحه</span></div>
+                <div class="invoice-results__head"><h2>آرشیو عملیات اشتراک</h2><span class="invoice-page-count"><?php echo strtr(number_format(count($listservices)), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> خدمت در این صفحه</span></div>
                 <form method="POST" action="service.php" id="bulk-form">
                 <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
                 <input type="hidden" name="action" value="bulk_delete">

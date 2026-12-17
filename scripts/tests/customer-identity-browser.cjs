@@ -131,6 +131,9 @@ async function begin(page) {
                 assert.ok((await complete.boundingBox()).height >= 44);
                 await page.keyboard.press('Enter');
                 await expect(page.getByRole('status')).toHaveText('تأیید تلگرام هنوز ثبت نشده است.');
+                await expect(complete).toBeFocused();
+                await expect(page.locator('#cancel')).toHaveCSS('text-decoration-line', 'none');
+                if (width === 390 && mode === 'dark') await screenshot(page, 'pending-keyboard-dark-390.png');
                 assert.ok(!calls.includes('redeem'));
                 setState('confirmed');
                 await complete.click();
@@ -150,6 +153,11 @@ async function begin(page) {
         await field.fill('۱e۳');
         await field.press('Enter');
         await expect(field).toHaveAttribute('aria-invalid', 'true');
+        await expect(field).toHaveAccessibleDescription(/شناسهٔ عددی معتبر تلگرام را وارد کنید/);
+        await expect(field).toBeFocused();
+        await screenshot(recovery.page, 'validation-dark-390.png');
+        await field.fill('۷');
+        await expect(field).not.toHaveAttribute('aria-invalid', 'true');
         assert.deepEqual(recovery.calls, ['browser-status']);
         await begin(recovery.page);
         await recovery.page.reload();

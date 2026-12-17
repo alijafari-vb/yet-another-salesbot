@@ -612,6 +612,12 @@ a:hover { filter: brightness(1.15); }
     font-size: 24px; font-weight: 700;
     display: flex; align-items: center; gap: 12px;
 }
+.fx-page-services h1.page-head__title { margin: 0; }
+.fx-page-services .fx-ops-tabs a { text-decoration: none; }
+@media (max-width: 768px), (pointer: coarse) {
+    .fx-page-services .fx-ops-tabs { gap: 8px; }
+    .fx-page-services .fx-ops-tabs a { min-block-size: 44px; }
+}
 .page-head__title .symbol {
     color: var(--accent);
     font-family: 'Vazirmatn', sans-serif;

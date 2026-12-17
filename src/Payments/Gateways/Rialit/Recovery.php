@@ -93,7 +93,10 @@ final class Recovery
             if ($webhookEventId !== null) {
                 $current = PaymentOrders::fetchWebhookReport($pdo, $orderId);
                 if ($current === null || (string) $current['id'] !== (string) $report['id']
-                    || (string) $current['id_user'] !== (string) $report['id_user']) {
+                    || (string) $current['id_user'] !== (string) $report['id_user']
+                    || (int) $current['price'] !== $expectedAmount
+                    || (int) ($current['rialit_payer_id'] ?? 0) !== (int) ($report['rialit_payer_id'] ?? 0)
+                    || trim((string) ($current['rialit_token'] ?? '')) !== trim((string) ($report['rialit_token'] ?? ''))) {
                     return ['state' => 'mismatch', 'reason' => 'webhook_order_changed'];
                 }
             }
