@@ -11,6 +11,7 @@ use Throwable;
 final class CheckoutDelivery
 {
     private const LEASE_SECONDS = 120;
+    private const RETRY_DELAY_SECONDS = 60;
 
     public static function leaseDdl(): string
     {
@@ -24,6 +25,33 @@ final class CheckoutDelivery
 
     public static function run(PDO $pdo, int $sellerId, string $invoiceId, CheckoutDeliveryDriver $driver): string
     {
+        return self::process($pdo, $sellerId, $invoiceId, $driver, 0);
+    }
+
+    public static function runBatch(PDO $pdo, int $sellerId, CheckoutDeliveryDriver $driver): array
+    {
+        $select = $pdo->prepare("SELECT LOWER(HEX(j.invoice_id))
+            FROM checkout_seller_payment AS p
+            JOIN checkout_seller_invoice AS i ON i.id = p.invoice_id
+            JOIN checkout_draft AS d ON d.id = i.draft_id AND d.tenant_id = p.tenant_id AND d.final_price = p.amount_toman
+            JOIN checkout_seller_delivery AS j ON j.invoice_id = i.id
+            LEFT JOIN checkout_seller_delivery_lease AS lease ON lease.invoice_id = j.invoice_id
+            WHERE p.tenant_id = ? AND j.state IN ('ready_for_delivery', 'delivering')
+                AND (lease.invoice_id IS NULL OR lease.expires_at <= ?)
+            ORDER BY (lease.invoice_id IS NOT NULL), lease.expires_at, p.received_at, i.id LIMIT 5");
+        $select->execute([$sellerId, time()]);
+        $results = ['selected' => 0, 'delivered' => 0, 'retry' => 0, 'busy' => 0,
+            'superseded' => 0, 'not_ready' => 0, 'not_found' => 0];
+        foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $invoiceId) {
+            $results['selected']++;
+            $result = self::process($pdo, $sellerId, $invoiceId, $driver, self::RETRY_DELAY_SECONDS);
+            $results[$result]++;
+        }
+        return $results;
+    }
+
+    private static function process(PDO $pdo, int $sellerId, string $invoiceId, CheckoutDeliveryDriver $driver, int $retryDelay): string
+    {
         if ($sellerId <= 0 || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)) {
             return 'not_found';
         }
@@ -32,13 +60,18 @@ final class CheckoutDelivery
             return $claim['status'];
         }
 
+        $link = null;
         try {
             // A lease takeover and a retry after a lost response reuse the invoice's key at the provider.
-            $driver->deliver($sellerId, $claim['customer'], $claim['target'], 'checkout-' . $invoiceId);
+            if ($driver instanceof CheckoutDeliveryLinkDriver) {
+                $link = $driver->deliverWithLink($sellerId, $claim['customer'], $claim['target'], 'checkout-' . $invoiceId);
+            } else {
+                $driver->deliver($sellerId, $claim['customer'], $claim['target'], 'checkout-' . $invoiceId);
+            }
         } catch (Throwable) {
-            return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], false);
+            return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], false, null, $retryDelay);
         }
-        return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], true);
+        return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], true, $link, 0);
     }
 
     private static function claim(PDO $pdo, int $sellerId, string $invoiceId): array
@@ -74,17 +107,27 @@ final class CheckoutDelivery
         });
     }
 
-    private static function finish(PDO $pdo, int $sellerId, string $invoiceId, string $token, bool $delivered): string
+    private static function finish(PDO $pdo, int $sellerId, string $invoiceId, string $token, bool $delivered, ?string $link, int $retryDelay): string
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($sellerId, $invoiceId, $token, $delivered): string {
+        return Store::tx($pdo, static function (PDO $pdo) use ($sellerId, $invoiceId, $token, $delivered, $link, $retryDelay): string {
             $job = self::lockJob($pdo, $sellerId, $invoiceId);
             if ($job === null || $job['state'] !== 'delivering') {
                 return 'superseded';
             }
-            $release = $pdo->prepare('DELETE FROM checkout_seller_delivery_lease WHERE invoice_id = UNHEX(?) AND token = UNHEX(?)');
-            $release->execute([$invoiceId, $token]);
-            if ($release->rowCount() !== 1) {
+            $lease = $pdo->prepare('SELECT LOWER(HEX(token)) FROM checkout_seller_delivery_lease WHERE invoice_id = UNHEX(?) FOR UPDATE');
+            $lease->execute([$invoiceId]);
+            if ($lease->fetchColumn() !== $token) {
                 return 'superseded';
+            }
+            if ($retryDelay > 0) {
+                $pdo->prepare('UPDATE checkout_seller_delivery_lease SET expires_at = ? WHERE invoice_id = UNHEX(?)')
+                    ->execute([time() + $retryDelay, $invoiceId]);
+            } else {
+                $pdo->prepare('DELETE FROM checkout_seller_delivery_lease WHERE invoice_id = UNHEX(?)')->execute([$invoiceId]);
+            }
+            if ($link !== null) {
+                $pdo->prepare('INSERT INTO checkout_seller_delivery_result (invoice_id, subscription_url) VALUES (UNHEX(?), ?)')
+                    ->execute([$invoiceId, $link]);
             }
             $state = $delivered ? 'delivered' : 'ready_for_delivery';
             $pdo->prepare('UPDATE checkout_seller_delivery SET state = ? WHERE invoice_id = UNHEX(?)')->execute([$state, $invoiceId]);

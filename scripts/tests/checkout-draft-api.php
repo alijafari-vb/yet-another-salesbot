@@ -280,15 +280,18 @@ try {
         verifyDraftApi(is_resource($process), 'The delivery worker must start');
         return [$process, $pipes];
     };
-    $finishDelivery = static function (array $worker, string $status): void {
+    $readWorker = static function (array $worker, int $exit): array {
         [$process, $pipes] = $worker;
         $output = stream_get_contents($pipes[1]);
         $error = stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
-        verifyDraftApi(proc_close($process) === ($status === 'delivered' ? 0 : 3)
-            && (json_decode($output, true)['status'] ?? null) === $status,
-            "Expected worker status $status, received $output $error");
+        verifyDraftApi(proc_close($process) === $exit, "Expected worker exit $exit, received $output $error");
+        return json_decode($output, true, 16, JSON_THROW_ON_ERROR);
+    };
+    $finishDelivery = static function (array $worker, string $status) use ($readWorker): void {
+        verifyDraftApi($readWorker($worker, $status === 'delivered' ? 0 : 3) === ['status' => $status],
+            "Expected worker status $status");
     };
 
     $finishDelivery($startDelivery(22, $valid['invoiceId'], $routes), 'not_found');
@@ -303,25 +306,48 @@ try {
         }
         verifyDraftApi($count < 80, 'The first worker must reach the provider');
         $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'busy');
+        verifyDraftApi($readWorker($startDelivery(21, '--batch', $routes), 0)['selected'] === 0,
+            'A batch skips the live lease and unpaid invoices');
     } finally {
         touch($statePath . '.release');
     }
     $finishDelivery($firstWorker, 'retry');
     $moved = $routes;
     $moved[21]['alpha-standard']['durationDays']++;
-    $finishDelivery($startDelivery(21, $valid['invoiceId'], $moved), 'retry');
+    $id = $valid['invoiceId'];
+    $failedBatch = $readWorker($startDelivery(21, '--batch', $moved), 3);
+    verifyDraftApi($failedBatch['selected'] === 1 && $failedBatch['retry'] === 1
+        && !array_key_exists('subscriptionUrl', $request("alpha&invoiceId=$id", $alphaProof, 200)),
+        'An unverified subscription stays hidden and the batch reports one deferred job');
+    verifyDraftApi($readWorker($startDelivery(21, '--batch', $routes), 0)['selected'] === 0,
+        'A retry is deferred until the cooldown expires');
+    $betaBatch = $readWorker($startDelivery(22, '--batch', $routes), 0);
+    verifyDraftApi($betaBatch['selected'] === 1 && $betaBatch['delivered'] === 1, 'Beta only processes its own paid invoice');
+    $pdo->prepare('UPDATE checkout_seller_delivery_lease SET expires_at = 0 WHERE invoice_id = UNHEX(?)')->execute([$id]);
+    $alphaBatch = $readWorker($startDelivery(21, '--batch', $routes), 0);
+    verifyDraftApi($alphaBatch['selected'] === 1 && $alphaBatch['delivered'] === 1, 'An expired retry resumes at its original provider');
     $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'delivered');
-    $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'delivered');
-    $finishDelivery($startDelivery(22, $betaInvoiceId, $routes), 'delivered');
+    verifyDraftApi($readWorker($startDelivery(22, '--batch', $routes), 0)['selected'] === 0,
+        'The next scheduled batch skips delivered jobs');
 
     $delivered = json_decode(file_get_contents($statePath), true, 16, JSON_THROW_ON_ERROR);
     foreach (['alpha' => [$valid['invoiceId'], $alphaProof, 1073741824], 'beta' => [$betaInvoiceId, $betaProof, 2147483648]] as $name => [$id, $proof, $limit]) {
+        $invoice = $request("$name&invoiceId=$id", $proof, 200);
         verifyDraftApi($delivered[$name]['creates'] === 1 && count($delivered[$name]['accounts']) === 1
             && $delivered[$name]['accounts'][$id]['data_limit'] === $limit
             && $delivered[$name]['accounts'][$id]['proxies']['vless'] === []
-            && $request("$name&invoiceId=$id", $proof, 200)['status'] === 'delivered',
-            'Each seller provisions exactly one account at its own panel and terms');
+            && $invoice['status'] === 'delivered'
+            && $invoice['subscriptionUrl'] === $providerAddress[1] . "/$name/sub/$id",
+            'Each seller provisions one account and returns its verified link to the customer');
     }
+    $id = $valid['invoiceId'];
+    $request("beta&invoiceId=$id", $betaProof, 404);
+    $request("alpha&invoiceId=$id", $otherCustomer, 404);
+    $request("alpha&invoiceId=$betaInvoiceId", $alphaProof, 404);
+    verifyDraftApi($request("alpha&invoiceId=$alphaInvoiceId", $alphaProof, 200) === $pastInvoice,
+        'An expired unpaid invoice still has no subscription');
+    verifyDraftApi($pay('alpha', $alphaPaymentKey, $activePayment, 200) === ['invoiceId' => $id, 'status' => 'delivered'],
+        'The payment verifier receives the state and no subscription link');
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_delivery_intent')->fetchColumn() === 2,
         'Each delivered invoice keeps one durable binding');
 } finally {

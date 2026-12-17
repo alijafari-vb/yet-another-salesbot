@@ -48,7 +48,11 @@ final class CheckoutDraft
                     if (count($_GET) !== 2 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)) {
                         Response::badRequest('An invoice ID is required');
                     }
-                    self::sendInvoice(CheckoutInvoices::find($connect(), $sellerId, $customerId, $invoiceId));
+                    $pdo = $connect();
+                    $invoice = CheckoutInvoices::find($pdo, $sellerId, $customerId, $invoiceId);
+                    $link = ($invoice['state'] ?? null) === 'delivered'
+                        ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $customerId, $invoiceId) : null;
+                    self::sendInvoice($invoice, $link);
                     return;
                 }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -134,7 +138,7 @@ final class CheckoutDraft
         Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
     }
 
-    private static function sendInvoice(?array $invoice): void
+    private static function sendInvoice(?array $invoice, ?string $link = null): void
     {
         if ($invoice === null) {
             Response::notFound();
@@ -143,8 +147,12 @@ final class CheckoutDraft
         if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= time())) {
             $status = 'expired';
         }
-        Response::ok(['invoiceId' => $invoice['invoice_id'], 'status' => $status,
-            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']]);
+        $body = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
+            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']];
+        if ($link !== null) {
+            $body['subscriptionUrl'] = $link;
+        }
+        Response::ok($body);
     }
 
     private static function authenticateCustomer(string $botToken): string

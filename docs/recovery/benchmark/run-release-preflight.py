@@ -43,8 +43,9 @@ def release_cli(root, environment):
     database = environment["YASB_BENCH_SCHEMA"]
     checkout_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{database}' "
                             "AND TABLE_NAME IN ('checkout_draft','checkout_seller_invoice','checkout_seller_delivery',"
-                            "'checkout_seller_payment','checkout_seller_delivery_lease','checkout_seller_delivery_intent')")
-    if checkout_tables != "6":
+                            "'checkout_seller_payment','checkout_seller_delivery_lease','checkout_seller_delivery_intent',"
+                            "'checkout_seller_delivery_result')")
+    if checkout_tables != "7":
         raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)
@@ -215,6 +216,13 @@ def verify_upgrade_data(database):
                          f"\t{'5a' * 32}\t4102530000")
     if seller_delivery != expected_delivery:
         raise RuntimeError(f"Seller invoice, verified payment, delivery or lease changed in {database}")
+    link = mysql(f"""USE {database}; SELECT d.tenant_id, d.customer_id, j.state, result.subscription_url
+        FROM checkout_seller_delivery_result AS result
+        JOIN checkout_seller_delivery AS j ON j.invoice_id = result.invoice_id
+        JOIN checkout_seller_invoice AS i ON i.id = j.invoice_id
+        JOIN checkout_draft AS d ON d.id = i.draft_id WHERE d.request_reference='fixture-delivered'""")
+    if link != "921\tfixture-customer\tdelivered\thttps://fixture.invalid/sub/example":
+        raise RuntimeError(f"Seller delivery result changed in {database}")
 
 
 def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
@@ -279,7 +287,18 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                     INSERT INTO checkout_seller_delivery_lease (invoice_id,token,expires_at)
                     VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX('0123456789abcdef0123456789abcdef'),4102443121);
                     INSERT INTO checkout_seller_delivery_intent (invoice_id,binding,service_expires_at)
-                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX(REPEAT('5a',32)),4102530000)""")
+                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX(REPEAT('5a',32)),4102530000);
+                    INSERT INTO checkout_draft
+                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+                    VALUES (921,'fixture-customer','fixture-delivered','getconfigafterpay|fixture',2500,4102443000,4102444800);
+                    INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+                    VALUES (UNHEX(REPEAT('ee',16)),LAST_INSERT_ID(),4102443000);
+                    INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
+                    VALUES (921,'fixture-paid-delivery',UNHEX(REPEAT('ee',16)),2500,4102443001);
+                    INSERT INTO checkout_seller_delivery (invoice_id,state)
+                    VALUES (UNHEX(REPEAT('ee',16)),'delivered');
+                    INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
+                    VALUES (UNHEX(REPEAT('ee',16)),'https://fixture.invalid/sub/example')""")
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
             evidence[path] = report

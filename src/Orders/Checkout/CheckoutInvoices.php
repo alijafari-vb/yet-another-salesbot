@@ -46,6 +46,11 @@ final class CheckoutInvoices
             ) ENGINE=InnoDB',
             CheckoutDelivery::leaseDdl(),
             MarzbanCheckoutDelivery::intentDdl(),
+            'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
+                invoice_id BINARY(16) PRIMARY KEY,
+                subscription_url VARBINARY(2048) NOT NULL,
+                CONSTRAINT fk_seller_delivery_result FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
+            ) ENGINE=InnoDB',
         ];
     }
 
@@ -85,6 +90,25 @@ final class CheckoutInvoices
         $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND i.id = UNHEX(?)');
         $statement->execute([$tenantId, $customerId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public static function subscriptionUrl(PDO $pdo, int $tenantId, string $customerId, string $invoiceId): ?string
+    {
+        try {
+            $statement = $pdo->prepare("SELECT result.subscription_url FROM checkout_seller_delivery_result AS result
+                JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = result.invoice_id
+                JOIN checkout_seller_invoice AS i ON i.id = delivery.invoice_id
+                JOIN checkout_draft AS d ON d.id = i.draft_id
+                WHERE d.tenant_id = ? AND d.customer_id = ? AND i.id = UNHEX(?) AND delivery.state = 'delivered'");
+            $statement->execute([$tenantId, $customerId, $invoiceId]);
+            $url = $statement->fetchColumn();
+            return $url === false ? null : $url;
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02') {
+                return null; // Existing installations can still read older deliveries before the schema upgrade.
+            }
+            throw $error;
+        }
     }
 
     /** The caller authenticates the seller's payment verifier before entering this transaction. */

@@ -10,7 +10,7 @@ use InvalidArgumentException;
 use PDO;
 use RuntimeException;
 
-final class MarzbanCheckoutDelivery implements CheckoutDeliveryDriver
+final class MarzbanCheckoutDelivery implements CheckoutDeliveryLinkDriver
 {
     private array $routes;
 
@@ -53,6 +53,16 @@ final class MarzbanCheckoutDelivery implements CheckoutDeliveryDriver
 
     public function deliver(int $sellerId, string $customerId, string $target, string $idempotencyKey): void
     {
+        $this->deliverWithLink($sellerId, $customerId, $target, $idempotencyKey);
+    }
+
+    public function hasSeller(int $sellerId): bool
+    {
+        return isset($this->routes[$sellerId]);
+    }
+
+    public function deliverWithLink(int $sellerId, string $customerId, string $target, string $idempotencyKey): string
+    {
         $plan = $this->routes[$sellerId][$target] ?? null;
         if ($plan === null || !preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
             throw new RuntimeException('Delivery destination is not registered for this seller');
@@ -91,10 +101,29 @@ final class MarzbanCheckoutDelivery implements CheckoutDeliveryDriver
         $snapshot = ProviderState::snapshotFromDatauser($remote, 'marzban');
         if ((int) ($existing['status'] ?? 0) !== 200 || empty($snapshot['exists']) || $snapshot['username'] !== $username
             || $snapshot['status'] !== 'active' || $snapshot['data_limit'] !== $bytes || $snapshot['expire'] !== $expires
-            || ($remote['note'] ?? null) !== $note || !is_string($remote['subscription_url'] ?? null)
-            || $remote['subscription_url'] === '') {
+            || ($remote['note'] ?? null) !== $note || !is_string($remote['subscription_url'] ?? null)) {
             throw new RuntimeException('The Marzban subscription could not be verified');
         }
+        return self::subscriptionUrl($endpoint, $remote['subscription_url']);
+    }
+
+    private static function subscriptionUrl(string $endpoint, string $link): string
+    {
+        if (str_starts_with($link, '/') && !str_starts_with($link, '//')) {
+            $link = $endpoint . $link;
+        }
+        $url = parse_url($link);
+        $panel = parse_url($endpoint);
+        if (strlen($link) > 2048 || str_contains($link, '\\') || filter_var($link, FILTER_VALIDATE_URL) === false
+            || !is_array($url) || array_intersect(['user', 'pass', 'fragment'], array_keys($url)) !== []) {
+            throw new RuntimeException('The Marzban subscription link is invalid');
+        }
+        $localFixture = $url['scheme'] === 'http' && $panel['scheme'] === 'http' && $url['host'] === '127.0.0.1'
+            && ($url['port'] ?? 80) === ($panel['port'] ?? 80);
+        if ($url['scheme'] !== 'https' && !$localFixture) {
+            throw new RuntimeException('The Marzban subscription link is invalid');
+        }
+        return $link;
     }
 
     private function panel(string $code): array
