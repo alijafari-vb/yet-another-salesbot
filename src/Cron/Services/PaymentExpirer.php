@@ -8,6 +8,7 @@ use Faoxima\Core\Support\Formatting;
 use Faoxima\Cron\Runtime\CronBatches;
 use Faoxima\Cron\Runtime\TaskState;
 use Faoxima\Orders\Checkout\Checkout;
+use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Payments\Receipts\Cancellation;
 use Faoxima\Payments\Receipts\ReceiptActions;
 use Faoxima\Payments\Receipts\ReceiptRuntime;
@@ -50,6 +51,11 @@ final class PaymentExpirer
 
     public function run(): void
     {
+        try {
+            CheckoutDrafts::expireDue($this->pdo, time());
+        } catch (Throwable $error) {
+            error_log('[payment_expire] checkout draft expiry failed: ' . get_class($error));
+        }
         $rows = $this->selectExpirable();
         if ($rows === null) {
             return;

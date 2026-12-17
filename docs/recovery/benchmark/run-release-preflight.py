@@ -39,6 +39,11 @@ def fixture_environment(database):
 
 def release_cli(root, environment):
     run(["php", "table.php"], cwd=root, env=environment)
+    database = environment["YASB_BENCH_SCHEMA"]
+    draft_table = mysql(f"SELECT TABLE_NAME FROM information_schema.TABLES "
+                        f"WHERE TABLE_SCHEMA = '{database}' AND TABLE_NAME = 'checkout_draft'")
+    if draft_table != "checkout_draft":
+        raise RuntimeError("The installer did not create the checkout draft table")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)
     status = run(["php", "scripts/manual-sales.php", "receipts-status"], cwd=root, env=environment).strip()
@@ -189,8 +194,12 @@ env[no_proxy] = $no_proxy
 def verify_upgrade_data(database):
     balance = mysql(f"USE {database}; SELECT Balance FROM user WHERE id='101'")
     webhook = mysql(f"USE {database}; SELECT state, attempts, order_id FROM rialit_webhook_event WHERE event_id='{FIXTURE_WEBHOOK}'")
+    draft = mysql(f"USE {database}; SELECT tenant_id,customer_id,final_price,expired_at FROM checkout_draft "
+                  "WHERE request_reference='alpha-fixture-draft'")
     if balance != str(FIXTURE_BALANCE) or webhook != "pending\t0\talpha-fixture":
         raise RuntimeError(f"Upgraded wallet or queued webhook changed in {database}")
+    if draft != "921\tfixture-customer\t2500\tNULL":
+        raise RuntimeError(f"Seller draft changed in {database}")
 
 
 def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
@@ -241,6 +250,10 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                 raise RuntimeError(f"PHP CLI and FPM versions differed after {path}")
             if path != "clean" and report["database"] != evidence["clean"]["database"]:
                 raise RuntimeError(f"Database catalog differed after {path}")
+            if path == "upgrade":
+                mysql(f"""USE {upgrade_db}; INSERT INTO checkout_draft
+                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+                    VALUES (921,'fixture-customer','alpha-fixture-draft','getconfigafterpay|fixture',2500,4102443000,4102444800)""")
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
             evidence[path] = report

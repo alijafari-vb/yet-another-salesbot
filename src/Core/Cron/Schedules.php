@@ -2,6 +2,7 @@
 
 namespace Faoxima\Core\Cron;
 
+use Faoxima\Orders\Checkout\CheckoutDrafts;
 use PDO;
 use Throwable;
 
@@ -594,6 +595,7 @@ final class Schedules
                 $rxTonpayCutoff = date('Y/m/d H:i:s', $now - 86400);
                 $rxReceiptCutoff = date('Y/m/d H:i:s', $now - 600);
                 return self::rx_cron_work_combine([
+                    static fn() => CheckoutDrafts::hasDue($pdo, $now),
                     static fn() => self::rx_cron_work_probe(
                         $pdo,
                         "SELECT 1 FROM Payment_report WHERE $paymentWindow AND payment_Status = 'Unpaid'"

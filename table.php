@@ -3896,6 +3896,12 @@ try {
     }
 
     try {
+        $connect->query(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
+    } catch (Throwable $e) {
+        error_log('[table.php] checkout_draft create: ' . $e->getMessage());
+    }
+
+    try {
         $connect->query("CREATE TABLE IF NOT EXISTS PublicLog_Queue (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             chat_id VARCHAR(600) NOT NULL,
