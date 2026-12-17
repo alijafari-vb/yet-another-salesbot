@@ -33,12 +33,14 @@ foreach (CheckoutInvoices::schema() as $statement) {
 
 $alphaToken = '101:' . bin2hex(random_bytes(24));
 $betaToken = '202:' . bin2hex(random_bytes(24));
+$alphaPaymentKey = bin2hex(random_bytes(32));
+$betaPaymentKey = bin2hex(random_bytes(32));
 $channels = [
-    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'offers' => [
+    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
-    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'offers' => [
+    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
     ]],
@@ -65,9 +67,15 @@ try {
     if ($fixtureMode === 'disabled') {
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
     }
-    if ($fixtureMode === 'duplicate-bot') {
+    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
-        $channels['beta']['botToken'] = $channels['alpha']['botToken'];
+        if ($fixtureMode === 'duplicate-bot') {
+            $channels['beta']['botToken'] = $channels['alpha']['botToken'];
+        } elseif ($fixtureMode === 'shared-payment-key') {
+            $channels['beta']['paymentSigningKey'] = $channels['alpha']['paymentSigningKey'];
+        } else {
+            unset($channels['alpha']['paymentSigningKey']);
+        }
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     }
     PHP);
@@ -84,8 +92,11 @@ try {
     }
     verifyDraftApi(isset($address[1]), 'HTTP fixture did not start');
 
-    $request = static function (string $query, string $proof, int $status, ?array $body = null, string $mode = '') use ($address): array {
+    $request = static function (string $query, string $proof, int $status, ?array $body = null, string $mode = '', string $signature = '') use ($address): array {
         $headers = ['X-Telegram-Init-Data: ' . $proof, 'Content-Type: application/json', 'X-Fixture-Mode: ' . $mode];
+        if ($signature !== '') {
+            $headers[] = 'X-Checkout-Payment-Signature: ' . $signature;
+        }
         $context = stream_context_create(['http' => [
             'method' => $body === null ? 'GET' : 'POST', 'header' => $headers,
             'content' => $body === null ? '' : json_encode($body, JSON_THROW_ON_ERROR),
@@ -98,6 +109,11 @@ try {
         $response = json_decode($result, true, 16, JSON_THROW_ON_ERROR);
         verifyDraftApi(($response['status'] ?? null) === ($status === 200), 'Response status must match HTTP status');
         return $response['obj'];
+    };
+    $pay = static function (string $channel, string $key, array $body, int $status, string $mode = '', ?array $signedBody = null) use ($request): array {
+        $raw = json_encode($signedBody ?? $body, JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256', "yasb.checkout.payment.v1\n$channel\n" . $raw, hex2bin($key));
+        return $request("$channel&event=payment", '', $status, $body, $mode, $signature);
     };
 
     $alphaProof = signDraftCustomer(420001, $alphaToken);
@@ -166,12 +182,26 @@ try {
         ['22', '420001', 'getconfigafterpay|beta-standard', '3000', 'awaiting_payment'],
     ], 'Each delivery job resolves its seller, customer, target and amount from its own immutable draft');
 
+    $payment = ['invoiceId' => $alphaInvoiceId, 'paymentId' => 'verified-transaction-1', 'amountToman' => 1000];
+    $request('alpha&event=payment', $alphaProof, 401, $payment);
+    $pay('alpha', $betaPaymentKey, $payment, 401);
+    $pay('alpha', $alphaPaymentKey, $payment, 404, 'unsigned-channel');
+    $pay('alpha', $alphaPaymentKey, $payment, 503, 'shared-payment-key');
+    $pay('alpha', $alphaPaymentKey, $payment, 403, 'plaintext');
+    $pay('beta', $betaPaymentKey, $payment, 404);
+    $wrongAmount = array_replace($payment, ['amountToman' => 10]);
+    $pay('alpha', $alphaPaymentKey, $wrongAmount, 401, '', $payment);
+    $pay('alpha', $alphaPaymentKey, $wrongAmount, 409);
+    $pay('alpha', $alphaPaymentKey, $payment + ['sellerId' => 22], 400);
+    verifyDraftApi($request("alpha&invoiceId=$alphaInvoiceId", $alphaProof, 200) === $alphaInvoice, 'A rejected payment leaves delivery on hold');
+
     $expired = $request('alpha', $alphaProof, 200, ['requestReference' => 'expired-uninvoiced', 'offer' => 'standard']);
     $pdo->prepare('UPDATE checkout_draft SET expires_at = 1 WHERE id IN (?, ?)')->execute([$expired['draftId'], $firstId]);
     $request('alpha', $alphaProof, 404, ['draftId' => $expired['draftId']]);
     $pastInvoice = $request('alpha', $alphaProof, 200, ['draftId' => $firstId]);
     verifyDraftApi($pastInvoice['invoiceId'] === $alphaInvoiceId && $pastInvoice['status'] === 'expired',
         'Expiry prevents new invoices and leaves the existing invoice readable');
+    $pay('alpha', $alphaPaymentKey, $payment, 409);
 
     $retry = $request('alpha', $alphaProof, 200, ['requestReference' => 'retry-after-db-error', 'offer' => 'standard']);
     $pdo->exec("CREATE TRIGGER reject_delivery_insert BEFORE INSERT ON checkout_seller_delivery
@@ -180,9 +210,34 @@ try {
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 2,
         'An error writing a delivery job rolls back invoice issuance');
     $pdo->exec('DROP TRIGGER reject_delivery_insert');
-    $request('alpha', $alphaProof, 200, ['draftId' => $retry['draftId']]);
+    $valid = $request('alpha', $alphaProof, 200, ['draftId' => $retry['draftId']]);
     verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_delivery')->fetchColumn() === 3,
         'A retry creates exactly one delivery job after the error clears');
+
+    $activePayment = array_replace($payment, ['invoiceId' => $valid['invoiceId']]);
+    $pdo->exec("CREATE TRIGGER reject_delivery_payment BEFORE UPDATE ON checkout_seller_delivery
+        FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture payment error'");
+    $pay('alpha', $alphaPaymentKey, $activePayment, 503);
+    verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 0,
+        'An error promoting delivery rolls back the payment record');
+    $pdo->exec('DROP TRIGGER reject_delivery_payment');
+    $paid = $pay('alpha', $alphaPaymentKey, $activePayment, 200);
+    verifyDraftApi($paid['status'] === 'ready_for_delivery' && $paid['invoiceId'] === $valid['invoiceId'],
+        'Verified payment makes exactly the associated delivery ready');
+    verifyDraftApi($pay('alpha', $alphaPaymentKey, $activePayment, 200) === $paid, 'Identical retries return the same result');
+    $pay('alpha', $alphaPaymentKey, array_replace($activePayment, ['paymentId' => 'different-transaction']), 409);
+    $otherDraft = $request('alpha', $alphaProof, 200, ['requestReference' => 'cannot-reuse-payment', 'offer' => 'standard']);
+    $otherInvoice = $request('alpha', $alphaProof, 200, ['draftId' => $otherDraft['draftId']]);
+    $pay('alpha', $alphaPaymentKey, array_replace($activePayment, ['invoiceId' => $otherInvoice['invoiceId']]), 409);
+    $secondPayment = array_replace($payment, ['invoiceId' => $betaInvoiceId, 'amountToman' => 3000]);
+    $pay('beta', $betaPaymentKey, $secondPayment, 200);
+    $pdo->prepare('UPDATE checkout_draft SET expires_at = 1, expired_at = 1 WHERE id = ?')->execute([$retry['draftId']]);
+    verifyDraftApi($pay('alpha', $alphaPaymentKey, $activePayment, 200) === $paid, 'A recorded payment is idempotent after expiry');
+    $paidInvoice = $request("alpha&invoiceId={$valid['invoiceId']}", $alphaProof, 200);
+    verifyDraftApi($paidInvoice['status'] === 'ready_for_delivery', 'A paid invoice stays ready after quote expiry');
+    $request("beta&invoiceId={$valid['invoiceId']}", $betaProof, 404);
+    verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 2,
+        'The same transaction reference is independent across sellers, and each seller records it once');
 } finally {
     if (is_resource($server)) {
         proc_terminate($server);
@@ -197,4 +252,4 @@ try {
     rmdir($fixture);
 }
 
-echo "2.1 checkout HTTP: seller and customer authentication, scoped offers, invoices and delivery jobs passed.\n";
+echo "2.1 checkout HTTP: seller and customer authentication, scoped invoices and verified payment passed.\n";

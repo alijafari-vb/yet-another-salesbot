@@ -6,6 +6,7 @@ namespace Faoxima\Orders\Checkout;
 
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
+use PDOException;
 use RuntimeException;
 
 /** Seller invoices and delivery jobs share the immutable scope and terms of their quote. */
@@ -33,6 +34,16 @@ final class CheckoutInvoices
                 state VARCHAR(24) NOT NULL DEFAULT 'awaiting_payment',
                 CONSTRAINT fk_seller_delivery_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'CREATE TABLE IF NOT EXISTS checkout_seller_payment (
+                tenant_id BIGINT UNSIGNED NOT NULL,
+                payment_id VARBINARY(128) NOT NULL,
+                invoice_id BINARY(16) NOT NULL,
+                amount_toman BIGINT UNSIGNED NOT NULL,
+                received_at BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (tenant_id, payment_id),
+                UNIQUE KEY uniq_seller_payment_invoice (invoice_id),
+                CONSTRAINT fk_seller_payment_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
+            ) ENGINE=InnoDB',
         ];
     }
 
@@ -72,5 +83,55 @@ final class CheckoutInvoices
         $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND i.id = UNHEX(?)');
         $statement->execute([$tenantId, $customerId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    /** The caller authenticates the seller's payment verifier before entering this transaction. */
+    public static function acceptVerifiedPayment(PDO $pdo, int $tenantId, string $invoiceId, string $paymentId, int $amount): string
+    {
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $invoiceId, $paymentId, $amount): string {
+            $lock = $pdo->prepare('SELECT d.final_price, d.expires_at, d.expired_at, delivery.state
+                FROM checkout_seller_invoice AS i
+                JOIN checkout_draft AS d ON d.id = i.draft_id
+                JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
+                WHERE i.id = UNHEX(?) AND d.tenant_id = ? FOR UPDATE');
+            $lock->execute([$invoiceId, $tenantId]);
+            $invoice = $lock->fetch(PDO::FETCH_ASSOC);
+            if ($invoice === false) {
+                return 'not_found';
+            }
+            if ((int) $invoice['final_price'] !== $amount) {
+                return 'conflict';
+            }
+
+            $existing = $pdo->prepare('SELECT payment_id FROM checkout_seller_payment WHERE invoice_id = UNHEX(?)');
+            $existing->execute([$invoiceId]);
+            $recorded = $existing->fetchColumn();
+            if ($recorded !== false) {
+                return hash_equals($recorded, $paymentId) ? 'accepted' : 'conflict';
+            }
+
+            $now = time();
+            if ($invoice['state'] !== 'awaiting_payment' || $invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now) {
+                return 'conflict';
+            }
+
+            try {
+                $pdo->prepare('INSERT INTO checkout_seller_payment (tenant_id, payment_id, invoice_id, amount_toman, received_at)
+                    VALUES (?, ?, UNHEX(?), ?, ?)')->execute([$tenantId, $paymentId, $invoiceId, $amount, $now]);
+            } catch (PDOException $error) {
+                if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
+                    return 'conflict';
+                }
+                throw $error;
+            }
+
+            $update = $pdo->prepare("UPDATE checkout_seller_delivery SET state = 'ready_for_delivery'
+                WHERE invoice_id = UNHEX(?) AND state = 'awaiting_payment'");
+            $update->execute([$invoiceId]);
+            if ($update->rowCount() !== 1) {
+                throw new RuntimeException('delivery_transition_unavailable');
+            }
+            return 'accepted';
+        });
     }
 }

@@ -35,6 +35,10 @@ final class CheckoutDraft
                 Response::notFound();
             }
             $channel = $channels[$name];
+            if (($_GET['event'] ?? null) === 'payment') {
+                self::acceptPayment($method, $name, $channel, $connect);
+                return;
+            }
             $sellerId = $channel['sellerId'];
             $customerId = self::authenticateCustomer($channel['botToken']);
 
@@ -56,7 +60,10 @@ final class CheckoutDraft
                     Response::notFound();
                 }
             } else {
-                $payload = self::postPayload();
+                if (count($_GET) !== 1) {
+                    Response::badRequest('Unexpected query fields');
+                }
+                $payload = self::decodePayload(self::readPostBody());
                 if (array_key_exists('draftId', $payload)) {
                     $draftId = $payload['draftId'];
                     if (count($payload) !== 1 || (!is_string($draftId) && !is_int($draftId))
@@ -86,6 +93,47 @@ final class CheckoutDraft
         }
     }
 
+    private static function acceptPayment(string $method, string $name, array $channel, callable $connect): void
+    {
+        $key = $channel['paymentSigningKey'] ?? null;
+        if ($key === null) {
+            Response::notFound();
+        }
+        if ($method !== 'POST') {
+            header('Allow: POST');
+            Response::methodNotAllowed('POST');
+        }
+        if (count($_GET) !== 2) {
+            Response::badRequest('Unexpected query fields');
+        }
+
+        $raw = self::readPostBody();
+        $signature = $_SERVER['HTTP_X_CHECKOUT_PAYMENT_SIGNATURE'] ?? '';
+        $expected = hash_hmac('sha256', "yasb.checkout.payment.v1\n$name\n" . $raw, hex2bin($key));
+        if (!hash_equals($expected, $signature)) {
+            Response::unauthorized('Invalid payment signature');
+        }
+
+        $payload = self::decodePayload($raw);
+        $invoiceId = $payload['invoiceId'] ?? null;
+        $paymentId = $payload['paymentId'] ?? null;
+        $amount = $payload['amountToman'] ?? null;
+        if (count($payload) !== 3 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)
+            || !is_string($paymentId) || !preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/', $paymentId)
+            || !is_int($amount) || $amount <= 0) {
+            Response::badRequest('An invoice, payment reference and exact amount in toman are required');
+        }
+
+        $result = CheckoutInvoices::acceptVerifiedPayment($connect(), $channel['sellerId'], $invoiceId, $paymentId, $amount);
+        if ($result === 'not_found') {
+            Response::notFound();
+        }
+        if ($result === 'conflict') {
+            Response::fail(409, 'Payment does not match an active invoice or its recorded payment');
+        }
+        Response::ok(['invoiceId' => $invoiceId, 'status' => 'ready_for_delivery']);
+    }
+
     private static function sendInvoice(?array $invoice): void
     {
         if ($invoice === null) {
@@ -113,19 +161,21 @@ final class CheckoutDraft
         return (string) $id;
     }
 
-    private static function postPayload(): array
+    private static function readPostBody(): string
     {
-        if (count($_GET) !== 1) {
-            Response::badRequest('Unexpected query fields');
-        }
         $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
         if ($contentType !== 'application/json') {
             Response::fail(415, 'Use application/json');
         }
         $raw = file_get_contents('php://input', false, null, 0, 2049);
         if ($raw === false || strlen($raw) > 2048) {
-            Response::fail(413, 'Quote request too large');
+            Response::fail(413, 'Checkout request too large');
         }
+        return $raw;
+    }
+
+    private static function decodePayload(string $raw): array
+    {
         try {
             $payload = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
@@ -155,6 +205,7 @@ final class CheckoutDraft
             throw new InvalidArgumentException('Checkout channels must be registered');
         }
         $botIds = [];
+        $paymentKeys = [];
         foreach ($channels as $name => $channel) {
             $sellerId = $channel['sellerId'] ?? null;
             $token = $channel['botToken'] ?? null;
@@ -166,6 +217,13 @@ final class CheckoutDraft
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             $botIds[$bot[1]] = true;
+            if (array_key_exists('paymentSigningKey', $channel)) {
+                $key = $channel['paymentSigningKey'];
+                if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($paymentKeys[$key])) {
+                    throw new InvalidArgumentException('Invalid payment verifier registration');
+                }
+                $paymentKeys[$key] = true;
+            }
             foreach ($offers as $offer) {
                 $target = $offer['target'] ?? null;
                 $price = $offer['finalPrice'] ?? null;
