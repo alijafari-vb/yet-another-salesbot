@@ -155,6 +155,7 @@ jobs:
       - name: Publish the same-candidate alpha readiness decision
         run: |
           evidence="$RUNNER_TEMP/yasb-alpha-readiness.json"
+          python3 docs/recovery/benchmark/test-release-provenance.py
           python3 docs/recovery/benchmark/test-alpha-readiness.py "$RUNNER_TEMP"
           python3 docs/recovery/benchmark/report-alpha-readiness.py \
             --candidate "$(git rev-parse HEAD)" \
