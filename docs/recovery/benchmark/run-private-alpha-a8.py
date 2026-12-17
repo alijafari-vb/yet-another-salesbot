@@ -1,0 +1,266 @@
+"""Install the pinned alpha into an empty schema and into a verified backup copy."""
+
+import argparse
+import contextlib
+import gzip
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+
+CANDIDATE = "3cf2d0ac8db461c70a7766ed362cc9c88b523c52"
+MYSQL_IMAGE = "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
+PHP_IMAGE = "yasb-a8-php:ubuntu24.04"
+DOCKERFILE = b"""FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
+    python3 php8.3-cli php8.3-fpm php8.3-mysql php8.3-curl php8.3-gd php8.3-intl php8.3-mbstring php8.3-zip \\
+    && rm -rf /var/lib/apt/lists/*
+"""
+DOCKER = ["docker", "--host=unix:///var/run/docker.sock"]
+DOCKER_ENV = {key: value for key, value in os.environ.items()
+              if key not in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")}
+
+SCHEMA_QUERY = """
+SELECT JSON_OBJECT(
+  'refund_columns', (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='cancel_service' AND COLUMN_NAME IN ('requested_at','request_kind','decided_by','decision_reason')),
+  'notes', EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='admin_subscription_notes'),
+  'manual_sales_tables', (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME IN ('admin_manual_sale','admin_manual_sale_payment','admin_manual_subscription','admin_manual_sale_price')),
+  'manual_sales_subscription_id', EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='admin_manual_sale' AND COLUMN_NAME='subscription_id'),
+  'checkout_draft', EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+    AND TABLE_NAME='checkout_draft'))
+"""
+
+
+def verify_backup(path):
+    checksum = next((match[1] for line in (path.parent / "SHA256SUMS").read_text().splitlines()
+                     if (match := re.fullmatch(r"([0-9a-f]{64}) [ *]" + re.escape(path.name), line))), None)
+    with path.open("rb") as source:
+        if checksum is None or hashlib.file_digest(source, "sha256").hexdigest() != checksum:
+            raise RuntimeError("backup_checksum")
+
+
+def worker(role):
+    with tempfile.TemporaryDirectory(prefix="yasb-a8-") as temporary:
+        work = Path(temporary)
+        root = work / "app"
+        with tarfile.open("/input/candidate.tar", "r:") as source:
+            source.extractall(root, filter="data")
+        benchmark = root / "docs/recovery/benchmark"
+        sys.path.insert(0, str(benchmark))
+        spec = importlib.util.spec_from_file_location("preflight", benchmark / "run-release-preflight.py")
+        preflight = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(preflight)
+        spec = importlib.util.spec_from_file_location("provenance", benchmark / "release-provenance.py")
+        provenance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(provenance)
+
+        preflight.prepare_config(root)
+        table = root / "table.php"
+        prepared = provenance.rebecca_table(table.read_bytes())
+        if prepared is None:
+            raise RuntimeError("rebecca_webhook_transform")
+        table.write_bytes(prepared)
+
+        # Use the same non-root worker model as Rebecca's app-specific PHP-FPM pool.
+        for directory, folders, files in os.walk(work):
+            os.chown(directory, 33, 33)
+            for name in folders + files:
+                os.chown(Path(directory) / name, 33, 33, follow_symlinks=False)
+        os.setgroups([])
+        os.setgid(33)
+        os.setuid(33)
+
+        database = os.environ["YASB_BENCH_SCHEMA"]
+        env = preflight.fixture_environment(database)
+        env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{role}")
+
+        def cli(*args):
+            result = subprocess.run(["php8.3", *args], cwd=root, env=env, text=True, capture_output=True, timeout=300)
+            if result.returncode:
+                sys.stderr.write(result.stdout + result.stderr)
+                result.check_returncode()
+            return result.stdout
+
+        def evidence():
+            result = json.loads(cli("scripts/release-evidence.php"))
+            return {"database": result["database"], "php": result["php"]["version"]}
+
+        before = evidence() if role == "upgrade" else None
+        cli("table.php")
+        for action in ("install", "people-install", "receipts-install"):
+            cli("scripts/manual-sales.php", action)
+        installed = evidence()
+        installed["web"] = preflight.fpm_login(work, root, env, "php-fpm8.3")
+        if installed["php"] != installed["web"]["php"]:
+            raise RuntimeError("php_cli_fpm_version_mismatch")
+        if before is not None:
+            installed["before_upgrade"] = before
+        return installed
+
+
+def stage(repo, backup, log):
+    state = {}
+    suffix = secrets.token_hex(5)
+    prefix = f"yasb-a8-{suffix}"
+    database_container = f"{prefix}-mysql"
+    socket_volume = f"{prefix}-socket"
+    data_volume = f"{prefix}-data"
+    clean = f"yasb_clean_{suffix}"
+    root_secret, app_secret = secrets.token_hex(32), secrets.token_hex(32)
+    log_path = log.name
+
+    def command(args, **kwargs):
+        return subprocess.run(args, stdout=subprocess.PIPE, stderr=log, check=True, timeout=600, **kwargs).stdout
+
+    def docker(*args, **kwargs):
+        return command([*DOCKER, *args], env=dict(DOCKER_ENV, MYSQL_PWD=root_secret), **kwargs)
+
+    def delete(*args):
+        subprocess.run([*DOCKER, *args], env=DOCKER_ENV, stdout=log, stderr=log, timeout=60, check=False)
+
+    def mysql(sql, schema=None):
+        options = ["--database", schema] if schema else []
+        return docker("exec", "-e", "MYSQL_PWD", database_container, "mysql", "--protocol=SOCKET",
+                      "--batch", "--skip-column-names", "--raw", *options, "-e", sql).decode().strip()
+
+    def restore():
+        with subprocess.Popen(["gzip", "-dc", str(backup)], stdout=subprocess.PIPE, stderr=log) as dump:
+            try:
+                docker("exec", "-i", "-e", "MYSQL_PWD", database_container, "mysql", "--protocol=SOCKET",
+                       "--binary-mode=1", "--local-infile=0", stdin=dump.stdout)
+            finally:
+                dump.stdout.close()
+            if dump.wait() != 0:
+                raise RuntimeError("backup_decompression")
+
+    def grant(case, schema):
+        principal = f"'yasb_a8_{case}'@'localhost'"
+        mysql(f"CREATE USER {principal} IDENTIFIED BY '{app_secret}'")
+        mysql(f"GRANT ALL PRIVILEGES ON `{schema}`.* TO {principal}")
+
+    def install(case, schema):
+        environment = dict(DOCKER_ENV, MYSQL_PWD=app_secret, YASB_BENCH_SCHEMA=schema)
+        args = ["run", "--rm", "--network", "none", "--env", "MYSQL_PWD", "--env", "YASB_BENCH_SCHEMA",
+                "--mount", f"source={socket_volume},target=/var/run/mysqld,readonly",
+                "--mount", f"type=bind,source={archive},target=/input/candidate.tar,readonly",
+                "--mount", f"type=bind,source={Path(__file__).resolve()},target=/input/runner.py,readonly",
+                PHP_IMAGE, "python3", "/input/runner.py", "--worker", case]
+        result = json.loads(command([*DOCKER, *args], env=environment))
+        result["schema_checks"] = json.loads(mysql(SCHEMA_QUERY, schema))
+        if result["schema_checks"] != {"refund_columns": 4, "notes": 1, "manual_sales_tables": 4,
+                                        "manual_sales_subscription_id": 1, "checkout_draft": 1}:
+            raise RuntimeError("incomplete_schema")
+        return result
+
+    step = "verify_backup"
+    try:
+        verify_backup(backup)
+        with tempfile.TemporaryDirectory(prefix="yasb-a8-code-") as directory, contextlib.ExitStack() as cleanup:
+            work = Path(directory)
+            archive = work / "candidate.tar"
+            step = "pin_candidate"
+            with archive.open("wb") as target:
+                subprocess.run(["git", "-C", str(repo), "archive", CANDIDATE],
+                               stdout=target, stderr=log, timeout=60, check=True)
+
+            step = "build_php_staging_runtime"
+            docker("build", "--tag", PHP_IMAGE, "-", input=DOCKERFILE)
+            step = "start_isolated_mysql"
+            for volume in (data_volume, socket_volume):
+                docker("volume", "create", volume)
+                cleanup.callback(delete, "volume", "rm", volume)
+            docker("create", "--name", database_container, "--network", "none",
+                   "--mount", f"source={data_volume},target=/var/lib/mysql",
+                   "--mount", f"source={socket_volume},target=/var/run/mysqld",
+                   "-e", "MYSQL_ROOT_PASSWORD_FILE=/run/a8-password", MYSQL_IMAGE, "--skip-networking",
+                   "--event-scheduler=DISABLED", "--secure-file-priv=NULL", "--local-infile=OFF", "--skip-log-bin")
+            cleanup.callback(delete, "rm", "-f", database_container)
+            secret_path = work / "secret"
+            secret_path.touch(mode=0o600)
+            secret_path.write_text(root_secret + "\n")
+            docker("cp", str(secret_path), f"{database_container}:/run/a8-password")
+            docker("start", database_container)
+            for _ in range(90):
+                try:
+                    docker("exec", database_container, "sh", "-c", 'test "$(cat /proc/1/comm)" = mysqld')
+                    mysql("SELECT 1")
+                    break
+                except subprocess.CalledProcessError:
+                    time.sleep(1)
+            else:
+                raise RuntimeError("mysql_not_ready")
+
+            step = "restore_fixed_snapshot"
+            restore()
+            names = mysql("SELECT TABLE_SCHEMA FROM information_schema.TABLES WHERE TABLE_NAME IN ('invoice','user') "
+                          "GROUP BY TABLE_SCHEMA HAVING COUNT(*)=2").splitlines()
+            if len(names) != 1 or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,63}", names[0]):
+                raise RuntimeError("ambiguous_snapshot_schema")
+            source = names[0]
+            state["snapshot_schema"] = json.loads(mysql(SCHEMA_QUERY, source))
+            mysql(f"CREATE DATABASE `{clean}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+            grant("clean", clean)
+            grant("upgrade", source)
+
+            # The dump may contain objects whose original DEFINER does not exist on a fresh instance.
+            definers = mysql("SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() "
+                             "UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() "
+                             "UNION SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE() "
+                             "UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()", source)
+            for definer in definers.splitlines():
+                if definer in {"root@localhost", "mysql.sys@localhost", "mysql.session@localhost"}:
+                    continue
+                name, separator, host = definer.rpartition("@")
+                if not separator or not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not re.fullmatch(r"[A-Za-z0-9_.:%-]+", host):
+                    raise RuntimeError("unsupported_snapshot_definer")
+                principal = f"'{name}'@'{host}'"
+                mysql(f"CREATE USER IF NOT EXISTS {principal} ACCOUNT LOCK")
+                mysql(f"GRANT ALL PRIVILEGES ON `{source}`.* TO {principal}")
+
+            for case, schema in (("clean", clean), ("upgrade", source)):
+                step = case
+                state[case] = install(case, schema)
+            state["catalog_equal"] = state["clean"]["database"]["catalog_sha256"] == state["upgrade"]["database"]["catalog_sha256"]
+            return {"status": "passed", "candidate": CANDIDATE, "scope": "isolated_rebecca_fpm_profile",
+                    "rebecca_domain_tls": "pending", **state}
+    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+        print(f"{step}: {error}", file=log)
+        return {"status": "failed", "candidate": CANDIDATE, "step": step,
+                "private_log": Path(log_path).name, **state}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", type=Path)
+    parser.add_argument("--backup", type=Path)
+    parser.add_argument("--worker", choices=("clean", "upgrade"))
+    args = parser.parse_args()
+    if args.worker:
+        print(json.dumps(worker(args.worker)))
+        return 0
+    if args.repo is None or args.backup is None:
+        parser.error("--repo and --backup are required")
+    os.umask(0o077)
+    backup = args.backup.resolve()
+    with tempfile.NamedTemporaryFile(mode="w+", prefix="a8-private-", suffix=".log", dir=backup.parent, delete=False) as log:
+        result = stage(args.repo.resolve(), backup, log)
+    print(json.dumps(result, ensure_ascii=False))
+    return int(result["status"] != "passed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
