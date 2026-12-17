@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesDossier as Dossier;
 use Faoxima\Admin\Web\Support\PanelAccess;
@@ -98,7 +99,7 @@ requireDossier(array_column(Dossier::people($pdo, '', 1, 'settled')['items'], 'i
     'Settled requires a delivered order and combines with literal search');
 requireDossier(count(Dossier::people($pdo, '', 1, 'unsupported')['items']) === 4,
     'An unknown balance filter falls back to all customers');
-$pdo->exec('ALTER TABLE admin_manual_sale ADD COLUMN IF NOT EXISTS received_amount BIGINT UNSIGNED DEFAULT NULL');
+ManualSaleReceipts::install($pdo);
 $pdo->exec("UPDATE admin_manual_sale SET received_amount=680000 WHERE id='d000000000000001'");
 $due = Dossier::people($pdo, '', 1, 'outstanding')['items'];
 requireDossier(array_column($due, 'id') === [$buyer, $debtor] && $due[1]['outstanding'] === '100000',
