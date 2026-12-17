@@ -19,6 +19,7 @@ import time
 
 
 CANDIDATE = "3cf2d0ac8db461c70a7766ed362cc9c88b523c52"
+ROLLBACK = "419668245d1c1019a155a1026cf236e32578ea2d"
 MYSQL_IMAGE = "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
 RUNTIME_IMAGE = "ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18"
 PHP_MODULES = Path("/usr/lib/php/20230831")
@@ -96,12 +97,20 @@ def worker(role):
         provenance = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(provenance)
 
+        if role == "rollback_measure":
+            root = work / "rollback"
+            with tarfile.open("/input/rollback.tar", "r:") as source:
+                source.extractall(root, filter="data")
         preflight.prepare_config(root)
-        table = root / "table.php"
-        prepared = provenance.rebecca_table(table.read_bytes())
-        if prepared is None:
-            raise RuntimeError("rebecca_webhook_transform")
-        table.write_bytes(prepared)
+        if role in {"clean", "upgrade", "audit", "recovery_setup"}:
+            table = root / "table.php"
+            prepared = provenance.rebecca_table(table.read_bytes())
+            if prepared is None:
+                raise RuntimeError("rebecca_webhook_transform")
+            table.write_bytes(prepared)
+        probe = work / "probe.php"
+        if Path("/input/probe.php").is_file():
+            shutil.copyfile("/input/probe.php", probe)
         php_ini = work / "php.ini"
         write_php_ini(php_ini)
 
@@ -116,7 +125,7 @@ def worker(role):
 
         database = os.environ["YASB_BENCH_SCHEMA"]
         env = preflight.fixture_environment(database)
-        account = "upgrade" if role == "audit" else role
+        account = {"clean": "clean", "rollback_measure": "rollback"}.get(role, "upgrade")
         env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{account}",
                    PHPRC=str(php_ini), PHP_INI_SCAN_DIR="")
 
@@ -134,11 +143,18 @@ def worker(role):
         def audit():
             return json.loads(cli("scripts/manual-sales.php", "receipts-check-all", accepted=(0, 3)))
 
+        probe_actions = {"restored_measure": "measure", "rollback_measure": "measure",
+                         "discard_form": "discard-form", "reopen": "reopen"}
+        if role in probe_actions:
+            return json.loads(cli(str(probe), probe_actions[role]))
+
         before = evidence() if role == "upgrade" else None
         before_audit = audit() if role == "audit" else None
         cli("table.php")
         for action in ("install", "people-install", "receipts-install"):
             cli("scripts/manual-sales.php", action)
+        if role == "recovery_setup":
+            return json.loads(cli(str(probe), "freeze"))
         if before_audit is not None:
             after_audit = audit()
             groups = ("eligible_totals", "managed_totals")
@@ -159,7 +175,7 @@ def worker(role):
         return installed
 
 
-def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
+def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False, receipt_recovery=False):
     state = {}
     suffix = secrets.token_hex(5)
     prefix = f"yasb-a8-{suffix}"
@@ -184,8 +200,13 @@ def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
         return docker("exec", "-e", "MYSQL_PWD", database_container, "mysql", "--protocol=SOCKET",
                       "--batch", "--skip-column-names", "--raw", *options, "-e", sql).decode().strip()
 
-    def restore():
-        with subprocess.Popen(["gzip", "-dc", str(backup)], stdout=subprocess.PIPE, stderr=log) as dump:
+    def restore(path=backup):
+        if path.suffix != ".gz":
+            with path.open("rb") as dump:
+                docker("exec", "-i", "-e", "MYSQL_PWD", database_container, "mysql", "--protocol=SOCKET",
+                       "--binary-mode=1", "--local-infile=0", stdin=dump)
+            return
+        with subprocess.Popen(["gzip", "-dc", str(path)], stdout=subprocess.PIPE, stderr=log) as dump:
             try:
                 docker("exec", "-i", "-e", "MYSQL_PWD", database_container, "mysql", "--protocol=SOCKET",
                        "--binary-mode=1", "--local-infile=0", stdin=dump.stdout)
@@ -194,25 +215,77 @@ def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
             if dump.wait() != 0:
                 raise RuntimeError("backup_decompression")
 
-    def grant(case, schema):
+    def grant(case, schema, privileges="ALL PRIVILEGES"):
         principal = f"'yasb_a8_{case}'@'localhost'"
         mysql(f"CREATE USER {principal} IDENTIFIED BY '{app_secret}'")
-        mysql(f"GRANT ALL PRIVILEGES ON `{schema}`.* TO {principal}")
+        mysql(f"GRANT {privileges} ON `{schema}`.* TO {principal}")
 
-    def install(case, schema):
+    def run_worker(case, schema, fixture=None):
         environment = dict(DOCKER_ENV, MYSQL_PWD=app_secret, YASB_BENCH_SCHEMA=schema)
         args = ["run", "--rm", "--network", "none", "--env", "MYSQL_PWD", "--env", "YASB_BENCH_SCHEMA",
                 *host_runtime,
                 "--mount", f"source={socket_volume},target=/var/run/mysqld,readonly",
                 "--mount", f"type=bind,source={archive},target=/input/candidate.tar,readonly",
-                "--mount", f"type=bind,source={Path(__file__).resolve()},target=/input/runner.py,readonly",
-                RUNTIME_IMAGE, PYTHON_EXECUTABLE, "/input/runner.py", "--worker", case]
-        result = json.loads(command([*DOCKER, *args], env=environment))
+                "--mount", f"type=bind,source={Path(__file__).resolve()},target=/input/runner.py,readonly"]
+        if receipt_recovery:
+            probe = Path(__file__).with_name("private-a9-receipt-probe.php").resolve()
+            args.extend(("--mount", f"type=bind,source={probe},target=/input/probe.php,readonly"))
+        if case == "rollback_measure":
+            args.extend(("--mount", f"type=bind,source={rollback_archive},target=/input/rollback.tar,readonly"))
+        if fixture is not None:
+            environment["YASB_A9_FIXTURE"] = json.dumps(fixture)
+            args.extend(("--env", "YASB_A9_FIXTURE"))
+        return json.loads(command([*DOCKER, *args, RUNTIME_IMAGE, PYTHON_EXECUTABLE, "/input/runner.py", "--worker", case],
+                                  env=environment))
+
+    def install(case, schema):
+        result = run_worker(case, schema)
         result["schema_checks"] = json.loads(mysql(SCHEMA_QUERY, schema))
         if result["schema_checks"] != {"refund_columns": 4, "notes": 1, "manual_sales_tables": 4,
                                         "manual_sales_subscription_id": 1, "checkout_draft": 1}:
             raise RuntimeError("incomplete_schema")
         return result
+
+    def start_database(label, cleanup):
+        nonlocal database_container, data_volume, socket_volume
+        database_container, data_volume, socket_volume = (f"{prefix}-{label}-{name}" for name in ("mysql", "data", "socket"))
+        for volume in (data_volume, socket_volume):
+            docker("volume", "create", volume)
+            cleanup.callback(delete, "volume", "rm", volume)
+        docker("create", "--name", database_container, "--network", "none",
+               "--mount", f"source={data_volume},target=/var/lib/mysql",
+               "--mount", f"source={socket_volume},target=/var/run/mysqld",
+               "-e", "MYSQL_ROOT_PASSWORD_FILE=/run/a8-password", MYSQL_IMAGE, "--skip-networking",
+               "--event-scheduler=DISABLED", "--secure-file-priv=NULL", "--local-infile=OFF", "--skip-log-bin")
+        cleanup.callback(delete, "rm", "-f", database_container)
+        docker("cp", str(secret_path), f"{database_container}:/run/a8-password")
+        docker("start", database_container)
+        for _ in range(90):
+            try:
+                docker("exec", database_container, "sh", "-c", 'test "$(cat /proc/1/comm)" = mysqld')
+                mysql("SELECT 1")
+                return
+            except subprocess.CalledProcessError:
+                time.sleep(1)
+        raise RuntimeError("mysql_not_ready")
+
+    def grant_definers(schema):
+        # A dump can reference definers that do not exist on a fresh instance.
+        definers = mysql("SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() "
+                         "UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() "
+                         "UNION SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE() "
+                         "UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()", schema)
+        for definer in definers.splitlines():
+            if definer in {"root@localhost", "mysql.sys@localhost", "mysql.session@localhost"}:
+                continue
+            name, separator, host = definer.rpartition("@")
+            if not separator or not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not re.fullmatch(r"[A-Za-z0-9_.:%-]+", host):
+                raise RuntimeError("unsupported_snapshot_definer")
+            principal = f"'{name}'@'{host}'"
+            mysql(f"CREATE USER IF NOT EXISTS {principal} ACCOUNT LOCK")
+            # Preserve the read-only rollback login even if a dump refers to it.
+            if principal != "'yasb_a8_rollback'@'localhost'":
+                mysql(f"GRANT ALL PRIVILEGES ON `{schema}`.* TO {principal}")
 
     step = None
 
@@ -227,10 +300,15 @@ def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
         with tempfile.TemporaryDirectory(prefix="yasb-a8-code-") as directory, contextlib.ExitStack() as cleanup:
             work = Path(directory)
             archive = work / "candidate.tar"
+            rollback_archive = work / "rollback.tar"
             phase("pin_candidate")
             with archive.open("wb") as target:
                 subprocess.run(["git", "-C", str(repo), "archive", CANDIDATE],
                                stdout=target, stderr=log, timeout=60, check=True)
+            if receipt_recovery:
+                with rollback_archive.open("wb") as target:
+                    subprocess.run(["git", "-C", str(repo), "archive", ROLLBACK],
+                                   stdout=target, stderr=log, timeout=60, check=True)
 
             phase("check_host_php_runtime")
             host_runtime = runtime_mounts(system_root)
@@ -239,29 +317,10 @@ def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
                    "subprocess.run(['/usr/bin/php8.3', '-n', '-v'], check=True); "
                    "subprocess.run(['/usr/sbin/php-fpm8.3', '-n', '-v'], check=True)")
             phase("start_isolated_mysql")
-            for volume in (data_volume, socket_volume):
-                docker("volume", "create", volume)
-                cleanup.callback(delete, "volume", "rm", volume)
-            docker("create", "--name", database_container, "--network", "none",
-                   "--mount", f"source={data_volume},target=/var/lib/mysql",
-                   "--mount", f"source={socket_volume},target=/var/run/mysqld",
-                   "-e", "MYSQL_ROOT_PASSWORD_FILE=/run/a8-password", MYSQL_IMAGE, "--skip-networking",
-                   "--event-scheduler=DISABLED", "--secure-file-priv=NULL", "--local-infile=OFF", "--skip-log-bin")
-            cleanup.callback(delete, "rm", "-f", database_container)
             secret_path = work / "secret"
             secret_path.touch(mode=0o600)
             secret_path.write_text(root_secret + "\n")
-            docker("cp", str(secret_path), f"{database_container}:/run/a8-password")
-            docker("start", database_container)
-            for _ in range(90):
-                try:
-                    docker("exec", database_container, "sh", "-c", 'test "$(cat /proc/1/comm)" = mysqld')
-                    mysql("SELECT 1")
-                    break
-                except subprocess.CalledProcessError:
-                    time.sleep(1)
-            else:
-                raise RuntimeError("mysql_not_ready")
+            start_database("source", cleanup)
 
             phase("restore_fixed_snapshot")
             restore()
@@ -271,25 +330,50 @@ def stage(repo, backup, log, system_root=Path("/"), receipt_audit=False):
                 raise RuntimeError("ambiguous_snapshot_schema")
             source = names[0]
             state["snapshot_schema"] = json.loads(mysql(SCHEMA_QUERY, source))
-            if not receipt_audit:
+            if not receipt_audit and not receipt_recovery:
                 mysql(f"CREATE DATABASE `{clean}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
                 grant("clean", clean)
             grant("upgrade", source)
+            grant_definers(source)
 
-            # The dump may contain objects whose original DEFINER does not exist on a fresh instance.
-            definers = mysql("SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() "
-                             "UNION SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE() "
-                             "UNION SELECT DEFINER FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE() "
-                             "UNION SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()", source)
-            for definer in definers.splitlines():
-                if definer in {"root@localhost", "mysql.sys@localhost", "mysql.session@localhost"}:
-                    continue
-                name, separator, host = definer.rpartition("@")
-                if not separator or not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not re.fullmatch(r"[A-Za-z0-9_.:%-]+", host):
-                    raise RuntimeError("unsupported_snapshot_definer")
-                principal = f"'{name}'@'{host}'"
-                mysql(f"CREATE USER IF NOT EXISTS {principal} ACCOUNT LOCK")
-                mysql(f"GRANT ALL PRIVILEGES ON `{source}`.* TO {principal}")
+            if receipt_recovery:
+                phase("freeze_recovery_snapshot")
+                frozen = run_worker("recovery_setup", source)
+                state["real_orders_checked"] = frozen["real_orders"]
+                catalog_query = command(["git", "-C", str(repo), "show",
+                                         f"{CANDIDATE}:docs/recovery/schema/catalog.sql"]).decode()
+                frozen_catalog = hashlib.sha256(mysql(catalog_query, source).encode()).hexdigest()
+                snapshot = work / "receipt-snapshot.sql"
+                with snapshot.open("wb") as output:
+                    subprocess.run([*DOCKER, "exec", "-e", "MYSQL_PWD", database_container, "mysqldump",
+                                    "--protocol=SOCKET", "--single-transaction", "--quick", "--skip-lock-tables",
+                                    "--no-tablespaces", "--hex-blob", "--set-gtid-purged=OFF", "--triggers",
+                                    "--routines", "--events", "--databases", source], stdout=output, stderr=log,
+                                   env=dict(DOCKER_ENV, MYSQL_PWD=root_secret), check=True, timeout=600)
+                frozen["fixture"].update(run_worker("discard_form", source))
+
+                phase("restore_recovery_snapshot")
+                start_database("recovered", cleanup)
+                restore(snapshot)
+                grant("upgrade", source)
+                grant("rollback", source, "SELECT")
+                grant_definers(source)
+                if hashlib.sha256(mysql(catalog_query, source).encode()).hexdigest() != frozen_catalog:
+                    raise RuntimeError("recovered_catalog_differs")
+                state["recovered_catalog_matches"] = True
+
+                phase("compare_recovered_and_rollback_balances")
+                recovered = run_worker("restored_measure", source)
+                rollback = run_worker("rollback_measure", source)
+                if recovered != frozen["projection"] or rollback != frozen["projection"]:
+                    raise RuntimeError("recovery_balances_differ")
+                state["recovered_balances_match"] = True
+                state["rollback_balances_match"] = True
+
+                phase("verify_reopened_receipts")
+                state["synthetic_order"] = run_worker("reopen", source, frozen["fixture"])
+                return {"status": "passed", "candidate": CANDIDATE, "rollback": ROLLBACK,
+                        "scope": "a9_private_recovery", **state}
 
             if receipt_audit:
                 phase("audit_receipts")
@@ -314,8 +398,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--backup", type=Path)
-    parser.add_argument("--receipt-audit", action="store_true", help="Audit the backup copy before and after the candidate upgrade")
-    parser.add_argument("--worker", choices=("clean", "upgrade", "audit"))
+    receipt_mode = parser.add_mutually_exclusive_group()
+    receipt_mode.add_argument("--receipt-audit", action="store_true", help="Audit the backup copy before and after the candidate upgrade")
+    receipt_mode.add_argument("--receipt-recovery", action="store_true", help="Verify private recovery, rollback balances and reopening")
+    parser.add_argument("--worker", choices=("clean", "upgrade", "audit", "recovery_setup", "restored_measure",
+                                            "rollback_measure", "discard_form", "reopen"))
     args = parser.parse_args()
     if args.worker:
         print(json.dumps(worker(args.worker)))
@@ -324,9 +411,9 @@ def main():
         parser.error("--repo and --backup are required")
     os.umask(0o077)
     backup = args.backup.resolve()
-    prefix = "a9-private-" if args.receipt_audit else "a8-private-"
+    prefix = "a9-private-" if args.receipt_audit or args.receipt_recovery else "a8-private-"
     with tempfile.NamedTemporaryFile(mode="w+", prefix=prefix, suffix=".log", dir=backup.parent, delete=False) as log:
-        result = stage(args.repo.resolve(), backup, log, receipt_audit=args.receipt_audit)
+        result = stage(args.repo.resolve(), backup, log, receipt_audit=args.receipt_audit, receipt_recovery=args.receipt_recovery)
     print(json.dumps(result, ensure_ascii=False))
     return int(result["status"] != "passed")
 
