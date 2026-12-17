@@ -123,6 +123,8 @@ final class CheckoutInvoices
                 JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = result.invoice_id
                 JOIN checkout_seller_invoice AS i ON i.id = delivery.invoice_id
                 JOIN checkout_draft AS d ON d.id = i.draft_id
+                JOIN checkout_seller_payment AS p ON p.invoice_id = i.id AND p.tenant_id = d.tenant_id
+                    AND p.amount_toman = d.final_price
                 WHERE d.tenant_id = ? AND d.customer_id = ? AND i.id = UNHEX(?) AND delivery.state = 'delivered'");
             $statement->execute([$tenantId, $customerId, $invoiceId]);
             $url = $statement->fetchColumn();
@@ -153,11 +155,12 @@ final class CheckoutInvoices
                 return 'conflict';
             }
 
-            $existing = $pdo->prepare('SELECT payment_id FROM checkout_seller_payment WHERE invoice_id = UNHEX(?)');
+            $existing = $pdo->prepare('SELECT tenant_id, payment_id, amount_toman FROM checkout_seller_payment WHERE invoice_id = UNHEX(?)');
             $existing->execute([$invoiceId]);
-            $recorded = $existing->fetchColumn();
+            $recorded = $existing->fetch(PDO::FETCH_ASSOC);
             if ($recorded !== false) {
-                return hash_equals($recorded, $paymentId) ? $invoice['state'] : 'conflict';
+                return (int) $recorded['tenant_id'] === $tenantId && (int) $recorded['amount_toman'] === $amount
+                    && hash_equals($recorded['payment_id'], $paymentId) ? $invoice['state'] : 'conflict';
             }
 
             $now = time();

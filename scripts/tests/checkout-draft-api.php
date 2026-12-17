@@ -388,6 +388,24 @@ try {
     verifyDraftApi($page2['next'] === null && $exportIds === $ids,
         'Paging exports all and only the owner invoices, including invoices issued in the same second');
     $request("beta&export=invoices&after=$cursor", $betaProof, 404);
+
+    // An inconsistent restored record must not act as proof for a different seller or amount.
+    $wrongInvoice = $otherInvoice['invoiceId'];
+    $wrongPayment = ['invoiceId' => $wrongInvoice, 'paymentId' => 'fixture-inconsistent', 'amountToman' => 1000];
+    $seedPayment = $pdo->prepare('INSERT INTO checkout_seller_payment
+        (tenant_id, payment_id, invoice_id, amount_toman, received_at) VALUES (?, ?, UNHEX(?), ?, ?)');
+    $seedPayment->execute([22, $wrongPayment['paymentId'], $wrongInvoice, 1000, time()]);
+    $pay('alpha', $alphaPaymentKey, $wrongPayment, 409);
+    $pay('beta', $betaPaymentKey, $wrongPayment, 404);
+    $finishDelivery($startDelivery(21, $wrongInvoice, $routes), 'not_ready');
+    $pdo->prepare('UPDATE checkout_seller_payment SET tenant_id = 21, amount_toman = 1 WHERE invoice_id = UNHEX(?)')
+        ->execute([$wrongInvoice]);
+    $pay('alpha', $alphaPaymentKey, $wrongPayment, 409);
+    $setDeliveryState->execute(['delivered', $wrongInvoice]);
+    $pdo->prepare('INSERT INTO checkout_seller_delivery_result (invoice_id, subscription_url) VALUES (UNHEX(?), ?)')
+        ->execute([$wrongInvoice, 'https://fixture.invalid/sub/unverified']);
+    $invoice = $request("alpha&invoiceId=$wrongInvoice", $alphaProof, 200);
+    verifyDraftApi(!array_key_exists('subscriptionUrl', $invoice), 'An inconsistent restored payment cannot disclose a subscription');
 } finally {
     foreach ([$provider, $server] as $process) {
         if (is_resource($process)) {

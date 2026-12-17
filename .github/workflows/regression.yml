@@ -152,6 +152,24 @@ jobs:
           printf '### Full alpha recovery rehearsal\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
           tee -a "$GITHUB_STEP_SUMMARY" < "$recovery"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
+        env:
+          YASB_TICKET_FIXTURE_DB: yasb_ticket_flow
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+          http_proxy: http://127.0.0.1:1
+          https_proxy: http://127.0.0.1:1
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: 127.0.0.1
+          no_proxy: 127.0.0.1
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_ticket_flow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          lab=$(mktemp -d "$RUNNER_TEMP/yasb-ticket.XXXXXXXX")
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/app"
+          git archive HEAD | tar -xf - -C "$lab/app"
+          php scripts/tests/fixtures/ticket-webhook-flow.php "$lab/app"
       - name: Publish the same-candidate alpha readiness decision
         run: |
           evidence="$RUNNER_TEMP/yasb-alpha-readiness.json"
