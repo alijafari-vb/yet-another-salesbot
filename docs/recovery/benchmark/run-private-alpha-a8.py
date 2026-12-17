@@ -20,12 +20,9 @@ import time
 
 CANDIDATE = "3cf2d0ac8db461c70a7766ed362cc9c88b523c52"
 MYSQL_IMAGE = "mysql@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b"
-PHP_IMAGE = "yasb-a8-php:ubuntu24.04"
-DOCKERFILE = b"""FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-    python3 php8.3-cli php8.3-fpm php8.3-mysql php8.3-curl php8.3-gd php8.3-intl php8.3-mbstring php8.3-zip \\
-    && rm -rf /var/lib/apt/lists/*
-"""
+RUNTIME_IMAGE = "ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18"
+PHP_MODULES = Path("/usr/lib/php/20230831")
+PYTHON_EXECUTABLE = "/usr/bin/python3.12"
 DOCKER = ["docker", "--host=unix:///var/run/docker.sock"]
 DOCKER_ENV = {key: value for key, value in os.environ.items()
               if key not in ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH")}
@@ -53,6 +50,37 @@ def verify_backup(path):
             raise RuntimeError("backup_checksum")
 
 
+def runtime_mounts(system_root):
+    # Mount only packaged executables and libraries. Generate PHP configuration in the capsule.
+    release = (system_root / "etc/os-release").read_text().splitlines()
+    if 'VERSION_ID="24.04"' not in release or "ID=ubuntu" not in release:
+        raise RuntimeError("expected_ubuntu_24_04_runtime")
+    paths = ("/usr/bin/php8.3", "/usr/sbin/php-fpm8.3", str(PHP_MODULES), PYTHON_EXECUTABLE,
+             "/usr/lib/python3.12", f"/usr/lib/{os.uname().machine}-linux-gnu", "/usr/share/zoneinfo")
+    mounts = []
+    for path in paths:
+        source = system_root / path.lstrip("/")
+        if not source.exists():
+            raise RuntimeError(f"missing_host_runtime:{path}")
+        mounts.extend(("--mount", f"type=bind,source={source},target={path},readonly"))
+    return mounts
+
+
+def write_php_ini(path):
+    modules = ("mysqlnd", "pdo", "xml", "ctype", "curl", "dom", "fileinfo", "gd", "iconv", "intl",
+               "mbstring", "mysqli", "pdo_mysql", "simplexml", "tokenizer", "xmlreader", "xmlwriter", "zip")
+    if not all((PHP_MODULES / f"{name}.so").is_file() for name in ("mysqlnd", "pdo", "mysqli", "pdo_mysql")):
+        raise RuntimeError("missing_host_mysql_php_modules")
+    socket_path = "/var/run/mysqld/mysqld.sock"
+    ini = ["display_errors=Off", "log_errors=On", "date.timezone=UTC",
+           f"mysqli.default_socket={socket_path}", f"pdo_mysql.default_socket={socket_path}"]
+    for name in modules:
+        extension = PHP_MODULES / f"{name}.so"
+        if extension.is_file():
+            ini.append(f"extension={extension}")
+    path.write_text("\n".join(ini) + "\n")
+
+
 def worker(role):
     with tempfile.TemporaryDirectory(prefix="yasb-a8-") as temporary:
         work = Path(temporary)
@@ -74,6 +102,8 @@ def worker(role):
         if prepared is None:
             raise RuntimeError("rebecca_webhook_transform")
         table.write_bytes(prepared)
+        php_ini = work / "php.ini"
+        write_php_ini(php_ini)
 
         # Use the same non-root worker model as Rebecca's app-specific PHP-FPM pool.
         for directory, folders, files in os.walk(work):
@@ -86,7 +116,8 @@ def worker(role):
 
         database = os.environ["YASB_BENCH_SCHEMA"]
         env = preflight.fixture_environment(database)
-        env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{role}")
+        env.update(YASB_BENCH_DB_HOST="localhost", YASB_BENCH_USER=f"yasb_a8_{role}",
+                   PHPRC=str(php_ini), PHP_INI_SCAN_DIR="")
 
         def cli(*args):
             result = subprocess.run(["php8.3", *args], cwd=root, env=env, text=True, capture_output=True, timeout=300)
@@ -112,7 +143,7 @@ def worker(role):
         return installed
 
 
-def stage(repo, backup, log):
+def stage(repo, backup, log, system_root=Path("/")):
     state = {}
     suffix = secrets.token_hex(5)
     prefix = f"yasb-a8-{suffix}"
@@ -155,10 +186,11 @@ def stage(repo, backup, log):
     def install(case, schema):
         environment = dict(DOCKER_ENV, MYSQL_PWD=app_secret, YASB_BENCH_SCHEMA=schema)
         args = ["run", "--rm", "--network", "none", "--env", "MYSQL_PWD", "--env", "YASB_BENCH_SCHEMA",
+                *host_runtime,
                 "--mount", f"source={socket_volume},target=/var/run/mysqld,readonly",
                 "--mount", f"type=bind,source={archive},target=/input/candidate.tar,readonly",
                 "--mount", f"type=bind,source={Path(__file__).resolve()},target=/input/runner.py,readonly",
-                PHP_IMAGE, "python3", "/input/runner.py", "--worker", case]
+                RUNTIME_IMAGE, PYTHON_EXECUTABLE, "/input/runner.py", "--worker", case]
         result = json.loads(command([*DOCKER, *args], env=environment))
         result["schema_checks"] = json.loads(mysql(SCHEMA_QUERY, schema))
         if result["schema_checks"] != {"refund_columns": 4, "notes": 1, "manual_sales_tables": 4,
@@ -166,20 +198,31 @@ def stage(repo, backup, log):
             raise RuntimeError("incomplete_schema")
         return result
 
-    step = "verify_backup"
+    step = None
+
+    def phase(name):
+        nonlocal step
+        step = name
+        print(f"stage={name}", file=log, flush=True)
+
     try:
+        phase("verify_backup")
         verify_backup(backup)
         with tempfile.TemporaryDirectory(prefix="yasb-a8-code-") as directory, contextlib.ExitStack() as cleanup:
             work = Path(directory)
             archive = work / "candidate.tar"
-            step = "pin_candidate"
+            phase("pin_candidate")
             with archive.open("wb") as target:
                 subprocess.run(["git", "-C", str(repo), "archive", CANDIDATE],
                                stdout=target, stderr=log, timeout=60, check=True)
 
-            step = "build_php_staging_runtime"
-            docker("build", "--tag", PHP_IMAGE, "-", input=DOCKERFILE)
-            step = "start_isolated_mysql"
+            phase("check_host_php_runtime")
+            host_runtime = runtime_mounts(system_root)
+            docker("run", "--rm", "--network", "none", *host_runtime, RUNTIME_IMAGE,
+                   PYTHON_EXECUTABLE, "-c", "import hashlib, socket, tarfile; import subprocess; "
+                   "subprocess.run(['/usr/bin/php8.3', '-n', '-v'], check=True); "
+                   "subprocess.run(['/usr/sbin/php-fpm8.3', '-n', '-v'], check=True)")
+            phase("start_isolated_mysql")
             for volume in (data_volume, socket_volume):
                 docker("volume", "create", volume)
                 cleanup.callback(delete, "volume", "rm", volume)
@@ -204,7 +247,7 @@ def stage(repo, backup, log):
             else:
                 raise RuntimeError("mysql_not_ready")
 
-            step = "restore_fixed_snapshot"
+            phase("restore_fixed_snapshot")
             restore()
             names = mysql("SELECT TABLE_SCHEMA FROM information_schema.TABLES WHERE TABLE_NAME IN ('invoice','user') "
                           "GROUP BY TABLE_SCHEMA HAVING COUNT(*)=2").splitlines()
@@ -232,14 +275,14 @@ def stage(repo, backup, log):
                 mysql(f"GRANT ALL PRIVILEGES ON `{source}`.* TO {principal}")
 
             for case, schema in (("clean", clean), ("upgrade", source)):
-                step = case
+                phase(case)
                 state[case] = install(case, schema)
             state["catalog_equal"] = state["clean"]["database"]["catalog_sha256"] == state["upgrade"]["database"]["catalog_sha256"]
             return {"status": "passed", "candidate": CANDIDATE, "scope": "isolated_rebecca_fpm_profile",
-                    "rebecca_domain_tls": "pending", **state}
+                    "php_runtime": "host_binaries_read_only", "rebecca_domain_tls": "pending", **state}
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
         print(f"{step}: {error}", file=log)
-        return {"status": "failed", "candidate": CANDIDATE, "step": step,
+        return {"status": "failed", "candidate": CANDIDATE, "step": step, "error_kind": type(error).__name__,
                 "private_log": Path(log_path).name, **state}
 
 
