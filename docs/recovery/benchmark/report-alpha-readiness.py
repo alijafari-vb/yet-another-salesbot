@@ -1,7 +1,6 @@
 """Join installation and recovery evidence for one synthetic alpha candidate."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -19,7 +18,7 @@ def fixture_catalog(rows, digest):
     return {"rows": rows, "sha256": digest}
 
 
-def summarize(candidate, installation, recovery, provenance):
+def summarize(candidate, installation, recovery, provenance, require_installed=False):
     require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", candidate), "Supply the full candidate SHA")
     require(installation["candidate"] == recovery["candidate"] == candidate, "Evidence must use the exact same candidate SHA")
     origin = installation.get("ci_run")
@@ -37,6 +36,21 @@ def summarize(candidate, installation, recovery, provenance):
                 and evidence["code"] == clean["code"], f"Installation evidence disagrees after {path}")
     database = clean["database"]
     require(database["version"] == recovery["database"], "Installation and recovery database versions disagree")
+
+    snapshot = installation.get("recovery_snapshot_sha256")
+    if require_installed or snapshot is not None or "installed_paths" in recovery:
+        require(isinstance(snapshot, str) and re.fullmatch(r"[0-9a-f]{64}", snapshot)
+                and recovery.get("snapshot_sha256") == snapshot
+                and recovery.get("restored_snapshot_sha256") == {"rollback": snapshot, "restored": snapshot},
+                "Recovery must restore the exact full installation snapshot on both paths")
+        recovered_paths = recovery.get("installed_paths", {})
+        require(recovered_paths.keys() == {"rollback", "restored"}, "Both full recovery paths must be verified")
+        expected = {"catalog_sha256": database["catalog_sha256"], "web": clean["web"],
+                    "wallet_balance": installation["fixture_wallet_balance"], "pending_webhooks": 1}
+        require(all(path == expected for path in recovered_paths.values()),
+                "Recovered catalog, panel, wallet or webhook disagrees with installation evidence")
+        require(recovery.get("post_snapshot_form_rejected") is True,
+                "Recovery must reject forms from the discarded post-snapshot state")
 
     rehearsal = recovery["candidate_recovery"]
     before, after = rehearsal["snapshot"], rehearsal["after"]
@@ -76,6 +90,7 @@ def summarize(candidate, installation, recovery, provenance):
                 "catalog": fixture_catalog(recovery["catalog"]["rows"], recovery["catalog"]["sha256"]),
                 "audit_pages": audit["pages"], "blocked_receipts": audit["blocked_total"],
                 "collected_before": before["collected"], "collected_after": after["collected"],
+                **({"installed_snapshot_sha256": snapshot} if snapshot is not None else {}),
                 "required": ["authorized_frozen_snapshot", "target_reconciliation_and_restore"],
             },
             "A10": {"target": "pending", "required": ["A8", "A9", "completed_same_sha_ci", "release_review"]},
@@ -88,9 +103,11 @@ if __name__ == "__main__":
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--installation", required=True, type=Path)
     parser.add_argument("--recovery", required=True, type=Path)
+    parser.add_argument("--require-installed-snapshot", action="store_true")
     args = parser.parse_args()
     try:
-        report = summarize(args.candidate, json.loads(args.installation.read_text()), json.loads(args.recovery.read_text()), ci_run())
+        report = summarize(args.candidate, json.loads(args.installation.read_text()), json.loads(args.recovery.read_text()),
+                           ci_run(), require_installed=args.require_installed_snapshot)
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         parser.exit(1, f"Alpha evidence rejected: {error}\n")
     print(json.dumps(report, indent=2))

@@ -14,14 +14,14 @@ recovery = json.loads((root / "yasb-receipt-recovery.json").read_text())
 candidate = installation["candidate"]
 provenance = installation.get("ci_run")
 
-report = summarize(candidate, installation, recovery, provenance)
+report = summarize(candidate, installation, recovery, provenance, require_installed=True)
 if report["decision"] != "hold" or any(reported["target"] != "pending" for reported in report["gates"].values()):
     raise RuntimeError("Synthetic evidence must leave the target gates pending")
 
 
 def rejects(install, restore, expected):
     try:
-        summarize(candidate, install, restore, provenance)
+        summarize(candidate, install, restore, provenance, require_installed=True)
     except ValueError as error:
         if expected in str(error):
             return
@@ -40,4 +40,11 @@ rejects(installation, incorrect, "apply the new receipt once")
 incorrect = deepcopy(recovery)
 incorrect["candidate_recovery"]["after"]["person_outstanding"] += 1
 rejects(installation, incorrect, "outstanding balances disagree")
-print("Alpha readiness enforced HOLD and rejected mismatched SHA, CI run, panel health, replay and balance evidence.")
+incorrect = deepcopy(recovery)
+incorrect["restored_snapshot_sha256"]["rollback"] = "0" * 64
+rejects(installation, incorrect, "exact full installation snapshot")
+incorrect = deepcopy(recovery)
+incorrect["installed_paths"]["restored"]["pending_webhooks"] = 0
+rejects(installation, incorrect, "webhook disagrees with installation evidence")
+rejects(installation, recovery | {"post_snapshot_form_rejected": False}, "discarded post-snapshot state")
+print("Alpha readiness enforced HOLD and rejected mismatched release, full-snapshot, panel, replay and balance evidence.")

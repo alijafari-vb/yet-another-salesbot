@@ -16,8 +16,8 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $action = $argv[1] ?? '';
-if (!in_array($action, ['seed', 'measure', 'after-restore'], true)) {
-    fwrite(STDERR, "Usage: php receipt-restore-fixture.php seed|measure|after-restore\n");
+if (!in_array($action, ['seed', 'seed-installed', 'measure', 'after-restore'], true)) {
+    fwrite(STDERR, "Usage: php receipt-restore-fixture.php seed|seed-installed|measure|after-restore\n");
     exit(2);
 }
 $dsn = getenv('FAOXIMA_TEST_DSN') ?: '';
@@ -62,12 +62,17 @@ $measure = static function () use ($pdo, $verify, $order, $debtor, $subscription
         'order_outstanding' => (int) $sale['amount'] - $collected, 'person_outstanding' => $outstanding];
 };
 
-if ($action === 'seed') {
-    $verify($pdo->query('SHOW TABLES')->fetchColumn() === false, 'The fixture requires an empty database.');
-    $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY,bottype VARCHAR(32),user_info TEXT)');
-    ManualSales::install($pdo);
-    PeopleSchema::install($pdo);
-    Receipts::install($pdo);
+if ($action === 'seed' || $action === 'seed-installed') {
+    if ($action === 'seed') {
+        $verify($pdo->query('SHOW TABLES')->fetchColumn() === false, 'The fixture requires an empty database.');
+        $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY,bottype VARCHAR(32),user_info TEXT)');
+        ManualSales::install($pdo);
+        PeopleSchema::install($pdo);
+        Receipts::install($pdo);
+    } else {
+        $verify(Control::generation($pdo) === null && (int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn() === 0,
+            'The installed fixture requires an empty, paused receipt ledger.');
+    }
     Control::setAccepting($pdo, true);
     $generation = Control::generation($pdo);
     $verify(is_string($generation), 'The fixture receipt writer is open.');
@@ -118,12 +123,18 @@ try {
 }
 Control::setAccepting($pdo, true);
 $fresh = Control::generation($pdo);
-$verify(is_string($fresh) && $fresh !== $old, 'Restore must issue a new generation.');
-try {
-    Receipts::receive($pdo, $order, '101', str_repeat('4', 32), 3, 40000, 'cash', 'Fixture stale form', $old);
-    throw new RuntimeException('Stale form was accepted after restore.');
-} catch (InvalidArgumentException $expected) {
-    $verify($measure()['order_revision'] === 3, 'Rejected form changed the order.');
+$later = (string) getenv('YASB_REHEARSAL_POST_SNAPSHOT_GENERATION');
+$verify($later === '' || (preg_match('/\A[a-f0-9]{32}\z/', $later) === 1 && $later !== $old),
+    'Provide a distinct generation from the discarded post-snapshot state.');
+$obsolete = $later === '' ? [$old] : [$old, $later];
+$verify(is_string($fresh) && !in_array($fresh, $obsolete, true), 'Restore must issue a new generation.');
+foreach ($obsolete as $generation) {
+    try {
+        Receipts::receive($pdo, $order, '101', str_repeat('4', 32), 3, 40000, 'cash', 'Fixture stale form', $generation);
+        throw new RuntimeException('Stale form was accepted after restore.');
+    } catch (InvalidArgumentException $expected) {
+        $verify($measure()['order_revision'] === 3, 'Rejected form changed the order.');
+    }
 }
 $submit = static fn (): bool => Receipts::receive($pdo, $order, '101', str_repeat('4', 32),
     3, 40000, 'cash', 'Fixture post-restore receipt', $fresh);

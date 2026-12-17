@@ -1,7 +1,6 @@
 """Exercise clean install, upgrade and installer replay on a disposable loopback database."""
 
 import argparse
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -13,11 +12,13 @@ import subprocess
 import tempfile
 import time
 
+from receipt_recovery import ROLLBACK, rehearse_snapshot
 from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config, run, schema
 
 
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
 FIXTURE_BALANCE = 432100
+FIXTURE_WEBHOOK = "baseline-alpha"
 LOGIN_TITLE = "ورود به پنل مدیریت"
 
 
@@ -141,11 +142,42 @@ php_admin_value[session.save_path] = {sessions}
             address.unlink(missing_ok=True)
 
 
-def preflight(repo, baseline, candidate, fpm):
+def verify_upgrade_data(database):
+    balance = mysql(f"USE {database}; SELECT Balance FROM user WHERE id='101'")
+    webhook = mysql(f"USE {database}; SELECT state, attempts, order_id FROM rialit_webhook_event WHERE event_id='{FIXTURE_WEBHOOK}'")
+    if balance != str(FIXTURE_BALANCE) or webhook != "pending\t0\talpha-fixture":
+        raise RuntimeError(f"Upgraded wallet or queued webhook changed in {database}")
+
+
+def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
+    previous = work / "rollback"
+    archive(repo, ROLLBACK, previous)
+    restored, rollback_db = f"{source}_restored", f"{source}_rollback"
+    database = installed["database"]
+    with schema(restored), schema(rollback_db):
+        recovered = rehearse_snapshot(current, previous, source, restored, rollback_db, seed_action="seed-installed")
+        paths = {}
+        for role, name, revision in (("rollback", rollback_db, previous), ("restored", restored, current)):
+            verify_upgrade_data(name)
+            environment = fixture_environment(name)
+            # Use the same read-only catalog reader as the installation report for both restored schemas.
+            evidence = json.loads(run(["php", "scripts/release-evidence.php"], cwd=current, env=environment))
+            web = fpm_login(work, revision, environment, fpm)
+            if evidence["database"] != database or web != installed["web"]:
+                raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
+            paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
+                           "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1}
+        verify_upgrade_data(source)
+
+    return {"candidate": candidate, "rollback": ROLLBACK, "ci_run": ci_run(), **recovered,
+            "installed_paths": paths}
+
+
+def preflight(repo, baseline, candidate, fpm, recovery_output=None):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a disposable loopback database with only system schemas")
     suffix = secrets.token_hex(4)
-    clean_db, upgrade_db = f"yasb_clean_{suffix}", f"yasb_upgrade_{suffix}"
+    clean_db, upgrade_db = f"yasb_clean_{suffix}", f"yasb_receipt_rehearsal_{suffix}_upgrade"
     with tempfile.TemporaryDirectory(prefix="yasb-release-") as temporary, schema(clean_db), schema(upgrade_db):
         work = Path(temporary)
         old, new = work / "baseline", work / "candidate"
@@ -155,6 +187,8 @@ def preflight(repo, baseline, candidate, fpm):
         upgrade_env = fixture_environment(upgrade_db)
         run(["php", "table.php"], cwd=old, env=upgrade_env)
         mysql(f"USE {upgrade_db}; INSERT INTO user (id,username,Balance,agent) VALUES ('101','fixture',{FIXTURE_BALANCE},'f')")
+        mysql(f"""USE {upgrade_db}; INSERT INTO rialit_webhook_event (event_id,event_type,order_id,token,payload)
+            VALUES ('{FIXTURE_WEBHOOK}','payment.paid','alpha-fixture','FixtureToken','{{}}')""")
         evidence = {}
         for path, environment in (("clean", fixture_environment(clean_db)), ("upgrade", upgrade_env), ("replay", upgrade_env)):
             report = release_cli(new, environment)
@@ -163,11 +197,16 @@ def preflight(repo, baseline, candidate, fpm):
                 raise RuntimeError(f"PHP CLI and FPM versions differed after {path}")
             if path != "clean" and report["database"] != evidence["clean"]["database"]:
                 raise RuntimeError(f"Database catalog differed after {path}")
-            if path != "clean" and mysql(f"USE {upgrade_db}; SELECT Balance FROM user WHERE id='101'") != str(FIXTURE_BALANCE):
-                raise RuntimeError(f"Wallet balance changed after {path}")
+            if path != "clean":
+                verify_upgrade_data(upgrade_db)
             evidence[path] = report
-        return {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
-                "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
+        result = {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
+                  "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
+        if recovery_output is not None:
+            recovery = recover_upgrade(repo, work, new, upgrade_db, candidate, fpm, evidence["replay"])
+            recovery_output.write_text(json.dumps(recovery, indent=2) + "\n")
+            result["recovery_snapshot_sha256"] = recovery["snapshot_sha256"]
+        return result
 
 
 if __name__ == "__main__":
@@ -176,6 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("--candidate", default="HEAD")
     parser.add_argument("--baseline", default=BASELINE)
     parser.add_argument("--php-fpm", default="php-fpm8.3")
+    parser.add_argument("--recovery-output", type=Path, help="Write full recovery evidence from the upgraded fixture")
     args = parser.parse_args()
     if os.getuid() == 0:
         parser.error("Run the PHP-FPM fixture as an unprivileged user")
@@ -185,4 +225,4 @@ if __name__ == "__main__":
     prefix = ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options"]
     baseline = run([*prefix, args.baseline + "^{commit}"]).strip()
     candidate = run([*prefix, args.candidate + "^{commit}"]).strip()
-    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm), indent=2))
+    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output), indent=2))
