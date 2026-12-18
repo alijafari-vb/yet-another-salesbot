@@ -6,6 +6,7 @@ namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
+use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
@@ -16,8 +17,6 @@ use Throwable;
 
 final class CheckoutDraft
 {
-    private const PURCHASE_KEY = 'getconfigafterpay|';
-
     public static function run(string $channelConfig, callable $connect): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
@@ -30,7 +29,7 @@ final class CheckoutDraft
         }
 
         try {
-            $channels = self::registeredChannels($channelConfig);
+            $channels = CheckoutChannels::parse($channelConfig);
             $name = $_GET['channel'] ?? null;
             if (!is_string($name) || !isset($channels[$name])) {
                 Response::notFound();
@@ -48,11 +47,15 @@ final class CheckoutDraft
             $customerId = self::authenticateCustomer($channel['botToken']);
 
             if ($method === 'GET') {
-                if (($_GET['view'] ?? null) === 'brand') {
+                if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
                     if (count($_GET) !== 2) {
                         Response::badRequest('Unexpected query fields');
                     }
-                    self::sendChannelBrand($channel);
+                    $result = $_GET['view'] === 'brand' ? CheckoutChannels::brand($channel) : CheckoutChannels::catalog($channel);
+                    if ($result === null) {
+                        Response::notFound();
+                    }
+                    Response::ok($result);
                     return;
                 }
                 if (array_key_exists('export', $_GET)) {
@@ -99,7 +102,7 @@ final class CheckoutDraft
                     Response::notFound();
                 }
                 $draft = CheckoutDrafts::open($connect(), $sellerId, $customerId, $reference,
-                    self::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time());
+                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time());
                 if ($draft === null) {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }
@@ -164,23 +167,6 @@ final class CheckoutDraft
             $body['subscriptionUrl'] = $link;
         }
         Response::ok($body);
-    }
-
-    private static function sendChannelBrand(array $channel): void
-    {
-        if (!array_key_exists('brand', $channel)) {
-            Response::notFound();
-        }
-        $brand = $channel['brand'];
-        $name = $brand['name'] ?? null;
-        $mark = $brand['mark'] ?? null;
-        $accent = $brand['accent'] ?? null;
-        if (!is_string($name) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,40}\z/u', trim($name))
-            || !is_string($mark) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,2}\z/u', trim($mark))
-            || !is_string($accent) || !preg_match('/\A#[0-9a-f]{6}\z/i', $accent)) {
-            throw new InvalidArgumentException('Invalid checkout channel brand');
-        }
-        Response::ok(['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)]);
     }
 
     private static function sendInvoiceExport(callable $connect, int $sellerId, string $customerId): void
@@ -293,45 +279,5 @@ final class CheckoutDraft
             Response::badRequest('Only a request reference and offer are accepted');
         }
         return [$reference, $offer];
-    }
-
-    private static function registeredChannels(string $config): array
-    {
-        $channels = json_decode($config, true, 8, JSON_THROW_ON_ERROR);
-        if (!is_array($channels) || $channels === []) {
-            throw new InvalidArgumentException('Checkout channels must be registered');
-        }
-        $botIds = [];
-        $registeredKeys = [];
-        foreach ($channels as $name => $channel) {
-            $sellerId = $channel['sellerId'] ?? null;
-            $token = $channel['botToken'] ?? null;
-            $offers = $channel['offers'] ?? null;
-            if (!is_string($name) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $name)
-                || !is_int($sellerId) || $sellerId <= 0 || !is_string($token)
-                || !preg_match('/\A([1-9][0-9]*):[A-Za-z0-9_-]+\z/', $token, $bot)
-                || isset($botIds[$bot[1]]) || !is_array($offers) || $offers === []) {
-                throw new InvalidArgumentException('Invalid checkout channel registration');
-            }
-            $botIds[$bot[1]] = true;
-            foreach (['paymentSigningKey', 'reportKey'] as $keyName) {
-                if (array_key_exists($keyName, $channel)) {
-                    $key = $channel[$keyName];
-                    if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
-                        throw new InvalidArgumentException('Invalid or shared checkout credential');
-                    }
-                    $registeredKeys[$key] = true;
-                }
-            }
-            foreach ($offers as $offer) {
-                $target = $offer['target'] ?? null;
-                $price = $offer['finalPrice'] ?? null;
-                if (!is_string($target) || $target === '' || strlen(self::PURCHASE_KEY . $target) > 500
-                    || !is_int($price) || $price <= 0) {
-                    throw new InvalidArgumentException('Invalid checkout offer registration');
-                }
-            }
-        }
-        return $channels;
     }
 }

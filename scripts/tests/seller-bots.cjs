@@ -1,0 +1,289 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { createHmac, randomBytes } = require('node:crypto');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { chromium, expect } = require('playwright/test');
+
+const root = path.resolve(__dirname, '../..');
+const php = process.env.FAOXIMA_TEST_PHP || 'php';
+const screenshots = process.env.YASB_SELLER_SCREENSHOTS;
+const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-seller-'));
+const customer = 710000000001;
+const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
+const freshSecret = () => randomBytes(32).toString('hex');
+const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+    brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
+        standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000 },
+        plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000 },
+    } };
+const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+    brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
+        standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 119000 },
+        plus: { target: 'beta-plus', label: 'اشتراک ۹۰ روزه', finalPrice: 279000 },
+    } };
+const channels = { alpha, beta };
+const sent = [];
+const mockBotApi = http.createServer(async (request, response) => {
+    const channel = Object.keys(channels).find(key => request.url === `/bot${channels[key].botToken}/sendMessage`);
+    if (!channel || request.method !== 'POST') return response.writeHead(404).end();
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    sent.push({ channel, message: JSON.parse(Buffer.concat(chunks).toString()) });
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true,"result":{"message_id":17}}');
+});
+
+function initData(token) {
+    const fields = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: customer, first_name: 'آزمایشی' }) };
+    const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+    fields.hash = createHmac('sha256', secret).update(`auth_date=${fields.auth_date}\nuser=${fields.user}`).digest('hex');
+    return new URLSearchParams(fields).toString();
+}
+
+function launchUrl(url, proof) {
+    return `${url}#${new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0',
+        tgWebAppThemeParams: JSON.stringify({ bg_color: '#1b1b1d' }) })}`;
+}
+
+async function startFixture(env, router = 'scripts/tests/fixtures/seller-bots.php') {
+    const server = spawn(php, ['-S', '127.0.0.1:0', '-t', root, router],
+        { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
+    const origin = await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.once('exit', () => reject(new Error('Seller PHP fixture exited')));
+        let output = '';
+        server.stderr.on('data', chunk => {
+            output = (output + chunk).slice(-4096);
+            const address = output.match(/http:\/\/127\.0\.0\.1:[0-9]+/);
+            if (address) resolve(address[0]);
+        });
+    });
+    return { server, origin };
+}
+
+async function runPhp(args, env, expected = 0) {
+    const child = spawn(php, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    assert.equal((await once(child, 'close'))[0], expected, stderr);
+    return stdout;
+}
+
+async function inViewport(page, width) {
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    assert.equal((await page.viewportSize()).width, width);
+}
+
+async function setHostTheme(page, light) {
+    await page.evaluate(bg => window.Telegram.WebView.receiveEvent('theme_changed', { theme_params: { bg_color: bg } }),
+        light ? '#eef2f8' : '#1b1b1d');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', light ? 'light' : 'dark');
+}
+
+(async () => {
+    mockBotApi.listen(0, '127.0.0.1');
+    await once(mockBotApi, 'listening');
+    let browser, server, provider;
+    try {
+        assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
+        const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
+            FAOXIMA_SELLER_BOT_FIXTURE_API: `http://127.0.0.1:${mockBotApi.address().port}`, YASB_SELLER_FIXTURE_PATH: lab };
+        await runPhp(['scripts/tests/fixtures/seller-bots.php', 'setup'], env);
+        let origin;
+        ({ server, origin } = await startFixture(env));
+        const hook = (channel, secret, update = idempotentUpdate) => fetch(`${origin}/api/seller-bot.php?channel=${channel}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': secret }, body: JSON.stringify(update),
+        });
+        assert.equal((await hook('alpha', beta.webhookSecret)).status, 401);
+        assert.equal((await hook('beta', alpha.webhookSecret)).status, 401);
+        assert.equal((await hook('alpha', alpha.webhookSecret, { ...idempotentUpdate, message: {
+            ...idempotentUpdate.message, chat: { id: -10, type: 'group' },
+        } })).status, 200);
+        assert.deepEqual(sent, []);
+        for (const [channel, config] of Object.entries(channels)) {
+            assert.equal((await hook(channel, config.webhookSecret)).status, 200);
+            assert.equal((await hook(channel, config.webhookSecret)).status, 200);
+        }
+        assert.deepEqual(sent.map(({ channel }) => channel), ['alpha', 'beta']);
+        for (const [index, [channel, config]] of Object.entries(channels).entries()) {
+            assert.equal(sent[index].message.chat_id, customer);
+            assert.match(sent[index].message.text, new RegExp(config.brand.name));
+            const link = new URL(sent[index].message.reply_markup.inline_keyboard[0][0].web_app.url);
+            assert.equal(link.pathname + link.search, `/app/seller.php?channel=${channel}`);
+        }
+
+        browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN || undefined, args: ['--no-proxy-server'] });
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+        await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on('pageerror', error => pageErrors.push(error.message));
+        if (screenshots) fs.mkdirSync(screenshots, { recursive: true });
+        const capture = async name => {
+            if (screenshots) await page.screenshot({ path: path.join(screenshots, `${name}.png`), fullPage: true, animations: 'disabled' });
+        };
+        const invoiceIds = [];
+        for (const [index, [channel, config]] of Object.entries(channels).entries()) {
+            const link = new URL(sent[index].message.reply_markup.inline_keyboard[0][0].web_app.url);
+            const width = index === 0 ? 390 : 360;
+            await page.setViewportSize({ width, height: 844 });
+            await page.goto(launchUrl(origin + link.pathname + link.search, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
+            await expect(page.locator('.brand-mark')).toHaveText(config.brand.mark);
+            assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent')), config.brand.accent);
+            await page.setViewportSize({ width: 320, height: 700 });
+            await inViewport(page, 320);
+            await page.setViewportSize({ width, height: 844 });
+            await inViewport(page, width);
+            await setHostTheme(page, false);
+            await capture(`${channel}-mobile-dark`);
+            await setHostTheme(page, true);
+            await page.keyboard.press('Tab');
+            await expect(page.getByRole('button', { name: 'خرید اشتراک' })).toBeFocused();
+            await capture(`${channel}-mobile-light`);
+            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
+            await page.getByRole('button', { name: 'خرید اشتراک' }).click();
+            await page.evaluate(({ channel, customer }) =>
+                sessionStorage.setItem(`checkout.request.${channel}.${customer}.standard`, 'shared-purchase'), { channel, customer });
+            if (index === 0) {
+                const lostResponse = async route => {
+                    const body = route.request().postDataJSON();
+                    if (route.request().method() !== 'POST' || !body?.draftId) return route.fallback();
+                    assert.equal((await route.fetch()).status(), 200);
+                    await route.abort();
+                    await page.unroute('**/api/checkout-draft.php?*', lostResponse);
+                };
+                await page.route('**/api/checkout-draft.php?*', lostResponse);
+                await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+                await expect(page.getByRole('status')).toContainText('دوباره تلاش کنید');
+                await capture('alpha-retry-mobile');
+            }
+            await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
+            await expect(page.getByText('در انتظار پرداخت', { exact: true })).toBeVisible();
+            const invoiceId = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
+            assert.match(invoiceId, /^[0-9a-f]{32}$/);
+            invoiceIds.push(invoiceId);
+            if (channel === 'beta') await capture('beta-order-mobile');
+            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await expect(page.getByText(invoiceId, { exact: true })).toBeVisible();
+            if (index !== 0) await expect(page.getByText(invoiceIds[0], { exact: true })).toHaveCount(0);
+        }
+        assert.notEqual(invoiceIds[0], invoiceIds[1]);
+        for (const [index, [name, config]] of Object.entries(channels).entries()) {
+            const headers = { 'X-Telegram-Init-Data': initData(config.botToken) };
+            const invoice = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&invoiceId=${invoiceIds[index]}`, { headers });
+            assert.equal(invoice.status, 200);
+            assert.equal((await invoice.json()).obj.finalPrice, config.offers.standard.finalPrice);
+            const other = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&invoiceId=${invoiceIds[1 - index]}`, { headers });
+            assert.equal(other.status, 404);
+            const crossedCursor = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&export=invoices&after=${invoiceIds[1 - index]}`, { headers });
+            assert.equal(crossedCursor.status, 404);
+            const payment = JSON.stringify({ invoiceId: invoiceIds[index], paymentId: 'fixture-confirmation', amountToman: config.offers.standard.finalPrice });
+            const signature = createHmac('sha256', Buffer.from(config.paymentSigningKey, 'hex')).update(`yasb.checkout.payment.v1\n${name}\n${payment}`).digest('hex');
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const paid = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&event=payment`, { method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Checkout-Payment-Signature': signature }, body: payment });
+                assert.equal(paid.status, 200);
+                assert.equal((await paid.json()).obj.status, 'ready_for_delivery');
+            }
+        }
+
+        const providerState = path.join(lab, 'rebecca.json');
+        const empty = { accounts: {}, creates: 0, readUnavailable: false };
+        fs.writeFileSync(providerState, JSON.stringify({ alpha: empty, beta: empty }));
+        fs.writeFileSync(`${providerState}.release`, '');
+        const providerFixture = await startFixture({ ...env, FAOXIMA_MARZBAN_FIXTURE_STATE: providerState },
+            'scripts/tests/fixtures/checkout-rebecca.php');
+        provider = providerFixture.server;
+        await runPhp(['scripts/tests/fixtures/seller-bots.php', 'panels', providerFixture.origin], env);
+        fs.mkdirSync(path.join(lab, 'scripts'));
+        const worker = path.join(lab, 'scripts/checkout-delivery.php');
+        fs.copyFileSync(path.join(root, 'scripts/checkout-delivery.php'), worker);
+        const workerEnv = { ...env, FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify({
+            21: { 'alpha-standard': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 30, dataLimitBytes: 10737418240 } },
+            22: { 'beta-standard': { driver: 'rebecca', panelCode: 'beta', rebeccaAdminId: 52, serviceId: 72, durationDays: 30, dataLimitBytes: 21474836480 } },
+        }) };
+        assert.deepEqual(JSON.parse(await runPhp([worker, '21', invoiceIds[1]], workerEnv, 3)), { status: 'not_found' });
+        assert.deepEqual(JSON.parse(await runPhp([worker, '21', invoiceIds[0]], workerEnv, 3)), { status: 'retry' });
+        for (const [index, [name, config]] of Object.entries(channels).entries()) {
+            for (let attempt = 0; attempt < 2; attempt++) {
+                assert.deepEqual(JSON.parse(await runPhp([worker, String(config.sellerId), invoiceIds[index]], workerEnv)), { status: 'delivered' });
+            }
+            const state = JSON.parse(fs.readFileSync(providerState, 'utf8'))[name];
+            assert.deepEqual(Object.keys(state.accounts), [invoiceIds[index]]);
+            assert.equal(state.creates, 1);
+            assert.equal(state.accounts[invoiceIds[index]].admin_id, 51 + index);
+            assert.equal(state.accounts[invoiceIds[index]].service_id, 71 + index);
+            await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}`, initData(config.botToken)));
+            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.getByRole('button', { name: /آمادهٔ استفاده/ }).click();
+            await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toHaveValue(`${providerFixture.origin}/${name}/sub/${invoiceIds[index]}`);
+            if (index === 1) {
+                await page.setViewportSize({ width: 1024, height: 800 });
+                await inViewport(page, 1024);
+                await capture('beta-delivered-desktop');
+            }
+        }
+        const snapshot = JSON.parse(await runPhp(['scripts/tests/fixtures/seller-bots.php', 'snapshot'], env));
+        assert.equal(snapshot.payments, 2);
+        assert.equal(snapshot.botUpdates, 2);
+        assert.deepEqual(snapshot.invoices.map(row => [Number(row.tenant_id), String(row.customer_id), row.request_reference,
+            row.operation_key, Number(row.final_price), row.state, row.invoiceId]), [
+            [21, String(customer), 'shared-purchase', 'getconfigafterpay|alpha-standard', 89000, 'delivered', invoiceIds[0]],
+            [22, String(customer), 'shared-purchase', 'getconfigafterpay|beta-standard', 119000, 'delivered', invoiceIds[1]],
+        ]);
+        await page.goto(launchUrl(`${origin}/app/seller.php?channel=alpha`, initData(alpha.botToken)));
+        await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
+        await page.goto(launchUrl(`${origin}/app/seller.php?channel=beta`, initData(beta.botToken)));
+        await expect(page.getByRole('heading', { name: beta.brand.name })).toBeVisible();
+        await page.goBack();
+        await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
+        await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+        await expect(page.getByText(invoiceIds[0], { exact: true })).toBeVisible();
+        await expect(page.getByText(invoiceIds[1], { exact: true })).toHaveCount(0);
+
+        const rotatedAlpha = { ...alpha, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret() };
+        const fixtureConfig = path.join(lab, 'channels.json');
+        fs.writeFileSync(fixtureConfig, JSON.stringify({ alpha: rotatedAlpha, beta }));
+        assert.equal((await hook('alpha', alpha.webhookSecret)).status, 401);
+        assert.equal((await hook('alpha', rotatedAlpha.webhookSecret)).status, 200);
+        assert.equal(sent.length, 2);
+        const brandUrl = `${origin}/api/checkout-draft.php?channel=alpha&view=brand`;
+        const getBrand = config => fetch(brandUrl, { headers: { 'X-Telegram-Init-Data': initData(config.botToken) } });
+        assert.equal((await getBrand(alpha)).status, 401);
+        assert.deepEqual((await (await getBrand(rotatedAlpha)).json()).obj, alpha.brand);
+        fs.writeFileSync(fixtureConfig, JSON.stringify({ alpha: { ...rotatedAlpha, brand: undefined }, beta }));
+        assert.equal((await getBrand(rotatedAlpha)).status, 404);
+        fs.writeFileSync(fixtureConfig, JSON.stringify({ alpha: { ...rotatedAlpha, brand: { ...alpha.brand, accent: 'invalid' } }, beta }));
+        assert.equal((await getBrand(rotatedAlpha)).status, 503);
+        await page.goto(launchUrl(`${origin}/app/seller.php?channel=alpha`, initData(rotatedAlpha.botToken)));
+        await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: beta.brand.name })).toHaveCount(0);
+        const denied = page.waitForResponse(response => response.url().includes('view=brand') && response.status() === 401);
+        await page.goto(launchUrl(`${origin}/app/seller.php?channel=alpha`, initData(beta.botToken)));
+        await denied;
+        await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
+        await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toHaveCount(0);
+        assert.deepEqual(pageErrors, []);
+        console.log('Seller bots: two scoped webhooks, replay and rotation, RTL light/dark shops, dropped response recovery, two paid invoices and two Rebecca-owned deliveries passed.');
+    } finally {
+        await browser?.close();
+        for (const child of [server, provider]) {
+            if (child && child.exitCode === null) {
+                const exited = once(child, 'exit');
+                child.kill();
+                await exited;
+            }
+        }
+        mockBotApi.close();
+        fs.rmSync(lab, { recursive: true, force: true });
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });

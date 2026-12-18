@@ -4,12 +4,12 @@
 
 | ID | قدیم / main | V1 و شاهد | الگوی مقایسه | تصمیم، نسخه، معیار خروج |
 | --- | --- | --- | --- | --- |
-| A01 | `botsaz` و `vpnbot/` مسیر قدیمی | `BotRegistryRepository` و `plat-027-bot-registry` بنیاد | Shop `main.py` بات و DB نماینده | بازطراحی 2.2 بعد A06. دو بات با update ID برابر هرکدام دقیقاً یک اثر، اثبات اختیار و ابطال امن توکن. |
+| A01 | `botsaz` و `vpnbot/` مسیر قدیمی | `BotRegistryRepository` و `plat-027-bot-registry` بنیاد | Shop `main.py` بات و DB نماینده | بازطراحی 2.2 بعد A06. دو بات با update ID برابر هرکدام یک اثر، رد اعتبار متقاطع و چرخش توکن در R0.73 با Bot API محلی آزموده شدند. ثبت و مدیریت عملیاتی بات و ابطال در محیط مقصد معیار جداگانه دارند. [شاهد](screens/r0.73/README.md) |
 | A02 | درخواست/اعتبار نماینده در پنل اصلی | overview و inventory محدود `plat-018`/`plat-027` | Shop پنل، Amo shop/staff scope | بهبود 2.2. داشبورد فروش، کاتالوگ، اشتراک و تیکت فقط tenant مجاز. |
-| A03 | Mini App اصلی | Mini App و برند قدیمی گسترش یافته؛ نماینده مستقل مجهول | Shop `/api/reseller/overview` | بازطراحی 2.2. auth به همان bot/tenant و خرید با قیمت مشترک. |
+| A03 | Mini App اصلی | Mini App و برند قدیمی گسترش یافته؛ نماینده مستقل مجهول | Shop `/api/reseller/overview` | بازطراحی 2.2. احراز همان بات، قیمت همان فروشنده و گردش تا دریافت لینک ربکا در R0.73 آزموده شد. [شاهد](screens/r0.73/README.md) |
 | A04 | checkout تلگرام و Mini App | `standalone-preview.js` و fixture store | Shop استقلال عمومی نماینده مجهول، Amo Store API | بازطراحی 2.3. تست خرید/پرداخت/تحویل کامل دو فروشگاه و دامنه مستقل. |
-| A05 | ظاهر و منو در `panel/appearance.php` و `keyboard.php` | `LegacyBrandPresentation` و `BrandHandler` | Shop `web_store/customize.py` | بهبود 2.2. اثبات دامنه، preview، rollback و اختلاف خروجی دو tenant. |
-| A06 | scopeهای موردی مدیر/کاربر | `StoreContext` و `ScopeRef`؛ isolation همه داده اثبات نشده | Amo scopes، Shop DB جدا | بازطراحی 2.1 پس از کلید tenant در 2.0. آزمون A/B منفی برای DB/cache/export/job. |
+| A05 | ظاهر و منو در `panel/appearance.php` و `keyboard.php` | `LegacyBrandPresentation` و `BrandHandler` | Shop `web_store/customize.py` | بهبود 2.2. نام، نشان، رنگ و اختلاف دو فروشنده در R0.73 آزموده شدند. اثبات دامنه، پیش‌نمایش و بازگشت برند جداگانه سنجیده می‌شوند. [شاهد](screens/r0.73/README.md) |
+| A06 | scopeهای موردی مدیر/کاربر | `StoreContext` و `ScopeRef`؛ isolation همه داده اثبات نشده | Amo scopes، Shop DB جدا | بازطراحی 2.1 پس از کلید tenant در 2.0. آزمون A/B برای DB/cache/export/job در R0.67 و لینک مستقیم و گزارش فاکتور از دو بات در R0.73. این شواهد به گردش checkout محدودند. [شاهد](CHECKOUT-DRAFTS.md) |
 | A07 | stock و ضریب گروه/نماینده | staged inventory `plat-038`/`plat-039` | Shop `db/resellers.py` | بهبود 2.2. رزرو اتمیک پول/حجم/محصول، دو درخواست آخرین ظرفیت. |
 | A08 | `affiliates` و گزارش دعوت | شواهد تجاری محدود، قرارداد و تسویه نماینده مجهول | Amo agency routes؛ Shop commission | بازطراحی 2.2. فروشنده رسمی و تسویه مصوب، refund پورسانت و dedupe. |
 | A09 | `Wallet/Balance/ResellerCredit.php` | مدل پایه و تست موجود؛ سیاست کامل نامعلوم | Shop credit reseller API | بهبود 2.2. سقف و رزرو اتمیک، aging/سررسید و ثبت اصلاح. |

@@ -217,6 +217,8 @@ jobs:
 
   miniapp:
     runs-on: ubuntu-latest
+    services:
+      mariadb: *mariadb-fixture
     steps:
       - uses: actions/checkout@v5
         with:
@@ -227,12 +229,22 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
+          extensions: *php-test-extensions
           coverage: none
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/tests/miniapp-subscriptions.cjs
       - run: node scripts/tests/miniapp-identity.cjs
       - run: node scripts/tests/customer-identity-browser.cjs
+      - name: Exercise two seller bots through the Mini App and Rebecca
+        env:
+          MYSQL_PWD: ci-local-password
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_rehearsal;charset=utf8mb4
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_rehearsal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          node scripts/tests/seller-bots.cjs
       - name: Rehearse customer identity on the candidate TLS gateway
         timeout-minutes: 5
         run: bash scripts/tests/customer-identity-gateway.sh

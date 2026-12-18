@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Faoxima\Orders\Checkout;
+
+use InvalidArgumentException;
+
+final class CheckoutChannels
+{
+    public const PURCHASE_KEY = 'getconfigafterpay|';
+
+    public static function parse(string $config): array
+    {
+        $channels = json_decode($config, true, 8, JSON_THROW_ON_ERROR);
+        if (!is_array($channels) || $channels === []) {
+            throw new InvalidArgumentException('Checkout channels must be registered');
+        }
+        $botIds = [];
+        $registeredKeys = [];
+        foreach ($channels as $name => $channel) {
+            $sellerId = $channel['sellerId'] ?? null;
+            $token = $channel['botToken'] ?? null;
+            $offers = $channel['offers'] ?? null;
+            if (!is_string($name) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $name)
+                || !is_int($sellerId) || $sellerId <= 0 || !is_string($token)
+                || !preg_match('/\A([1-9][0-9]*):[A-Za-z0-9_-]+\z/', $token, $bot)
+                || isset($botIds[$bot[1]]) || !is_array($offers) || $offers === []) {
+                throw new InvalidArgumentException('Invalid checkout channel registration');
+            }
+            $botIds[$bot[1]] = true;
+            foreach (['paymentSigningKey', 'reportKey', 'webhookSecret'] as $keyName) {
+                if (array_key_exists($keyName, $channel)) {
+                    $key = $channel[$keyName];
+                    if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
+                        throw new InvalidArgumentException('Invalid or shared checkout credential');
+                    }
+                    $registeredKeys[$key] = true;
+                }
+            }
+            foreach ($offers as $offer) {
+                $target = $offer['target'] ?? null;
+                $price = $offer['finalPrice'] ?? null;
+                if (!is_string($target) || $target === '' || strlen(self::PURCHASE_KEY . $target) > 500
+                    || !is_int($price) || $price <= 0) {
+                    throw new InvalidArgumentException('Invalid checkout offer registration');
+                }
+            }
+        }
+        return $channels;
+    }
+
+    public static function brand(array $channel): ?array
+    {
+        if (!array_key_exists('brand', $channel)) {
+            return null;
+        }
+        $brand = $channel['brand'];
+        $name = $brand['name'] ?? null;
+        $mark = $brand['mark'] ?? null;
+        $accent = $brand['accent'] ?? null;
+        if (!is_string($name) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,40}\z/u', trim($name))
+            || !is_string($mark) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,2}\z/u', trim($mark))
+            || !is_string($accent) || !preg_match('/\A#[0-9a-f]{6}\z/i', $accent)) {
+            throw new InvalidArgumentException('Invalid checkout channel brand');
+        }
+        return ['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)];
+    }
+
+    public static function catalog(array $channel): array
+    {
+        $offers = [];
+        foreach ($channel['offers'] as $name => $offer) {
+            $label = $offer['label'] ?? null;
+            if ($label === null) {
+                continue;
+            }
+            if (!is_string($label) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,60}\z/u', trim($label))) {
+                throw new InvalidArgumentException('Invalid storefront offer label');
+            }
+            $offers[] = ['offer' => (string) $name, 'label' => trim($label), 'finalPrice' => $offer['finalPrice']];
+        }
+        return $offers;
+    }
+}

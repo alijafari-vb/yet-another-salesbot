@@ -68,6 +68,7 @@ final class Planner
                 if (Schedules::rx_cron_claim_job_occurrence($pdo, $key, $due)) {
                     $runtimeState[$key] = $due;
                     $pdo->exec("DELETE FROM processed_updates WHERE processed_at < UNIX_TIMESTAMP(NOW() - INTERVAL 1 DAY)");
+                    $pdo->exec("DELETE FROM seller_bot_updates WHERE received_at < UNIX_TIMESTAMP(NOW() - INTERVAL 2 DAY)");
                 }
             } catch (Throwable $e) {
             }
