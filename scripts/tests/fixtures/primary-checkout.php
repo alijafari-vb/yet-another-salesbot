@@ -134,7 +134,7 @@ PHP);
         if ($client === $browser) {
             // The local PHP ingress emulates TLS. Check the cookie's policy, then forward it over loopback.
             curl_setopt($client, CURLOPT_HEADERFUNCTION, static function (CurlHandle $client, string $line) use (&$sessionCookie): int {
-                if (preg_match('/\ASet-Cookie: (yasb_storefront_web=[^;\r\n]+).*/i', $line, $match)
+                if (preg_match('/\ASet-Cookie: (__Host-yasb_storefront_[0-9a-f]{32}=[^;\r\n]+).*/i', $line, $match)
                     && stripos($line, '; secure') !== false && stripos($line, '; HttpOnly') !== false
                     && stripos($line, '; SameSite=Strict') !== false) {
                     $sessionCookie = $match[1];

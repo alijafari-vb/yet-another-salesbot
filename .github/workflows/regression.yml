@@ -275,7 +275,7 @@ jobs:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_storefront;charset=utf8mb4
         run: |
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
-          export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
+          export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_storefront CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           node scripts/tests/storefront-p0.cjs
       - name: Exercise Worker and bidirectional VPS checkout and notifications

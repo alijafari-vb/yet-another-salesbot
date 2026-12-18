@@ -9,7 +9,8 @@ use RuntimeException;
 /** Local, seller-scoped browser sessions issued from a trusted web gateway. */
 final class StorefrontSession
 {
-    public const COOKIE = 'yasb_storefront_web';
+    private const COOKIE_PREFIX = '__Host-yasb_storefront_';
+    private const COOKIE_ATTRIBUTES = ['path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict'];
     private const LIFETIME = 3600;
 
     public static function authorize(string $origin, string $issuer, string $channel, int $seller): string
@@ -23,6 +24,8 @@ final class StorefrontSession
             Response::badRequest('A valid web session action is required');
         }
 
+        $scope = [$origin, $issuer, $channel, $seller];
+        $cookie = self::COOKIE_PREFIX . substr(hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR)), 0, 32);
         if ($action === 'start') {
             // An authenticated gateway supplies FastCGI parameters. HTTP headers do not participate.
             $subject = $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] ?? null;
@@ -30,39 +33,52 @@ final class StorefrontSession
                 || ($_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] ?? null) !== (string) $seller) {
                 Response::unauthorized('A verified web login is required for this seller');
             }
-            self::open();
+            self::open($cookie);
+            if ($_SESSION !== [] && ($_SESSION['scope'] ?? null) !== $scope) {
+                // Starting a login must never rotate a session belonging to another storefront.
+                if (!session_abort()) {
+                    throw new RuntimeException('Storefront session could not be released');
+                }
+                session_id('');
+                unset($_COOKIE[$cookie]);
+                self::open($cookie);
+            }
             if (!session_regenerate_id(true)) {
                 throw new RuntimeException('Storefront session rotation failed');
             }
-            $_SESSION = ['seller' => $seller, 'channel' => $channel, 'issuer' => $issuer, 'expires' => time() + self::LIFETIME,
+            $_SESSION = ['scope' => $scope, 'expires' => time() + self::LIFETIME,
                 'customer' => 'web:' . hash('sha256', json_encode([$issuer, $seller, $subject], JSON_THROW_ON_ERROR))];
-            session_write_close();
+            if (!session_write_close()) {
+                throw new RuntimeException('Storefront session could not be saved');
+            }
             Response::ok(['authenticated' => true]);
         }
 
-        if (!isset($_COOKIE[self::COOKIE])) {
+        if (!isset($_COOKIE[$cookie])) {
             Response::unauthorized('A storefront browser session is required');
         }
-        self::open();
+        self::open($cookie);
         $session = $_SESSION;
-        if (($session['seller'] ?? null) !== $seller || ($session['channel'] ?? null) !== $channel
-            || ($session['issuer'] ?? null) !== $issuer || ($session['expires'] ?? 0) <= time() || !is_string($session['customer'] ?? null)) {
+        if (($session['scope'] ?? null) !== $scope || ($session['expires'] ?? 0) <= time()
+            || !is_string($session['customer'] ?? null)) {
             session_write_close();
             Response::unauthorized('A storefront browser session is required');
         }
         if ($action === 'end') {
             $_SESSION = [];
-            session_destroy();
-            setcookie(self::COOKIE, '', ['expires' => 1, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict']);
+            if (!session_destroy()) {
+                throw new RuntimeException('Storefront session revocation failed');
+            }
+            setcookie($cookie, '', ['expires' => 1] + self::COOKIE_ATTRIBUTES);
             Response::ok(['authenticated' => false]);
         }
         session_write_close();
         return $session['customer'];
     }
 
-    private static function open(): void
+    private static function open(string $cookie): void
     {
-        session_name(self::COOKIE);
+        session_name($cookie);
         if (!session_start(['use_strict_mode' => 1, 'use_only_cookies' => 1, 'cookie_path' => '/',
             'cookie_domain' => '', 'cookie_httponly' => 1, 'cookie_secure' => 1, 'cookie_samesite' => 'Strict'])) {
             throw new RuntimeException('Storefront browser session unavailable');
