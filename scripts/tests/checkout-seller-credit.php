@@ -360,3 +360,6 @@ $journal = SellerCredit::journal($pdo, 24);
 checkCredit($journal['totalDebitToman'] === '24000000000000000000' && $journal['totalCreditToman'] === '24000000000000000000'
     && $journal['journalReceivableToman'] === '0' && $journal['reconciled'], 'Journal totals exceeded integer precision');
 echo "Wholesale journal passed: two isolated sellers, balanced capture/settlement/refund documents, zero unexplained differences, detected injected discrepancies, exact large totals.\n";
+
+require __DIR__ . '/fixtures/seller-period-journal.php';
+exerciseSellerPeriodJournal($pdo, $driver);

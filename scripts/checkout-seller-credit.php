@@ -6,6 +6,7 @@ use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutRefunds;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerPeriodJournal;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -27,6 +28,7 @@ if (!match ($action) {
     'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
     'statement' => $argc === 3,
+    'reconcile' => $argc === 4,
     'journal' => $argc === 3 || ($argc === 5 && match ($argv[3]) {
         'capture' => preg_match('/\A[0-9a-f]{32}\z/', $argv[4]),
         'settlement', 'refund' => preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[4]),
@@ -38,7 +40,8 @@ if (!match ($action) {
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n"
-        . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n");
+        . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n"
+        . "       php scripts/checkout-seller-credit.php reconcile <channel> <statement.json>\n");
     exit(2);
 }
 
@@ -56,6 +59,20 @@ try {
     require dirname(__DIR__) . '/config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+
+    if ($action === 'reconcile') {
+        $json = is_file($argv[3]) ? @file_get_contents($argv[3]) : false;
+        if ($json === false) {
+            throw new InvalidArgumentException('journal_statement_unreadable');
+        }
+        $statement = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+        if (!is_array($statement)) {
+            throw new InvalidArgumentException('invalid_journal_statement');
+        }
+        $report = SellerPeriodJournal::reconcile($pdo, $seller, $statement);
+        echo json_encode($report, JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit($report['reconciled'] ? 0 : 3);
     }
 
     if ($action === 'journal') {
@@ -92,6 +109,13 @@ try {
 } catch (SellerCreditConflict $error) {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);
     exit(3);
+} catch (InvalidArgumentException | JsonException $error) {
+    if ($action !== 'reconcile') {
+        fwrite(STDERR, "Checkout seller credit is unavailable.\n");
+        exit(1);
+    }
+    fwrite(STDERR, ($error instanceof JsonException ? 'invalid_journal_statement_json' : $error->getMessage()) . PHP_EOL);
+    exit(2);
 } catch (Throwable) {
     fwrite(STDERR, "Checkout seller credit is unavailable.\n");
     exit(1);

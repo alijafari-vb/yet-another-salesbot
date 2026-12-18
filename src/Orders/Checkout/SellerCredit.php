@@ -12,12 +12,6 @@ use PDO;
 /** Wholesale receivables for a checkout seller, independent of the customer wallet. */
 final class SellerCredit
 {
-    private const JOURNAL_ACCOUNTS = [
-        'capture' => ['seller_receivable', 'wholesale_sales'],
-        'settlement' => ['settlement_clearing', 'seller_receivable'],
-        'refund' => ['wholesale_returns', 'seller_receivable'],
-    ];
-
     public static function schema(): array
     {
         return [
@@ -126,9 +120,9 @@ final class SellerCredit
         return [
             'unit' => 'whole_toman',
             'postingsByKind' => [
-                'capture' => self::journalLines('capture', (string) $row['captured']),
-                'settlement' => self::journalLines('settlement', (string) $row['settled']),
-                'refund' => self::journalLines('refund', (string) $row['reversed']),
+                'capture' => SellerPeriodJournal::lines('capture', (string) $row['captured']),
+                'settlement' => SellerPeriodJournal::lines('settlement', (string) $row['settled']),
+                'refund' => SellerPeriodJournal::lines('refund', (string) $row['reversed']),
             ],
             'totalDebitToman' => (string) $row['turnover'],
             'totalCreditToman' => (string) $row['turnover'],
@@ -166,16 +160,7 @@ final class SellerCredit
             'reference' => $reference,
             'invoiceId' => $row['invoice'],
             'recordedAt' => (int) $row['recorded_at'],
-            'lines' => self::journalLines($kind, (string) $row['amount_toman']),
-        ];
-    }
-
-    private static function journalLines(string $kind, string $amount): array
-    {
-        [$debit, $credit] = self::JOURNAL_ACCOUNTS[$kind];
-        return [
-            ['account' => $debit, 'side' => 'debit', 'amountToman' => $amount],
-            ['account' => $credit, 'side' => 'credit', 'amountToman' => $amount],
+            'lines' => SellerPeriodJournal::lines($kind, (string) $row['amount_toman']),
         ];
     }
 
