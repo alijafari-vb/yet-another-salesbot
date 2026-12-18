@@ -8,19 +8,21 @@ const feedback = document.querySelector('#seller-feedback');
 const brandHeader = document.querySelector('#seller-brand');
 const nav = document.querySelector('.seller-nav');
 const telegram = window.Telegram?.WebApp;
+const web = shell.dataset.client === 'web';
 const statusLabels = {
     awaiting_payment: 'در انتظار پرداخت',
     ready_for_delivery: 'پرداخت ثبت شد، در انتظار تحویل',
     delivering: 'در حال تحویل',
     delivered: 'آمادهٔ استفاده',
     expired: 'منقضی شده',
+    review_required: 'تمدید در حال بررسی است',
 };
 let offers = [];
 let selected = 'shop';
 let busy = false;
 
 function renderTheme() {
-    applyMode(telegram.colorScheme);
+    applyMode(web ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : telegram.colorScheme);
 }
 
 function applySellerAccent(accent) {
@@ -53,11 +55,13 @@ function focusHeading() {
 }
 
 async function request(fields = {}, body) {
-    const url = new URL('../api/checkout-draft.php', location.href);
+    const url = new URL(web ? '../api/storefront.php' : '../api/checkout-draft.php', location.href);
     url.search = new URLSearchParams({ channel, ...fields });
+    const headers = { 'X-YASB-Checkout-Version': '1' };
+    if (body) headers['Content-Type'] = 'application/json';
+    if (!web) headers['X-Telegram-Init-Data'] = telegram.initData;
     const response = await fetch(url, {
-        method: body ? 'POST' : 'GET', cache: 'no-store',
-        headers: { 'X-Telegram-Init-Data': telegram.initData, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        method: body ? 'POST' : 'GET', cache: 'no-store', credentials: 'same-origin', headers,
         body: body && JSON.stringify(body),
     });
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
@@ -85,17 +89,23 @@ function refundLabel(refund) {
 function invoiceDetails(invoice, created = false) {
     const url = invoice.subscriptionUrl;
     const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
+    const renewal = invoice.renewalOffer;
+    const status = invoice.renewalOf && invoice.status === 'delivered' ? 'تمدید انجام شد' : statusLabels[invoice.status];
     content.innerHTML = `<article class="card seller-order" data-invoice-id="${escapeHtml(invoice.invoiceId)}">
         <div class="card-body">
             <h2>${created ? 'سفارش ثبت شد' : 'جزئیات سفارش'}</h2>
-            <p>${invoice.refund ? 'اشتراک تحویل شده است' : (statusLabels[invoice.status] ?? 'نیازمند بررسی')}</p>
+            <p>${invoice.refund ? 'اشتراک تحویل شده است' : (status ?? 'نیازمند بررسی')}</p>
             ${invoice.refund ? `<dl class="seller-refund">
                 <dt>مبلغ سفارش</dt><dd>${fmtPrice(invoice.finalPrice)}</dd>
                 <dt>${refundLabel(invoice.refund)}</dt><dd>${fmtPrice(invoice.refund.amountToman)}</dd>
             </dl>` : `<p><strong>${fmtPrice(invoice.finalPrice)}</strong></p>`}
+            ${invoice.paymentInstructions ? `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>` : ''}
             <p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
+            ${renewal ? `<button type="button" class="btn btn-secondary"
+                data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
+                تمدید ${Number(renewal.durationDays).toLocaleString('fa-IR')} روزه · ${fmtPrice(renewal.finalPrice)}</button>` : ''}
             <button type="button" class="btn btn-secondary" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
         </div></article>`;
 }
@@ -105,7 +115,8 @@ async function orders(after) {
     select('orders');
     content.innerHTML = `<h2>سفارش‌های من</h2>${result.invoices.length ? `<div class="seller-list">${result.invoices.map(invoice => `
         <button type="button" class="plan" data-invoice="${escapeHtml(invoice.invoiceId)}">
-            <span class="plan-info"><span class="plan-title">${invoice.refund ? refundLabel(invoice.refund) : (statusLabels[invoice.status] ?? 'نیازمند بررسی')}</span>
+            <span class="plan-info"><span class="plan-title">${invoice.refund ? refundLabel(invoice.refund) : (invoice.renewalOf && invoice.status === 'delivered'
+                    ? 'تمدید انجام شد' : (statusLabels[invoice.status] ?? 'نیازمند بررسی'))}</span>
                 <bdi class="seller-order-id muted">${escapeHtml(invoice.invoiceId)}</bdi></span>
             <span class="plan-price"><span class="amt">${fmtPrice(invoice.finalPrice)}</span></span>
         </button>`).join('')}</div>` : '<p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>'}
@@ -113,9 +124,10 @@ async function orders(after) {
 }
 
 const pendingReferences = new Map();
-function remember(offer) {
-    const user = telegram.initDataUnsafe?.user?.id ?? '';
-    const key = `checkout.request.${channel}.${user}.${offer}`;
+function remember(offer, renewalOf) {
+    const user = telegram?.initDataUnsafe?.user?.id ?? 'web';
+    const purchaseKey = `checkout.request.${channel}.${user}.${offer}`;
+    const key = renewalOf ? `${purchaseKey}.${renewalOf}` : purchaseKey;
     let cached = pendingReferences.get(key);
     try { cached = sessionStorage.getItem(key) || cached; } catch (_) { }
     const reference = cached || crypto.randomUUID();
@@ -129,11 +141,10 @@ function forget(key) {
     try { sessionStorage.removeItem(key); } catch (_) { }
 }
 
-async function checkout(index) {
-    const { offer, finalPrice } = offers[index];
-    const [key, requestReference] = remember(offer);
+async function checkout({ offer, finalPrice }, renewalOf) {
+    const [key, requestReference] = remember(offer, renewalOf);
     try {
-        const draft = await request({}, { requestReference, offer });
+        const draft = await request({}, { requestReference, offer, ...(renewalOf ? { renewalOf } : {}) });
         if (draft.finalPrice !== finalPrice) throw Object.assign(new Error('Checkout price changed'), { status: 409 });
         const invoice = await request({}, { draftId: draft.draftId });
         forget(key);
@@ -141,7 +152,7 @@ async function checkout(index) {
     } catch (error) {
         if ([404, 409].includes(error.status)) {
             forget(key);
-            if (error.status === 409) {
+            if (error.status === 409 && !renewalOf) {
                 try {
                     offers = await request({ view: 'offers' });
                     shop();
@@ -156,15 +167,19 @@ async function checkout(index) {
 shell.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button || busy) return;
-    const { section, offer, invoice, after, retry, copyLink } = button.dataset;
+    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice } = button.dataset;
     if (retry !== undefined) return boot();
     signal();
     lock(true);
     let focus = false;
     try {
-        if (section === 'shop') shop();
+        if (session) {
+            await request({ session }, {});
+            await boot();
+        } else if (section === 'shop') shop();
         else if (section === 'orders' || after) await orders(after);
-        else if (offer !== undefined) await checkout(Number(offer));
+        else if (offer !== undefined) await checkout(offers[Number(offer)]);
+        else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
         else if (copyLink !== undefined) {
             const input = content.querySelector('.seller-link');
@@ -179,9 +194,16 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined;
     } catch (error) {
-        signal(error.status === 401 ? 'نشست به پایان رسیده است. فروشگاه را دوباره از ربات باز کنید.'
-            : error.status === 409 ? 'شرایط اشتراک تغییر کرده است. قیمت را بررسی کنید و دوباره تلاش کنید.'
-                : 'ارتباط با فروشگاه برقرار نشد. دوباره تلاش کنید.');
+        if (web && error.status === 401 && !session) {
+            await boot();
+        } else if (error.status === 409 && renew) {
+            signal('یک تمدید باز دارید. وضعیت آن را در سفارش‌های من بررسی کنید.');
+        } else {
+            signal(error.status === 401 ? (web ? 'ورود تأیید نشد. دوباره وارد فروشگاه شوید.'
+                : 'نشست به پایان رسیده است. فروشگاه را دوباره از ربات باز کنید.')
+                : error.status === 409 ? 'شرایط اشتراک تغییر کرده است. قیمت را بررسی کنید و دوباره تلاش کنید.'
+                    : 'ارتباط با فروشگاه برقرار نشد. دوباره تلاش کنید.');
+        }
     } finally {
         lock(false);
         if (focus) focusHeading();
@@ -196,9 +218,11 @@ async function boot() {
     signal();
     lock(true);
     try {
-        if (!telegram?.initData) throw Object.assign(new Error('Telegram session required'), { status: 401 });
-        telegram.ready();
-        telegram.expand();
+        if (!web) {
+            if (!telegram?.initData) throw Object.assign(new Error('Telegram session required'), { status: 401 });
+            telegram.ready();
+            telegram.expand();
+        }
         renderTheme();
         const [brand, catalog] = await Promise.all([request({ view: 'brand' }), request({ view: 'offers' })]);
         offers = catalog;
@@ -210,9 +234,17 @@ async function boot() {
         nav.hidden = false;
         shop();
     } catch (error) {
+        if (web && error.status === 401) {
+            content.innerHTML = `<article class="card seller-order"><div class="card-body">
+                <h2>فروشگاه اشتراک</h2>
+                <p class="muted">برای خرید یا دیدن سفارش‌ها وارد حساب خود شوید.</p>
+                <button type="button" class="btn btn-primary" data-session="start">ورود به فروشگاه</button>
+            </div></article>`;
+            return;
+        }
         const reopen = [401, 403, 404].includes(error.status);
         content.innerHTML = `<h2>فروشگاه در دسترس نیست</h2>
-            <p class="muted">${reopen ? 'فروشگاه را از ربات همان فروشنده باز کنید.' : 'دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.'}</p>
+            <p class="muted">${reopen && !web ? 'فروشگاه را از ربات همان فروشنده باز کنید.' : 'دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.'}</p>
             ${reopen ? '' : '<button type="button" class="btn btn-secondary mt-md" data-retry>تلاش دوباره</button>'}`;
     } finally {
         lock(false);

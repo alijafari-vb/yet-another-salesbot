@@ -9,8 +9,10 @@ use Faoxima\Api\Runtime\AppShell;
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
 $channel = $_GET['channel'] ?? '';
+$web = defined('YASB_STOREFRONT_WEB');
 if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
-    || !getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) || !getenv('FAOXIMA_SELLER_MINIAPP_URL', true)) {
+    || !getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true)
+    || !getenv($web ? 'FAOXIMA_STOREFRONT_WEB_ORIGIN' : 'FAOXIMA_SELLER_MINIAPP_URL', true)) {
     http_response_code(404);
     exit;
 }
@@ -25,11 +27,13 @@ $asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . Ap
     <title>فروشگاه اشتراک</title>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/css/seller-store.css') ?>">
+    <?php if (!$web): ?>
     <script src="<?= $asset('js/telegram-web-app.js') ?>"></script>
+    <?php endif; ?>
     <script type="module" src="<?= $asset('assets/v1.3.5/seller-store.js') ?>"></script>
 </head>
 <body>
-    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>">
+    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>">
         <header class="home-header home-header-v2" id="seller-brand" hidden>
             <div class="home-header-main">
                 <div class="home-identity">
@@ -38,6 +42,7 @@ $asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . Ap
                         <div class="home-brand-copy"><h1 class="brand-title"></h1><small>فروشگاه اشتراک</small></div>
                     </div>
                 </div>
+                <?php if ($web): ?><button type="button" class="btn btn-secondary seller-logout" data-session="end">خروج</button><?php endif; ?>
             </div>
         </header>
         <nav class="seller-nav" aria-label="فروشگاه" hidden>

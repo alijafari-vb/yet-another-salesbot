@@ -36,7 +36,7 @@ if ($path === '/api/v2/users' && $method === 'POST') {
         file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
         $respond(409, ['detail' => 'User username already exists']);
     }
-    $state[$seller]['accounts'][$name] = $service + ['admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
+    $state[$seller]['accounts'][$name] = $service + ['id' => 1000 * $adminId + $state[$seller]['creates'], 'admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
     $state[$seller]['readUnavailable'] = $seller === 'alpha';
     file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
     if ($seller === 'alpha') {
@@ -46,6 +46,28 @@ if ($path === '/api/v2/users' && $method === 'POST') {
         $respond(503, ['detail' => 'Fixture response lost after provisioning']);
     }
     $respond(200, $state[$seller]['accounts'][$name]);
+}
+if ($method === 'GET' && $path === '/api/users') {
+    $name = $_GET['username'] ?? null;
+    $account = is_string($name) ? ($state[$seller]['accounts'][$name] ?? null) : null;
+    $respond(200, ['users' => $account === null ? [] : [$account]]);
+}
+if ($method === 'PUT' && preg_match('~\A/api/v2/users/([0-9a-f]{32})\z~', $path, $userRoute)) {
+    $account = $state[$seller]['accounts'][$userRoute[1]] ?? null;
+    if ($account === null) {
+        $respond(404, ['detail' => 'User not found']);
+    }
+    $change = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
+    if (array_keys($change) !== ['expire'] || !is_int($change['expire']) || $change['expire'] <= $account['expire']) {
+        $respond(409, ['detail' => 'Unexpected renewal']);
+    }
+    $account['expire'] = $change['expire'];
+    $state[$seller]['accounts'][$userRoute[1]] = $account;
+    $state[$seller]['renewals'] = ($state[$seller]['renewals'] ?? 0) + 1;
+    $loseReply = $state[$seller]['loseRenewalReply'] ?? false;
+    $state[$seller]['readUnavailable'] = $loseReply;
+    file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
+    $respond($loseReply ? 503 : 200, $loseReply ? ['detail' => 'Fixture response lost after renewal'] : $account);
 }
 if ($method === 'GET' && preg_match('~\A/api/user/([0-9a-f]{32})\z~', $path, $userRoute)) {
     if ($state[$seller]['readUnavailable']) {

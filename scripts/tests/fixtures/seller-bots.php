@@ -65,13 +65,22 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $_SERVER['HTTPS'] = 'on';
 putenv('FAOXIMA_SELLER_MINIAPP_URL=https://seller-fixture.example.test/app/seller.php');
 $lab = getenv('YASB_SELLER_FIXTURE_PATH');
+$login = $_SERVER['HTTP_X_FIXTURE_WEB_LOGIN'] ?? '';
+$fixtureKey = getenv('YASB_STOREFRONT_FIXTURE_KEY');
+if ($fixtureKey && hash_equals('alpha:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
+} elseif ($fixtureKey && hash_equals('beta:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '22';
+}
 if (is_file($lab . '/channels.json')) {
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . file_get_contents($lab . '/channels.json'));
 }
 if (is_file($lab . '/routes.json')) {
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
 }
-if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/payment/forapp.php'], true)) {
+if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/payment/forapp.php'], true)) {
     if (!is_dir($lab . '/api')) {
         mkdir($lab . '/api', 0700);
         mkdir($lab . '/payment', 0700);

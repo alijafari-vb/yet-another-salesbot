@@ -57,6 +57,7 @@ final class CheckoutInvoices
             ) ENGINE=InnoDB',
             ...SellerCredit::schema(),
             CheckoutRefunds::schema(),
+            CheckoutRenewals::schema(),
         ];
     }
 
@@ -72,8 +73,8 @@ final class CheckoutInvoices
             if ($existing !== false || $draft === null) {
                 return $existing ?: null;
             }
-            [$operation] = Checkout::keyParts($draft['operation_key']);
-            if ($operation !== 'getconfigafterpay') {
+            [$operation, $target] = Checkout::keyParts($draft['operation_key']);
+            if (!in_array($operation, ['getconfigafterpay', 'getextenduser'], true)) {
                 return null;
             }
 
@@ -81,6 +82,9 @@ final class CheckoutInvoices
             $pdo->prepare('INSERT INTO checkout_seller_invoice (id, draft_id, issued_at) VALUES (UNHEX(?), ?, ?)')
                 ->execute([$id, $draftId, $now]);
             $pdo->prepare('INSERT INTO checkout_seller_delivery (invoice_id) VALUES (UNHEX(?))')->execute([$id]);
+            if ($operation === 'getextenduser') {
+                CheckoutRenewals::attach($pdo, $tenantId, $customerId, $id, $target, $now);
+            }
             $wholesale = $draft['wholesale_toman'];
             SellerCredit::reserve($pdo, $tenantId, $id, $wholesale === null ? null : (int) $wholesale, $now);
 

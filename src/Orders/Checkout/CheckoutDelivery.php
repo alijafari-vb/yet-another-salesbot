@@ -60,7 +60,7 @@ final class CheckoutDelivery
             ORDER BY (lease.invoice_id IS NOT NULL), lease.expires_at, p.received_at, i.id LIMIT 5");
         $select->execute([$sellerId, time()]);
         $results = ['selected' => 0, 'delivered' => 0, 'retry' => 0, 'busy' => 0,
-            'superseded' => 0, 'not_ready' => 0, 'not_found' => 0];
+            'superseded' => 0, 'not_ready' => 0, 'not_found' => 0, 'review_required' => 0];
         foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $invoiceId) {
             $results['selected']++;
             $result = self::process($pdo, $sellerId, $invoiceId, $driver, self::RETRY_DELAY_SECONDS);
@@ -87,10 +87,12 @@ final class CheckoutDelivery
             } else {
                 $driver->deliver($sellerId, $claim['customer'], $claim['target'], 'checkout-' . $invoiceId);
             }
+        } catch (CheckoutRenewalReview) {
+            return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], 'review_required', null, 0);
         } catch (Throwable) {
-            return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], false, null, $retryDelay);
+            return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], 'ready_for_delivery', null, $retryDelay);
         }
-        return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], true, $link, 0);
+        return self::finish($pdo, $sellerId, $invoiceId, $claim['token'], 'delivered', $link, 0);
     }
 
     private static function claim(PDO $pdo, int $sellerId, string $invoiceId): array
@@ -103,11 +105,11 @@ final class CheckoutDelivery
             if ($job['state'] === 'delivered') {
                 return ['status' => 'delivered'];
             }
-            if ($job['paid'] === null || !in_array($job['state'], ['ready_for_delivery', 'delivering'], true)) {
+            if ($job['paid'] === null || !in_array($job['state'], ['ready_for_delivery', 'delivering', 'review_required'], true)) {
                 return ['status' => 'not_ready'];
             }
             [$operation, $target] = Checkout::keyParts($job['operation_key']);
-            if ($operation !== 'getconfigafterpay' || $target === '') {
+            if (!in_array($operation, ['getconfigafterpay', 'getextenduser'], true) || $target === '') {
                 return ['status' => 'not_ready'];
             }
 
@@ -126,9 +128,9 @@ final class CheckoutDelivery
         });
     }
 
-    private static function finish(PDO $pdo, int $sellerId, string $invoiceId, string $token, bool $delivered, ?string $link, int $retryDelay): string
+    private static function finish(PDO $pdo, int $sellerId, string $invoiceId, string $token, string $state, ?string $link, int $retryDelay): string
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($sellerId, $invoiceId, $token, $delivered, $link, $retryDelay): string {
+        return Store::tx($pdo, static function (PDO $pdo) use ($sellerId, $invoiceId, $token, $state, $link, $retryDelay): string {
             $job = self::lockJob($pdo, $sellerId, $invoiceId);
             if ($job === null || $job['state'] !== 'delivering') {
                 return 'superseded';
@@ -148,12 +150,11 @@ final class CheckoutDelivery
                 $pdo->prepare('INSERT INTO checkout_seller_delivery_result (invoice_id, subscription_url) VALUES (UNHEX(?), ?)')
                     ->execute([$invoiceId, $link]);
             }
-            if ($delivered && $job['wholesale_toman'] !== null) {
+            if ($state === 'delivered' && $job['wholesale_toman'] !== null) {
                 SellerCredit::capture($pdo, $sellerId, $invoiceId, time());
             }
-            $state = $delivered ? 'delivered' : 'ready_for_delivery';
             $pdo->prepare('UPDATE checkout_seller_delivery SET state = ? WHERE invoice_id = UNHEX(?)')->execute([$state, $invoiceId]);
-            return $delivered ? 'delivered' : 'retry';
+            return $state === 'ready_for_delivery' ? 'retry' : $state;
         });
     }
 

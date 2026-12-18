@@ -10,6 +10,9 @@
 .seller-store .home-brand-avatar { flex: 0 0 auto; }
 .seller-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-block-end: 20px; }
 .seller-nav .btn { min-height: 48px; color: var(--text); background: var(--surface-2); }
+.seller-store[data-client="web"] .home-header-main > .home-identity { flex: 1 1 auto; margin-inline-start: 0; }
+.seller-store .seller-logout { flex: 0 0 auto; order: 2; padding-inline: 12px; }
+.seller-payment { white-space: pre-line; overflow-wrap: anywhere; }
 .seller-nav [aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
 .seller-store :is(button, a):focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 3px; }
 [data-theme="light"] .seller-store :is(button, a):focus-visible { outline-color: var(--accent-ink); }

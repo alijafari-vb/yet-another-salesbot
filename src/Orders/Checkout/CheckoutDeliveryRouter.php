@@ -83,17 +83,32 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
 
     public function deliverWithLink(int $sellerId, string $customerId, string $target, string $idempotencyKey): string
     {
-        $plan = $this->routes[$sellerId][$target] ?? null;
-        if ($plan === null || !preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
+        if (!preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
             throw new RuntimeException('Delivery destination is not registered for this seller');
         }
-        $read = $this->pdo->prepare('SELECT d.delivery_terms, intent.invoice_id AS bound
+        $read = $this->pdo->prepare('SELECT d.delivery_terms, d.operation_key, intent.invoice_id AS bound
             FROM checkout_seller_invoice AS i JOIN checkout_draft AS d ON d.id = i.draft_id
             LEFT JOIN checkout_seller_delivery_intent AS intent ON intent.invoice_id = i.id
-            WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.operation_key = ?');
-        $read->execute([$invoice[1], $sellerId, CheckoutChannels::PURCHASE_KEY . $target]);
+            WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.customer_id = ?');
+        $read->execute([$invoice[1], $sellerId, $customerId]);
         $purchase = $read->fetch(PDO::FETCH_ASSOC);
-        if (!$purchase || ($purchase['delivery_terms'] === null && $purchase['bound'] === null)) {
+        if (($purchase['operation_key'] ?? '') === CheckoutRenewals::KEY . $target) {
+            $source = CheckoutRenewals::source($this->pdo, $sellerId, $customerId, $target);
+            if ($source === null) {
+                throw new CheckoutRenewalReview('The owned subscription could not be verified');
+            }
+            $originalTarget = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+            $planned = $this->routes[$sellerId][$originalTarget] ?? [];
+            $sold = json_decode($purchase['delivery_terms'] ?? 'null', true, 6, JSON_THROW_ON_ERROR);
+            if (!is_array($sold) || ($sold['driver'] ?? null) !== 'rebecca' || ($planned['driver'] ?? null) !== 'rebecca'
+                || $planned['panelCode'] !== $sold['panelCode'] || $planned['rebeccaAdminId'] !== $sold['rebeccaAdminId']) {
+                throw new CheckoutRenewalReview('The purchased seller connection is unavailable');
+            }
+            return $this->rebecca->renew($sellerId, $customerId, $invoice[1], $target, $source, $sold);
+        }
+        $plan = $this->routes[$sellerId][$target] ?? null;
+        if ($plan === null || ($purchase['operation_key'] ?? '') !== CheckoutChannels::PURCHASE_KEY . $target
+            || ($purchase['delivery_terms'] === null && $purchase['bound'] === null)) {
             throw new RuntimeException('The purchased delivery terms require review');
         }
         if ($purchase['delivery_terms'] !== null) {

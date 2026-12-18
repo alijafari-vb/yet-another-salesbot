@@ -22,16 +22,11 @@ final class RebeccaCheckoutDelivery
         $adminId = $plan['rebeccaAdminId'];
         $serviceId = $plan['serviceId'];
         $bytes = $plan['dataLimitBytes'];
-        $binding = hash('sha256', json_encode(['rebecca', $sellerId, $customerId, $target, $username, $panel['code_panel'],
-            $endpoint, $adminId, $serviceId, $bytes, $plan['durationDays']], JSON_THROW_ON_ERROR));
+        $binding = self::binding($sellerId, $customerId, $target, $username, $panel, $plan);
         $expires = CheckoutDeliveryIntent::bind($this->pdo, $username, $binding, $plan['durationDays']);
         $note = 'yasb-checkout:' . $binding;
+        self::assertAdmin($config, $adminId);
 
-        $admin = self::request($config, 'GET', '/api/admin');
-        if ($admin['status'] !== 200 || ($admin['data']['id'] ?? null) !== $adminId
-            || ($admin['data']['role'] ?? '') !== 'reseller' || ($admin['data']['status'] ?? '') !== 'active') {
-            throw new RuntimeException('The Rebecca key does not identify the registered seller account');
-        }
         $path = '/api/user/' . $username;
         $existing = self::request($config, 'GET', $path);
         if ($existing['status'] === 404 && ($existing['data']['detail'] ?? '') === 'User not found' && $expires > time()) {
@@ -49,7 +44,95 @@ final class RebeccaCheckoutDelivery
             || ($remote['note'] ?? '') !== $note || ($remote['data_limit_reset_strategy'] ?? '') !== 'no_reset') {
             throw new RuntimeException('The Rebecca subscription could not be verified');
         }
+        if (($plan['renewalEnabled'] ?? false) === true) {
+            CheckoutDeliveryIntent::bindProvider($this->pdo, $username, self::providerUserId($config, $username, $adminId));
+        }
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
+    }
+
+    public function renew(int $sellerId, string $customerId, string $invoice, string $username, array $source, array $plan): string
+    {
+        $adminId = $plan['rebeccaAdminId'];
+        $panel = $this->panel($plan['panelCode'], $sellerId, $adminId);
+        $config = ['panel' => $panel, 'api_key' => $panel['api_key']];
+        $binding = self::binding($sellerId, $customerId, substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY)),
+            $username, $panel, $plan);
+        if (!hash_equals($source['binding'], $binding)) {
+            throw new CheckoutRenewalReview('The purchased provider binding changed');
+        }
+
+        self::assertAdmin($config, $adminId);
+        $expectedId = (int) $source['provider_user_id'];
+        $remote = self::renewableAccount($config, $username, $expectedId, $plan, $binding);
+        $intent = CheckoutRenewals::intent($this->pdo, $invoice, $username, $remote['expire'], $plan['durationDays']);
+        $target = (int) $intent['target_expire'];
+        if ($remote['expire'] !== $target) {
+            if ($remote['expire'] !== (int) $intent['before_expire'] || $intent['write_started_at'] !== null) {
+                throw new CheckoutRenewalReview('The earlier renewal write requires reconciliation');
+            }
+            if (!CheckoutRenewals::claimWrite($this->pdo, $invoice)) {
+                throw new RuntimeException('Another worker owns the renewal write');
+            }
+            // Persist the attempt first. Never send another mutation if the first outcome is unknown.
+            self::request($config, 'PUT', '/api/v2/users/' . rawurlencode($username), ['expire' => $target]);
+            $remote = self::renewableAccount($config, $username, $expectedId, $plan, $binding);
+            if ($remote['expire'] !== $target) {
+                throw new CheckoutRenewalReview('The renewal result does not match the recorded target');
+            }
+        }
+        $endpoint = $panel['url_panel'];
+        return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
+    }
+
+    private static function renewableAccount(array $config, string $username, int $expectedId, array $plan, string $binding): array
+    {
+        $read = self::request($config, 'GET', '/api/user/' . rawurlencode($username));
+        if ($read['status'] === 404) {
+            throw new CheckoutRenewalReview('The purchased account is missing');
+        }
+        if ($read['status'] !== 200) {
+            throw new RuntimeException('Rebecca read-back is temporarily unavailable');
+        }
+        $remote = $read['data'];
+        $adminId = $plan['rebeccaAdminId'];
+        if (($remote['username'] ?? null) !== $username || ($remote['admin_id'] ?? null) !== $adminId
+            || ($remote['service_id'] ?? null) !== $plan['serviceId'] || ($remote['note'] ?? null) !== 'yasb-checkout:' . $binding
+            || !in_array($remote['status'] ?? null, ['active', 'expired'], true)
+            || !is_int($remote['expire'] ?? null) || $remote['expire'] <= 0
+            || self::providerUserId($config, $username, $adminId) !== $expectedId) {
+            throw new CheckoutRenewalReview('The purchased provider account could not be verified');
+        }
+        return $remote;
+    }
+
+    private static function providerUserId(array $config, string $username, int $adminId): int
+    {
+        $result = self::request($config, 'GET', '/api/users?username=' . rawurlencode($username) . '&limit=2&links=false');
+        if ($result['status'] !== 200 || !is_array($result['data']['users'] ?? null)) {
+            throw new RuntimeException('The Rebecca account ID is temporarily unavailable');
+        }
+        $users = $result['data']['users'];
+        $user = $users[0] ?? [];
+        if (count($users) !== 1 || ($user['username'] ?? null) !== $username
+            || ($user['admin_id'] ?? null) !== $adminId || !is_int($user['id'] ?? null) || $user['id'] <= 0) {
+            throw new CheckoutRenewalReview('The Rebecca account ID could not be verified');
+        }
+        return $user['id'];
+    }
+
+    private static function assertAdmin(array $config, int $adminId): void
+    {
+        $admin = self::request($config, 'GET', '/api/admin');
+        if ($admin['status'] !== 200 || ($admin['data']['id'] ?? null) !== $adminId
+            || ($admin['data']['role'] ?? '') !== 'reseller' || ($admin['data']['status'] ?? '') !== 'active') {
+            throw new RuntimeException('The Rebecca key does not identify the registered seller account');
+        }
+    }
+
+    private static function binding(int $seller, string $customer, string $target, string $username, array $panel, array $plan): string
+    {
+        return hash('sha256', json_encode(['rebecca', $seller, $customer, $target, $username, $panel['code_panel'],
+            $panel['url_panel'], $plan['rebeccaAdminId'], $plan['serviceId'], $plan['dataLimitBytes'], $plan['durationDays']], JSON_THROW_ON_ERROR));
     }
 
     private function panel(string $code, int $seller, int $adminId): array

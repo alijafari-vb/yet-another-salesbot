@@ -15,8 +15,20 @@ final class CheckoutDeliveryIntent
             invoice_id BINARY(16) PRIMARY KEY,
             binding BINARY(32) NOT NULL,
             service_expires_at BIGINT UNSIGNED NOT NULL,
+            provider_user_id BIGINT UNSIGNED NULL,
             CONSTRAINT fk_seller_delivery_intent FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
         ) ENGINE=InnoDB';
+    }
+
+    public static function bindProvider(PDO $pdo, string $invoice, int $providerId): void
+    {
+        $pdo->prepare('UPDATE checkout_seller_delivery_intent SET provider_user_id = ?
+            WHERE invoice_id = UNHEX(?) AND provider_user_id IS NULL')->execute([$providerId, $invoice]);
+        $read = $pdo->prepare('SELECT provider_user_id FROM checkout_seller_delivery_intent WHERE invoice_id = UNHEX(?)');
+        $read->execute([$invoice]);
+        if ((int) $read->fetchColumn() !== $providerId) {
+            throw new RuntimeException('The checkout provider account changed after delivery began');
+        }
     }
 
     public static function bind(PDO $pdo, string $invoice, string $binding, int $days): int

@@ -30,6 +30,11 @@ final class CheckoutChannels
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             $botIds[$bot[1]] = true;
+            if (array_key_exists('paymentInstructions', $channel)
+                && (!is_string($channel['paymentInstructions']) || trim($channel['paymentInstructions']) === ''
+                    || strlen($channel['paymentInstructions']) > 1200 || !isset($channel['forappKey']))) {
+                throw new InvalidArgumentException('Invalid storefront payment instructions');
+            }
             foreach (['paymentSigningKey', 'reportKey', 'webhookSecret', 'forappKey'] as $keyName) {
                 if (array_key_exists($keyName, $channel)) {
                     $key = $channel[$keyName];
@@ -54,6 +59,14 @@ final class CheckoutChannels
                     || !is_int($price) || $price <= 0
                     || (array_key_exists('wholesalePrice', $offer) && (!is_int($offer['wholesalePrice']) || $offer['wholesalePrice'] <= 0))) {
                     throw new InvalidArgumentException('Invalid checkout offer registration');
+                }
+                if (array_key_exists('renewalPrice', $offer) || array_key_exists('renewalWholesalePrice', $offer)) {
+                    $renewal = $offer['renewalPrice'] ?? null;
+                    $wholesale = $offer['renewalWholesalePrice'] ?? null;
+                    if (!is_int($renewal) || $renewal <= 0
+                        || (($wholesale !== null || isset($offer['wholesalePrice'])) && (!is_int($wholesale) || $wholesale <= 0))) {
+                        throw new InvalidArgumentException('Invalid checkout renewal pricing');
+                    }
                 }
             }
         }

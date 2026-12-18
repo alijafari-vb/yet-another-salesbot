@@ -11,16 +11,19 @@ use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use DomainException;
 use InvalidArgumentException;
 use JsonException;
+use PDO;
 use RuntimeException;
 use Throwable;
 
 final class CheckoutDraft
 {
-    public static function run(string $channelConfig, callable $connect): void
+    public static function run(string $channelConfig, callable $connect, ?callable $webCustomer = null): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -46,8 +49,14 @@ final class CheckoutDraft
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
+            header('X-YASB-Checkout-Version: 1');
+            if (($_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] ?? '1') !== '1') {
+                Response::badRequest('Unsupported checkout contract version');
+            }
             $sellerId = $channel['sellerId'];
-            $customerId = self::authenticateCustomer($channel['botToken']);
+            $customerId = $webCustomer === null
+                ? self::authenticateCustomer($channel['botToken'])
+                : $webCustomer($name, $channel);
 
             if ($method === 'GET') {
                 if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
@@ -74,7 +83,9 @@ final class CheckoutDraft
                     $invoice = CheckoutInvoices::find($pdo, $sellerId, $customerId, $invoiceId);
                     $link = ($invoice['state'] ?? null) === 'delivered'
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $customerId, $invoiceId) : null;
-                    self::sendInvoice($invoice, $link);
+                    $renewal = $invoice !== null && $invoice['state'] === 'delivered'
+                        ? self::renewalOffer($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
+                    self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
                     return;
                 }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -96,22 +107,40 @@ final class CheckoutDraft
                         || ($id = filter_var($draftId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
                         Response::badRequest('Only a draft ID is accepted');
                     }
-                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time()));
+                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time()),
+                        $channel['paymentInstructions'] ?? null);
                     return;
                 }
-                [$reference, $offerName] = self::quoteRequest($payload);
+                [$reference, $offerName, $source] = self::quoteRequest($payload);
                 $offer = $channel['offers'][$offerName] ?? null;
                 if ($offer === null) {
                     Response::notFound();
                 }
-                $routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true);
-                $terms = $routes ? CheckoutDeliveryRouter::plan($routes, $sellerId, $offer['target']) : null;
-                if ($terms === null) {
-                    Response::fail(503, 'Delivery is unavailable for this offer');
+                $pdo = $connect();
+                if ($source !== null) {
+                    $renewal = self::renewalOffer($pdo, $sellerId, $customerId, $source, $channel);
+                    if ($renewal === null || $renewal['summary']['offer'] !== $offerName) {
+                        Response::notFound();
+                    }
+                    $terms = $renewal['plan'];
+                    $operationKey = CheckoutRenewals::KEY . $source;
+                    $price = $offer['renewalPrice'];
+                    $wholesale = $offer['renewalWholesalePrice'] ?? null;
+                } else {
+                    $routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true);
+                    $terms = $routes ? CheckoutDeliveryRouter::plan($routes, $sellerId, $offer['target']) : null;
+                    if ($terms === null) {
+                        Response::fail(503, 'Delivery is unavailable for this offer');
+                    }
+                    if ($terms['driver'] === 'rebecca' && isset($offer['renewalPrice'])) {
+                        $terms['renewalEnabled'] = true;
+                    }
+                    $operationKey = CheckoutChannels::PURCHASE_KEY . $offer['target'];
+                    $price = $offer['finalPrice'];
+                    $wholesale = $offer['wholesalePrice'] ?? null;
                 }
-                $draft = CheckoutDrafts::open($connect(), $sellerId, $customerId, $reference,
-                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms,
-                    $channel['forappAccount'] ?? null, $offer['wholesalePrice'] ?? null);
+                $draft = CheckoutDrafts::open($pdo, $sellerId, $customerId, $reference, $operationKey, $price, time(), $terms,
+                    $channel['forappAccount'] ?? null, $wholesale);
                 if ($draft === null) {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }
@@ -119,6 +148,8 @@ final class CheckoutDraft
 
             Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
                 'expiresAt' => (int) $draft['expires_at']]);
+        } catch (DomainException $error) {
+            Response::fail(409, 'Renewal unavailable for this subscription');
         } catch (SellerCreditConflict $error) {
             Response::fail(503, 'Seller credit is unavailable for this invoice', ['reason' => $error->getMessage()]);
         } catch (Throwable $error) {
@@ -168,12 +199,18 @@ final class CheckoutDraft
         Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
     }
 
-    private static function sendInvoice(?array $invoice, ?string $link = null): void
+    private static function sendInvoice(?array $invoice, ?string $payment, ?string $link = null, ?array $renewal = null): void
     {
         if ($invoice === null) {
             Response::notFound();
         }
         $body = self::invoiceSummary($invoice, time());
+        if ($body['status'] === 'awaiting_payment' && $payment !== null) {
+            $body['paymentInstructions'] = $payment;
+        }
+        if ($renewal !== null) {
+            $body['renewalOffer'] = $renewal;
+        }
         if ($link !== null) {
             $body['subscriptionUrl'] = $link;
         }
@@ -267,6 +304,9 @@ final class CheckoutDraft
         $amount = (int) $invoice['final_price'];
         $summary = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
             'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
+        if (str_starts_with($invoice['operation_key'], CheckoutRenewals::KEY)) {
+            $summary['renewalOf'] = substr($invoice['operation_key'], strlen(CheckoutRenewals::KEY));
+        }
         $refunded = (int) $invoice['refunded_toman'];
         if ($refunded > 0) {
             $summary['refund'] = ['status' => $refunded === $amount ? 'full' : 'partial', 'amountToman' => $refunded];
@@ -318,10 +358,31 @@ final class CheckoutDraft
     {
         $reference = $payload['requestReference'] ?? null;
         $offer = $payload['offer'] ?? null;
-        if (count($payload) !== 2 || !is_string($reference) || $reference === ''
-            || strlen($reference) > 128 || !is_string($offer) || $offer === '') {
-            Response::badRequest('Only a request reference and offer are accepted');
+        $renew = array_key_exists('renewalOf', $payload);
+        $source = $payload['renewalOf'] ?? null;
+        if (count($payload) !== ($renew ? 3 : 2) || !is_string($reference) || $reference === ''
+            || strlen($reference) > 128 || !is_string($offer) || $offer === ''
+            || ($renew && (!is_string($source) || !preg_match('/\A[0-9a-f]{32}\z/', $source)))) {
+            Response::badRequest('A request reference and offer, with an optional subscription invoice, are required');
         }
-        return [$reference, $offer];
+        return [$reference, $offer, $source];
+    }
+
+    private static function renewalOffer(PDO $pdo, int $seller, string $customer, string $invoice, array $channel): ?array
+    {
+        $source = CheckoutRenewals::source($pdo, $seller, $customer, $invoice);
+        if ($source === null) {
+            return null;
+        }
+        $plan = json_decode($source['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        foreach ($channel['offers'] as $name => $offer) {
+            if ($offer['target'] === $target && isset($offer['renewalPrice'])) {
+                return ['plan' => $plan, 'summary' => [
+                    'offer' => (string) $name, 'finalPrice' => $offer['renewalPrice'], 'durationDays' => $plan['durationDays'],
+                ]];
+            }
+        }
+        return null;
     }
 }
