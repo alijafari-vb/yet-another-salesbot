@@ -82,7 +82,7 @@ async function loadThemeIcons() {
     __fxThemeIconsPromise = (async () => {
         try {
             const cfg = (typeof window !== 'undefined' && window.__APP_CONFIG__) || {};
-            const ver = (cfg.cacheBust || cfg.version || Date.now()).toString();
+            const ver = (document.documentElement.dataset.storefrontThemeIcons || cfg.cacheBust || cfg.version || Date.now()).toString();
             const url = new URL('./edit-theme-icons.js', import.meta.url);
             url.searchParams.set('v', ver);
             const mod = await import(url.href);

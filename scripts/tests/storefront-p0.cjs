@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
-const { createHmac, randomBytes } = require('node:crypto');
+const { createHash, createHmac, randomBytes } = require('node:crypto');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -8,10 +8,12 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium, expect } = require('playwright/test');
+const { exerciseStorefrontPwa } = require('./fixtures/storefront-pwa.cjs');
 
-const root = path.resolve(__dirname, '../..');
+const checkout = path.resolve(__dirname, '../..');
 const php = process.env.FAOXIMA_TEST_PHP || 'php';
-const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-storefront-'));
+const lab = fs.mkdtempSync(path.join(process.env.YASB_STOREFRONT_WORK_DIR || os.tmpdir(), 'yasb-storefront-'));
+const root = path.join(lab, 'product');
 const screenshotDir = process.env.YASB_STOREFRONT_SCREENSHOTS;
 const token = () => randomBytes(32).toString('hex');
 const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
@@ -55,8 +57,8 @@ function listen(server) {
     return once(server, 'listening').then(() => server.address().port);
 }
 
-function initData(botToken, startParam, userId = customer) {
-    const fields = { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: userId }) };
+function initData(botToken, startParam, userId = customer, authDate = Math.floor(Date.now() / 1000)) {
+    const fields = { auth_date: String(authDate), user: JSON.stringify({ id: userId }) };
     if (startParam) fields.start_param = startParam;
     const payload = Object.keys(fields).sort().map(key => `${key}=${fields[key]}`).join('\n');
     fields.hash = createHmac('sha256', createHmac('sha256', 'WebAppData').update(botToken).digest())
@@ -73,8 +75,13 @@ function miniAppUrl(origin, channel, proof) {
 
 (async () => {
     assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
+    fs.cpSync(checkout, root, { recursive: true,
+        filter: file => !['.git', 'node_modules'].includes(path.basename(file)) });
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
-        '-subj', '/CN=localhost', '-keyout', path.join(lab, 'key.pem'), '-out', path.join(lab, 'cert.pem')], { stdio: 'ignore' });
+        '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+        '-keyout', path.join(lab, 'key.pem'), '-out', path.join(lab, 'cert.pem')], { stdio: 'ignore' });
+    const publicKey = execFileSync('openssl', ['x509', '-in', path.join(lab, 'cert.pem'), '-pubkey', '-noout']);
+    const pin = createHash('sha256').update(execFileSync('openssl', ['pkey', '-pubin', '-outform', 'DER'], { input: publicKey })).digest('base64');
     const unreachable = http.createServer();
     const botPort = await listen(unreachable);
     await new Promise(resolve => unreachable.close(resolve));
@@ -82,9 +89,11 @@ function miniAppUrl(origin, channel, proof) {
     await assert.rejects(fetch(bot), /fetch failed/);
 
     const upstreams = new Map();
+    let unavailableAsset = false;
     const gateway = https.createServer({ key: fs.readFileSync(path.join(lab, 'key.pem')), cert: fs.readFileSync(path.join(lab, 'cert.pem')) }, (req, res) => {
         const upstream = upstreams.get(req.headers.host);
         if (!upstream) return res.writeHead(421).end();
+        if (unavailableAsset && req.url.startsWith('/app/assets/css/seller-store.css?')) return res.writeHead(503).end();
         const upstreamRequest = http.request(upstream + req.url, { method: req.method, headers: req.headers }, response => {
             res.writeHead(response.statusCode, response.headers);
             response.pipe(res);
@@ -113,7 +122,8 @@ function miniAppUrl(origin, channel, proof) {
         provider = await startPhp({ ...env, FAOXIMA_MARZBAN_FIXTURE_STATE: statePath }, 'scripts/tests/fixtures/checkout-rebecca.php');
         runPhp(env, [routeFile, 'panels', provider.url]);
         const bin = process.env.CHROMIUM_BIN;
-        browser = await chromium.launch({ executablePath: bin, args: ['--no-sandbox'] });
+        browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
+            args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
         const foreignRequests = [];
         await context.route('**/*', route => {
@@ -487,6 +497,10 @@ function miniAppUrl(origin, channel, proof) {
             }
         }
         await alphaTab.close();
+        await exerciseStorefrontPwa({
+            browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
+            setAssetUnavailable: value => { unavailableAsset = value; },
+        });
         console.log('Storefront browser sessions: two sellers on one hostname and one seller on two HTTPS hostnames, scoped cookies, origin binding, independent logout, and no-store passed.');
         console.log('Storefront P0: 2 independent web shops, 2 purchases and 2 single-effect renewals, 4 verified payments, 0 foreign browser requests with Bot API offline; provider account replacement held for review without a mutation.');
     } finally {

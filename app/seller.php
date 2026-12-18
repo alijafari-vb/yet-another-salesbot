@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/bootstrap.php';
 
-use Faoxima\Api\Runtime\AppShell;
+use Faoxima\Api\Runtime\StorefrontAssets;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
@@ -24,15 +24,20 @@ try {
 } catch (InvalidArgumentException | JsonException) {
     // Checkout will report an unavailable registration through its API.
 }
-$asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . AppShell::fx_asset_v(__DIR__ . '/' . $file, '1.3.5', ''), ENT_QUOTES);
+$asset = static fn (string $file): string => htmlspecialchars(StorefrontAssets::url($file), ENT_QUOTES);
+$themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICONS), PHP_URL_QUERY);
 ?>
 <!doctype html>
-<html lang="fa" dir="rtl" data-theme="dark">
+<html lang="fa" dir="rtl" data-theme="dark" data-storefront-theme-icons="<?= htmlspecialchars(substr($themeIconsVersion, 2), ENT_QUOTES) ?>">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#1b1b1d">
     <title>فروشگاه اشتراک</title>
+    <?php if ($web): ?>
+    <link rel="manifest" href="./storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
+    <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
+    <?php endif; ?>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/css/seller-store.css') ?>">
     <?php if (!$web): ?>

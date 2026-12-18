@@ -373,7 +373,9 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
         if (typeof caches !== 'undefined' && caches && typeof caches.keys === 'function') {
             tasks.push(
                 caches.keys().then(function (keys) {
-                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                    return Promise.all(keys.filter(function (name) {
+                        return !name.startsWith('yasb-storefront:');
+                    }).map(function (name) { return caches.delete(name); }));
                 }).catch(function () {})
             );
         }
@@ -382,7 +384,12 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
         if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
             tasks.push(
                 navigator.serviceWorker.getRegistrations().then(function (regs) {
-                    return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                    var storefront = new URL('./storefront-worker.php', location.href).href;
+                    return Promise.all(regs.filter(function (registration) {
+                        return ![registration.active, registration.waiting, registration.installing].some(function (worker) {
+                            return worker && worker.scriptURL === storefront;
+                        });
+                    }).map(function (registration) { return registration.unregister(); }));
                 }).catch(function () {})
             );
         }

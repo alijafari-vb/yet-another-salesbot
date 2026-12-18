@@ -57,6 +57,7 @@ function focusHeading() {
 }
 
 async function request(fields = {}, body) {
+    if (!navigator.onLine) throw new Error('Storefront is offline');
     const url = new URL(web ? '../api/storefront.php' : '../api/checkout-draft.php', location.href);
     url.search = new URLSearchParams({ channel, ...fields });
     const headers = { 'X-YASB-Checkout-Version': '1' };
@@ -71,6 +72,7 @@ async function request(fields = {}, body) {
 }
 
 async function identityRequest(action, input = {}) {
+    if (!navigator.onLine) throw new Error('Storefront is offline');
     const url = new URL('../api/storefront-identity.php', location.href);
     url.searchParams.set('channel', channel);
     const response = await fetch(url, {
@@ -360,13 +362,35 @@ async function boot() {
             ${reopen ? '' : '<button type="button" class="btn btn-secondary mt-md" data-retry>تلاش دوباره</button>'}`;
     } finally {
         lock(false);
+        performance.mark('yasb-storefront-ready');
     }
 }
 
 telegram?.onEvent('themeChanged', renderTheme);
+function hidePrivateView() {
+    linkRequest = null;
+    offers = [];
+    brandHeader.hidden = true;
+    nav.hidden = true;
+    signal();
+}
+window.addEventListener('offline', () => {
+    hidePrivateView();
+    content.innerHTML = '<h2>ارتباط با فروشگاه قطع است</h2><p class="muted">پس از وصل شدن اینترنت دوباره تلاش کنید.</p>';
+});
+window.addEventListener('pagehide', event => {
+    if (event.persisted) {
+        hidePrivateView();
+        content.replaceChildren();
+    }
+});
+window.addEventListener('online', boot);
 window.addEventListener('pageshow', event => { if (event.persisted) boot(); });
 window.addEventListener('hashchange', () => {
     const launch = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');
     if (launch !== null && launch !== telegram?.initData) location.reload();
 });
 boot();
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./storefront-worker.php', { updateViaCache: 'none' }).catch(() => {});
+}
