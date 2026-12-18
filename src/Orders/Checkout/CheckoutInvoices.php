@@ -53,6 +53,7 @@ final class CheckoutInvoices
                 subscription_url VARBINARY(2048) NOT NULL,
                 CONSTRAINT fk_seller_delivery_result FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
             ) ENGINE=InnoDB',
+            ...SellerCredit::schema(),
         ];
     }
 
@@ -77,6 +78,8 @@ final class CheckoutInvoices
             $pdo->prepare('INSERT INTO checkout_seller_invoice (id, draft_id, issued_at) VALUES (UNHEX(?), ?, ?)')
                 ->execute([$id, $draftId, $now]);
             $pdo->prepare('INSERT INTO checkout_seller_delivery (invoice_id) VALUES (UNHEX(?))')->execute([$id]);
+            $wholesale = $draft['wholesale_toman'];
+            SellerCredit::reserve($pdo, $tenantId, $id, $wholesale === null ? null : (int) $wholesale, $now);
 
             $statement->execute($scope);
             $invoice = $statement->fetch(PDO::FETCH_ASSOC);

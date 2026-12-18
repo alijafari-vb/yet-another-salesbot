@@ -10,10 +10,10 @@
 | A04 | checkout تلگرام و Mini App | `standalone-preview.js` و fixture store | Shop استقلال عمومی نماینده مجهول، Amo Store API | بازطراحی 2.3. تست خرید/پرداخت/تحویل کامل دو فروشگاه و دامنه مستقل. |
 | A05 | ظاهر و منو در `panel/appearance.php` و `keyboard.php` | `LegacyBrandPresentation` و `BrandHandler` | Shop `web_store/customize.py` | بهبود 2.2. نام، نشان، رنگ و اختلاف دو فروشنده در R0.73 آزموده شدند. اثبات دامنه، پیش‌نمایش و بازگشت برند جداگانه سنجیده می‌شوند. [شاهد](screens/r0.73/README.md) |
 | A06 | scopeهای موردی مدیر/کاربر | `StoreContext` و `ScopeRef`؛ isolation همه داده اثبات نشده | Amo scopes، Shop DB جدا | بازطراحی 2.1 پس از کلید tenant در 2.0. آزمون A/B برای DB/cache/export/job در R0.67 و لینک مستقیم و گزارش فاکتور از دو بات در R0.73. این شواهد به گردش checkout محدودند. [شاهد](CHECKOUT-DRAFTS.md) |
-| A07 | stock و ضریب گروه/نماینده | staged inventory `plat-038`/`plat-039` | Shop `db/resellers.py` | بهبود 2.2. رزرو اتمیک پول/حجم/محصول، دو درخواست آخرین ظرفیت. |
-| A08 | `affiliates` و گزارش دعوت | شواهد تجاری محدود، قرارداد و تسویه نماینده مجهول | Amo agency routes؛ Shop commission | بازطراحی 2.2. فروشنده رسمی و تسویه مصوب، refund پورسانت و dedupe. |
-| A09 | `Wallet/Balance/ResellerCredit.php` | مدل پایه و تست موجود؛ سیاست کامل نامعلوم | Shop credit reseller API | بهبود 2.2. سقف و رزرو اتمیک، aging/سررسید و ثبت اصلاح. |
-| A10 | `panel/agent_requests.php` | نمای overview؛ چرخه عضویت کامل مجهول | Shop reseller bot states | بهبود 2.2. تعلیق فروش جدید، اشتراک فعال قبلی سالم و مسئول روشن. |
+| A07 | stock و ضریب گروه/نماینده | staged inventory `plat-038`/`plat-039` | Shop `db/resellers.py` | R0.76. رزرو اتمیک اعتبار عمده در خرید هم‌زمان. ظرفیت مشترک حجم یا محصول معیار جداگانه است. |
+| A08 | `affiliates` و گزارش دعوت | شواهد تجاری محدود، قرارداد و تسویه نماینده مجهول | Amo agency routes؛ Shop commission | R0.76. ثبت بازپرداخت تأییدشدهٔ نماینده با مرجع یک‌بارمصرف. نقش تجاری، پورسانت و استرداد طبق قرارداد بعدی. |
+| A09 | `Wallet/Balance/ResellerCredit.php` | مدل پایه و تست موجود؛ سیاست کامل نامعلوم | Shop credit reseller API | R0.76. سقف و رزرو اتمیک دفتر نمایندهٔ ۲.۲. aging، سررسید و اصلاح تجاری بازند. |
+| A10 | `panel/agent_requests.php` | نمای overview؛ چرخه عضویت کامل مجهول | Shop reseller bot states | R0.76. تعلیق صدور فاکتور تازه همراه با ادامهٔ تحویل پرداخت‌های قبلی. چرخهٔ عضویت و مدیریت اشتراک جداگانه‌اند. |
 | B01 | تلگرام/Mini App | `scripts/storefront-preview.php` و fixture | Shop `web_store/routes.py`؛ Amo Store checkout API | بازطراحی 2.3. خرید و پشتیبانی مستقل وب با حساب مستقل. |
 | B02 | Mini App تحت Telegram | `app/pwa.js`، `panel/pwa.js`، fixture `exp-035` | Shop storefront و admin sw | بهبود 2.3. نصب واقعی و تست کل asset graph، cache گرم و rollback. |
 | B03 | اعلان‌های cron/تلگرام | `notifications.js` و outbox جدا، push نصب‌شده مجهول | Shop `admin_panel/webpush.py` | تعویق 2.5. opt-out/endpoint منقضی و fallback با dedupe. |

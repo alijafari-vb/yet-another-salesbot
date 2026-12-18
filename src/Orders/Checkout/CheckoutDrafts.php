@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Orders\Checkout;
 
+use Faoxima\Payments\Fulfillment\Store;
 use LogicException;
 use PDO;
 use PDOException;
@@ -27,25 +28,26 @@ final class CheckoutDrafts
             expires_at BIGINT UNSIGNED NOT NULL,
             expired_at BIGINT UNSIGNED NULL,
             forapp_account VARBINARY(64) NULL,
+            wholesale_toman BIGINT UNSIGNED NULL,
             UNIQUE KEY uniq_checkout_draft_request (tenant_id,customer_id,request_reference),
             KEY idx_checkout_draft_due (expired_at,expires_at,id),
             KEY idx_checkout_draft_forapp (tenant_id,forapp_account,final_price,expires_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
     }
 
-    public static function open(PDO $pdo, int $tenantId, string $customerId, string $reference, string $operationKey, int $amount, int $now, ?array $terms = null, ?string $forappAccount = null): ?array
+    public static function open(PDO $pdo, int $tenantId, string $customerId, string $reference, string $operationKey, int $amount, int $now, ?array $terms = null, ?string $forappAccount = null, ?int $wholesaleToman = null): ?array
     {
         [$operation, $target] = Checkout::keyParts($operationKey);
         if ($tenantId <= 0 || $customerId === '' || strlen($customerId) > 128 || $reference === '' || strlen($reference) > 128
             || $target === '' || strlen($operationKey) > 500 || !in_array($operation, Checkout::operations(), true)
-            || $amount <= 0 || $now <= 0) {
+            || $amount <= 0 || $now <= 0 || ($wholesaleToman !== null && $wholesaleToman <= 0)) {
             return null;
         }
         $insert = $pdo->prepare('INSERT INTO checkout_draft
-            (tenant_id,customer_id,request_reference,operation_key,final_price,delivery_terms,forapp_account,created_at,expires_at)
-            VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
+            (tenant_id,customer_id,request_reference,operation_key,final_price,delivery_terms,forapp_account,wholesale_toman,created_at,expires_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
         $insert->execute([$tenantId, $customerId, $reference, $operationKey, $amount,
-            $terms === null ? null : json_encode($terms, JSON_THROW_ON_ERROR), $forappAccount, $now, $now + RX_CK_CHOICE_TTL]);
+            $terms === null ? null : json_encode($terms, JSON_THROW_ON_ERROR), $forappAccount, $wholesaleToman, $now, $now + RX_CK_CHOICE_TTL]);
 
         $read = $pdo->prepare('SELECT * FROM checkout_draft WHERE tenant_id=? AND customer_id=? AND request_reference=?');
         $read->execute([$tenantId, $customerId, $reference]);
@@ -78,9 +80,19 @@ final class CheckoutDrafts
 
     public static function expire(PDO $pdo, int $tenantId, int $draftId, int $now): bool
     {
-        $update = $pdo->prepare('UPDATE checkout_draft SET expired_at=? WHERE tenant_id=? AND id=? AND ' . self::DUE);
-        $update->execute([$now, $tenantId, $draftId, $now]);
-        return $update->rowCount() === 1;
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $draftId, $now): bool {
+            $update = $pdo->prepare('UPDATE checkout_draft SET expired_at=? WHERE tenant_id=? AND id=? AND ' . self::DUE);
+            $update->execute([$now, $tenantId, $draftId, $now]);
+            if ($update->rowCount() !== 1) {
+                return false;
+            }
+            $read = $pdo->prepare('SELECT wholesale_toman FROM checkout_draft WHERE id = ?');
+            $read->execute([$draftId]);
+            if ($read->fetchColumn() !== null) {
+                SellerCredit::releaseUnpaid($pdo, $tenantId, $draftId, $now);
+            }
+            return true;
+        });
     }
 
     public static function expireDue(PDO $pdo, int $now): int

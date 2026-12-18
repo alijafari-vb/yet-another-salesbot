@@ -99,6 +99,12 @@ try {
     if ($fixtureMode === 'disabled') {
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
     }
+    if ($fixtureMode === 'credit-enabled') {
+        $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
+        $channels['alpha']['offers']['standard']['wholesalePrice'] = 600;
+        $channels['beta']['offers']['standard']['wholesalePrice'] = 1800;
+        putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+    }
     if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
         'report-as-payment', 'no-report-key', 'unbranded-channel', 'invalid-brand'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
@@ -561,6 +567,62 @@ try {
         ->execute([$wrongInvoice, 'https://fixture.invalid/sub/unverified']);
     $invoice = $request("alpha&invoiceId=$wrongInvoice", $alphaProof, 200);
     verifyDraftApi(!array_key_exists('subscriptionUrl', $invoice), 'An inconsistent restored payment cannot disclose a subscription');
+
+    $creditScript = "$fixture/scripts/checkout-seller-credit.php";
+    verifyDraftApi(copy("$root/scripts/checkout-seller-credit.php", $creditScript), 'Could not copy the seller credit operator entry point');
+    $creditCommand = static function (array $args, int $expectExit = 0) use ($creditScript, $channels): array {
+        $process = proc_open([PHP_BINARY, $creditScript, ...$args], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null,
+            array_replace(getenv(), ['FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR)]));
+        verifyDraftApi(is_resource($process), 'Could not start seller credit CLI');
+        $output = stream_get_contents($pipes[1]);
+        $error = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        verifyDraftApi(proc_close($process) === $expectExit, 'Unexpected seller credit CLI result: ' . $error);
+        return $expectExit === 0 ? json_decode($output, true, 12, JSON_THROW_ON_ERROR) : [];
+    };
+    $creditCommand(['configure', 'unknown', '1000', 'active'], 2);
+    foreach (['alpha' => [21, $alphaProof, $alphaPaymentKey, $alphaReportKey, 1000, 600],
+        'beta' => [22, $betaProof, $betaPaymentKey, $betaReportKey, 3000, 1800]] as $name => [$seller, $proof, $paymentKey, $reportKey, $retail, $cost]) {
+        $reportQuery = "$name&export=seller-credit";
+        $sellerReport($reportQuery, $reportKey, 404);
+        verifyDraftApi($creditCommand(['configure', $name, (string) $cost, 'active'])['statement']['availableToman'] === $cost,
+            'Operator configures independent seller credit');
+        $sellerReport("$reportQuery&sellerId=23", $reportKey, 400);
+        $sellerReport($reportQuery, $name === 'alpha' ? $betaReportKey : $alphaReportKey, 401);
+        $request($reportQuery, $proof, 401);
+        $request($name, $proof, 400, ['requestReference' => 'fake-cost', 'offer' => 'standard', 'wholesalePrice' => 1], 'credit-enabled');
+        $quote = $request($name, $proof, 200, ['requestReference' => 'with-credit', 'offer' => 'standard'], 'credit-enabled');
+        verifyDraftApi($quote['finalPrice'] === $retail && !array_key_exists('wholesalePrice', $quote), 'Quote leaks seller terms');
+        $sale = $request($name, $proof, 200, ['draftId' => $quote['draftId']]);
+        $secondQuote = $request($name, $proof, 200, ['requestReference' => 'over-credit', 'offer' => 'standard'], 'credit-enabled');
+        verifyDraftApi($request($name, $proof, 503, ['draftId' => $secondQuote['draftId']]) === ['reason' => 'credit_limit'],
+            'Checkout should report a credit conflict at the customer entry point');
+        verifyDraftApi($sellerReport($reportQuery, $reportKey)['reservedToman'] === $cost, 'Seller report misses the hold');
+        $creditCommand(['configure', $name, (string) $cost, 'suspended']);
+        verifyDraftApi($request($name, $proof, 503, ['draftId' => $secondQuote['draftId']]) === ['reason' => 'seller_suspended'],
+            'Operator suspension did not block a new invoice');
+        $saleId = $sale['invoiceId'];
+        $pay($name, $paymentKey, ['invoiceId' => $saleId, 'paymentId' => 'credit-payment', 'amountToman' => $retail], 200);
+        if ($name === 'alpha') {
+            $finishDelivery($startDelivery($seller, $saleId, $routes), 'retry');
+            verifyDraftApi($sellerReport($reportQuery, $reportKey)['reservedToman'] === $cost,
+                'A lost provider response must retain the hold until delivery is verified');
+        }
+        $finishDelivery($startDelivery($seller, $saleId, $routes), 'delivered');
+        $statement = $sellerReport($reportQuery, $reportKey);
+        verifyDraftApi($statement['outstandingToman'] === $cost && $statement['reservedToman'] === 0 && $statement['suspended'],
+            'Verified delivery did not capture credit in the suspended seller account');
+        $amount = (string) intdiv($cost, 2);
+        verifyDraftApi($creditCommand(['settle', $name, 'fixture-transfer', $amount])['status'] === 'recorded'
+            && $creditCommand(['settle', $name, 'fixture-transfer', $amount])['status'] === 'replayed',
+            'Operator could not apply the repayment exactly once');
+        $statement = $sellerReport($reportQuery, $reportKey);
+        verifyDraftApi($statement['availableToman'] === (int) $amount && $statement['outstandingToman'] === (int) $amount
+            && $statement['capturedToman'] === $cost && $statement['settledToman'] === (int) $amount && $statement['reconciled'],
+            'Seller report does not reconcile with the verified delivery and repayment');
+    }
+    echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery and idempotent repayment passed.\n";
 } finally {
     foreach ([$provider, $server] as $process) {
         if (is_resource($process)) {
@@ -569,7 +631,7 @@ try {
         }
     }
     foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src', '/rx_redis_unavailable.flag',
-        '/scripts/checkout-delivery.php', '/marzban.log', '/marzban.json', '/marzban.json.release'] as $file) {
+        '/scripts/checkout-delivery.php', '/scripts/checkout-seller-credit.php', '/marzban.log', '/marzban.json', '/marzban.json.release'] as $file) {
         if (file_exists($fixture . $file)) {
             unlink($fixture . $file);
         }

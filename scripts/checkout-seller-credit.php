@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Orders\Checkout\SellerCreditConflict;
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+$action = $argv[1] ?? '';
+$channel = $argv[2] ?? '';
+$amount = filter_var($argv[$action === 'configure' ? 3 : 4] ?? '', FILTER_VALIDATE_INT);
+$state = $argv[4] ?? '';
+if (!match ($action) {
+    'configure' => $argc === 5 && $amount !== false && $amount >= 0 && in_array($state, ['active', 'suspended'], true),
+    'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
+    'statement' => $argc === 3,
+    default => false,
+}) {
+    fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
+        . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
+        . "       php scripts/checkout-seller-credit.php statement <channel>\n");
+    exit(2);
+}
+
+define('RX_INSTALLER_RUNNING', true);
+define('FAOXIMA_LAZY_MYSQLI', true);
+require dirname(__DIR__) . '/src/bootstrap.php';
+
+try {
+    $channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+    $seller = $channels ? (CheckoutChannels::parse($channels)[$channel]['sellerId'] ?? null) : null;
+    if ($seller === null) {
+        fwrite(STDERR, "Checkout seller is not configured.\n");
+        exit(2);
+    }
+    require dirname(__DIR__) . '/config.php';
+    if (!$pdo instanceof PDO) {
+        throw new RuntimeException('database_unavailable');
+    }
+
+    $result = null;
+    if ($action === 'configure') {
+        SellerCredit::configure($pdo, $seller, $amount, $state === 'suspended');
+    } elseif ($action === 'settle') {
+        $result = SellerCredit::settle($pdo, $seller, $argv[3], $amount, time());
+    }
+    $statement = SellerCredit::statement($pdo, $seller);
+    if ($statement === null) {
+        throw new SellerCreditConflict('credit_terms_unavailable');
+    }
+    echo json_encode(['status' => $result ?? ($action === 'configure' ? 'configured' : 'ok'), 'statement' => $statement],
+        JSON_THROW_ON_ERROR) . PHP_EOL;
+} catch (SellerCreditConflict $error) {
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    exit(3);
+} catch (Throwable) {
+    fwrite(STDERR, "Checkout seller credit is unavailable.\n");
+    exit(1);
+}

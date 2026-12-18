@@ -168,6 +168,14 @@ jobs:
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_checkout_isolation CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           php scripts/tests/checkout-draft-api.php
+      - name: Exercise simultaneous purchases and settlements for two sellers
+        env:
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_credit;charset=utf8mb4
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_credit CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/checkout-seller-credit.php
       - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
         env:
           YASB_TICKET_FIXTURE_DB: yasb_ticket_flow

@@ -148,6 +148,9 @@ final class CheckoutDelivery
                 $pdo->prepare('INSERT INTO checkout_seller_delivery_result (invoice_id, subscription_url) VALUES (UNHEX(?), ?)')
                     ->execute([$invoiceId, $link]);
             }
+            if ($delivered && $job['wholesale_toman'] !== null) {
+                SellerCredit::capture($pdo, $sellerId, $invoiceId, time());
+            }
             $state = $delivered ? 'delivered' : 'ready_for_delivery';
             $pdo->prepare('UPDATE checkout_seller_delivery SET state = ? WHERE invoice_id = UNHEX(?)')->execute([$state, $invoiceId]);
             return $delivered ? 'delivered' : 'retry';
@@ -156,7 +159,7 @@ final class CheckoutDelivery
 
     private static function lockJob(PDO $pdo, int $sellerId, string $invoiceId): ?array
     {
-        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, p.invoice_id AS paid
+        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, d.wholesale_toman, p.invoice_id AS paid
             FROM checkout_seller_delivery AS j
             JOIN checkout_seller_invoice AS i ON i.id = j.invoice_id
             JOIN checkout_draft AS d ON d.id = i.draft_id

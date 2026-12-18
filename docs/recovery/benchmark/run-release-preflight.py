@@ -48,8 +48,9 @@ def release_cli(root, environment):
     checkout_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{database}' "
                             "AND TABLE_NAME IN ('checkout_draft','checkout_seller_invoice','checkout_seller_delivery',"
                             "'checkout_seller_payment','checkout_seller_delivery_lease','checkout_seller_delivery_intent',"
-                            "'checkout_seller_delivery_result')")
-    if checkout_tables != "7":
+                            "'checkout_seller_delivery_result','checkout_seller_credit','checkout_seller_credit_hold',"
+                            "'checkout_seller_credit_settlement')")
+    if checkout_tables != "10":
         raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)

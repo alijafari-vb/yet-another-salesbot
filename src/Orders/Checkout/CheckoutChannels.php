@@ -51,7 +51,8 @@ final class CheckoutChannels
                 $target = $offer['target'] ?? null;
                 $price = $offer['finalPrice'] ?? null;
                 if (!is_string($target) || $target === '' || strlen(self::PURCHASE_KEY . $target) > 500
-                    || !is_int($price) || $price <= 0) {
+                    || !is_int($price) || $price <= 0
+                    || (array_key_exists('wholesalePrice', $offer) && (!is_int($offer['wholesalePrice']) || $offer['wholesalePrice'] <= 0))) {
                     throw new InvalidArgumentException('Invalid checkout offer registration');
                 }
             }

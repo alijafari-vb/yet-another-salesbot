@@ -11,6 +11,8 @@ use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Orders\Checkout\SellerCreditConflict;
 use InvalidArgumentException;
 use JsonException;
 use RuntimeException;
@@ -40,7 +42,7 @@ final class CheckoutDraft
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;
             }
-            if (($_GET['export'] ?? null) === 'seller-invoices') {
+            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit'], true)) {
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
@@ -108,7 +110,8 @@ final class CheckoutDraft
                     Response::fail(503, 'Delivery is unavailable for this offer');
                 }
                 $draft = CheckoutDrafts::open($connect(), $sellerId, $customerId, $reference,
-                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms, $channel['forappAccount'] ?? null);
+                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms,
+                    $channel['forappAccount'] ?? null, $offer['wholesalePrice'] ?? null);
                 if ($draft === null) {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }
@@ -116,6 +119,8 @@ final class CheckoutDraft
 
             Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
                 'expiresAt' => (int) $draft['expires_at']]);
+        } catch (SellerCreditConflict $error) {
+            Response::fail(503, 'Seller credit is unavailable for this invoice', ['reason' => $error->getMessage()]);
         } catch (Throwable $error) {
             error_log('[checkout-draft] ' . $error::class . ' ' . $error->getCode());
             Response::fail(503, 'Checkout drafts unavailable');
@@ -194,6 +199,16 @@ final class CheckoutDraft
         $proof = Auth::extractBearerToken();
         if ($proof === null || !hash_equals($key, $proof)) {
             Response::unauthorized('Invalid seller report credential');
+        }
+        if ($_GET['export'] === 'seller-credit') {
+            if (count($_GET) !== 2) {
+                Response::badRequest('Unexpected query fields');
+            }
+            $statement = SellerCredit::statement($connect(), $channel['sellerId']);
+            if ($statement === null) {
+                Response::notFound();
+            }
+            Response::ok($statement);
         }
         $after = self::exportCursor('seller-invoices');
         self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
