@@ -210,6 +210,23 @@ final class CheckoutDraft
             }
             Response::ok($statement);
         }
+        if (array_key_exists('invoiceId', $_GET)) {
+            $id = $_GET['invoiceId'];
+            if (count($_GET) !== 3 || !is_string($id) || !preg_match('/\A[0-9a-f]{32}\z/', $id)) {
+                Response::badRequest('An invoice ID is required');
+            }
+            $sale = CheckoutInvoices::findSellerSale($connect(), $channel['sellerId'], $id);
+            if ($sale === null) {
+                Response::notFound();
+            }
+            Response::ok(self::invoiceSummary($sale, time()) + [
+                'issuedAt' => (int) $sale['issued_at'],
+                'customerId' => $sale['customer_id'],
+                'payment' => $sale['payment_id'] === null ? null : [
+                    'reference' => $sale['payment_id'], 'amountToman' => (int) $sale['amount_toman'], 'receivedAt' => (int) $sale['received_at'],
+                ],
+            ]);
+        }
         $after = self::exportCursor('seller-invoices');
         self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
     }
@@ -247,8 +264,14 @@ final class CheckoutDraft
         if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now)) {
             $status = 'expired';
         }
-        return ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
-            'finalPrice' => (int) $invoice['final_price'], 'expiresAt' => (int) $invoice['expires_at']];
+        $amount = (int) $invoice['final_price'];
+        $summary = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
+            'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
+        $refunded = (int) $invoice['refunded_toman'];
+        if ($refunded > 0) {
+            $summary['refund'] = ['status' => $refunded === $amount ? 'full' : 'partial', 'amountToman' => $refunded];
+        }
+        return $summary;
     }
 
     private static function authenticateCustomer(string $botToken): string

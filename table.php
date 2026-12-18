@@ -3911,6 +3911,7 @@ try {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
             $connect->query($sellerCheckoutStatement);
         }
+        rxSafeAddColumn($connect, 'checkout_seller_credit', 'prepaid_toman', 'DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0 AFTER suspended');
     } catch (Throwable $e) {
         error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
     }

@@ -15,17 +15,17 @@ const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-seller-'));
 const customer = 710000000001;
 const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
 const freshSecret = () => randomBytes(32).toString('hex');
-const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'alpha-collection', forappKey: freshSecret(),
     brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
-        standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000 },
-        plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000 },
+        standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000 },
+        plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000, wholesalePrice: 95000 },
     } };
-const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'beta-collection', forappKey: freshSecret(),
     brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
-        standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000 },
-        plus: { target: 'beta-plus', label: 'اشتراک ۹۰ روزه', finalPrice: 279000 },
+        standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 60000 },
+        plus: { target: 'beta-plus', label: 'اشتراک ۹۰ روزه', finalPrice: 279000, wholesalePrice: 160000 },
     } };
 const channels = { alpha, beta };
 const legacyCollector = freshSecret();
@@ -321,6 +321,49 @@ async function setHostTheme(page, light) {
         await expect(page.getByText(invoiceIds[0], { exact: true })).toBeVisible();
         await expect(page.getByText(invoiceIds[1], { exact: true })).toHaveCount(0);
 
+        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
+        const sellerReport = (name, key, query) => fetch(
+            `${origin}/api/checkout-draft.php?channel=${name}&${query}`, { headers: { Authorization: `Bearer ${key}` } });
+        const saleQuery = id => `export=seller-invoices&invoiceId=${id}`;
+        const credited = await runPhp([credit, 'settle', 'alpha', 'fixture-alpha-settled', '54000'], env);
+        assert.equal(JSON.parse(credited).status, 'recorded');
+        for (const [index, [name, config]] of Object.entries(channels).entries()) {
+            const invoiceId = invoiceIds[index];
+            const foreignId = invoiceIds[1 - index];
+            assert.equal((await sellerReport(name, config.reportKey, saleQuery(foreignId))).status, 404);
+            assert.equal((await sellerReport(name, index === 0 ? beta.reportKey : alpha.reportKey, saleQuery(invoiceId))).status, 401);
+            const sale = (await (await sellerReport(name, config.reportKey, saleQuery(invoiceId))).json()).obj;
+            assert.equal(sale.payment.amountToman, 89000);
+            assert.match(sale.payment.reference, /^forapp:/);
+            const amount = index === 0 ? 33000 : 89000;
+            const label = index === 0 ? 'بازپرداخت جزئی' : 'بازپرداخت کامل';
+            const refund = ['refund', name, invoiceId, sale.payment.reference, 'fixture-confirmed-refund', String(amount)];
+            await runPhp([credit, 'refund', name, foreignId, sale.payment.reference, 'foreign-invoice', '1'], env, 3);
+            assert.equal(JSON.parse(await runPhp([credit, ...refund], env)).status, 'recorded');
+            assert.equal(JSON.parse(await runPhp([credit, ...refund], env)).status, 'replayed');
+            const reported = (await (await sellerReport(name, config.reportKey, saleQuery(invoiceId))).json()).obj;
+            assert.deepEqual(reported.refund, { status: index === 0 ? 'partial' : 'full', amountToman: amount });
+            const creditReport = (await (await sellerReport(name, config.reportKey, 'export=seller-credit')).json()).obj;
+            assert.equal(creditReport.prepaidToman, index === 0 ? 20022 : 0);
+            assert.equal(creditReport.refundedWholesaleToman, index === 0 ? 20022 : 60000);
+            assert.equal(creditReport.outstandingToman, 0);
+            assert.equal(creditReport.reconciled, true);
+
+            await page.setViewportSize({ width: index === 0 ? 390 : 1440, height: 900 });
+            await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}`, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
+            await setHostTheme(page, index !== 0);
+            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await expect(page.getByRole('button', { name: new RegExp(label) })).toBeVisible();
+            await page.getByRole('button', { name: new RegExp(label) }).click();
+            await expect(page.getByRole('heading', { name: 'جزئیات سفارش' })).toBeFocused();
+            await expect(page.locator('.seller-refund')).toContainText(label);
+            await expect(page.getByText(foreignId, { exact: true })).toHaveCount(0);
+            await inViewport(page, index === 0 ? 390 : 1440);
+            await capture(index === 0 ? 'alpha-partial-refund-mobile' : 'beta-full-refund-desktop');
+        }
+
         const rotatedAlpha = { ...alpha, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret() };
         const fixtureConfig = path.join(lab, 'channels.json');
         fs.writeFileSync(fixtureConfig, JSON.stringify({ alpha: rotatedAlpha, beta }));
@@ -344,7 +387,7 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toHaveCount(0);
         assert.deepEqual(pageErrors, []);
-        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms and two Rebecca-owned deliveries passed.');
+        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms and two Rebecca-owned deliveries and scoped refunds passed.');
     } finally {
         await browser?.close();
         for (const child of [server, provider]) {

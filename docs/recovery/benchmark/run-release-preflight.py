@@ -26,8 +26,13 @@ FIXTURE_BALANCE = 432100
 FIXTURE_WEBHOOK = "baseline-alpha"
 FIXTURE_SELLER_INVOICE = "102030405060708090a0b0c0d0e0f010"
 FIXTURE_DELIVERED_INVOICE = "ee" * 16
+FIXTURE_BETA_INVOICE = "bb" * 16
 FIXTURE_CHECKOUT_CUSTOMER = 420001
 LOGIN_TITLE = "ورود به پنل مدیریت"
+FINANCE_CASES = (
+    ("alpha", 921, FIXTURE_DELIVERED_INVOICE, 1600, 1250, "fixture-paid-delivery"),
+    ("beta", 922, FIXTURE_BETA_INVOICE, 1100, 2500, "fixture-paid-beta"),
+)
 
 
 def archive(repo, revision, target):
@@ -49,8 +54,8 @@ def release_cli(root, environment):
                             "AND TABLE_NAME IN ('checkout_draft','checkout_seller_invoice','checkout_seller_delivery',"
                             "'checkout_seller_payment','checkout_seller_delivery_lease','checkout_seller_delivery_intent',"
                             "'checkout_seller_delivery_result','checkout_seller_credit','checkout_seller_credit_hold',"
-                            "'checkout_seller_credit_settlement')")
-    if checkout_tables != "10":
+                            "'checkout_seller_credit_settlement','checkout_seller_refund')")
+    if checkout_tables != "11":
         raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)
@@ -157,24 +162,30 @@ echo json_encode([
 
 def verify_restored_checkout(address, root, channels):
     cases = (
-        ("alpha", FIXTURE_CHECKOUT_CUSTOMER, 200),
-        ("alpha", FIXTURE_CHECKOUT_CUSTOMER + 1, 404),
-        ("beta", FIXTURE_CHECKOUT_CUSTOMER, 404),
+        ("alpha", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_DELIVERED_INVOICE, 200, ("partial", 1250)),
+        ("beta", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_BETA_INVOICE, 200, ("full", 2500)),
+        ("alpha", FIXTURE_CHECKOUT_CUSTOMER + 1, FIXTURE_DELIVERED_INVOICE, 404, None),
+        ("beta", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_DELIVERED_INVOICE, 404, None),
+        ("alpha", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_BETA_INVOICE, 404, None),
     )
-    for channel, customer, expected in cases:
+    for channel, customer, invoice, expected, refund in cases:
         token = channels[channel]["botToken"].encode()
         fields = {"auth_date": int(time.time()), "user": json.dumps({"id": customer}, separators=(",", ":"))}
         payload = "\n".join(f"{key}={value}" for key, value in sorted(fields.items())).encode()
         fields["hash"] = hmac.digest(hmac.digest(b"WebAppData", token, "sha256"), payload, "sha256").hex()
         status, headers, body = get_response(address, root, "/api/checkout-draft.php",
-                                            query=urlencode({"channel": channel, "invoiceId": FIXTURE_DELIVERED_INVOICE}),
+                                            query=urlencode({"channel": channel, "invoiceId": invoice}),
                                             proof=urlencode(fields))
         if status != expected or "no-store" not in headers.get("Cache-Control", ""):
             raise RuntimeError(f"Restored checkout access expected {expected} for {channel}, got {status}")
         response = json.loads(body)
-        if status == 200 and response["obj"].get("subscriptionUrl") != "https://fixture.invalid/sub/example":
-            raise RuntimeError("The restored invoice owner could not read the original subscription link")
-        if status == 404 and "https://fixture.invalid/sub/example" in body:
+        if status == 200:
+            link = "example" if channel == "alpha" else "beta-example"
+            if response["obj"].get("subscriptionUrl") != f"https://fixture.invalid/sub/{link}":
+                raise RuntimeError("The restored invoice owner could not read the original subscription link")
+            if response["obj"].get("refund") != {"status": refund[0], "amountToman": refund[1]}:
+                raise RuntimeError("The restored invoice owner could not read the original refund")
+        if status == 404 and "https://fixture.invalid/sub/" in body:
             raise RuntimeError("A rejected request exposed the restored subscription link")
     return {"owner": 200, "other_customer": 404, "other_seller": 404, "no_store": True}
 
@@ -268,6 +279,46 @@ def verify_upgrade_data(database):
         raise RuntimeError(f"Seller delivery result changed in {database}")
 
 
+def finance_fixture(root, database, seed=False):
+    channels = {
+        name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
+               "offers": {"fixture": {"target": "fixture", "finalPrice": 2500, "wholesalePrice": wholesale}}}
+        for name, seller, _, wholesale, _, _ in FINANCE_CASES
+    }
+    environment = dict(fixture_environment(database), FAOXIMA_CHECKOUT_DRAFT_CHANNELS=json.dumps(channels))
+
+    def credit(*args):
+        return json.loads(run(["php", "scripts/checkout-seller-credit.php", *args], cwd=root, env=environment))
+
+    if seed:
+        for name, seller, invoice, wholesale, _, _ in FINANCE_CASES:
+            credit("configure", name, "6000", "active")
+            mysql(f"""USE {database};
+                UPDATE checkout_draft SET wholesale_toman = {wholesale}
+                WHERE id = (SELECT draft_id FROM checkout_seller_invoice WHERE id = UNHEX('{invoice}'));
+                INSERT INTO checkout_seller_credit_hold (invoice_id,tenant_id,amount_toman,state,updated_at)
+                VALUES (UNHEX('{invoice}'),{seller},{wholesale},'captured',4102443002);
+                UPDATE checkout_seller_credit SET outstanding_toman={wholesale} WHERE tenant_id={seller};
+            """)
+        credit("settle", "alpha", "fixture-seller-settlement", "1600")
+        credit("configure", "alpha", "6000", "suspended")
+
+    evidence = {}
+    for name, _, invoice, wholesale, refund_amount, payment in FINANCE_CASES:
+        refund = credit("refund", name, invoice, payment, "fixture-refund", str(refund_amount))
+        if refund["status"] != ("recorded" if seed else "replayed"):
+            raise RuntimeError(f"Refund did not have the expected replay behavior for {name}")
+        statement = credit("statement", name)["statement"]
+        alpha = name == "alpha"
+        expected = {"capturedToman": wholesale, "settledToman": 1600 if alpha else 0,
+                    "refundedWholesaleToman": 800 if alpha else 1100, "prepaidToman": 800 if alpha else 0,
+                    "outstandingToman": 0, "reservedToman": 0, "availableToman": 6000, "suspended": alpha, "reconciled": True}
+        if any(statement.get(key) != value for key, value in expected.items()):
+            raise RuntimeError(f"Finance statement changed for {name}")
+        evidence[name] = {**expected, "refundedRetailToman": refund_amount, "receiptReplay": refund["status"]}
+    return evidence
+
+
 def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
     previous = work / "rollback"
     archive(repo, ROLLBACK, previous)
@@ -288,7 +339,8 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
             if evidence["database"] != database or web != installed["web"]:
                 raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
             paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
-                           "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1}
+                           "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1,
+                           "seller_finance": finance_fixture(current, name)}
         verify_upgrade_data(source)
 
     return {"candidate": candidate, "rollback": ROLLBACK, "ci_run": ci_run(), **recovered,
@@ -344,9 +396,21 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                     INSERT INTO checkout_seller_delivery (invoice_id,state)
                     VALUES (UNHEX(REPEAT('ee',16)),'delivered');
                     INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
-                    VALUES (UNHEX(REPEAT('ee',16)),'https://fixture.invalid/sub/example')""")
+                    VALUES (UNHEX(REPEAT('ee',16)),'https://fixture.invalid/sub/example');
+                    INSERT INTO checkout_draft
+                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+                    VALUES (922,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered-beta','getconfigafterpay|fixture',2500,4102443000,4102444800);
+                    INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),LAST_INSERT_ID(),4102443000);
+                    INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
+                    VALUES (922,'fixture-paid-beta',UNHEX('{FIXTURE_BETA_INVOICE}'),2500,4102443001);
+                    INSERT INTO checkout_seller_delivery (invoice_id,state)
+                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'delivered');
+                    INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
+                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'https://fixture.invalid/sub/beta-example')""")
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
+                report["seller_finance"] = finance_fixture(new, upgrade_db, seed=path == "upgrade")
             evidence[path] = report
         result = {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
                   "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}

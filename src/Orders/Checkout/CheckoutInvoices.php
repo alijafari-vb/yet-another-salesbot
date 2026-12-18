@@ -14,7 +14,9 @@ final class CheckoutInvoices
 {
     private const EXPORT_PAGE_SIZE = 100;
     private const SELECT_TENANT_INVOICE = 'SELECT LOWER(HEX(i.id)) AS invoice_id, d.customer_id,
-        i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state
+        i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state,
+        COALESCE((SELECT SUM(r.amount_toman) FROM checkout_seller_refund AS r
+            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman
         FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
         JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
@@ -54,6 +56,7 @@ final class CheckoutInvoices
                 CONSTRAINT fk_seller_delivery_result FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
             ) ENGINE=InnoDB',
             ...SellerCredit::schema(),
+            CheckoutRefunds::schema(),
         ];
     }
 
@@ -94,6 +97,16 @@ final class CheckoutInvoices
     {
         $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND i.id = UNHEX(?)');
         $statement->execute([$tenantId, $customerId, $invoiceId]);
+        return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public static function findSellerSale(PDO $pdo, int $tenantId, string $invoiceId): ?array
+    {
+        $statement = $pdo->prepare('SELECT sale.*, p.payment_id, p.amount_toman, p.received_at FROM ('
+            . self::SELECT_TENANT_INVOICE . ' AND i.id = UNHEX(?)) AS sale
+            LEFT JOIN checkout_seller_payment AS p ON p.tenant_id = ? AND p.invoice_id = UNHEX(?)
+                AND p.amount_toman = sale.final_price');
+        $statement->execute([$tenantId, $invoiceId, $tenantId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 

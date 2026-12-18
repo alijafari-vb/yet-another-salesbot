@@ -22,6 +22,17 @@
 .seller-order-id { display: block; direction: ltr; text-align: start; overflow-wrap: anywhere; unicode-bidi: isolate; }
 .seller-order .card-body { display: grid; gap: 12px; }
 .seller-order :is(h2, p) { margin: 0; }
+.seller-refund {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: var(--surface-2);
+}
+.seller-refund dd { margin: 0; text-align: end; font-weight: 700; }
 .seller-link { display: block; width: 100%; min-height: 48px; margin-block-start: 5px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); }
 .seller-link:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
 .seller-store #seller-feedback { margin-block: 12px; }

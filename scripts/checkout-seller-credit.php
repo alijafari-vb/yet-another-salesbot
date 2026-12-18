@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutRefunds;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 
@@ -13,16 +14,24 @@ if (PHP_SAPI !== 'cli') {
 
 $action = $argv[1] ?? '';
 $channel = $argv[2] ?? '';
-$amount = filter_var($argv[$action === 'configure' ? 3 : 4] ?? '', FILTER_VALIDATE_INT);
+$amountIndex = match ($action) {
+    'configure' => 3,
+    'refund' => 6,
+    default => 4,
+};
+$amount = filter_var($argv[$amountIndex] ?? '', FILTER_VALIDATE_INT);
 $state = $argv[4] ?? '';
 if (!match ($action) {
     'configure' => $argc === 5 && $amount !== false && $amount >= 0 && in_array($state, ['active', 'suspended'], true),
     'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
+    'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
+        && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
     'statement' => $argc === 3,
     default => false,
 }) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
+        . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n");
     exit(2);
 }
@@ -41,6 +50,15 @@ try {
     require dirname(__DIR__) . '/config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+
+    if ($action === 'refund') {
+        $result = CheckoutRefunds::record($pdo, $seller, $argv[3], $argv[4], $argv[5], $amount, time());
+        if (!in_array($result, ['recorded', 'replayed'], true)) {
+            throw new SellerCreditConflict($result);
+        }
+        echo json_encode(['status' => $result], JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit;
     }
 
     $result = null;

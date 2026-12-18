@@ -20,7 +20,8 @@ final class SellerCredit
                 limit_toman BIGINT UNSIGNED NOT NULL,
                 reserved_toman BIGINT UNSIGNED NOT NULL DEFAULT 0,
                 outstanding_toman BIGINT UNSIGNED NOT NULL DEFAULT 0,
-                suspended TINYINT(1) UNSIGNED NOT NULL DEFAULT 0
+                suspended TINYINT(1) UNSIGNED NOT NULL DEFAULT 0,
+                prepaid_toman DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0
             ) ENGINE=InnoDB',
             "CREATE TABLE IF NOT EXISTS checkout_seller_credit_hold (
                 invoice_id BINARY(16) PRIMARY KEY,
@@ -93,7 +94,8 @@ final class SellerCredit
     public static function statement(PDO $pdo, int $seller): ?array
     {
         $read = $pdo->prepare("SELECT credit.*,
-            (credit.reserved_toman = credit.held AND credit.outstanding_toman = credit.captured - credit.settled) AS reconciled
+            (credit.reserved_toman = credit.held
+                AND CAST(credit.outstanding_toman AS DECIMAL(32,0)) - CAST(credit.prepaid_toman AS DECIMAL(32,0)) = credit.captured - credit.settled - credit.reversed) AS reconciled
             FROM (
                 SELECT a.*,
                     COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
@@ -101,7 +103,9 @@ final class SellerCredit
                     COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
                         WHERE h.tenant_id = a.tenant_id AND h.state = 'captured'), 0) AS captured,
                     COALESCE((SELECT SUM(s.amount_toman) FROM checkout_seller_credit_settlement AS s
-                        WHERE s.tenant_id = a.tenant_id), 0) AS settled
+                        WHERE s.tenant_id = a.tenant_id), 0) AS settled,
+                    COALESCE((SELECT SUM(r.wholesale_toman) FROM checkout_seller_refund AS r
+                        WHERE r.tenant_id = a.tenant_id), 0) AS reversed
                 FROM checkout_seller_credit AS a WHERE a.tenant_id = ?
             ) AS credit");
         $read->execute([$seller]);
@@ -109,18 +113,40 @@ final class SellerCredit
         if ($row === false) {
             return null;
         }
-        $captured = filter_var($row['captured'], FILTER_VALIDATE_INT);
-        $settled = filter_var($row['settled'], FILTER_VALIDATE_INT);
         return [
             'limitToman' => (int) $row['limit_toman'],
             'reservedToman' => (int) $row['reserved_toman'],
             'outstandingToman' => (int) $row['outstanding_toman'],
             'availableToman' => self::available($row),
-            'capturedToman' => $captured === false ? $row['captured'] : $captured,
-            'settledToman' => $settled === false ? $row['settled'] : $settled,
+            'capturedToman' => self::statementAmount($row['captured']),
+            'settledToman' => self::statementAmount($row['settled']),
+            'refundedWholesaleToman' => self::statementAmount($row['reversed']),
+            'prepaidToman' => self::statementAmount($row['prepaid_toman']),
             'suspended' => (bool) $row['suspended'],
             'reconciled' => (bool) $row['reconciled'],
         ];
+    }
+
+    private static function statementAmount(string|int $value): string|int
+    {
+        $integer = filter_var($value, FILTER_VALIDATE_INT);
+        return $integer === false ? $value : $integer;
+    }
+
+    /** Called after locking the original sale, in the transaction recording the refund. */
+    public static function reverseCapture(PDO $pdo, int $seller, string $invoiceId, int $wholesale, int $reversal): void
+    {
+        $hold = $pdo->prepare("SELECT amount_toman FROM checkout_seller_credit_hold
+            WHERE invoice_id = UNHEX(?) AND tenant_id = ? AND state = 'captured' FOR UPDATE");
+        $hold->execute([$invoiceId, $seller]);
+        $account = self::lockAccount($pdo, $seller);
+        if ((int) $hold->fetchColumn() !== $wholesale || $account === null || $reversal < 0 || $reversal > $wholesale) {
+            throw new LogicException('A seller refund must reconcile with the captured wholesale charge');
+        }
+        $debtReversal = min($reversal, (int) $account['outstanding_toman']);
+        $pdo->prepare('UPDATE checkout_seller_credit SET outstanding_toman = outstanding_toman - ?,
+            prepaid_toman = prepaid_toman + ? WHERE tenant_id = ?')
+            ->execute([$debtReversal, $reversal - $debtReversal, $seller]);
     }
 
     /** Called with an exclusive lock on the quote while issuing its invoice. */
@@ -181,8 +207,10 @@ final class SellerCredit
         }
         $pdo->prepare('UPDATE checkout_seller_credit_hold SET state = ?, updated_at = ? WHERE invoice_id = UNHEX(?) AND tenant_id = ?')
             ->execute([$captured ? 'captured' : 'released', $now, $invoiceId, $seller]);
-        $pdo->prepare('UPDATE checkout_seller_credit SET reserved_toman = reserved_toman - ?, outstanding_toman = outstanding_toman + ?
-            WHERE tenant_id = ?')->execute([$amount, $captured ? $amount : 0, $seller]);
+        $applied = $captured ? min((int) $account['prepaid_toman'], (int) $amount) : 0;
+        $pdo->prepare('UPDATE checkout_seller_credit SET reserved_toman = reserved_toman - ?,
+            outstanding_toman = outstanding_toman + ?, prepaid_toman = prepaid_toman - ? WHERE tenant_id = ?')
+            ->execute([$amount, $captured ? (int) $amount - $applied : 0, $applied, $seller]);
     }
 
     private static function lockAccount(PDO $pdo, int $seller): ?array
@@ -190,7 +218,7 @@ final class SellerCredit
         if (!$pdo->inTransaction()) {
             throw new LogicException('A seller credit account lock requires a transaction');
         }
-        $read = $pdo->prepare('SELECT limit_toman, reserved_toman, outstanding_toman, suspended
+        $read = $pdo->prepare('SELECT limit_toman, reserved_toman, outstanding_toman, suspended, prepaid_toman
             FROM checkout_seller_credit WHERE tenant_id = ? FOR UPDATE');
         $read->execute([$seller]);
         return $read->fetch(PDO::FETCH_ASSOC) ?: null;

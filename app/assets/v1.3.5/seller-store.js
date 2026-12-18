@@ -78,14 +78,21 @@ function shop() {
         </button>`).join('')}</div>` : '<p class="muted">در حال حاضر اشتراکی برای خرید موجود نیست.</p>'}`;
 }
 
+function refundLabel(refund) {
+    return refund.status === 'full' ? 'بازپرداخت کامل' : 'بازپرداخت جزئی';
+}
+
 function invoiceDetails(invoice, created = false) {
     const url = invoice.subscriptionUrl;
     const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
     content.innerHTML = `<article class="card seller-order" data-invoice-id="${escapeHtml(invoice.invoiceId)}">
         <div class="card-body">
             <h2>${created ? 'سفارش ثبت شد' : 'جزئیات سفارش'}</h2>
-            <p>${statusLabels[invoice.status] ?? 'نیازمند بررسی'}</p>
-            <p><strong>${fmtPrice(invoice.finalPrice)}</strong></p>
+            <p>${invoice.refund ? 'اشتراک تحویل شده است' : (statusLabels[invoice.status] ?? 'نیازمند بررسی')}</p>
+            ${invoice.refund ? `<dl class="seller-refund">
+                <dt>مبلغ سفارش</dt><dd>${fmtPrice(invoice.finalPrice)}</dd>
+                <dt>${refundLabel(invoice.refund)}</dt><dd>${fmtPrice(invoice.refund.amountToman)}</dd>
+            </dl>` : `<p><strong>${fmtPrice(invoice.finalPrice)}</strong></p>`}
             <p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
@@ -98,11 +105,11 @@ async function orders(after) {
     select('orders');
     content.innerHTML = `<h2>سفارش‌های من</h2>${result.invoices.length ? `<div class="seller-list">${result.invoices.map(invoice => `
         <button type="button" class="plan" data-invoice="${escapeHtml(invoice.invoiceId)}">
-            <span class="plan-info"><span class="plan-title">${statusLabels[invoice.status] ?? 'نیازمند بررسی'}</span>
+            <span class="plan-info"><span class="plan-title">${invoice.refund ? refundLabel(invoice.refund) : (statusLabels[invoice.status] ?? 'نیازمند بررسی')}</span>
                 <bdi class="seller-order-id muted">${escapeHtml(invoice.invoiceId)}</bdi></span>
             <span class="plan-price"><span class="amt">${fmtPrice(invoice.finalPrice)}</span></span>
         </button>`).join('')}</div>` : '<p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>'}
-        ${result.nextAfter ? `<button type="button" class="btn btn-secondary mt-md" data-after="${escapeHtml(result.nextAfter)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
+        ${result.next ? `<button type="button" class="btn btn-secondary mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
 }
 
 const pendingReferences = new Map();

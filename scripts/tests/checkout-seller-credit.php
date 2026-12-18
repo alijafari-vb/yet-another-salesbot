@@ -47,6 +47,7 @@ if (($argv[1] ?? null) === '--worker') {
     echo json_encode(creditAttempt(static fn () => match ($operation) {
         'buy' => issueCredit($pdo, (int) $seller, (int) $input),
         'settle' => SellerCredit::settle($pdo, (int) $seller, $input, 20000, time()),
+        'refund' => applyFixtureRefund($pdo, (int) $seller, substr($input, 0, 32), 'verified-receipt', substr($input, 33), 40000),
     }), JSON_THROW_ON_ERROR);
     exit;
 }
@@ -229,3 +230,70 @@ assertStatement($pdo, 21, 0, 0, 60000, 60000);
 assertStatement($pdo, 22, 0, 40000, 20000, 20000);
 
 echo "Seller credit passed: 4 simultaneous purchases, 2 invoices, blocked suspension, 2 captures, 4 recorded repayments, 1 expired hold. Final debt/available in toman: seller 21 0/60000, seller 22 40000/20000.\n";
+
+function applyFixtureRefund(PDO $pdo, int $seller, string $invoice, string $payment, string $receipt, int $amount): string
+{
+    return \Faoxima\Orders\Checkout\CheckoutRefunds::record($pdo, $seller, $invoice, $payment, $receipt, $amount, time());
+}
+
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[22], 'verified-receipt', 'refund-a', 30000) === 'not_found',
+    'A matching amount and payment reference did not authorize refund of another seller');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'wrong-payment', 'refund-a', 30000) === 'payment_mismatch',
+    'Wrong payment reference was accepted');
+checkCredit(applyFixtureRefund($pdo, 22, $invoice, 'verified-receipt', 'not-paid', 1) === 'not_refundable',
+    'An expired unpaid invoice was refunded');
+$pdo->exec("CREATE TRIGGER reject_refund_credit BEFORE UPDATE ON checkout_seller_credit FOR EACH ROW
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture reversal failure'");
+try {
+    applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-a', 30000);
+    throw new RuntimeException('An error recording the reversal did not stop the refund');
+} catch (PDOException $error) {
+    checkCredit($error->getCode() === '45000', 'Unexpected error on the reversal failure path');
+}
+$pdo->exec('DROP TRIGGER reject_refund_credit');
+checkCredit((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_refund')->fetchColumn() === 0,
+    'Failed wholesale reversal left a refund receipt');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-a', 30000) === 'recorded',
+    'Partial refund after debt was settled could not be recorded');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-a', 30000) === 'replayed',
+    'Refund was not idempotent');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-a', 30001) === 'reference_conflict',
+    'A changed refund with the same receipt was accepted');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-over', 65001) === 'exceeds_payment',
+    'Refund exceeded the original payment');
+$statement = SellerCredit::statement($pdo, 21);
+checkCredit($statement['refundedWholesaleToman'] === 18947 && $statement['prepaidToman'] === 18947
+    && $statement['outstandingToman'] === 0 && $statement['availableToman'] === 60000 && $statement['reconciled'],
+    'Refund after settlement was not recorded as seller credit');
+checkCredit(applyFixtureRefund($pdo, 21, $invoices[21], 'verified-receipt', 'refund-b', 65000) === 'recorded',
+    'The final refund could not recover the rounding remainder');
+$statement = SellerCredit::statement($pdo, 21);
+checkCredit($statement['prepaidToman'] === 60000 && $statement['refundedWholesaleToman'] === 60000 && $statement['reconciled'],
+    'A full refund did not reverse the full original wholesale amount');
+checkCredit(applyFixtureRefund($pdo, 22, $invoices[22], 'verified-receipt', 'refund-a', 19000) === 'recorded',
+    'Another seller should be able to use an independent receipt with the same reference');
+$statement = SellerCredit::statement($pdo, 22);
+checkCredit($statement['prepaidToman'] === 0 && $statement['refundedWholesaleToman'] === 12000
+    && $statement['outstandingToman'] === 28000 && $statement['availableToman'] === 32000 && $statement['reconciled'],
+    'Refund should first reduce the unsettled amount for the same seller');
+$alphaSale = CheckoutInvoices::find($pdo, 21, 'fixture-customer', $invoices[21]);
+$betaSale = CheckoutInvoices::find($pdo, 22, 'fixture-customer', $invoices[22]);
+checkCredit((int) $alphaSale['refunded_toman'] === 95000 && (int) $betaSale['refunded_toman'] === 19000,
+    'Invoice did not track customer refund independently of the wholesale reversal');
+
+SellerCredit::configure($pdo, 21, 60000, false);
+$newSale = issueCredit($pdo, 21, creditQuote($pdo, 21, 'use-prepaid', 25000));
+checkCredit(is_string($newSale) && CheckoutInvoices::acceptVerifiedPayment($pdo, 21, $newSale, 'new-payment', 95000) === 'ready_for_delivery'
+    && CheckoutDelivery::run($pdo, 21, $newSale, $driver) === 'delivered', 'A follow-up delivery could not use seller credit');
+$statement = SellerCredit::statement($pdo, 21);
+checkCredit($statement['prepaidToman'] === 35000 && $statement['outstandingToman'] === 0 && $statement['availableToman'] === 60000
+    && $statement['reconciled'], 'Settled refund credit was not carried to the next sale');
+echo "Refund tracking passed: seller 21 retail refund 95000, wholesale reversal 60000, next-sale prepaid 35000. Seller 22 retail refund 19000, wholesale reversal 12000, debt 28000.\n";
+
+$outcomes = array_column(compete($pdo, [[22, 'refund', $invoices[22] . ':racing-1'], [22, 'refund', $invoices[22] . ':racing-2']]), 'value');
+sort($outcomes);
+checkCredit($outcomes === ['exceeds_payment', 'recorded'], 'Concurrent refunds exceeded the remaining payment');
+$statement = SellerCredit::statement($pdo, 22);
+checkCredit($statement['outstandingToman'] === 2737 && $statement['refundedWholesaleToman'] === 37263 && $statement['reconciled'],
+    'Concurrent refund was posted more than once');
+echo "Concurrent refunds: one 40000-toman refund recorded, one rejected, seller 22 ending debt 2737.\n";

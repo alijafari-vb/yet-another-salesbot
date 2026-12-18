@@ -12,6 +12,8 @@ if (PHP_SAPI === 'cli') {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {
             $db->exec($sql);
         }
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 21, 250000, false);
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 22, 250000, false);
         foreach (\Faoxima\Payments\Receipts\Settings::ddl() as $sql) {
             $db->exec($sql);
         }
