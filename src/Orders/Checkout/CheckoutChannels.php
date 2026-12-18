@@ -30,6 +30,10 @@ final class CheckoutChannels
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             $botIds[$bot[1]] = true;
+            if (array_key_exists('identityApp', $channel)
+                && (!is_string($channel['identityApp']) || !preg_match('/\A[A-Za-z][A-Za-z0-9_]{4,31}(?:\/[A-Za-z][A-Za-z0-9_]{2,31})?\z/', $channel['identityApp']))) {
+                throw new InvalidArgumentException('Invalid storefront identity app');
+            }
             if (array_key_exists('paymentInstructions', $channel)
                 && (!is_string($channel['paymentInstructions']) || trim($channel['paymentInstructions']) === ''
                     || strlen($channel['paymentInstructions']) > 1200 || !isset($channel['forappKey']))) {

@@ -23,6 +23,32 @@ if (PHP_SAPI === 'cli') {
         $db->exec(\Faoxima\Telegram\Runtime\SellerBot::schema());
         exit;
     }
+    if ($argv[1] === 'identity-fixture') {
+        $db->exec('CREATE TABLE user (id VARCHAR(32) PRIMARY KEY, Balance BIGINT UNSIGNED NOT NULL)');
+        $db->exec("INSERT INTO user (id, Balance) VALUES ('710000010002', 321000), ('710000010003', 7000)");
+        exit;
+    }
+    if ($argv[1] === 'expire-identity') {
+        $db->exec('UPDATE checkout_identity_request SET expires_at = 1');
+        exit;
+    }
+    if ($argv[1] === 'financial-snapshot') {
+        $queries = [
+            'wallet' => 'SELECT id, Balance FROM user ORDER BY id',
+            'quotes' => 'SELECT * FROM checkout_draft ORDER BY id',
+            'invoice' => 'SELECT HEX(id), draft_id, issued_at FROM checkout_seller_invoice ORDER BY id',
+            'payment' => 'SELECT tenant_id, payment_id, HEX(invoice_id), amount_toman FROM checkout_seller_payment ORDER BY tenant_id, payment_id',
+            'delivery' => 'SELECT HEX(invoice_id), state FROM checkout_seller_delivery ORDER BY invoice_id',
+            'credit' => 'SELECT * FROM checkout_seller_credit ORDER BY tenant_id',
+            'hold' => 'SELECT tenant_id, HEX(invoice_id), amount_toman, state FROM checkout_seller_credit_hold ORDER BY tenant_id, invoice_id',
+        ];
+        $snapshot = [];
+        foreach ($queries as $name => $query) {
+            $snapshot[$name] = $db->query($query)->fetchAll(PDO::FETCH_ASSOC);
+        }
+        echo json_encode($snapshot, JSON_THROW_ON_ERROR);
+        exit;
+    }
     if ($argv[1] === 'fault-on') {
         $db->exec("CREATE TRIGGER reject_forapp_checkout BEFORE UPDATE ON checkout_seller_delivery
             FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture payment error'");
@@ -64,12 +90,15 @@ if (PHP_SAPI === 'cli') {
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $_SERVER['HTTPS'] = 'on';
-putenv('FAOXIMA_SELLER_MINIAPP_URL=https://seller-fixture.example.test/app/seller.php');
+putenv('FAOXIMA_SELLER_MINIAPP_URL=' . (getenv('YASB_TEST_LINK_ORIGIN') ?: 'https://seller-fixture.example.test') . '/app/seller.php');
 $lab = getenv('YASB_SELLER_FIXTURE_PATH');
 $login = $_SERVER['HTTP_X_FIXTURE_WEB_LOGIN'] ?? '';
 $fixtureKey = getenv('YASB_STOREFRONT_FIXTURE_KEY');
 if ($fixtureKey && hash_equals('alpha:' . $fixtureKey, $login)) {
     $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
+} elseif ($fixtureKey && hash_equals('alpha-other:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'another-browser-customer';
     $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
 } elseif ($fixtureKey && hash_equals('beta:' . $fixtureKey, $login)) {
     $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
@@ -81,7 +110,7 @@ if (is_file($lab . '/channels.json')) {
 if (is_file($lab . '/routes.json')) {
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
 }
-if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/api/checkout-gateway.php', '/payment/forapp.php'], true)) {
+if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/api/storefront-identity.php', '/api/checkout-gateway.php', '/payment/forapp.php'], true)) {
     if (!is_dir($lab . '/api')) {
         mkdir($lab . '/api', 0700);
         mkdir($lab . '/payment', 0700);

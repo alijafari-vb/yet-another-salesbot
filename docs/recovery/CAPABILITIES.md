@@ -18,7 +18,7 @@
 | B02 | Mini App تحت Telegram | `app/pwa.js`، `panel/pwa.js`، fixture `exp-035` | Shop storefront و admin sw | بهبود 2.3. نصب واقعی و تست کل asset graph، cache گرم و rollback. |
 | B03 | اعلان‌های cron/تلگرام | `notifications.js` و outbox جدا، push نصب‌شده مجهول | Shop `admin_panel/webpush.py` | تعویق 2.5. opt-out/endpoint منقضی و fallback با dedupe. |
 | B04 | Telegram و PIN/ورود اپراتور | تست auth legacy و `WebAccess`؛ OTP مشتری مستقل مجهول | Amo website route؛ Shop `web_auth.py` | بازطراحی 2.1. OTP/session و مرز auth، هزینه کانال پس از تأیید. |
-| B05 | Telegram ID محور | اتصال با اثبات دوطرفه مجهول | Shop `account_link.py`؛ Amo reauthenticate | بازطراحی 2.1. بازپخش، تضاد و حفظ سوابق و مانده. |
+| B05 | Telegram ID محور | اتصال با اثبات دوطرفه مجهول | Shop `account_link.py`؛ Amo reauthenticate | بازطراحی 2.1. بازپخش، تضاد و حفظ سوابق و مانده. پیوند درون هر فروشنده، نمایش دوسویهٔ سفارش‌ها و حفظ مانده در R0.84 آزموده شدند. [شاهد](STOREFRONT-IDENTITY-FA.md) |
 | B06 | کنترل جلسه و محدودیت ورود | Passkeys/TOTP عمومی مجهول | Shop `test_admin_2fa.py` | تعویق 2.3 پس از B04. بازیابی، لغو نشست و step-up. |
 | B07 | صفحات settings و دسته‌بندی | `exp-028-settings-discovery.cjs`، کشف‌پذیری پایه | Shop `settings_schema.py` | بهبود 2.1. Ctrl+K، موبایل، مترادف، مقصد و مجوز. |
 | C01 | `PlanPrices`، مدت/نرخ سفارشی، تخفیف | pricing snapshot و canonical price، `core-025` و `core-032` | Amo `Pricing.php` | در R0.82 قیمت خرید و تمدید پیشنهادهای ثبت‌شده میان بات اصلی، وب مستقل و Mini App برابر بود. [شاهد](PRIMARY-CHECKOUT-FA.md) |

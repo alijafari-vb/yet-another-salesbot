@@ -40,3 +40,29 @@
 .seller-link:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
 .seller-store #seller-feedback { margin-block: 12px; }
 @media (prefers-reduced-motion: reduce) { .seller-store :is(button, a) { transition: none; } }
+
+
+[data-identity-enabled] .seller-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-identity-enabled] .seller-nav .btn { padding-inline: 5px; }
+.seller-identity .card-body { gap: 16px; }
+.seller-identity form { display: grid; gap: 10px; }
+.seller-link-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.seller-link-actions .btn { border-color: var(--border-strong); }
+.seller-identity :is(input, .seller-match) { font-variant-numeric: tabular-nums; }
+.seller-identity .seller-match {
+    justify-self: start;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 8px 14px;
+    font: 700 22px/1.5 var(--font-mono);
+    letter-spacing: 0.13em;
+}
+.seller-identity a.btn { display: flex; align-items: center; justify-content: center; }
+.seller-store #seller-feedback:not([hidden]) {
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 10px 12px;
+}

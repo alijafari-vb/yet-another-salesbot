@@ -5,16 +5,24 @@ declare(strict_types=1);
 require_once __DIR__ . '/../src/bootstrap.php';
 
 use Faoxima\Api\Runtime\AppShell;
+use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
 $channel = $_GET['channel'] ?? '';
 $web = defined('YASB_STOREFRONT_WEB');
+$registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
 if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
-    || !getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true)
+    || !$registration
     || !getenv($web ? 'FAOXIMA_STOREFRONT_WEB_ORIGIN' : 'FAOXIMA_SELLER_MINIAPP_URL', true)) {
     http_response_code(404);
     exit;
+}
+$identityEnabled = false;
+try {
+    $identityEnabled = isset(CheckoutChannels::parse($registration)[$channel]['identityApp']);
+} catch (InvalidArgumentException | JsonException) {
+    // Checkout will report an unavailable registration through its API.
 }
 $asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . AppShell::fx_asset_v(__DIR__ . '/' . $file, '1.3.5', ''), ENT_QUOTES);
 ?>
@@ -33,7 +41,7 @@ $asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . Ap
     <script type="module" src="<?= $asset('assets/v1.3.5/seller-store.js') ?>"></script>
 </head>
 <body>
-    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>">
+    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
         <header class="home-header home-header-v2" id="seller-brand" hidden>
             <div class="home-header-main">
                 <div class="home-identity">
@@ -48,6 +56,7 @@ $asset = static fn (string $file): string => htmlspecialchars($file . '?v=' . Ap
         <nav class="seller-nav" aria-label="فروشگاه" hidden>
             <button type="button" class="btn" data-section="shop" aria-pressed="true">خرید اشتراک</button>
             <button type="button" class="btn" data-section="orders" aria-pressed="false">سفارش‌های من</button>
+            <?php if ($identityEnabled): ?><button type="button" class="btn" data-section="identity" aria-pressed="false">پیوند حساب</button><?php endif; ?>
         </nav>
         <section id="seller-content" aria-busy="true"><p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p></section>
         <p id="seller-feedback" role="status" class="muted" hidden></p>

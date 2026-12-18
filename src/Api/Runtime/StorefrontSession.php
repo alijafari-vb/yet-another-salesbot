@@ -25,7 +25,7 @@ final class StorefrontSession
         }
 
         $scope = [$origin, $issuer, $channel, $seller];
-        $cookie = self::COOKIE_PREFIX . substr(hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR)), 0, 32);
+        $cookie = self::cookie($scope);
         if ($action === 'start') {
             // An authenticated gateway supplies FastCGI parameters. HTTP headers do not participate.
             $subject = $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] ?? null;
@@ -54,6 +54,37 @@ final class StorefrontSession
             Response::ok(['authenticated' => true]);
         }
 
+        $customer = self::openVerified($scope, $cookie);
+        if ($action === 'end') {
+            $_SESSION = [];
+            if (!session_destroy()) {
+                throw new RuntimeException('Storefront session revocation failed');
+            }
+            setcookie($cookie, '', ['expires' => 1] + self::COOKIE_ATTRIBUTES);
+            Response::ok(['authenticated' => false]);
+        }
+        session_write_close();
+        return $customer;
+    }
+
+    public static function withLinkSession(string $origin, string $issuer, string $channel, int $seller, callable $visit): array
+    {
+        $scope = [$origin, $issuer, $channel, $seller];
+        $customer = self::openVerified($scope, self::cookie($scope));
+        try {
+            return $visit($customer, hash('sha256', session_id()));
+        } finally {
+            session_write_close();
+        }
+    }
+
+    private static function cookie(array $scope): string
+    {
+        return self::COOKIE_PREFIX . substr(hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR)), 0, 32);
+    }
+
+    private static function openVerified(array $scope, string $cookie): string
+    {
         if (!isset($_COOKIE[$cookie])) {
             Response::unauthorized('A storefront browser session is required');
         }
@@ -64,15 +95,6 @@ final class StorefrontSession
             session_write_close();
             Response::unauthorized('A storefront browser session is required');
         }
-        if ($action === 'end') {
-            $_SESSION = [];
-            if (!session_destroy()) {
-                throw new RuntimeException('Storefront session revocation failed');
-            }
-            setcookie($cookie, '', ['expires' => 1] + self::COOKIE_ATTRIBUTES);
-            Response::ok(['authenticated' => false]);
-        }
-        session_write_close();
         return $session['customer'];
     }
 

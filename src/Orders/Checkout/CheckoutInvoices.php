@@ -60,6 +60,7 @@ final class CheckoutInvoices
             CheckoutRefunds::schema(),
             CheckoutRenewals::schema(),
             Notices::schema(),
+            ...StorefrontIdentityLink::schema(),
         ];
     }
 
@@ -102,10 +103,10 @@ final class CheckoutInvoices
         });
     }
 
-    public static function find(PDO $pdo, int $tenantId, string $customerId, string $invoiceId): ?array
+    public static function find(PDO $pdo, int $tenantId, string $customerId, string $invoiceId, ?string $linked = null): ?array
     {
-        $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND i.id = UNHEX(?)');
-        $statement->execute([$tenantId, $customerId, $invoiceId]);
+        $statement = $pdo->prepare(self::SELECT_TENANT_INVOICE . ' AND d.customer_id IN (?, ?) AND i.id = UNHEX(?)');
+        $statement->execute([$tenantId, $customerId, $linked ?? $customerId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
@@ -126,9 +127,10 @@ final class CheckoutInvoices
         return $statement->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    public static function exportPage(PDO $pdo, int $tenantId, string $customerId, ?string $after): ?array
+    public static function exportPage(PDO $pdo, int $tenantId, string $customerId, ?string $after, ?string $linked = null): ?array
     {
-        return self::exportByScope($pdo, self::SELECT_INVOICE, [$tenantId, $customerId], $after);
+        return self::exportByScope($pdo, self::SELECT_TENANT_INVOICE . ' AND d.customer_id IN (?, ?)',
+            [$tenantId, $customerId, $linked ?? $customerId], $after);
     }
 
     public static function exportSellerPage(PDO $pdo, int $tenantId, ?string $after): ?array

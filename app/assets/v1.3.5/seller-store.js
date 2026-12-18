@@ -9,6 +9,8 @@ const brandHeader = document.querySelector('#seller-brand');
 const nav = document.querySelector('.seller-nav');
 const telegram = window.Telegram?.WebApp;
 const web = shell.dataset.client === 'web';
+const identityEnabled = shell.hasAttribute('data-identity-enabled');
+let linkRequest = null;
 const statusLabels = {
     awaiting_payment: 'در انتظار پرداخت',
     ready_for_delivery: 'پرداخت ثبت شد، در انتظار تحویل',
@@ -67,6 +69,91 @@ async function request(fields = {}, body) {
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
     return (await response.json()).obj;
 }
+
+async function identityRequest(action, input = {}) {
+    const url = new URL('../api/storefront-identity.php', location.href);
+    url.searchParams.set('channel', channel);
+    const response = await fetch(url, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...input, ...(!web ? { initData: telegram.initData } : {}) }),
+    });
+    if (!response.ok) throw Object.assign(new Error('Account link request unsuccessful'), { status: response.status });
+    return (await response.json()).obj;
+}
+
+function identityCard(body) {
+    content.innerHTML = `<article class="card seller-order seller-identity"><div class="card-body">
+        <h2>پیوند حساب وب و تلگرام</h2>${body}</div></article>`;
+}
+
+function identityButton(action, label, style = 'secondary') {
+    return `<button type="button" class="btn btn-${style}" data-link-action="${action}">${label}</button>`;
+}
+
+function showLinkRequest() {
+    identityCard(`<p>کد زیر را در تلگرام با همین کد مقایسه کنید. بعد از تأیید، به این صفحه برگردید.</p>
+        <bdi dir="ltr" class="seller-match">${escapeHtml(linkRequest.matchCode)}</bdi>
+        <a class="btn btn-primary" href="${escapeHtml(linkRequest.telegramUrl)}" rel="noopener noreferrer" target="_blank">باز کردن تلگرام</a>
+        <div class="seller-link-actions">${identityButton('redeem', 'تکمیل پیوند')}${identityButton('cancel', 'لغو درخواست')}</div>`);
+}
+
+async function identity() {
+    select('identity');
+    if (web) {
+        const status = await identityRequest('status');
+        if (status.state === 'linked') {
+            linkRequest = null;
+            identityCard(`<p>حساب تلگرام <bdi>${escapeHtml(status.telegramId)}</bdi> به همین فروشگاه پیوند خورده است.</p>
+                ${identityButton('disconnect', 'قطع پیوند')}`);
+        } else if (linkRequest !== null) {
+            showLinkRequest();
+        } else {
+            identityCard(`<form data-identity-form>
+                <label for="seller-telegram-id">شناسهٔ حساب تلگرام</label>
+                <input class="seller-link" id="seller-telegram-id" name="telegramId" dir="ltr" inputmode="numeric"
+                    autocomplete="off" maxlength="16" required aria-describedby="seller-telegram-help">
+                <p class="muted" id="seller-telegram-help">شناسه را از بخش «پیوند حساب» در مینی‌اپ همین فروشگاه بردارید.</p>
+                <button class="btn btn-primary" type="submit">ساخت درخواست پیوند</button>
+            </form>`);
+        }
+        return;
+    }
+    const start = new URLSearchParams(telegram.initData).get('start_param');
+    if (start?.startsWith('seller_')) {
+        const review = await identityRequest('review');
+        if (review.state === 'approved') {
+            identityCard('<p>تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.</p>');
+        } else {
+            identityCard(`<p>اگر این کد با کد صفحهٔ وب یکسان است، اتصال را تأیید کنید.</p>
+                <bdi dir="ltr" class="seller-match">${escapeHtml(review.matchCode)}</bdi>
+                ${identityButton('confirm', 'تأیید پیوند', 'primary')}`);
+        }
+        return;
+    }
+    const account = await identityRequest('telegram-status');
+    identityCard(`<p>شناسهٔ حساب تلگرام شما</p><bdi dir="ltr" class="seller-match">${escapeHtml(account.telegramId)}</bdi>
+        ${account.state === 'linked' ? identityButton('telegram-disconnect', 'قطع پیوند') : '<p class="muted">این شناسه را در بخش «پیوند حساب» فروشگاه وب وارد کنید.</p>'}`);
+}
+
+shell.addEventListener('submit', async event => {
+    if (!event.target.matches('[data-identity-form]')) return;
+    event.preventDefault();
+    if (busy) return;
+    const id = new FormData(event.target).get('telegramId').trim().replace(/[۰-۹٠-٩]/g,
+        digit => String(digit.charCodeAt(0) & 15));
+    signal();
+    lock(true);
+    try {
+        linkRequest = await identityRequest('begin', { telegramId: id });
+        showLinkRequest();
+        focusHeading();
+    } catch (error) {
+        signal(error.status === 400 ? 'شناسهٔ عددی حساب را از مینی‌اپ وارد کنید.' : 'ساخت درخواست ممکن نشد. دوباره تلاش کنید.');
+    } finally {
+        lock(false);
+    }
+});
 
 function select(section) {
     selected = section;
@@ -166,18 +253,31 @@ async function checkout({ offer, finalPrice }, renewalOf) {
 
 shell.addEventListener('click', async event => {
     const button = event.target.closest('button');
-    if (!button || busy) return;
-    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice } = button.dataset;
+    if (!button || busy || button.type === 'submit') return;
+    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction } = button.dataset;
     if (retry !== undefined) return boot();
     signal();
     lock(true);
     let focus = false;
     try {
-        if (session) {
+        if (linkAction) {
+            const result = await identityRequest(linkAction, {
+                ...(linkAction === 'redeem' ? { challenge: linkRequest?.challenge } : {}),
+                ...(['confirm', 'telegram-disconnect'].includes(linkAction) ? { approved: true } : {}),
+            });
+            if (linkAction === 'confirm' && result.state === 'approved') {
+                identityCard('<p>تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.</p>');
+            } else {
+                linkRequest = null;
+                await identity();
+            }
+        } else if (session) {
+            linkRequest = null;
             await request({ session }, {});
             await boot();
         } else if (section === 'shop') shop();
         else if (section === 'orders' || after) await orders(after);
+        else if (section === 'identity') await identity();
         else if (offer !== undefined) await checkout(offers[Number(offer)]);
         else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
@@ -194,7 +294,11 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined;
     } catch (error) {
-        if (web && error.status === 401 && !session) {
+        if (linkAction || section === 'identity') {
+            signal(linkAction === 'redeem'
+                ? 'پیوند کامل نشد. تأیید تلگرام را بررسی کنید یا یک درخواست تازه بسازید.'
+                : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
+        } else if (web && error.status === 401 && !session) {
             await boot();
         } else if (error.status === 409 && renew) {
             signal('یک تمدید باز دارید. وضعیت آن را در سفارش‌های من بررسی کنید.');
@@ -232,7 +336,15 @@ async function boot() {
         document.title = brand.name;
         brandHeader.hidden = false;
         nav.hidden = false;
-        shop();
+        if (identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_')) {
+            try {
+                await identity();
+            } catch (_) {
+                identityCard('<p>درخواست پیوند معتبر نیست یا مهلت آن پایان یافته است.</p>');
+            }
+        } else {
+            shop();
+        }
     } catch (error) {
         if (web && error.status === 401) {
             content.innerHTML = `<article class="card seller-order"><div class="card-body">

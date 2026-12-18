@@ -13,6 +13,7 @@ use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use DomainException;
 use InvalidArgumentException;
 use JsonException;
@@ -76,7 +77,10 @@ final class CheckoutDraft
                     return;
                 }
                 if (array_key_exists('export', $_GET)) {
-                    self::sendInvoiceExport($connect, $sellerId, $customerId);
+                    $after = self::exportCursor('invoices');
+                    $pdo = $connect();
+                    $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
+                    self::sendExportPage(CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false);
                     return;
                 }
                 if (array_key_exists('invoiceId', $_GET)) {
@@ -85,10 +89,12 @@ final class CheckoutDraft
                         Response::badRequest('An invoice ID is required');
                     }
                     $pdo = $connect();
-                    $invoice = CheckoutInvoices::find($pdo, $sellerId, $customerId, $invoiceId);
+                    $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
+                    $invoice = CheckoutInvoices::find($pdo, $sellerId, $customerId, $invoiceId, $linked);
+                    $owner = $invoice['customer_id'] ?? null;
                     $link = ($invoice['state'] ?? null) === 'delivered'
-                        ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $customerId, $invoiceId) : null;
-                    $renewal = $invoice !== null && $invoice['state'] === 'delivered'
+                        ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
+                    $renewal = $invoice !== null && $invoice['state'] === 'delivered' && $owner === $customerId
                         ? CheckoutOffers::renewal($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
                     self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
                     return;
@@ -204,10 +210,10 @@ final class CheckoutDraft
         Response::ok($body);
     }
 
-    private static function sendInvoiceExport(callable $connect, int $sellerId, string $customerId): void
+    private static function linkedCustomer(PDO $pdo, string $name, array $channel, string $customerId): ?string
     {
-        $after = self::exportCursor('invoices');
-        self::sendExportPage(CheckoutInvoices::exportPage($connect(), $sellerId, $customerId, $after), false);
+        return isset($channel['identityApp'])
+            ? (new StorefrontIdentityLink($pdo, $channel['sellerId'], $name, $channel['botToken']))->linkedCustomer($customerId) : null;
     }
 
     private static function sendSellerExport(string $method, callable $connect, array $channel): void
