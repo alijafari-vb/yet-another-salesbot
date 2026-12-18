@@ -2,6 +2,7 @@
 
 import argparse
 from email.parser import Parser
+import hmac
 from http.cookies import SimpleCookie
 import json
 import os
@@ -13,6 +14,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from urllib.parse import urlencode
 
 from receipt_recovery import ROLLBACK, rehearse_snapshot
 from rebecca_profile import REBECCA_MOUNT, REBECCA_REVISION, pool_settings
@@ -23,6 +25,8 @@ BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
 FIXTURE_BALANCE = 432100
 FIXTURE_WEBHOOK = "baseline-alpha"
 FIXTURE_SELLER_INVOICE = "102030405060708090a0b0c0d0e0f010"
+FIXTURE_DELIVERED_INVOICE = "ee" * 16
+FIXTURE_CHECKOUT_CUSTOMER = 420001
 LOGIN_TITLE = "ورود به پنل مدیریت"
 
 
@@ -58,15 +62,18 @@ def release_cli(root, environment):
     return json.loads(run(["php", "scripts/release-evidence.php"], cwd=root, env=environment))
 
 
-def fastcgi_get(address, root, route):
+def fastcgi_get(address, root, route, query="", proof=""):
     mounted = REBECCA_MOUNT + route
     parameters = {
         "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": mounted,
-        "PHP_SELF": mounted, "REQUEST_URI": mounted, "REQUEST_METHOD": "GET", "QUERY_STRING": "",
+        "PHP_SELF": mounted, "REQUEST_URI": mounted + ("?" + query if query else ""),
+        "REQUEST_METHOD": "GET", "QUERY_STRING": query,
         "REMOTE_ADDR": "127.0.0.1", "SERVER_NAME": "fixture.invalid", "SERVER_PORT": "443",
         "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_SOFTWARE": "Rebecca",
         "REDIRECT_STATUS": "200", "HTTPS": "on",
     }
+    if proof:
+        parameters["HTTP_X_TELEGRAM_INIT_DATA"] = proof
 
     def length(value):
         return bytes([len(value)]) if len(value) < 128 else struct.pack("!I", len(value) | 0x80000000)
@@ -99,8 +106,8 @@ def fastcgi_get(address, root, route):
     raise RuntimeError("FastCGI response ended before FCGI_END_REQUEST")
 
 
-def get_response(address, root, route):
-    headers, separator, body = fastcgi_get(address, root, route).partition("\n\n")
+def get_response(address, root, route, **request):
+    headers, separator, body = fastcgi_get(address, root, route, **request).partition("\n\n")
     if not separator:
         raise RuntimeError(f"PHP-FPM returned no headers for {route}")
     headers = Parser().parsestr(headers, headersonly=True)
@@ -147,12 +154,44 @@ echo json_encode([
             "rebecca_profile": {"revision": REBECCA_REVISION, "https_session": True, "anonymous_redirect": redirect}}
 
 
-def fpm_login(work, root, environment, executable):
+def verify_restored_checkout(address, root, channels):
+    cases = (
+        ("alpha", FIXTURE_CHECKOUT_CUSTOMER, 200),
+        ("alpha", FIXTURE_CHECKOUT_CUSTOMER + 1, 404),
+        ("beta", FIXTURE_CHECKOUT_CUSTOMER, 404),
+    )
+    for channel, customer, expected in cases:
+        token = channels[channel]["botToken"].encode()
+        fields = {"auth_date": int(time.time()), "user": json.dumps({"id": customer}, separators=(",", ":"))}
+        payload = "\n".join(f"{key}={value}" for key, value in sorted(fields.items())).encode()
+        fields["hash"] = hmac.digest(hmac.digest(b"WebAppData", token, "sha256"), payload, "sha256").hex()
+        status, headers, body = get_response(address, root, "/api/checkout-draft.php",
+                                            query=urlencode({"channel": channel, "invoiceId": FIXTURE_DELIVERED_INVOICE}),
+                                            proof=urlencode(fields))
+        if status != expected or "no-store" not in headers.get("Cache-Control", ""):
+            raise RuntimeError(f"Restored checkout access expected {expected} for {channel}, got {status}")
+        response = json.loads(body)
+        if status == 200 and response["obj"].get("subscriptionUrl") != "https://fixture.invalid/sub/example":
+            raise RuntimeError("The restored invoice owner could not read the original subscription link")
+        if status == 404 and "https://fixture.invalid/sub/example" in body:
+            raise RuntimeError("A rejected request exposed the restored subscription link")
+    return {"owner": 200, "other_customer": 404, "other_seller": 404, "no_store": True}
+
+
+def fpm_login(work, root, environment, executable, verify_checkout=False):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
     for folder in (".sessions", ".logs", ".tmp"):
         (root / folder).mkdir(mode=0o700, exist_ok=True)
     error_log = root / ".logs/php-fpm.log"
+    channels = None
+    checkout_env = ""
+    if verify_checkout:
+        channels = {name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
+                           "offers": {"fixture": {"target": "fixture", "finalPrice": 2500}}}
+                    for name, seller in (("alpha", 921), ("beta", 922))}
+        environment = dict(environment, FAOXIMA_CHECKOUT_DRAFT_CHANNELS=json.dumps(channels))
+        checkout_env = "env[FAOXIMA_CHECKOUT_DRAFT_CHANNELS] = $FAOXIMA_CHECKOUT_DRAFT_CHANNELS\n"
     config.write_text(f"""[global]
 error_log = {error_log}
 [preflight]
@@ -166,7 +205,7 @@ env[YASB_BENCH_DB_HOST] = $YASB_BENCH_DB_HOST
 env[http_proxy] = $http_proxy
 env[https_proxy] = $https_proxy
 env[no_proxy] = $no_proxy
-""" + pool_settings(root, error_log))
+""" + checkout_env + pool_settings(root, error_log))
     with tempfile.TemporaryFile(mode="w+") as log:
         process = subprocess.Popen([executable, "-F", "-y", str(config)], cwd=root,
                                    env=environment, stdout=log, stderr=log)
@@ -182,7 +221,10 @@ env[no_proxy] = $no_proxy
             else:
                 raise RuntimeError("PHP-FPM socket did not start")
 
-            return verify_panel_profile(address, root)
+            web = verify_panel_profile(address, root)
+            if channels is not None:
+                web['checkout_access'] = verify_restored_checkout(address, root, channels)
+            return web
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -221,7 +263,7 @@ def verify_upgrade_data(database):
         JOIN checkout_seller_delivery AS j ON j.invoice_id = result.invoice_id
         JOIN checkout_seller_invoice AS i ON i.id = j.invoice_id
         JOIN checkout_draft AS d ON d.id = i.draft_id WHERE d.request_reference='fixture-delivered'""")
-    if link != "921\tfixture-customer\tdelivered\thttps://fixture.invalid/sub/example":
+    if link != f"921\t{FIXTURE_CHECKOUT_CUSTOMER}\tdelivered\thttps://fixture.invalid/sub/example":
         raise RuntimeError(f"Seller delivery result changed in {database}")
 
 
@@ -233,12 +275,15 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
     with schema(restored), schema(rollback_db):
         recovered = rehearse_snapshot(current, previous, source, restored, rollback_db, seed_action="seed-installed")
         paths = {}
+        checkout_access = None
         for role, name, revision in (("rollback", rollback_db, previous), ("restored", restored, current)):
             verify_upgrade_data(name)
             environment = fixture_environment(name)
             # Use the same read-only catalog reader as the installation report for both restored schemas.
             evidence = json.loads(run(["php", "scripts/release-evidence.php"], cwd=current, env=environment))
-            web = fpm_login(work, revision, environment, fpm)
+            web = fpm_login(work, revision, environment, fpm, verify_checkout=role == "restored")
+            if role == "restored":
+                checkout_access = web.pop("checkout_access")
             if evidence["database"] != database or web != installed["web"]:
                 raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
             paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
@@ -246,7 +291,7 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
         verify_upgrade_data(source)
 
     return {"candidate": candidate, "rollback": ROLLBACK, "ci_run": ci_run(), **recovered,
-            "installed_paths": paths}
+            "installed_paths": paths, "restored_checkout_access": checkout_access}
 
 
 def preflight(repo, baseline, candidate, fpm, recovery_output=None):
@@ -290,9 +335,9 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                     VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX(REPEAT('5a',32)),4102530000);
                     INSERT INTO checkout_draft
                     (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
-                    VALUES (921,'fixture-customer','fixture-delivered','getconfigafterpay|fixture',2500,4102443000,4102444800);
+                    VALUES (921,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered','getconfigafterpay|fixture',2500,4102443000,4102444800);
                     INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
-                    VALUES (UNHEX(REPEAT('ee',16)),LAST_INSERT_ID(),4102443000);
+                    VALUES (UNHEX('{FIXTURE_DELIVERED_INVOICE}'),LAST_INSERT_ID(),4102443000);
                     INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
                     VALUES (921,'fixture-paid-delivery',UNHEX(REPEAT('ee',16)),2500,4102443001);
                     INSERT INTO checkout_seller_delivery (invoice_id,state)
