@@ -185,49 +185,41 @@ final class ReceiptOrders
         if ($active !== null) {
             return ['ok' => false, 'reason' => 'active_exists', 'active' => $active];
         }
-        $now = time();
         try {
-            $alloc = self::allocate($pdo, $orderId, $principal, $now);
-        } catch (Throwable $e) {
-            \Faoxima\Payments\Receipts\Settings::log('SBV_ALLOCATE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
+            return DepositMatching::tx($pdo, static function (PDO $pdo) use ($runtimePdo, $orderId, $userId, $principal): array {
+                $now = time();
+                $alloc = self::allocate($pdo, $orderId, $principal, $now);
+                if ($alloc === null) {
+                    \Faoxima\Payments\Receipts\Settings::log('SBV_AMOUNT_RANGE_EXHAUSTED', 'No free identification fee for principal', ['principal' => $principal]);
+                    return ['ok' => false, 'reason' => 'exhausted'];
+                }
+                $lifetime = \Faoxima\Payments\Receipts\Settings::lifetimeMinutes($runtimePdo) * 60;
+                $fee = (int) $alloc['fee'];
+                $row = [
+                    'id_order' => $orderId,
+                    'id_user' => $userId,
+                    'scope' => (string) $alloc['scope'],
+                    'principal_toman' => $principal,
+                    'fee_toman' => $fee,
+                    'payable_toman' => $principal + $fee,
+                    'payable_rial' => (int) $alloc['payable_rial'],
+                    'lifetime_sec' => $lifetime,
+                    'receipt_delay_sec' => RX_SBV_RECEIPT_DELAY,
+                    'created_at' => $now,
+                    'receipt_after' => $now + RX_SBV_RECEIPT_DELAY,
+                    'expires_at' => $now + $lifetime,
+                    'state' => 'open',
+                    'updated_at' => $now,
+                ];
+                $pdo->prepare(
+                    "INSERT INTO card_sms_payment (id_order, id_user, scope, principal_toman, fee_toman, payable_toman, payable_rial, lifetime_sec, receipt_delay_sec, created_at, receipt_after, expires_at, state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                )->execute(array_values($row));
+                return ['ok' => true, 'payment' => $row];
+            });
+        } catch (Throwable $error) {
+            \Faoxima\Payments\Receipts\Settings::log('SBV_PREPARE_FAILED', $error->getMessage(), ['id_order' => $orderId]);
             return ['ok' => false, 'reason' => 'db_error'];
         }
-        if ($alloc === null) {
-            \Faoxima\Payments\Receipts\Settings::log('SBV_AMOUNT_RANGE_EXHAUSTED', 'No free identification fee for principal', ['principal' => $principal]);
-            return ['ok' => false, 'reason' => 'exhausted'];
-        }
-        $lifetime = \Faoxima\Payments\Receipts\Settings::lifetimeMinutes($runtimePdo) * 60;
-        $fee = (int) $alloc['fee'];
-        $row = [
-            'id_order' => $orderId,
-            'id_user' => $userId,
-            'scope' => (string) $alloc['scope'],
-            'principal_toman' => $principal,
-            'fee_toman' => $fee,
-            'payable_toman' => $principal + $fee,
-            'payable_rial' => (int) $alloc['payable_rial'],
-            'lifetime_sec' => $lifetime,
-            'receipt_delay_sec' => RX_SBV_RECEIPT_DELAY,
-            'created_at' => $now,
-            'receipt_after' => $now + RX_SBV_RECEIPT_DELAY,
-            'expires_at' => $now + $lifetime,
-            'state' => 'open',
-            'updated_at' => $now,
-        ];
-        try {
-            $pdo->prepare(
-                "INSERT INTO card_sms_payment (id_order, id_user, scope, principal_toman, fee_toman, payable_toman, payable_rial, lifetime_sec, receipt_delay_sec, created_at, receipt_after, expires_at, state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            )->execute(array_values($row));
-        } catch (Throwable $e) {
-            \Faoxima\Payments\Receipts\Settings::log('SBV_PREPARE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
-            try {
-                $pdo->prepare("UPDATE card_sms_amount SET reusable_after = ? WHERE scope = ? AND payable_rial = ? AND id_order = ?")
-                    ->execute([$now, (string) $alloc['scope'], (int) $alloc['payable_rial'], $orderId]);
-            } catch (Throwable $e2) {
-            }
-            return ['ok' => false, 'reason' => 'db_error'];
-        }
-        return ['ok' => true, 'payment' => $row];
     }
 
     public static function abandon($runtimePdo, string $orderId): void
@@ -237,13 +229,18 @@ final class ReceiptOrders
             return;
         }
         try {
-            $csp = self::get($runtimePdo, $orderId);
-            if ($csp === null) {
-                return;
-            }
-            $pdo->prepare("UPDATE card_sms_payment SET state = 'void', resolution = 'not_created', updated_at = ? WHERE id_order = ? AND state = 'open' AND deposit_id IS NULL")
-                ->execute([time(), $orderId]);
-            self::releaseAmount($pdo, $csp, true);
+            DepositMatching::tx($pdo, static function (PDO $pdo) use ($orderId): void {
+                $csp = self::get($pdo, $orderId, true);
+                if ($csp === null) {
+                    return;
+                }
+                $void = $pdo->prepare("UPDATE card_sms_payment SET state = 'void', resolution = 'not_created', updated_at = ?
+                    WHERE id_order = ? AND state = 'open' AND deposit_id IS NULL");
+                $void->execute([time(), $orderId]);
+                if ($void->rowCount() === 1) {
+                    self::releaseAmount($pdo, $csp, true);
+                }
+            });
         } catch (Throwable $e) {
             \Faoxima\Payments\Receipts\Settings::log('SBV_ABANDON_FAILED', $e->getMessage(), ['id_order' => $orderId]);
         }

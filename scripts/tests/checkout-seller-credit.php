@@ -46,6 +46,8 @@ if (($argv[1] ?? null) === '--worker') {
     touch($barrier);
     echo json_encode(creditAttempt(static fn () => match ($operation) {
         'buy' => issueCredit($pdo, (int) $seller, (int) $input),
+        'pay' => CheckoutInvoices::acceptVerifiedPayment($pdo, (int) $seller, $input, 'verified-receipt', 95000),
+        'expire' => CheckoutDrafts::expire($pdo, (int) $seller, (int) $input, time()),
         'settle' => SellerCredit::settle($pdo, (int) $seller, $input, 20000, time()),
         'refund' => applyFixtureRefund($pdo, (int) $seller, substr($input, 0, 32), 'verified-receipt', substr($input, 33), 40000),
     }), JSON_THROW_ON_ERROR);
@@ -60,7 +62,11 @@ function compete(PDO $pdo, array $operations, ?int $suspendSeller = null): array
     $workers = [];
     try {
         $pdo->beginTransaction();
-        $pdo->query('SELECT tenant_id FROM checkout_seller_credit WHERE tenant_id IN (21,22) FOR UPDATE')->fetchAll();
+        $sellers = array_values(array_unique(array_column($operations, 0)));
+        $placeholders = implode(',', array_fill(0, count($sellers), '?'));
+        $locks = $pdo->prepare("SELECT tenant_id FROM checkout_seller_credit WHERE tenant_id IN ($placeholders) ORDER BY tenant_id FOR UPDATE");
+        $locks->execute($sellers);
+        $locks->fetchAll();
         foreach ($operations as $index => [$seller, $operation, $input]) {
             $marker = "$directory/$index";
             $process = proc_open([PHP_BINARY, __FILE__, '--worker', $marker, (string) $seller, $operation, (string) $input],
@@ -363,3 +369,6 @@ echo "Wholesale journal passed: two isolated sellers, balanced capture/settlemen
 
 require __DIR__ . '/fixtures/seller-period-journal.php';
 exerciseSellerPeriodJournal($pdo, $driver);
+
+require __DIR__ . '/fixtures/seller-refund-reservation.php';
+exerciseSellerRefundReservation($pdo, $driver);

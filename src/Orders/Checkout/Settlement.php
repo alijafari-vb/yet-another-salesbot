@@ -3,6 +3,7 @@
 namespace Faoxima\Orders\Checkout;
 
 use PDO;
+use PDOException;
 use Throwable;
 use RuntimeException;
 
@@ -112,7 +113,8 @@ final class Settlement
                     return ['action' => 'deny', 'checkout' => $ck0, 'code' => 'already_done', 'terminal' => true];
                 }
                 if ($record === null || !hash_equals((string) ($record['processing_token'] ?? ''), $token)
-                    || !in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)) {
+                    || !in_array((string) $record['state'], ['claimed', 'applying', 'reconciling'], true)
+                    || (int) ($record['lease_expires_at'] ?? 0) <= time()) {
                     return ['action' => 'error', 'checkout' => $ck0, 'code' => 'not_owner'];
                 }
                 $ck = Checkout::lock($pdo, (string) $ck0['checkout_id'], $userId);
@@ -304,59 +306,50 @@ final class Settlement
         return is_array($report) ? self::releaseForReport($runtimePdo, $report, $newStatus, $reason) : 'noop';
     }
 
-    public static function releaseFailedFulfillment($runtimePdo, string $orderId, string $reason): string
+    /** The caller owns the payment and fulfillment locks and has verified its lease. */
+    public static function releaseFailedCheckoutLocked(PDO $pdo, string $orderId, string $userId, string $reason): void
     {
-        $pdo = $runtimePdo;
-        if ($orderId === '' || !($pdo instanceof PDO) || !\Faoxima\Orders\Checkout\Schema::ensureSchema($runtimePdo)) {
-            return 'noop';
+        if (!$pdo->inTransaction()) {
+            throw new RuntimeException('checkout_release_requires_transaction');
         }
         try {
-            $out = \Faoxima\Orders\Checkout\Checkout::tx($runtimePdo, function (PDO $pdo) use ($orderId, $reason) {
-                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
-                if (($record['payment_binding'] ?? null) !== null
-                    && ($payment === null || !\Faoxima\Payments\Fulfillment\PaymentBinding::matches($pdo, $payment, $record))) {
-                    return 'payment_binding_changed';
-                }
-                $stmt = $pdo->prepare("SELECT * FROM checkout_order WHERE settle_order_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE");
-                $stmt->execute([$orderId]);
-                $ck = $stmt->fetch(PDO::FETCH_ASSOC);
-                if ($ck === false || in_array((string) $ck['status'], ['completed', 'resolved_credit', 'failed'], true)) {
-                    return 'noop';
-                }
-                $wallet = (int) $ck['wallet_amount'];
-                $restored = false;
-                if ((string) $ck['wallet_state'] === 'debited' && $wallet > 0) {
-                    $userId = (string) $ck['id_user'];
-                    $pdo->prepare("SELECT Balance FROM user WHERE id = ? FOR UPDATE")->execute([$userId]);
-                    \Faoxima\Wallet\Balance\Balances::incrementLocked($pdo, $userId, $wallet);
-                    $after = $pdo->prepare("SELECT Balance FROM user WHERE id = ?");
-                    $after->execute([$userId]);
-                    $pdo->prepare(
-                        "INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description, id_order, ref_table, ref_id, fulfillment_key) VALUES (?, 'credit', ?, ?, 'refund', ?, ?, 'checkout_order', ?, ?)"
-                    )->execute([$userId, $wallet, (int) $after->fetchColumn(), 'بازگشت سهم کیف پول - خرید تکمیل نشد', $orderId, (string) $ck['checkout_id'], 'ckwalletrefund:' . (string) $ck['checkout_id']]);
-                    $restored = true;
-                }
-                self::releaseDiscount($pdo, $ck);
-                $pdo->prepare("UPDATE checkout_order SET status = 'failed', wallet_state = ?, fulfillment_state = ?, updated_at = ? WHERE checkout_id = ?")
-                    ->execute([$restored ? 'refunded' : (string) $ck['wallet_state'], substr($reason, 0, 20), time(), $ck['checkout_id']]);
-                return $restored ? 'wallet_restored' : 'failed';
-            });
-        } catch (Throwable $e) {
-            \Faoxima\Orders\Checkout\Checkout::log('CHECKOUT_FAILURE_RELEASE_FAILED', $e->getMessage(), ['id_order' => $orderId]);
-            return 'error';
+            $stmt = $pdo->prepare('SELECT * FROM checkout_order WHERE payment_order_id = ? AND settle_order_id = ? AND id_user = ?
+                ORDER BY id DESC LIMIT 1 FOR UPDATE');
+            $stmt->execute([$orderId, $orderId, $userId]);
+            $checkout = $stmt->fetch(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02') {
+                return; // A legacy payment can predate the checkout table.
+            }
+            throw $error;
         }
-        if (is_callable([\Faoxima\Payments\Fulfillment\Store::class, 'clearCache'])) {
-            \Faoxima\Payments\Fulfillment\Store::clearCache(['user']);
+        if ($checkout === false || in_array((string) $checkout['status'], ['completed', 'resolved_credit', 'failed'], true)) {
+            return;
         }
-        return $out;
+
+        self::releaseDiscount($pdo, $checkout);
+        $wallet = (int) $checkout['wallet_amount'];
+        $walletState = (string) $checkout['wallet_state'];
+        if ($walletState === 'debited' && $wallet > 0) {
+            if (\Faoxima\Wallet\Balance\Balances::incrementLocked($pdo, $userId, $wallet)->rowCount() !== 1) {
+                throw new RuntimeException('checkout_refund_wallet_missing');
+            }
+            $balance = \Faoxima\Wallet\Balance\Balances::read($pdo, $userId);
+            $pdo->prepare("INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description,
+                id_order, ref_table, ref_id, fulfillment_key) VALUES (?, 'credit', ?, ?, 'refund', ?, ?, 'checkout_order', ?, ?)")
+                ->execute([$userId, $wallet, (int) $balance, 'بازگشت سهم کیف پول - خرید تکمیل نشد', $orderId,
+                    $checkout['checkout_id'], 'ckwalletrefund:' . $checkout['checkout_id']]);
+            $walletState = 'refunded';
+        }
+        $pdo->prepare("UPDATE checkout_order SET status = 'failed', wallet_state = ?, fulfillment_state = ?, updated_at = ? WHERE checkout_id = ?")
+            ->execute([$walletState, substr($reason, 0, 20), time(), $checkout['checkout_id']]);
     }
 
-    public static function refundUnsecured($runtimePdo, array $report, string $description): string
+    public static function refundUnsecured($runtimePdo, array $report, string $description, string $leaseToken): string
     {
         if (!is_callable([\Faoxima\Payments\Settlement\Refunds::class, 'paymentOnce'])) {
             return 'failed';
         }
-        return \Faoxima\Payments\Settlement\Refunds::paymentOnce($runtimePdo, (string) $report['id_order'], (string) $report['id_user'], $report['price'], $description, null);
+        return \Faoxima\Payments\Settlement\Refunds::paymentOnce($runtimePdo, (string) $report['id_order'], (string) $report['id_user'], $report['price'], $description, null, $leaseToken);
     }
 }

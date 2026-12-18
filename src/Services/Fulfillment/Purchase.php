@@ -627,7 +627,7 @@ final class Purchase
                 sendmessage($Balance_id['id'], $textbotlang['users']['selectoption'], $keyboard, 'HTML');
                 return \Faoxima\Payments\Fulfillment\Claims::result('completed', 'national_stock');
             }
-            $__refundNs = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - موجودی انبار ملی تمام شده', (string)$get_invoice['id_invoice']);
+            $__refundNs = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - موجودی انبار ملی تمام شده', (string)$get_invoice['id_invoice'], $rxToken);
             if ($__refundNs === 'refunded') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_purchase_stock_empty_refunded'), $keyboard, 'HTML');
             } elseif ($__refundNs === 'failed') {
@@ -735,7 +735,7 @@ final class Purchase
         }
         if ($dataoutput['username'] == null) {
             $dataoutput['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($dataoutput['msg'] ?? null, $dataoutput['detail'] ?? null);
-            $__refundCu = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در ساخت سرویس', (string)$get_invoice['id_invoice']);
+            $__refundCu = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $order_id, $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در ساخت سرویس', (string)$get_invoice['id_invoice'], $rxToken);
             if ($__refundCu === 'duplicate') {
                 return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'create_failed', $__refundCu);
             }

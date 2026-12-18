@@ -156,6 +156,9 @@ final class Settlement
                 if (!in_array((string) $record['state'], $fromStates, true)) {
                     return 'state_' . (string) $record['state'];
                 }
+                if ($toState === 'failed' && (int) ($record['lease_expires_at'] ?? 0) <= time()) {
+                    return 'not_owner';
+                }
                 $targetState = $toState;
                 if ($countAttempt && (int) ($record['attempt_count'] ?? 0) >= RX_PF_MAX_ATTEMPTS) {
                     $targetState = 'manual_review';
@@ -177,13 +180,16 @@ final class Settlement
                     Store::setPaymentStatus($pdo, $orderId, $paymentStatus, ['processing', 'reconciling'],
                         paymentId: ($record['payment_binding'] ?? null) !== null ? (int) $payment['id'] : null);
                 }
+                if ($targetState === 'failed') {
+                    \Faoxima\Orders\Checkout\Settlement::releaseFailedCheckoutLocked($pdo, $orderId, (string) $payment['id_user'], 'fail:' . $reason);
+                }
                 return $targetState;
             });
         } catch (Throwable $e) {
             \Faoxima\Payments\Fulfillment\PaymentPolicy::log('PAYMENT_FULFILLMENT_TRANSITION_FAILED', $e->getMessage(), ['id_order' => $orderId, 'to' => $toState]);
             return 'error';
         }
-        \Faoxima\Payments\Fulfillment\Store::clearCache();
+        Store::clearCache($out === 'failed' ? ['Payment_report', 'user'] : ['Payment_report']);
         return $out;
     }
 
@@ -257,20 +263,29 @@ final class Settlement
             return $retryable ? self::defer($runtimePdo, $orderId, $token, $reason) : self::manualReview($runtimePdo, $orderId, $token, $reason);
         }
         $abortState = self::transition($runtimePdo, $orderId, $token, ['claimed'], $retryable ? 'released' : 'failed', $reason, null, false);
-        if (!$retryable && $abortState === 'failed' && is_callable([\Faoxima\Orders\Checkout\Settlement::class, 'releaseFailedFulfillment'])) {
-            \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'abort:' . $reason);
+        if ($abortState === 'not_owner') {
+            return Claims::result('already_processing', $abortState);
+        }
+        if ($abortState === 'error') {
+            return Claims::result('requires_reconciliation', 'checkout_release_failed');
         }
         return \Faoxima\Payments\Fulfillment\Claims::result($retryable ? 'retryable' : 'failed', $reason, $extra);
     }
 
     public static function fail($runtimePdo, string $orderId, string $token, string $reason, ?string $refundOutcome = null): array
     {
+        if ($refundOutcome === 'failed') {
+            return self::manualReview($runtimePdo, $orderId, $token, 'refund_unresolved:' . $reason);
+        }
         $state = self::transition($runtimePdo, $orderId, $token, ['claimed', 'applying', 'reconciling'], 'failed', $reason, null, false);
         if ($state === 'payment_binding_changed') {
             return Claims::result('manual_review', $state);
         }
-        if (is_callable([\Faoxima\Orders\Checkout\Settlement::class, 'releaseFailedFulfillment'])) {
-            \Faoxima\Orders\Checkout\Settlement::releaseFailedFulfillment($runtimePdo, $orderId, 'fail:' . $reason);
+        if ($state === 'not_owner') {
+            return Claims::result('already_processing', $state);
+        }
+        if ($state === 'error') {
+            return Claims::result('requires_reconciliation', 'checkout_release_failed');
         }
         return \Faoxima\Payments\Fulfillment\Claims::result($refundOutcome === 'refunded' ? 'refunded' : 'failed', $reason, ['refund' => $refundOutcome]);
     }

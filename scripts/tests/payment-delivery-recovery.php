@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Web\Pages\DashboardQueue;
+use Faoxima\Orders\Checkout\Schema as CheckoutSchema;
+use Faoxima\Orders\Checkout\Settlement as CheckoutSettlement;
+use Faoxima\Orders\Discounts\SellDiscounts;
 use Faoxima\Payments\Fulfillment\Claims;
 use Faoxima\Payments\Fulfillment\PaymentBinding;
 use Faoxima\Payments\Fulfillment\Recovery;
@@ -179,3 +182,68 @@ check(FulfillmentCredit::walletCredit($pdo, 'bonus', $bonus['token'], '101', 120
     && (int) $pdo->query('SELECT Balance FROM user')->fetchColumn() === 2120, 'A verified regular top-up retains its configured bonus');
 
 echo "Payment delivery recovery, queue, replay, rollback, and lock order passed.\n";
+
+check(CheckoutSchema::ensureSchema($pdo), 'Could not initialize checkout schema for mixed compensation');
+$pdo->exec('ALTER TABLE Payment_report ADD COLUMN dec_not_confirmed TEXT NULL');
+$pdo->exec('CREATE TABLE DiscountSell (id INT AUTO_INCREMENT PRIMARY KEY, codeDiscount VARCHAR(80) UNIQUE,
+    limitDiscount INT NOT NULL, usedDiscount INT NOT NULL, useuser INT NOT NULL) ENGINE=InnoDB');
+$pdo->exec("CREATE TABLE Giftcodeconsumed (id INT AUTO_INCREMENT PRIMARY KEY, id_user VARCHAR(30), code VARCHAR(80),
+    kind VARCHAR(10), related_order VARCHAR(80), consumed_at INT, released TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB");
+$pdo->exec("INSERT INTO DiscountSell (codeDiscount, limitDiscount, usedDiscount, useuser) VALUES ('mixed-capacity',1,0,1), ('gift-free',1,0,1)");
+$pdo->exec("INSERT INTO user VALUES ('303',400)");
+$pdo->exec("INSERT INTO Payment_report (id,id_order,id_user,id_invoice,payment_Status,Payment_Method,price)
+    VALUES (10,'mixed-failure','303','getconfigafterpay|mixed-fixture','Unpaid','rialit',600)");
+$checkoutId = str_repeat('a', 32);
+$pdo->prepare("INSERT INTO checkout_order (checkout_id,id_user,operation,op_key,final_price,wallet_choice,wallet_amount,external_amount,
+    status,payment_order_id,meta,expires_at,created_at,updated_at) VALUES (?,'303','getconfigafterpay','getconfigafterpay|mixed-fixture',
+    1000,'use',400,600,'confirmed','mixed-failure',?,?,?,?)")
+    ->execute([$checkoutId, json_encode(['discount_code' => 'mixed-capacity'], JSON_THROW_ON_ERROR), time() + 600, time(), time()]);
+check(Confirmation::recordPaid($pdo, $pdo, 'mixed-failure', PaymentBinding::fingerprint($select(10)))['ok'], 'Verify external share of mixed checkout');
+$claim = Claims::begin($pdo, 'mixed-failure', null);
+$oldToken = $claim['token'];
+$balance = static fn (): int => (int) $pdo->query("SELECT Balance FROM user WHERE id = '303'")->fetchColumn();
+$discountUse = static fn (): int => (int) $pdo->query("SELECT usedDiscount FROM DiscountSell WHERE codeDiscount = 'mixed-capacity'")->fetchColumn();
+check(CheckoutSettlement::gateFulfillment($pdo, $select(10), $oldToken)['code'] === 'settled'
+    && CheckoutSettlement::gateFulfillment($pdo, $select(10), $oldToken)['code'] === 'resumed'
+    && $balance() === 0 && $discountUse() === 1, 'Mixed debit and discount reserve must each apply once');
+check((SellDiscounts::discountMarkUsedAtomic($pdo, 'mixed-capacity', '304', 'sell', 'checkout:other')['reason'] ?? '') === 'capacity',
+    'Another buyer cannot reserve the occupied discount');
+
+$pdo->exec("UPDATE payment_fulfillment SET lease_expires_at = 1 WHERE id_order = 'mixed-failure'");
+check(CheckoutSettlement::gateFulfillment($pdo, $select(10), $oldToken)['action'] === 'error'
+    && Refunds::paymentOnce($pdo, 'mixed-failure', '303', 600, 'expired worker', null, $oldToken) === 'failed'
+    && Settlement::fail($pdo, 'mixed-failure', $oldToken, 'expired worker')['status'] === 'already_processing'
+    && $balance() === 0 && $discountUse() === 1, 'An expired worker cannot release funds or discount');
+$replacement = Claims::begin($pdo, 'mixed-failure', null);
+check($replacement['proceed'] && $replacement['token'] !== $oldToken, 'A replacement worker reclaims the same payment');
+check(Settlement::fail($pdo, 'mixed-failure', $oldToken, 'replaced worker')['status'] === 'already_processing'
+    && Refunds::paymentOnce($pdo, 'mixed-failure', '303', 600, 'replaced worker', null, $oldToken) === 'failed'
+    && $balance() === 0 && $discountUse() === 1, 'The replaced worker cannot release the current worker’s funds or discount');
+
+$pdo->exec("CREATE TRIGGER fixture_fail_external_refund BEFORE INSERT ON wallet_ledger FOR EACH ROW
+    BEGIN IF NEW.id_order = 'mixed-failure' AND NEW.ref_table = 'Payment_report' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture rollback after wallet restoration'; END IF; END");
+try {
+    check(Refunds::paymentOnce($pdo, 'mixed-failure', '303', 600, 'fixture failure', null, $replacement['token']) === 'failed'
+        && $balance() === 0 && $discountUse() === 1 && (int) $select(10)['direct_payment_done'] === 0,
+        'An interrupted external credit must roll back wallet restoration, discount release and claim');
+} finally {
+    $pdo->exec('DROP TRIGGER fixture_fail_external_refund');
+}
+check(Refunds::paymentOnce($pdo, 'mixed-failure', '303', 600, 'fixture retry', null, $replacement['token']) === 'refunded'
+    && Refunds::paymentOnce($pdo, 'mixed-failure', '303', 600, 'fixture replay', null, $replacement['token']) === 'duplicate'
+    && $balance() === 1000 && $discountUse() === 0, 'Both collected shares return together, once');
+$effects = $pdo->query("SELECT direction, ref_table, amount FROM wallet_ledger WHERE id_order = 'mixed-failure' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+check(array_map(static fn (array $row): array => [$row['direction'], $row['ref_table'], (int) $row['amount']], $effects) === [
+    ['debit', 'checkout_order', 400], ['credit', 'checkout_order', 400], ['credit', 'Payment_report', 600],
+], 'Compensation journal did not preserve the two original funding amounts');
+check(Settlement::fail($pdo, 'mixed-failure', $replacement['token'], 'fixture finished', 'refunded')['status'] === 'refunded'
+    && (int) $pdo->query("SELECT COUNT(*) FROM wallet_ledger WHERE id_order = 'mixed-failure'")->fetchColumn() === 3,
+    'Finalizing the failure repeats no financial effect');
+
+check(SellDiscounts::discountMarkUsedAtomic($pdo, 'gift-free', '303', 'sell', 'gift-order')['ok']
+    && Refunds::walletChargeOnce($pdo, ['id' => '303'], 'gift-order', 'gift-invoice', 0.0, 'gift-free', 'fixture gift cancellation') === 'refunded'
+    && Refunds::walletChargeOnce($pdo, ['id' => '303'], 'gift-order', 'gift-invoice', 0.0, 'gift-free', 'fixture gift replay') === 'refunded'
+    && (int) $pdo->query("SELECT usedDiscount FROM DiscountSell WHERE codeDiscount = 'gift-free'")->fetchColumn() === 0
+    && $balance() === 1000, 'A free entitlement releases its discount without creating cash');
+echo "Mixed checkout: one 400-toman wallet reversal and one 600-toman external-share credit, atomic rollback, lease fencing, and one discount release. Free gift: no cash credit.\n";

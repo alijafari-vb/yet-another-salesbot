@@ -83,7 +83,7 @@ final class Refunds
         }
     }
 
-    public static function paymentOnce($runtimePdo, $orderId, $userId, $amount, string $description, $invoiceId = null): string
+    public static function paymentOnce($runtimePdo, $orderId, $userId, $amount, string $description, $invoiceId = null, ?string $leaseToken = null): string
     {
         $pdo = $runtimePdo;
         $amount = is_numeric($amount) ? (int) round((float) $amount) : 0;
@@ -105,9 +105,15 @@ final class Refunds
                 $pdo->exec('SAVEPOINT ' . $savepoint);
             }
             $paymentId = null;
-            $payment = Store::lockPayment($pdo, $orderId);
+            $payment = Store::lockPayment($pdo, $orderId, $leaseToken !== null);
             $record = Store::lockRecord($pdo, $orderId);
-            if (($record['payment_binding'] ?? null) !== null) {
+            if ($leaseToken !== null && ($leaseToken === '' || $record === null
+                || !hash_equals((string) ($record['processing_token'] ?? ''), $leaseToken)
+                || !in_array($record['state'], ['claimed', 'applying', 'reconciling'], true)
+                || (int) ($record['lease_expires_at'] ?? 0) <= time())) {
+                throw new RuntimeException('refund_lease_not_owned');
+            }
+            if ($leaseToken !== null || ($record['payment_binding'] ?? null) !== null) {
                 if ($payment === null || !PaymentBinding::matches($pdo, $payment, $record) || (string) $payment['id_user'] !== $userId
                     || (int) $payment['price'] !== $amount) {
                     throw new RuntimeException('payment_binding_changed');
@@ -137,6 +143,9 @@ final class Refunds
                 }
                 return 'duplicate';
             }
+            if ($leaseToken !== null) {
+                \Faoxima\Orders\Checkout\Settlement::releaseFailedCheckoutLocked($pdo, $orderId, $userId, 'fail:refund');
+            }
             \Faoxima\Wallet\Ledger\Ledger::creditWithLedger($runtimePdo, $userId, $amount, 'refund', $description, $orderId, $invoiceId !== null ? 'invoice' : 'Payment_report', $invoiceId ?? $orderId);
             if ($ownTx) {
                 $pdo->commit();
@@ -144,9 +153,7 @@ final class Refunds
                 $pdo->exec('RELEASE SAVEPOINT ' . $savepoint);
                 $savepoint = null;
             }
-            if (method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCache')) {
-                \Faoxima\Core\Database\SelectCache::clearSelectCache('Payment_report');
-            }
+            Store::clearCache(['Payment_report', 'user']);
             if (function_exists('rx_log_event')) {
                 rx_log_event('REFUND_APPLIED', $description, ['id_order' => $orderId, 'id_user' => $userId, 'amount' => $amount, 'id_invoice' => $invoiceId]);
             }
