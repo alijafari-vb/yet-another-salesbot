@@ -351,7 +351,9 @@ async function setHostTheme(page, light) {
             assert.equal(creditReport.reconciled, true);
 
             await page.setViewportSize({ width: index === 0 ? 390 : 1440, height: 900 });
-            await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}`, initData(config.botToken)));
+            // Start a new document so changing launch data cannot schedule a second navigation during the theme assertion.
+            const refundView = `${origin}/app/seller.php?channel=${name}&fixtureView=refund`;
+            await page.goto(launchUrl(refundView, initData(config.botToken)));
             await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
             await setHostTheme(page, index !== 0);
             await page.getByRole('button', { name: 'سفارش‌های من' }).click();
