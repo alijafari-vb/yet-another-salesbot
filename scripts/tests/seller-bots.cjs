@@ -26,6 +26,12 @@ const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: fr
         plus: { target: 'beta-plus', label: 'اشتراک ۹۰ روزه', finalPrice: 279000 },
     } };
 const channels = { alpha, beta };
+const boughtRoutes = {
+    21: { 'alpha-standard': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 30, dataLimitBytes: 10737418240 },
+        'alpha-plus': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 60, dataLimitBytes: 21474836480 } },
+    22: { 'beta-standard': { driver: 'rebecca', panelCode: 'beta', rebeccaAdminId: 52, serviceId: 72, durationDays: 30, dataLimitBytes: 21474836480 },
+        'beta-plus': { driver: 'rebecca', panelCode: 'beta', rebeccaAdminId: 52, serviceId: 72, durationDays: 90, dataLimitBytes: 42949672960 } },
+};
 const sent = [];
 const mockBotApi = http.createServer(async (request, response) => {
     const channel = Object.keys(channels).find(key => request.url === `/bot${channels[key].botToken}/sendMessage`);
@@ -93,6 +99,7 @@ async function setHostTheme(page, light) {
     try {
         assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
         const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
+            FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(boughtRoutes),
             FAOXIMA_SELLER_BOT_FIXTURE_API: `http://127.0.0.1:${mockBotApi.address().port}`, YASB_SELLER_FIXTURE_PATH: lab };
         await runPhp(['scripts/tests/fixtures/seller-bots.php', 'setup'], env);
         let origin;
@@ -177,6 +184,8 @@ async function setHostTheme(page, light) {
             if (index !== 0) await expect(page.getByText(invoiceIds[0], { exact: true })).toHaveCount(0);
         }
         assert.notEqual(invoiceIds[0], invoiceIds[1]);
+        const soldPlansChanged = structuredClone(boughtRoutes);
+        Object.assign(soldPlansChanged[21]['alpha-standard'], { durationDays: 7, dataLimitBytes: 1073741824 });
         for (const [index, [name, config]] of Object.entries(channels).entries()) {
             const headers = { 'X-Telegram-Init-Data': initData(config.botToken) };
             const invoice = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&invoiceId=${invoiceIds[index]}`, { headers });
@@ -195,6 +204,7 @@ async function setHostTheme(page, light) {
                 assert.equal((await paid.json()).obj.status, 'ready_for_delivery');
             }
         }
+        Object.assign(soldPlansChanged[22]['beta-standard'], { durationDays: 14, dataLimitBytes: 2147483648 });
 
         const providerState = path.join(lab, 'rebecca.json');
         const empty = { accounts: {}, creates: 0, readUnavailable: false };
@@ -207,10 +217,7 @@ async function setHostTheme(page, light) {
         fs.mkdirSync(path.join(lab, 'scripts'));
         const worker = path.join(lab, 'scripts/checkout-delivery.php');
         fs.copyFileSync(path.join(root, 'scripts/checkout-delivery.php'), worker);
-        const workerEnv = { ...env, FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify({
-            21: { 'alpha-standard': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 30, dataLimitBytes: 10737418240 } },
-            22: { 'beta-standard': { driver: 'rebecca', panelCode: 'beta', rebeccaAdminId: 52, serviceId: 72, durationDays: 30, dataLimitBytes: 21474836480 } },
-        }) };
+        const workerEnv = { ...env, FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(soldPlansChanged) };
         assert.deepEqual(JSON.parse(await runPhp([worker, '21', invoiceIds[1]], workerEnv, 3)), { status: 'not_found' });
         assert.deepEqual(JSON.parse(await runPhp([worker, '21', invoiceIds[0]], workerEnv, 3)), { status: 'retry' });
         for (const [index, [name, config]] of Object.entries(channels).entries()) {
@@ -222,6 +229,11 @@ async function setHostTheme(page, light) {
             assert.equal(state.creates, 1);
             assert.equal(state.accounts[invoiceIds[index]].admin_id, 51 + index);
             assert.equal(state.accounts[invoiceIds[index]].service_id, 71 + index);
+            const bought = boughtRoutes[config.sellerId][`${name}-standard`];
+            assert.equal(state.accounts[invoiceIds[index]].data_limit, bought.dataLimitBytes,
+                'Rebecca must receive the volume promised before payment, even on the first attempt');
+            assert.ok(Math.abs(state.accounts[invoiceIds[index]].expire - Math.floor(Date.now() / 1000) - bought.durationDays * 86400) < 60,
+                'Rebecca must receive the duration promised before payment');
             await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}`, initData(config.botToken)));
             await page.getByRole('button', { name: 'سفارش‌های من' }).click();
             await page.getByRole('button', { name: /آمادهٔ استفاده/ }).click();

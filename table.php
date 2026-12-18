@@ -3897,6 +3897,7 @@ try {
 
     try {
         $connect->query(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
+        rxSafeAddColumn($connect, 'checkout_draft', 'delivery_terms', 'TEXT NULL');
     } catch (Throwable $e) {
         error_log('[table.php] checkout_draft create: ' . $e->getMessage());
     }

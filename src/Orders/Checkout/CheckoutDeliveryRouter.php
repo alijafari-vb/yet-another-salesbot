@@ -10,11 +10,24 @@ use RuntimeException;
 
 final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
 {
-    private array $routes = [];
+    private array $routes;
     private MarzbanCheckoutDelivery $marzban;
     private RebeccaCheckoutDelivery $rebecca;
 
-    public function __construct(PDO $pdo, string $config)
+    public function __construct(private PDO $pdo, string $config)
+    {
+        [$this->routes, $rebeccaOwners] = self::parse($config);
+        $this->marzban = new MarzbanCheckoutDelivery($pdo);
+        $this->rebecca = new RebeccaCheckoutDelivery($pdo, $rebeccaOwners);
+    }
+
+    public static function plan(string $config, int $seller, string $target): ?array
+    {
+        [$routes] = self::parse($config);
+        return $routes[$seller][$target] ?? null;
+    }
+
+    private static function parse(string $config): array
     {
         $routes = json_decode($config, true, 6, JSON_THROW_ON_ERROR);
         if (!is_array($routes) || $routes === []) {
@@ -52,11 +65,10 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
                     throw new InvalidArgumentException('Invalid Marzban delivery route');
                 }
                 $panelOwners[$code] = [$seller, $driver];
-                $this->routes[$seller][$target] = $plan + ['driver' => $driver];
+                $routes[$seller][$target] = $plan + ['driver' => $driver];
             }
         }
-        $this->marzban = new MarzbanCheckoutDelivery($pdo);
-        $this->rebecca = new RebeccaCheckoutDelivery($pdo, $rebeccaOwners);
+        return [$routes, $rebeccaOwners];
     }
 
     public function hasSeller(int $sellerId): bool
@@ -74,6 +86,24 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         $plan = $this->routes[$sellerId][$target] ?? null;
         if ($plan === null || !preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
             throw new RuntimeException('Delivery destination is not registered for this seller');
+        }
+        $read = $this->pdo->prepare('SELECT d.delivery_terms, intent.invoice_id AS bound
+            FROM checkout_seller_invoice AS i JOIN checkout_draft AS d ON d.id = i.draft_id
+            LEFT JOIN checkout_seller_delivery_intent AS intent ON intent.invoice_id = i.id
+            WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.operation_key = ?');
+        $read->execute([$invoice[1], $sellerId, CheckoutChannels::PURCHASE_KEY . $target]);
+        $purchase = $read->fetch(PDO::FETCH_ASSOC);
+        if (!$purchase || ($purchase['delivery_terms'] === null && $purchase['bound'] === null)) {
+            throw new RuntimeException('The purchased delivery terms require review');
+        }
+        if ($purchase['delivery_terms'] !== null) {
+            $sold = json_decode($purchase['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+            foreach (['driver', 'panelCode', 'rebeccaAdminId'] as $binding) {
+                if (($sold[$binding] ?? null) !== ($plan[$binding] ?? null)) {
+                    throw new RuntimeException('The purchased seller connection is unavailable');
+                }
+            }
+            $plan = $sold;
         }
         $driver = $plan['driver'] === 'rebecca' ? $this->rebecca : $this->marzban;
         return $driver->deliver($sellerId, $customerId, $target, $invoice[1], $plan);

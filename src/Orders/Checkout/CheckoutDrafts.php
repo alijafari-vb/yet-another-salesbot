@@ -22,6 +22,7 @@ final class CheckoutDrafts
             request_reference VARBINARY(128) NOT NULL,
             operation_key VARBINARY(500) NOT NULL,
             final_price BIGINT UNSIGNED NOT NULL,
+            delivery_terms TEXT NULL,
             created_at BIGINT UNSIGNED NOT NULL,
             expires_at BIGINT UNSIGNED NOT NULL,
             expired_at BIGINT UNSIGNED NULL,
@@ -30,7 +31,7 @@ final class CheckoutDrafts
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
     }
 
-    public static function open(PDO $pdo, int $tenantId, string $customerId, string $reference, string $operationKey, int $amount, int $now): ?array
+    public static function open(PDO $pdo, int $tenantId, string $customerId, string $reference, string $operationKey, int $amount, int $now, ?array $terms = null): ?array
     {
         [$operation, $target] = Checkout::keyParts($operationKey);
         if ($tenantId <= 0 || $customerId === '' || strlen($customerId) > 128 || $reference === '' || strlen($reference) > 128
@@ -39,9 +40,10 @@ final class CheckoutDrafts
             return null;
         }
         $insert = $pdo->prepare('INSERT INTO checkout_draft
-            (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
-            VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
-        $insert->execute([$tenantId, $customerId, $reference, $operationKey, $amount, $now, $now + RX_CK_CHOICE_TTL]);
+            (tenant_id,customer_id,request_reference,operation_key,final_price,delivery_terms,created_at,expires_at)
+            VALUES (?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
+        $insert->execute([$tenantId, $customerId, $reference, $operationKey, $amount,
+            $terms === null ? null : json_encode($terms, JSON_THROW_ON_ERROR), $now, $now + RX_CK_CHOICE_TTL]);
 
         $read = $pdo->prepare('SELECT * FROM checkout_draft WHERE tenant_id=? AND customer_id=? AND request_reference=?');
         $read->execute([$tenantId, $customerId, $reference]);

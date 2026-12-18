@@ -7,6 +7,7 @@ namespace Faoxima\Api\Endpoints;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
@@ -101,8 +102,13 @@ final class CheckoutDraft
                 if ($offer === null) {
                     Response::notFound();
                 }
+                $routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true);
+                $terms = $routes ? CheckoutDeliveryRouter::plan($routes, $sellerId, $offer['target']) : null;
+                if ($terms === null) {
+                    Response::fail(503, 'Delivery is unavailable for this offer');
+                }
                 $draft = CheckoutDrafts::open($connect(), $sellerId, $customerId, $reference,
-                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time());
+                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms);
                 if ($draft === null) {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }

@@ -62,6 +62,14 @@ $channels = [
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
     ]],
 ];
+$routes = [21 => ['alpha-standard' => ['panelCode' => 'alpha', 'dataLimitBytes' => 1073741824, 'durationDays' => 30]],
+    22 => ['beta-standard' => ['panelCode' => 'beta', 'dataLimitBytes' => 2147483648, 'durationDays' => 10]]];
+if ($rebecca) {
+    $routes[21]['alpha-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 51, 'serviceId' => 71];
+    $routes[22]['beta-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 52, 'serviceId' => 72];
+}
+$routes[21]['alpha-premium'] = $routes[21]['alpha-standard'];
+$routes[22]['beta-special'] = $routes[22]['beta-standard'];
 $fixture = sys_get_temp_dir() . '/yasb-draft-api-' . bin2hex(random_bytes(12));
 verifyDraftApi(mkdir($fixture, 0700), 'Could not create HTTP fixture directory');
 $server = $provider = null;
@@ -118,7 +126,8 @@ try {
     $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0', '-d', "sys_temp_dir=$fixture",
         '-S', '127.0.0.1:0', '-t', $fixture], [2 => ['file', $fixture . '/http.log', 'a']], $pipes, null,
         array_replace(getenv(), ['FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR),
-            'FAOXIMA_TEST_CHECKOUT_CACHE_NAMESPACE' => $cacheNamespace]));
+            'FAOXIMA_TEST_CHECKOUT_CACHE_NAMESPACE' => $cacheNamespace,
+            'FAOXIMA_CHECKOUT_DELIVERY_ROUTES' => json_encode($routes, JSON_THROW_ON_ERROR)]));
     verifyDraftApi(is_resource($server), 'Could not start HTTP fixture');
     for ($attempt = 0; $attempt < 50; $attempt++) {
         if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/http.log') ?: '', $address)) {
@@ -360,12 +369,6 @@ try {
     }
     mkdir($fixture . '/scripts', 0700);
     verifyDraftApi(copy($root . '/scripts/checkout-delivery.php', $fixture . '/scripts/checkout-delivery.php'), 'Could not copy delivery worker');
-    $routes = [21 => ['alpha-standard' => ['panelCode' => 'alpha', 'dataLimitBytes' => 1073741824, 'durationDays' => 30]],
-        22 => ['beta-standard' => ['panelCode' => 'beta', 'dataLimitBytes' => 2147483648, 'durationDays' => 10]]];
-    if ($rebecca) {
-        $routes[21]['alpha-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 51, 'serviceId' => 71];
-        $routes[22]['beta-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 52, 'serviceId' => 72];
-    }
     $startDelivery = static function (int $seller, string $invoice, array $config) use ($fixture): array {
         $process = proc_open([PHP_BINARY, $fixture . '/scripts/checkout-delivery.php', (string) $seller, $invoice],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null,
@@ -418,7 +421,7 @@ try {
     }
     $finishDelivery($firstWorker, 'retry');
     $moved = $routes;
-    $moved[21]['alpha-standard']['durationDays']++;
+    $moved[21]['alpha-standard']['panelCode'] = 'another-alpha-panel';
     $id = $valid['invoiceId'];
     $failedBatch = $readWorker($startDelivery(21, '--batch', $moved), 3);
     verifyDraftApi($failedBatch['selected'] === 1 && $failedBatch['retry'] === 1
