@@ -23,6 +23,25 @@ final class CheckoutDelivery
         ) ENGINE=InnoDB';
     }
 
+    public static function subscriptionUrl(string $endpoint, string $link): string
+    {
+        if (str_starts_with($link, '/') && !str_starts_with($link, '//')) {
+            $link = $endpoint . $link;
+        }
+        $url = parse_url($link);
+        $panel = parse_url($endpoint);
+        if (strlen($link) > 2048 || str_contains($link, '\\') || filter_var($link, FILTER_VALIDATE_URL) === false
+            || !is_array($url) || array_intersect(['user', 'pass', 'fragment'], array_keys($url)) !== []) {
+            throw new RuntimeException('The provider subscription link is invalid');
+        }
+        $localFixture = $url['scheme'] === 'http' && $panel['scheme'] === 'http' && $url['host'] === '127.0.0.1'
+            && ($url['port'] ?? 80) === ($panel['port'] ?? 80);
+        if ($url['scheme'] !== 'https' && !$localFixture) {
+            throw new RuntimeException('The provider subscription link is invalid');
+        }
+        return $link;
+    }
+
     public static function run(PDO $pdo, int $sellerId, string $invoiceId, CheckoutDeliveryDriver $driver): string
     {
         return self::process($pdo, $sellerId, $invoiceId, $driver, 0);

@@ -47,7 +47,7 @@ final class CheckoutInvoices
                 CONSTRAINT fk_seller_payment_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB',
             CheckoutDelivery::leaseDdl(),
-            MarzbanCheckoutDelivery::intentDdl(),
+            CheckoutDeliveryIntent::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
                 invoice_id BINARY(16) PRIMARY KEY,
                 subscription_url VARBINARY(2048) NOT NULL,

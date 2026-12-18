@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutDelivery;
-use Faoxima\Orders\Checkout\MarzbanCheckoutDelivery;
+use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -30,7 +30,7 @@ try {
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
     }
-    $driver = new MarzbanCheckoutDelivery($pdo, $routes);
+    $driver = new CheckoutDeliveryRouter($pdo, $routes);
     $pdo->query('SELECT subscription_url FROM checkout_seller_delivery_result LIMIT 0');
     if ($job === '--batch') {
         if (!$driver->hasSeller($seller)) {

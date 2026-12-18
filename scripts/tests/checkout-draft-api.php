@@ -6,6 +6,7 @@ use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 
 $root = dirname(__DIR__, 2);
+$rebecca = defined('YASB_TEST_REBECCA_CHECKOUT');
 require_once $root . '/src/bootstrap.php';
 restore_exception_handler();
 
@@ -316,29 +317,34 @@ try {
     $statePath = $fixture . '/marzban.json';
     $emptyPanel = ['accounts' => [], 'creates' => 0, 'readUnavailable' => false];
     file_put_contents($statePath, json_encode(['alpha' => $emptyPanel, 'beta' => $emptyPanel], JSON_THROW_ON_ERROR));
-    $provider = proc_open([PHP_BINARY, '-S', '127.0.0.1:0', __DIR__ . '/fixtures/checkout-marzban.php'],
+    $provider = proc_open([PHP_BINARY, '-S', '127.0.0.1:0', __DIR__ . '/fixtures/' . ($rebecca ? 'checkout-rebecca.php' : 'checkout-marzban.php')],
         [2 => ['file', $fixture . '/marzban.log', 'a']], $pipes, null,
         array_replace(getenv(), ['FAOXIMA_MARZBAN_FIXTURE_STATE' => $statePath]));
-    verifyDraftApi(is_resource($provider), 'Could not start the Marzban fixture');
+    verifyDraftApi(is_resource($provider), 'Could not start the delivery fixture');
     for ($attempt = 0; $attempt < 50; $attempt++) {
         if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/marzban.log') ?: '', $providerAddress)) {
             break;
         }
         usleep(100000);
     }
-    verifyDraftApi(isset($providerAddress[1]), 'Marzban fixture did not start');
+    verifyDraftApi(isset($providerAddress[1]), 'Delivery fixture did not start');
     $pdo->exec('CREATE TABLE marzban_panel (id INT AUTO_INCREMENT PRIMARY KEY, code_panel VARCHAR(64),
         type VARCHAR(20), status VARCHAR(16), url_panel VARCHAR(2000), username_panel VARCHAR(200), password_panel VARCHAR(200),
-        version_panel VARCHAR(60), conecton VARCHAR(100), proxies TEXT, inbounds TEXT)');
+        version_panel VARCHAR(60), conecton VARCHAR(100), proxies TEXT, inbounds TEXT, api_key VARCHAR(200))');
     $panel = $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,password_panel,
-        version_panel,conecton,proxies,inbounds) VALUES (?,'marzban','active',?,?,?,'0','offconecton',?,NULL)");
+        version_panel,conecton,proxies,inbounds,api_key) VALUES (?,?,'active',?,?,?,'0','offconecton',?,NULL,?)");
     foreach (['alpha', 'beta'] as $name) {
-        $panel->execute([$name, $providerAddress[1] . '/' . $name, $name, 'fixture-' . $name, '{"vless":{"id":"discard"}}']);
+        $panel->execute([$name, $rebecca ? 'rebecca' : 'marzban', $providerAddress[1] . ($rebecca ? '' : '/' . $name),
+            $name, 'fixture-' . $name, '{"vless":{"id":"discard"}}', 'fixture-' . $name]);
     }
     mkdir($fixture . '/scripts', 0700);
     verifyDraftApi(copy($root . '/scripts/checkout-delivery.php', $fixture . '/scripts/checkout-delivery.php'), 'Could not copy delivery worker');
     $routes = [21 => ['alpha-standard' => ['panelCode' => 'alpha', 'dataLimitBytes' => 1073741824, 'durationDays' => 30]],
         22 => ['beta-standard' => ['panelCode' => 'beta', 'dataLimitBytes' => 2147483648, 'durationDays' => 10]]];
+    if ($rebecca) {
+        $routes[21]['alpha-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 51, 'serviceId' => 71];
+        $routes[22]['beta-standard'] += ['driver' => 'rebecca', 'rebeccaAdminId' => 52, 'serviceId' => 72];
+    }
     $startDelivery = static function (int $seller, string $invoice, array $config) use ($fixture): array {
         $process = proc_open([PHP_BINARY, $fixture . '/scripts/checkout-delivery.php', (string) $seller, $invoice],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null,
@@ -362,6 +368,18 @@ try {
 
     $finishDelivery($startDelivery(22, $valid['invoiceId'], $routes), 'not_found');
     $finishDelivery($startDelivery(21, $otherInvoice['invoiceId'], $routes), 'not_ready');
+    if ($rebecca) {
+        $setKey = $pdo->prepare("UPDATE marzban_panel SET api_key = ? WHERE code_panel = 'alpha'");
+        $setKey->execute(['fixture-global']);
+        $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'retry');
+        verifyDraftApi(json_decode(file_get_contents($statePath), true)['alpha']['creates'] === 0,
+            'A Rebecca key with global privileges cannot provision for a seller');
+        $setKey->execute(['fixture-beta']);
+        $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'retry');
+        verifyDraftApi(json_decode(file_get_contents($statePath), true)['beta']['creates'] === 0,
+            'One Rebecca credential cannot be shared by two seller routes');
+        $setKey->execute(['fixture-alpha']);
+    }
     $firstWorker = $startDelivery(21, $valid['invoiceId'], $routes);
     try {
         for ($count = 0; $count < 80; $count++) {
@@ -393,6 +411,16 @@ try {
         && (int) $pdo->query("SELECT COUNT(*) FROM checkout_seller_delivery_lease")->fetchColumn() === 1,
         'The other seller batch preserves the Alpha invoice and its retry lease');
     $pdo->prepare('UPDATE checkout_seller_delivery_lease SET expires_at = 0 WHERE invoice_id = UNHEX(?)')->execute([$id]);
+    if ($rebecca) {
+        $state = json_decode(file_get_contents($statePath), true);
+        $state['alpha']['wrongReadOwner'] = true;
+        file_put_contents($statePath, json_encode($state, JSON_THROW_ON_ERROR));
+        $finishDelivery($startDelivery(21, $id, $routes), 'retry');
+        verifyDraftApi(!array_key_exists('subscriptionUrl', $request("alpha&invoiceId=$id", $alphaProof, 200)),
+            'A Rebecca subscription returned under another owner never yields a customer link');
+        $state['alpha']['wrongReadOwner'] = false;
+        file_put_contents($statePath, json_encode($state, JSON_THROW_ON_ERROR));
+    }
     $alphaBatch = $readWorker($startDelivery(21, '--batch', $routes), 0);
     verifyDraftApi($alphaBatch['selected'] === 1 && $alphaBatch['delivered'] === 1, 'An expired retry resumes at its original provider');
     $finishDelivery($startDelivery(21, $valid['invoiceId'], $routes), 'delivered');
@@ -404,7 +432,8 @@ try {
         $invoice = $request("$name&invoiceId=$id", $proof, 200);
         verifyDraftApi($delivered[$name]['creates'] === 1 && count($delivered[$name]['accounts']) === 1
             && $delivered[$name]['accounts'][$id]['data_limit'] === $limit
-            && $delivered[$name]['accounts'][$id]['proxies']['vless'] === []
+            && ($rebecca ? $delivered[$name]['accounts'][$id]['admin_id'] === ($name === 'alpha' ? 51 : 52)
+                : $delivered[$name]['accounts'][$id]['proxies']['vless'] === [])
             && $invoice['status'] === 'delivered'
             && $invoice['subscriptionUrl'] === $providerAddress[1] . "/$name/sub/$id",
             'Each seller provisions one account and returns its verified link to the customer');

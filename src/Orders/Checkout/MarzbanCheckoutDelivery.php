@@ -6,74 +6,23 @@ namespace Faoxima\Orders\Checkout;
 
 use Faoxima\Core\Http\CurlRequest;
 use Faoxima\Services\Fulfillment\ProviderState;
-use InvalidArgumentException;
 use PDO;
 use RuntimeException;
 
-final class MarzbanCheckoutDelivery implements CheckoutDeliveryLinkDriver
+final class MarzbanCheckoutDelivery
 {
-    private array $routes;
-
-    public function __construct(private PDO $pdo, string $config)
+    public function __construct(private PDO $pdo)
     {
-        $routes = json_decode($config, true, 6, JSON_THROW_ON_ERROR);
-        if (!is_array($routes) || $routes === []) {
-            throw new InvalidArgumentException('Checkout delivery routes are unavailable');
-        }
-        $panelOwners = [];
-        foreach ($routes as $seller => $targets) {
-            if (!is_int($seller) || $seller <= 0 || !is_array($targets) || $targets === []) {
-                throw new InvalidArgumentException('Invalid delivery seller');
-            }
-            foreach ($targets as $target => $plan) {
-                $code = $plan['panelCode'] ?? null;
-                $bytes = $plan['dataLimitBytes'] ?? null;
-                $days = $plan['durationDays'] ?? null;
-                if (!is_string($target) || $target === '' || !is_array($plan) || count($plan) !== 3
-                    || !is_string($code) || !preg_match('/\A[A-Za-z0-9._-]{1,64}\z/', $code)
-                    || !is_int($bytes) || $bytes <= 0 || !is_int($days) || $days < 1 || $days > 3650
-                    || ($panelOwners[$code] ?? $seller) !== $seller) {
-                    throw new InvalidArgumentException('Invalid or shared delivery route');
-                }
-                $panelOwners[$code] = $seller;
-            }
-        }
-        $this->routes = $routes;
     }
 
-    public static function intentDdl(): string
+    public function deliver(int $sellerId, string $customerId, string $target, string $username, array $plan): string
     {
-        return 'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_intent (
-            invoice_id BINARY(16) PRIMARY KEY,
-            binding BINARY(32) NOT NULL,
-            service_expires_at BIGINT UNSIGNED NOT NULL,
-            CONSTRAINT fk_seller_delivery_intent FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
-        ) ENGINE=InnoDB';
-    }
-
-    public function deliver(int $sellerId, string $customerId, string $target, string $idempotencyKey): void
-    {
-        $this->deliverWithLink($sellerId, $customerId, $target, $idempotencyKey);
-    }
-
-    public function hasSeller(int $sellerId): bool
-    {
-        return isset($this->routes[$sellerId]);
-    }
-
-    public function deliverWithLink(int $sellerId, string $customerId, string $target, string $idempotencyKey): string
-    {
-        $plan = $this->routes[$sellerId][$target] ?? null;
-        if ($plan === null || !preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
-            throw new RuntimeException('Delivery destination is not registered for this seller');
-        }
-        $username = $invoice[1];
         $panel = $this->panel($plan['panelCode']);
         $endpoint = rtrim($panel['url_panel'], '/');
         $bytes = $plan['dataLimitBytes'];
         $binding = hash('sha256', json_encode([$sellerId, $customerId, $target, $username, $panel['code_panel'],
             $endpoint, $panel['username_panel'], $panel['proxies'], $panel['inbounds'], $bytes, $plan['durationDays']], JSON_THROW_ON_ERROR));
-        $expires = $this->bind($username, $binding, $plan['durationDays']);
+        $expires = CheckoutDeliveryIntent::bind($this->pdo, $username, $binding, $plan['durationDays']);
         $note = 'yasb-checkout:' . $binding;
 
         $login = $this->request($endpoint . '/api/admin/token')->post([
@@ -104,26 +53,7 @@ final class MarzbanCheckoutDelivery implements CheckoutDeliveryLinkDriver
             || ($remote['note'] ?? null) !== $note || !is_string($remote['subscription_url'] ?? null)) {
             throw new RuntimeException('The Marzban subscription could not be verified');
         }
-        return self::subscriptionUrl($endpoint, $remote['subscription_url']);
-    }
-
-    private static function subscriptionUrl(string $endpoint, string $link): string
-    {
-        if (str_starts_with($link, '/') && !str_starts_with($link, '//')) {
-            $link = $endpoint . $link;
-        }
-        $url = parse_url($link);
-        $panel = parse_url($endpoint);
-        if (strlen($link) > 2048 || str_contains($link, '\\') || filter_var($link, FILTER_VALIDATE_URL) === false
-            || !is_array($url) || array_intersect(['user', 'pass', 'fragment'], array_keys($url)) !== []) {
-            throw new RuntimeException('The Marzban subscription link is invalid');
-        }
-        $localFixture = $url['scheme'] === 'http' && $panel['scheme'] === 'http' && $url['host'] === '127.0.0.1'
-            && ($url['port'] ?? 80) === ($panel['port'] ?? 80);
-        if ($url['scheme'] !== 'https' && !$localFixture) {
-            throw new RuntimeException('The Marzban subscription link is invalid');
-        }
-        return $link;
+        return CheckoutDelivery::subscriptionUrl($endpoint, $remote['subscription_url']);
     }
 
     private function panel(string $code): array
@@ -148,21 +78,6 @@ final class MarzbanCheckoutDelivery implements CheckoutDeliveryLinkDriver
             throw new RuntimeException('The registered Marzban endpoint is shared');
         }
         return $panel;
-    }
-
-    private function bind(string $invoice, string $binding, int $days): int
-    {
-        $expires = time() + $days * 86400;
-        $this->pdo->prepare('INSERT INTO checkout_seller_delivery_intent (invoice_id, binding, service_expires_at)
-            VALUES (UNHEX(?), UNHEX(?), ?) ON DUPLICATE KEY UPDATE invoice_id = invoice_id')->execute([$invoice, $binding, $expires]);
-        $read = $this->pdo->prepare('SELECT LOWER(HEX(binding)) AS binding, service_expires_at
-            FROM checkout_seller_delivery_intent WHERE invoice_id = UNHEX(?)');
-        $read->execute([$invoice]);
-        $intent = $read->fetch(PDO::FETCH_ASSOC);
-        if ($intent === false || $intent['binding'] !== $binding) {
-            throw new RuntimeException('The delivery destination or terms changed after the first attempt');
-        }
-        return (int) $intent['service_expires_at'];
     }
 
     private static function proxySettings(?string $json): object
