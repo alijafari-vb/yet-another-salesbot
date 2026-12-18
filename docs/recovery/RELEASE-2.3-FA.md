@@ -7,7 +7,7 @@
 | مبنای ارتقای محلی | نامزد ۲.۲ · `98d819994c56faf06572823f28f208786bfd1240` |
 | بازگشت آزمایشی پنل و دفتر دریافت | `419668245d1c1019a155a1026cf236e32578ea2d` |
 | محیط | PHP CLI/FPM 8.3.6، MySQL 8.0.46 و پروفایل FastCGI ربکا `d36787338ee967404052a1a3435e9603623286f3`. آزمون مرورگر با loopback HTTPS، Chromium 156 و MariaDB 11.4.14. |
-| وضعیت | گیت نصب و بازیابی در Cloud خصوصی پاس شد · پذیرش کل نسخه ۸۵٪ · استقرار عملیاتی **NOT DEPLOYED** |
+| وضعیت | پذیرش کل نسخه ۱۰۰٪ در Cloud خصوصی · استقرار عملیاتی **NOT DEPLOYED** |
 
 ## بستهٔ کد
 
@@ -29,4 +29,4 @@ sha256sum yasb-2.3-rc1.tar.gz
 
 هر ۱۲ کار CI شاخه و PR #310 روی SHA نامزد پاس شدند. CI برای پوشش مسیر قدیمی از مبنای `982cf2369627f01ce38d8914611f33ec9371f25e` هم با MySQL و MariaDB استفاده کرد. آزمون Cloud با دادهٔ مصنوعی انجام شد و پایگاه‌داده و کلیدهای عملیاتی در آن به کار نرفتند. [CI شاخه](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50367227256) · [CI درخواست ادغام](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50367239307) · [وزن و نتیجهٔ پذیرش](RELEASE-PROGRESS.md)
 
-مالک رابط را با شواهد Cloud خصوصی پذیرفت. ۱۵ امتیاز موبایل و PWA به آزمون در کلاینت رسمی تلگرام وابسته است. مسیر رسمی به حساب Test DC و بات آزمایشی نیاز دارد. شماره‌های رزروشدهٔ Test DC غیرفعال شده‌اند و Cloud فعلی حساب آزمایشی آماده ندارد. [پذیرش مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7851048987) · [تأیید نگه‌دارندهٔ TDLib](https://github.com/tdlib/td/issues/3083#issuecomment-3710841964) · [پروتکل PWA](STOREFRONT-PWA-FA.md)
+مالک رابط و آزمون PWA در Cloud خصوصی را پذیرفت. ۱۵ امتیاز موبایل و PWA در R0.88 ثبت شد. اجرای کلاینت رسمی تلگرام آزمون سازگاری تکمیلی است و در شاهد این نامزد انجام نشده است. [تصمیم مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7851212669) · [شواهد PWA](STOREFRONT-PWA-FA.md)
