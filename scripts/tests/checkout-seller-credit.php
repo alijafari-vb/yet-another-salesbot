@@ -132,8 +132,14 @@ function assertStatement(PDO $pdo, int $seller, int $held, int $debt, int $settl
 }
 
 checkCredit(SellerCredit::statement($pdo, 21) === null, 'Unregistered seller has a statement');
+checkCredit(SellerCredit::journal($pdo, 21) === null, 'Unregistered seller has a wholesale journal');
 SellerCredit::configure($pdo, 21, 60000, false);
 SellerCredit::configure($pdo, 22, 60000, false);
+foreach ([21, 22] as $seller) {
+    $opening = SellerCredit::journal($pdo, $seller);
+    checkCredit($opening['totalDebitToman'] === '0' && $opening['totalCreditToman'] === '0'
+        && $opening['journalReceivableToman'] === '0' && $opening['reconciled'], 'Credit limits generated opening revenue');
+}
 $operations = [];
 foreach ([21, 22] as $seller) {
     foreach (['first', 'second'] as $reference) {
@@ -178,6 +184,11 @@ foreach ([21, 22] as $seller) {
         'Verified payment did not open delivery');
     checkCredit(CheckoutDrafts::expire($pdo, $seller, $winningDrafts[$seller], time() + RX_CK_CHOICE_TTL), 'Paid draft did not expire');
     assertStatement($pdo, $seller, 60000, 0, 0, 0);
+    checkCredit(SellerCredit::journalDocument($pdo, $seller, 'capture', $invoice) === null,
+        'Payment alone posted a wholesale delivery');
+    $beforeDelivery = SellerCredit::journal($pdo, $seller);
+    checkCredit($beforeDelivery['totalDebitToman'] === '0' && $beforeDelivery['heldToman'] === '60000'
+        && $beforeDelivery['reserveDifferenceToman'] === '0', 'A credit hold entered the wholesale journal');
 }
 $suspendedDraft = creditQuote($pdo, 21, 'suspension');
 checkCredit(compete($pdo, [[21, 'buy', $suspendedDraft]], 21) === [['conflict' => 'seller_suspended']],
@@ -297,3 +308,55 @@ $statement = SellerCredit::statement($pdo, 22);
 checkCredit($statement['outstandingToman'] === 2737 && $statement['refundedWholesaleToman'] === 37263 && $statement['reconciled'],
     'Concurrent refund was posted more than once');
 echo "Concurrent refunds: one 40000-toman refund recorded, one rejected, seller 22 ending debt 2737.\n";
+
+foreach ([21 => ['205000', '-35000'], 22 => ['117263', '2737']] as $seller => [$turnover, $netReceivable]) {
+    $journal = SellerCredit::journal($pdo, $seller);
+    checkCredit($journal['totalDebitToman'] === $turnover && $journal['totalCreditToman'] === $turnover
+        && $journal['journalReceivableToman'] === $netReceivable
+        && $journal['receivableDifferenceToman'] === '0' && $journal['reserveDifferenceToman'] === '0'
+        && $journal['reconciled'], 'Wholesale journal did not balance after retries and refunds');
+    $capture = SellerCredit::journalDocument($pdo, $seller, 'capture', $invoices[$seller]);
+    checkCredit($capture['invoiceId'] === $invoices[$seller] && $capture['lines'] === [
+        ['account' => 'seller_receivable', 'side' => 'debit', 'amountToman' => '60000'],
+        ['account' => 'wholesale_sales', 'side' => 'credit', 'amountToman' => '60000'],
+    ], 'Capture did not produce the expected document');
+    $settlement = SellerCredit::journalDocument($pdo, $seller, 'settlement', 'transfer-1');
+    checkCredit($settlement['invoiceId'] === null && $settlement['lines'] === [
+        ['account' => 'settlement_clearing', 'side' => 'debit', 'amountToman' => '20000'],
+        ['account' => 'seller_receivable', 'side' => 'credit', 'amountToman' => '20000'],
+    ], 'Settlement was attributed to the wrong accounting document');
+    $amount = $seller === 21 ? '18947' : '12000';
+    $refund = SellerCredit::journalDocument($pdo, $seller, 'refund', 'refund-a');
+    checkCredit($refund['invoiceId'] === $invoices[$seller] && $refund['lines'] === [
+        ['account' => 'wholesale_returns', 'side' => 'debit', 'amountToman' => $amount],
+        ['account' => 'seller_receivable', 'side' => 'credit', 'amountToman' => $amount],
+    ], 'Same-named refund documents crossed seller scopes or used retail amounts');
+}
+checkCredit(SellerCredit::journalDocument($pdo, 21, 'capture', $invoices[22]) === null
+    && SellerCredit::journalDocument($pdo, 22, 'settlement', 'transfer-2') === null
+    && SellerCredit::journalDocument($pdo, 22, 'refund', 'refund-b') === null, 'Cross-seller documents were exposed');
+
+$pdo->beginTransaction();
+try {
+    $pdo->exec('UPDATE checkout_seller_credit SET outstanding_toman = outstanding_toman + 7, reserved_toman = 11 WHERE tenant_id = 22');
+    $journal = SellerCredit::journal($pdo, 22);
+    checkCredit($journal['receivableDifferenceToman'] === '-7' && $journal['reserveDifferenceToman'] === '-11'
+        && !$journal['reconciled'] && !SellerCredit::statement($pdo, 22)['reconciled'], 'A stored discrepancy was hidden');
+} finally {
+    $pdo->rollBack();
+}
+
+$largeAmount = 6000000000000000000;
+SellerCredit::configure($pdo, 24, $largeAmount, false);
+foreach (['large-1', 'large-2'] as $reference) {
+    $quote = CheckoutDrafts::open($pdo, 24, 'fixture-customer', $reference, 'getconfigafterpay|trial', $largeAmount,
+        time(), null, null, $largeAmount);
+    $largeInvoice = issueCredit($pdo, 24, (int) $quote['id']);
+    checkCredit(is_string($largeInvoice) && CheckoutInvoices::acceptVerifiedPayment($pdo, 24, $largeInvoice, $reference, $largeAmount) === 'ready_for_delivery'
+        && CheckoutDelivery::run($pdo, 24, $largeInvoice, $driver) === 'delivered'
+        && SellerCredit::settle($pdo, 24, $reference, $largeAmount, time()) === 'recorded', 'Large-value checkout did not complete');
+}
+$journal = SellerCredit::journal($pdo, 24);
+checkCredit($journal['totalDebitToman'] === '24000000000000000000' && $journal['totalCreditToman'] === '24000000000000000000'
+    && $journal['journalReceivableToman'] === '0' && $journal['reconciled'], 'Journal totals exceeded integer precision');
+echo "Wholesale journal passed: two isolated sellers, balanced capture/settlement/refund documents, zero unexplained differences, detected injected discrepancies, exact large totals.\n";

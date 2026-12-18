@@ -27,12 +27,18 @@ if (!match ($action) {
     'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
     'statement' => $argc === 3,
+    'journal' => $argc === 3 || ($argc === 5 && match ($argv[3]) {
+        'capture' => preg_match('/\A[0-9a-f]{32}\z/', $argv[4]),
+        'settlement', 'refund' => preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[4]),
+        default => false,
+    }),
     default => false,
 }) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
-        . "       php scripts/checkout-seller-credit.php statement <channel>\n");
+        . "       php scripts/checkout-seller-credit.php statement <channel>\n"
+        . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n");
     exit(2);
 }
 
@@ -50,6 +56,16 @@ try {
     require dirname(__DIR__) . '/config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+
+    if ($action === 'journal') {
+        $journal = $argc === 3 ? SellerCredit::journal($pdo, $seller)
+            : SellerCredit::journalDocument($pdo, $seller, $argv[3], $argv[4]);
+        if ($journal === null) {
+            throw new SellerCreditConflict($argc === 3 ? 'credit_terms_unavailable' : 'journal_document_not_found');
+        }
+        echo json_encode($journal, JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit(($journal['reconciled'] ?? true) ? 0 : 3);
     }
 
     if ($action === 'refund') {

@@ -12,6 +12,12 @@ use PDO;
 /** Wholesale receivables for a checkout seller, independent of the customer wallet. */
 final class SellerCredit
 {
+    private const JOURNAL_ACCOUNTS = [
+        'capture' => ['seller_receivable', 'wholesale_sales'],
+        'settlement' => ['settlement_clearing', 'seller_receivable'],
+        'refund' => ['wholesale_returns', 'seller_receivable'],
+    ];
+
     public static function schema(): array
     {
         return [
@@ -93,24 +99,8 @@ final class SellerCredit
 
     public static function statement(PDO $pdo, int $seller): ?array
     {
-        $read = $pdo->prepare("SELECT credit.*,
-            (credit.reserved_toman = credit.held
-                AND CAST(credit.outstanding_toman AS DECIMAL(32,0)) - CAST(credit.prepaid_toman AS DECIMAL(32,0)) = credit.captured - credit.settled - credit.reversed) AS reconciled
-            FROM (
-                SELECT a.*,
-                    COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
-                        WHERE h.tenant_id = a.tenant_id AND h.state = 'reserved'), 0) AS held,
-                    COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
-                        WHERE h.tenant_id = a.tenant_id AND h.state = 'captured'), 0) AS captured,
-                    COALESCE((SELECT SUM(s.amount_toman) FROM checkout_seller_credit_settlement AS s
-                        WHERE s.tenant_id = a.tenant_id), 0) AS settled,
-                    COALESCE((SELECT SUM(r.wholesale_toman) FROM checkout_seller_refund AS r
-                        WHERE r.tenant_id = a.tenant_id), 0) AS reversed
-                FROM checkout_seller_credit AS a WHERE a.tenant_id = ?
-            ) AS credit");
-        $read->execute([$seller]);
-        $row = $read->fetch(PDO::FETCH_ASSOC);
-        if ($row === false) {
+        $row = self::statementRow($pdo, $seller);
+        if ($row === null) {
             return null;
         }
         return [
@@ -123,8 +113,102 @@ final class SellerCredit
             'refundedWholesaleToman' => self::statementAmount($row['reversed']),
             'prepaidToman' => self::statementAmount($row['prepaid_toman']),
             'suspended' => (bool) $row['suspended'],
-            'reconciled' => (bool) $row['reconciled'],
+            'reconciled' => self::reconciled($row),
         ];
+    }
+
+    public static function journal(PDO $pdo, int $seller): ?array
+    {
+        $row = self::statementRow($pdo, $seller);
+        if ($row === null) {
+            return null;
+        }
+        return [
+            'unit' => 'whole_toman',
+            'postingsByKind' => [
+                'capture' => self::journalLines('capture', (string) $row['captured']),
+                'settlement' => self::journalLines('settlement', (string) $row['settled']),
+                'refund' => self::journalLines('refund', (string) $row['reversed']),
+            ],
+            'totalDebitToman' => (string) $row['turnover'],
+            'totalCreditToman' => (string) $row['turnover'],
+            'journalReceivableToman' => (string) $row['journal_receivable'],
+            'recordedOutstandingToman' => (string) $row['outstanding_toman'],
+            'recordedPrepaidToman' => (string) $row['prepaid_toman'],
+            'receivableDifferenceToman' => (string) $row['receivable_difference'],
+            'reservedToman' => (string) $row['reserved_toman'],
+            'heldToman' => (string) $row['held'],
+            'reserveDifferenceToman' => (string) $row['reserve_difference'],
+            'reconciled' => self::reconciled($row),
+        ];
+    }
+
+    public static function journalDocument(PDO $pdo, int $seller, string $kind, string $reference): ?array
+    {
+        $sql = match ($kind) {
+            'capture' => "SELECT LOWER(HEX(invoice_id)) AS invoice, amount_toman, updated_at AS recorded_at
+                FROM checkout_seller_credit_hold WHERE tenant_id = ? AND invoice_id = UNHEX(?) AND state = 'captured'",
+            'settlement' => 'SELECT NULL AS invoice, amount_toman, recorded_at
+                FROM checkout_seller_credit_settlement WHERE tenant_id = ? AND receipt_reference = ?',
+            'refund' => 'SELECT LOWER(HEX(invoice_id)) AS invoice, wholesale_toman AS amount_toman, recorded_at
+                FROM checkout_seller_refund WHERE tenant_id = ? AND receipt_reference = ? AND wholesale_toman > 0',
+            default => throw new InvalidArgumentException('Unknown journal document type'),
+        };
+        $read = $pdo->prepare($sql);
+        $read->execute([$seller, $reference]);
+        $row = $read->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            return null;
+        }
+        return [
+            'unit' => 'whole_toman',
+            'kind' => $kind,
+            'reference' => $reference,
+            'invoiceId' => $row['invoice'],
+            'recordedAt' => (int) $row['recorded_at'],
+            'lines' => self::journalLines($kind, (string) $row['amount_toman']),
+        ];
+    }
+
+    private static function journalLines(string $kind, string $amount): array
+    {
+        [$debit, $credit] = self::JOURNAL_ACCOUNTS[$kind];
+        return [
+            ['account' => $debit, 'side' => 'debit', 'amountToman' => $amount],
+            ['account' => $credit, 'side' => 'credit', 'amountToman' => $amount],
+        ];
+    }
+
+    private static function statementRow(PDO $pdo, int $seller): ?array
+    {
+        $read = $pdo->prepare("SELECT balances.*,
+            balances.journal_receivable - balances.recorded_receivable AS receivable_difference,
+            balances.held - CAST(balances.reserved_toman AS DECIMAL(32,0)) AS reserve_difference
+            FROM (
+                SELECT credit.*,
+                    credit.captured + credit.settled + credit.reversed AS turnover,
+                    credit.captured - credit.settled - credit.reversed AS journal_receivable,
+                    CAST(credit.outstanding_toman AS DECIMAL(32,0)) - CAST(credit.prepaid_toman AS DECIMAL(32,0)) AS recorded_receivable
+                FROM (
+                    SELECT a.*,
+                        COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
+                            WHERE h.tenant_id = a.tenant_id AND h.state = 'reserved'), 0) AS held,
+                        COALESCE((SELECT SUM(h.amount_toman) FROM checkout_seller_credit_hold AS h
+                            WHERE h.tenant_id = a.tenant_id AND h.state = 'captured'), 0) AS captured,
+                        COALESCE((SELECT SUM(s.amount_toman) FROM checkout_seller_credit_settlement AS s
+                            WHERE s.tenant_id = a.tenant_id), 0) AS settled,
+                        COALESCE((SELECT SUM(r.wholesale_toman) FROM checkout_seller_refund AS r
+                            WHERE r.tenant_id = a.tenant_id), 0) AS reversed
+                    FROM checkout_seller_credit AS a WHERE a.tenant_id = ?
+                ) AS credit
+            ) AS balances");
+        $read->execute([$seller]);
+        return $read->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    private static function reconciled(array $row): bool
+    {
+        return (string) $row['receivable_difference'] === '0' && (string) $row['reserve_difference'] === '0';
     }
 
     private static function statementAmount(string|int $value): string|int
