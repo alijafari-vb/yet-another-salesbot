@@ -12,8 +12,9 @@ if (PHP_SAPI === 'cli') {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {
             $db->exec($sql);
         }
-        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 21, 250000, false);
-        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 22, 250000, false);
+        $limit = getenv('YASB_TEST_GATEWAY_CREDIT') ? 1000000 : 250000;
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 21, $limit, false);
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 22, $limit, false);
         foreach (\Faoxima\Payments\Receipts\Settings::ddl() as $sql) {
             $db->exec($sql);
         }
@@ -80,7 +81,7 @@ if (is_file($lab . '/channels.json')) {
 if (is_file($lab . '/routes.json')) {
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
 }
-if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/payment/forapp.php'], true)) {
+if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/api/checkout-gateway.php', '/payment/forapp.php'], true)) {
     if (!is_dir($lab . '/api')) {
         mkdir($lab . '/api', 0700);
         mkdir($lab . '/payment', 0700);

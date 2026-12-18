@@ -23,7 +23,13 @@ use Throwable;
 
 final class CheckoutDraft
 {
-    public static function run(string $channelConfig, callable $connect, ?callable $webCustomer = null): void
+    public static function run(
+        string $channelConfig,
+        callable $connect,
+        ?callable $webCustomer = null,
+        ?string $gatewayBody = null,
+        ?string $gatewayChannel = null,
+    ): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -100,14 +106,14 @@ final class CheckoutDraft
                 if (count($_GET) !== 1) {
                     Response::badRequest('Unexpected query fields');
                 }
-                $payload = self::decodePayload(self::readPostBody());
+                $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
                 if (array_key_exists('draftId', $payload)) {
                     $draftId = $payload['draftId'];
                     if (count($payload) !== 1 || (!is_string($draftId) && !is_int($draftId))
                         || ($id = filter_var($draftId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
                         Response::badRequest('Only a draft ID is accepted');
                     }
-                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time()),
+                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time(), $gatewayChannel),
                         $channel['paymentInstructions'] ?? null);
                     return;
                 }

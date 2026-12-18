@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Orders\Checkout;
 
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Telegram\Gateway\Notices;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -58,12 +59,13 @@ final class CheckoutInvoices
             ...SellerCredit::schema(),
             CheckoutRefunds::schema(),
             CheckoutRenewals::schema(),
+            Notices::schema(),
         ];
     }
 
-    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now): ?array
+    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null): ?array
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now): ?array {
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel): ?array {
             // Serialize issuance on the draft before starting the invoice read snapshot.
             $draft = CheckoutDrafts::lockActive($pdo, $tenantId, $customerId, $draftId, $now);
             $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND d.id = ?');
@@ -88,6 +90,9 @@ final class CheckoutInvoices
             $wholesale = $draft['wholesale_toman'];
             SellerCredit::reserve($pdo, $tenantId, $id, $wholesale === null ? null : (int) $wholesale, $now);
 
+            if ($gatewayChannel !== null) {
+                Notices::invoice($pdo, $gatewayChannel, $tenantId, $customerId, $id, $operation === 'getextenduser', $now);
+            }
             $statement->execute($scope);
             $invoice = $statement->fetch(PDO::FETCH_ASSOC);
             if ($invoice === false) {

@@ -264,6 +264,19 @@ jobs:
           export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_storefront CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           node scripts/tests/storefront-p0.cjs
+      - name: Exercise Worker and bidirectional VPS checkout and notifications
+        env:
+          MYSQL_PWD: ci-local-password
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_gateway;charset=utf8mb4
+        run: |
+          npm ci --prefix gateway --no-audit --no-fund
+          export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
+          export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          node scripts/tests/gateway-p1.mjs
+          node scripts/tests/gateway-runtime.mjs
       - name: Rehearse customer identity on the candidate TLS gateway
         timeout-minutes: 5
         run: bash scripts/tests/customer-identity-gateway.sh
