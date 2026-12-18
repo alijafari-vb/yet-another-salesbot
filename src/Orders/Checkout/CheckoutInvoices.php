@@ -119,6 +119,13 @@ final class CheckoutInvoices
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    public static function recent(PDO $pdo, int $tenantId, string $customerId): array
+    {
+        $statement = $pdo->prepare(self::SELECT_INVOICE . ' ORDER BY i.issued_at DESC, i.id DESC LIMIT 6');
+        $statement->execute([$tenantId, $customerId]);
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public static function exportPage(PDO $pdo, int $tenantId, string $customerId, ?string $after): ?array
     {
         return self::exportByScope($pdo, self::SELECT_INVOICE, [$tenantId, $customerId], $after);

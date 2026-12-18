@@ -7,10 +7,9 @@ namespace Faoxima\Api\Endpoints;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
-use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
-use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
@@ -90,7 +89,7 @@ final class CheckoutDraft
                     $link = ($invoice['state'] ?? null) === 'delivered'
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $customerId, $invoiceId) : null;
                     $renewal = $invoice !== null && $invoice['state'] === 'delivered'
-                        ? self::renewalOffer($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
+                        ? CheckoutOffers::renewal($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
                     self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
                     return;
                 }
@@ -118,38 +117,20 @@ final class CheckoutDraft
                     return;
                 }
                 [$reference, $offerName, $source] = self::quoteRequest($payload);
-                $offer = $channel['offers'][$offerName] ?? null;
-                if ($offer === null) {
+                if (!isset($channel['offers'][$offerName])) {
                     Response::notFound();
                 }
-                $pdo = $connect();
-                if ($source !== null) {
-                    $renewal = self::renewalOffer($pdo, $sellerId, $customerId, $source, $channel);
-                    if ($renewal === null || $renewal['summary']['offer'] !== $offerName) {
-                        Response::notFound();
-                    }
-                    $terms = $renewal['plan'];
-                    $operationKey = CheckoutRenewals::KEY . $source;
-                    $price = $offer['renewalPrice'];
-                    $wholesale = $offer['renewalWholesalePrice'] ?? null;
-                } else {
-                    $routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true);
-                    $terms = $routes ? CheckoutDeliveryRouter::plan($routes, $sellerId, $offer['target']) : null;
-                    if ($terms === null) {
-                        Response::fail(503, 'Delivery is unavailable for this offer');
-                    }
-                    if ($terms['driver'] === 'rebecca' && isset($offer['renewalPrice'])) {
-                        $terms['renewalEnabled'] = true;
-                    }
-                    $operationKey = CheckoutChannels::PURCHASE_KEY . $offer['target'];
-                    $price = $offer['finalPrice'];
-                    $wholesale = $offer['wholesalePrice'] ?? null;
+                $quote = CheckoutOffers::quote($connect(), $channel, $customerId, $reference, $offerName, $source, time());
+                if ($quote['status'] === 'not_found') {
+                    Response::notFound();
                 }
-                $draft = CheckoutDrafts::open($pdo, $sellerId, $customerId, $reference, $operationKey, $price, time(), $terms,
-                    $channel['forappAccount'] ?? null, $wholesale);
-                if ($draft === null) {
+                if ($quote['status'] === 'unavailable') {
+                    Response::fail(503, 'Delivery is unavailable for this offer');
+                }
+                if ($quote['status'] === 'conflict') {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }
+                $draft = $quote['draft'];
             }
 
             Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
@@ -372,23 +353,5 @@ final class CheckoutDraft
             Response::badRequest('A request reference and offer, with an optional subscription invoice, are required');
         }
         return [$reference, $offer, $source];
-    }
-
-    private static function renewalOffer(PDO $pdo, int $seller, string $customer, string $invoice, array $channel): ?array
-    {
-        $source = CheckoutRenewals::source($pdo, $seller, $customer, $invoice);
-        if ($source === null) {
-            return null;
-        }
-        $plan = json_decode($source['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
-        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
-        foreach ($channel['offers'] as $name => $offer) {
-            if ($offer['target'] === $target && isset($offer['renewalPrice'])) {
-                return ['plan' => $plan, 'summary' => [
-                    'offer' => (string) $name, 'finalPrice' => $offer['renewalPrice'], 'durationDays' => $plan['durationDays'],
-                ]];
-            }
-        }
-        return null;
     }
 }

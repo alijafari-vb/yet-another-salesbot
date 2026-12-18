@@ -3782,7 +3782,10 @@ if (!\Faoxima\Telegram\Context\UpdateContext::isNumericId($from_id)) {
     exit;
 }
 $from_id = (int) $from_id;
-rx_releaseWebhookConnection();
+if (!defined('RX_DEFER_UPDATE_DEDUPE') || !RX_DEFER_UPDATE_DEDUPE
+    || !\Faoxima\Telegram\Runtime\PrimaryCheckout::ownsUpdate($update)) {
+    rx_releaseWebhookConnection();
+}
 if (method_exists(\Faoxima\Cron\Health\CronHealth::class, 'rx_cron_health_webhook_tick')) {
     register_shutdown_function([\Faoxima\Cron\Health\CronHealth::class, 'rx_cron_health_webhook_tick']);
 }

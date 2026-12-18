@@ -190,6 +190,20 @@ jobs:
           mkdir "$lab/app"
           git archive HEAD | tar -xf - -C "$lab/app"
           php scripts/tests/fixtures/ticket-webhook-flow.php "$lab/app"
+      - name: Verify native bot, Mini App and web checkout parity
+        env:
+          YASB_PRIMARY_FIXTURE_DB: yasb_primary_flow
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
+          export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_primary_flow CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          lab=$(mktemp -d "$RUNNER_TEMP/yasb-primary.XXXXXXXX")
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/app"
+          git archive HEAD | tar -xf - -C "$lab/app"
+          php scripts/tests/fixtures/primary-checkout.php "$lab/app"
       - name: Publish the same-candidate alpha readiness decision
         run: |
           evidence="$RUNNER_TEMP/yasb-alpha-readiness.json"
