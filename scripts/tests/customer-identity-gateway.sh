@@ -57,7 +57,7 @@ PY
 chmod -R a+rX "$work/repo"
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
-    -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/nginx/tls.key" -out "$work/nginx/tls.crt" 2>/dev/null
+    -addext 'subjectAltName=IP:127.0.0.1,IP:127.0.0.2' -keyout "$work/nginx/tls.key" -out "$work/nginx/tls.crt" 2>/dev/null
 printf 'identity-customer:%s\n' "$(openssl passwd -apr1 -stdin <<< "$web_password")" > "$work/nginx/web-users"
 cp "$fixtures/nginx.conf" "$work/nginx/site.conf"
 chmod a+x "$work/nginx"
@@ -117,6 +117,7 @@ docker exec "$php" php -r 'echo "PHP ", PHP_VERSION, PHP_EOL;'
 db_cli --batch --skip-column-names --execute='SELECT VERSION()'
 YASB_IDENTITY_ORIGIN="$origin" YASB_IDENTITY_WEB_PASSWORD="$web_password" \
 YASB_IDENTITY_SPKI="$pin" YASB_IDENTITY_BOT_KEY="$bot_key" \
+YASB_IDENTITY_TLS_CERT="$work/nginx/tls.crt" YASB_IDENTITY_TLS_KEY="$work/nginx/tls.key" \
     node "$repo/scripts/tests/customer-identity-gateway.cjs"
 
 counts=$(db_cli --batch --skip-column-names --execute="SELECT CONCAT_WS(',',
