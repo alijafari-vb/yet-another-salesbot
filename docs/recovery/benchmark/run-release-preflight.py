@@ -327,6 +327,7 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
     with schema(restored), schema(rollback_db):
         recovered = rehearse_snapshot(current, previous, source, restored, rollback_db, seed_action="seed-installed")
         paths = {}
+        restored_finance = {}
         checkout_access = None
         for role, name, revision in (("rollback", rollback_db, previous), ("restored", restored, current)):
             verify_upgrade_data(name)
@@ -339,12 +340,12 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
             if evidence["database"] != database or web != installed["web"]:
                 raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
             paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
-                           "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1,
-                           "seller_finance": finance_fixture(current, name)}
+                           "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1}
+            restored_finance[role] = finance_fixture(current, name)
         verify_upgrade_data(source)
 
     return {"candidate": candidate, "rollback": ROLLBACK, "ci_run": ci_run(), **recovered,
-            "installed_paths": paths, "restored_checkout_access": checkout_access}
+            "installed_paths": paths, "restored_checkout_access": checkout_access, "restored_seller_finance": restored_finance}
 
 
 def preflight(repo, baseline, candidate, fpm, recovery_output=None):
