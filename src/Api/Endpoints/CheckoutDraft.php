@@ -108,7 +108,7 @@ final class CheckoutDraft
                     Response::fail(503, 'Delivery is unavailable for this offer');
                 }
                 $draft = CheckoutDrafts::open($connect(), $sellerId, $customerId, $reference,
-                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms);
+                    CheckoutChannels::PURCHASE_KEY . $offer['target'], $offer['finalPrice'], time(), $terms, $channel['forappAccount'] ?? null);
                 if ($draft === null) {
                     Response::fail(409, 'Request reference already belongs to a different quote');
                 }
@@ -148,7 +148,7 @@ final class CheckoutDraft
         $paymentId = $payload['paymentId'] ?? null;
         $amount = $payload['amountToman'] ?? null;
         if (count($payload) !== 3 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)
-            || !is_string($paymentId) || !preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/', $paymentId)
+            || !is_string($paymentId) || (!preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/', $paymentId) || str_starts_with($paymentId, 'forapp:'))
             || !is_int($amount) || $amount <= 0) {
             Response::badRequest('An invoice, payment reference and exact amount in toman are required');
         }

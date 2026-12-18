@@ -107,6 +107,13 @@ final class DepositMatching
         }
         $now = time();
         \Faoxima\Payments\Receipts\Settings::settingSet($runtimePdo, 'sbv_last_auth_at', (string) $now);
+        return self::storeAuthenticated($runtimePdo, $idempotencyKey, $raw);
+    }
+
+    /** Shares the bank-event identity boundary with the authenticated seller checkout ingress. */
+    public static function storeAuthenticated($runtimePdo, string $idempotencyKey, string $raw, ?array $checkoutScope = null): array
+    {
+        $now = time();
         if (strlen($raw) > RX_SBV_MAX_BODY) {
             return [413, ['ok' => false, 'error' => 'payload_too_large']];
         }
@@ -132,12 +139,12 @@ final class DepositMatching
         $amountRaw = $data['amount'] ?? null;
         $amount = self::intAmount($amountRaw);
         $factor = self::unitFactor($data['unit'] ?? null);
-        $amountRial = ($amount !== null && $factor !== null) ? $amount * $factor : null;
+        $amountRial = $amount !== null && $factor !== null && $amount <= intdiv(PHP_INT_MAX, $factor) ? $amount * $factor : null;
         if ($isDeposit && !$isTest) {
             if ($factor === null) {
                 return [422, ['ok' => false, 'error' => 'unsupported_unit']];
             }
-            if ($amount === null || $amount <= 0) {
+            if ($amountRial === null || $amountRial <= 0) {
                 return [422, ['ok' => false, 'error' => 'invalid_amount']];
             }
         }
@@ -174,15 +181,14 @@ final class DepositMatching
             $state = 'ignored';
             $note = 'not_deposit';
         } else {
-            $state = 'pending';
+            $state = $checkoutScope === null ? 'pending' : 'checkout_pending';
             $note = null;
         }
         $attempt = self::intAmount($data['attempt'] ?? null);
         $payload = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PARTIAL_OUTPUT_ON_ERROR);
         try {
-            $pdo->prepare(
-                "INSERT INTO card_sms_deposit (event_id, fingerprint, is_test, is_deposit, amount_raw, unit, amount_rial, sender, bank, code, body, device, attempt, received_at_raw, received_at_ms, stored_at, state, note, updated_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-            )->execute([
+            $columns = 'event_id, fingerprint, is_test, is_deposit, amount_raw, unit, amount_rial, sender, bank, code, body, device, attempt, received_at_raw, received_at_ms, stored_at, state, note, updated_at, payload';
+            $values = [
                 $eventId,
                 $fingerprint,
                 $isTest ? 1 : 0,
@@ -203,7 +209,14 @@ final class DepositMatching
                 $note,
                 $now,
                 $payload === false ? null : $payload,
-            ]);
+            ];
+            if ($checkoutScope !== null) {
+                $columns .= ', checkout_account, checkout_tenant_id';
+                $values[] = $checkoutScope['account'];
+                $values[] = $checkoutScope['tenantId'];
+            }
+            $placeholders = implode(', ', array_fill(0, count($values), '?'));
+            $pdo->prepare("INSERT INTO card_sms_deposit ($columns) VALUES ($placeholders)")->execute($values);
             $id = (int) $pdo->lastInsertId();
         } catch (PDOException $e) {
             if ((string) $e->getCode() === '23000') {

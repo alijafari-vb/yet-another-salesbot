@@ -16,16 +16,19 @@ const customer = 710000000001;
 const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
 const freshSecret = () => randomBytes(32).toString('hex');
 const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+    forappAccount: 'alpha-collection', forappKey: freshSecret(),
     brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
         standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000 },
         plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000 },
     } };
 const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(),
+    forappAccount: 'beta-collection', forappKey: freshSecret(),
     brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
-        standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 119000 },
+        standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000 },
         plus: { target: 'beta-plus', label: 'اشتراک ۹۰ روزه', finalPrice: 279000 },
     } };
 const channels = { alpha, beta };
+const legacyCollector = freshSecret();
 const boughtRoutes = {
     21: { 'alpha-standard': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 30, dataLimitBytes: 10737418240 },
         'alpha-plus': { driver: 'rebecca', panelCode: 'alpha', rebeccaAdminId: 51, serviceId: 71, durationDays: 60, dataLimitBytes: 21474836480 } },
@@ -100,6 +103,7 @@ async function setHostTheme(page, light) {
         assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
         const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
             FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(boughtRoutes),
+            YASB_LEGACY_FORAPP_KEY: legacyCollector,
             FAOXIMA_SELLER_BOT_FIXTURE_API: `http://127.0.0.1:${mockBotApi.address().port}`, YASB_SELLER_FIXTURE_PATH: lab };
         await runPhp(['scripts/tests/fixtures/seller-bots.php', 'setup'], env);
         let origin;
@@ -185,7 +189,29 @@ async function setHostTheme(page, light) {
         }
         assert.notEqual(invoiceIds[0], invoiceIds[1]);
         const soldPlansChanged = structuredClone(boughtRoutes);
+        const fixtureRoutes = path.join(lab, 'routes.json');
         Object.assign(soldPlansChanged[21]['alpha-standard'], { durationDays: 7, dataLimitBytes: 1073741824 });
+        fs.writeFileSync(fixtureRoutes, JSON.stringify(soldPlansChanged));
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        const received = Date.now();
+        const receipt = (id, amount = 890000) => ({ id, amount, unit: 'rial', test: false, is_deposit: true,
+            sender: 'Fixture Bank', body: `Fixture SMS ${id}`, received_at_ms: received });
+        const postReceipt = (config, payload, key = config.forappKey) => fetch(`${origin}/payment/forapp.php${config.forappAccount ? `?account=${config.forappAccount}` : ''}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': key, 'Idempotency-Key': payload.id }, body: JSON.stringify(payload),
+        });
+        assert.equal((await postReceipt(alpha, receipt('foreign-collector'), beta.forappKey)).status, 401);
+        const mismatched = await postReceipt(alpha, receipt('mismatched-amount', 890001));
+        assert.equal(mismatched.status, 200);
+        assert.equal((await mismatched.json()).payment.status, 'review');
+        const differentAmount = await postReceipt(alpha, receipt('other-amount', 880000));
+        assert.equal((await differentAmount.json()).payment.reason, 'no_matching_invoice');
+        const testProbe = await postReceipt(alpha, { ...receipt('probe'), test: true });
+        assert.equal((await testProbe.json()).payment.status, 'ignored');
+        await runPhp(['scripts/tests/fixtures/seller-bots.php', 'fault-on'], env);
+        const interrupted = await postReceipt(alpha, receipt('alpha-bank-event'));
+        assert.equal(interrupted.status, 503);
+        assert.equal(JSON.parse(await runPhp(['scripts/tests/fixtures/seller-bots.php', 'snapshot'], env)).payments, 0);
+        await runPhp(['scripts/tests/fixtures/seller-bots.php', 'fault-off'], env);
         for (const [index, [name, config]] of Object.entries(channels).entries()) {
             const headers = { 'X-Telegram-Init-Data': initData(config.botToken) };
             const invoice = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&invoiceId=${invoiceIds[index]}`, { headers });
@@ -195,16 +221,26 @@ async function setHostTheme(page, light) {
             assert.equal(other.status, 404);
             const crossedCursor = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&export=invoices&after=${invoiceIds[1 - index]}`, { headers });
             assert.equal(crossedCursor.status, 404);
-            const payment = JSON.stringify({ invoiceId: invoiceIds[index], paymentId: 'fixture-confirmation', amountToman: config.offers.standard.finalPrice });
-            const signature = createHmac('sha256', Buffer.from(config.paymentSigningKey, 'hex')).update(`yasb.checkout.payment.v1\n${name}\n${payment}`).digest('hex');
-            for (let attempt = 0; attempt < 2; attempt++) {
-                const paid = await fetch(`${origin}/api/checkout-draft.php?channel=${name}&event=payment`, { method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Checkout-Payment-Signature': signature }, body: payment });
-                assert.equal(paid.status, 200);
-                assert.equal((await paid.json()).obj.status, 'ready_for_delivery');
+            const event = index === 0 ? receipt(`${name}-bank-event`) : { ...receipt(`${name}-bank-event`, 89000), unit: 'toman' };
+            if (index === 1) {
+                assert.equal((await postReceipt(beta, receipt('alpha-bank-event'))).status, 409);
+                assert.equal((await (await postReceipt({}, receipt('alpha-bank-event'), legacyCollector)).json()).payment.status, 'ignored');
+                const legacyFirst = { ...receipt('legacy-first'), test: true };
+                assert.equal((await postReceipt({}, legacyFirst, legacyCollector)).status, 200);
+                assert.equal((await postReceipt(beta, legacyFirst)).status, 409);
             }
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const paid = await postReceipt(config, event);
+                assert.equal(paid.status, 200);
+                const result = (await paid.json()).payment;
+                assert.equal(result.status, 'ready_for_delivery');
+                assert.equal(result.invoice_id, invoiceIds[index]);
+            }
+            const sameSms = await postReceipt(config, { ...event, id: `${name}-sms-replay` });
+            assert.equal((await sameSms.json()).payment.invoice_id, invoiceIds[index]);
         }
-        Object.assign(soldPlansChanged[22]['beta-standard'], { durationDays: 14, dataLimitBytes: 2147483648 });
+        Object.assign(soldPlansChanged[22]['beta-standard'], { durationDays: 14, dataLimitBytes: 2147483648, serviceId: 73 });
+        fs.writeFileSync(fixtureRoutes, JSON.stringify(soldPlansChanged));
 
         const providerState = path.join(lab, 'rebecca.json');
         const empty = { accounts: {}, creates: 0, readUnavailable: false };
@@ -247,11 +283,34 @@ async function setHostTheme(page, light) {
         const snapshot = JSON.parse(await runPhp(['scripts/tests/fixtures/seller-bots.php', 'snapshot'], env));
         assert.equal(snapshot.payments, 2);
         assert.equal(snapshot.botUpdates, 2);
+        assert.deepEqual(snapshot.forapp.map(row => [Number(row.tenant_id), row.checkout_account, Number(row.amount_rial),
+            Number(row.amount_toman), row.invoiceId]), [
+            [21, alpha.forappAccount, 890000, 89000, invoiceIds[0]],
+            [22, beta.forappAccount, 890000, 89000, invoiceIds[1]],
+        ]);
         assert.deepEqual(snapshot.invoices.map(row => [Number(row.tenant_id), String(row.customer_id), row.request_reference,
             row.operation_key, Number(row.final_price), row.state, row.invoiceId]), [
             [21, String(customer), 'shared-purchase', 'getconfigafterpay|alpha-standard', 89000, 'delivered', invoiceIds[0]],
-            [22, String(customer), 'shared-purchase', 'getconfigafterpay|beta-standard', 119000, 'delivered', invoiceIds[1]],
+            [22, String(customer), 'shared-purchase', 'getconfigafterpay|beta-standard', 89000, 'delivered', invoiceIds[1]],
         ]);
+        const alphaOrder = async (offer, requestReference) => {
+            const request = body => fetch(`${origin}/api/checkout-draft.php?channel=alpha`, { method: 'POST',
+                headers: { 'X-Telegram-Init-Data': initData(alpha.botToken), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const draft = await request({ offer, requestReference });
+            assert.equal(draft.status, 200);
+            const invoice = await request({ draftId: (await draft.json()).obj.draftId });
+            assert.equal(invoice.status, 200);
+            return (await invoice.json()).obj.invoiceId;
+        };
+        await alphaOrder('standard', 'ambiguous-amount');
+        const expired = await alphaOrder('plus', 'late-receipt');
+        await runPhp(['scripts/tests/fixtures/seller-bots.php', 'expire', expired], env);
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        const ambiguous = await postReceipt(alpha, { ...receipt('overlapping-invoices'), received_at_ms: Date.now() });
+        assert.equal((await ambiguous.json()).payment.reason, 'ambiguous_amount');
+        const late = await postReceipt(alpha, { ...receipt('late-event', 1580000), received_at_ms: Date.now() });
+        assert.equal((await late.json()).payment.status, 'review');
+        assert.equal(JSON.parse(await runPhp(['scripts/tests/fixtures/seller-bots.php', 'snapshot'], env)).payments, 2);
         await page.goto(launchUrl(`${origin}/app/seller.php?channel=alpha`, initData(alpha.botToken)));
         await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
         await page.goto(launchUrl(`${origin}/app/seller.php?channel=beta`, initData(beta.botToken)));
@@ -285,7 +344,7 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toHaveCount(0);
         assert.deepEqual(pageErrors, []);
-        console.log('Seller bots: two scoped webhooks, replay and rotation, RTL light/dark shops, dropped response recovery, two paid invoices and two Rebecca-owned deliveries passed.');
+        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms and two Rebecca-owned deliveries passed.');
     } finally {
         await browser?.close();
         for (const child of [server, provider]) {

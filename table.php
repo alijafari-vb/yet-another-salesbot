@@ -3838,6 +3838,8 @@ try {
                 }
             }
         }
+        rxSafeAddColumn($connect, 'card_sms_deposit', 'checkout_account', 'VARBINARY(64) NULL AFTER received_at_ms');
+        rxSafeAddColumn($connect, 'card_sms_deposit', 'checkout_tenant_id', 'BIGINT UNSIGNED NULL AFTER checkout_account');
     } catch (Throwable $e) {
         error_log('[table.php] card_sms tables create: ' . $e->getMessage());
     }
@@ -3897,7 +3899,9 @@ try {
 
     try {
         $connect->query(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
-        rxSafeAddColumn($connect, 'checkout_draft', 'delivery_terms', 'TEXT NULL');
+        rxSafeAddColumn($connect, 'checkout_draft', 'delivery_terms', 'TEXT NULL AFTER final_price');
+        rxSafeAddColumn($connect, 'checkout_draft', 'forapp_account', 'VARBINARY(64) NULL AFTER expired_at');
+        rxSafeAddCompositeIndex($connect, 'checkout_draft', 'idx_checkout_draft_forapp', ['tenant_id', 'forapp_account', 'final_price', 'expires_at']);
     } catch (Throwable $e) {
         error_log('[table.php] checkout_draft create: ' . $e->getMessage());
     }

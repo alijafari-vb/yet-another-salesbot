@@ -152,51 +152,58 @@ final class CheckoutInvoices
     /** The caller authenticates the seller's payment verifier before entering this transaction. */
     public static function acceptVerifiedPayment(PDO $pdo, int $tenantId, string $invoiceId, string $paymentId, int $amount): string
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $invoiceId, $paymentId, $amount): string {
-            $lock = $pdo->prepare('SELECT d.final_price, d.expires_at, d.expired_at, delivery.state
-                FROM checkout_seller_invoice AS i
-                JOIN checkout_draft AS d ON d.id = i.draft_id
-                JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
-                WHERE i.id = UNHEX(?) AND d.tenant_id = ? FOR UPDATE');
-            $lock->execute([$invoiceId, $tenantId]);
-            $invoice = $lock->fetch(PDO::FETCH_ASSOC);
-            if ($invoice === false) {
-                return 'not_found';
-            }
-            if ((int) $invoice['final_price'] !== $amount) {
+        return Store::tx($pdo, static fn (PDO $pdo): string => self::recordVerifiedPayment($pdo, $tenantId, $invoiceId, $paymentId, $amount));
+    }
+
+    /** Lets an authenticated verifier commit its own receipt evidence with the checkout payment. */
+    public static function recordVerifiedPayment(PDO $pdo, int $tenantId, string $invoiceId, string $paymentId, int $amount): string
+    {
+        if (!$pdo->inTransaction()) {
+            throw new \LogicException('A payment transition requires a transaction');
+        }
+        $lock = $pdo->prepare('SELECT d.final_price, d.expires_at, d.expired_at, delivery.state
+            FROM checkout_seller_invoice AS i
+            JOIN checkout_draft AS d ON d.id = i.draft_id
+            JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
+            WHERE i.id = UNHEX(?) AND d.tenant_id = ? FOR UPDATE');
+        $lock->execute([$invoiceId, $tenantId]);
+        $invoice = $lock->fetch(PDO::FETCH_ASSOC);
+        if ($invoice === false) {
+            return 'not_found';
+        }
+        if ((int) $invoice['final_price'] !== $amount) {
+            return 'conflict';
+        }
+
+        $existing = $pdo->prepare('SELECT tenant_id, payment_id, amount_toman FROM checkout_seller_payment WHERE invoice_id = UNHEX(?)');
+        $existing->execute([$invoiceId]);
+        $recorded = $existing->fetch(PDO::FETCH_ASSOC);
+        if ($recorded !== false) {
+            return (int) $recorded['tenant_id'] === $tenantId && (int) $recorded['amount_toman'] === $amount
+                && hash_equals($recorded['payment_id'], $paymentId) ? $invoice['state'] : 'conflict';
+        }
+
+        $now = time();
+        if ($invoice['state'] !== 'awaiting_payment' || $invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now) {
+            return 'conflict';
+        }
+
+        try {
+            $pdo->prepare('INSERT INTO checkout_seller_payment (tenant_id, payment_id, invoice_id, amount_toman, received_at)
+                VALUES (?, ?, UNHEX(?), ?, ?)')->execute([$tenantId, $paymentId, $invoiceId, $amount, $now]);
+        } catch (PDOException $error) {
+            if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
                 return 'conflict';
             }
+            throw $error;
+        }
 
-            $existing = $pdo->prepare('SELECT tenant_id, payment_id, amount_toman FROM checkout_seller_payment WHERE invoice_id = UNHEX(?)');
-            $existing->execute([$invoiceId]);
-            $recorded = $existing->fetch(PDO::FETCH_ASSOC);
-            if ($recorded !== false) {
-                return (int) $recorded['tenant_id'] === $tenantId && (int) $recorded['amount_toman'] === $amount
-                    && hash_equals($recorded['payment_id'], $paymentId) ? $invoice['state'] : 'conflict';
-            }
-
-            $now = time();
-            if ($invoice['state'] !== 'awaiting_payment' || $invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now) {
-                return 'conflict';
-            }
-
-            try {
-                $pdo->prepare('INSERT INTO checkout_seller_payment (tenant_id, payment_id, invoice_id, amount_toman, received_at)
-                    VALUES (?, ?, UNHEX(?), ?, ?)')->execute([$tenantId, $paymentId, $invoiceId, $amount, $now]);
-            } catch (PDOException $error) {
-                if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
-                    return 'conflict';
-                }
-                throw $error;
-            }
-
-            $update = $pdo->prepare("UPDATE checkout_seller_delivery SET state = 'ready_for_delivery'
-                WHERE invoice_id = UNHEX(?) AND state = 'awaiting_payment'");
-            $update->execute([$invoiceId]);
-            if ($update->rowCount() !== 1) {
-                throw new RuntimeException('delivery_transition_unavailable');
-            }
-            return 'ready_for_delivery';
-        });
+        $update = $pdo->prepare("UPDATE checkout_seller_delivery SET state = 'ready_for_delivery'
+            WHERE invoice_id = UNHEX(?) AND state = 'awaiting_payment'");
+        $update->execute([$invoiceId]);
+        if ($update->rowCount() !== 1) {
+            throw new RuntimeException('delivery_transition_unavailable');
+        }
+        return 'ready_for_delivery';
     }
 }

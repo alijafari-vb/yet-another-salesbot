@@ -12,7 +12,26 @@ if (PHP_SAPI === 'cli') {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {
             $db->exec($sql);
         }
+        foreach (\Faoxima\Payments\Receipts\Settings::ddl() as $sql) {
+            $db->exec($sql);
+        }
+        $db->exec('CREATE TABLE PaySetting (NamePay VARCHAR(100) PRIMARY KEY, ValuePay TEXT NOT NULL)');
+        \Faoxima\Payments\Receipts\Settings::settingSet($db, 'sbv_api_key', getenv('YASB_LEGACY_FORAPP_KEY'));
         $db->exec(\Faoxima\Telegram\Runtime\SellerBot::schema());
+        exit;
+    }
+    if ($argv[1] === 'fault-on') {
+        $db->exec("CREATE TRIGGER reject_forapp_checkout BEFORE UPDATE ON checkout_seller_delivery
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture payment error'");
+        exit;
+    }
+    if ($argv[1] === 'fault-off') {
+        $db->exec('DROP TRIGGER reject_forapp_checkout');
+        exit;
+    }
+    if ($argv[1] === 'expire') {
+        $db->prepare('UPDATE checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
+            SET d.expires_at = ? WHERE i.id = UNHEX(?)')->execute([time() - 1, $argv[2]]);
         exit;
     }
     if ($argv[1] === 'panels') {
@@ -30,7 +49,11 @@ if (PHP_SAPI === 'cli') {
         f.state, LOWER(HEX(i.id)) AS invoiceId
         FROM checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
         JOIN checkout_seller_delivery f ON i.id = f.invoice_id ORDER BY d.tenant_id')->fetchAll(PDO::FETCH_ASSOC);
+    $forapp = $db->query("SELECT p.tenant_id, s.checkout_account, s.amount_rial, p.amount_toman, LOWER(HEX(p.invoice_id)) AS invoiceId
+        FROM checkout_seller_payment p JOIN card_sms_deposit s ON p.payment_id = CONCAT('forapp:',s.id)
+        AND p.tenant_id = s.checkout_tenant_id WHERE s.state = 'checkout_paid' ORDER BY p.tenant_id")->fetchAll(PDO::FETCH_ASSOC);
     echo json_encode(['invoices' => $snapshot,
+        'forapp' => $forapp,
         'payments' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn(),
         'botUpdates' => (int) $db->query('SELECT COUNT(*) FROM seller_bot_updates')->fetchColumn()], JSON_THROW_ON_ERROR);
     exit;
@@ -43,14 +66,21 @@ $lab = getenv('YASB_SELLER_FIXTURE_PATH');
 if (is_file($lab . '/channels.json')) {
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . file_get_contents($lab . '/channels.json'));
 }
-if ($path === '/api/seller-bot.php' || $path === '/api/checkout-draft.php') {
+if (is_file($lab . '/routes.json')) {
+    putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
+}
+if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/payment/forapp.php'], true)) {
     if (!is_dir($lab . '/api')) {
         mkdir($lab . '/api', 0700);
+        mkdir($lab . '/payment', 0700);
         symlink($root . '/src', $lab . '/src');
+        touch($lab . '/botapi.php');
+        touch($lab . '/function.php');
     }
     file_put_contents($lab . '/config.php', <<<'PHP'
     <?php
     $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));
+    $connect = null;
     PHP);
     $file = $root . $path;
     if (!is_file($file)) {
@@ -58,6 +88,9 @@ if ($path === '/api/seller-bot.php' || $path === '/api/checkout-draft.php') {
         exit;
     }
     copy($file, $lab . $path);
+    if ($path === '/payment/forapp.php') {
+        chdir($lab);
+    }
     require $lab . $path;
     return true;
 }

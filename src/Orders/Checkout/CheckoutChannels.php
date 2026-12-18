@@ -18,6 +18,7 @@ final class CheckoutChannels
         }
         $botIds = [];
         $registeredKeys = [];
+        $forappAccounts = [];
         foreach ($channels as $name => $channel) {
             $sellerId = $channel['sellerId'] ?? null;
             $token = $channel['botToken'] ?? null;
@@ -29,7 +30,7 @@ final class CheckoutChannels
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             $botIds[$bot[1]] = true;
-            foreach (['paymentSigningKey', 'reportKey', 'webhookSecret'] as $keyName) {
+            foreach (['paymentSigningKey', 'reportKey', 'webhookSecret', 'forappKey'] as $keyName) {
                 if (array_key_exists($keyName, $channel)) {
                     $key = $channel[$keyName];
                     if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
@@ -37,6 +38,14 @@ final class CheckoutChannels
                     }
                     $registeredKeys[$key] = true;
                 }
+            }
+            if (array_key_exists('forappAccount', $channel) || array_key_exists('forappKey', $channel)) {
+                $account = $channel['forappAccount'] ?? null;
+                if (!is_string($account) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $account)
+                    || !isset($channel['forappKey']) || isset($forappAccounts[$account])) {
+                    throw new InvalidArgumentException('Invalid or shared Forapp collection account');
+                }
+                $forappAccounts[$account] = true;
             }
             foreach ($offers as $offer) {
                 $target = $offer['target'] ?? null;
