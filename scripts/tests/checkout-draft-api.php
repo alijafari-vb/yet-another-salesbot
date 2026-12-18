@@ -48,12 +48,16 @@ $alphaPaymentKey = bin2hex(random_bytes(32));
 $betaPaymentKey = bin2hex(random_bytes(32));
 $alphaReportKey = bin2hex(random_bytes(32));
 $betaReportKey = bin2hex(random_bytes(32));
+$alphaBrand = ['name' => 'آلفا نت', 'mark' => 'آ', 'accent' => '#4263eb'];
+$betaBrand = ['name' => 'بتا ارتباط', 'mark' => 'ب', 'accent' => '#19805e'];
 $channels = [
-    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey, 'offers' => [
+    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
+        'brand' => $alphaBrand, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
-    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey, 'offers' => [
+    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
+        'brand' => $betaBrand, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
     ]],
@@ -87,7 +91,8 @@ try {
     if ($fixtureMode === 'disabled') {
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
     }
-    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key', 'report-as-payment', 'no-report-key'], true)) {
+    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
+        'report-as-payment', 'no-report-key', 'unbranded-channel', 'invalid-brand'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
         if ($fixtureMode === 'duplicate-bot') {
             $channels['beta']['botToken'] = $channels['alpha']['botToken'];
@@ -99,6 +104,10 @@ try {
             $channels['beta']['reportKey'] = $channels['alpha']['reportKey'];
         } elseif ($fixtureMode === 'report-as-payment') {
             $channels['alpha']['reportKey'] = $channels['beta']['paymentSigningKey'];
+        } elseif ($fixtureMode === 'unbranded-channel') {
+            unset($channels['alpha']['brand']);
+        } elseif ($fixtureMode === 'invalid-brand') {
+            $channels['alpha']['brand']['accent'] = 'red';
         } else {
             unset($channels['alpha']['reportKey']);
         }
@@ -155,6 +164,15 @@ try {
     $request('alpha', $alphaProof, 404, $quote, 'disabled');
     $request('alpha', $alphaProof, 403, $quote, 'plaintext');
     $request('alpha', $alphaProof, 503, $quote, 'duplicate-bot');
+    verifyDraftApi($request('alpha&view=brand', $alphaProof, 200) === $alphaBrand
+        && $request('beta&view=brand', $betaProof, 200) === $betaBrand,
+        'Each bot should receive exactly its configured seller brand');
+    $request('alpha&view=brand', $betaProof, 401);
+    $request('beta&view=brand', $alphaProof, 401);
+    $request('alpha&view=brand', $alphaProof, 404, mode: 'unbranded-channel');
+    $request('alpha&view=brand', $alphaProof, 503, mode: 'invalid-brand');
+    $request('alpha&view=brand', $alphaProof, 503, mode: 'duplicate-bot');
+    $request('alpha&view=brand&draftId=1', $alphaProof, 400);
     $first = $request('alpha', $alphaProof, 200, $quote);
     $second = $request('beta', $betaProof, 200, $quote);
     $firstId = $first['draftId'];
@@ -163,6 +181,9 @@ try {
         'Both sellers must store the same reference for the same Telegram customer at their own prices');
     verifyDraftApi($request("alpha&draftId=$firstId", $alphaProof, 200) === $first
         && $request("beta&draftId=$secondId", $betaProof, 200) === $second, 'Each seller can read its own quote');
+    verifyDraftApi($request("alpha&draftId=$firstId", $alphaProof, 200, mode: 'unbranded-channel') === $first
+        && $request("alpha&draftId=$firstId", $alphaProof, 200, mode: 'invalid-brand') === $first,
+        'Existing checkout reads should remain independent of storefront branding');
     verifyDraftApi($request('alpha', $alphaProof, 200, $quote) === $first, 'A retry preserves the quote and its deadline');
     $request("beta&draftId=$firstId", $betaProof, 404);
     $request("alpha&draftId=$secondId", $alphaProof, 404);
@@ -557,7 +578,7 @@ try {
     rmdir($fixture);
 }
 
-echo "2.1 checkout HTTP: two-seller data, queue and reports passed.\n";
+echo "Checkout HTTP: two-seller brands, authorization, data, queue and reports passed.\n";
 if ($redis !== null) {
     echo "2.1 checkout Redis: warm scoped reads, misfiled entries and database fallback passed.\n";
 }

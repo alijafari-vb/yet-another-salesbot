@@ -48,6 +48,13 @@ final class CheckoutDraft
             $customerId = self::authenticateCustomer($channel['botToken']);
 
             if ($method === 'GET') {
+                if (($_GET['view'] ?? null) === 'brand') {
+                    if (count($_GET) !== 2) {
+                        Response::badRequest('Unexpected query fields');
+                    }
+                    self::sendChannelBrand($channel);
+                    return;
+                }
                 if (array_key_exists('export', $_GET)) {
                     self::sendInvoiceExport($connect, $sellerId, $customerId);
                     return;
@@ -157,6 +164,23 @@ final class CheckoutDraft
             $body['subscriptionUrl'] = $link;
         }
         Response::ok($body);
+    }
+
+    private static function sendChannelBrand(array $channel): void
+    {
+        if (!array_key_exists('brand', $channel)) {
+            Response::notFound();
+        }
+        $brand = $channel['brand'];
+        $name = $brand['name'] ?? null;
+        $mark = $brand['mark'] ?? null;
+        $accent = $brand['accent'] ?? null;
+        if (!is_string($name) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,40}\z/u', trim($name))
+            || !is_string($mark) || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,2}\z/u', trim($mark))
+            || !is_string($accent) || !preg_match('/\A#[0-9a-f]{6}\z/i', $accent)) {
+            throw new InvalidArgumentException('Invalid checkout channel brand');
+        }
+        Response::ok(['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)]);
     }
 
     private static function sendInvoiceExport(callable $connect, int $sellerId, string $customerId): void
