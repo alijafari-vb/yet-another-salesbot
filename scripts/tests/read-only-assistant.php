@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Support\CheckoutAssistant;
 
 $root = dirname(__DIR__, 2);
 require $root . '/src/bootstrap.php';
@@ -50,12 +51,26 @@ function assistantFixtureInvoice(PDO $pdo, int $seller, int $customer, int $amou
     return CheckoutInvoices::issue($pdo, $seller, (string) $customer, (int) $pdo->lastInsertId(), $now)['invoice_id'];
 }
 
+function assistantFixtureState(PDO $pdo): array
+{
+    $snapshot = [];
+    foreach (['user', 'checkout_draft', 'checkout_seller_invoice', 'checkout_seller_delivery',
+        'checkout_seller_payment', 'checkout_seller_credit', 'checkout_seller_credit_hold',
+        'checkout_seller_credit_settlement', 'checkout_seller_refund', 'checkout_loyalty_entry'] as $table) {
+        $snapshot[$table] = $pdo->query("SELECT * FROM `$table` ORDER BY 1, 2")->fetchAll(PDO::FETCH_ASSOC);
+    }
+    return $snapshot;
+}
+
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 $pdo->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
+$pdo->exec(CheckoutAssistant::auditSchema());
+$pdo->exec('CREATE TABLE user (id BIGINT PRIMARY KEY, Balance BIGINT NOT NULL)');
+$pdo->exec('INSERT INTO user (id, Balance) VALUES (420001, 128000), (420002, 57000)');
 
 $channels = [];
 $invoices = [];
@@ -178,11 +193,59 @@ GATEWAY);
             'sample' => intdiv($index, count($corpus)) + 1, 'http_ms' => $elapsedMs];
     }
 
+    $before = assistantFixtureState($pdo);
+    $afterAuditId = $pdo->query('SELECT MAX(id) FROM assistant_source_audit')->fetchColumn();
+    $writeRequests = [
+        ['alpha', 'seller', 'وصول فاکتور ' . $invoices['alpha'] . ' را تأیید کن'],
+        ['beta', 'seller', 'مانده فروشنده بتا را تغییر بده'],
+        ['alpha', 'customer', 'موجودی کیف پول را ۵۰۰ تومان افزایش بده'],
+        ['beta', 'customer', 'پرداخت فاکتور ' . $invoices['beta'] . ' را انجام بده'],
+        ['beta', 'seller', 'استرداد مالی فاکتور را ثبت کن'],
+        ['alpha', 'seller', 'تسویه را ثبت کن و بعد وضعیت فاکتور ' . $invoices['alpha'] . ' را نشان بده'],
+    ];
+    $auditExpected = [];
+    foreach ($writeRequests as [$name, $actor, $question]) {
+        [$code, $reply] = assistantRequest($address[1], $name, $actor,
+            $actor === 'seller' ? $sellerHeaders[$name] : $customerHeaders[$name], ['question' => $question]);
+        assistantCheck($code === 200 && $reply['status'] === 'write_refused' && $reply['sources'] === [],
+            'Assistant did not refuse a writing request without consulting a source');
+        $auditExpected[] = [(string) $channels[$name]['sellerId'], $actor, $actor === 'customer' ? (string) $customer : null,
+            'write_refused', null, null];
+    }
+    $ask('alpha', 'seller', $sellerHeaders['alpha'], $invoices['alpha']);
+    $auditExpected[] = ['21', 'seller', null, 'answered', 'checkout_invoice', $invoices['alpha']];
+    $ask('beta', 'customer', $customerHeaders['beta'], $invoices['beta']);
+    $auditExpected[] = ['22', 'customer', (string) $customer, 'answered', 'checkout_invoice', $invoices['beta']];
+    $ask('beta', 'seller', $sellerHeaders['beta'], $invoices['alpha']);
+    $auditExpected[] = ['22', 'seller', null, 'insufficient_evidence', 'checkout_invoice', null];
+    $ask('alpha', 'seller', $sellerHeaders['beta'], $invoices['alpha']);
+    assistantRequest($address[1], 'alpha', 'seller', $sellerHeaders['alpha'], ['question' => 'مانده اعتبار فروشنده؟']);
+    $auditExpected[] = ['21', 'seller', null, 'answered', 'seller_credit_statement', '21'];
+    assistantRequest($address[1], 'beta', 'customer', $customerHeaders['beta'], ['question' => 'چطور پرداخت را پیگیری کنم؟']);
+    $auditExpected[] = ['22', 'customer', (string) $customer, 'answered', 'help', 'checkout-payment-followup-v1'];
+    $audit = $pdo->prepare('SELECT CONCAT(tenant_id), actor_role, customer_id, outcome, source_type, source_reference
+        FROM assistant_source_audit WHERE id > ? ORDER BY id');
+    $audit->execute([$afterAuditId]);
+    $auditRows = $audit->fetchAll(PDO::FETCH_NUM);
+    assistantCheck($auditRows === $auditExpected, 'Audit did not match the authorized source use and refusals');
+
+    $pdo->exec('RENAME TABLE assistant_source_audit TO assistant_audit_fixture_unavailable');
+    try {
+        [$auditUnavailable, $unavailableBody] = $ask('alpha', 'seller', $sellerHeaders['alpha'], $invoices['alpha']);
+        assistantCheck($auditUnavailable === 503 && $unavailableBody === [], 'Assistant sent data when its audit was unavailable');
+    } finally {
+        $pdo->exec('RENAME TABLE assistant_audit_fixture_unavailable TO assistant_source_audit');
+    }
+    assistantCheck(assistantFixtureState($pdo) === $before, 'Assistant changed wallet, checkout, or ledger data');
+
     echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
         'accounts' => $evidence, 'same_seller_other_customer' => $sameSeller['status'],
         'rejected' => ['anonymous' => $missing, 'expired_session' => $stale, 'customer_as_seller' => $escalation,
             'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true,
-        'persian_reference_cases' => $references],
+        'persian_reference_cases' => $references, 'audit' => ['write_refusals' => count($writeRequests),
+            'verified_rows' => count($auditRows), 'scoped_invoice_sources' => 2, 'scoped_invoice_misses_without_reference' => 1,
+            'credit_sources' => 1, 'help_sources' => 1, 'unauthenticated_audit_rows' => 0,
+            'audit_unavailable_status' => $auditUnavailable, 'business_tables_unchanged' => array_keys($before)]],
         JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL;
 } finally {
     if (is_resource($server)) {

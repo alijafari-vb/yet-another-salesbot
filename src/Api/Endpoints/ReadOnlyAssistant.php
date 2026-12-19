@@ -45,7 +45,7 @@ final class ReadOnlyAssistant
             }
 
             $question = self::question();
-            Response::ok(CheckoutAssistant::answer($connect, $channel['sellerId'], $customer, $question, time()));
+            Response::ok(CheckoutAssistant::answer($connect(), $channel['sellerId'], $customer, $question, time()));
         } catch (Throwable $error) {
             error_log('[read-only-assistant] ' . $error::class . ' ' . $error->getCode());
             Response::fail(503, 'دستیار موقتاً در دسترس نیست.');

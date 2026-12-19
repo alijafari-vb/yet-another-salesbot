@@ -15,6 +15,7 @@ if (getenv('FAOXIMA_READ_ONLY_ASSISTANT', true) !== '1' || $channels === false |
 
 ReadOnlyAssistant::run($channels, static function (): PDO {
     define('FAOXIMA_LAZY_MYSQLI', true);
+    define('FAOXIMA_SKIP_INSTALLER_CLEANUP', true);
     require __DIR__ . '/../config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('Assistant database unavailable');

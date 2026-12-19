@@ -3920,6 +3920,12 @@ try {
     }
 
     try {
+        $connect->query(\Faoxima\Support\CheckoutAssistant::auditSchema());
+    } catch (Throwable $e) {
+        error_log('[table.php] assistant source audit create: ' . $e->getMessage());
+    }
+
+    try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
     } catch (Throwable $e) {
         error_log('[table.php] seller bot updates create: ' . $e->getMessage());
