@@ -146,6 +146,35 @@ class Guard:
             return actor
         raise Denied('unsupported update')
 
+    def without_offline_miniapp(self, data):
+        # The retained clone deliberately uses localhost. Its generated Mini App
+        # link cannot work in Telegram and must never block the other safe menu
+        # buttons. Drop precisely that placeholder, not arbitrary external URLs.
+        markup=data.get('reply_markup')
+        if isinstance(markup,str):
+            try: value=json.loads(markup, object_pairs_hook=object_pairs)
+            except (ValueError,RecursionError): return data
+        else: value=markup
+        if not isinstance(value,dict) or not isinstance(value.get('inline_keyboard'),list): return data
+        rows=value['inline_keyboard']; changed=False; cleaned=[]
+        for row in rows:
+            if not isinstance(row,list): return data
+            keep=[]
+            for button in row:
+                if isinstance(button,dict) and button.get('web_app')=={'url':'https://localhost/app/'}:
+                    changed=True
+                else: keep.append(button)
+            if keep: cleaned.append(keep)
+        if not changed: return data
+        result=dict(data)
+        if cleaned: result['reply_markup']={**value,'inline_keyboard':cleaned}
+        else:
+            # Keep validation of any other markup fields; only discard an entirely
+            # empty inline keyboard with no unexpected sibling keys.
+            if set(value)=={'inline_keyboard'}: result.pop('reply_markup',None)
+            else: result['reply_markup']={**value,'inline_keyboard':[]}
+        return result
+
     def check_markup(self, raw):
         if raw is None or raw == '':
             return
@@ -176,6 +205,7 @@ class Guard:
             require(set(data) <= {'callback_query_id','text','show_alert','cache_time'} and 'url' not in data)
         elif method in CHAT_METHODS:
             require(set(data) <= FIELDS[method] and positive(data.get('chat_id')) in self.tester_ids)
+            data=self.without_offline_miniapp(data)
             self.check_markup(data.get('reply_markup'))
             if method.startswith('edit') or method == 'deletemessage': positive(data.get('message_id'))
             if method in ('sendmessage','editmessagetext'): require(isinstance(data.get('text'), str) and 0 < len(data['text']) <= 4096)
