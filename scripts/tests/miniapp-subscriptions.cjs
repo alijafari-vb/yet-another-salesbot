@@ -249,6 +249,21 @@ const server = createServer(async (request, response) => {
         assert.ok(calls.some(call => call.action === 'purchase' && call.data.custom_username === 'new-fixture-user'));
         await page.reload();
         await page.locator('[data-mode="custom"]').click();
+        if (process.env.YASB_A11Y_OBSERVE !== '1') {
+            const traffic = page.getByRole('slider', { name: 'حجم (گیگابایت)' });
+            const duration = page.getByRole('slider', { name: 'مدت زمان (روز)' });
+            await traffic.focus();
+            await traffic.press('End');
+            assert.equal(await traffic.inputValue(), '20');
+            await traffic.press('Home');
+            assert.equal(await traffic.inputValue(), '1');
+            await page.keyboard.press('Tab');
+            assert.ok(await duration.evaluate(slider => slider === document.activeElement));
+            await duration.press('End');
+            assert.equal(await duration.inputValue(), '30');
+            await duration.press('Home');
+            assert.equal(await duration.inputValue(), '7');
+        }
         await page.locator('#pick-custom').click();
         await page.getByRole('heading', { name: 'خلاصهٔ سفارش' }).waitFor();
         const customLimit = page.locator('.buy-order-card .kv').filter({ hasText: 'سقف IP هم‌زمان' });
@@ -312,6 +327,9 @@ const server = createServer(async (request, response) => {
                     await auditPage.goto(`${origin}/?a11y=purchase-${theme}-${width}#/buy`);
                     await auditPage.locator('[data-id="offer"]').waitFor();
                     await accessibility.scan(auditPage, 'purchase', theme);
+                    await auditPage.locator('[data-mode="custom"]').click();
+                    await auditPage.locator('#pick-custom:enabled').waitFor();
+                    await accessibility.scan(auditPage, 'custom-plan', theme, { screenshot: false });
                 }
             }
             await auditPage.context().close();

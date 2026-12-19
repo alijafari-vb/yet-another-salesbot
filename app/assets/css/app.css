@@ -956,14 +956,14 @@ img, svg { display: block; max-width: 100%; }
 }
 
 .range-row { display: grid; gap: 14px; }
-.range-row label {
+.range-row :is(label, .range-label) {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     font-size: 13px;
     color: var(--text-muted);
 }
-.range-row label .v { font-family: var(--font-mono); color: var(--gold-bright); font-weight: 700; }
+.range-row :is(label, .range-label) .v { font-family: var(--font-mono); color: var(--gold-bright); font-weight: 700; }
 .range-input {
     -webkit-appearance: none;
     appearance: none;
@@ -1543,7 +1543,7 @@ html, body, button, input, select, textarea,
 .plan-price .amt { color: var(--accent-bright, var(--gold-bright)); }
 .range-input::-webkit-slider-thumb { background: var(--accent, var(--gold)); box-shadow: 0 0 0 1px var(--accent, var(--gold)); }
 .range-input::-moz-range-thumb { background: var(--accent, var(--gold)); box-shadow: 0 0 0 1px var(--accent, var(--gold)); }
-.range-row label .v { color: var(--accent-bright, var(--gold-bright)); }
+.range-row :is(label, .range-label) .v { color: var(--accent-bright, var(--gold-bright)); }
 .kv-value.gold, .kv-value.accent { color: var(--accent-bright, var(--gold-bright)); }
 .copy-btn:hover { background: var(--accent-soft, var(--gold-soft)); color: var(--accent, var(--gold)); }
 .empty .glyph { color: var(--accent, var(--gold)); }
@@ -4108,7 +4108,7 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell .custom-price-summary .kv-label{ font-size:11px; }
 .buy-shell .custom-price-summary .kv-value{ font-size:12px; }
 .buy-shell .custom-price-total .kv-value{ font-size:18px; color:var(--accent-bright); }
-.buy-shell .range-row label{ font-size:12px; }
+.buy-shell .range-row :is(label, .range-label){ font-size:12px; }
 .buy-shell .range-row .v{ color:var(--accent-bright); }
 [data-theme="light"] .buy-shell{ --accent-bright:var(--accent-ink); }
 .buy-shell .buy-orbit-core{ color:var(--text); }
