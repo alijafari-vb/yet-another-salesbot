@@ -10,10 +10,15 @@ function check(bool $valid, string $message): void
 }
 
 $app = realpath($argv[1] ?? '');
+$upgrade = isset($argv[2]) ? realpath($argv[2]) : null;
 $database = getenv('YASB_PRIMARY_FIXTURE_DB');
 check($app !== false && !is_dir("$app/.git") && is_file("$app/table.php")
     && is_string($database) && preg_match('/\Ayasb_primary_[a-z0-9_]+\z/', $database), 'Use a disposable archive and fixture database');
 $lab = dirname($app);
+if ($upgrade !== null) {
+    check($upgrade !== false && $upgrade !== $app && dirname($upgrade) === $lab
+        && !is_dir("$upgrade/.git") && is_file("$upgrade/table.php"), 'Use a second disposable archive for the upgrade');
+}
 require "$app/src/bootstrap.php";
 $host = '127.0.0.1';
 $username = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
@@ -45,7 +50,7 @@ function server(string $cwd, string $name, array $args = [], ?string $router = n
     }
     $process = proc_open($command, [2 => ['file', $log, 'a']], $pipes, $cwd);
     check(is_resource($process), "Could not start $name");
-    $servers[] = $process;
+    $servers[$name] = $process;
     for ($i = 0; $i < 100; $i++) {
         if (preg_match('~http://127\.0\.0\.1:\d+~', file_get_contents($log) ?: '', $address)) {
             return $address[0];
@@ -123,7 +128,7 @@ PHP);
     $base = str_replace('127.0.0.1', 'localhost', $base);
     $browser = curl_init();
     $sessionCookie = null;
-    $request = static function (string $path, int $status, ?array $body = null, array $headers = [], ?CurlHandle $client = null) use ($base, $browser, &$sessionCookie): array {
+    $request = static function (string $path, int $status, ?array $body = null, array $headers = [], ?CurlHandle $client = null) use (&$base, $browser, &$sessionCookie): array {
         if ($client === $browser && $sessionCookie !== null) {
             $headers[] = 'Cookie: ' . $sessionCookie;
         }
@@ -238,7 +243,7 @@ PHP);
     $postUpdate($makeUpdate($id + 1, 'ys:o:' . $bought));
     check(!str_contains($last()['text'] ?? '', $bought), 'Bot exposed another customer invoice');
 
-    $settle = static function (string $invoice, int $amount, string $event) use ($request, $forappKey): void {
+    $settle = static function (string $invoice, int $amount, string $event, ?callable $cutover = null) use ($request, $forappKey): void {
         usleep(1050000);
         $body = ['id' => $event, 'amount' => $amount, 'unit' => 'toman', 'test' => false, 'is_deposit' => true,
             'sender' => 'Fixture bank', 'body' => "Synthetic receipt $event", 'received_at_ms' => (int) (microtime(true) * 1000)];
@@ -247,6 +252,10 @@ PHP);
         $matched = $pay();
         check($matched === ['status' => 'ready_for_delivery', 'invoice_id' => $invoice],
             'Forapp did not match the invoice for ' . $event . ' ' . ($matched['status'] ?? '') . ' ' . ($matched['reason'] ?? ''));
+        if ($cutover !== null) {
+            $cutover($invoice);
+            check($pay() === $matched, 'The same verified payment did not resume after the upgrade');
+        }
         [$first, $detail] = cli('scripts/checkout-delivery.php', '21', $invoice);
         if ($first === 3) {
             check((json_decode($detail, true)['status'] ?? '') === 'retry', 'Expected a controlled provider retry');
@@ -255,7 +264,32 @@ PHP);
         check($code === 0 && (json_decode($out, true)['status'] ?? '') === 'delivered', 'Delivery failed');
         check($pay() === ['status' => 'delivered', 'invoice_id' => $invoice], 'Forapp replay was not idempotent');
     };
-    $settle($bought, 89000, 'bot-buy');
+    $cutover = null;
+    if ($upgrade !== null) {
+        $cutover = static function (string $invoice) use (&$app, &$base, &$servers, $upgrade, $config, $lab,
+            $request, $mini, $web, $proof, $id, $browser, $webOffers, $pdo): void {
+            $paid = $request("$mini&invoiceId=$invoice", 200, null, [$proof($id)])['obj'];
+            check($paid['status'] === 'ready_for_delivery' && $paid['finalPrice'] === 89000,
+                'Cutover requires a paid invoice waiting for its delivery worker');
+            proc_terminate($servers['http']);
+            proc_close($servers['http']);
+            unset($servers['http']);
+            $app = $upgrade;
+            file_put_contents("$app/config.php", $config);
+            [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
+            check($code === 0, 'Upgrade installer failed');
+            $base = str_replace('127.0.0.1', 'localhost', server($app, 'http-upgraded', [
+                '-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0',
+            ]));
+            $resumed = $request("$mini&invoiceId=$invoice", 200, null, [$proof($id)])['obj'];
+            check($resumed === $paid && (int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 1,
+                'The paid order or unique payment changed while the worker was stopped');
+            check($request("$web&view=offers", 200, null, [], $browser)['obj'] === $webOffers,
+                'The existing storefront session or catalog did not survive the upgrade');
+            $request("$mini&invoiceId=$invoice", 404, null, [$proof($id + 1)]);
+        };
+    }
+    $settle($bought, 89000, 'bot-buy', $cutover);
     $postUpdate($makeUpdate($id, 'ys:o:' . $bought));
     $delivered = $last();
     check(str_contains($delivered['text'], 'سرویس تحویل شد.'), 'The native bot did not display delivery');
@@ -322,10 +356,27 @@ PHP);
         }
         file_put_contents($evidence, json_encode($proofMessages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
+    if (($evidence = getenv('YASB_PRIMARY_PARITY_RESULT')) !== false) {
+        file_put_contents($evidence, json_encode([
+            'cutover' => $upgrade !== null,
+            'projection' => [
+                'purchase_toman' => $miniOffers[0]['finalPrice'],
+                'renewal_toman' => $webResult['finalPrice'],
+                'payment_count' => (int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn(),
+                'retail_collected_toman' => (int) $pdo->query('SELECT SUM(amount_toman) FROM checkout_seller_payment')->fetchColumn(),
+                'wholesale_outstanding_toman' => $credit['outstandingToman'],
+                'wholesale_reserved_toman' => $credit['reservedToman'],
+                'provider_creates' => $state['creates'],
+                'provider_renewals' => $state['renewals'],
+                'retained_term_days' => intdiv($webAfter['expire'] - $webBefore['expire'], 86400),
+                'checkout_events' => $funnel['events'],
+            ],
+        ], JSON_THROW_ON_ERROR));
+    }
     echo "Primary checkout parity passed: native Telegram webhook, Mini App, independent web, two buys, two renewals, four Forapp receipts, 164000 toman reconciled.\n";
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);
-    foreach (["$lab/http.log", "$lab/cli.log", "$app/error_log", "$lab/telegram.log"] as $file) {
+    foreach (["$lab/http.log", "$lab/http-upgraded.log", "$lab/cli.log", "$app/error_log", "$lab/telegram.log"] as $file) {
         if (is_file($file)) {
             fwrite(STDERR, implode('', array_slice(file($file), -10)));
         }
