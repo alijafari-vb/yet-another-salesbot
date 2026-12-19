@@ -16,6 +16,12 @@ class GuardTest(TestCase):
     def setUp(self): self.guard=g.Guard([A,B],[91],['https://staging.example.test'])
     def rejects(self, fn, *args):
         with self.assertRaises(g.Denied): fn(*args)
+    def test_offline_miniapp_button_does_not_block_safe_welcome(self):
+        markup={'inline_keyboard':[[{'text':'Offline Mini App','web_app':{'url':'https://localhost/app/'}},{'text':'Account','callback_data':'accountbtn'}]]}
+        _,_,safe=self.guard.authorize(A.alias,'sendMessage',{'chat_id':91,'text':'welcome','reply_markup':json.dumps(markup)})
+        self.assertEqual(safe['reply_markup'],{'inline_keyboard':[[{'text':'Account','callback_data':'accountbtn'}]]})
+        markup['inline_keyboard'][0][0]['web_app']['url']='https://production.example.test/app/'
+        self.rejects(self.guard.authorize,A.alias,'sendMessage',{'chat_id':91,'text':'welcome','reply_markup':json.dumps(markup)})
     def test_identity(self):
         reply={'ok':True,'result':{'is_bot':True,'id':100,'username':'StageBot'}}
         self.rejects(A.verify, reply)
