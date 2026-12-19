@@ -16,11 +16,11 @@ if (!mkdir($work, 0700)) {
     throw new RuntimeException('Unable to allocate fixture workspace');
 }
 try {
-    $operator = file_get_contents(__DIR__ . '/../staging/operator-task.sh');
-    if (!is_string($operator) || !preg_match("/<<'YASB_NORMALIZER'\\n(.*?)\\nYASB_NORMALIZER\\n/s", $operator, $match)) {
-        throw new RuntimeException('Pinned normalizer missing');
+    $normalizer = file_get_contents(__DIR__ . '/../staging/normalize_definers.py');
+    if (!is_string($normalizer) || $normalizer === '') {
+        throw new RuntimeException('Normalization test fixture missing');
     }
-    file_put_contents($work . '/normalizer.py', $match[1] . "\n");
+    file_put_contents($work . '/normalizer.py', $normalizer);
     $root->exec("CREATE USER {$account} IDENTIFIED BY '{$password}'");
     $created = true;
     $root->exec("GRANT ALL PRIVILEGES ON `faoxima_staging_definer_normalization`.* TO {$account}");
