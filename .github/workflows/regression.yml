@@ -101,6 +101,10 @@ jobs:
           php-version: '8.3'
           extensions: *php-test-extensions
           coverage: none
+      - name: Test staging credential catalog against the local MySQL service
+        env:
+          MYSQL_PWD: ci-local-password
+        run: python3 scripts/staging/telegram-bridge/check_credential_catalog_mysql.py
       - name: Run fixture-backed regressions
         env:
           MYSQL_PWD: ci-local-password
