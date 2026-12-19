@@ -49,3 +49,23 @@
 ## مرزهای این ثبت
 
 هیچ تغییر کد اجرایی، تغییر پیکربندی سرور، انتشار Worker یا پرداخت واقعی در این checkpoint انجام نشده است. فقط آزمون خواندن HTTP، ایجاد و خاتمهٔ نشست آزمایشی و بررسی شواهد موجود انجام شد. گیت‌های باز نباید به‌صورت درصد تخمینی یا PASS اعلام شوند.
+
+
+## به‌روزرسانی پذیرش مرورگر و ثبت رخداد مستقل — ۱۹ دسامبر ۲۰۲۶
+
+[PR 321](https://github.com/alijafari-vb/yet-another-salesbot/pull/321) و هر سه گردش CI آن موفق شدند: [bridge](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50526424295)، [regression 1](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50526424262)، [regression 2](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50526417463). نسخهٔ دارای observer مستقل روی همان broker آزمایشی نصب شده، با بکاپ خصوصی و بدون ادغام main. تا مشاهدهٔ فعلی هر دو نقش فعال‌اند اما رخداد جدید قابل انتساب دریافت نشده است.
+
+برای بررسی UI، Playwright 1.56.0، Chromium headless و کتابخانه‌های لازم در پوشهٔ موقت مستقل روی staging نصب شدند؛ بسته‌های سیستمی نصب یا ارتقا داده نشدند. مرورگر با هویت غیر root و نشست عادی staging اجرا شد. چهار مورد زیر آزمون واقعی همان نصب بودند:
+
+| نقش و viewport | تم | پیشنهادها | ورود / سفارش‌ها / بازگشت / خروج | offline و بازگشت online | RTL بدون سرریز | خطای JS صفحه | Service Worker فعال |
+| --- | --- | ---: | --- | --- | --- | ---: | --- |
+| primary، 390×844 | dark | 7 | PASS | PASS | PASS | 0 | FAIL |
+| seller، 390×844 | light | 7 | PASS | PASS | PASS | 0 | FAIL |
+| primary، 1440×900 | light | 7 | PASS | PASS | PASS | 0 | FAIL |
+| seller، 1440×900 | dark | 7 | PASS | PASS | PASS | 0 | FAIL |
+
+از هر حالت، تصاویر ورود، فروشگاه و offline در محیط خصوصی همان اجرا ذخیره شدند؛ تصاویر هنوز برای انتشار بازبینی نشده‌اند و این نتیجه ادعای تأیید طراحی بصری یا دسترس‌پذیری کامل نیست. صفحهٔ آنلاین و تغییر وضعیت offline در JS کار کرد، اما fallback پس از بارگذاری مجدد offline، نصب PWA و عملکرد واقعی Telegram Mini App هنوز اثبات نشده‌اند.
+
+نقص PWA: بررسی مستقل نشان داد secure context و API مرورگر در دسترس است و ثبت Service Worker با scope /app/ به مرحلهٔ installing می‌رسد؛ در چهار اجرای اولیه تا مهلت پنج ثانیه‌ای فعال نشد. در سورس نامزد، install به دریافت تمام فایل‌های عمومی دارای integrity با credentials omit و redirect error وابسته است. ناسازگاری احتمالی با gate سراسری staging فرضیه است، نه علت اثبات‌شده. آزمون تکمیلی قبل از اجرا توسط ابزار متوقف شد. کنترل دسترسی تغییر نکرده است. پیش از هر اصلاح، علت و قرارداد حریم خصوصی کش روشن شود؛ از بازکردن مسیرهای خصوصی یا حذف integrity برای عبور از آزمون خودداری شود.
+
+گیت‌های باز: رخداد مستقل واقعی هر بات و Telegram Mini App، فعال‌شدن و نصب PWA و fallback واقعی، بازبینی و اشتراک خصوصی تصاویر، Worker واقعی Cloudflare و اعلان. هیچ تغییر production، پیکربندی اجرایی برنامه یا پرداخت واقعی در این checkpoint انجام نشد.
