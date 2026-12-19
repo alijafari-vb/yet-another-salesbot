@@ -1,6 +1,7 @@
 """Exercise clean install, upgrade and installer replay on a disposable loopback database."""
 
 import argparse
+from contextlib import contextmanager
 from email.parser import Parser
 import hmac
 from http.cookies import SimpleCookie
@@ -73,7 +74,7 @@ def release_cli(root, environment):
     return json.loads(run(["php", "scripts/release-evidence.php"], cwd=root, env=environment))
 
 
-def fastcgi_request(address, root, route, query="", proof="", body=None, bearer=""):
+def fastcgi_request(address, root, route, query="", proof="", body=None, bearer="", payment_signature=""):
     mounted = REBECCA_MOUNT + route
     parameters = {
         "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": mounted,
@@ -87,6 +88,8 @@ def fastcgi_request(address, root, route, query="", proof="", body=None, bearer=
         parameters["HTTP_X_TELEGRAM_INIT_DATA"] = proof
     if bearer:
         parameters["HTTP_AUTHORIZATION"] = "Bearer " + bearer
+    if payment_signature:
+        parameters["HTTP_X_CHECKOUT_PAYMENT_SIGNATURE"] = payment_signature
     if body is not None:
         parameters.update(CONTENT_TYPE="application/json", CONTENT_LENGTH=str(len(body)))
 
@@ -240,21 +243,16 @@ def assistant_audit(database):
                     FROM {database}.assistant_source_audit ORDER BY id""").splitlines()
 
 
-def fpm_login(work, root, environment, executable, verify_checkout=False, verify_assistant=False):
+@contextmanager
+def fpm_application(work, root, environment, executable, channels=None, enable_assistant=False):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
     for folder in (".sessions", ".logs", ".tmp"):
         (root / folder).mkdir(mode=0o700, exist_ok=True)
     error_log = root / ".logs/php-fpm.log"
-    channels = None
     checkout_env = ""
-    if verify_checkout or verify_assistant:
-        channels = {name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
-                           "offers": {"fixture": {"target": "fixture", "finalPrice": 2500}}}
-                    for name, seller in (("alpha", 921), ("beta", 922))}
-        if verify_assistant:
-            for channel in channels.values():
-                channel["reportKey"] = secrets.token_hex(32)
+    if channels is not None:
+        if enable_assistant:
             environment = dict(environment, FAOXIMA_READ_ONLY_ASSISTANT="1")
             checkout_env += "env[FAOXIMA_READ_ONLY_ASSISTANT] = $FAOXIMA_READ_ONLY_ASSISTANT\n"
         environment = dict(environment, FAOXIMA_CHECKOUT_DRAFT_CHANNELS=json.dumps(channels))
@@ -288,12 +286,7 @@ env[no_proxy] = $no_proxy
             else:
                 raise RuntimeError("PHP-FPM socket did not start")
 
-            web = verify_panel_profile(address, root)
-            if verify_checkout:
-                web['checkout_access'] = verify_restored_checkout(address, root, channels)
-            if verify_assistant:
-                web['assistant'] = verify_read_only_assistant(address, root, channels)
-            return web
+            yield address
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -303,6 +296,26 @@ env[no_proxy] = $no_proxy
                     process.kill()
                     process.wait()
             address.unlink(missing_ok=True)
+
+
+def checkout_channels():
+    return {name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
+                   "offers": {"fixture": {"target": "fixture", "finalPrice": 2500}}}
+            for name, seller in (("alpha", 921), ("beta", 922))}
+
+
+def fpm_login(work, root, environment, executable, verify_checkout=False, verify_assistant=False):
+    channels = checkout_channels() if verify_checkout or verify_assistant else None
+    if verify_assistant:
+        for channel in channels.values():
+            channel["reportKey"] = secrets.token_hex(32)
+    with fpm_application(work, root, environment, executable, channels, verify_assistant) as address:
+        web = verify_panel_profile(address, root)
+        if verify_checkout:
+            web['checkout_access'] = verify_restored_checkout(address, root, channels)
+        if verify_assistant:
+            web['assistant'] = verify_read_only_assistant(address, root, channels)
+        return web
 
 
 def seed_checkout(database):
