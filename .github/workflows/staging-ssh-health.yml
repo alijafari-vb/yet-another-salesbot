@@ -1,0 +1,65 @@
+name: Staging SSH health
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/staging-ssh-health.yml']
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.repository == 'alijafari-vb/yet-another-salesbot' && github.ref == 'refs/heads/main'
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the pinned host, health response and command restriction
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          HOST: ${{ vars.STAGING_HOST }}
+          PORT: ${{ vars.STAGING_SSH_PORT }}
+          LOGIN: ${{ vars.STAGING_SSH_USER }}
+          HOST_LINE: ${{ vars.STAGING_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$1"; exit 1; }
+          [[ -n "$SSH_KEY" ]] || fail 'Missing STAGING_SSH_PRIVATE_KEY'
+          [[ "$LOGIN" == yasb-stage ]] || fail 'Check STAGING_SSH_USER'
+          [[ "$PORT" == 22 ]] || fail 'Check STAGING_SSH_PORT'
+          [[ "$HOST" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail 'Check STAGING_HOST'
+          tmp=$(mktemp -d "$RUNNER_TEMP/yasb-ssh.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$tmp/key"
+          unset SSH_KEY
+          ssh-keygen -y -P '' -f "$tmp/key" >/dev/null 2>&1 || fail 'Invalid or encrypted SSH key'
+          line=$(printf '%s' "$HOST_LINE" | tr -d '\r')
+          [[ "$line" != *$'\n'* ]] || fail 'Expected one known_hosts record'
+          read -r address kind key extra <<< "$line"
+          [[ "$address" == "$HOST" && "$kind" == ssh-ed25519 && -z "$extra" ]] || fail 'Check STAGING_SSH_KNOWN_HOSTS'
+          printf '%s %s %s\n' "$address" "$kind" "$key" > "$tmp/hosts"
+          fp=$(ssh-keygen -lf "$tmp/hosts" 2>/dev/null | awk '{print $2}') || fail 'Malformed host key'
+          [[ "$fp" == 'SHA256:S2XHMFY3WcUgYcC80KA/Da4uCxwqf2uIfFcMC2cEvRg' ]] || fail 'Unexpected host fingerprint'
+          echo 'Local key and pinned host record validated'
+          probe() {
+            timeout 25s ssh -F /dev/null -nT -a -x -i "$tmp/key" -p "$PORT" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+              -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 \
+              -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$tmp/hosts" \
+              -o ConnectTimeout=12 "$LOGIN@$HOST" "$1" >"$tmp/out" 2>"$tmp/err"
+          }
+          if ! probe health; then
+            grep -qi 'permission denied' "$tmp/err" && fail 'SSH authentication denied'
+            grep -Eqi 'host key verification|identification has changed' "$tmp/err" && fail 'Host verification failed'
+            grep -qi 'connection refused' "$tmp/err" && fail 'SSH connection refused'
+            fail 'SSH connection or health command failed'
+          fi
+          printf 'YASB_SSH_OK\n' | cmp -s - "$tmp/out" || fail 'Unexpected health response'
+          echo 'YASB_SSH_OK'
+          status=0
+          probe true || status=$?
+          [[ "$status" == 126 && ! -s "$tmp/out" ]] || fail 'Expected rejection of non-health command'
+          echo 'Restricted command policy confirmed'
