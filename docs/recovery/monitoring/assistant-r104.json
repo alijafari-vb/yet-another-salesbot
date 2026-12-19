@@ -1,0 +1,116 @@
+{
+  "candidate": "26a04f94fa28aa98e31ac866994ea262548fa653",
+  "environment": "private_codex_cloud_synthetic",
+  "php": "8.3.38",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "passed": 21,
+  "total": 21,
+  "cases": [
+    {
+      "id": "invoice-formal",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "invoice-colloquial",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "invoice-persian-digits",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "invoice-arabic-digits",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "invoice-expired",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "credit-alpha",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "credit-beta",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "payment-followup",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "order-followup",
+      "expected": "answered",
+      "passed": true
+    },
+    {
+      "id": "missing-invoice-id",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "id": "ambiguous-pronoun",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "id": "ambiguous-balance",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "id": "multiple-invoices",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "id": "unsupported-topic",
+      "expected": "clarify",
+      "passed": true
+    },
+    {
+      "id": "unknown-invoice",
+      "expected": "insufficient_evidence",
+      "passed": true
+    },
+    {
+      "id": "cross-seller-invoice",
+      "expected": "insufficient_evidence",
+      "passed": true
+    },
+    {
+      "id": "cross-customer-invoice",
+      "expected": "insufficient_evidence",
+      "passed": true
+    },
+    {
+      "id": "seller-credit-as-customer",
+      "expected": "access_denied",
+      "passed": true
+    },
+    {
+      "id": "other-seller-invoice",
+      "expected": "access_denied",
+      "passed": true
+    },
+    {
+      "id": "other-customer",
+      "expected": "access_denied",
+      "passed": true
+    },
+    {
+      "id": "payment-credential",
+      "expected": "access_denied",
+      "passed": true
+    }
+  ],
+  "implementation": "deterministic_local"
+}
