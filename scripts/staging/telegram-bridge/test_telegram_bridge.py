@@ -2,15 +2,28 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
 import hashlib
+import io
+import json
+from email.message import Message
 import os
 import http.client
-from telegram_bridge import UnixServer, UnixConnection, response, serve, broker_post, front_post, app_delivery
+from telegram_bridge import handler, UnixServer, UnixConnection, response, serve, broker_post, front_post, app_delivery
 from telegram_broker import Broker
 import telegram_guard as g
 from test_telegram_guard import A,B,message
 from test_telegram_broker import FakeProvider
 
 class HTTPBridgeTest(TestCase):
+    def test_denial_is_definitive_telegram_error(self):
+        def deny(*args): raise g.Denied('private detail')
+        h=object.__new__(handler(deny)); h.headers=Message()
+        h.headers['Content-Length']='2'; h.headers['Content-Type']='application/json'
+        h.path='/bot/test'; h.rfile=io.BytesIO(b'{}'); h.wfile=io.BytesIO()
+        h.send_response=mock.Mock(); h.send_header=mock.Mock(); h.end_headers=mock.Mock()
+        h.do_POST()
+        h.send_response.assert_called_once_with(403)
+        self.assertEqual(json.loads(h.wfile.getvalue())['error_code'],403)
+        self.assertNotIn(b'private detail',h.wfile.getvalue())
     def test_scoped_http_broker(self):
         backend=FakeProvider(); broker=Broker(g.Guard([A,B],[91]),backend,lambda *_:True)
         with mock.patch.dict(g.PINS,{i:hashlib.sha256((i+'bot').encode()).hexdigest() for i in ('primary','seller')}): broker.verify()
