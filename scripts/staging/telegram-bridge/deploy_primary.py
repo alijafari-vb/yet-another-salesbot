@@ -18,7 +18,7 @@ import sys
 import tarfile
 import time
 from telegram_guard import Guard, Identity, positive, require
-from telegram_broker import Broker, Provider
+from telegram_broker import Broker, Provider, ProviderFailure, PROVIDER_FAILURES
 from telegram_bridge import load_private
 
 DB='yasb27-test-db'; APP='yasb27-test-app'; OLD='yasb135-db'
@@ -43,7 +43,9 @@ def stage(name):
     require(re.fullmatch(r'[A-Z_]{1,23}',name) is not None)
     try:
         yield
-    except Exception:
+    except Exception as error:
+        if isinstance(error,ProviderFailure) and error.category in PROVIDER_FAILURES:
+            marker('MYSQL_CLASS_PROVIDER_'+error.category)
         marker('MYSQL_CLASS_STAGE_'+name+'_FAILED')
         raise
 
