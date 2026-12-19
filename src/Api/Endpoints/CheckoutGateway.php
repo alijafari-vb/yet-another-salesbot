@@ -13,7 +13,7 @@ use Throwable;
 
 final class CheckoutGateway
 {
-    public static function run(string $peerConfig, string $channels, callable $connect): void
+    public static function run(string $peerConfig, string $channels, callable $connect): ?array
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['1', 'on'], true) || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $_GET !== []) {
             Response::forbidden();
@@ -24,7 +24,8 @@ final class CheckoutGateway
         }
         try {
             $envelope = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
-            $packet = is_array($envelope) ? Protocol::open(Protocol::peers($peerConfig), $envelope) : null;
+            $peers = Protocol::peers($peerConfig);
+            $packet = is_array($envelope) ? Protocol::open($peers, $envelope) : null;
             if ($packet === null) {
                 Response::unauthorized('Invalid gateway request');
             }
@@ -34,9 +35,15 @@ final class CheckoutGateway
                 Response::notFound();
             }
             $data = $packet['data'];
+            if ($packet['kind'] === 'primary-miniapp') {
+                if ($channel !== 'primary' || ($peers[$envelope['peer']]['primaryMiniApp'] ?? false) !== true) {
+                    Response::notFound();
+                }
+                return self::primaryMiniApp($data);
+            }
             if ($packet['kind'] === 'checkout') {
                 self::checkout($channels, $connect, $channel, $data);
-                return;
+                return null;
             }
 
             $seller = $registration['sellerId'];
@@ -49,7 +56,7 @@ final class CheckoutGateway
                 }
                 Notices::start($connect(), $channel, $seller, strstr($registration['botToken'], ':', true), $chatId, $updateId);
                 Response::ok(['recorded' => true]);
-                return;
+                return null;
             }
 
             $id = $data['id'] ?? null;
@@ -62,7 +69,7 @@ final class CheckoutGateway
                     Response::fail(409, 'Notice cannot be claimed');
                 }
                 Response::ok($notice);
-                return;
+                return null;
             }
             $grant = $data['claim'] ?? null;
             $outcome = $data['outcome'] ?? null;
@@ -80,6 +87,42 @@ final class CheckoutGateway
             error_log('[checkout-gateway] ' . $error::class);
             Response::fail(503, 'Gateway core unavailable');
         }
+        return null;
+    }
+
+    private static function primaryMiniApp(array $data): array
+    {
+        $allowed = json_decode(getenv('FAOXIMA_STAGING_PRIMARY_MINIAPP_TESTERS', true) ?: 'null', true);
+        if (!is_array($allowed) || !array_is_list($allowed) || $allowed === []
+            || array_filter($allowed, static fn ($id) => !is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id)) !== []) {
+            Response::notFound();
+        }
+
+        $method = $data['method'] ?? null;
+        $payload = $data['payload'] ?? null;
+        $token = $data['token'] ?? null;
+        if (count($data) !== 3 || !is_string($token) || !preg_match('/\A[0-9a-f]{64}\z/', $token)
+            || !is_array($payload) || strlen(json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) > 4096) {
+            Response::badRequest('Invalid Mini App request');
+        }
+        $action = $payload['actions'] ?? null;
+        $expected = match ($action) {
+            'countries', 'categories', 'time_ranges', 'services', 'custom_price', 'service_renew_options' => 'GET',
+            'service_renew_preview', 'purchase', 'service_renew_confirm' => 'POST',
+            default => null,
+        };
+        if ($expected === null || $method !== $expected) {
+            Response::notFound();
+        }
+        if ($method === 'GET' && array_filter($payload, static fn ($value) => !is_string($value)) !== []) {
+            Response::badRequest('Invalid Mini App query');
+        }
+        $operation = $payload['operation_id'] ?? null;
+        if (in_array($action, ['purchase', 'service_renew_confirm'], true)
+            && (!is_string($operation) || !preg_match('/\A[A-Za-z0-9_-]{16,64}\z/', $operation))) {
+            Response::badRequest('A checkout operation ID is required');
+        }
+        return ['method' => $method, 'payload' => $payload, 'token' => $token, 'allowed' => $allowed];
     }
 
     private static function checkout(string $channels, callable $connect, string $channel, array $data): void

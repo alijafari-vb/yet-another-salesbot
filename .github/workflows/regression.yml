@@ -333,6 +333,7 @@ jobs:
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
           export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_gateway CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          node --test gateway/staging-recipient-policy.test.mjs
           node scripts/tests/gateway-p1.mjs
           node scripts/tests/gateway-runtime.mjs
       - name: Rehearse customer identity on the candidate TLS gateway

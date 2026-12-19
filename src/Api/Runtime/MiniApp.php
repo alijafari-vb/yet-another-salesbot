@@ -132,9 +132,9 @@ final class MiniApp
         ];
     }
 
-    public static function rx_miniapp_user(string $action): array
+    public static function rx_miniapp_user(string $action, ?string $bearer = null, ?array $allowed = null): array
     {
-        $token = \Faoxima\Api\Runtime\Auth::extractBearerToken();
+        $token = $bearer ?? \Faoxima\Api\Runtime\Auth::extractBearerToken();
         $signedDownloadUser = null;
         if ($token === null && $action === 'config_file') {
             $queryToken = $_GET['dl_token'] ?? '';
@@ -156,6 +156,9 @@ final class MiniApp
         if ($user === null) {
             \Faoxima\Api\Runtime\Logger::debug('Bearer token did not match any user', ['action' => $action]);
             \Faoxima\Api\Runtime\Response::unauthorized('Token invalid or expired');
+        }
+        if ($allowed !== null && !in_array((string) $user['id'], $allowed, true)) {
+            \Faoxima\Api\Runtime\Response::forbidden();
         }
 
         if (($user['User_Status'] ?? '') === 'block') {

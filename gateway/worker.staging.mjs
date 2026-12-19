@@ -22,11 +22,12 @@ export default {
             const edge = createEdge({
                 peer: { name: env.GATEWAY_PEER, key: env.GATEWAY_KEY },
                 channels,
-                callCore: envelope => fetch(address, {
+                callCore: (envelope, kind) => fetch(address, {
                     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization },
                     body: JSON.stringify(envelope),
-                    redirect: 'manual', signal: AbortSignal.timeout(6000),
+                    redirect: 'manual', signal: AbortSignal.timeout(kind === 'primary-miniapp' ? 25000 : 6000),
                 }),
+                enablePrimaryMiniApp: true,
                 allowTester,
                 sendBot: stagingRecipientPolicy(allowTester, botSender(channels)),
             });

@@ -111,6 +111,13 @@ PHP);
     putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode($routes, JSON_THROW_ON_ERROR));
+    $gatewayKey = random_bytes(32);
+    $gatewayPeers = [
+        'stage-peer' => ['key' => bin2hex($gatewayKey), 'channels' => ['primary'], 'primaryMiniApp' => true],
+        'checkout-peer' => ['key' => bin2hex($gatewayKey), 'channels' => ['primary']],
+    ];
+    putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
+    putenv('FAOXIMA_STAGING_PRIMARY_MINIAPP_TESTERS=["420001"]');
     [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
     check($code === 0, 'Install fixture failed');
     \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
@@ -212,6 +219,25 @@ PHP);
     check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
 
     $catalog = $last();
+    $legacySession = static fn (int $buyer): string => $request('/api/verify.php', 200, [], [$proof($buyer)])['token'];
+    $gatewayRequest = static function (string $method, array $payload, string $token, int $status, string $peer = 'stage-peer')
+        use ($request, $gatewayKey): array {
+        $packet = json_encode(['version' => 1, 'time' => time(), 'nonce' => '12345678-0000-4000-8000-0123456789ab',
+            'kind' => 'primary-miniapp', 'channel' => 'primary', 'data' => compact('method', 'payload', 'token')], JSON_THROW_ON_ERROR);
+        $mac = hash_hmac('sha256', "yasb-gateway-v1\ncore\n$peer\n$packet", $gatewayKey);
+        return $request('/api/checkout-gateway.php', $status, compact('peer', 'packet', 'mac'));
+    };
+    $buyerSession = $legacySession($id);
+    $countries = ['actions' => 'countries'];
+    check($gatewayRequest('GET', $countries, $buyerSession, 200) ===
+        $request('/api/miniapp.php?actions=countries', 200, null, ['Authorization: Bearer ' . $buyerSession]),
+        'The primary Mini App Gateway must return the original catalog response');
+    $gatewayRequest('GET', $countries, str_repeat('0', 64), 401);
+    $gatewayRequest('GET', $countries, $buyerSession, 404, 'checkout-peer');
+    $gatewayRequest('GET', ['actions' => 'user_info'], $buyerSession, 404);
+    $gatewayRequest('POST', ['actions' => 'purchase'], $buyerSession, 400);
+    $gatewayRequest('GET', $countries, $legacySession($id + 1), 403);
+
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
     check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
     $sources = $pdo->query('SELECT source FROM checkout_funnel_entry WHERE tenant_id = 21 AND viewed_at IS NOT NULL ORDER BY source')
