@@ -172,6 +172,9 @@ jobs:
           python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" \
             --baseline 1fdb292cfa8041401cfcd2c1449b3136e267f652 --seller-periods --seller-growth \
             --recovery-output "$RUNNER_TEMP/yasb-seller-growth-recovery.json" > "$RUNNER_TEMP/yasb-seller-growth-installation.json"
+      - name: Follow a Forapp discrepancy from webhook to admin decision
+        run: |
+          python3 docs/recovery/benchmark/run-forapp-reconciliation.py --repo "$PWD" > "$RUNNER_TEMP/yasb-forapp-reconciliation.json"
       - name: Exercise two sellers against a shared database and Redis
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_checkout_isolation;charset=utf8mb4
@@ -241,6 +244,7 @@ jobs:
             ${{ runner.temp }}/yasb-seller-period-recovery.json
             ${{ runner.temp }}/yasb-seller-growth-installation.json
             ${{ runner.temp }}/yasb-seller-growth-recovery.json
+            ${{ runner.temp }}/yasb-forapp-reconciliation.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04

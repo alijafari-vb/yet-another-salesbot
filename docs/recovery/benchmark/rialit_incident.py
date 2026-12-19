@@ -118,10 +118,10 @@ def get(port, endpoint):
 
 
 @contextlib.contextmanager
-def process(work, command, port, endpoint):
+def process(work, command, port, endpoint, env=None):
     log_path = work / f"{command[0]}.log"
     with log_path.open("w") as log:
-        child = subprocess.Popen(command, stdout=log, stderr=log, cwd=work)
+        child = subprocess.Popen(command, stdout=log, stderr=log, cwd=work, env=env)
         try:
             wait_for(lambda: get(port, endpoint), 12, command[0])
             yield

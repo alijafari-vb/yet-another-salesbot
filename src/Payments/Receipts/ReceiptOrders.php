@@ -8,10 +8,13 @@ use Throwable;
 
 final class ReceiptOrders
 {
-    public static function audit($runtimePdo, ?string $orderId, ?int $depositId, ?string $actor, string $action, array $data = []): void
+    public static function audit($runtimePdo, ?string $orderId, ?int $depositId, ?string $actor, string $action, array $data = [], bool $required = false): void
     {
         $pdo = \Faoxima\Payments\Receipts\Settings::pdo($runtimePdo);
         if ($pdo === null) {
+            if ($required) {
+                throw new \RuntimeException('pdo_unavailable');
+            }
             return;
         }
         try {
@@ -32,6 +35,9 @@ final class ReceiptOrders
                 time(),
             ]);
         } catch (Throwable $e) {
+            if ($required) {
+                throw $e;
+            }
             \Faoxima\Payments\Receipts\Settings::log('SBV_AUDIT_FAILED', $e->getMessage(), ['id_order' => $orderId, 'action' => $action]);
         }
     }

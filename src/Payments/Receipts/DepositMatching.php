@@ -9,6 +9,8 @@ use RuntimeException;
 
 final class DepositMatching
 {
+    public const REVIEW_ASSIGNMENT = 'deposit_review_assigned';
+
     public static function bool($value): ?bool
     {
         if (is_bool($value)) {
@@ -343,10 +345,45 @@ final class DepositMatching
         }
     }
 
+    public static function reviewOwner(PDO $pdo, int $depositId): ?string
+    {
+        return ReceiptAudit::reportMarkerFetch($pdo, self::REVIEW_ASSIGNMENT, $depositId, null)['actor'] ?? null;
+    }
+
+    public static function assignReview($runtimePdo, int $depositId, string $actor): array
+    {
+        if ($actor === '' || mb_strlen($actor) > 64) {
+            return ['ok' => false, 'reason' => 'not_eligible'];
+        }
+        try {
+            return self::tx($runtimePdo, static function (PDO $pdo) use ($depositId, $actor): array {
+                $deposit = ReceiptOrders::deposit($pdo, $depositId, true);
+                if ($deposit === null) {
+                    return ['ok' => false, 'reason' => 'deposit_not_found'];
+                }
+                if (!in_array($deposit['state'], ['unmatched', 'ambiguous', 'late'], true)
+                    || (int) $deposit['is_test'] !== 0 || (int) $deposit['is_deposit'] !== 1 || (int) $deposit['amount_rial'] <= 0) {
+                    return ['ok' => false, 'reason' => 'deposit_not_eligible'];
+                }
+                $owner = self::reviewOwner($pdo, $depositId);
+                if ($owner !== null) {
+                    return $owner === $actor ? ['ok' => true, 'already_assigned' => true] : ['ok' => false, 'reason' => 'review_assigned'];
+                }
+                ReceiptOrders::audit($pdo, null, $depositId, $actor, self::REVIEW_ASSIGNMENT, [
+                    'received_rial' => (int) $deposit['amount_rial'], 'outcome' => 'assigned', 'reason' => $deposit['note'],
+                ], true);
+                return ['ok' => true];
+            });
+        } catch (Throwable $e) {
+            Settings::log('SBV_ASSIGN_REVIEW_FAILED', $e->getMessage(), ['deposit_id' => $depositId]);
+            return ['ok' => false, 'reason' => 'db_error'];
+        }
+    }
+
     public static function link($runtimePdo, int $depositId, string $orderId, string $actor): array
     {
         try {
-            $out = self::tx($runtimePdo, function (PDO $pdo) use ($depositId, $orderId) {
+            $out = self::tx($runtimePdo, function (PDO $pdo) use ($depositId, $orderId, $actor) {
                 $now = time();
                 $d = $pdo->prepare("SELECT * FROM card_sms_deposit WHERE id = ? LIMIT 1 FOR UPDATE");
                 $d->execute([$depositId]);
@@ -359,6 +396,10 @@ final class DepositMatching
                 }
                 if ((int) $dep['is_test'] === 1 || (int) $dep['is_deposit'] !== 1 || $dep['amount_rial'] === null) {
                     return ['ok' => false, 'reason' => 'deposit_not_eligible'];
+                }
+                $owner = self::reviewOwner($pdo, $depositId);
+                if ($owner !== null && $owner !== $actor) {
+                    return ['ok' => false, 'reason' => 'review_assigned'];
                 }
                 $p = $pdo->prepare("SELECT * FROM Payment_report WHERE id_order = ? ORDER BY id ASC LIMIT 1 FOR UPDATE");
                 $p->execute([$orderId]);
@@ -419,23 +460,18 @@ final class DepositMatching
                     ->execute([$depositId, (int) $dep['amount_rial'], $now, (int) $csp['id']]);
                 $pdo->prepare("UPDATE card_sms_deposit SET state = 'linked', id_order = ?, updated_at = ? WHERE id = ?")
                     ->execute([$orderId, $now, $depositId]);
+                ReceiptOrders::audit($pdo, $orderId, $depositId, $actor, 'admin_link', [
+                    'principal_toman' => (int) $csp['principal_toman'], 'fee_toman' => (int) $csp['fee_toman'],
+                    'expected_rial' => (int) $csp['payable_rial'], 'received_rial' => (int) $dep['amount_rial'], 'outcome' => 'linked',
+                ], true);
                 return ['ok' => true, 'csp' => $csp, 'deposit' => $dep];
             });
         } catch (Throwable $e) {
             \Faoxima\Payments\Receipts\Settings::log('SBV_LINK_FAILED', $e->getMessage(), ['deposit_id' => $depositId, 'id_order' => $orderId]);
             return ['ok' => false, 'reason' => 'db_error'];
         }
-        if (!empty($out['ok'])) {
-            \Faoxima\Payments\Receipts\ReceiptOrders::audit($runtimePdo, $orderId, $depositId, $actor, 'admin_link', [
-                'principal_toman' => (int) $out['csp']['principal_toman'],
-                'fee_toman' => (int) $out['csp']['fee_toman'],
-                'expected_rial' => (int) $out['csp']['payable_rial'],
-                'received_rial' => (int) $out['deposit']['amount_rial'],
-                'outcome' => 'linked',
-            ]);
-            if (method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_del')) {
-                \Faoxima\Core\Cache\RedisCache::rx_redis_del(\Faoxima\Core\Cache\RedisCache::rx_payment_status_cache_key($orderId, $out['csp']['id_user']));
-            }
+        if (!empty($out['ok']) && method_exists(\Faoxima\Core\Cache\RedisCache::class, 'rx_redis_del')) {
+            \Faoxima\Core\Cache\RedisCache::rx_redis_del(\Faoxima\Core\Cache\RedisCache::rx_payment_status_cache_key($orderId, $out['csp']['id_user']));
         }
         return $out;
     }
@@ -445,21 +481,25 @@ final class DepositMatching
         if (trim($reason) === '') {
             return ['ok' => false, 'reason' => 'reason_required'];
         }
-        $pdo = \Faoxima\Payments\Receipts\Settings::pdo($runtimePdo);
-        if ($pdo === null) {
-            return ['ok' => false, 'reason' => 'db_error'];
-        }
         try {
-            $stmt = $pdo->prepare("UPDATE card_sms_deposit SET state = 'dismissed', note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND state IN ('unmatched', 'ambiguous', 'late')");
-            $stmt->execute([$reason, $actor, time(), time(), $depositId]);
-            if ($stmt->rowCount() !== 1) {
-                return ['ok' => false, 'reason' => 'state_changed'];
-            }
+            return self::tx($runtimePdo, static function (PDO $pdo) use ($depositId, $actor, $reason): array {
+                $deposit = ReceiptOrders::deposit($pdo, $depositId, true);
+                if ($deposit === null || !in_array($deposit['state'], ['unmatched', 'ambiguous', 'late'], true)) {
+                    return ['ok' => false, 'reason' => 'state_changed'];
+                }
+                $owner = self::reviewOwner($pdo, $depositId);
+                if ($owner !== null && $owner !== $actor) {
+                    return ['ok' => false, 'reason' => 'review_assigned'];
+                }
+                $now = time();
+                $pdo->prepare("UPDATE card_sms_deposit SET state = 'dismissed', note = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?")
+                    ->execute([$reason, $actor, $now, $now, $depositId]);
+                ReceiptOrders::audit($pdo, null, $depositId, $actor, 'deposit_dismiss', ['outcome' => 'dismissed', 'reason' => $reason], true);
+                return ['ok' => true];
+            });
         } catch (Throwable $e) {
             return ['ok' => false, 'reason' => 'db_error'];
         }
-        \Faoxima\Payments\Receipts\ReceiptOrders::audit($runtimePdo, null, $depositId, $actor, 'deposit_dismiss', ['outcome' => 'dismissed', 'reason' => $reason]);
-        return ['ok' => true];
     }
 
     public static function reviewQueue($runtimePdo, int $offset, int $limit): array
