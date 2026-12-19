@@ -58,14 +58,14 @@ class DeployTest(TestCase):
                 pass
 
     @patch.object(deploy, 'marker')
-    @patch.object(deploy, 'sql', side_effect=[b'example\tpassword',b'FF'])
+    @patch.object(deploy, 'sql', side_effect=[b'6578616d706c65\t70617373776f7264',b'FF'])
     def test_credential_scan_invalid_encoding_is_classified(self, sql, marker):
         with self.assertRaises(UnicodeDecodeError):
             deploy.secret_values()
         marker.assert_called_once_with('MYSQL_CLASS_STAGE_CRED_COLUMN_DECODE_FAILED')
 
     @patch.object(deploy, 'marker')
-    @patch.object(deploy, 'sql', side_effect=[b'example\tpassword',b'746573742D6F6E6C79',b''])
+    @patch.object(deploy, 'sql', side_effect=[b'6578616d706c65\t70617373776f7264',b'746573742D6F6E6C79',b''])
     def test_credential_scan_keeps_original_values(self, sql, marker):
         self.assertEqual(deploy.secret_values(),['test-only'])
         marker.assert_not_called()
@@ -93,6 +93,26 @@ class DeployTest(TestCase):
             deploy.Provider().call(A,'getMe',{})
         self.assertEqual(ctx.exception.category,'DNS')
         self.assertEqual(str(ctx.exception),'provider unavailable')
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql')
+    def test_scan_quotes_legacy_identifiers_and_skips_unrelated_columns(self, sql, marker):
+        catalog=[('legacy`archive-2','api_key'),('other table','شرح مشتری')]
+        def fake_query(name, statement):
+            self.assertEqual(name,deploy.DB)
+            if 'information_schema.COLUMNS' in statement:
+                rows=catalog if 'HEX(' not in statement else [(a.encode().hex(),b.encode().hex()) for a,b in catalog]
+                return '\n'.join('\t'.join(row) for row in rows).encode()
+            if 'FROM `yasb`.`legacy``archive-2`' in statement:
+                self.assertIn('`api_key`',statement)
+                return b'746573742D6F6E6C79'
+            if 'FROM PaySetting' in statement:
+                return b''
+            self.fail('unexpected credential query')
+        sql.side_effect=fake_query
+        self.assertEqual(deploy.secret_values(),['test-only'])
+        self.assertEqual(sql.call_count,3)
+        marker.assert_not_called()
 
     def test_exact_offline_config(self):
         data=b"<?php\n$APIKEY = '0:offline';\n$adminnumber = '0';\n$usernamebot = 'offline_bot';\n$dbname='yasb';\n"

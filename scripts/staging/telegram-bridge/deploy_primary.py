@@ -29,7 +29,6 @@ REBECCA='yasb27-test-rebecca'
 UNITS=('yasb27-test-front.service','yasb27-test-broker.service')
 LIMIT=128*1024*1024
 CREDENTIAL_COLUMN=re.compile(r'(?:password|passwd|secret|api_?key|api_?token|bot_?token|private_?key|merchant_?id|proxy_.*url|access_?token|refresh_?token)',re.I)
-NAME=re.compile(r'[A-Za-z0-9_]+\Z')
 PAY_NAME=re.compile(r'(?:key|token|merchant|password|secret|credential|cardnumber|apikey)',re.I)
 
 
@@ -62,7 +61,7 @@ def inspect(name, query): return docker('inspect','-f',query,name).stdout.decode
 
 def sql(name, text, root=False):
     user='root' if root else 'lab'; password='MYSQL_ROOT_PASSWORD' if root else 'MYSQL_PASSWORD'
-    command='MYSQL_PWD="$'+password+'" exec mysql --binary-mode --local-infile=0 --batch --skip-column-names -u'+user+' yasb'
+    command='MYSQL_PWD="$'+password+'" exec mysql --default-character-set=utf8mb4 --binary-mode --local-infile=0 --batch --skip-column-names -u'+user+' yasb'
     return docker('exec','-i',name,'sh','-ec',command,data=text.encode(),limit=150).stdout.strip()
 
 
@@ -147,17 +146,34 @@ def select_tester(candidate):
     return uid
 
 
+def decode_catalog_name(field):
+    # information_schema names are returned as HEX(UTF-8) so delimiters and
+    # MySQL's batch escaping cannot corrupt the catalog rows.
+    require(re.fullmatch(r'[0-9A-Fa-f]{2,512}',field) is not None and len(field)%2==0)
+    value=bytes.fromhex(field).decode('utf-8','strict')
+    require(1<=len(value)<=64 and '\x00' not in value)
+    return value
+
+
+def quote_identifier(value):
+    # Only use identifiers obtained from the scoped server catalog. Double
+    # MySQL backticks, never interpolate a raw identifier or accept controls.
+    require(1<=len(value)<=64 and all(ord(ch)>=32 and ord(ch)!=127 for ch in value))
+    return '`'+value.replace('`','``')+'`'
+
+
 def secret_values():
     # Collect credential-shaped DB columns privately, not records or financial fields.
     with stage('CRED_CATALOG'):
-        rows=sql(DB,"SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND DATA_TYPE IN ('varchar','char','text','mediumtext','longtext','tinytext') ORDER BY TABLE_NAME,COLUMN_NAME;").decode().splitlines()
+        rows=sql(DB,"SELECT HEX(CONVERT(TABLE_NAME USING utf8mb4)),HEX(CONVERT(COLUMN_NAME USING utf8mb4)) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND DATA_TYPE IN ('varchar','char','text','mediumtext','longtext','tinytext') ORDER BY TABLE_NAME,COLUMN_NAME;").decode('ascii').splitlines()
     values=set()
     for row in rows:
         with stage('CRED_COLUMN_NAME'):
-            table,column=row.split('\t'); require(NAME.fullmatch(table) and NAME.fullmatch(column))
+            table,column=map(decode_catalog_name,row.split('\t'))
         if not CREDENTIAL_COLUMN.search(column): continue
         with stage('CRED_COLUMN_QUERY'):
-            entries=sql(DB,f"SELECT DISTINCT HEX(`{column}`) FROM `{table}` WHERE CHAR_LENGTH(`{column}`) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
+            quoted_table=quote_identifier(table); quoted_column=quote_identifier(column)
+            entries=sql(DB,f"SELECT DISTINCT HEX(CONVERT({quoted_column} USING utf8mb4)) FROM `yasb`.{quoted_table} WHERE CHAR_LENGTH({quoted_column}) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
         with stage('CRED_COLUMN_DECODE'):
             for encoded in entries:
                 v=bytes.fromhex(encoded.decode()).decode('utf-8','strict')
@@ -165,7 +181,7 @@ def secret_values():
         with stage('CRED_LIMIT'):
             require(len(values)<=20000)
     with stage('CRED_PAYMENT_QUERY'):
-        rows=sql(DB,"SELECT HEX(NamePay),HEX(ValuePay) FROM PaySetting WHERE CHAR_LENGTH(ValuePay) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
+        rows=sql(DB,"SELECT HEX(CONVERT(NamePay USING utf8mb4)),HEX(CONVERT(ValuePay USING utf8mb4)) FROM PaySetting WHERE CHAR_LENGTH(ValuePay) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
     with stage('CRED_PAYMENT_DECODE'):
         for row in rows:
             key,val=row.split(b'\t'); k=bytes.fromhex(key.decode()).decode(); v=bytes.fromhex(val.decode()).decode()
