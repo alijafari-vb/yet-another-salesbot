@@ -1,0 +1,5 @@
+name = "yasb-p1-gateway"
+main = "worker.mjs"
+compatibility_date = "2026-07-30"
+workers_dev = false
+preview_urls = false

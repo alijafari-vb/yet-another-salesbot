@@ -1,0 +1,159 @@
+{
+  "candidate": "fd5c541817e4fc2b004ac3196d147580a8fc0ee4",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "php": "8.3.6",
+  "threshold_seconds": 300,
+  "targets_seconds": {
+    "firing": 90,
+    "resolved": 15
+  },
+  "notification_seconds": {
+    "queue_firing": 62.562,
+    "probe_firing": 61.931,
+    "queue_resolved": 1.735,
+    "probe_resolved": 1.681
+  },
+  "audit_rows": 12,
+  "environment": "Codex Cloud private staging",
+  "fixtures": "synthetic only",
+  "prometheus": "2.53.3",
+  "alertmanager": "0.28.1",
+  "node_exporter": "1.9.0",
+  "scrape_seconds": 2,
+  "evaluation_seconds": 2,
+  "audit": [
+    {
+      "action": "healthy_baseline",
+      "actor": "probe",
+      "at_utc": "2026-12-19T12:09:08.270+00:00",
+      "code": 0,
+      "elapsed_seconds": 0.111,
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 1,
+      "threshold_seconds": 300,
+      "write_denied": true
+    },
+    {
+      "action": "queue_threshold_exceeded",
+      "actor": "probe",
+      "age": 305,
+      "at_utc": "2026-12-19T12:09:15.250+00:00",
+      "code": 3,
+      "elapsed_seconds": 7.092,
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 2
+    },
+    {
+      "action": "alert_notification",
+      "actor": "alertmanager",
+      "alert": "YasbRialitQueueNeedsAttention",
+      "at_utc": "2026-12-19T12:10:17.812+00:00",
+      "elapsed_seconds": 69.654,
+      "fingerprint": "a335d76cde785d4b",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 3,
+      "status": "firing"
+    },
+    {
+      "action": "acknowledged",
+      "actor": "staging-operator",
+      "alert": "YasbRialitQueueNeedsAttention",
+      "at_utc": "2026-12-19T12:10:17.814+00:00",
+      "elapsed_seconds": 69.656,
+      "fingerprint": "a335d76cde785d4b",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 4
+    },
+    {
+      "action": "observation_lost",
+      "actor": "probe",
+      "at_utc": "2026-12-19T12:10:17.880+00:00",
+      "code": 1,
+      "elapsed_seconds": 69.721,
+      "incident": "5e9d7cf5fff3a487",
+      "previous_sample_preserved": true,
+      "sequence": 5
+    },
+    {
+      "action": "alert_notification",
+      "actor": "alertmanager",
+      "alert": "YasbRialitQueueProbeUnavailable",
+      "at_utc": "2026-12-19T12:11:19.810+00:00",
+      "elapsed_seconds": 131.652,
+      "fingerprint": "0981e4d4fd4e6faa",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 6,
+      "status": "firing"
+    },
+    {
+      "action": "acknowledged",
+      "actor": "staging-operator",
+      "alert": "YasbRialitQueueProbeUnavailable",
+      "at_utc": "2026-12-19T12:11:19.935+00:00",
+      "elapsed_seconds": 131.777,
+      "fingerprint": "0981e4d4fd4e6faa",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 7
+    },
+    {
+      "action": "worker_replayed",
+      "actor": "staging-operator",
+      "at_utc": "2026-12-19T12:11:20.110+00:00",
+      "completed": 1,
+      "elapsed_seconds": 131.952,
+      "incident": "5e9d7cf5fff3a487",
+      "ingress_replayed": true,
+      "notifications": 1,
+      "queue_records": 1,
+      "replay_processed": 0,
+      "sequence": 8,
+      "wallet_credits": 1,
+      "wallet_toman": 60000
+    },
+    {
+      "action": "healthy_after_recovery",
+      "actor": "probe",
+      "at_utc": "2026-12-19T12:11:20.128+00:00",
+      "code": 0,
+      "completed": 1,
+      "elapsed_seconds": 131.97,
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 9
+    },
+    {
+      "action": "alert_notification",
+      "actor": "alertmanager",
+      "alert": "YasbRialitQueueProbeUnavailable",
+      "at_utc": "2026-12-19T12:11:21.809+00:00",
+      "elapsed_seconds": 133.651,
+      "fingerprint": "0981e4d4fd4e6faa",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 10,
+      "status": "resolved"
+    },
+    {
+      "action": "alert_notification",
+      "actor": "alertmanager",
+      "alert": "YasbRialitQueueNeedsAttention",
+      "at_utc": "2026-12-19T12:11:21.863+00:00",
+      "elapsed_seconds": 133.705,
+      "fingerprint": "a335d76cde785d4b",
+      "incident": "5e9d7cf5fff3a487",
+      "sequence": 11,
+      "status": "resolved"
+    },
+    {
+      "action": "reconciled",
+      "actor": "staging-operator",
+      "at_utc": "2026-12-19T12:11:22.368+00:00",
+      "completed": 1,
+      "elapsed_seconds": 134.21,
+      "incident": "5e9d7cf5fff3a487",
+      "paid": 1,
+      "queue_records": 1,
+      "sequence": 12,
+      "wallet_credits": 1,
+      "wallet_toman": 60000
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+name: YASB installable package
+
+on:
+  push:
+    branches: [recovery/next]
+    paths:
+      - .github/workflows/release-package.yml
+      - docs/recovery/benchmark/release-package.py
+      - docs/recovery/monitoring/release-package-r112.json
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Reproduce the package tested on Cloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence=docs/recovery/monitoring/release-package-r112.json
+          candidate=$(jq -er '.package.candidate' "$evidence")
+          expected_sha256=$(jq -er '.package.sha256' "$evidence")
+          archive=yasb-2.7-rc1.tar.gz
+          git fetch --no-tags --depth=1 origin "$candidate"
+          python3 docs/recovery/benchmark/release-package.py \
+            --ref "$candidate" --archive "$RUNNER_TEMP/$archive" --build-only
+          cd "$RUNNER_TEMP"
+          sha256sum "$archive" > "$archive.sha256"
+          sha256sum --check <<< "$expected_sha256  $archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: yasb-2.7-rc1
+          path: |
+            ${{ runner.temp }}/yasb-2.7-rc1.tar.gz
+            ${{ runner.temp }}/yasb-2.7-rc1.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0

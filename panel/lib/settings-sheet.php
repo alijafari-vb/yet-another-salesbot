@@ -25,7 +25,9 @@ endif;
                 <summary><?= $escape($groupTitle) ?></summary>
         <?php else: ?>
             <section class="aw-sheet__group">
-                <?php if ($groupTitle !== ''): ?><h3><?= $escape($groupTitle) ?></h3><?php endif; ?>
+                <?php if ($groupTitle !== ''): ?>
+                    <h3<?= in_array('removedayc', $groupFields, true) ? ' id="cleanup-settings" tabindex="-1"' : '' ?>><?= $escape($groupTitle) ?></h3>
+                <?php endif; ?>
         <?php endif; ?>
         <div class="aw-edit-grid">
             <?php foreach ($available as $field): require __DIR__ . '/settings-field.php'; endforeach; ?>

@@ -126,13 +126,18 @@ if (!function_exists('rxEnsureUtf8mb4Schema')) {
                     error_log('[table.php] utf8mb4 database default: ' . $e->getMessage());
                 }
             }
-            $tablesResult = $connection->query("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4' UNION SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION IS NOT NULL AND TABLE_COLLATION NOT LIKE 'utf8mb4%'");
+            $tablesResult = $connection->query("SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND CHARACTER_SET_NAME IS NOT NULL AND CHARACTER_SET_NAME <> 'utf8mb4'
+                    AND COLLATION_NAME <> 'ascii_bin'
+                UNION SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_TYPE = 'BASE TABLE' AND TABLE_COLLATION IS NOT NULL AND TABLE_COLLATION NOT LIKE 'utf8mb4%'");
             if (!$tablesResult) {
                 return;
             }
             while ($tableRow = $tablesResult->fetch_assoc()) {
                 $tableName = (string) ($tableRow['TABLE_NAME'] ?? '');
-                if ($tableName === '') {
+                // Manual sales use explicit binary keys, including foreign keys between receipt tables.
+                if ($tableName === '' || str_starts_with($tableName, 'admin_manual_')) {
                     continue;
                 }
                 $safeTable = str_replace('`', '``', $tableName);
@@ -1151,7 +1156,6 @@ try {
     rxSafeAddColumn($connect, "fx_rate_cache", "stale_notified_at", "INT UNSIGNED NOT NULL DEFAULT 0");
     rxSafeAddColumn($connect, "marzban_panel", "fx_pricing_config", "TEXT NULL");
     rxSafeAddColumn($connect, "marzban_panel", "custom_duration_pricing", "TEXT NULL");
-    rxSafeAddColumn($connect, "invoice", "pricing_snapshot", "TEXT NULL");
 } catch (Exception $e) {
     error_log('[fx-pricing-migrate] ' . $e->getMessage());
 }
@@ -2867,14 +2871,12 @@ try {
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend','0')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend_agent','$agent_cashback')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend_target','all')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('miniapp_short_name','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_name','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_mark','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_logo','')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_accent','#7c5cff')");
 
 
     }
+    $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value)
+        VALUES ('miniapp_short_name',''), ('brand_name',''), ('brand_mark',''), ('brand_logo','')");
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
 }
@@ -3708,23 +3710,11 @@ try {
     rxSafeAddIndex($connect, "Payment_report", "idx_pr_tetraminator_created", "tetraminator_created_at");
 
     try {
-        $connect->query("CREATE TABLE IF NOT EXISTS rialit_webhook_event (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            event_id VARCHAR(64) NOT NULL,
-            event_type VARCHAR(40) NOT NULL DEFAULT '',
-            token VARCHAR(64) NULL,
-            order_id VARCHAR(64) NULL,
-            payload MEDIUMTEXT NULL,
-            state VARCHAR(20) NOT NULL DEFAULT 'pending',
-            attempts INT NOT NULL DEFAULT 0,
-            next_attempt_at BIGINT NOT NULL DEFAULT 0,
-            last_error VARCHAR(255) NULL,
-            received_at BIGINT NOT NULL DEFAULT 0,
-            processed_at BIGINT NULL,
-            UNIQUE KEY uniq_rialit_event (event_id),
-            KEY idx_rialit_event_state (state, next_attempt_at),
-            KEY idx_rialit_event_order (order_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if ($pdo instanceof PDO) {
+            \Faoxima\Payments\Gateways\Rialit\WebhookQueue::ensureSchema($pdo);
+        } else {
+            $connect->query(\Faoxima\Payments\Gateways\Rialit\WebhookQueue::webhookTableDdl());
+        }
     } catch (Throwable $e) {
         error_log('[table.php] rialit_webhook_event create: ' . $e->getMessage());
     }
@@ -3825,25 +3815,11 @@ try {
     }
 
     try {
-        $connect->query("CREATE TABLE IF NOT EXISTS payment_fulfillment (
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-            id_order VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-            payment_report_id INT UNSIGNED NULL,
-            operation_type VARCHAR(40) NOT NULL,
-            state VARCHAR(20) NOT NULL,
-            processing_token CHAR(32) NULL,
-            lease_expires_at INT UNSIGNED NULL,
-            attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
-            before_state MEDIUMTEXT NULL,
-            target_state MEDIUMTEXT NULL,
-            result_state MEDIUMTEXT NULL,
-            last_error TEXT NULL,
-            created_at INT UNSIGNED NOT NULL,
-            updated_at INT UNSIGNED NOT NULL,
-            completed_at INT UNSIGNED NULL,
-            UNIQUE KEY uniq_pf_id_order (id_order),
-            KEY idx_pf_state_lease (state, lease_expires_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        $connect->query(\Faoxima\Payments\Fulfillment\Schema::tableDdl());
+        $haveBinding = $connect->query("SHOW COLUMNS FROM payment_fulfillment LIKE 'payment_binding'");
+        if ($haveBinding && $haveBinding->num_rows === 0) {
+            $connect->query(\Faoxima\Payments\Fulfillment\Schema::BINDING_MIGRATION);
+        }
         $havePrOrderIdx = $connect->query("SHOW INDEX FROM Payment_report WHERE Key_name = 'idx_pr_id_order'");
         if ($havePrOrderIdx && $havePrOrderIdx->num_rows === 0) {
             $connect->query("ALTER TABLE Payment_report ADD INDEX idx_pr_id_order (id_order(191))");
@@ -3860,6 +3836,8 @@ try {
                 }
             }
         }
+        rxSafeAddColumn($connect, 'card_sms_deposit', 'checkout_account', 'VARBINARY(64) NULL AFTER received_at_ms');
+        rxSafeAddColumn($connect, 'card_sms_deposit', 'checkout_tenant_id', 'BIGINT UNSIGNED NULL AFTER checkout_account');
     } catch (Throwable $e) {
         error_log('[table.php] card_sms tables create: ' . $e->getMessage());
     }
@@ -3915,6 +3893,48 @@ try {
         $connect->query("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved'");
     } catch (Throwable $e) {
         error_log('[table.php] checkout_order migrate: ' . $e->getMessage());
+    }
+
+    try {
+        $connect->query(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
+        rxSafeAddColumn($connect, 'checkout_draft', 'delivery_terms', 'TEXT NULL AFTER final_price');
+        rxSafeAddColumn($connect, 'checkout_draft', 'forapp_account', 'VARBINARY(64) NULL AFTER expired_at');
+        rxSafeAddColumn($connect, 'checkout_draft', 'wholesale_toman', 'BIGINT UNSIGNED NULL AFTER forapp_account');
+        rxSafeAddColumn($connect, 'checkout_draft', 'loyalty_points', 'BIGINT UNSIGNED NULL AFTER wholesale_toman');
+        rxSafeAddCompositeIndex($connect, 'checkout_draft', 'idx_checkout_draft_forapp', ['tenant_id', 'forapp_account', 'final_price', 'expires_at']);
+    } catch (Throwable $e) {
+        error_log('[table.php] checkout_draft create: ' . $e->getMessage());
+    }
+
+    try {
+        foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
+            $connect->query($sellerCheckoutStatement);
+        }
+        rxSafeAddColumn($connect, 'checkout_seller_credit', 'prepaid_toman', 'DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0 AFTER suspended');
+        rxSafeAddColumn($connect, 'checkout_seller_delivery', 'delivered_at', 'BIGINT UNSIGNED NULL AFTER state');
+        rxSafeAddColumn($connect, 'checkout_seller_delivery_intent', 'provider_user_id', 'BIGINT UNSIGNED NULL AFTER service_expires_at');
+    } catch (Throwable $e) {
+        error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
+    }
+
+    try {
+        foreach (\Faoxima\Support\StorefrontTickets::schema() as $storefrontTicketStatement) {
+            $connect->query($storefrontTicketStatement);
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] storefront tickets create: ' . $e->getMessage());
+    }
+
+    try {
+        $connect->query(\Faoxima\Support\CheckoutAssistant::auditSchema());
+    } catch (Throwable $e) {
+        error_log('[table.php] assistant source audit create: ' . $e->getMessage());
+    }
+
+    try {
+        $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
+    } catch (Throwable $e) {
+        error_log('[table.php] seller bot updates create: ' . $e->getMessage());
     }
 
     try {
@@ -4324,6 +4344,7 @@ if ($rxRenewalIdentifierProblems !== []) {
 // These migrations depend on tables created by the earlier installation stages.
 rxSafeAddColumn($connect, 'user', 'ui_section', 'VARCHAR(24) NULL');
 rxSafeAddColumn($connect, 'invoice', 'inboundid', 'TEXT NULL');
+rxSafeAddColumn($connect, 'invoice', 'pricing_snapshot', 'TEXT NULL');
 rxSafeAddColumn($connect, 'service_other', 'recheck_after', 'INT UNSIGNED NOT NULL DEFAULT 0');
 rxSafeAddCompositeIndex($connect, 'service_other', 'idx_service_other_recheck', ['recheck_after', 'id']);
 foreach (['user' => ['ui_section'], 'invoice' => ['inboundid'], 'service_other' => ['recheck_after']] as $rxTable => $rxColumns) {

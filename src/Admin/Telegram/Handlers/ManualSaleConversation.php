@@ -313,7 +313,7 @@ final class ManualSaleConversation
             return;
         }
         if ($operation === 'pay' || $operation === 'amount') {
-            if ($order['state'] !== 'delivered' || ($operation === 'pay' && (int) $order['amount'] === 0)) {
+            if ($order['state'] !== 'delivered' || ManualSales::usesReceipts($order) || ($operation === 'pay' && (int) $order['amount'] === 0)) {
                 throw new InvalidArgumentException('این سفارش قابل اصلاح نیست.');
             }
             $edit = array_replace($draft, ['stage' => $operation === 'pay' ? 'pay_note' : 'edit_amount', 'order' => $id,
@@ -653,7 +653,9 @@ final class ManualSaleConversation
         if (($live['link'] ?? $sub['link']) !== null) {
             $rows[] = [['🔗 ارسال لینک و QR', 'subshare:' . $sub['id']]];
         }
-        $rows[] = [['🗑 حذف اشتراک', 'delsub:' . $sub['id'], 'danger']];
+        if (empty($sub['has_receipt_orders'])) {
+            $rows[] = [['🗑 حذف اشتراک', 'delsub:' . $sub['id'], 'danger']];
+        }
         $rows[] = [['↩️ بازگشت', $back]];
         self::reply($admin, self::rtl($text), $rows);
     }
@@ -665,6 +667,7 @@ final class ManualSaleConversation
         $delivered = $order['state'] === 'delivered';
         $debt = $order['order_kind'] === 'debt';
         $paid = $order['paid_at'] !== null;
+        $managed = ManualSales::usesReceipts($order);
         $kind = ManualSales::kindIcon($order) . ' ' . ManualSales::kindLabel($order);
         $text = "<b>$kind</b>\n\n👤 نام اشتراک <code>" . self::escape($order['username']) . '</code>'
             . self::subscriptionIdLine($sub) . "\n📋 کد سفارش <code>$id</code>\n📍 موقعیت " . self::escape($order['panel_name']);
@@ -676,6 +679,12 @@ final class ManualSaleConversation
             . "\n" . ManualSales::statusIcon($order) . ' وضعیت <b>' . ManualSales::status($order) . '</b>'
             . "\n\n👤 مدیر ثبت‌کننده <code>" . self::escape($order['admin_id']) . '</code>'
             . "\n🗓 زمان ثبت " . date('Y/m/d H:i', (int) $order['created_at']);
+        if ($managed) {
+            $received = ManualSales::collected($order);
+            $text .= "\n\n💵 دریافت‌شده " . self::money($received) . ' تومان'
+                . "\n💳 مانده " . self::money((int) $order['amount'] - $received) . ' تومان'
+                . "\nثبت و ابطال دریافت از جزئیات سفارش در پنل وب انجام می‌شود.";
+        }
         $review = ManualSaleProvisioning::reviewMessage($order);
         if ($review !== null) {
             $text .= "\n\nℹ️ " . $review;
@@ -689,10 +698,12 @@ final class ManualSaleConversation
             if ((int) $order['amount'] > 0) {
                 $changes[] = [$paid ? '↪️ ابطال دریافت' : '💵 ثبت دریافت وجه', 'pay:' . $id];
             }
-            $rows[] = $changes;
+            if (!$managed) {
+                $rows[] = $changes;
+            }
             $rows[] = [['📜 سوابق مالی', 'history:' . $id . ':0'], ['📦 جزئیات اشتراک', 'sub:' . $sub['id'] . ':' . $id]];
         }
-        if (in_array($order['state'], ['delivered', 'failed'], true)) {
+        if (!$managed && in_array($order['state'], ['delivered', 'failed'], true)) {
             $rows[] = [['🗑 حذف سفارش', 'delorder:' . $id, 'danger']];
         }
         $rows[] = [['↩️ بازگشت', $back]];

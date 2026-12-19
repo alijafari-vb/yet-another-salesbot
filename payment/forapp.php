@@ -11,6 +11,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     \Faoxima\Payments\Receipts\ForappCallbacks::forapp_respond(405, ['ok' => false, 'error' => 'method_not_allowed']);
 }
 
+if (array_key_exists('account', $_GET)) {
+    if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
+        \Faoxima\Payments\Receipts\ForappCallbacks::forapp_respond(403, ['ok' => false, 'error' => 'https_required']);
+    }
+    define('FAOXIMA_LAZY_MYSQLI', true);
+    require_once __DIR__ . '/../config.php';
+    \Faoxima\Payments\Receipts\CheckoutForapp::respond($pdo ?? null, $_GET['account']);
+}
+
 require_once __DIR__ . '/../config.php';
 require_once __DIR__ . '/../botapi.php';
 require_once __DIR__ . '/../function.php';

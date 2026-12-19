@@ -281,10 +281,11 @@ document.addEventListener('click', function (ev) {
         sheet.className = 'modal-overlay detail-sheet';
         sheet.setAttribute('role', 'dialog');
         sheet.setAttribute('aria-modal', 'true');
+        sheet.setAttribute('aria-labelledby', 'detail-sheet-title');
         sheet.innerHTML =
             '<div class="modal-box">' +
                 '<div class="modal-head">' +
-                    '<div class="modal-head__title" data-sheet-title></div>' +
+                    '<div class="modal-head__title" id="detail-sheet-title" data-sheet-title></div>' +
                     '<button type="button" class="modal-close" data-sheet-close aria-label="بستن">&times;</button>' +
                 '</div>' +
                 '<div class="modal-body">' +
@@ -304,6 +305,11 @@ document.addEventListener('click', function (ev) {
             var td = cells[i];
             if (td === actionsCell) continue;
             if (td.querySelector('input[type="checkbox"]')) continue;
+            if (td.querySelector('[data-record-details]')) {
+                td = td.cloneNode(true);
+                td.querySelector('[data-record-details]').remove();
+                if (!td.textContent.trim()) continue;
+            }
             fieldsHtml +=
                 '<div class="detail-sheet__field">' +
                     '<span class="detail-sheet__field-label">' + td.getAttribute('data-label') + '</span>' +
@@ -333,11 +339,13 @@ document.addEventListener('click', function (ev) {
             window.faoximaInitCompactBadges(m);
         }
 
-        lastFocus = document.activeElement;
+        lastFocus = row.querySelector('[data-record-details]') || document.activeElement;
         lockedScrollY = window.scrollY || window.pageYOffset || 0;
         m.classList.add('active');
+        m.classList.toggle('record-detail-sheet', row.closest('.record-workspace') !== null);
         document.body.classList.add('lb-modal-open');
         document.documentElement.classList.add('lb-modal-open');
+        m.querySelector('[data-sheet-close]').focus({ preventScroll: true });
         if ((window.scrollY || window.pageYOffset || 0) !== lockedScrollY) window.scrollTo(0, lockedScrollY);
     }
 
@@ -358,6 +366,8 @@ document.addEventListener('click', function (ev) {
     document.addEventListener('click', function (ev) {
         if (ev.target.closest('[data-sheet-close]')) { ev.preventDefault(); hide(); return; }
         if (sheet && ev.target === sheet) { hide(); return; }
+        var trigger = ev.target.closest('[data-record-details]');
+        if (trigger) { show(trigger.closest('tr[data-detail-row]')); return; }
         if (!mqSummary.matches) return;
         if (ev.target.closest('a, button, input, label, [onclick]')) return;
         var row = ev.target.closest('tr[data-detail-row]');
@@ -367,6 +377,14 @@ document.addEventListener('click', function (ev) {
     document.addEventListener('keydown', function (ev) {
         if (!sheet || !sheet.classList.contains('active')) return;
         if (ev.key === 'Escape' || ev.key === 'Esc') { ev.preventDefault(); hide(); }
+        if (ev.key !== 'Tab') return;
+        var focusable = Array.prototype.filter.call(sheet.querySelectorAll('button, a[href], input, select, textarea, [tabindex]'), function (el) {
+            return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0;
+        });
+        var first = focusable[0];
+        var last = focusable[focusable.length - 1];
+        if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+        if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
     });
 
     window.openDetailSheet = show;

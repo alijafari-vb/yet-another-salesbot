@@ -274,6 +274,10 @@ final class Recovery
             $out['status'] = 'missing';
             return $out;
         }
+        if (isset($deposit['checkout_account'])) {
+            $out['status'] = 'ignored';
+            return $out;
+        }
         $state = (string) ($deposit['state'] ?? '');
         if ($state === 'pending') {
             $match = \Faoxima\Payments\Receipts\DepositMatching::matchDeposit($runtimePdo, $depositId);

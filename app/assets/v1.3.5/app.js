@@ -2,12 +2,13 @@ window.__FAOXIMA_APP_STARTED__ = true;
 
 import * as Telegram from './telegram.js?v=0.0.52';
 import { verify, submitPhone } from './api.js?v=0.0.53';
-import { start as startRouter } from './router.js?v=0.0.129';
+import { start as startRouter } from './router.js?v=0.0.130';
 import { getToken, clearToken } from './state.js?v=0.0.52';
 import { loadSavedTheme } from './pages/settings.js?v=0.0.52';
 import { loadBrandFromServer } from './brand.js?v=0.0.53';
 import { icon } from './icons.js?v=0.0.52';
 import { initNotifications } from './notifications.js?v=0.0.52';
+import { showIdentityLinkApproval } from './identity-link.js?v=0.0.1';
 
 window.__FAOXIMA_MODULES_OK__ = true;
 
@@ -414,6 +415,7 @@ async function bootstrap() {
         return;
     }
 
+    if (await showIdentityLinkApproval(window.__APP_CONFIG__ || {})) return;
     applyStartParam();
 
     try {

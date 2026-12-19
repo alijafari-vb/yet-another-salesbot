@@ -43,13 +43,16 @@ final class Rebecca
     ];
 }
 
-    public static function rebeccaApiRequest(array $panelConfig, string $method, string $endpoint, $payload = null, bool $asJson = true, bool $redactUrl = false, ?int $timeout = null)
+    public static function rebeccaApiRequest(array $panelConfig, string $method, string $endpoint, $payload = null, bool $asJson = true, bool $redactUrl = false, ?int $timeout = null, bool $verifyTls = false)
 {
     $panel = $panelConfig['panel'];
     $apiKey = $panelConfig['api_key'];
     $baseUrl = self::rebeccaGetBaseUrl($panel['url_panel'] ?? null);
     $url = rtrim($baseUrl, '/') . $endpoint;
     $request = new CurlRequest($url);
+    if ($verifyTls) {
+        $request->requireTlsVerification();
+    }
     if ($redactUrl) {
         $request->redactUrl();
     }

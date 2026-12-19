@@ -1,0 +1,256 @@
+{
+  "criterion": "R9-02",
+  "checkpoint": "R0.109",
+  "environment": "private_codex_cloud_synthetic",
+  "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+  "candidate": "cea1431935e1664471a99d09a1eda85a4730d34d",
+  "financial_projection_equal_on_both_engines": true,
+  "engines": {
+    "mariadb": {
+      "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+      "candidate": "cea1431935e1664471a99d09a1eda85a4730d34d",
+      "database": "11.4.14-MariaDB-ubu2404",
+      "php": "8.3.38",
+      "snapshots": {
+        "before_migration": {
+          "bytes": 488308,
+          "sha256": "23f9604d86aa401edf68a7bc8106e3b89e7a0e05239d5d25e5194db04ab5b9ba",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+          }
+        },
+        "migrated_before_writes": {
+          "bytes": 488392,
+          "sha256": "7db09cf85b9aaf33ed56192818f662497e09725a0486693c66c616a55a023f5b",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+          }
+        },
+        "after_late_writes": {
+          "bytes": 488664,
+          "sha256": "3e05cdd66b7cc7df738105f16495b5881a4046ee199147b9e7dcdb16a5069ccd",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+          }
+        }
+      },
+      "restore_ms": {
+        "pre_migration_copy": 1781.929,
+        "latest_rollback_copy": 2284.77
+      },
+      "migration_added_empty_defaults_only": [
+        "brand_logo",
+        "brand_mark",
+        "brand_name",
+        "miniapp_short_name"
+      ],
+      "clean_and_upgrade_installer_replay_equal": true,
+      "both_restores_snapshot_equal": true,
+      "rollback_replay_snapshot_equal": true,
+      "early_snapshot_replay_projection_equal": true,
+      "web": {
+        "migrated": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.3.38",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        },
+        "rollback": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.3.38",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        }
+      },
+      "before_late_writes": {
+        "late_payment_count": 0,
+        "manual_receipt": {
+          "paused": true,
+          "order_booked": 780000,
+          "order_revision": 3,
+          "collected": 300000,
+          "order_outstanding": 480000,
+          "person_outstanding": 535000
+        }
+      },
+      "after_late_writes": {
+        "wallet_toman": 432100,
+        "preserved_webhook": "pending",
+        "manual_receipt": {
+          "paused": true,
+          "order_booked": 780000,
+          "order_revision": 4,
+          "collected": 340000,
+          "order_outstanding": 440000,
+          "person_outstanding": 495000
+        },
+        "seller_finance": {
+          "alpha": {
+            "capturedToman": 1600,
+            "settledToman": 1600,
+            "refundedWholesaleToman": 800,
+            "prepaidToman": 800,
+            "outstandingToman": 0,
+            "reservedToman": 0,
+            "availableToman": 6000,
+            "suspended": true,
+            "reconciled": true,
+            "refundedRetailToman": 1250,
+            "receiptReplay": "replayed"
+          },
+          "beta": {
+            "capturedToman": 1100,
+            "settledToman": 0,
+            "refundedWholesaleToman": 1100,
+            "prepaidToman": 0,
+            "outstandingToman": 0,
+            "reservedToman": 0,
+            "availableToman": 6000,
+            "suspended": false,
+            "reconciled": true,
+            "refundedRetailToman": 2500,
+            "receiptReplay": "replayed"
+          }
+        },
+        "late_payment": {
+          "count": 1,
+          "amount_toman": 60000
+        }
+      }
+    },
+    "mysql": {
+      "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+      "candidate": "cea1431935e1664471a99d09a1eda85a4730d34d",
+      "database": "8.0.46",
+      "php": "8.3.38",
+      "snapshots": {
+        "before_migration": {
+          "bytes": 497555,
+          "sha256": "4fb207d106af8e5071e979e675e4d9763234f91f47a10196b47e5481a01e0d94",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "7ae3a62bb79f6e3c12b20b74ab604ed25628d036632cf222320144123144bb86"
+          }
+        },
+        "migrated_before_writes": {
+          "bytes": 513101,
+          "sha256": "7f5cbda82a787065955514b63513cef13c5043036f33d0c9bbb4d68b9cae52af",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "7ae3a62bb79f6e3c12b20b74ab604ed25628d036632cf222320144123144bb86"
+          }
+        },
+        "after_late_writes": {
+          "bytes": 497904,
+          "sha256": "c207e529596ccd523ca2d686788b877095cbb668785fd281eba820b167371c4b",
+          "catalog": {
+            "rows": 1969,
+            "sha256": "7ae3a62bb79f6e3c12b20b74ab604ed25628d036632cf222320144123144bb86"
+          }
+        }
+      },
+      "restore_ms": {
+        "pre_migration_copy": 2978.775,
+        "latest_rollback_copy": 3374.798
+      },
+      "migration_added_empty_defaults_only": [
+        "brand_logo",
+        "brand_mark",
+        "brand_name",
+        "miniapp_short_name"
+      ],
+      "clean_and_upgrade_installer_replay_equal": true,
+      "both_restores_snapshot_equal": true,
+      "rollback_replay_snapshot_equal": true,
+      "early_snapshot_replay_projection_equal": true,
+      "web": {
+        "migrated": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.3.38",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        },
+        "rollback": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.3.38",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        }
+      },
+      "before_late_writes": {
+        "late_payment_count": 0,
+        "manual_receipt": {
+          "paused": true,
+          "order_booked": 780000,
+          "order_revision": 3,
+          "collected": 300000,
+          "order_outstanding": 480000,
+          "person_outstanding": 535000
+        }
+      },
+      "after_late_writes": {
+        "wallet_toman": 432100,
+        "preserved_webhook": "pending",
+        "manual_receipt": {
+          "paused": true,
+          "order_booked": 780000,
+          "order_revision": 4,
+          "collected": 340000,
+          "order_outstanding": 440000,
+          "person_outstanding": 495000
+        },
+        "seller_finance": {
+          "alpha": {
+            "capturedToman": 1600,
+            "settledToman": 1600,
+            "refundedWholesaleToman": 800,
+            "prepaidToman": 800,
+            "outstandingToman": 0,
+            "reservedToman": 0,
+            "availableToman": 6000,
+            "suspended": true,
+            "reconciled": true,
+            "refundedRetailToman": 1250,
+            "receiptReplay": "replayed"
+          },
+          "beta": {
+            "capturedToman": 1100,
+            "settledToman": 0,
+            "refundedWholesaleToman": 1100,
+            "prepaidToman": 0,
+            "outstandingToman": 0,
+            "reservedToman": 0,
+            "availableToman": 6000,
+            "suspended": false,
+            "reconciled": true,
+            "refundedRetailToman": 2500,
+            "receiptReplay": "replayed"
+          }
+        },
+        "late_payment": {
+          "count": 1,
+          "amount_toman": 60000
+        }
+      }
+    }
+  }
+}

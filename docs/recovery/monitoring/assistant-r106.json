@@ -1,0 +1,27 @@
+{
+  "candidate": "1511bdf56ff79ff90068ef047167f210188c4db7",
+  "environment": "private_codex_cloud_synthetic",
+  "php": "8.3.38",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "reference_cases_passed": 210,
+  "write_refusals": 6,
+  "verified_rows": 11,
+  "scoped_invoice_sources": 2,
+  "scoped_invoice_misses_without_reference": 1,
+  "credit_sources": 1,
+  "help_sources": 1,
+  "unauthenticated_audit_rows": 0,
+  "audit_unavailable_status": 503,
+  "business_tables_unchanged": [
+    "user",
+    "checkout_draft",
+    "checkout_seller_invoice",
+    "checkout_seller_delivery",
+    "checkout_seller_payment",
+    "checkout_seller_credit",
+    "checkout_seller_credit_hold",
+    "checkout_seller_credit_settlement",
+    "checkout_seller_refund",
+    "checkout_loyalty_entry"
+  ]
+}

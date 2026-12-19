@@ -86,7 +86,7 @@ final class Renewal
             );
         }
         if (!is_array($prodcut)) {
-            $__refundPr = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - محصول تمدید در دسترس نیست', (string)($nameloc['id_invoice'] ?? ''));
+            $__refundPr = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - محصول تمدید در دسترس نیست', (string)($nameloc['id_invoice'] ?? ''), $rxToken);
             if ($__refundPr === 'refunded') {
                 sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_renewal_product_unavailable_refunded'), $keyboard, 'HTML');
             } elseif ($__refundPr === 'failed') {
@@ -117,7 +117,7 @@ final class Renewal
             $stockNew = method_exists(\Faoxima\Services\Fulfillment\StockPresentation::class, 'nmStockReserveForProduct') ? \Faoxima\Services\Fulfillment\Inventory::nmStockReserveForProduct($pdo, $marzban_list_get, $prodcut, $Balance_id['id'], $nameloc['id_invoice'], 'paid_extend_national_stock') : false;
             if (!is_array($stockNew) || (string)($stockNew['content'] ?? '') === '') {
                 if (is_array($stockNew) && is_callable([\Faoxima\Services\Fulfillment\Inventory::class, 'nmStockReleaseReservation'])) \Faoxima\Services\Fulfillment\Inventory::nmStockReleaseReservation($pdo, $stockNew);
-                $__refundSt = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - موجودی انبار تمام شده', (string)($nameloc['id_invoice'] ?? ''));
+                $__refundSt = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - موجودی انبار تمام شده', (string)($nameloc['id_invoice'] ?? ''), $rxToken);
                 if ($__refundSt === 'refunded') {
                     sendmessage($Balance_id['id'], \Faoxima\Telegram\Support\MessageTemplates::get('service_renewal_stock_empty_refunded'), $keyboard, 'HTML');
                 } elseif ($__refundSt === 'failed') {
@@ -296,7 +296,7 @@ final class Renewal
                 && in_array(\Faoxima\Services\Renewal\ReservationStore::opStage($rxExistingOp), ['reset_sent', 'reset_done', 'modify_sent'], true)) {
                 return \Faoxima\Payments\Fulfillment\Settlement::reconcileLater($pdo, $order_id, $rxToken, 'renewal_resume_result_unverified');
             }
-            $__refundEx = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در تمدید اشتراک', (string)($nameloc['id_invoice'] ?? ''));
+            $__refundEx = \Faoxima\Payments\Settlement\Refunds::paymentOnce($pdo, $Payment_report['id_order'], $Balance_id['id'], $Payment_report['price'], 'بازگشت وجه - خطا در تمدید اشتراک', (string)($nameloc['id_invoice'] ?? ''), $rxToken);
             if ($__refundEx === 'duplicate') {
                 return \Faoxima\Payments\Fulfillment\Settlement::fail($pdo, $order_id, $rxToken, 'renewal_failed', $__refundEx);
             }
@@ -342,6 +342,14 @@ final class Renewal
             "UPDATE service_other SET value = ?, status = 'paid', price = ?, output = ?, time = ? WHERE id = ? AND id_user = ?",
             [$historyJson, $paidAmount, json_encode($extend, JSON_THROW_ON_ERROR), date('Y/m/d H:i:s'), $data_order['id'], $Balance_id['id']],
         ];
+        if (empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
+            $clearInvalidation = array_key_exists('invalidated_at', $nameloc) ? ', invalidated_at = NULL' : '';
+            $rxStatements[] = [
+                "UPDATE invoice SET Status = 'active'$clearInvalidation WHERE id_invoice = ? AND id_user = ?
+                    AND (Status IS NULL OR Status <> 'disablebyadmin')",
+                [$nameloc['id_invoice'], $Balance_id['id']],
+            ];
+        }
         $rxCompletion = \Faoxima\Payments\Fulfillment\Settlement::complete($pdo, $order_id, $rxToken, ['operation' => 'getextenduser', 'invoice_id' => $nameloc['id_invoice'], 'panel' => $extend, 'target' => $rxTargetState ?? null], $rxStatements);
         if ($rxCompletion !== 'completed') {
             return \Faoxima\Payments\Fulfillment\Settlement::completionOutcome($pdo, $order_id, $rxToken, $rxCompletion);
@@ -435,9 +443,6 @@ final class Renewal
                 'panel_name' => $marzban_list_get['name_panel'] ?? '',
                 'category'   => $prodcut['category'] ?? '',
             ], $setting);
-        }
-        if (empty($extend['queued']) && (string) ($nameloc['Status'] ?? '') !== 'disablebyadmin') {
-            \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $nameloc['id_invoice']);
         }
         if ($Payment_report['Payment_Method'] == "cart to cart" or $Payment_report['Payment_Method'] == "arze digital offline") {
 

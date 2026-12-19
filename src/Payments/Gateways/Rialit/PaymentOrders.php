@@ -7,6 +7,19 @@ use Throwable;
 
 final class PaymentOrders
 {
+    public static function fetchWebhookReport(PDO $pdo, string $orderId): ?array
+    {
+        // Settlement still uses the public order reference across payment methods.
+        $stmt = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? LIMIT 2');
+        $stmt->execute([$orderId]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        if (count($rows) !== 1 || $rows[0]['Payment_Method'] !== 'rialit' || $rows[0]['id_order'] !== $orderId
+            || (string) $rows[0]['id_user'] === '') {
+            return null;
+        }
+        return $rows[0];
+    }
+
     public static function fetchReport($runtimePdo, $orderId)
     {
         $pdo = $runtimePdo;
@@ -24,7 +37,7 @@ final class PaymentOrders
         }
     }
 
-    public static function updateColumns($runtimePdo, $orderId, array $columns, $onlyOpen = false): int
+    public static function updateColumns($runtimePdo, $orderId, array $columns, $onlyOpen = false, ?int $paymentId = null): int
     {
         $pdo = $runtimePdo;
         if (!($pdo instanceof PDO) || empty($columns)) {
@@ -47,6 +60,10 @@ final class PaymentOrders
         $sql = 'UPDATE Payment_report SET ' . implode(', ', $sets) . " WHERE id_order = ? AND Payment_Method = 'rialit'";
         if ($onlyOpen) {
             $sql .= " AND payment_Status IN ('Unpaid','pending','waiting')";
+        }
+        if ($paymentId !== null) {
+            $sql .= ' AND id = ?';
+            $params[] = $paymentId;
         }
         try {
             $stmt = $pdo->prepare($sql);
@@ -87,7 +104,7 @@ final class PaymentOrders
         }
     }
 
-    public static function storePayment($runtimePdo, $orderId, array $payment): bool
+    public static function storePayment($runtimePdo, $orderId, array $payment, ?int $paymentId = null): bool
     {
         $pdo = $runtimePdo;
         if (!($pdo instanceof PDO)) {
@@ -110,6 +127,7 @@ final class PaymentOrders
                         END
                   WHERE id_order = ? AND Payment_Method = 'rialit'
                     AND (rialit_token IS NULL OR rialit_token = '' OR BINARY rialit_token = BINARY ?)"
+                . ($paymentId !== null ? ' AND id = ?' : '')
             );
             $stmt->execute([
                 (string) $payment['token'],
@@ -121,12 +139,14 @@ final class PaymentOrders
                 (string) $payment['status'],
                 (string) $orderId,
                 (string) $payment['token'],
+                ...($paymentId !== null ? [$paymentId] : []),
             ]);
             if ($stmt->rowCount() > 0 && method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCacheRow')) {
                 \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('Payment_report', 'id_order', (string) $orderId);
             }
             $stored = self::fetchReport($runtimePdo, $orderId);
-            return $stored !== null && hash_equals((string) $payment['token'], (string) ($stored['rialit_token'] ?? ''));
+            return $stored !== null && ($paymentId === null || (int) $stored['id'] === $paymentId)
+                && hash_equals((string) $payment['token'], (string) ($stored['rialit_token'] ?? ''));
         } catch (Throwable $e) {
             \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_STORE_PAYMENT_FAILED', $e->getMessage(), ['order_id' => (string) $orderId]);
             return false;

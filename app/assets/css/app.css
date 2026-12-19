@@ -956,14 +956,14 @@ img, svg { display: block; max-width: 100%; }
 }
 
 .range-row { display: grid; gap: 14px; }
-.range-row label {
+.range-row :is(label, .range-label) {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     font-size: 13px;
     color: var(--text-muted);
 }
-.range-row label .v { font-family: var(--font-mono); color: var(--gold-bright); font-weight: 700; }
+.range-row :is(label, .range-label) .v { font-family: var(--font-mono); color: var(--gold-bright); font-weight: 700; }
 .range-input {
     -webkit-appearance: none;
     appearance: none;
@@ -1543,7 +1543,7 @@ html, body, button, input, select, textarea,
 .plan-price .amt { color: var(--accent-bright, var(--gold-bright)); }
 .range-input::-webkit-slider-thumb { background: var(--accent, var(--gold)); box-shadow: 0 0 0 1px var(--accent, var(--gold)); }
 .range-input::-moz-range-thumb { background: var(--accent, var(--gold)); box-shadow: 0 0 0 1px var(--accent, var(--gold)); }
-.range-row label .v { color: var(--accent-bright, var(--gold-bright)); }
+.range-row :is(label, .range-label) .v { color: var(--accent-bright, var(--gold-bright)); }
 .kv-value.gold, .kv-value.accent { color: var(--accent-bright, var(--gold-bright)); }
 .copy-btn:hover { background: var(--accent-soft, var(--gold-soft)); color: var(--accent, var(--gold)); }
 .empty .glyph { color: var(--accent, var(--gold)); }
@@ -2230,7 +2230,7 @@ body{
   inset-inline:12px;
   bottom:calc(var(--tg-safe-area-bottom) + 12px);
   padding:8px 8px;
-  background:color-mix(in oklab, var(--surface) 22%, transparent);
+  background:color-mix(in oklab, var(--surface) 92%, transparent);
   border:1px solid color-mix(in oklab, var(--border-strong, var(--border)) 70%, transparent);
   border-radius:26px;
   box-shadow:var(--card-shadow), inset 0 1px 0 color-mix(in oklab, white 18%, transparent);
@@ -2242,16 +2242,14 @@ body{
      compositor layer up front via translateZ(0), so scrolling content behind a fixed,
      blurred element doesn't force layout/paint work on every scroll frame just to keep
      the blur in sync.
-     Note: background opacity is intentionally low (~22%) so the blur — not the tint —
-     is what's doing the work of obscuring content behind the bar; the higher saturation/
-     brightness below compensate so labels stay legible against whatever is blurred. */
+     The surface tint keeps the labels readable when content scrolls behind the bar. */
   backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
   -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
   transform: translateZ(0);
 }
 [data-theme="light"] .tabbar{
   box-shadow:0 14px 34px rgba(20,24,55,0.14), inset 0 1px 0 rgba(255,255,255,0.6);
-  background:color-mix(in oklab, var(--surface) 30%, transparent);
+  background:color-mix(in oklab, var(--surface) 92%, transparent);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   /* No backdrop-filter support (older WebViews): fall back to the original solid bar
@@ -2259,7 +2257,7 @@ body{
   .tabbar{ background:var(--surface); }
 }
 
-.tab{ position:relative; color:var(--text-dim); border-radius:18px; }
+.tab{ position:relative; color:var(--text-muted); border-radius:18px; }
 .tab.is-active{ color:var(--accent-bright); }
 [data-theme="light"] .tab.is-active{ color:var(--accent-ink); }
 .tab.is-active::before{
@@ -2286,8 +2284,8 @@ body{
 .btn-accent:hover, .btn-ghost:hover{ border-color:var(--border-strong); background:var(--surface-3); }
 .btn-accent > .ico-leading, .btn-ghost > .ico-leading{ width:36px; height:36px; padding:8px; box-sizing:border-box; margin-inline-end:12px; border-radius:11px; color:#f3f6ff; background:var(--accent); border:1px solid var(--border-strong); box-shadow:none; }
 .tab{ border-radius:16px; }
-.tab.is-active{ background:var(--accent); color:var(--on-accent); box-shadow:none; }
-.tab.is-active span{ color:var(--on-accent); }
+.tab.is-active{ background:var(--surface-3); color:var(--text); box-shadow:inset 0 0 0 1px var(--accent); }
+.tab.is-active span{ color:inherit; }
 .tab.is-active::before{ display:none; }
 .plan, .pay-card, .list-item, .theme-tile, .action-tile{ border:1px solid var(--border); border-radius:16px; box-shadow:none; }
 .form-row input, .form-row textarea, .input-mono{ border:1px solid var(--border); border-radius:14px; }
@@ -2303,7 +2301,8 @@ body{
 .view > *:nth-child(6){ animation-delay:.32s; }
 .view > *:nth-child(n+7){ animation-delay:.36s; }
 .btn, .icon-btn, .chip, .pay-card, .plan, .action-tile, .list-item, .theme-tile, .tab, .seg-btn{ transition:background-color .15s ease, border-color .15s ease, color .15s ease; }
-.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .chip:focus-visible{ outline:none; box-shadow:0 0 0 3px var(--accent-soft); }
+.btn:focus-visible, .icon-btn:focus-visible, .chip:focus-visible{ outline:none; box-shadow:0 0 0 3px var(--accent-soft); }
+.tab:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
 .badge.is-active::before{ background:var(--green); }
 @media (prefers-reduced-motion: reduce){ .view > *{ animation:none; } #action-panel-host > *{ animation:none; } }
 /* Clears the floating pill .tabbar (~72px tall) plus the 12px gap it floats above the
@@ -4109,7 +4108,7 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .buy-shell .custom-price-summary .kv-label{ font-size:11px; }
 .buy-shell .custom-price-summary .kv-value{ font-size:12px; }
 .buy-shell .custom-price-total .kv-value{ font-size:18px; color:var(--accent-bright); }
-.buy-shell .range-row label{ font-size:12px; }
+.buy-shell .range-row :is(label, .range-label){ font-size:12px; }
 .buy-shell .range-row .v{ color:var(--accent-bright); }
 [data-theme="light"] .buy-shell{ --accent-bright:var(--accent-ink); }
 .buy-shell .buy-orbit-core{ color:var(--text); }
@@ -5003,3 +5002,72 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .subscription-metrics dt { font-size:.72rem; }
 .subscription-metrics dd { margin:.25rem 0 0; font-size:.88rem; font-weight:600; overflow-wrap:anywhere; }
 .service-preview-head h2 { overflow-wrap:anywhere; }
+.app-shell--identity {
+    padding-block: max(16px, var(--tg-safe-area-top)) max(16px, var(--tg-safe-area-bottom));
+}
+.app-shell--identity .view { justify-content: center; }
+.app-shell--identity .tabbar { display: none; }
+
+.identity-link {
+    align-self: center;
+    width: min(100%, 460px);
+}
+.identity-link h1 {
+    margin: 14px 0 8px;
+    font-size: clamp(20px, 5vw, 27px);
+    line-height: 1.5;
+}
+.identity-link h1:focus { outline: none; }
+.identity-link__icon {
+    display: grid;
+    place-items: center;
+    inline-size: 46px;
+    block-size: 46px;
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+    color: var(--accent-bright);
+}
+[data-theme="light"] .identity-link__icon { color: var(--accent-ink); }
+.identity-link__message {
+    margin: 0;
+    color: var(--text-muted);
+    line-height: 1.9;
+}
+.identity-link__details {
+    margin: 18px 0 0;
+    padding: 2px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--accent-soft);
+}
+.identity-link__details > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding-block: 10px;
+}
+.identity-link__details > div + div { border-block-start: 1px solid var(--border); }
+.identity-link__details dt { color: var(--text-muted); }
+.identity-link__details dd {
+    min-width: 0;
+    margin: 0;
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+.identity-link__code { letter-spacing: 0.1em; font-weight: 700; }
+.identity-link__actions {
+    display: grid;
+    gap: 8px;
+    margin-block-start: 20px;
+}
+.identity-link__actions .btn { min-height: 48px; justify-content: center; }
+.identity-link__actions .btn-primary {
+    background: #6647db;
+    background: oklch(from var(--accent) min(l, 0.50) c h);
+    color: #fff;
+}
+.identity-link__actions .btn:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+[data-theme="light"] .identity-link__actions .btn:focus-visible { outline-color: var(--accent-ink); }
+.identity-link [hidden] { display: none; }

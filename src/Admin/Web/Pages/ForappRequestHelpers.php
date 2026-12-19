@@ -102,7 +102,7 @@ final class ForappRequestHelpers
         return $stored;
     }
 
-    public static function fxForappRunAction(array $post, string $fxActor): array
+    public static function fxForappRunAction(array $post, string $fxActor, ?PDO $pdo = null): array
 {
     $fxAction = (string) $post['_fx_action'];
     $fxPostOrder = trim((string) ($post['id_order'] ?? ''));
@@ -113,6 +113,11 @@ final class ForappRequestHelpers
 
     if ($fxAction === 'refresh') {
         $fxFlash = ['type' => 'ok', 'text' => 'فهرست پیشنهادهای پرداخت و واریز بازخوانی شد.'];
+    } elseif ($fxAction === 'assign_review' && $fxPostDeposit > 0) {
+        $res = \Faoxima\Payments\Receipts\DepositMatching::assignReview($pdo, $fxPostDeposit, $fxActor);
+        $fxFlash = !empty($res['ok'])
+            ? ['type' => 'ok', 'text' => 'مسئولیت بررسی واریز برای شما ثبت شد.']
+            : ['type' => 'err', 'text' => self::fxForappErrorText((string) $res['reason'])];
     } elseif ($fxAction === 'approve' && $fxPostOrder !== '') {
         if (!method_exists(\Faoxima\Payments\Receipts\ReceiptRuntime::class, 'rx_sbv_admin_approve')) {
             $fxFlash = ['type' => 'err', 'text' => 'سامانه پرداخت فوراپ در دسترس نیست.'];
@@ -377,9 +382,12 @@ final class ForappRequestHelpers
     public static function fxForappDepositPage(PDO $pdo, string $fxDFrom, string $fxDWhere, array $fxDParams): array
 {
     $fxDpg = \Faoxima\Admin\Web\Support\Pagination::fx_paginate($pdo, "SELECT COUNT(*)" . $fxDFrom . $fxDWhere, $fxDParams, 20);
-    $fxDSelect = "SELECT d.*, csp.id_order AS csp_order, csp.id_user AS csp_user, csp.state AS csp_state";
+    $fxDSelect = "SELECT d.*, csp.id_order AS csp_order, csp.id_user AS csp_user, csp.state AS csp_state,
+        (SELECT a.actor FROM card_sms_audit a WHERE a.deposit_id=d.id AND a.action=:reviewAction
+         AND a.id_order IS NULL ORDER BY a.id DESC LIMIT 1) AS review_owner";
     $fxDStmt = $pdo->prepare($fxDSelect . $fxDFrom . $fxDWhere . " ORDER BY d.id DESC LIMIT :perPage OFFSET :offset");
     foreach ($fxDParams as $k => $v) $fxDStmt->bindValue($k, $v, is_int($v) ? PDO::PARAM_INT : PDO::PARAM_STR);
+    $fxDStmt->bindValue(':reviewAction', \Faoxima\Payments\Receipts\DepositMatching::REVIEW_ASSIGNMENT);
     $fxDStmt->bindValue(':perPage', $fxDpg['perPage'], PDO::PARAM_INT);
     $fxDStmt->bindValue(':offset', $fxDpg['offset'], PDO::PARAM_INT);
     $fxDStmt->execute();

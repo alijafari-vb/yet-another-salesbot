@@ -4,10 +4,12 @@ namespace Faoxima\Cashback;
 
 use PDO;
 use Throwable;
+use Faoxima\Payments\Fulfillment\PaymentBinding;
+use Faoxima\Payments\Fulfillment\Store;
 
 final class Credits
 {
-    public static function creditOnce($runtimePdo, $orderId, $userId, $amount, string $cashbackKey, string $description): string
+    public static function creditOnce($runtimePdo, $orderId, $userId, $amount, string $cashbackKey, string $description, ?int $paymentId = null): string
     {
         $pdo = $runtimePdo;
         $amount = is_numeric($amount) ? (int) floor((float) $amount) : 0;
@@ -27,13 +29,21 @@ final class Credits
             } else {
                 $pdo->exec('SAVEPOINT ' . $savepoint);
             }
-            $lockSql = "SELECT id_user, direct_payment_done FROM Payment_report WHERE id_order = :o";
-            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-                $lockSql .= " FOR UPDATE";
+            if ($paymentId !== null) {
+                $payment = Store::lockPayment($pdo, $orderId, true);
+                $record = Store::lockRecord($pdo, $orderId);
+                if ($payment !== null && ((int) $payment['id'] !== $paymentId || !PaymentBinding::matches($pdo, $payment, $record))) {
+                    $payment = null;
+                }
+            } else {
+                $lockSql = "SELECT id_user, direct_payment_done FROM Payment_report WHERE id_order = :o";
+                if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+                    $lockSql .= " FOR UPDATE";
+                }
+                $lock = $pdo->prepare($lockSql);
+                $lock->execute([':o' => $orderId]);
+                $payment = $lock->fetch(PDO::FETCH_ASSOC);
             }
-            $lock = $pdo->prepare($lockSql);
-            $lock->execute([':o' => $orderId]);
-            $payment = $lock->fetch(PDO::FETCH_ASSOC);
             if (!is_array($payment) || (int) ($payment['direct_payment_done'] ?? 0) !== 1 || (string) ($payment['id_user'] ?? '') !== $userId) {
                 if ($ownTx) {
                     $pdo->rollBack();

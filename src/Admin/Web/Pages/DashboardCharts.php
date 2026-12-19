@@ -5,6 +5,7 @@ namespace Faoxima\Admin\Web\Pages;
 use Faoxima\Admin\Security\WebAccess;
 use Faoxima\Admin\Web\Support\Csrf;
 use Faoxima\Admin\Web\Support\Icons;
+use Faoxima\Admin\Web\Support\PanelAccess;
 use Faoxima\Admin\Web\Support\PanelNavigation;
 use Faoxima\Services\Subscriptions\ServiceSearch;
 use PDO;
@@ -187,19 +188,21 @@ final class DashboardCharts
                     if ($items) $groups[] = ['type' => 'requests', 'label' => 'درخواست‌ها', 'icon' => \Faoxima\Admin\Web\Support\Icons::icon('list', 'svg-icon'), 'items' => $items];
                 } catch (\Throwable $e) { error_log('[search] requests: ' . $e::class); }
             }
-            try {
-                $st = $pdo->prepare("SELECT s.Tracking, s.iduser, s.name_departman, s.status, s.text FROM support_message s INNER JOIN (SELECT Tracking, MIN(id) mid FROM support_message WHERE Tracking LIKE ? OR iduser LIKE ? OR text LIKE ? GROUP BY Tracking ORDER BY MAX(id) DESC LIMIT 6) f ON s.id = f.mid");
-                $st->execute([$like, $like, $like]);
-                $items = [];
-                foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
-                    $subj = '';
-                    if (preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$r['text'], $m)) $subj = trim($m[1]);
-                    $title = $subj !== '' ? $subj : ('تیکت ' . (string)$r['Tracking']);
-                    $sub = 'کد: ' . (string)$r['Tracking'] . ' — کاربر ' . (string)$r['iduser'];
-                    $items[] = ['title' => $title, 'sub' => $sub, 'url' => 'tickets.php?t=' . urlencode((string)$r['Tracking'])];
-                }
-                if ($items) $groups[] = ['type' => 'tickets', 'label' => 'تیکت‌ها', 'icon' => \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'), 'items' => $items];
-            } catch (\Throwable $e) { error_log('[search] tickets: ' . $e::class); }
+            if (PanelAccess::allows($admin, 'tickets.php', 'GET', $installationOwner)) {
+                try {
+                    $st = $pdo->prepare("SELECT s.Tracking, s.iduser, s.name_departman, s.status, s.text FROM support_message s INNER JOIN (SELECT Tracking, MIN(id) mid FROM support_message WHERE Tracking LIKE ? OR iduser LIKE ? OR text LIKE ? GROUP BY Tracking ORDER BY MAX(id) DESC LIMIT 6) f ON s.id = f.mid");
+                    $st->execute([$like, $like, $like]);
+                    $items = [];
+                    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
+                        $subj = '';
+                        if (preg_match('/\[\[subj:([^\]]*)\]\]/u', (string)$r['text'], $m)) $subj = trim($m[1]);
+                        $title = $subj !== '' ? $subj : ('تیکت ' . (string)$r['Tracking']);
+                        $sub = 'کد: ' . (string)$r['Tracking'] . ' — کاربر ' . (string)$r['iduser'];
+                        $items[] = ['title' => $title, 'sub' => $sub, 'url' => 'tickets.php?t=' . urlencode((string)$r['Tracking'])];
+                    }
+                    if ($items) $groups[] = ['type' => 'tickets', 'label' => 'تیکت‌ها', 'icon' => \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'), 'items' => $items];
+                } catch (\Throwable $e) { error_log('[search] tickets: ' . $e::class); }
+            }
             if ($canManage) {
                 try {
                     $st = $pdo->prepare("SELECT id, namerecord, username, codeproduct, status FROM manualsell WHERE namerecord LIKE ? OR username LIKE ? OR codeproduct LIKE ? ORDER BY id DESC LIMIT 6");

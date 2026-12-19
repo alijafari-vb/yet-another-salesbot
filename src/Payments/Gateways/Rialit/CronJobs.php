@@ -12,7 +12,7 @@ final class CronJobs
             return;
         }
         $stats = \Faoxima\Payments\Gateways\Rialit\BotRuntime::rialitProcessWebhookEvents(20);
-        if (($stats['completed'] + $stats['retry'] + $stats['failed']) > 0 && function_exists('rx_log_event')) {
+        if (($stats['processed'] + $stats['deferred']) > 0 && function_exists('rx_log_event')) {
             rx_log_event('RIALIT_WEBHOOK_EVENTS', 'Processed queued Rialit webhook events', $stats);
         }
     }
@@ -20,7 +20,7 @@ final class CronJobs
     public static function rialit_cron_pending_orders(PDO $pdo): void
     {
         $stats = \Faoxima\Payments\Gateways\Rialit\BotRuntime::rialitProcessPendingOrders(20);
-        if (($stats['checked'] + $stats['paid']) > 0 && function_exists('rx_log_event')) {
+        if (($stats['checked'] + $stats['deferred']) > 0 && function_exists('rx_log_event')) {
             rx_log_event('RIALIT_POLL_RESULT', 'Reconciled pending Rialit payments', $stats);
         }
     }

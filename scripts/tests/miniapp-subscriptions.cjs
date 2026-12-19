@@ -3,8 +3,10 @@ const { createServer } = require('node:http');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
+const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const assets = join(__dirname, '../../app/assets');
+const primaryNav = readFileSync(join(assets, '../index.php'), 'utf8').match(/<nav class="tabbar"[^>]*>[\s\S]+?<\/nav>/)[0];
 const secret = 'https://panel.example.test/sub/test-key';
 const paymentFailureReason = '<strong>توضیح آزمایشی درگاه</strong>';
 const name = 'customer-with-a-long-username-1234567890';
@@ -14,14 +16,18 @@ const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'exp
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+const accessibility = accessibilitySuite('miniapp');
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <link rel="stylesheet" href="/css/app.css"><div class="app-shell"><main id="view"></main></div><div id="toast-host"></div>
+            <title>فاکسیما — Faoxima</title><link rel="stylesheet" href="/css/app.css"><div id="app" class="app-shell">
+            <main id="view" class="view" aria-live="polite"></main>${primaryNav}<div id="toast-host" class="toast-host" aria-live="polite" aria-atomic="true"></div></div>
             <script type="module">import {start} from '/v1.3.5/router.js';
+            import {applyColor, applyMode} from '/v1.3.5/theme.js';
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
+            applyColor('purple'); applyMode(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
             sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
         return;
     }
@@ -116,6 +122,12 @@ const server = createServer(async (request, response) => {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(`${origin}/#/`);
+        const tabbar = page.getByRole('navigation', { name: 'ناوبری اصلی' });
+        assert.equal(await tabbar.locator('[aria-current="page"]').getAttribute('data-route'), '/');
+        for (const tab of await tabbar.getByRole('link').all()) {
+            assert.ok((await tab.boundingBox()).height >= 44);
+            assert.equal(await tab.evaluate(link => getComputedStyle(link).textDecorationLine), 'none');
+        }
         const recent = page.locator('#home-services-list .list-item').first();
         await recent.locator('.li-title').getByText(name).waitFor();
         assert.equal(await recent.locator('.li-sub').innerText(), 'پنل اصلی');
@@ -129,6 +141,7 @@ const server = createServer(async (request, response) => {
         assert.ok(calls.some(call => call.action === 'service' && call.data.order_id === 'my-order'));
 
         await page.goto(`${origin}/?view=services`);
+        assert.equal(await tabbar.locator('[aria-current="page"]').getAttribute('data-route'), '/services');
         const card = page.locator('.service-preview').first();
         await card.getByText(name).waitFor();
         assert.equal(await page.locator('#subscriptions-scope').isVisible(), false);
@@ -236,6 +249,21 @@ const server = createServer(async (request, response) => {
         assert.ok(calls.some(call => call.action === 'purchase' && call.data.custom_username === 'new-fixture-user'));
         await page.reload();
         await page.locator('[data-mode="custom"]').click();
+        if (process.env.YASB_A11Y_OBSERVE !== '1') {
+            const traffic = page.getByRole('slider', { name: 'حجم (گیگابایت)' });
+            const duration = page.getByRole('slider', { name: 'مدت زمان (روز)' });
+            await traffic.focus();
+            await traffic.press('End');
+            assert.equal(await traffic.inputValue(), '20');
+            await traffic.press('Home');
+            assert.equal(await traffic.inputValue(), '1');
+            await page.keyboard.press('Tab');
+            assert.ok(await duration.evaluate(slider => slider === document.activeElement));
+            await duration.press('End');
+            assert.equal(await duration.inputValue(), '30');
+            await duration.press('Home');
+            assert.equal(await duration.inputValue(), '7');
+        }
         await page.locator('#pick-custom').click();
         await page.getByRole('heading', { name: 'خلاصهٔ سفارش' }).waitFor();
         const customLimit = page.locator('.buy-order-card .kv').filter({ hasText: 'سقف IP هم‌زمان' });
@@ -277,6 +305,36 @@ const server = createServer(async (request, response) => {
         await page.waitForResponse(res => res.url().includes('actions=transactions'));
         await page.getByRole('heading', {name: 'صفحه پیدا نشد'}).waitFor();
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
+        if (accessibility) {
+            const auditPage = await browser.newPage();
+            for (const theme of themes) {
+                await auditPage.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+                for (const width of widths) {
+                    await auditPage.setViewportSize({ width, height: 900 });
+                    await auditPage.goto(`${origin}/?a11y=subscriptions-${theme}-${width}#/services`);
+                    await auditPage.locator('.service-preview').getByText(name).waitFor();
+                    const nav = auditPage.getByRole('navigation', { name: 'ناوبری اصلی' });
+                    await nav.getByRole('link', { name: 'خانه' }).focus();
+                    await auditPage.keyboard.press('Tab');
+                    const focused = await nav.locator(':focus-visible').evaluate(tab => ({
+                        route: tab.dataset.route, outline: getComputedStyle(tab).outlineStyle,
+                        height: tab.getBoundingClientRect().height,
+                    }));
+                    assert.equal(focused.route, '/services');
+                    assert.ok(focused.height >= 44);
+                    if (process.env.YASB_A11Y_OBSERVE !== '1') assert.equal(focused.outline, 'solid');
+                    await accessibility.scan(auditPage, 'subscriptions', theme);
+                    await auditPage.goto(`${origin}/?a11y=purchase-${theme}-${width}#/buy`);
+                    await auditPage.locator('[data-id="offer"]').waitFor();
+                    await accessibility.scan(auditPage, 'purchase', theme);
+                    await auditPage.locator('[data-mode="custom"]').click();
+                    await auditPage.locator('#pick-custom:enabled').waitFor();
+                    await accessibility.scan(auditPage, 'custom-plan', theme, { screenshot: false });
+                }
+            }
+            await auditPage.context().close();
+            accessibility.finish();
+        }
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
     } finally {
         await browser.close();

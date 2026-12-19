@@ -71,6 +71,12 @@ check(PanelNavigation::area('productedit.php') === 'sales'
     && PanelNavigation::search($admin, '101', 'آموزش دانلود')[0]['url'] === 'guides.php'
     && PanelNavigation::search($admin, '101', 'آمادگی فروش')[0]['url'] === 'readiness.php'
     && PanelNavigation::search($staff, '101', 'آمادگی فروش') === [], 'Search ranks titles and matches contextual terms without leaking admin pages');
+$cleanupUrl = 'settings.php?section=schedule#cleanup-settings';
+foreach (['حذف', 'پاکسازی', 'پاك‌سازي', 'پاک سازی', 'انقضا', 'إنقضا'] as $query) {
+    check(in_array($cleanupUrl, array_column(PanelNavigation::search($admin, '101', $query), 'url'), true)
+        && !in_array($cleanupUrl, array_column(PanelNavigation::search($staff, '101', $query), 'url'), true),
+        'Cleanup settings search must find the setting only for administrators: ' . $query);
+}
 check(PanelNavigation::area('discounts.php') === 'sales' && PanelNavigation::area('agent_requests.php') === 'customers'
     && PanelNavigation::area('trust_channel.php') === 'settings' && PanelNavigation::selected('order.php', 'invoice.php'),
     'Submenu groups and detail pages lead back to the owning tool');

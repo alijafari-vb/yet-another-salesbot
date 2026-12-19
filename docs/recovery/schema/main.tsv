@@ -1,0 +1,1632 @@
+TABLE	Discount	InnoDB	utf8mb4_unicode_ci
+TABLE	DiscountSell	InnoDB	utf8mb4_unicode_ci
+TABLE	Giftcodeconsumed	InnoDB	utf8mb4_unicode_ci
+TABLE	PaySetting	InnoDB	utf8mb4_unicode_ci
+TABLE	Payment_report	InnoDB	utf8mb4_unicode_ci
+TABLE	PublicLog_Queue	InnoDB	utf8mb4_unicode_ci
+TABLE	Requestagent	InnoDB	utf8mb4_unicode_ci
+TABLE	admin	InnoDB	utf8mb4_unicode_ci
+TABLE	admin_login_attempt	InnoDB	utf8mb4_bin
+TABLE	admin_manual_sale	InnoDB	utf8mb4_unicode_ci
+TABLE	admin_manual_sale_payment	InnoDB	utf8mb4_unicode_ci
+TABLE	admin_manual_sale_price	InnoDB	utf8mb4_unicode_ci
+TABLE	admin_manual_subscription	InnoDB	utf8mb4_unicode_ci
+TABLE	admin_subscription_notes	InnoDB	utf8mb4_unicode_ci
+TABLE	affiliate_referral_claims	InnoDB	utf8mb4_unicode_ci
+TABLE	affiliates	InnoDB	utf8mb4_unicode_ci
+TABLE	app	InnoDB	utf8mb4_unicode_ci
+TABLE	auto_file_delivery	InnoDB	utf8mb4_unicode_ci
+TABLE	auto_file_delivery_queue	InnoDB	utf8mb4_unicode_ci
+TABLE	botsaz	InnoDB	utf8mb4_unicode_ci
+TABLE	cancel_service	InnoDB	utf8mb4_unicode_ci
+TABLE	card_number	InnoDB	utf8mb4_unicode_ci
+TABLE	card_sms_amount	InnoDB	utf8mb4_unicode_ci
+TABLE	card_sms_audit	InnoDB	utf8mb4_unicode_ci
+TABLE	card_sms_deposit	InnoDB	utf8mb4_unicode_ci
+TABLE	card_sms_payment	InnoDB	utf8mb4_unicode_ci
+TABLE	card_whitelist	InnoDB	utf8mb4_unicode_ci
+TABLE	category	InnoDB	utf8mb4_bin
+TABLE	channels	InnoDB	utf8mb4_unicode_ci
+TABLE	checkout_order	InnoDB	utf8mb4_unicode_ci
+TABLE	config_file_rule	InnoDB	utf8mb4_unicode_ci
+TABLE	cron_runtime_state	InnoDB	utf8mb4_unicode_ci
+TABLE	crypto_sender_locks	InnoDB	utf8mb4_unicode_ci
+TABLE	crypto_verified_hashes	InnoDB	utf8mb4_unicode_ci
+TABLE	crypto_wallets	InnoDB	utf8mb4_unicode_ci
+TABLE	departman	InnoDB	utf8mb4_unicode_ci
+TABLE	fx_activity	InnoDB	utf8mb4_unicode_ci
+TABLE	fx_price_quote	InnoDB	utf8mb4_unicode_ci
+TABLE	fx_rate_cache	InnoDB	utf8mb4_unicode_ci
+TABLE	help	InnoDB	utf8mb4_unicode_ci
+TABLE	invoice	InnoDB	utf8mb4_unicode_ci
+TABLE	invoice_sales_history	InnoDB	utf8mb4_unicode_ci
+TABLE	jovadpanel_configs	InnoDB	utf8mb4_unicode_ci
+TABLE	jovadpanel_orders	InnoDB	utf8mb4_unicode_ci
+TABLE	logs_api	InnoDB	utf8mb4_unicode_ci
+TABLE	manualsell	InnoDB	utf8mb4_unicode_ci
+TABLE	marzban_panel	InnoDB	utf8mb4_unicode_ci
+TABLE	miniapp_session	InnoDB	utf8mb4_unicode_ci
+TABLE	nm_config_stock	InnoDB	utf8mb4_unicode_ci
+TABLE	nm_config_stock_log	InnoDB	utf8mb4_unicode_ci
+TABLE	nm_stock_product_map	InnoDB	utf8mb4_unicode_ci
+TABLE	nm_stock_shelves	InnoDB	utf8mb4_unicode_ci
+TABLE	notification	InnoDB	utf8mb4_unicode_ci
+TABLE	order_discount_log	InnoDB	utf8mb4_unicode_ci
+TABLE	panel_health	InnoDB	utf8mb4_unicode_ci
+TABLE	payment_fulfillment	InnoDB	utf8mb4_unicode_ci
+TABLE	pinned_messages	InnoDB	utf8mb4_unicode_ci
+TABLE	premium_emojis	InnoDB	utf8mb4_unicode_ci
+TABLE	processed_updates	InnoDB	utf8mb4_unicode_ci
+TABLE	product	InnoDB	utf8mb4_unicode_ci
+TABLE	queued_renewal	InnoDB	utf8mb4_unicode_ci
+TABLE	reagent_report	InnoDB	utf8mb4_bin
+TABLE	remnawave_nodes_cache	InnoDB	utf8mb4_unicode_ci
+TABLE	remnawave_users	InnoDB	utf8mb4_unicode_ci
+TABLE	renewal_lock	InnoDB	utf8mb4_unicode_ci
+TABLE	renewal_operation	InnoDB	utf8mb4_unicode_ci
+TABLE	rialit_webhook_event	InnoDB	utf8mb4_unicode_ci
+TABLE	sale_ledger	InnoDB	utf8mb4_unicode_ci
+TABLE	section_media	InnoDB	utf8mb4_unicode_ci
+TABLE	service_other	InnoDB	utf8mb4_unicode_ci
+TABLE	setting	InnoDB	utf8mb4_unicode_ci
+TABLE	shopSetting	InnoDB	utf8mb4_unicode_ci
+TABLE	support_message	InnoDB	utf8mb4_unicode_ci
+TABLE	support_message_reaction	InnoDB	utf8mb4_unicode_ci
+TABLE	test_account_reservation	InnoDB	utf8mb4_unicode_ci
+TABLE	test_account_usage	InnoDB	utf8mb4_unicode_ci
+TABLE	test_account_user_override	InnoDB	utf8mb4_unicode_ci
+TABLE	textbot	InnoDB	utf8mb4_unicode_ci
+TABLE	textbot_temp_item	InnoDB	utf8mb4_unicode_ci
+TABLE	textbot_temp_revision	InnoDB	utf8mb4_unicode_ci
+TABLE	textbot_temp_session	InnoDB	utf8mb4_unicode_ci
+TABLE	topicid	InnoDB	utf8mb4_unicode_ci
+TABLE	tronado_dispute_event	InnoDB	utf8mb4_unicode_ci
+TABLE	ui_decor	InnoDB	utf8mb4_uca1400_ai_ci
+TABLE	user	InnoDB	utf8mb4_unicode_ci
+TABLE	user_card_block	InnoDB	utf8mb4_unicode_ci
+TABLE	verified_cards	InnoDB	utf8mb4_unicode_ci
+TABLE	wallet_ledger	InnoDB	utf8mb4_unicode_ci
+TABLE	wheel_list	InnoDB	utf8mb4_unicode_ci
+COLUMN	Discount	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	Discount	2	code	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	3	price	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	4	limituse	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	5	limitused	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	6	target_user	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	7	expire_at	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Discount	8	status	varchar(12)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	DiscountSell	2	codeDiscount	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	3	price	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	4	limitDiscount	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	5	agent	varchar(500)	NO	<none>	utf8mb4_bin	-
+COLUMN	DiscountSell	6	usefirst	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	7	useuser	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	8	code_product	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	9	code_panel	varchar(500)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	DiscountSell	10	time	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	11	type	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	12	usedDiscount	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	13	section	varchar(200)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	DiscountSell	14	value_type	varchar(10)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	15	target_user	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	16	status	varchar(12)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	17	targeting_mode	varchar(12)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	DiscountSell	18	code_category	varchar(500)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	Giftcodeconsumed	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	Giftcodeconsumed	2	code	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Giftcodeconsumed	3	id_user	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Giftcodeconsumed	4	kind	varchar(8)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Giftcodeconsumed	5	consumed_at	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Giftcodeconsumed	6	released	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Giftcodeconsumed	7	related_order	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	PaySetting	1	NamePay	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	PaySetting	2	ValuePay	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	Payment_report	2	id_user	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	3	id_order	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	4	time	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	5	at_updated	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	6	price	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	7	dec_not_confirmed	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	8	Payment_Method	varchar(400)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	9	payment_Status	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	10	bottype	varchar(300)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	11	message_id	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	12	id_invoice	varchar(1000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	13	source	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	14	card_photo_file_id	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	15	card_last4	varchar(4)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	16	report_chat_id	varchar(50)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	17	report_message_id	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	18	report_thread_id	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	19	private_receipt_targets	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	20	direct_payment_done	tinyint(1)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	21	charge_bonus	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	22	discount_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	23	discount_amount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	24	price_before_discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	25	discount_consumed	varchar(1)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	26	crypto_currency	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	27	crypto_verification_mode	varchar(10)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	28	crypto_network	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	29	crypto_amount	decimal(30,9)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	30	crypto_wallet_to	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	31	crypto_tx_hash	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	32	crypto_hash_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	33	crypto_check_count	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	34	crypto_last_error	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	35	crypto_sender_address	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	36	crypto_iranian_mode	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	37	crypto_rate_irt	decimal(20,4)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	38	tracking_code	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	39	tronado_payment_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	40	tonpay_invoice_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	41	tonpay_invoice_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	42	tonpay_web_invoice_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	43	tonpay_last_checked_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	44	tonpay_gateway_mode	varchar(10)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	45	tonpay_final_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	46	tonpay_card_number	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	47	tonpay_card_name	varchar(120)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	48	tonpay_remote_status	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	49	tonpay_created_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	50	tonpay_receipt_available_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	51	tonpay_receipt_submitted_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	52	tonpay_review_deadline_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	53	tonpay_local_state	varchar(24)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	54	tonpay_card_changed_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	55	tonpay_change_card_exhausted	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	56	tonpay_show_change_card	tinyint(1)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	57	tonpay_change_card_cooldown_seconds	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	58	tonpay_remaining_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	59	tonpay_remaining_invoice_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	60	tonpay_remaining_card_number	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	61	tonpay_remaining_card_holder	varchar(120)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	62	tonpay_remaining_receipt_received	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	63	tonpay_remaining_receipt_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	64	tonpay_refund_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	65	tonpay_refund_pending	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	66	tonpay_refund_card_submitted_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	67	rialit_token	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	68	rialit_status	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	69	rialit_payer_id	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	70	rialit_payer_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	71	rialit_payer_fee	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	72	rialit_created_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	73	rialit_last_checked_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	74	rialit_local_state	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	75	rialit_abandoned_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	76	rialit_paid_at	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	77	rialit_reference	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	78	tetraminator_pay_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	79	tetraminator_callback_token	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	80	tetraminator_payment_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	81	tetraminator_status	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	82	tetraminator_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	83	tetraminator_created_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	84	tetraminator_last_checked_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	85	tetraminator_webhook_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	86	tetraminator_confirmed_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	87	tetraminator_local_state	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	88	tetraminator_abandoned_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	89	cubepay_authority	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	90	cubepay_payment_link	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	91	cubepay_method	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	92	blupal_invoice_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	93	blupal_payment_link	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	94	atlaspay_order_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	95	atlaspay_tracking_code	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	96	atlaspay_payment_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	97	atlaspay_receipt_url	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	98	atlaspay_gateway_mode	varchar(10)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	99	atlaspay_total_amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	100	atlaspay_card_number	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	101	atlaspay_card_name	varchar(120)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	102	atlaspay_bank_name	varchar(80)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	103	atlaspay_remote_status	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	104	atlaspay_created_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	105	atlaspay_deadline_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	106	atlaspay_local_state	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	107	atlaspay_last_checked_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	108	atlaspay_actual_received	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	109	atlaspay_manual_delivery	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	Payment_report	110	payment_processing_version	tinyint(4)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	111	tronado_tron_amount	decimal(24,8)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	112	tronado_wage_pct	smallint(6)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	113	tronado_estimated_toman	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	114	tronado_token	varchar(80)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	115	tronado_created_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	116	tronado_local_state	varchar(24)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	117	tronado_last_checked_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	118	tronado_review_reason	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	Payment_report	119	tronado_paid_toman	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	Payment_report	120	stars_amount	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	PublicLog_Queue	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	PublicLog_Queue	2	chat_id	varchar(600)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	PublicLog_Queue	3	text	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	PublicLog_Queue	4	reply_markup	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	PublicLog_Queue	5	attempts	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	PublicLog_Queue	6	created_at	timestamp	NO	49b02e6b0f5975f3	-	-
+COLUMN	PublicLog_Queue	7	sent_at	timestamp	YES	fb329000228cc5a2	-	-
+COLUMN	Requestagent	1	id	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Requestagent	2	username	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Requestagent	3	time	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Requestagent	4	Description	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Requestagent	5	status	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	Requestagent	6	type	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin	1	id_admin	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin	2	username	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin	3	password	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin	4	password_hash	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin	5	iplogin	varchar(1000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin	6	rule	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin	7	last_ticket_seen	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	admin	8	ad_modal_hidden_until	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	admin_login_attempt	1	client_key	char(64)	NO	<none>	utf8mb4_bin	-
+COLUMN	admin_login_attempt	2	window_started	int(10) unsigned	NO	<none>	-	-
+COLUMN	admin_login_attempt	3	attempts	smallint(5) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	1	id	char(16)	NO	<none>	ascii_bin	-
+COLUMN	admin_manual_sale	2	admin_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	3	customer_id	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	4	panel_code	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	5	panel_name	varchar(300)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	6	username	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	7	gigabytes	int(10) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	8	days	smallint(5) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	9	amount	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	10	ip_limit	smallint(5) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	11	state	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	12	created_at	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale	13	delivery_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	admin_manual_sale	14	paid_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	admin_manual_sale	15	payment_revision	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	admin_manual_sale	16	subscription_id	char(16)	YES	fb329000228cc5a2	ascii_bin	-
+COLUMN	admin_manual_sale	17	order_kind	varchar(8)	NO	0af36efb3096a040	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale	18	paid_requested	tinyint(4)	NO	5feceb66ffc86f38	-	-
+COLUMN	admin_manual_sale	19	evidence	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale_payment	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	admin_manual_sale_payment	2	sale_id	char(16)	NO	<none>	ascii_bin	-
+COLUMN	admin_manual_sale_payment	3	revision	int(10) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_payment	4	actor_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale_payment	5	occurred_at	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_payment	6	action	varchar(12)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale_payment	7	amount	bigint(20)	NO	<none>	-	-
+COLUMN	admin_manual_sale_payment	8	reason	varchar(250)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale_price	1	sale_id	char(16)	NO	<none>	ascii_bin	-
+COLUMN	admin_manual_sale_price	2	revision	int(10) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_price	3	actor_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_sale_price	4	occurred_at	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_price	5	old_amount	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_price	6	new_amount	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_manual_sale_price	7	reason	varchar(250)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	1	id	char(16)	NO	<none>	ascii_bin	-
+COLUMN	admin_manual_subscription	2	panel_code	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	3	panel_name	varchar(300)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	4	username	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	5	source_invoice	varchar(200)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	admin_manual_subscription	6	link	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	7	link_hash	char(64)	YES	fb329000228cc5a2	ascii_bin	-
+COLUMN	admin_manual_subscription	8	identity_hash	char(64)	YES	fb329000228cc5a2	ascii_bin	-
+COLUMN	admin_manual_subscription	9	provider_id	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	10	snapshot	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	admin_manual_subscription	11	created_at	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	admin_subscription_notes	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	admin_subscription_notes	2	invoice_id	varbinary(800)	NO	<none>	-	-
+COLUMN	admin_subscription_notes	3	owner_id	varbinary(800)	NO	<none>	-	-
+COLUMN	admin_subscription_notes	4	actor_id	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_subscription_notes	5	request_id	char(32)	NO	<none>	ascii_bin	-
+COLUMN	admin_subscription_notes	6	body	varchar(800)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	admin_subscription_notes	7	followup	tinyint(3) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	admin_subscription_notes	8	created_at	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	affiliate_referral_claims	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	affiliate_referral_claims	2	reagent	varchar(30)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	affiliate_referral_claims	3	invitee_id	varchar(30)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	affiliate_referral_claims	4	claim_type	varchar(50)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	affiliate_referral_claims	5	claim_date	date	NO	<none>	-	-
+COLUMN	affiliate_referral_claims	6	time	varchar(50)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	affiliates	1	description	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	2	status_commission	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	3	Discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	4	price_Discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	5	porsant_one_buy	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	6	id_media	varchar(300)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	7	banner_text	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	8	require_phone_verified	varchar(50)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	affiliates	9	min_account_age_hours	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	affiliates	10	daily_referral_cap	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	affiliates	11	monthly_referral_cap	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	affiliates	12	menu_keyboard_mode	varchar(50)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	app	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	app	2	name	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	app	3	link	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	auto_file_delivery	2	id_invoice	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery	3	file_key	char(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery	4	status	varchar(16)	NO	8ee407cbf1f8e013	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery	5	detail	varchar(500)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery	6	attempts	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	auto_file_delivery	7	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	auto_file_delivery	8	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	auto_file_delivery_queue	1	id_invoice	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery_queue	2	id_user	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery_queue	3	status	varchar(16)	NO	242c560934b63bb6	utf8mb4_unicode_ci	-
+COLUMN	auto_file_delivery_queue	4	attempts	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	auto_file_delivery_queue	5	next_attempt_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	auto_file_delivery_queue	6	blocked_until	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	botsaz	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	botsaz	2	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	botsaz	3	bot_token	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	botsaz	4	admin_ids	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	botsaz	5	username	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	botsaz	6	setting	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	botsaz	7	hide_panel	longtext	NO	<none>	utf8mb4_bin	-
+COLUMN	botsaz	8	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	cancel_service	2	id_user	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	3	username	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	4	description	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	5	status	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	6	id_invoice	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	7	resolved_at	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	8	refund_amount	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	cancel_service	9	panel_user_id	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	10	notified_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	cancel_service	11	requested_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	cancel_service	12	request_kind	varchar(12)	NO	60f29d1416dec13f	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	13	decided_by	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	cancel_service	14	decision_reason	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_number	1	id	int(11)	NO	<none>	-	auto_increment
+COLUMN	card_number	2	cardnumber	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_number	3	namecard	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_number	4	is_active	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	card_number	5	is_visible	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	card_number	6	created_at	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	card_sms_amount	1	scope	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_amount	2	payable_rial	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	card_sms_amount	3	id_order	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_amount	4	reserved_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_amount	5	reusable_after	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	card_sms_audit	2	id_order	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_audit	3	deposit_id	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	4	actor	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_audit	5	action	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_audit	6	principal_toman	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	7	fee_toman	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	8	expected_rial	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	9	received_rial	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	10	credit_toman	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_audit	11	outcome	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_audit	12	reason	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_audit	13	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_deposit	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	card_sms_deposit	2	event_id	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	3	fingerprint	char(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	4	is_test	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	card_sms_deposit	5	is_deposit	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	card_sms_deposit	6	amount_raw	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	7	unit	varchar(16)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	8	amount_rial	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_deposit	9	sender	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	10	bank	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	11	code	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	12	body	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	13	device	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	14	attempt	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_deposit	15	received_at_raw	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	16	received_at_ms	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_deposit	17	stored_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_deposit	18	state	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	19	id_order	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	20	note	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	21	reviewed_by	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_deposit	22	reviewed_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_deposit	23	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_deposit	24	payload	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	card_sms_payment	2	id_order	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	3	id_user	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	4	scope	varchar(32)	NO	53fe06f74f6e5e78	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	5	principal_toman	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	6	fee_toman	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	7	payable_toman	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	8	payable_rial	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	9	lifetime_sec	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	10	receipt_delay_sec	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	11	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	12	receipt_after	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	13	expires_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_sms_payment	14	state	varchar(20)	NO	9e4608972b92f507	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	15	deposit_id	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_payment	16	received_rial	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_payment	17	resolution	varchar(30)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	18	resolved_by	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	19	resolved_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	card_sms_payment	20	resolution_note	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	card_sms_payment	21	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	card_whitelist	1	id	int(11)	NO	<none>	-	auto_increment
+COLUMN	card_whitelist	2	card_id	int(11)	NO	<none>	-	-
+COLUMN	card_whitelist	3	user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	card_whitelist	4	created_at	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	category	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	category	2	remark	varchar(500)	NO	<none>	utf8mb4_bin	-
+COLUMN	category	3	position	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	channels	1	id	int(11) unsigned	NO	<none>	-	auto_increment
+COLUMN	channels	2	remark	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	channels	3	linkjoin	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	channels	4	link	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	checkout_order	2	checkout_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	3	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	4	operation	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	5	op_key	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	6	target	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	7	final_price	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	checkout_order	8	wallet_choice	varchar(10)	NO	242c560934b63bb6	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	9	wallet_amount	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	checkout_order	10	external_amount	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	checkout_order	11	status	varchar(20)	NO	6e1882bc1779cd43	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	12	reservation_state	varchar(10)	NO	5dc808cc885eaa96	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	13	reservation_expires_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	checkout_order	14	wallet_state	varchar(10)	NO	5dc808cc885eaa96	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	15	resolution	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	16	settle_order_id	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	17	payment_order_id	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	18	payment_method	varchar(60)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	19	fulfillment_state	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	20	source	varchar(10)	NO	eaf8c2188bb23d71	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	21	meta	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	checkout_order	22	expires_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	checkout_order	23	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	checkout_order	24	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	config_file_rule	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	config_file_rule	2	panel_ref	varchar(191)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	3	panel_code	varchar(100)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	4	panel_name	varchar(191)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	5	panel_type	varchar(50)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	6	source	varchar(32)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	7	source_service	varchar(191)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	8	match_key	varchar(191)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	9	match_label	varchar(255)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	10	match_basis	varchar(20)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	11	file_ext	varchar(20)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	12	custom_filename	varchar(191)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	13	custom_caption	varchar(1024)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	config_file_rule	14	is_enabled	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	config_file_rule	15	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	config_file_rule	16	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	cron_runtime_state	1	job_key	varchar(255)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	cron_runtime_state	2	last_run	bigint(20) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	cron_runtime_state	3	unit	varchar(20)	NO	73efc1f84e168a0b	utf8mb4_unicode_ci	-
+COLUMN	cron_runtime_state	4	value	int(10) unsigned	NO	6b86b273ff34fce1	-	-
+COLUMN	cron_runtime_state	5	enabled	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	cron_runtime_state	6	created_at	timestamp	YES	49b02e6b0f5975f3	-	-
+COLUMN	cron_runtime_state	7	updated_at	timestamp	YES	49b02e6b0f5975f3	-	on update current_timestamp()
+COLUMN	crypto_sender_locks	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	crypto_sender_locks	2	sender_address	varchar(255)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_sender_locks	3	currency	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_sender_locks	4	telegram_user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_sender_locks	5	first_seen_at	timestamp	YES	49b02e6b0f5975f3	-	-
+COLUMN	crypto_sender_locks	6	last_used_at	timestamp	YES	fb329000228cc5a2	-	-
+COLUMN	crypto_sender_locks	7	use_count	int(10) unsigned	NO	6b86b273ff34fce1	-	-
+COLUMN	crypto_verified_hashes	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	crypto_verified_hashes	2	tx_hash	varchar(255)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	3	currency	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	4	network	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	5	wallet_to	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	6	sender_address	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	7	amount_coin	decimal(30,9)	YES	fb329000228cc5a2	-	-
+COLUMN	crypto_verified_hashes	8	amount_irr	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	crypto_verified_hashes	9	order_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	10	user_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	crypto_verified_hashes	11	verified_at	timestamp	YES	49b02e6b0f5975f3	-	-
+COLUMN	crypto_verified_hashes	12	verification_source	varchar(40)	NO	5309d837b1f44298	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	crypto_wallets	2	currency	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	3	network	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	4	wallet_address	varchar(255)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	5	label	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	6	enabled	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	crypto_wallets	7	min_irt	bigint(20)	NO	876c9b16254e157d	-	-
+COLUMN	crypto_wallets	8	max_irt	bigint(20)	NO	e59bbea6227c578f	-	-
+COLUMN	crypto_wallets	9	cashback_percent	decimal(6,2)	NO	561b2814d3c09e62	-	-
+COLUMN	crypto_wallets	10	rate_irt_override	decimal(20,4)	YES	fb329000228cc5a2	-	-
+COLUMN	crypto_wallets	11	wallet_memo	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	12	verification_mode	enum('automated','manual')	NO	8839cc18adf46cdc	utf8mb4_unicode_ci	-
+COLUMN	crypto_wallets	13	created_at	timestamp	YES	49b02e6b0f5975f3	-	-
+COLUMN	crypto_wallets	14	updated_at	timestamp	YES	49b02e6b0f5975f3	-	on update current_timestamp()
+COLUMN	departman	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	departman	2	idsupport	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	departman	3	name_departman	varchar(600)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	fx_activity	2	user_id	varchar(200)	NO	<none>	utf8mb4_bin	-
+COLUMN	fx_activity	3	related_user_id	varchar(200)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	fx_activity	4	invoice_id	varchar(200)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	fx_activity	5	occurred_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	fx_activity	6	kind	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	7	state	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	8	actor_kind	varchar(12)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	9	actor_id	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	10	channel	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	11	source_table	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	12	source_id	varchar(200)	NO	<none>	utf8mb4_bin	-
+COLUMN	fx_activity	13	phase	char(1)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	14	amount	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	fx_activity	15	details	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_activity	16	baseline	tinyint(4)	YES	fb329000228cc5a2	-	-
+COLUMN	fx_activity	17	subject_checked	tinyint(4)	NO	5feceb66ffc86f38	-	-
+COLUMN	fx_activity	18	subject_invoice	varchar(200)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	fx_activity	19	subject_context	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_price_quote	1	user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_price_quote	2	context	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_price_quote	3	amount	bigint(20)	NO	<none>	-	-
+COLUMN	fx_price_quote	4	meta	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_price_quote	5	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	fx_price_quote	6	expires_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	fx_rate_cache	1	pair	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_rate_cache	2	rate	decimal(18,4)	NO	<none>	-	-
+COLUMN	fx_rate_cache	3	previous_rate	decimal(18,4)	YES	fb329000228cc5a2	-	-
+COLUMN	fx_rate_cache	4	pending_rate	decimal(18,4)	YES	fb329000228cc5a2	-	-
+COLUMN	fx_rate_cache	5	pending_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	fx_rate_cache	6	source	varchar(50)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	fx_rate_cache	7	fetched_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	fx_rate_cache	8	status	varchar(20)	NO	ec0e9274a6805030	utf8mb4_unicode_ci	-
+COLUMN	fx_rate_cache	9	last_error	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_rate_cache	10	last_event	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	fx_rate_cache	11	stale_notified_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	fx_rate_cache	12	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	help	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	help	2	name_os	varchar(500)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	help	3	Media_os	varchar(5000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	help	4	type_Media_os	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	help	5	category	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	help	6	Description_os	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	help	7	app_title	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	help	8	app_link	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	1	id_invoice	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	invoice	2	id_user	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	3	username	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	4	Service_location	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	5	time_sell	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	6	name_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	7	price_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	8	Volume	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	9	Volume_unit	varchar(10)	NO	8d3ff4c74a38dece	utf8mb4_unicode_ci	-
+COLUMN	invoice	10	Service_time	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	11	uuid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	12	note	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	13	user_info	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	14	bottype	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	15	refral	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	16	time_cron	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	17	notifctions	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	invoice	18	Status	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	19	ip_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	invoice	20	hwid_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	invoice	21	ip_last_seen	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	22	symbolic_limit_enabled	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	invoice	23	symbolic_limit_users	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	invoice	24	invalidated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	invoice	25	discount_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	26	discount_amount	varchar(200)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	invoice	27	price_before_discount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	28	source_panel_code	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice	29	inboundid	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	1	id_invoice	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	2	id_user	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	3	time_sell	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	4	settled_at	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	invoice_sales_history	5	name_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	6	price_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	7	discount_amount	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	8	discount_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	invoice_sales_history	9	cleaned_up	tinyint(4)	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_configs	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	jovadpanel_configs	2	code_panel	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	3	name_panel	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	4	username	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	5	id_invoice	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	6	remote_id	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	7	label	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	8	sub_url	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	9	proto	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	10	status	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	11	renewal_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_configs	12	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_configs	13	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_orders	1	id_invoice	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	2	code_panel	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	3	username	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	4	kind	varchar(16)	NO	b30e98b1d9319fe0	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	5	devices	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_orders	6	days	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_orders	7	channels	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	8	channel_source	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	jovadpanel_orders	9	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	jovadpanel_orders	10	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	logs_api	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	logs_api	2	header	longtext	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	logs_api	3	data	longtext	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	logs_api	4	ip	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	logs_api	5	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	logs_api	6	actions	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	manualsell	2	codepanel	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	3	codeproduct	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	4	namerecord	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	5	username	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	manualsell	6	contentrecord	longtext	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	7	status	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	manualsell	8	file_ext	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	manualsell	9	sub_link	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	manualsell	10	group_id	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	manualsell	11	group_size	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	marzban_panel	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	marzban_panel	2	position	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	marzban_panel	3	code_panel	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	4	name_panel	varchar(255)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	marzban_panel	5	status	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	6	url_panel	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	7	username_panel	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	8	password_panel	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	9	api_key	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	10	pasarguard_auth_mode	varchar(20)	NO	00cc8ae2be1ccf60	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	11	xui_api_token	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	12	xui_api_mode	varchar(20)	NO	eab5403434b5a51b	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	13	xui_monitor_state	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	14	ip_limit_guard	varchar(20)	YES	ccc802aca93c029c	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	15	agent	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	16	sublink	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	17	config	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	18	auto_file	varchar(20)	YES	3f57bf8004c77448	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	19	MethodUsername	varchar(700)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	20	TestAccount	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	21	limit_panel	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	22	namecustom	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	23	Methodextend	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	24	conecton	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	25	linksubx	varchar(1000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	26	inboundid	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	27	type	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	28	inboundstatus	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	29	hosts	longtext	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	marzban_panel	30	inbound_deactive	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	31	time_usertest	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	32	val_usertest	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	33	secret_code	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	34	priceChangeloc	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	35	priceextravolume	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	36	pricecustomvolume	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	37	pricecustomtime	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	38	custom_duration_pricing	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	39	priceextratime	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	40	mainvolume	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	41	maxvolume	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	42	maintime	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	43	maxtime	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	44	status_extend	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	45	datelogin	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	46	proxies	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	47	inbounds	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	48	subvip	varchar(60)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	49	changeloc	varchar(60)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	50	on_hold_test	varchar(60)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	51	version_panel	varchar(60)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	52	customvolume	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	53	hide_user	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	54	guard_service_ids	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	55	guard_note	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	56	guard_auto_delete_days	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	marzban_panel	57	guard_auto_renewals	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	58	remna_api_token	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	59	remna_squad	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	60	shop_features	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	61	remna_revoke	varchar(20)	YES	7e45301c5aaeabb8	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	62	remna_server_picker	varchar(20)	YES	7e45301c5aaeabb8	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	63	remna_usage_btn	varchar(20)	YES	03dd009bddebd9b6	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	64	rebecca_service_id	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	65	guard_version	varchar(10)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	66	test_settings	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	67	jovad_devices	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	68	jovad_channels	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	69	fx_pricing_config	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	70	reservation_settings	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	71	national_net_status	varchar(50)	NO	4e8e66efdffccddb	utf8mb4_unicode_ci	-
+COLUMN	marzban_panel	72	stock_source_panel	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	miniapp_session	1	token_hash	binary(32)	NO	<none>	-	-
+COLUMN	miniapp_session	2	user_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	miniapp_session	3	expires_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	nm_config_stock	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	nm_config_stock	2	shelf_id	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	nm_config_stock	3	codepanel	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	4	codeproduct	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	5	tier	varchar(32)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	6	format	varchar(32)	NO	e9b597716fc234a8	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	7	content	mediumtext	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	8	sub_link	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	9	status	enum('active','reserved','delivered','disabled')	NO	880684c199f7f20d	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	10	assigned_user	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	11	assigned_invoice	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	12	assigned_mode	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock	13	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_config_stock	14	reserved_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	nm_config_stock	15	delivered_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	nm_config_stock_log	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	nm_config_stock_log	2	stock_id	bigint(20) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	nm_config_stock_log	3	id_user	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock_log	4	id_invoice	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock_log	5	action	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock_log	6	payload	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_config_stock_log	7	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_product_map	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	nm_stock_product_map	2	source_codepanel	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	3	stock_codepanel	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	4	codeproduct	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	5	category	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	6	category_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	7	category_name	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	8	volume_gb	decimal(10,2)	NO	561b2814d3c09e62	-	-
+COLUMN	nm_stock_product_map	9	service_days	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_product_map	10	price	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_product_map	11	status	enum('active','disabled')	NO	880684c199f7f20d	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_product_map	12	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_product_map	13	updated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	nm_stock_shelves	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	nm_stock_shelves	2	name	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	3	source_codepanel	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	4	stock_codepanel	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	5	category_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	6	category_name	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	7	codeproduct	varchar(191)	NO	ba3c74458aae9d95	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	8	product_name	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	9	volume_gb	decimal(10,2)	NO	561b2814d3c09e62	-	-
+COLUMN	nm_stock_shelves	10	service_days	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_shelves	11	price	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_shelves	12	status	enum('active','disabled')	NO	880684c199f7f20d	utf8mb4_unicode_ci	-
+COLUMN	nm_stock_shelves	13	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	nm_stock_shelves	14	updated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	notification	1	id	int(11) unsigned	NO	<none>	-	auto_increment
+COLUMN	notification	2	message	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	notification	3	duration_hours	tinyint(3) unsigned	NO	<none>	-	-
+COLUMN	notification	4	created_at	int(11)	NO	<none>	-	-
+COLUMN	notification	5	expires_at	int(11)	NO	<none>	-	-
+COLUMN	order_discount_log	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	order_discount_log	2	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	3	id_invoice	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	4	code	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	5	kind	varchar(20)	NO	ebe3ecc771279d33	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	6	value_type	varchar(10)	NO	438dc5f6f28a6b04	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	7	value_raw	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	8	price_before	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	order_discount_log	9	discount_amount	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	order_discount_log	10	price_after	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	order_discount_log	11	section	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	order_discount_log	12	created_at	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	panel_health	1	panel_code	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	panel_health	2	checked_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	panel_health	3	successful_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	panel_health	4	reachable	tinyint(3) unsigned	NO	<none>	-	-
+COLUMN	payment_fulfillment	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	payment_fulfillment	2	id_order	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	3	payment_report_id	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	payment_fulfillment	4	operation_type	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	5	state	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	6	processing_token	char(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	7	lease_expires_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	payment_fulfillment	8	attempt_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	payment_fulfillment	9	before_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	10	target_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	11	result_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	12	last_error	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	payment_fulfillment	13	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	payment_fulfillment	14	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	payment_fulfillment	15	completed_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	pinned_messages	1	id	int(11) unsigned	NO	<none>	-	auto_increment
+COLUMN	pinned_messages	2	chat_id	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	pinned_messages	3	message_id	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	pinned_messages	4	unpin_at	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	pinned_messages	5	created_at	int(11)	NO	<none>	-	-
+COLUMN	premium_emojis	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	premium_emojis	2	emoji	varchar(50)	NO	<none>	utf8mb4_bin	-
+COLUMN	premium_emojis	3	custom_emoji_id	varchar(100)	NO	<none>	utf8mb4_bin	-
+COLUMN	premium_emojis	4	label	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	premium_emojis	5	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	premium_emojis	6	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	processed_updates	1	update_id	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	processed_updates	2	processed_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	product	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	product	2	code_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	3	name_product	varchar(255)	YES	fb329000228cc5a2	utf8mb4_bin	-
+COLUMN	product	4	price_product	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	5	role_prices	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	6	Volume_constraint	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	7	Location	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	8	Service_time	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	9	agent	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	10	note	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	11	data_limit_reset	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	12	one_buy_status	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	product	13	inbounds	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	14	proxies	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	15	category	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	product	16	position	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	product	17	hide_panel	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	product	18	ip_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	product	19	hwid_limit	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	product	20	symbolic_limit_enabled	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	product	21	symbolic_limit_users	varchar(20)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	1	id	int(11) unsigned	NO	<none>	-	auto_increment
+COLUMN	queued_renewal	2	id_user	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	3	username	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	4	name_panel	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	5	code_panel	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	6	code_product	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	7	new_limit_gb	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	8	time_day	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	9	price	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	10	id_invoice	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	11	status	varchar(200)	NO	242c560934b63bb6	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	12	bottype	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	13	created_at	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	14	applied_at	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	15	output	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	16	service_key	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	17	active_key	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	18	trigger_type	varchar(20)	NO	a7e3b2f774cb096f	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	19	conditions	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	20	trigger_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	queued_renewal	21	policy	varchar(40)	NO	8d9f146dff5f67e1	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	22	reset_usage	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	queued_renewal	23	payment_ref	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	24	fulfillment	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	25	processing_token	char(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	26	lease_expires_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	queued_renewal	27	attempt_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	queued_renewal	28	next_attempt_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	queued_renewal	29	last_error	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	30	stage	varchar(30)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	31	before_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	32	target_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	33	result_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	34	notified_state	varchar(80)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	queued_renewal	35	legacy	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	queued_renewal	36	updated_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	reagent_report	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	reagent_report	2	user_id	bigint(20)	NO	<none>	-	-
+COLUMN	reagent_report	3	get_gift	tinyint(1)	NO	<none>	-	-
+COLUMN	reagent_report	4	time	varchar(50)	NO	<none>	utf8mb4_bin	-
+COLUMN	reagent_report	5	reagent	varchar(30)	NO	<none>	utf8mb4_bin	-
+COLUMN	remnawave_nodes_cache	1	name_panel	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	remnawave_nodes_cache	2	cache_json	longtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_nodes_cache	3	ts	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	remnawave_users	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	remnawave_users	2	id_user	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	3	id_order	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	4	username	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	5	name_panel	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	6	panel_uuid	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	7	short_uuid	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	8	subscription_url	varchar(2000)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	9	id_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	10	status	varchar(100)	YES	880684c199f7f20d	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	11	created_at	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	12	remna_tier	varchar(40)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	remnawave_users	13	panel_user_id	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_lock	1	service_key	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_lock	2	owner	varchar(128)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_lock	3	lease_expires_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	renewal_lock	4	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	renewal_operation	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	renewal_operation	2	op_id	varchar(128)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	3	source	varchar(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	4	ref	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	5	service_key	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	6	username	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	7	name_panel	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	8	id_invoice	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	9	method	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	10	policy	varchar(40)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	11	state	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	12	stage	varchar(30)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	13	attempt_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	renewal_operation	14	next_attempt_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	renewal_operation	15	before_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	16	target_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	17	result_state	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	18	last_error	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	19	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	renewal_operation	20	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	renewal_operation	21	finalize_context	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	22	finalize_state	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	23	finalize_attempts	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	renewal_operation	24	finalize_next	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	renewal_operation	25	finalize_error	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	26	finalized_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	renewal_operation	27	notify_state	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	28	notify_attempts	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	renewal_operation	29	notify_next	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	renewal_operation	30	notify_claimed_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	renewal_operation	31	notify_token	char(16)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	renewal_operation	32	notify_error	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	rialit_webhook_event	2	event_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	3	event_type	varchar(40)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	4	token	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	5	order_id	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	6	payload	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	7	state	varchar(20)	NO	242c560934b63bb6	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	8	attempts	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	rialit_webhook_event	9	next_attempt_at	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	rialit_webhook_event	10	last_error	varchar(255)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	rialit_webhook_event	11	received_at	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	rialit_webhook_event	12	processed_at	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	sale_ledger	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	sale_ledger	2	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	3	id_invoice	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	4	Service_location	varchar(300)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	5	kind	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	6	name_product	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	7	amount	bigint(20)	NO	5feceb66ffc86f38	-	-
+COLUMN	sale_ledger	8	source	varchar(10)	NO	eaf8c2188bb23d71	utf8mb4_unicode_ci	-
+COLUMN	sale_ledger	9	created_at	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	section_media	1	section_id	varchar(32)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	section_media	2	media_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	section_media	3	media_type	varchar(32)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	section_media	4	media_file_id	varchar(512)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	section_media	5	media_text	varchar(255)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	section_media	6	media_entities	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	service_other	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	service_other	2	id_user	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	3	username	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	4	value	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	5	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	6	price	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	7	type	varchar(1000)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	8	status	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	9	output	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	service_other	10	recheck_after	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	setting	1	Bot_Status	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	2	roll_Status	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	3	get_number	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	4	iran_number	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	5	NotUser	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	6	Channel_Report	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	7	PublicLog_Channel	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	8	PublicLog_Status	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	9	PublicLog_NewSub	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	10	PublicLog_Renewal	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	11	PublicLog_VolumeTopup	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	12	PublicLog_TimeExtra	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	13	PublicLog_WalletDeposit	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	14	limit_usertest_all	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	15	affiliatesstatus	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	16	affiliatespercentage	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	17	removedayc	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	18	showcard	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	19	numbercount	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	20	statusnewuser	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	21	statusagentrequest	varchar(600)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	22	statuscategory	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	23	statusterffh	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	24	volumewarn	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	25	inlinebtnmain	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	26	auto_remove_reply_keyboard	varchar(20)	YES	03dd009bddebd9b6	utf8mb4_unicode_ci	-
+COLUMN	setting	27	user_rich_buttons_enabled	varchar(20)	YES	7e45301c5aaeabb8	utf8mb4_unicode_ci	-
+COLUMN	setting	28	user_rich_sections	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	29	verifystart	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	30	id_support	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	31	statusnamecustom	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	32	statuscategorygenral	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	33	statussupportpv	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	34	agentreqprice	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	35	bulkbuy	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	36	on_hold_day	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	37	cronvolumere	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	38	verifybucodeuser	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	39	scorestatus	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	40	Lottery_prize	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	41	wheelـluck	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	42	wheelـluck_price	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	43	btn_status_extned	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	44	daywarn	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	45	categoryhelp	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	46	linkappstatus	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	47	iplogin	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	48	wheelagent	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	49	Lotteryagent	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	50	languageen	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	51	languageru	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	52	statusfirstwheel	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	53	statuslimitchangeloc	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	54	Debtsettlement	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	55	Dice	varchar(45)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	56	keyboardmain	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	setting	57	statusnoteforf	varchar(45)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	setting	58	statuscopycart	varchar(45)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	setting	59	timeauto_not_verify	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	setting	60	status_keyboard_config	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	61	cron_status	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	setting	62	limitnumber	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	63	auth_scope	varchar(20)	YES	b9e2cc2aa6a53c2f	utf8mb4_unicode_ci	-
+COLUMN	setting	64	antispam_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	65	antispam_msg_count	varchar(20)	YES	f77973a31f650aba	utf8mb4_unicode_ci	-
+COLUMN	setting	66	antispam_seconds	varchar(20)	YES	f55066853cd2d887	utf8mb4_unicode_ci	-
+COLUMN	setting	67	antispam_mute_seconds	varchar(20)	YES	f77973a31f650aba	utf8mb4_unicode_ci	-
+COLUMN	setting	68	proxy_telegram_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	69	proxy_telegram_url	varchar(500)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	70	proxy_panel_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	71	proxy_panel_url	varchar(500)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	72	premium_emoji_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	73	keyboard_styles_all	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	74	webhook_secret_token	varchar(64)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	75	forced_miniapp_mode	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	76	miniapp_ticket_mode	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	77	card_verify_status	varchar(20)	YES	987d478a85196a83	utf8mb4_unicode_ci	-
+COLUMN	setting	78	card_verify_scope	varchar(20)	YES	b9e2cc2aa6a53c2f	utf8mb4_unicode_ci	-
+COLUMN	setting	79	card_verify_min_amount	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	80	receipt_topic_reporting	varchar(20)	YES	9a7622b24ae73586	utf8mb4_unicode_ci	-
+COLUMN	setting	81	subscription_link_button	varchar(20)	YES	9a7622b24ae73586	utf8mb4_unicode_ci	-
+COLUMN	setting	82	redis_enabled	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	83	banner_start_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	84	banner_start_file_id	varchar(255)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	85	banner_cart_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	86	banner_cart_file_id	varchar(255)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	87	banner_buy_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	88	banner_buy_file_id	varchar(255)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	89	start_media_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	setting	90	start_media_type	varchar(32)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	91	start_media_file_id	varchar(512)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	92	start_media_text	varchar(255)	YES	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	setting	93	start_media_entities	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	94	account_keyboard_layout	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	setting	95	config_file_custom_status	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	shopSetting	1	Namevalue	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	shopSetting	2	value	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	support_message	2	Tracking	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	3	idsupport	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	4	iduser	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	5	name_departman	varchar(600)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	6	text	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	7	result	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	8	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	9	status	enum('Answered','Pending','Unseen','Customerresponse','close')	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message	10	seen_by_user	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	support_message	11	seen_by_admin	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	support_message	12	reply_to_id	int(6) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	support_message_reaction	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	support_message_reaction	2	message_id	int(6) unsigned	NO	<none>	-	-
+COLUMN	support_message_reaction	3	actor	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message_reaction	4	actor_id	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message_reaction	5	emoji	varchar(20)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	support_message_reaction	6	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	test_account_reservation	2	user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	3	code_panel	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	4	quota_mode	varchar(16)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	5	quota_generation	int(10) unsigned	NO	6b86b273ff34fce1	-	-
+COLUMN	test_account_reservation	6	usage_counted	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_reservation	7	state	varchar(16)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	8	id_invoice	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	9	username	varchar(200)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	10	source	varchar(16)	NO	eaf8c2188bb23d71	utf8mb4_unicode_ci	-
+COLUMN	test_account_reservation	11	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_reservation	12	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_usage	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	test_account_usage	2	user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_usage	3	code_panel	varchar(100)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_usage	4	used_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_usage	5	quota_generation	int(10) unsigned	NO	6b86b273ff34fce1	-	-
+COLUMN	test_account_usage	6	created_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_usage	7	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_user_override	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	test_account_user_override	2	user_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	test_account_user_override	3	remaining_limit	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_user_override	4	active	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_user_override	5	revision	int(10) unsigned	NO	6b86b273ff34fce1	-	-
+COLUMN	test_account_user_override	6	updated_at	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	test_account_user_override	7	updated_by	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	textbot	1	id_text	varchar(600)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot	2	text	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_item	1	session_id	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_item	2	id_text	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_item	3	perm_exists	tinyint(1)	NO	6b86b273ff34fce1	-	-
+COLUMN	textbot_temp_item	4	perm_text	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_item	5	applied_hash	char(40)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_revision	1	session_id	bigint(20) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_revision	2	rev_no	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_revision	3	admin	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_revision	4	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_revision	5	key_count	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	textbot_temp_revision	6	overlay	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_session	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	textbot_temp_session	2	slot	tinyint(3) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	textbot_temp_session	3	status	varchar(16)	NO	880684c199f7f20d	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_session	4	admin	varchar(191)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_session	5	created_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_session	6	updated_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_session	7	expires_at	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_session	8	duration_seconds	int(10) unsigned	NO	<none>	-	-
+COLUMN	textbot_temp_session	9	current_rev	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	textbot_temp_session	10	max_rev	int(10) unsigned	NO	5feceb66ffc86f38	-	-
+COLUMN	textbot_temp_session	11	ended_at	int(10) unsigned	YES	fb329000228cc5a2	-	-
+COLUMN	textbot_temp_session	12	ended_by	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_session	13	end_reason	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	textbot_temp_session	14	end_note	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	topicid	1	report	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	topicid	2	idreport	text	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	tronado_dispute_event	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	tronado_dispute_event	2	dispute_id	bigint(20)	NO	<none>	-	-
+COLUMN	tronado_dispute_event	3	event_id	varchar(64)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	tronado_dispute_event	4	payment_id	varchar(128)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	tronado_dispute_event	5	outcome	varchar(32)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	tronado_dispute_event	6	payload	mediumtext	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	tronado_dispute_event	7	created_at	bigint(20)	NO	<none>	-	-
+COLUMN	ui_decor	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+COLUMN	ui_decor	2	id_user	bigint(20)	NO	<none>	-	-
+COLUMN	ui_decor	3	message_id	bigint(20)	NO	<none>	-	-
+COLUMN	ui_decor	4	kind	varchar(12)	NO	<none>	utf8mb4_uca1400_ai_ci	-
+COLUMN	ui_decor	5	screen	varchar(40)	NO	6f49cdbd80e1b95d	utf8mb4_uca1400_ai_ci	-
+COLUMN	ui_decor	6	created_at	int(11)	NO	<none>	-	-
+COLUMN	user	1	id	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	user	2	limit_usertest	int(11)	NO	6b86b273ff34fce1	-	-
+COLUMN	user	3	roll_Status	tinyint(1)	NO	5feceb66ffc86f38	-	-
+COLUMN	user	4	username	varchar(500)	NO	6f49cdbd80e1b95d	utf8mb4_unicode_ci	-
+COLUMN	user	5	Processing_value	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	6	Processing_value_one	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	7	Processing_value_tow	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	8	Processing_value_four	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	9	step	varchar(500)	NO	e7b3912adbf32905	utf8mb4_unicode_ci	-
+COLUMN	user	10	description_blocking	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	11	number	varchar(300)	NO	5dc808cc885eaa96	utf8mb4_unicode_ci	-
+COLUMN	user	12	Balance	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	user	13	User_Status	varchar(500)	NO	57f14656b00dff9c	utf8mb4_unicode_ci	-
+COLUMN	user	14	pagenumber	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	user	15	message_count	varchar(100)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	16	last_message_time	varchar(100)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	17	agent	varchar(100)	NO	ce924f3f107732a1	utf8mb4_unicode_ci	-
+COLUMN	user	18	affiliatescount	varchar(100)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	19	affiliates	varchar(100)	NO	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	20	namecustom	varchar(300)	NO	5dc808cc885eaa96	utf8mb4_unicode_ci	-
+COLUMN	user	21	number_username	varchar(300)	NO	fc9841ba9286655c	utf8mb4_unicode_ci	-
+COLUMN	user	22	register	varchar(100)	NO	5dc808cc885eaa96	utf8mb4_unicode_ci	-
+COLUMN	user	23	verify	varchar(100)	NO	9a7622b24ae73586	utf8mb4_unicode_ci	-
+COLUMN	user	24	cardpayment	varchar(100)	NO	9a7622b24ae73586	utf8mb4_unicode_ci	-
+COLUMN	user	25	codeInvitation	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	26	pricediscount	varchar(100)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	27	hide_mini_app_instruction	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	28	maxbuyagent	varchar(100)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	29	joinchannel	varchar(100)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	30	checkstatus	varchar(50)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	31	bottype	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	32	score	int(11)	YES	5feceb66ffc86f38	-	-
+COLUMN	user	33	limitchangeloc	varchar(50)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	34	status_cron	varchar(20)	YES	9a7622b24ae73586	utf8mb4_unicode_ci	-
+COLUMN	user	35	expire	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	36	token	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	37	auth_exempt	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	38	antispam_window_start	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	39	antispam_window_count	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	40	antispam_muted_until	varchar(20)	YES	59a984d6e30211da	utf8mb4_unicode_ci	-
+COLUMN	user	41	step_stack	text	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	42	card_verify_bypass	tinyint(1)	YES	fb329000228cc5a2	-	-
+COLUMN	user	43	Processing_value_price	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	44	last_seen_notification_id	int(11)	YES	fb329000228cc5a2	-	-
+COLUMN	user	45	nav_state	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	46	reply_kb_cleared	varchar(1)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	47	reply_kb_cleanup_msg_id	varchar(20)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	48	source	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user	49	ui_section	varchar(24)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	user_card_block	1	id	int(11)	NO	<none>	-	auto_increment
+COLUMN	user_card_block	2	user_id	bigint(20)	NO	<none>	-	-
+COLUMN	user_card_block	3	card_id	int(11)	NO	<none>	-	-
+COLUMN	verified_cards	1	id	int(11)	NO	<none>	-	auto_increment
+COLUMN	verified_cards	2	user_id	varchar(50)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	verified_cards	3	last4	varchar(4)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	verified_cards	4	created_at	int(11)	NO	5feceb66ffc86f38	-	-
+COLUMN	wallet_ledger	1	id	int(10) unsigned	NO	<none>	-	auto_increment
+COLUMN	wallet_ledger	2	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	3	direction	enum('credit','debit')	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	4	amount	bigint(20)	NO	<none>	-	-
+COLUMN	wallet_ledger	5	balance_after	bigint(20)	YES	fb329000228cc5a2	-	-
+COLUMN	wallet_ledger	6	category	varchar(50)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	7	description	varchar(500)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	8	id_order	varchar(64)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	9	ref_table	varchar(50)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	10	ref_id	varchar(100)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	wallet_ledger	11	created_at	timestamp	NO	49b02e6b0f5975f3	-	-
+COLUMN	wallet_ledger	12	fulfillment_key	varchar(191)	YES	fb329000228cc5a2	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	1	id	int(6) unsigned	NO	<none>	-	auto_increment
+COLUMN	wheel_list	2	id_user	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	3	time	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	4	first_name	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	5	wheel_code	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	6	price	varchar(200)	NO	<none>	utf8mb4_unicode_ci	-
+COLUMN	wheel_list	7	wheel_day	date	YES	fb329000228cc5a2	-	-
+INDEX	Discount	PRIMARY	unique	1	id	-	BTREE
+INDEX	Discount	idx_disc_code	nonunique	1	code	191	BTREE
+INDEX	DiscountSell	PRIMARY	unique	1	id	-	BTREE
+INDEX	DiscountSell	idx_ds_code	nonunique	1	codeDiscount	191	BTREE
+INDEX	Giftcodeconsumed	PRIMARY	unique	1	id	-	BTREE
+INDEX	Giftcodeconsumed	idx_gcc_id_user	nonunique	1	id_user	191	BTREE
+INDEX	PaySetting	PRIMARY	unique	1	NamePay	-	BTREE
+INDEX	Payment_report	PRIMARY	unique	1	id	-	BTREE
+INDEX	Payment_report	idx_paymentreport_source	nonunique	1	source	-	BTREE
+INDEX	Payment_report	idx_pr_atlaspay_order	nonunique	1	atlaspay_order_id	-	BTREE
+INDEX	Payment_report	idx_pr_blupal_invoice	nonunique	1	blupal_invoice_id	-	BTREE
+INDEX	Payment_report	idx_pr_crypto_pending	nonunique	1	payment_Status	-	BTREE
+INDEX	Payment_report	idx_pr_crypto_pending	nonunique	2	crypto_currency	-	BTREE
+INDEX	Payment_report	idx_pr_crypto_sender	nonunique	1	crypto_currency	-	BTREE
+INDEX	Payment_report	idx_pr_crypto_sender	nonunique	2	crypto_sender_address	-	BTREE
+INDEX	Payment_report	idx_pr_cubepay_authority	nonunique	1	cubepay_authority	-	BTREE
+INDEX	Payment_report	idx_pr_id_order	nonunique	1	id_order	191	BTREE
+INDEX	Payment_report	idx_pr_rialit_created	nonunique	1	rialit_created_at	-	BTREE
+INDEX	Payment_report	idx_pr_source_user	nonunique	1	source	-	BTREE
+INDEX	Payment_report	idx_pr_source_user	nonunique	2	id_user	-	BTREE
+INDEX	Payment_report	idx_pr_status_method	nonunique	1	payment_Status	-	BTREE
+INDEX	Payment_report	idx_pr_status_method	nonunique	2	Payment_Method	-	BTREE
+INDEX	Payment_report	idx_pr_tetraminator_created	nonunique	1	tetraminator_created_at	-	BTREE
+INDEX	Payment_report	uniq_pr_crypto_hash	unique	1	crypto_tx_hash	-	BTREE
+INDEX	Payment_report	uniq_pr_rialit_token	unique	1	rialit_token	-	BTREE
+INDEX	Payment_report	uniq_pr_tetraminator_cb	unique	1	tetraminator_callback_token	-	BTREE
+INDEX	Payment_report	uniq_pr_tetraminator_pay_id	unique	1	tetraminator_pay_id	-	BTREE
+INDEX	PublicLog_Queue	PRIMARY	unique	1	id	-	BTREE
+INDEX	PublicLog_Queue	idx_plq_pending	nonunique	1	sent_at	-	BTREE
+INDEX	PublicLog_Queue	idx_plq_pending	nonunique	2	id	-	BTREE
+INDEX	Requestagent	PRIMARY	unique	1	id	-	BTREE
+INDEX	admin	PRIMARY	unique	1	id_admin	-	BTREE
+INDEX	admin_login_attempt	PRIMARY	unique	1	client_key	-	BTREE
+INDEX	admin_login_attempt	PRIMARY	unique	2	window_started	-	BTREE
+INDEX	admin_login_attempt	idx_admin_login_window	nonunique	1	window_started	-	BTREE
+INDEX	admin_manual_sale	PRIMARY	unique	1	id	-	BTREE
+INDEX	admin_manual_sale	idx_ms_admin	nonunique	1	admin_id	-	BTREE
+INDEX	admin_manual_sale	idx_ms_admin	nonunique	2	created_at	-	BTREE
+INDEX	admin_manual_sale	idx_ms_customer	nonunique	1	customer_id	-	BTREE
+INDEX	admin_manual_sale	idx_ms_customer	nonunique	2	created_at	-	BTREE
+INDEX	admin_manual_sale	idx_ms_outstanding	nonunique	1	state	-	BTREE
+INDEX	admin_manual_sale	idx_ms_outstanding	nonunique	2	paid_at	-	BTREE
+INDEX	admin_manual_sale	idx_ms_outstanding	nonunique	3	created_at	-	BTREE
+INDEX	admin_manual_sale	idx_ms_panel_user	nonunique	1	panel_code	-	BTREE
+INDEX	admin_manual_sale	idx_ms_panel_user	nonunique	2	username	-	BTREE
+INDEX	admin_manual_sale	idx_ms_subscription	nonunique	1	subscription_id	-	BTREE
+INDEX	admin_manual_sale	idx_ms_subscription	nonunique	2	state	-	BTREE
+INDEX	admin_manual_sale	idx_ms_subscription	nonunique	3	created_at	-	BTREE
+INDEX	admin_manual_sale_payment	PRIMARY	unique	1	id	-	BTREE
+INDEX	admin_manual_sale_payment	idx_ms_payment_time	nonunique	1	occurred_at	-	BTREE
+INDEX	admin_manual_sale_payment	uniq_ms_payment	unique	1	sale_id	-	BTREE
+INDEX	admin_manual_sale_payment	uniq_ms_payment	unique	2	revision	-	BTREE
+INDEX	admin_manual_sale_price	PRIMARY	unique	1	sale_id	-	BTREE
+INDEX	admin_manual_sale_price	PRIMARY	unique	2	revision	-	BTREE
+INDEX	admin_manual_subscription	PRIMARY	unique	1	id	-	BTREE
+INDEX	admin_manual_subscription	idx_ms_identity	nonunique	1	panel_code	-	BTREE
+INDEX	admin_manual_subscription	idx_ms_identity	nonunique	2	username	-	BTREE
+INDEX	admin_manual_subscription	idx_ms_link	nonunique	1	link_hash	-	BTREE
+INDEX	admin_manual_subscription	idx_ms_username	nonunique	1	username	-	BTREE
+INDEX	admin_manual_subscription	uniq_ms_source_invoice	unique	1	source_invoice	-	BTREE
+INDEX	admin_subscription_notes	PRIMARY	unique	1	id	-	BTREE
+INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	1	invoice_id	-	BTREE
+INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	2	owner_id	-	BTREE
+INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	3	id	-	BTREE
+INDEX	admin_subscription_notes	admin_subscription_note_request	unique	1	request_id	-	BTREE
+INDEX	affiliate_referral_claims	PRIMARY	unique	1	id	-	BTREE
+INDEX	affiliate_referral_claims	idx_arc_reagent_date	nonunique	1	reagent	-	BTREE
+INDEX	affiliate_referral_claims	idx_arc_reagent_date	nonunique	2	claim_date	-	BTREE
+INDEX	affiliate_referral_claims	invitee_id	unique	1	invitee_id	-	BTREE
+INDEX	app	PRIMARY	unique	1	id	-	BTREE
+INDEX	auto_file_delivery	PRIMARY	unique	1	id	-	BTREE
+INDEX	auto_file_delivery	idx_afd_invoice_status	nonunique	1	id_invoice	-	BTREE
+INDEX	auto_file_delivery	idx_afd_invoice_status	nonunique	2	status	-	BTREE
+INDEX	auto_file_delivery	uniq_afd_invoice_file	unique	1	id_invoice	-	BTREE
+INDEX	auto_file_delivery	uniq_afd_invoice_file	unique	2	file_key	-	BTREE
+INDEX	auto_file_delivery_queue	PRIMARY	unique	1	id_invoice	-	BTREE
+INDEX	auto_file_delivery_queue	idx_afdq_blocked	nonunique	1	blocked_until	-	BTREE
+INDEX	auto_file_delivery_queue	idx_afdq_due	nonunique	1	status	-	BTREE
+INDEX	auto_file_delivery_queue	idx_afdq_due	nonunique	2	next_attempt_at	-	BTREE
+INDEX	botsaz	PRIMARY	unique	1	id	-	BTREE
+INDEX	botsaz	idx_botsaz_token	nonunique	1	bot_token	191	BTREE
+INDEX	cancel_service	PRIMARY	unique	1	id	-	BTREE
+INDEX	cancel_service	idx_cancel_invoice	nonunique	1	id_invoice	-	BTREE
+INDEX	cancel_service	idx_cancel_invoice	nonunique	2	id	-	BTREE
+INDEX	cancel_service	idx_cs_username	nonunique	1	username	191	BTREE
+INDEX	card_number	PRIMARY	unique	1	id	-	BTREE
+INDEX	card_number	cardnumber	unique	1	cardnumber	-	BTREE
+INDEX	card_number	idx_card_active	nonunique	1	is_active	-	BTREE
+INDEX	card_number	idx_card_visible	nonunique	1	is_visible	-	BTREE
+INDEX	card_sms_amount	PRIMARY	unique	1	scope	-	BTREE
+INDEX	card_sms_amount	PRIMARY	unique	2	payable_rial	-	BTREE
+INDEX	card_sms_amount	idx_csa_order	nonunique	1	id_order	-	BTREE
+INDEX	card_sms_audit	PRIMARY	unique	1	id	-	BTREE
+INDEX	card_sms_audit	idx_csa_deposit	nonunique	1	deposit_id	-	BTREE
+INDEX	card_sms_audit	idx_csa_order	nonunique	1	id_order	-	BTREE
+INDEX	card_sms_deposit	PRIMARY	unique	1	id	-	BTREE
+INDEX	card_sms_deposit	idx_csd_amount	nonunique	1	amount_rial	-	BTREE
+INDEX	card_sms_deposit	idx_csd_amount	nonunique	2	state	-	BTREE
+INDEX	card_sms_deposit	idx_csd_order	nonunique	1	id_order	-	BTREE
+INDEX	card_sms_deposit	idx_csd_state	nonunique	1	state	-	BTREE
+INDEX	card_sms_deposit	idx_csd_state	nonunique	2	stored_at	-	BTREE
+INDEX	card_sms_deposit	uniq_csd_event	unique	1	event_id	-	BTREE
+INDEX	card_sms_deposit	uniq_csd_fp	unique	1	fingerprint	-	BTREE
+INDEX	card_sms_payment	PRIMARY	unique	1	id	-	BTREE
+INDEX	card_sms_payment	idx_csp_payable	nonunique	1	payable_rial	-	BTREE
+INDEX	card_sms_payment	idx_csp_payable	nonunique	2	state	-	BTREE
+INDEX	card_sms_payment	idx_csp_state_exp	nonunique	1	state	-	BTREE
+INDEX	card_sms_payment	idx_csp_state_exp	nonunique	2	expires_at	-	BTREE
+INDEX	card_sms_payment	idx_csp_user	nonunique	1	id_user	-	BTREE
+INDEX	card_sms_payment	idx_csp_user	nonunique	2	state	-	BTREE
+INDEX	card_sms_payment	uniq_csp_deposit	unique	1	deposit_id	-	BTREE
+INDEX	card_sms_payment	uniq_csp_order	unique	1	id_order	-	BTREE
+INDEX	card_whitelist	PRIMARY	unique	1	id	-	BTREE
+INDEX	card_whitelist	idx_user_id	nonunique	1	user_id	-	BTREE
+INDEX	card_whitelist	unique_card_user	unique	1	card_id	-	BTREE
+INDEX	card_whitelist	unique_card_user	unique	2	user_id	-	BTREE
+INDEX	category	PRIMARY	unique	1	id	-	BTREE
+INDEX	channels	PRIMARY	unique	1	id	-	BTREE
+INDEX	checkout_order	PRIMARY	unique	1	id	-	BTREE
+INDEX	checkout_order	idx_ck_payment_order	nonunique	1	payment_order_id	-	BTREE
+INDEX	checkout_order	idx_ck_status_exp	nonunique	1	status	-	BTREE
+INDEX	checkout_order	idx_ck_status_exp	nonunique	2	expires_at	-	BTREE
+INDEX	checkout_order	idx_ck_user_key	nonunique	1	id_user	-	BTREE
+INDEX	checkout_order	idx_ck_user_key	nonunique	2	op_key	191	BTREE
+INDEX	checkout_order	idx_ck_user_res	nonunique	1	id_user	-	BTREE
+INDEX	checkout_order	idx_ck_user_res	nonunique	2	reservation_state	-	BTREE
+INDEX	checkout_order	uniq_ck_checkout_id	unique	1	checkout_id	-	BTREE
+INDEX	config_file_rule	PRIMARY	unique	1	id	-	BTREE
+INDEX	config_file_rule	idx_cfr_panel	nonunique	1	panel_ref	-	BTREE
+INDEX	config_file_rule	uq_cfr_target	unique	1	panel_ref	-	BTREE
+INDEX	config_file_rule	uq_cfr_target	unique	2	source	-	BTREE
+INDEX	config_file_rule	uq_cfr_target	unique	3	match_key	-	BTREE
+INDEX	cron_runtime_state	PRIMARY	unique	1	job_key	-	BTREE
+INDEX	crypto_sender_locks	PRIMARY	unique	1	id	-	BTREE
+INDEX	crypto_sender_locks	idx_sender_first_seen	nonunique	1	first_seen_at	-	BTREE
+INDEX	crypto_sender_locks	idx_sender_user	nonunique	1	telegram_user_id	-	BTREE
+INDEX	crypto_sender_locks	uniq_sender_currency	unique	1	sender_address	-	BTREE
+INDEX	crypto_sender_locks	uniq_sender_currency	unique	2	currency	-	BTREE
+INDEX	crypto_verified_hashes	PRIMARY	unique	1	id	-	BTREE
+INDEX	crypto_verified_hashes	idx_cvh_currency	nonunique	1	currency	-	BTREE
+INDEX	crypto_verified_hashes	idx_cvh_order	nonunique	1	order_id	-	BTREE
+INDEX	crypto_verified_hashes	idx_cvh_user	nonunique	1	user_id	-	BTREE
+INDEX	crypto_verified_hashes	idx_cvh_verified_at	nonunique	1	verified_at	-	BTREE
+INDEX	crypto_verified_hashes	uniq_cvh_hash	unique	1	tx_hash	-	BTREE
+INDEX	crypto_wallets	PRIMARY	unique	1	id	-	BTREE
+INDEX	crypto_wallets	uniq_currency	unique	1	currency	-	BTREE
+INDEX	departman	PRIMARY	unique	1	id	-	BTREE
+INDEX	fx_activity	PRIMARY	unique	1	id	-	BTREE
+INDEX	fx_activity	fx_activity_baseline	unique	1	source_table	-	BTREE
+INDEX	fx_activity	fx_activity_baseline	unique	2	source_id	-	BTREE
+INDEX	fx_activity	fx_activity_baseline	unique	3	baseline	-	BTREE
+INDEX	fx_activity	fx_activity_invoice	nonunique	1	invoice_id	-	BTREE
+INDEX	fx_activity	fx_activity_invoice	nonunique	2	occurred_at	-	BTREE
+INDEX	fx_activity	fx_activity_invoice	nonunique	3	id	-	BTREE
+INDEX	fx_activity	fx_activity_related	nonunique	1	related_user_id	-	BTREE
+INDEX	fx_activity	fx_activity_related	nonunique	2	occurred_at	-	BTREE
+INDEX	fx_activity	fx_activity_related	nonunique	3	id	-	BTREE
+INDEX	fx_activity	fx_activity_source	nonunique	1	source_table	-	BTREE
+INDEX	fx_activity	fx_activity_source	nonunique	2	source_id	-	BTREE
+INDEX	fx_activity	fx_activity_source	nonunique	3	phase	-	BTREE
+INDEX	fx_activity	fx_activity_subject	nonunique	1	subject_invoice	-	BTREE
+INDEX	fx_activity	fx_activity_subject	nonunique	2	occurred_at	-	BTREE
+INDEX	fx_activity	fx_activity_subject	nonunique	3	id	-	BTREE
+INDEX	fx_activity	fx_activity_user	nonunique	1	user_id	-	BTREE
+INDEX	fx_activity	fx_activity_user	nonunique	2	occurred_at	-	BTREE
+INDEX	fx_activity	fx_activity_user	nonunique	3	id	-	BTREE
+INDEX	fx_price_quote	PRIMARY	unique	1	user_id	-	BTREE
+INDEX	fx_price_quote	PRIMARY	unique	2	context	-	BTREE
+INDEX	fx_price_quote	idx_fx_quote_expires	nonunique	1	expires_at	-	BTREE
+INDEX	fx_rate_cache	PRIMARY	unique	1	pair	-	BTREE
+INDEX	help	PRIMARY	unique	1	id	-	BTREE
+INDEX	invoice	PRIMARY	unique	1	id_invoice	-	BTREE
+INDEX	invoice	idx_invoice_discount_code	nonunique	1	discount_code	-	BTREE
+INDEX	invoice	idx_invoice_id_user	nonunique	1	id_user	191	BTREE
+INDEX	invoice	idx_invoice_location	nonunique	1	Service_location	191	BTREE
+INDEX	invoice	idx_invoice_status	nonunique	1	Status	60	BTREE
+INDEX	invoice	idx_invoice_time_cron	nonunique	1	time_cron	-	BTREE
+INDEX	invoice	idx_invoice_username	nonunique	1	username	191	BTREE
+INDEX	invoice	uniq_invoice_username	unique	1	username	191	BTREE
+INDEX	invoice_sales_history	PRIMARY	unique	1	id_invoice	-	BTREE
+INDEX	invoice_sales_history	idx_ish_time	nonunique	1	time_sell	-	BTREE
+INDEX	invoice_sales_history	idx_ish_user	nonunique	1	id_user	-	BTREE
+INDEX	jovadpanel_configs	PRIMARY	unique	1	id	-	BTREE
+INDEX	jovadpanel_configs	idx_jovad_label	nonunique	1	code_panel	-	BTREE
+INDEX	jovadpanel_configs	idx_jovad_label	nonunique	2	label	-	BTREE
+INDEX	jovadpanel_configs	idx_jovad_remote	nonunique	1	code_panel	-	BTREE
+INDEX	jovadpanel_configs	idx_jovad_remote	nonunique	2	remote_id	-	BTREE
+INDEX	jovadpanel_configs	uq_jovad_service	unique	1	code_panel	-	BTREE
+INDEX	jovadpanel_configs	uq_jovad_service	unique	2	username	-	BTREE
+INDEX	jovadpanel_orders	PRIMARY	unique	1	id_invoice	-	BTREE
+INDEX	jovadpanel_orders	idx_jovad_order_panel	nonunique	1	code_panel	-	BTREE
+INDEX	jovadpanel_orders	idx_jovad_order_panel	nonunique	2	username	-	BTREE
+INDEX	logs_api	PRIMARY	unique	1	id	-	BTREE
+INDEX	manualsell	PRIMARY	unique	1	id	-	BTREE
+INDEX	manualsell	idx_manualsell_group	nonunique	1	group_id	-	BTREE
+INDEX	manualsell	idx_ms_codepanel	nonunique	1	codepanel	-	BTREE
+INDEX	manualsell	idx_ms_username	nonunique	1	username	191	BTREE
+INDEX	marzban_panel	PRIMARY	unique	1	id	-	BTREE
+INDEX	miniapp_session	PRIMARY	unique	1	token_hash	-	BTREE
+INDEX	miniapp_session	idx_miniapp_session_expires	nonunique	1	expires_at	-	BTREE
+INDEX	nm_config_stock	PRIMARY	unique	1	id	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_invoice	nonunique	1	assigned_invoice	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_lookup	nonunique	1	status	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_lookup	nonunique	2	codepanel	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_lookup	nonunique	3	codeproduct	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_lookup	nonunique	4	tier	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_shelf	nonunique	1	status	-	BTREE
+INDEX	nm_config_stock	idx_nm_stock_shelf	nonunique	2	shelf_id	-	BTREE
+INDEX	nm_config_stock	uq_nm_config_stock_content	unique	1	content	191	BTREE
+INDEX	nm_config_stock_log	PRIMARY	unique	1	id	-	BTREE
+INDEX	nm_config_stock_log	idx_nm_stock_log_invoice	nonunique	1	id_invoice	-	BTREE
+INDEX	nm_config_stock_log	idx_nm_stock_log_user	nonunique	1	id_user	-	BTREE
+INDEX	nm_stock_product_map	PRIMARY	unique	1	id	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_category	nonunique	1	status	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_category	nonunique	2	source_codepanel	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_category	nonunique	3	category	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_lookup	nonunique	1	status	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_lookup	nonunique	2	source_codepanel	-	BTREE
+INDEX	nm_stock_product_map	idx_nm_stock_product_lookup	nonunique	3	codeproduct	-	BTREE
+INDEX	nm_stock_product_map	uq_nm_stock_product_map	unique	1	source_codepanel	-	BTREE
+INDEX	nm_stock_product_map	uq_nm_stock_product_map	unique	2	stock_codepanel	-	BTREE
+INDEX	nm_stock_product_map	uq_nm_stock_product_map	unique	3	codeproduct	-	BTREE
+INDEX	nm_stock_shelves	PRIMARY	unique	1	id	-	BTREE
+INDEX	nm_stock_shelves	idx_nm_stock_shelf_lookup	nonunique	1	status	-	BTREE
+INDEX	nm_stock_shelves	idx_nm_stock_shelf_lookup	nonunique	2	source_codepanel	-	BTREE
+INDEX	nm_stock_shelves	idx_nm_stock_shelf_lookup	nonunique	3	codeproduct	-	BTREE
+INDEX	nm_stock_shelves	uq_nm_stock_shelf_name_panel	unique	1	name	-	BTREE
+INDEX	nm_stock_shelves	uq_nm_stock_shelf_name_panel	unique	2	source_codepanel	-	BTREE
+INDEX	notification	PRIMARY	unique	1	id	-	BTREE
+INDEX	notification	idx_expires_at	nonunique	1	expires_at	-	BTREE
+INDEX	order_discount_log	PRIMARY	unique	1	id	-	BTREE
+INDEX	order_discount_log	idx_odl_code	nonunique	1	code	-	BTREE
+INDEX	order_discount_log	idx_odl_created	nonunique	1	created_at	-	BTREE
+INDEX	order_discount_log	idx_odl_invoice	nonunique	1	id_invoice	-	BTREE
+INDEX	order_discount_log	idx_odl_user	nonunique	1	id_user	-	BTREE
+INDEX	panel_health	PRIMARY	unique	1	panel_code	-	BTREE
+INDEX	payment_fulfillment	PRIMARY	unique	1	id	-	BTREE
+INDEX	payment_fulfillment	idx_pf_state_lease	nonunique	1	state	-	BTREE
+INDEX	payment_fulfillment	idx_pf_state_lease	nonunique	2	lease_expires_at	-	BTREE
+INDEX	payment_fulfillment	uniq_pf_id_order	unique	1	id_order	-	BTREE
+INDEX	pinned_messages	PRIMARY	unique	1	id	-	BTREE
+INDEX	pinned_messages	idx_unpin_at	nonunique	1	unpin_at	-	BTREE
+INDEX	premium_emojis	PRIMARY	unique	1	id	-	BTREE
+INDEX	premium_emojis	uniq_emoji_cid	unique	1	emoji	-	BTREE
+INDEX	premium_emojis	uniq_emoji_cid	unique	2	custom_emoji_id	-	BTREE
+INDEX	processed_updates	PRIMARY	unique	1	update_id	-	BTREE
+INDEX	processed_updates	idx_processed_updates_time	nonunique	1	processed_at	-	BTREE
+INDEX	product	PRIMARY	unique	1	id	-	BTREE
+INDEX	queued_renewal	PRIMARY	unique	1	id	-	BTREE
+INDEX	queued_renewal	idx_qr_payment_ref	nonunique	1	payment_ref	-	BTREE
+INDEX	queued_renewal	idx_qr_status_next	nonunique	1	status	50	BTREE
+INDEX	queued_renewal	idx_qr_status_next	nonunique	2	next_attempt_at	-	BTREE
+INDEX	queued_renewal	idx_queued_renewal_username_status	nonunique	1	username	191	BTREE
+INDEX	queued_renewal	idx_queued_renewal_username_status	nonunique	2	status	50	BTREE
+INDEX	queued_renewal	uniq_qr_active_key	unique	1	active_key	-	BTREE
+INDEX	reagent_report	PRIMARY	unique	1	id	-	BTREE
+INDEX	reagent_report	user_id	unique	1	user_id	-	BTREE
+INDEX	remnawave_nodes_cache	PRIMARY	unique	1	name_panel	-	BTREE
+INDEX	remnawave_users	PRIMARY	unique	1	id	-	BTREE
+INDEX	remnawave_users	idx_rw_id_user	nonunique	1	id_user	191	BTREE
+INDEX	remnawave_users	idx_rw_panel	nonunique	1	name_panel	191	BTREE
+INDEX	remnawave_users	idx_rw_username	nonunique	1	username	191	BTREE
+INDEX	renewal_lock	PRIMARY	unique	1	service_key	-	BTREE
+INDEX	renewal_operation	PRIMARY	unique	1	id	-	BTREE
+INDEX	renewal_operation	idx_ro_service	nonunique	1	service_key	-	BTREE
+INDEX	renewal_operation	idx_ro_state	nonunique	1	state	-	BTREE
+INDEX	renewal_operation	idx_ro_state	nonunique	2	next_attempt_at	-	BTREE
+INDEX	renewal_operation	uniq_ro_op_id	unique	1	op_id	-	BTREE
+INDEX	rialit_webhook_event	PRIMARY	unique	1	id	-	BTREE
+INDEX	rialit_webhook_event	idx_rialit_event_order	nonunique	1	order_id	-	BTREE
+INDEX	rialit_webhook_event	idx_rialit_event_state	nonunique	1	state	-	BTREE
+INDEX	rialit_webhook_event	idx_rialit_event_state	nonunique	2	next_attempt_at	-	BTREE
+INDEX	rialit_webhook_event	uniq_rialit_event	unique	1	event_id	-	BTREE
+INDEX	sale_ledger	PRIMARY	unique	1	id	-	BTREE
+INDEX	sale_ledger	idx_sl_invoice	nonunique	1	id_invoice	-	BTREE
+INDEX	sale_ledger	idx_sl_panel_kind_time	nonunique	1	Service_location	-	BTREE
+INDEX	sale_ledger	idx_sl_panel_kind_time	nonunique	2	kind	-	BTREE
+INDEX	sale_ledger	idx_sl_panel_kind_time	nonunique	3	created_at	-	BTREE
+INDEX	sale_ledger	idx_sl_user	nonunique	1	id_user	-	BTREE
+INDEX	section_media	PRIMARY	unique	1	section_id	-	BTREE
+INDEX	service_other	PRIMARY	unique	1	id	-	BTREE
+INDEX	service_other	idx_service_other_recheck	nonunique	1	recheck_after	-	BTREE
+INDEX	service_other	idx_service_other_recheck	nonunique	2	id	-	BTREE
+INDEX	service_other	idx_so_id_user	nonunique	1	id_user	191	BTREE
+INDEX	service_other	idx_so_username	nonunique	1	username	191	BTREE
+INDEX	shopSetting	PRIMARY	unique	1	Namevalue	-	BTREE
+INDEX	support_message	PRIMARY	unique	1	id	-	BTREE
+INDEX	support_message	idx_sm_iduser	nonunique	1	iduser	-	BTREE
+INDEX	support_message	idx_sm_tracking	nonunique	1	Tracking	-	BTREE
+INDEX	support_message_reaction	PRIMARY	unique	1	id	-	BTREE
+INDEX	support_message_reaction	idx_smr_message	nonunique	1	message_id	-	BTREE
+INDEX	support_message_reaction	uniq_smr_msg_actor	unique	1	message_id	-	BTREE
+INDEX	support_message_reaction	uniq_smr_msg_actor	unique	2	actor_id	-	BTREE
+INDEX	test_account_reservation	PRIMARY	unique	1	id	-	BTREE
+INDEX	test_account_reservation	idx_tar_panel_gen_state	nonunique	1	code_panel	-	BTREE
+INDEX	test_account_reservation	idx_tar_panel_gen_state	nonunique	2	quota_generation	-	BTREE
+INDEX	test_account_reservation	idx_tar_panel_gen_state	nonunique	3	state	-	BTREE
+INDEX	test_account_reservation	idx_tar_state	nonunique	1	state	-	BTREE
+INDEX	test_account_reservation	idx_tar_user_panel	nonunique	1	user_id	-	BTREE
+INDEX	test_account_reservation	idx_tar_user_panel	nonunique	2	code_panel	-	BTREE
+INDEX	test_account_usage	PRIMARY	unique	1	id	-	BTREE
+INDEX	test_account_usage	uq_tau_user_panel	unique	1	user_id	-	BTREE
+INDEX	test_account_usage	uq_tau_user_panel	unique	2	code_panel	-	BTREE
+INDEX	test_account_user_override	PRIMARY	unique	1	id	-	BTREE
+INDEX	test_account_user_override	uq_tauo_user	unique	1	user_id	-	BTREE
+INDEX	textbot	PRIMARY	unique	1	id_text	-	BTREE
+INDEX	textbot_temp_item	PRIMARY	unique	1	session_id	-	BTREE
+INDEX	textbot_temp_item	PRIMARY	unique	2	id_text	-	BTREE
+INDEX	textbot_temp_revision	PRIMARY	unique	1	session_id	-	BTREE
+INDEX	textbot_temp_revision	PRIMARY	unique	2	rev_no	-	BTREE
+INDEX	textbot_temp_session	PRIMARY	unique	1	id	-	BTREE
+INDEX	textbot_temp_session	idx_tts_ended	nonunique	1	ended_at	-	BTREE
+INDEX	textbot_temp_session	idx_tts_status_exp	nonunique	1	status	-	BTREE
+INDEX	textbot_temp_session	idx_tts_status_exp	nonunique	2	expires_at	-	BTREE
+INDEX	textbot_temp_session	uniq_tts_slot	unique	1	slot	-	BTREE
+INDEX	topicid	PRIMARY	unique	1	report	-	BTREE
+INDEX	tronado_dispute_event	PRIMARY	unique	1	id	-	BTREE
+INDEX	tronado_dispute_event	idx_tronado_dispute_payment	nonunique	1	payment_id	-	BTREE
+INDEX	tronado_dispute_event	uniq_tronado_dispute	unique	1	dispute_id	-	BTREE
+INDEX	tronado_dispute_event	uniq_tronado_dispute_event	unique	1	event_id	-	BTREE
+INDEX	ui_decor	PRIMARY	unique	1	id	-	BTREE
+INDEX	ui_decor	idx_user_id	nonunique	1	id_user	-	BTREE
+INDEX	ui_decor	idx_user_id	nonunique	2	id	-	BTREE
+INDEX	ui_decor	uq_user_message	unique	1	id_user	-	BTREE
+INDEX	ui_decor	uq_user_message	unique	2	message_id	-	BTREE
+INDEX	user	PRIMARY	unique	1	id	-	BTREE
+INDEX	user	idx_user_checkstatus	nonunique	1	checkstatus	-	BTREE
+INDEX	user_card_block	PRIMARY	unique	1	id	-	BTREE
+INDEX	user_card_block	idx_ucb_card	nonunique	1	card_id	-	BTREE
+INDEX	user_card_block	idx_ucb_user	nonunique	1	user_id	-	BTREE
+INDEX	user_card_block	unique_user_card	unique	1	user_id	-	BTREE
+INDEX	user_card_block	unique_user_card	unique	2	card_id	-	BTREE
+INDEX	verified_cards	PRIMARY	unique	1	id	-	BTREE
+INDEX	verified_cards	idx_vc_user	nonunique	1	user_id	-	BTREE
+INDEX	wallet_ledger	PRIMARY	unique	1	id	-	BTREE
+INDEX	wallet_ledger	idx_wl_category	nonunique	1	category	-	BTREE
+INDEX	wallet_ledger	idx_wl_order	nonunique	1	id_order	-	BTREE
+INDEX	wallet_ledger	idx_wl_user	nonunique	1	id_user	-	BTREE
+INDEX	wallet_ledger	idx_wl_user	nonunique	2	created_at	-	BTREE
+INDEX	wallet_ledger	uniq_wl_fulfillment_key	unique	1	fulfillment_key	-	BTREE
+INDEX	wheel_list	PRIMARY	unique	1	id	-	BTREE
+INDEX	wheel_list	idx_wl_id_user	nonunique	1	id_user	191	BTREE
+INDEX	wheel_list	uniq_wl_user_day	unique	1	id_user	-	BTREE
+INDEX	wheel_list	uniq_wl_user_day	unique	2	wheel_day	-	BTREE
+FK	card_whitelist	card_whitelist_ibfk_1	1	card_id	card_number	id
+TRIGGER	Discount	fx_activity_discount_d	AFTER	DELETE
+TRIGGER	Discount	fx_activity_discount_i	AFTER	INSERT
+TRIGGER	Discount	fx_activity_discount_u	AFTER	UPDATE
+TRIGGER	DiscountSell	fx_activity_discountsell_d	AFTER	DELETE
+TRIGGER	DiscountSell	fx_activity_discountsell_i	AFTER	INSERT
+TRIGGER	DiscountSell	fx_activity_discountsell_u	AFTER	UPDATE
+TRIGGER	Giftcodeconsumed	fx_activity_giftcodeconsumed_i	AFTER	INSERT
+TRIGGER	Payment_report	fx_activity_payment_report_i	AFTER	INSERT
+TRIGGER	Payment_report	fx_activity_payment_report_u	AFTER	UPDATE
+TRIGGER	Requestagent	fx_activity_requestagent_i	AFTER	INSERT
+TRIGGER	Requestagent	fx_activity_requestagent_u	AFTER	UPDATE
+TRIGGER	admin	fx_activity_admin_d	AFTER	DELETE
+TRIGGER	admin	fx_activity_admin_i	AFTER	INSERT
+TRIGGER	admin	fx_activity_admin_u	AFTER	UPDATE
+TRIGGER	affiliate_referral_claims	fx_activity_affiliate_referral_claims_i	AFTER	INSERT
+TRIGGER	cancel_service	fx_activity_cancel_service_i	AFTER	INSERT
+TRIGGER	cancel_service	fx_activity_cancel_service_u	AFTER	UPDATE
+TRIGGER	checkout_order	fx_activity_checkout_order_i	AFTER	INSERT
+TRIGGER	checkout_order	fx_activity_checkout_order_u	AFTER	UPDATE
+TRIGGER	fx_activity	fx_activity_capture_subject_v2	BEFORE	INSERT
+TRIGGER	invoice	fx_activity_invoice_d	AFTER	DELETE
+TRIGGER	invoice	fx_activity_invoice_i	AFTER	INSERT
+TRIGGER	invoice	fx_activity_invoice_u	AFTER	UPDATE
+TRIGGER	payment_fulfillment	fx_activity_payment_fulfillment_i	AFTER	INSERT
+TRIGGER	payment_fulfillment	fx_activity_payment_fulfillment_u	AFTER	UPDATE
+TRIGGER	queued_renewal	fx_activity_queued_renewal_i	AFTER	INSERT
+TRIGGER	queued_renewal	fx_activity_queued_renewal_u	AFTER	UPDATE
+TRIGGER	renewal_operation	fx_activity_renewal_operation_i	AFTER	INSERT
+TRIGGER	renewal_operation	fx_activity_renewal_operation_u	AFTER	UPDATE
+TRIGGER	service_other	fx_activity_service_other_i	AFTER	INSERT
+TRIGGER	service_other	fx_activity_service_other_u	AFTER	UPDATE
+TRIGGER	support_message	fx_activity_support_message_i	AFTER	INSERT
+TRIGGER	support_message	fx_activity_support_message_u	AFTER	UPDATE
+TRIGGER	test_account_user_override	fx_activity_test_account_user_override_i	AFTER	INSERT
+TRIGGER	test_account_user_override	fx_activity_test_account_user_override_u	AFTER	UPDATE
+TRIGGER	user	fx_activity_user_d	AFTER	DELETE
+TRIGGER	user	fx_activity_user_i	AFTER	INSERT
+TRIGGER	user	fx_activity_user_u	AFTER	UPDATE
+TRIGGER	user_card_block	fx_activity_user_card_block_d	AFTER	DELETE
+TRIGGER	user_card_block	fx_activity_user_card_block_i	AFTER	INSERT
+TRIGGER	wallet_ledger	fx_activity_wallet_ledger_i_v2	AFTER	INSERT

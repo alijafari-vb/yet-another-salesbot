@@ -68,16 +68,6 @@ final class TicketsRequestHelpers
     return $deleted;
 }
 
-    public static function tk_validate_reply_target(PDO $pdo, string $T, int $replyToId): ?int
-{
-    if ($replyToId > 0) {
-        $rtChk = $pdo->prepare("SELECT id FROM support_message WHERE id = ? AND Tracking = ?");
-        $rtChk->execute([$replyToId, $T]);
-        if (!$rtChk->fetchColumn()) $replyToId = 0;
-    }
-    return $replyToId > 0 ? $replyToId : null;
-}
-
     public static function tk_store_admin_message(PDO $pdo, $T, $departmentId, $recipient, $department, $body, string $time, ?int $replyToId): void
 {
     $ins = $pdo->prepare("INSERT INTO support_message (Tracking,idsupport,iduser,name_departman,text,result,time,status,reply_to_id) VALUES (?,?,?,?,?,?,?,?,?)");

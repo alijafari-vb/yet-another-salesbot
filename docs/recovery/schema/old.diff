@@ -1,0 +1,19 @@
+--- main.tsv
++++ old.tsv
+@@ -14 +13,0 @@
+-TABLE	admin_subscription_notes	InnoDB	utf8mb4_unicode_ci
+@@ -314,8 +312,0 @@
+-COLUMN	admin_subscription_notes	1	id	bigint(20) unsigned	NO	<none>	-	auto_increment
+-COLUMN	admin_subscription_notes	2	invoice_id	varbinary(800)	NO	<none>	-	-
+-COLUMN	admin_subscription_notes	3	owner_id	varbinary(800)	NO	<none>	-	-
+-COLUMN	admin_subscription_notes	4	actor_id	varchar(500)	NO	<none>	utf8mb4_unicode_ci	-
+-COLUMN	admin_subscription_notes	5	request_id	char(32)	NO	<none>	ascii_bin	-
+-COLUMN	admin_subscription_notes	6	body	varchar(800)	NO	<none>	utf8mb4_unicode_ci	-
+-COLUMN	admin_subscription_notes	7	followup	tinyint(3) unsigned	YES	fb329000228cc5a2	-	-
+-COLUMN	admin_subscription_notes	8	created_at	bigint(20) unsigned	NO	<none>	-	-
+@@ -1307,5 +1297,0 @@
+-INDEX	admin_subscription_notes	PRIMARY	unique	1	id	-	BTREE
+-INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	1	invoice_id	-	BTREE
+-INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	2	owner_id	-	BTREE
+-INDEX	admin_subscription_notes	admin_subscription_note_invoice	nonunique	3	id	-	BTREE
+-INDEX	admin_subscription_notes	admin_subscription_note_request	unique	1	request_id	-	BTREE

@@ -2,6 +2,7 @@
 
 namespace Faoxima\Admin\Telegram\Handlers;
 
+use Faoxima\Telegram\Support\TicketReplies;
 use InvalidArgumentException;
 use PDO;
 use RxOptimizerController;
@@ -87,7 +88,7 @@ $caption";
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ پاسخ به تیکت‌ها فقط از طریق پنل وب مدیریت امکان‌پذیر است.", $backadmin, 'HTML');
                 return;
             }
-            $ttk = \Faoxima\Admin\Telegram\Tickets::rxAdminTicketFind($dataget[1]);
+            $ttk = TicketReplies::find($pdo, $dataget[1]);
             if (!is_array($ttk)) {
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ این تیکت یافت نشد.", $backadmin, 'HTML');
                 return;
@@ -103,24 +104,25 @@ $caption";
                 return;
             }
             $T = (string)$user['Processing_value'];
-            $ttk = \Faoxima\Admin\Telegram\Tickets::rxAdminTicketFind($T);
+            $ttk = TicketReplies::find($pdo, $T);
             if (!is_array($ttk)) {
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ این تیکت یافت نشد.", null, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
-            $time = date('Y/m/d H:i:s');
             [$bodytext, $userKb, $toUser] = \Faoxima\Admin\Telegram\Support\CoreFunctionsHelpers::rxAdminTelegramTicketReply($T, $text, $caption, $photo, $video, $photoid ?? null, $videoid ?? null);
             $sendRes = sendmessage($ttk['iduser'], $toUser, $userKb, 'HTML');
             if (empty($sendRes['ok'])) {
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ ارسال پاسخ به کاربر ناموفق بود (ممکن است کاربر ربات را بلاک کرده باشد یا خطای تلگرام رخ داده باشد).\nتیکت همچنان در صف پاسخگویی باقی ماند.", null, 'HTML');
                 return;
             }
+            if (!TicketReplies::recordStaff($pdo, $T, (string)$ttk['iduser'], $bodytext)) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ این تیکت یافت نشد.", null, 'HTML');
+                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                return;
+            }
             if ($photo) { sendphoto($ttk['iduser'], $photoid, null); }
             if ($video) { sendvideo($ttk['iduser'], $videoid, null); }
-            $stmt = $pdo->prepare("INSERT IGNORE INTO support_message (Tracking,idsupport,iduser,name_departman,text,result,time,status) VALUES (?,?,?,?,?,?,?,?)");
-            $stmt->execute([$T, $ttk['idsupport'], $ttk['iduser'], $ttk['name_departman'], $bodytext, 'admin', $time, 'Answered']);
-            \Faoxima\Admin\Telegram\Tickets::rxAdminTicketStatus($T, "Answered");
             \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "✅ پاسخ شما ثبت و برای کاربر ارسال شد.", null, 'HTML');
             \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
             break;

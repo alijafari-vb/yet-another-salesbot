@@ -107,6 +107,10 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>تیکت‌ها | ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
+    <?php if ($viewT === ''): ?>
+    <link rel="stylesheet" href="css/record-list.css?v=1">
+    <link rel="stylesheet" href="css/ticket-inbox.css?v=1">
+    <?php endif; ?>
     <script src="js/theme.js?v=contrast1" defer></script>
     <style>
         .tk-chat { display:flex; flex-direction:column; gap:12px; max-height:60vh; overflow-y:auto; padding:6px 2px; }
@@ -216,23 +220,20 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
     <?php include("header.php"); ?>
 
     <section id="main-content">
-        <div class="wrapper fx-page-tickets<?php echo $viewT === '' ? ' fx-page-list fx-ticket-inbox' : ' fx-ticket-thread'; ?>">
+        <div class="wrapper fx-page-tickets<?php echo $viewT === '' ? ' fx-page-list fx-ticket-inbox record-workspace' : ' fx-ticket-thread'; ?>">
 
             <?php if ($viewT === ''): ?>
 
-            <div class="page-head">
-                <div>
-                    <div class="page-head__title">
-                        <?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon svg-lg'); ?>
-                        تیکت‌ها
-                    </div>
-                    <div class="page-head__sub">مدیریت تیکت‌های پشتیبانی کاربران از ربات و مینی‌اپ</div>
+            <?php $queueLink = static fn (string $status): string => htmlspecialchars('tickets.php?' . http_build_query(
+                ['status' => $status, 'q' => $tkQ !== '' ? $tkQ : null] + $tkDateKeep), ENT_QUOTES, 'UTF-8'); ?>
+            <header class="record-heading">
+                <span class="record-heading__icon" aria-hidden="true"><?= \Faoxima\Admin\Web\Support\Icons::icon('message') ?></span>
+                <div class="record-heading__text"><h1>صندوق پشتیبانی</h1></div>
+                <div class="tk-inbox-heading-actions">
+                    <?php if ($__hdr_can_manage_subscriptions): ?><a href="engagement.php?section=departments" class="record-action">بخش‌های پشتیبانی</a><?php endif; ?>
+                    <button type="button" class="btn btn-primary" onclick="openModal('modal-open-ticket')"><?= \Faoxima\Admin\Web\Support\Icons::icon('plus', 'svg-icon') ?> تیکت جدید</button>
                 </div>
-                <div class="chip-row">
-                    <?php if ($__hdr_can_manage_subscriptions): ?><a href="engagement.php?section=departments" class="btn btn-outline">بخش‌های پشتیبانی</a><?php endif; ?>
-                    <button type="button" class="btn btn-soft-success" onclick="openModal('modal-open-ticket')"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('plus', 'svg-icon'); ?> باز کردن تیکت</button>
-                </div>
-            </div>
+            </header>
 
             <?php if ($adminCreateError !== ''): ?>
             <div class="alert alert-error"><?php echo htmlspecialchars($adminCreateError, ENT_QUOTES, 'UTF-8'); ?></div>
@@ -240,31 +241,34 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
 
             <?php echo \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_flash_html(); ?>
 
-            <div class="invoice-overview">
-                <div class="invoice-overview__main"><span class="invoice-overview__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'); ?></span><div><span><?php echo $tkFilterActive ? 'تیکت‌های مطابق فیلتر' : 'کل تیکت‌های ثبت‌شده'; ?></span><strong><?php echo strtr(number_format((int)$tkPg['total']), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?><small>تیکت</small></strong></div></div>
-                <div class="invoice-overview__detail"><span>وضعیت انتخاب‌شده</span><b><?php echo htmlspecialchars($tkStatusActive ? $tkStatusOptions[$tkStatus] : 'همهٔ وضعیت‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <div class="invoice-overview__detail"><span>بازهٔ نمایش</span><b><?php echo htmlspecialchars($tkDf['active'] ? $tkDf['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8'); ?></b></div>
-                <?php if ($tkStatus === 'unanswered'): ?><a href="tickets.php?status=all" class="btn btn-outline btn-sm invoice-reset">همهٔ تیکت‌ها</a>
-                <?php elseif ($tkFilterActive): ?><a href="tickets.php?status=all" class="btn btn-outline btn-sm invoice-reset">پاک‌کردن فیلترها</a><?php endif; ?>
+            <div class="record-search">
+                <?= \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('tickets.php', $tkQ, ['status' => $tkStatus] + $tkDateKeep, 'موضوع، کد پیگیری، کاربر یا متن پیام') ?>
             </div>
 
-            <details class="wrapper fx-page-list fx-filter-drawer fx-page-tickets fx-ticket-inbox">
+            <nav class="tk-queues" aria-label="صف‌های تیکت">
+                <?php foreach ($tkStatusOptions as $queue => $label): ?>
+                    <a href="<?= $queueLink($queue) ?>"<?= $queue === $tkStatus ? ' aria-current="page"' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></a>
+                <?php endforeach; ?>
+            </nav>
+
+            <details class="wrapper fx-page-list fx-filter-drawer fx-page-tickets fx-ticket-inbox record-filter-drawer">
                 <summary class="fx-filter-drawer__summary">
                     <span class="fx-filter-drawer__icon" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('filter', 'svg-icon'); ?></span>
-                    <span class="fx-filter-drawer__text"><strong>جستجو و فیلترها</strong><small>جستجو، وضعیت و بازهٔ زمانی</small></span>
-                    <span class="fx-filter-drawer__action"><span class="fx-filter-drawer__show">نمایش فیلترها</span><span class="fx-filter-drawer__hide">بستن فیلترها</span></span>
+                    <span class="fx-filter-drawer__text"><strong>بازهٔ زمانی</strong><small><?= htmlspecialchars($tkDf['active'] ? $tkDf['label'] : 'تمام تاریخ‌ها', ENT_QUOTES, 'UTF-8') ?></small></span>
                     <span class="fx-filter-drawer__chevron" aria-hidden="true"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('chevron-down', 'svg-icon'); ?></span>
                 </summary>
-            <?php echo \Faoxima\Admin\Web\Support\SearchFilter::fx_search_ui('tickets.php', $tkQ, array_merge(['status' => $tkStatus !== '' ? $tkStatus : null], $tkDateKeep), 'جستجو در کد پیگیری، آیدی کاربر یا متن پیام…'); ?>
-
-            <?php echo \Faoxima\Admin\Web\Support\StatusFilter::fx_status_filter_ui('tickets.php', $tkStatusOptions, $tkStatus, array_merge(['q' => $tkQ !== '' ? $tkQ : null], $tkDateKeep)); ?>
-
             <?php $fxFd = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_parts('tickets.php', $tkFilterParams, $__hdr_can_manage_subscriptions && $tkFilterActive ? (int)$tkPg['total'] : 0, $tkFilterCriteria); ?>
             <?php echo \Faoxima\Admin\Web\Support\DateFilter::fx_date_filter_ui('tickets.php', '', ['q' => $tkQ !== '' ? $tkQ : null, 'status' => $tkStatus !== '' ? $tkStatus : null], '', $fxFd['button'], $fxFd['form'], true); ?>
             </details>
 
             <div class="card invoice-results">
-                <div class="invoice-results__head"><div><h2>صندوق تیکت‌ها</h2><p>پیگیری پیام‌ها و درخواست‌های پشتیبانی کاربران</p></div><span class="invoice-page-count"><?php echo strtr(number_format(count($tickets)), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']); ?> تیکت در این صفحه</span></div>
+                <div class="invoice-results__head">
+                    <h2><?= htmlspecialchars($tkStatusOptions[$tkStatus], ENT_QUOTES, 'UTF-8') ?></h2>
+                    <span class="record-count"><bdi><?= \Faoxima\Admin\Web\Support\Pagination::fx_persian_num(number_format((int)$tkPg['total'])) ?></bdi> تیکت</span>
+                </div>
+                <?php if ($tickets === []): ?>
+                    <p class="record-empty">تیکتی مطابق این انتخاب پیدا نشد.<?php if ($tkStatus !== 'all'): ?> <a class="record-link" href="<?= $queueLink('all') ?>">نمایش همهٔ وضعیت‌ها</a><?php endif; ?></p>
+                <?php else: ?>
                 <div class="tk-bulk-bar" id="tk-bulk-bar">
                     <button type="button" class="btn btn-sm btn-soft-danger js-bulk-delete-btn" style="display:none;" id="tk-bulk-delete-btn"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('trash', 'svg-icon'); ?> حذف انتخاب‌شده‌ها</button>
                 </div>
@@ -275,11 +279,11 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
                                 <?php if ($__hdr_can_manage_subscriptions): ?><th data-no-sort="1"><input type="checkbox" id="tk-select-all" aria-label="انتخاب همهٔ تیکت‌های این صفحه"></th><?php endif; ?>
                                 <th>کد پیگیری</th>
                                 <th>کاربر</th>
-                                <th>دپارتمان</th>
-                                <th>موضوع</th>
+                                <th class="tk-list-secondary">دپارتمان</th>
+                                <th class="tk-list-subject">موضوع</th>
                                 <th>وضعیت</th>
                                 <th>آخرین به‌روزرسانی</th>
-                                <th>پیام‌ها</th>
+                                <th class="tk-list-secondary">پیام‌ها</th>
                                 <th data-no-sort="1">عملیات</th>
                             </tr>
                         </thead>
@@ -288,16 +292,16 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
                             [$slabel, $sclass] = \Faoxima\Admin\Web\Pages\TicketsRequestHelpers::tk_status_badge((string)$tt['status']); ?>
                             <tr data-detail-row data-detail-title="تیکت <?php echo htmlspecialchars((string)$tt['Tracking'], ENT_QUOTES, 'UTF-8'); ?>">
                                 <?php if ($__hdr_can_manage_subscriptions): ?><td><input type="checkbox" class="tk-row-check" aria-label="انتخاب تیکت <?= htmlspecialchars((string) $tt['Tracking'], ENT_QUOTES, 'UTF-8') ?>" value="<?php echo htmlspecialchars((string)$tt['Tracking'], ENT_QUOTES, 'UTF-8'); ?>"></td><?php endif; ?>
-                                <td data-label="کد پیگیری" style="direction:ltr; text-align:right;" data-summary="1"><bdi class="invoice-reference"><?php echo htmlspecialchars((string)$tt['Tracking'], ENT_QUOTES, 'UTF-8'); ?></bdi></td>
+                                <td class="tk-list-reference" data-label="کد پیگیری" data-summary="1"><bdi class="invoice-reference"><?php echo htmlspecialchars((string)$tt['Tracking'], ENT_QUOTES, 'UTF-8'); ?></bdi></td>
                                 <td data-label="کاربر">
-                                    <a href="user.php?id=<?php echo urlencode((string)$tt['iduser']); ?>" class="text-link" style="direction:ltr; display:inline-block;"><?php echo htmlspecialchars((string)$tt['iduser'], ENT_QUOTES, 'UTF-8'); ?></a>
+                                    <a href="user.php?id=<?php echo urlencode((string)$tt['iduser']); ?>" class="tk-list-user"><bdi><?php echo htmlspecialchars((string)$tt['iduser'], ENT_QUOTES, 'UTF-8'); ?></bdi></a>
                                 </td>
-                                <td data-label="دپارتمان" data-filter-value="<?php echo htmlspecialchars((string)$tt['name_departman'], ENT_QUOTES, 'UTF-8'); ?>" data-summary="1"><?php echo htmlspecialchars((string)$tt['name_departman'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                <td class="tk-list-secondary" data-label="دپارتمان" data-filter-value="<?php echo htmlspecialchars((string)$tt['name_departman'], ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars((string)$tt['name_departman'], ENT_QUOTES, 'UTF-8'); ?></td>
                                 <?php $tsubj = $ticketSubjects[$tt['Tracking']] ?? ''; ?>
-                                <td data-label="موضوع"><?php echo $tsubj !== '' ? htmlspecialchars($tsubj, ENT_QUOTES, 'UTF-8') : '—'; ?></td>
-                                <td data-label="وضعیت" data-filter-value="<?php echo htmlspecialchars($slabel, ENT_QUOTES, 'UTF-8'); ?>" data-summary="1"><span class="badge <?php echo $sclass; ?>"><?php echo $slabel; ?></span></td>
+                                <td class="tk-list-subject" data-label="موضوع" data-summary="1"><a class="tk-subject-link" href="<?= $ticketLink($tt['Tracking'], ['p' => $tkPg['page']]) ?>"><?= htmlspecialchars($tsubj !== '' ? $tsubj : 'تیکت بدون موضوع', ENT_QUOTES, 'UTF-8') ?></a></td>
+                                <td class="tk-list-status" data-label="وضعیت" data-filter-value="<?php echo htmlspecialchars($slabel, ENT_QUOTES, 'UTF-8'); ?>" data-summary="1"><span class="badge <?php echo $sclass; ?>"><?php echo $slabel; ?></span></td>
                                 <td data-label="آخرین به‌روزرسانی" style="direction:ltr; text-align:right; font-size:11.5px;"><?php echo htmlspecialchars(\Faoxima\Admin\Web\Pages\TicketsRequestHelpers::tk_jdate($tt['last_time']), ENT_QUOTES, 'UTF-8'); ?></td>
-                                <td data-label="پیام‌ها"><?php echo (int)$tt['cnt']; ?></td>
+                                <td class="tk-list-secondary" data-label="پیام‌ها"><?php echo (int)$tt['cnt']; ?></td>
                                 <td data-label="عملیات" class="cell-actions">
                                     <a href="<?= $ticketLink($tt['Tracking'], ['p' => $tkPg['page']]) ?>" class="btn btn-sm btn-soft-purple"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon'); ?> مشاهده</a>
                                     <?php if ($__hdr_can_manage_subscriptions): ?><form method="POST" style="display:inline" onsubmit="return confirm('کل این تیکت حذف شود؟');">
@@ -313,6 +317,7 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
                     </table>
                     <?php echo \Faoxima\Admin\Web\Support\Pagination::fx_pager_html($tkPg['page'], $tkPg['pages'], $tkPg['total'], count($tickets), 'tickets.php', array_merge(['q' => $tkQ !== '' ? $tkQ : null, 'status' => $tkStatus !== '' ? $tkStatus : null], $tkDateKeep)); ?>
                 </div>
+                <?php endif; ?>
             </div>
 
             <div id="modal-open-ticket" class="modal-overlay<?php echo $adminCreateError !== '' ? ' active' : ''; ?>">
@@ -517,14 +522,14 @@ $ticketLink = static fn ($tracking, array $extra = []): string => htmlspecialcha
                     </div>
                     <div class="tk-danger-zone__btns">
                         <?php if ($isClosed): ?>
-                            <form method="POST" action="tickets.php">
+                            <form method="POST" action="<?= $ticketLink($viewT) ?>">
                                 <input type="hidden" name="_csrf" value="<?php echo htmlspecialchars($_csrf, ENT_QUOTES, 'UTF-8'); ?>">
                                 <input type="hidden" name="_action" value="reopen">
                                 <input type="hidden" name="t" value="<?php echo htmlspecialchars($viewT, ENT_QUOTES, 'UTF-8'); ?>">
                                 <button type="submit" class="btn btn-soft-success btn-sm"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('check', 'svg-icon'); ?> باز کردن مجدد تیکت</button>
                             </form>
                         <?php else: ?>
-                            <form method="POST" action="tickets.php" onsubmit="return confirm('این تیکت بسته شود؟');">
+                            <form method="POST" action="<?= $ticketLink($viewT) ?>" onsubmit="return confirm('این تیکت بسته شود؟');">
                                 <input type="hidden" name="_csrf" value="<?php echo htmlspecialchars($_csrf, ENT_QUOTES, 'UTF-8'); ?>">
                                 <input type="hidden" name="_action" value="close">
                                 <input type="hidden" name="t" value="<?php echo htmlspecialchars($viewT, ENT_QUOTES, 'UTF-8'); ?>">

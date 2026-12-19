@@ -130,6 +130,7 @@ $config = [
     'assetPrefix' => $assetPrefix,
     'version'     => $version,
     'qrEnabled'   => $qrEnabled,
+    'customerIdentityEnabled' => getenv('FAOXIMA_CUSTOMER_IDENTITY_STAGING') === '1',
     'forceDark'   => ($brandMode === 'dark'),
     'brand'       => [
         'name'            => $brandName,
@@ -372,7 +373,9 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
         if (typeof caches !== 'undefined' && caches && typeof caches.keys === 'function') {
             tasks.push(
                 caches.keys().then(function (keys) {
-                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                    return Promise.all(keys.filter(function (name) {
+                        return !name.startsWith('yasb-storefront:');
+                    }).map(function (name) { return caches.delete(name); }));
                 }).catch(function () {})
             );
         }
@@ -381,7 +384,12 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
         if (navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
             tasks.push(
                 navigator.serviceWorker.getRegistrations().then(function (regs) {
-                    return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                    var storefront = new URL('./storefront-worker.php', location.href).href;
+                    return Promise.all(regs.filter(function (registration) {
+                        return ![registration.active, registration.waiting, registration.installing].some(function (worker) {
+                            return worker && worker.scriptURL === storefront;
+                        });
+                    }).map(function (registration) { return registration.unregister(); }));
                 }).catch(function () {})
             );
         }
@@ -421,7 +429,7 @@ $jsUrl       = htmlspecialchars($assetPrefix . 'assets/v1.3.5/app.js?v=' . \Faox
             </article>
         </main>
 
-        <nav class="tabbar">
+        <nav class="tabbar" aria-label="ناوبری اصلی">
             <a href="#/" data-route="/" class="tab"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg><span>خانه</span></a>
             <a href="#/services" data-route="/services" class="tab"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg><span>سرویس‌ها</span></a>
             <a href="#/buy" data-route="/buy" class="tab tab-cta"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v8M8 12h8"/></svg><span>خرید</span></a>

@@ -65,7 +65,7 @@ unset($adminWebPage);
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>ورود به پنل مدیریت | فاکسیما</title>
-    <link rel="stylesheet" href="css/theme.css?v=contrast1">
+    <link rel="stylesheet" href="css/theme.css?v=login-a11y1">
     <link rel="stylesheet" href="css/ads.css?v=adtheme112">
     <style>
         [data-theme="dark"] .login-page .login-card {
@@ -79,25 +79,25 @@ unset($adminWebPage);
 <body class="login-page">
 
 <?php if ($ip_denied): ?>
-    <div class="ip-card">
+    <main class="ip-card">
         <span style="font-size:48px; color: var(--accent);"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('shield-halved', 'svg-icon'); ?></span>
-        <h2>دسترسی غیرمجاز</h2>
+        <h1>دسترسی غیرمجاز</h1>
         <p>IP فعلی شما در لیست IPهای مجاز این حساب قرار ندارد.<br>برای ورود، از IP مجاز استفاده کنید یا تنظیمات IP این حساب را از طریق ربات مدیریت کنید.</p>
         <div class="ip-box"><?php echo htmlspecialchars($user_ip, ENT_QUOTES, 'UTF-8'); ?></div>
-    </div>
+    </main>
 <?php else: ?>
 
-    <div class="login-card">
+    <main class="login-card">
         <div class="login-terminal-bar">
             <span class="terminal__lights"><i></i><i></i><i></i></span>
         </div>
 
         <div class="login-body">
-            <h2>پنل مدیریت فاکسیما</h2>
+            <h1>پنل مدیریت فاکسیما</h1>
             <p>برای ادامه، اطلاعات حساب خود را وارد کنید.</p>
 
             <?php if (!empty($texterrr)): ?>
-                <div class="alert alert-error">
+                <div class="alert alert-error" role="alert" id="login-error" tabindex="-1">
                     <?php echo \Faoxima\Admin\Web\Support\Icons::icon('circle-exclamation', 'svg-icon'); ?>
                     <span><?php echo htmlspecialchars($texterrr, ENT_QUOTES, 'UTF-8'); ?></span>
                 </div>
@@ -109,7 +109,7 @@ unset($adminWebPage);
                     <label class="form-label" for="loginUsername">نام کاربری</label>
                     <div class="input-icon-wrap">
                         <?php echo \Faoxima\Admin\Web\Support\Icons::icon('user', 'svg-icon'); ?>
-                        <input type="text" id="loginUsername" name="username" autocomplete="username" class="form-control" placeholder="نام کاربری..." required autofocus>
+                        <input type="text" id="loginUsername" name="username" autocomplete="username" class="form-control" placeholder="نام کاربری..." required<?= empty($texterrr) ? ' autofocus' : '' ?>>
                     </div>
                 </div>
 
@@ -165,8 +165,12 @@ unset($adminWebPage);
                 ?>
             </p>
         </div>
-    </div>
+    </main>
 
+<?php endif; ?>
+
+<?php if (!empty($texterrr) && !$ip_denied): ?>
+<script>document.getElementById('login-error').focus();</script>
 <?php endif; ?>
 
 <?php if (!$ip_denied): ?>

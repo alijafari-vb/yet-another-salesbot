@@ -6,7 +6,8 @@ use Faoxima\Admin\Web\Pages\TicketsRequestHelpers;
 
 $pending = [];
 $queueFailed = false;
-if (PanelAccess::allows($result, 'tickets.php', 'GET', $adminnumber ?? null)) {
+$canReadTickets = PanelAccess::allows($result, 'tickets.php', 'GET', $adminnumber ?? null);
+if ($canReadTickets) {
     try {
         $pending = $pdo->query('SELECT Tracking, name_departman FROM support_message WHERE id IN (' . TicketsRequestHelpers::LATEST
             . ') AND status ' . TicketsRequestHelpers::UNANSWERED . ' ORDER BY id ASC LIMIT 5')->fetchAll(PDO::FETCH_ASSOC);
@@ -36,6 +37,7 @@ $escapeStaff = static fn (string $value): string => htmlspecialchars($value, ENT
         </div>
     </header>
     <div class="aw-report-grid">
+        <?php if ($canReadTickets): ?>
         <section class="aw-card">
             <header class="aw-card__head"><h2>تیکت‌های منتظر پاسخ</h2><a href="tickets.php?status=unanswered" class="text-link">مشاهدهٔ صف</a></header>
             <?php if ($queueFailed): ?><p role="alert">خواندن صف تیکت‌ها ناموفق بود.</p>
@@ -47,6 +49,7 @@ $escapeStaff = static fn (string $value): string => htmlspecialchars($value, ENT
                 <?php endforeach; ?>
             </ul><?php endif; ?>
         </section>
+        <?php endif; ?>
         <section class="aw-card"><header class="aw-card__head"><h2>یافتن کاربر</h2></header>
             <form method="get" action="users.php" class="ux-query" role="search">
                 <label>شناسهٔ تلگرام، نام یا شمارهٔ تماس<input class="form-control" type="search" name="q" required></label>

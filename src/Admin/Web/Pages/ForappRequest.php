@@ -122,7 +122,7 @@ final class ForappRequest
 
 
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && !empty($_POST['_fx_action'])) {
-            [$fxFlash, $fxCancelledCount] = \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappRunAction($_POST, (string) ($_SESSION['user'] ?? ''));
+            [$fxFlash, $fxCancelledCount] = \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappRunAction($_POST, (string) ($_SESSION['user'] ?? ''), $pdo);
             if ($fxCancelledCount !== null) {
                 $_SESSION['_forapp_flash'] = $fxFlash;
                 $fxKeepQs = str_replace(["\r", "\n"], '', (string) ($_POST['_keep_qs'] ?? ''));
@@ -311,6 +311,7 @@ final class ForappRequest
         if ($fxViewDeposit !== '' && ctype_digit($fxViewDeposit) && $fxSchemaReady) {
             $fxDepositView = \Faoxima\Payments\Receipts\ReceiptOrders::deposit($pdo, (int) $fxViewDeposit);
             if ($fxDepositView !== null) {
+                $fxDepositView['review_owner'] = \Faoxima\Payments\Receipts\DepositMatching::reviewOwner($pdo, (int) $fxViewDeposit);
                 $fxDepositCand = \Faoxima\Payments\Receipts\ReviewQueries::reportCandidates($pdo, (int) $fxViewDeposit, 5, $fxDepositCpage);
             }
         }

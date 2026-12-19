@@ -381,7 +381,10 @@ unset($adminWebPage);
                         $fxDstate = (string) ($fxDepositView['state'] ?? '');
                         $fxDmeta = $fxDepositMeta[$fxDstate] ?? ['label' => method_exists(\Faoxima\Admin\Telegram\ReceiptVerificationAdmin::class, 'rx_sbv_deposit_state_label') ? \Faoxima\Admin\Telegram\ReceiptVerificationAdmin::rx_sbv_deposit_state_label($fxDstate) : $fxDstate, 'class' => 'badge-gray'];
                         $fxDlinkedOrder = trim((string) ($fxDepositView['id_order'] ?? ''));
-                        $fxDcanDelete = in_array($fxDstate, ['unmatched', 'ambiguous', 'late'], true) && $fxDlinkedOrder === '';
+                        $fxDowner = $fxDepositView['review_owner'];
+                        $fxDcanAssign = $fxDowner === null && in_array($fxDstate, ['unmatched', 'ambiguous', 'late'], true)
+                            && (int) $fxDepositView['is_test'] === 0 && (int) $fxDepositView['is_deposit'] === 1 && (int) $fxDepositView['amount_rial'] > 0;
+                        $fxDcanDelete = $fxDowner === null && in_array($fxDstate, ['unmatched', 'late'], true) && $fxDlinkedOrder === '';
                         $fxDbody = (string) ($fxDepositView['body'] ?? '');
                         ?>
                         <div class="forapp-detail-grid">
@@ -393,6 +396,7 @@ unset($adminWebPage);
                                 echo \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappField('فرستنده', \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH((string) ($fxDepositView['sender'] ?? '—')));
                                 echo \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappField('کد پیامک', \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH((string) ($fxDepositView['code'] ?? '—')));
                                 echo \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappField('وضعیت تطبیق', \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappBadge($fxDmeta));
+                                echo \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappField('مسئول بررسی', \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxDowner ?? '—'));
                                 ?>
                             </div>
                             <div>
@@ -405,6 +409,15 @@ unset($adminWebPage);
                                 ?>
                             </div>
                         </div>
+                        <?php if ($fxDcanAssign): ?>
+                            <form method="POST" action="forapp.php" class="forapp-detail-section">
+                                <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
+                                <input type="hidden" name="_fx_action" value="assign_review">
+                                <input type="hidden" name="deposit_id" value="<?php echo (int) $fxDepositView['id']; ?>">
+                                <input type="hidden" name="_keep_qs" value="<?php echo \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxDepositKeepQs); ?>">
+                                <button type="submit" class="btn btn-outline btn-sm">پذیرش مسئولیت بررسی</button>
+                            </form>
+                        <?php endif; ?>
                         <?php if ($fxDbody !== ''): ?>
                             <div class="forapp-detail-section">
                                 <h3 class="forapp-detail-section__title"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('message', 'svg-icon svg-sm'); ?> متن پیامک بانکی</h3>
@@ -672,7 +685,7 @@ unset($adminWebPage);
                                 $fxDRowLinked = trim((string) ($fxDRow['id_order'] ?? ''));
                                 if ($fxDRowLinked === '') $fxDRowLinked = trim((string) ($fxDRow['csp_order'] ?? ''));
                                 $fxDRowDetail = 'forapp.php?' . \Faoxima\Admin\Web\Support\Pagination::fx_qs(array_merge($fxKeep, ['p' => (int) $fxDpg['page']]), ['deposit' => (int) ($fxDRow['id'] ?? 0), 'cpage' => null]);
-                                $fxDRowCanDelete = in_array($fxDRowState, ['unmatched', 'ambiguous', 'late'], true) && $fxDRowLinked === '';
+                                $fxDRowCanDelete = $fxDRow['review_owner'] === null && in_array($fxDRowState, ['unmatched', 'late'], true) && $fxDRowLinked === '';
                                 ?>
                                 <tr data-detail-row data-detail-title="واریز <?php echo (int) ($fxDRow['id'] ?? 0); ?>">
                                     <td data-label="شناسه" data-summary="1"><span style="direction:ltr;display:inline-block;">#<?php echo (int) ($fxDRow['id'] ?? 0); ?></span></td>

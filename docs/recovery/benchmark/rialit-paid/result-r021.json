@@ -1,0 +1,80 @@
+{
+  "base_revision": "43021f21515d808a671b02b2bb8857e61d92f689",
+  "candidate_sha256": {
+    "WebhookQueue.php": "860873e919ecadae7fa6d9bebba0745d0c60c93b5a5fe65e9b8f61fa04d8423d",
+    "Recovery.php": "4b5142d9d1a277f63838d5fa4d10e7c04d271a6ceb2e5597d3d7ac880ee552c6",
+    "CronJobs.php": "1cbb2cd1540c799661220e83014be72a07f570e577050363493288d2f718cf99"
+  },
+  "environment": {
+    "php": "8.2.35",
+    "database": "11.4.14-MariaDB",
+    "gateway": "isolated HTTP loopback fixture",
+    "payments_per_batch": 20,
+    "batches_per_revision": 1
+  },
+  "before": {
+    "batch": {
+      "ms": 91.015304,
+      "sql": 240,
+      "result": {
+        "processed": 20,
+        "completed": 5,
+        "retry": 15,
+        "failed": 0
+      }
+    },
+    "ledger": {
+      "credits": 5,
+      "distinct_orders": 5,
+      "total": "300000"
+    },
+    "balance": 300000,
+    "eventAttempts": 15,
+    "notifications": 5
+  },
+  "after": {
+    "batch": {
+      "ms": 3241.430962,
+      "sql": 570,
+      "result": {
+        "processed": 20,
+        "completed": 20,
+        "retry": 0,
+        "failed": 0,
+        "deferred": 0
+      }
+    },
+    "ledger": {
+      "credits": 20,
+      "distinct_orders": 20,
+      "total": "1200000"
+    },
+    "balance": 1200000,
+    "eventAttempts": 0,
+    "notifications": 20
+  },
+  "persistent_read_quota_block": {
+    "blockedWebhook": {
+      "ms": 1003.744171,
+      "sql": 11,
+      "result": {
+        "processed": 0,
+        "completed": 0,
+        "retry": 0,
+        "failed": 0,
+        "deferred": 1
+      }
+    },
+    "blockedPoll": {
+      "ms": 1009.977587,
+      "sql": 11,
+      "result": {
+        "checked": 0,
+        "paid": 0,
+        "retry": 0,
+        "deferred": 1
+      }
+    },
+    "stamped": 0
+  }
+}
