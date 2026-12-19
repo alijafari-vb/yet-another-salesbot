@@ -654,7 +654,7 @@ function miniAppUrl(origin, channel, proof) {
             const devtools = await gatedContext.newCDPSession(gatedPage);
             const manifest = await devtools.send('Page.getAppManifest');
             assert.deepEqual(manifest.errors, []);
-            assert.equal(manifest.parsed?.name, shops.alpha.brand.name);
+            assert.equal(JSON.parse(manifest.data).name, shops.alpha.brand.name);
             await devtools.detach();
         } finally {
             requireAssetCookie = false;
