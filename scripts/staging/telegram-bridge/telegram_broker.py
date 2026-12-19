@@ -56,11 +56,12 @@ class Provider:
 
 
 class Broker:
-    def __init__(self, guard, provider, deliver):
+    def __init__(self, guard, provider, deliver, observe=lambda _: None):
         require(isinstance(guard, Guard))
         self.guard = guard
         self.provider = provider
         self.deliver = deliver
+        self.observe = observe
         self.lock = threading.Lock()
         self.offset = {alias: 0 for alias in guard.identities}
         self.ready = False
@@ -84,9 +85,28 @@ class Broker:
         require(self.ready and isinstance(path, str) and path.startswith('/bot') and path.count('/') == 2)
         alias, method = path[4:].split('/')
         data = parse_body(content_type, raw)
-        with self.lock:
-            identity, method, data = self.guard.authorize(alias, method, data)
-        return self.provider.call(identity, method, data)
+        try:
+            with self.lock:
+                identity, method, data = self.guard.authorize(alias, method, data)
+        except Denied:
+            self.observe('OUTBOUND_GUARD_DENIED')
+            raise
+        try:
+            reply=self.provider.call(identity, method, data)
+        except Exception:
+            self.observe('OUTBOUND_PROVIDER_ERROR')
+            raise
+        if reply.get('ok') is True:
+            self.observe('OUTBOUND_MESSAGE_OK' if method=='sendmessage' else 'OUTBOUND_OTHER_OK')
+            if method=='sendmessage':
+                markup=data.get('reply_markup')
+                if isinstance(markup,str):
+                    try: markup=json.loads(markup)
+                    except ValueError: markup=None
+                if isinstance(markup,dict) and any(isinstance(markup.get(k),list) and any(isinstance(row,list) and row for row in markup[k]) for k in ('inline_keyboard','keyboard')):
+                    self.observe('OUTBOUND_MENU_OK')
+        else: self.observe('OUTBOUND_PROVIDER_REJECTED')
+        return reply
 
     def poll_once(self, alias, timeout=15):
         require(self.ready and alias in self.guard.identities and type(timeout) is int and 0 <= timeout <= 20)
@@ -104,11 +124,20 @@ class Broker:
                     self.guard.accept_update(alias, update)
             except Denied:
                 # Excluded actors/updates are dropped, not forwarded or logged.
+                self.observe('UPDATE_DENIED')
                 self.offset[alias] = update_id + 1
                 continue
+            self.observe('UPDATE_ACCEPTED')
             # Only acknowledge delivery after app accepts. On failure, do not advance offset.
-            if not self.deliver(identity, update):
+            try:
+                delivered=self.deliver(identity, update)
+            except Exception:
+                self.observe('APP_DELIVERY_ERROR')
+                raise
+            if not delivered:
+                self.observe('APP_DELIVERY_REJECTED')
                 break
+            self.observe('APP_DELIVERY_OK')
             self.offset[alias] = update_id + 1
             accepted += 1
         return accepted
