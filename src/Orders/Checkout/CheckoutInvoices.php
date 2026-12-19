@@ -14,14 +14,15 @@ use RuntimeException;
 final class CheckoutInvoices
 {
     private const EXPORT_PAGE_SIZE = 100;
-    private const SELECT_TENANT_INVOICE = 'SELECT LOWER(HEX(i.id)) AS invoice_id, d.customer_id,
+    private const INVOICE_COLUMNS = 'LOWER(HEX(i.id)) AS invoice_id, d.customer_id,
         i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state,
         COALESCE((SELECT SUM(r.amount_toman) FROM checkout_seller_refund AS r
-            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman
-        FROM checkout_seller_invoice AS i
+            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman';
+    private const INVOICE_SCOPE = ' FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
         JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
         WHERE d.tenant_id = ?';
+    private const SELECT_TENANT_INVOICE = 'SELECT ' . self::INVOICE_COLUMNS . self::INVOICE_SCOPE;
     private const SELECT_INVOICE = self::SELECT_TENANT_INVOICE . ' AND d.customer_id = ?';
 
     public static function schema(): array
@@ -112,10 +113,11 @@ final class CheckoutInvoices
 
     public static function findSellerSale(PDO $pdo, int $tenantId, string $invoiceId): ?array
     {
-        $statement = $pdo->prepare('SELECT sale.*, p.payment_id, p.amount_toman, p.received_at FROM ('
-            . self::SELECT_TENANT_INVOICE . ' AND i.id = UNHEX(?)) AS sale
-            LEFT JOIN checkout_seller_payment AS p ON p.tenant_id = ? AND p.invoice_id = UNHEX(?)
-                AND p.amount_toman = sale.final_price');
+        $statement = $pdo->prepare('SELECT sale.*, p.payment_id, p.amount_toman, p.received_at,
+            CAST(p.amount_toman AS DECIMAL(32,0)) - CAST(sale.final_price AS DECIMAL(32,0)) AS price_difference_toman,
+            CAST(COALESCE(p.amount_toman, 0) AS DECIMAL(32,0)) - CAST(sale.refunded_toman AS DECIMAL(32,0)) AS net_toman
+            FROM (SELECT ' . self::INVOICE_COLUMNS . ', d.wholesale_toman' . self::INVOICE_SCOPE . ' AND i.id = UNHEX(?)) AS sale
+            LEFT JOIN checkout_seller_payment AS p ON p.tenant_id = ? AND p.invoice_id = UNHEX(?)');
         $statement->execute([$tenantId, $invoiceId, $tenantId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
     }

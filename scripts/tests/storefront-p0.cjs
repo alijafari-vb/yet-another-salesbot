@@ -135,7 +135,33 @@ function miniAppUrl(origin, channel, proof) {
         const api = (name, query, options) => context.request.fetch(
             `${origin}/api/storefront.php?channel=${name}${query ? '&' + query : ''}`, options);
         const post = (name, body) => api(name, '', { method: 'POST', headers: { Origin: origin }, data: body });
+        const saleReport = async (name, invoiceId) => {
+            const response = await context.request.get(`${origin}/api/checkout-draft.php?channel=${name}&export=seller-invoices&invoiceId=${invoiceId}`, {
+                headers: { Authorization: `Bearer ${shops[name].reportKey}` },
+            });
+            assert.equal(response.status(), 200, await response.text());
+            assert.match(response.headers()['cache-control'] ?? '', /\bno-store\b/);
+            return (await response.json()).obj;
+        };
+        const repriced = Object.fromEntries(Object.entries(shops).map(([name, shop]) => [name, {
+            ...shop, offers: { standard: { ...shop.offers.standard,
+                finalPrice: 97000, wholesalePrice: 61000, renewalPrice: 52000, renewalWholesalePrice: 32000 } },
+        }]));
+        const repricedEnv = { ...env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(repriced) };
+        const priceFile = path.join(lab, 'channels.json');
+        const withRepricedCatalog = async check => {
+            fs.writeFileSync(priceFile, JSON.stringify(repriced));
+            try {
+                return await check();
+            } finally {
+                fs.rmSync(priceFile);
+            }
+        };
         const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
+        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
+        fs.mkdirSync(path.dirname(worker), { recursive: true });
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
         const sales = [];
         let firstCookie;
         const renewals = [];
@@ -183,21 +209,62 @@ function miniAppUrl(origin, channel, proof) {
             await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
             const purchased = await invoice.getAttribute('data-invoice-id');
             assert.match(purchased, /^[0-9a-f]{32}$/);
-            if (!fs.existsSync(worker)) {
-                fs.mkdirSync(path.dirname(worker));
-                fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
-            }
-            const pay = async (invoiceId, paymentId, amountToman, delivery) => {
+            const postReceipt = (paymentId, amount, unit, observedAt) => {
                 const reference = `${name}-${paymentId}`;
-                const response = await context.request.post(`${origin}/payment/forapp.php?account=${shop.forappAccount}`, {
+                return context.request.post(`${origin}/payment/forapp.php?account=${shop.forappAccount}`, {
                     headers: { 'X-API-Key': shop.forappKey, 'Idempotency-Key': reference },
-                    data: { id: reference, amount: amountToman, unit: 'toman', test: false, is_deposit: true,
-                        sender: 'Fixture Bank', body: `Fixture SMS ${reference}`, received_at_ms: collectionTimes[paymentId] },
+                    data: { id: reference, amount, unit, test: false, is_deposit: true,
+                        sender: 'Fixture Bank', body: `Fixture SMS ${reference}`, received_at_ms: observedAt },
                 });
+            };
+            const pay = async (invoiceId, paymentId, amountToman, delivery) => {
+                const rial = index === 1;
+                const response = await postReceipt(paymentId, rial ? amountToman * 10 : amountToman,
+                    rial ? 'rial' : 'toman', collectionTimes[paymentId]);
                 assert.equal(response.status(), 200);
-                assert.deepEqual((await response.json()).payment, { status: delivery, invoice_id: invoiceId });
+                const receipt = await response.json();
+                assert.deepEqual(receipt.payment, { status: delivery, invoice_id: invoiceId });
+                return `forapp:${receipt.id}`;
             };
             const collectionTimes = {};
+            const verifyIssuedPrice = async (invoiceId, kind, expected, wholesale, renewalOf) => withRepricedCatalog(async () => {
+                const newOffer = repriced[name].offers.standard;
+                const newPrice = renewalOf ? newOffer.renewalPrice : newOffer.finalPrice;
+                if (renewalOf) {
+                    assert.equal((await (await api(name, `invoiceId=${renewalOf}`)).json()).obj.renewalOffer.finalPrice, newPrice);
+                } else {
+                    assert.equal((await (await api(name, 'view=offers')).json()).obj[0].finalPrice, newPrice);
+                }
+                const order = await api(name, `invoiceId=${invoiceId}`);
+                const invoiceData = (await order.json()).obj;
+                assert.equal(invoiceData.finalPrice, expected);
+                assert.equal(invoiceData.reconciliation, undefined);
+                const pending = await saleReport(name, invoiceId);
+                assert.equal(pending.payment, null);
+                assert.deepEqual(pending.reconciliation, { unit: 'whole_toman', status: 'unpaid',
+                    wholesalePriceToman: String(wholesale), priceDifferenceToman: null, netToman: '0' });
+                const wrong = await postReceipt(`${kind}-new-price`, newPrice * 10, 'rial', collectionTimes[kind]);
+                assert.deepEqual((await wrong.json()).payment, { status: 'review', reason: 'no_matching_invoice' });
+                const fractional = await postReceipt(`${kind}-fraction`, expected * 10 + 1, 'rial', collectionTimes[kind]);
+                assert.deepEqual((await fractional.json()).payment, { status: 'review', reason: 'amount_or_time_unverified' });
+                assert.equal((await saleReport(name, invoiceId)).payment, null);
+                const reference = await pay(invoiceId, kind, expected, 'ready_for_delivery');
+                const report = await saleReport(name, invoiceId);
+                assert.equal(report.payment.reference, reference);
+                assert.equal(report.payment.amountToman, expected);
+                assert.equal(report.finalPrice, expected);
+                assert.equal(report.renewalOf, renewalOf);
+                assert.deepEqual(report.reconciliation, { unit: 'whole_toman', status: 'matched',
+                    wholesalePriceToman: String(wholesale), priceDifferenceToman: '0', netToman: String(expected) });
+                const command = [worker, String(shop.sellerId), invoiceId];
+                if (index === 0 || renewalOf) {
+                    assert.equal(JSON.parse(runPhp(repricedEnv, command, 3)).status, 'retry');
+                }
+                assert.equal(JSON.parse(runPhp(repricedEnv, command)).status, 'delivered');
+                assert.equal(JSON.parse(runPhp(repricedEnv, command)).status, 'delivered');
+                const capture = JSON.parse(runPhp(repricedEnv, [credit, 'journal', name, 'capture', invoiceId]));
+                assert.deepEqual(capture.lines.map(line => line.amountToman), [String(wholesale), String(wholesale)]);
+            });
             await expect(page.locator('.seller-payment')).toContainText('مبلغ فاکتور');
             if (screenshotDir && index === 0) {
                 fs.mkdirSync(screenshotDir, { recursive: true });
@@ -205,9 +272,7 @@ function miniAppUrl(origin, channel, proof) {
             }
             await new Promise(resolve => setTimeout(resolve, 1100));
             collectionTimes.buy = Date.now();
-            await pay(purchased, 'buy', 89000, 'ready_for_delivery');
-            if (index === 0) assert.equal(JSON.parse(runPhp(env, [worker, String(shop.sellerId), purchased], 3)).status, 'retry');
-            assert.equal(JSON.parse(runPhp(env, [worker, String(shop.sellerId), purchased])).status, 'delivered');
+            await verifyIssuedPrice(purchased, 'buy', 89000, 54000);
             const before = JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].accounts[purchased];
             const purchaseDetail = await api(name, `invoiceId=${purchased}`);
             assert.equal(purchaseDetail.status(), 200, await purchaseDetail.text());
@@ -224,10 +289,7 @@ function miniAppUrl(origin, channel, proof) {
             await expect(page.locator('.seller-payment')).toContainText('مبلغ فاکتور');
             await new Promise(resolve => setTimeout(resolve, 1100));
             collectionTimes.renew = Date.now();
-            await pay(renewed, 'renew', 45000, 'ready_for_delivery');
-            assert.equal(JSON.parse(runPhp(env, [worker, String(shop.sellerId), renewed], 3)).status, 'retry');
-            assert.equal(JSON.parse(runPhp(env, [worker, String(shop.sellerId), renewed])).status, 'delivered');
-            assert.equal(JSON.parse(runPhp(env, [worker, String(shop.sellerId), renewed])).status, 'delivered');
+            await verifyIssuedPrice(renewed, 'renew', 45000, 28000, purchased);
             await pay(renewed, 'renew', 45000, 'delivered');
             const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))[name];
             assert.equal(state.creates, 1);
@@ -324,6 +386,38 @@ function miniAppUrl(origin, channel, proof) {
             assert.equal(balance.reservedToman, name === 'beta' ? 28000 : 0);
             assert.equal(balance.reconciled, true);
         }
+        await withRepricedCatalog(async () => {
+            for (const [index, name] of ['alpha', 'beta'].entries()) {
+                const cases = index === 0 ? [
+                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 33000, net: 56000, wholesaleRefund: 20022 },
+                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 45000, net: 0, wholesaleRefund: 28000 },
+                ] : [
+                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 89000, net: 0, wholesaleRefund: 54000 },
+                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 12000, net: 33000, wholesaleRefund: 7466 },
+                ];
+                for (const { invoiceId, price, wholesale, refund, net, wholesaleRefund } of cases) {
+                    const sale = await saleReport(name, invoiceId);
+                    const reference = `fixture-refund-${price}`;
+                    const refundArgs = [credit, 'refund', name, invoiceId, sale.payment.reference, reference, String(refund)];
+                    assert.equal(JSON.parse(runPhp(repricedEnv, refundArgs)).status, 'recorded');
+                    assert.equal(JSON.parse(runPhp(repricedEnv, refundArgs)).status, 'replayed');
+                    const after = await saleReport(name, invoiceId);
+                    assert.equal(after.finalPrice, price);
+                    assert.deepEqual(after.payment, sale.payment);
+                    assert.deepEqual(after.refund, { status: refund === price ? 'full' : 'partial', amountToman: refund });
+                    assert.deepEqual(after.reconciliation, { unit: 'whole_toman', status: 'matched',
+                        wholesalePriceToman: String(wholesale), priceDifferenceToman: '0', netToman: String(net) });
+                    const wholesaleDoc = JSON.parse(runPhp(repricedEnv, [credit, 'journal', name, 'refund', reference]));
+                    assert.equal(wholesaleDoc.invoiceId, invoiceId);
+                    assert.deepEqual(wholesaleDoc.lines.map(line => line.amountToman), [String(wholesaleRefund), String(wholesaleRefund)]);
+                    const customerOrder = (await (await api(name, `invoiceId=${invoiceId}`)).json()).obj;
+                    assert.equal(customerOrder.finalPrice, price);
+                    assert.deepEqual(customerOrder.refund, after.refund);
+                    assert.equal(customerOrder.reconciliation, undefined);
+                }
+            }
+        });
+        console.log('Seller price reconciliation: two purchases and two renewals keep issued retail and wholesale amounts after repricing; exact rial/toman collection, wrong and fractional receipts, partial/full refunds, and matched net amounts passed.');
         runPhp(env, [routeFile, 'identity-fixture']);
         const tgOrder = {};
         const tgApi = (name, query, options = {}) => context.request.fetch(

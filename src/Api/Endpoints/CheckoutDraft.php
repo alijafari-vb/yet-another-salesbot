@@ -249,11 +249,26 @@ final class CheckoutDraft
             if ($sale === null) {
                 Response::notFound();
             }
+            $hasPayment = $sale['payment_id'] !== null;
+            $difference = $hasPayment ? (string) $sale['price_difference_toman'] : null;
+            $net = (string) $sale['net_toman'];
+            $awaiting = $sale['state'] === 'awaiting_payment';
+            $reconciliation = 'review';
+            if ($hasPayment && !$awaiting && $difference === '0' && !str_starts_with($net, '-')) {
+                $reconciliation = 'matched';
+            } elseif (!$hasPayment && $awaiting && $net === '0') {
+                $reconciliation = 'unpaid';
+            }
             Response::ok(self::invoiceSummary($sale, time()) + [
                 'issuedAt' => (int) $sale['issued_at'],
                 'customerId' => $sale['customer_id'],
-                'payment' => $sale['payment_id'] === null ? null : [
+                'payment' => !$hasPayment ? null : [
                     'reference' => $sale['payment_id'], 'amountToman' => (int) $sale['amount_toman'], 'receivedAt' => (int) $sale['received_at'],
+                ],
+                'reconciliation' => [
+                    'unit' => 'whole_toman', 'status' => $reconciliation,
+                    'wholesalePriceToman' => $sale['wholesale_toman'] === null ? null : (string) $sale['wholesale_toman'],
+                    'priceDifferenceToman' => $difference, 'netToman' => $net,
                 ],
             ]);
         }

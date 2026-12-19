@@ -558,6 +558,8 @@ try {
     $seedPayment->execute([22, $wrongPayment['paymentId'], $wrongInvoice, 1000, time()]);
     $pay('alpha', $alphaPaymentKey, $wrongPayment, 409);
     $pay('beta', $betaPaymentKey, $wrongPayment, 404);
+    verifyDraftApi($sellerReport("$sellerQuery&invoiceId=$wrongInvoice", $alphaReportKey)['payment'] === null,
+        'The report cannot read a payment row scoped to another seller');
     $finishDelivery($startDelivery(21, $wrongInvoice, $routes), 'not_ready');
     $pdo->prepare('UPDATE checkout_seller_payment SET tenant_id = 21, amount_toman = 1 WHERE invoice_id = UNHEX(?)')
         ->execute([$wrongInvoice]);
@@ -567,6 +569,11 @@ try {
         ->execute([$wrongInvoice, 'https://fixture.invalid/sub/unverified']);
     $invoice = $request("alpha&invoiceId=$wrongInvoice", $alphaProof, 200);
     verifyDraftApi(!array_key_exists('subscriptionUrl', $invoice), 'An inconsistent restored payment cannot disclose a subscription');
+    verifyDraftApi(!isset($invoice['reconciliation']), 'The financial comparison is restricted to the seller report');
+    $restored = $sellerReport("$sellerQuery&invoiceId=$wrongInvoice", $alphaReportKey);
+    verifyDraftApi($restored['finalPrice'] === 1000 && $restored['payment']['amountToman'] === 1
+        && $restored['reconciliation'] === ['unit' => 'whole_toman', 'status' => 'review', 'wholesalePriceToman' => null,
+            'priceDifferenceToman' => '-999', 'netToman' => '1'], 'Restored payment discrepancy must be visible to the authorized seller');
 
     $creditScript = "$fixture/scripts/checkout-seller-credit.php";
     verifyDraftApi(copy("$root/scripts/checkout-seller-credit.php", $creditScript), 'Could not copy the seller credit operator entry point');
