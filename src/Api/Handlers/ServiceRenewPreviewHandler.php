@@ -88,9 +88,13 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
                     \Faoxima\Orders\Discounts\DiscountRules::applyToPrice($discount['row'], $rewardBase), $panel, 'product'
                 );
             }
-            $priceBeforeReward = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount((int) round(
-                \Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount($rewardBase, (int) ($this->user['pricediscount'] ?? 0))
-            ), $panel, 'product');
+            $discountedPrice = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount(
+                (float) $rewardBase,
+                (int) ($this->user['pricediscount'] ?? 0)
+            );
+            $priceBeforeReward = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(
+                (int) round($discountedPrice), $panel, 'product'
+            );
         }
         $reward = \Faoxima\Cashback\RenewalReward::amount(\Faoxima\Api\Runtime\Db::pdo(), $this->user, $rewardBase, $priceBeforeReward);
 

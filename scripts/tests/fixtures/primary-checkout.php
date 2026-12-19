@@ -372,6 +372,19 @@ PHP);
         && $funnel['events'] === ['quotes' => 4, 'invoices' => 4, 'verifiedPayments' => 4, 'deliveries' => 4],
         'Each real renewal must advance its original channel actor once in the funnel');
 
+    $pdo->exec("UPDATE marzban_panel SET name_panel = 'Legacy fixture', Methodextend = 'ریست حجم و زمان'
+        WHERE code_panel = 'alpha'");
+    $pdo->exec("INSERT INTO product (code_product, name_product, price_product, Volume_constraint, Service_time,
+        Location, agent, one_buy_status, hide_panel)
+        VALUES ('legacy-renewal', 'Legacy fixture plan', '1200', '1', '14', 'Legacy fixture', 'all', '0', '[]')");
+    $pdo->prepare("INSERT INTO invoice (id_invoice, id_user, username, Service_location, time_sell, name_product,
+        price_product, Volume, Service_time, notifctions, Status)
+        VALUES ('legacy-fixture', ?, ?, 'Legacy fixture', ?, 'Legacy fixture plan', '1200', '1', '7', '{}', 'active')")
+        ->execute([$id, $bought, time()]);
+    $preview = $gatewayRequest('POST', ['actions' => 'service_renew_preview', 'order_id' => 'legacy-fixture',
+        'username' => $bought, 'product_code' => 'legacy-renewal'], $buyerSession, 200)['obj'];
+    check($preview['payable'] === 1200, 'Legacy renewal preview must accept a stored string price with no customer discount');
+
     if (($evidence = getenv('YASB_PRIMARY_EVIDENCE')) !== false) {
         $proofMessages = [];
         foreach ([$catalog, $buyInvoice, $delivered, $renewQuote, $renewDelivery] as $entry) {
