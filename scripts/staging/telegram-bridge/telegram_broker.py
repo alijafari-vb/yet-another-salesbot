@@ -2,6 +2,7 @@
 No deployment or credential provisioning is performed by importing this module.
 """
 from http.client import HTTPSConnection
+from contextlib import nullcontext
 import threading
 import json
 from telegram_guard import Guard, Denied, parse_body, positive, require
@@ -39,13 +40,19 @@ class Broker:
         self.offset = {alias: 0 for alias in guard.identities}
         self.ready = False
 
-    def verify(self):
+    def verify(self, phase=lambda _: nullcontext()):
         # Fail closed if either identity differs or has an existing webhook. Never change webhooks.
         self.ready = False
         for identity in self.guard.identities.values():
-            identity.verify(self.provider.call(identity, 'getMe', {}))
-            info = self.provider.call(identity, 'getWebhookInfo', {})
-            require(isinstance(info, dict) and info.get('ok') is True and isinstance(info.get('result'), dict) and info['result'].get('url') == '')
+            role=identity.role.upper()
+            with phase(role+'_RECHECK_GETME'):
+                reply=self.provider.call(identity, 'getMe', {})
+            with phase(role+'_RECHECK_ID'):
+                identity.verify(reply)
+            with phase(role+'_WEBHOOK_REQUEST'):
+                info = self.provider.call(identity, 'getWebhookInfo', {})
+            with phase(role+'_WEBHOOK_EMPTY'):
+                require(isinstance(info, dict) and info.get('ok') is True and isinstance(info.get('result'), dict) and info['result'].get('url') == '')
         self.ready = True
 
     def outbound(self, path, content_type, raw):
