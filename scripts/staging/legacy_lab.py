@@ -29,7 +29,7 @@ NAMES = ("yasb135-db", "yasb135-app", "yasb135-rebecca")
 DB, APP, REBECCA = NAMES
 built = []
 stage = "preflight"
-engine = "podman"
+engine = "docker"
 
 
 def require(ok, message):
@@ -54,11 +54,11 @@ def pod(*args, **kw):
 
 
 def inside(name, *args, **kw):
-    return pod("exec", "-i", name, *args, **kw)
+    return pod("exec", *(["-i"] if kw.get("data") is not None else []), name, *args, **kw)
 
 
 def create(name, *args):
-    cid = pod("run", "-d", "--name", name, "--log-driver=none",
+    cid = pod("run", "-d", "--name", name, "--log-driver="+("local" if "--fixture" in sys.argv else "none"),
               "--pids-limit=170", "--security-opt=no-new-privileges",
               "--label", "yasb.lab=offline-135", *args).stdout.decode().strip()
     require(re.fullmatch("[a-f0-9]{64}", cid), "unexpected container id")
@@ -127,7 +127,7 @@ def sql(data, admin=False):
     user = "root" if admin else "lab"
     variable = "MYSQL_ROOT_PASSWORD" if admin else "MYSQL_PASSWORD"
     return inside(DB, "sh", "-ec",
-                  'export MYSQL_PWD="$'+variable+'"; exec mysql --no-defaults --socket=/tmp/lab.sock --binary-mode --local-infile=0 --batch --skip-column-names "$@"',
+                  'export MYSQL_PWD="$'+variable+'"; exec mysql --binary-mode --local-infile=0 --batch --skip-column-names "$@"',
                   "sql", "-u"+user, "yasb",
                   data=data, limit=360).stdout.strip()
 
@@ -146,7 +146,7 @@ def load_dump(path):
     check_large_dump(path)
     with sp.Popen(["gzip", "-dc", str(path)], stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:
         result = sp.run([engine,"exec","-i",DB,"sh","-ec",
-                         'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --no-defaults --socket=/tmp/lab.sock --binary-mode --local-infile=0 -ulab yasb'],
+                         'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --binary-mode --local-infile=0 -ulab yasb'],
                         stdin=reader.stdout, stdout=sp.DEVNULL, stderr=sp.PIPE, timeout=420)
         reader.stdout.close()
         require(reader.wait()==0 and result.returncode==0, "database import failed")
@@ -184,25 +184,18 @@ def start_lab(tmp, fixture):
         receive(sys.stdin.buffer, tmp)
     pack_code(tmp/"code-private.tar.gz", tmp/"app.tar", template.decode(), password_lab)
     step("mysql-start")
-    create(DB,"--network=none","--memory=1536m","--user=mysql","--cap-drop=ALL",
-           "--tmpfs=/var/lib/mysql:rw,size=1050m,mode=1777","--entrypoint=/bin/bash",
-           "-e","MYSQL_ROOT_PASSWORD="+password_root,"-e","MYSQL_PASSWORD="+password_lab,
-           MYSQL,"-c","exec sleep infinity")
-    step("mysql-initialize")
-    opts = ["mysqld","--no-defaults","--datadir=/var/lib/mysql/lab","--socket=/tmp/lab.sock",
-            "--pid-file=/tmp/lab.pid","--event-scheduler=DISABLED","--local-infile=0",
-            "--secure-file-priv=NULL","--skip-log-bin","--mysqlx=OFF","--innodb-buffer-pool-size=96M",
-            "--max-connections=24","--bind-address=127.0.0.1","--collation-server=utf8mb4_unicode_ci"]
-    inside(DB,"mkdir","-m","700","/var/lib/mysql/lab")
-    inside(DB,*opts,"--initialize-insecure")
-    step("mysql-local-socket")
-    inside(DB,*opts,"--daemonize","--log-error=/tmp/mysql.log")
-    step("create-lab-schema")
-    commands = ("ALTER USER 'root'@'localhost' IDENTIFIED BY '"+password_root+"';"
-                "CREATE DATABASE yasb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-                "CREATE USER 'lab'@'%' IDENTIFIED BY '"+password_lab+"';"
-                "GRANT ALL ON yasb.* TO 'lab'@'%';")
-    inside(DB,"mysql","--no-defaults","--socket=/tmp/lab.sock","-uroot",data=commands.encode())
+    create(DB,"--network=none","--memory=1536m","--tmpfs=/var/lib/mysql:rw,size=1050m",
+           "-e","MYSQL_ROOT_PASSWORD="+password_root,"-e","MYSQL_DATABASE=yasb","-e","MYSQL_USER=lab",
+           "-e","MYSQL_PASSWORD="+password_lab,"-e","MYSQL_INITDB_SKIP_TZINFO=1",MYSQL,
+           "--event-scheduler=DISABLED","--local-infile=0","--skip-log-bin","--mysqlx=OFF",
+           "--innodb-buffer-pool-size=96M","--max-connections=24","--bind-address=127.0.0.1",
+           "--collation-server=utf8mb4_unicode_ci")
+    def ready():
+        require(pod("inspect","-f","{{.State.Running}}",DB).stdout.strip()==b"true","database stopped")
+        return inside(DB,"sh","-ec",
+                      'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -ulab yasb -e "SELECT 1"',
+                      check=False,limit=10).returncode==0
+    wait_for(ready,"MySQL startup failed",75)
     step("mysql-check")
     require(sql(b"SELECT @@event_scheduler;") == b"DISABLED", "scheduler active")
     require(sql(b"SELECT VERSION();").startswith(b"8.0.46"), "incorrect MySQL version")
@@ -225,7 +218,7 @@ def start_lab(tmp, fixture):
         step("round-trip-synthetic-dump")
         with gzip.open(tmp/"db.sql.gz","wb") as target:
             target.write(inside(DB,"sh","-ec",
-                'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-defaults --socket=/tmp/lab.sock -ulab --no-tablespaces --set-gtid-purged=OFF yasb').stdout)
+                'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump -ulab --no-tablespaces --set-gtid-purged=OFF yasb').stdout)
         sql(b"DROP DATABASE yasb; CREATE DATABASE yasb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",True)
         load_dump(tmp/"db.sql.gz")
     # Do not run installer or scheduled jobs on restored data. Make the web user's DB read-only.
@@ -264,9 +257,11 @@ def main():
     group.add_argument("--restore",action="store_true")
     args=parser.parse_args()
     require(os.geteuid()==0, "needs dedicated host root")
-    require(shutil.which(engine), "install podman")
+    require(shutil.which(engine), "install docker.io")
+    require(not os.getenv("DOCKER_HOST") and not os.getenv("DOCKER_CONTEXT"), "local daemon only")
+    pod("info")
     for name in NAMES:
-        require(pod("container","exists",name,check=False).returncode==1, "existing lab preserved")
+        require(pod("container","inspect",name,check=False).returncode==1, "existing lab preserved")
     require(run("stat","-f","-c","%T","/dev/shm").stdout.strip()==b"tmpfs","need tmpfs")
     require(shutil.disk_usage("/dev/shm").free > 840*M,"insufficient temporary memory")
     require(shutil.disk_usage("/var/lib").free > 6*1024*M,"insufficient disk")
@@ -278,6 +273,11 @@ def main():
             start_lab(Path(tmp),args.fixture)
             success=True
     finally:
+        if args.fixture and not success and built:
+            lines = pod("logs","--tail","12",built[0],check=False)
+            for raw in (lines.stdout + lines.stderr).splitlines():
+                if b"[ERROR]" in raw:
+                    print(re.sub(r"[a-f0-9]{32,}", "[redacted]", raw.decode(errors="replace")[:320]))
         if args.fixture or not success:
             for cid in reversed(built):
                 pod("rm","-f","-v",cid,check=False)
