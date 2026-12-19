@@ -35,7 +35,13 @@ function privateStart(update) {
     return { chatId: chat.id, updateId };
 }
 
-export function createEdge({ peer, channels, callCore, sendBot }) {
+function telegramUserId(proof) {
+    const users = new URLSearchParams(proof).getAll('user');
+    if (users.length !== 1) return null;
+    try { return JSON.parse(users[0])?.id; } catch { return null; }
+}
+
+export function createEdge({ peer, channels, callCore, sendBot, allowTester }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data));
 
     async function notify(envelope) {
@@ -77,12 +83,15 @@ export function createEdge({ peer, channels, callCore, sendBot }) {
                 kind = 'checkout';
                 payload = await checkout(request, url);
                 if (!payload) return reply(400);
+                // The core still authenticates the complete signed Telegram payload.
+                if (allowTester && !allowTester(channel, telegramUserId(payload.proof))) return reply(403);
             } else if (url.pathname === '/webhook' && request.method === 'POST' && [...url.searchParams].length === 1) {
                 if (!channels[channel].webhookSecret
                     || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== channels[channel].webhookSecret) return reply(401);
                 kind = 'start';
                 payload = privateStart(await readJson(request, 65536));
                 if (!payload) return reply(200);
+                if (allowTester && !allowTester(channel, payload.chatId)) return reply(200);
             } else {
                 return reply(404);
             }

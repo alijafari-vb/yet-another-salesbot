@@ -1,6 +1,6 @@
 import { createEdge, botSender } from './edge.mjs';
 import { configuredUrl } from './protocol.mjs';
-import { stagingRecipientPolicy } from './staging-recipient-policy.mjs';
+import { stagingRecipientPolicy, stagingTesterPolicy } from './staging-recipient-policy.mjs';
 
 export default {
     async fetch(request, env) {
@@ -12,14 +12,23 @@ export default {
             }
             const address = configuredUrl(env.CORE_GATEWAY_URL);
             if (address.pathname !== '/api/checkout-gateway.php') throw new Error('Invalid core gateway path');
+            if (!/^[a-z][a-z0-9-]{0,63}$/.test(env.GATEWAY_PEER ?? '')
+                || !/^[0-9a-f]{64}$/.test(env.GATEWAY_KEY ?? '')
+                || !/^[0-9a-f]{64}$/.test(env.CORE_GATEWAY_PASSWORD ?? '')) {
+                throw new Error('Invalid core gateway credentials');
+            }
+            const allowTester = stagingTesterPolicy(env.STAGING_TESTER_IDS);
+            const authorization = 'Basic ' + btoa(`${env.GATEWAY_PEER}:${env.CORE_GATEWAY_PASSWORD}`);
             const edge = createEdge({
                 peer: { name: env.GATEWAY_PEER, key: env.GATEWAY_KEY },
                 channels,
                 callCore: envelope => fetch(address, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(envelope),
+                    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization },
+                    body: JSON.stringify(envelope),
                     redirect: 'manual', signal: AbortSignal.timeout(6000),
                 }),
-                sendBot: stagingRecipientPolicy(env.STAGING_TESTER_IDS, botSender(channels)),
+                allowTester,
+                sendBot: stagingRecipientPolicy(allowTester, botSender(channels)),
             });
             return await edge(request);
         } catch {

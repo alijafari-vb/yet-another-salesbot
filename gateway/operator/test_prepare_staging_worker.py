@@ -17,21 +17,23 @@ def fixture():
     return channels
 
 class TestStagingBuilder(unittest.TestCase):
-    def build(self, channels=None, url="https://fixture.invalid/api/checkout-gateway.php", ids=None):
-        return build_config("fixture", "c"*64, url, channels or fixture(), ids if ids is not None else [101,202])
+    def build(self, channels=None, url="https://fixture.invalid/api/checkout-gateway.php", ids=None, ingress_password="d"*64):
+        return build_config("fixture", "c"*64, url, channels or fixture(), ids if ids is not None else [101,202],
+                            ingress_password=ingress_password)
     def test_new_staging_peer_has_fresh_key_and_only_test_roles(self):
         peer, key, core_fragment = new_staging_peer()
         self.assertEqual(peer, NEW_STAGING_PEER)
         self.assertRegex(key, r"^[0-9a-f]{64}$")
         self.assertEqual(core_fragment, {peer: {"key": key, "channels": ["primary", "seller"]}})
         self.assertNotEqual(key, new_staging_peer()[1])
-        cfg = build_config(peer, key, "https://fixture.invalid/api/checkout-gateway.php", fixture(), [101, 202])
+        cfg = build_config(peer, key, "https://fixture.invalid/api/checkout-gateway.php", fixture(), [101, 202],
+                           ingress_password="d"*64)
         self.assertEqual(cfg["GATEWAY_PEER"], peer)
         self.assertEqual(cfg["GATEWAY_KEY"], core_fragment[peer]["key"])
 
     def test_new_mode_writes_private_matching_fragments_without_peer_prompts(self):
         channels = fixture()
-        answers = ["https://fixture.invalid/api/checkout-gateway.php"]
+        answers = ["https://fixture.invalid/api/checkout-gateway.php", "d"*64]
         for role in ("primary", "seller"):
             answers.extend(channels[role][field] for field in ("botToken", "webhookSecret", "storeUrl"))
         answers.append("[101, 202]")
@@ -54,9 +56,10 @@ class TestStagingBuilder(unittest.TestCase):
                 prompts.assert_not_called()
             self.assertEqual(json.loads(worker.read_text()), cfg)
 
-    def test_exact_five_keys_and_private_file(self):
+    def test_exact_worker_keys_and_private_file(self):
         config = self.build()
-        self.assertEqual(set(config), {"GATEWAY_PEER","GATEWAY_KEY","GATEWAY_CHANNELS","CORE_GATEWAY_URL","STAGING_TESTER_IDS"})
+        self.assertEqual(set(config), {"GATEWAY_PEER", "GATEWAY_KEY", "GATEWAY_CHANNELS", "CORE_GATEWAY_URL",
+                                       "CORE_GATEWAY_PASSWORD", "STAGING_TESTER_IDS"})
         with tempfile.TemporaryDirectory() as d:
             output = Path(d) / "fixture.json"
             write_config(output, config)
@@ -67,6 +70,10 @@ class TestStagingBuilder(unittest.TestCase):
     def test_reject_wrong_endpoint(self):
         with self.assertRaises(ValueError):
             self.build(url="https://fixture.invalid/other")
+    def test_reject_missing_or_reused_ingress_password(self):
+        for password in ("", "c"*64):
+            with self.assertRaises(ValueError):
+                self.build(ingress_password=password)
     def test_reject_shared_bot(self):
         channels = fixture()
         channels["seller"]["botToken"] = "101:another-fixture"

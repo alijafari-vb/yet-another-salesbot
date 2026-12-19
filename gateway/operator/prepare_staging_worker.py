@@ -21,11 +21,13 @@ def https_url(value, *, core=False):
         raise ValueError("Invalid core gateway endpoint")
     return value
 
-def build_config(peer, key, core_url, channels, tester_ids):
+def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", peer):
         raise ValueError("Invalid staging peer")
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         raise ValueError("Invalid staging peer key")
+    if not re.fullmatch(r"[0-9a-f]{64}", ingress_password) or ingress_password == key:
+        raise ValueError("Invalid independent staging ingress password")
     if set(channels) != set(ROLES):
         raise ValueError("Both staging roles are required")
     tokens = set()
@@ -55,6 +57,7 @@ def build_config(peer, key, core_url, channels, tester_ids):
         "GATEWAY_KEY": key,
         "GATEWAY_CHANNELS": json.dumps(channels, separators=(",", ":")),
         "CORE_GATEWAY_URL": https_url(core_url, core=True),
+        "CORE_GATEWAY_PASSWORD": ingress_password,
         "STAGING_TESTER_IDS": json.dumps(tester_ids, separators=(",", ":")),
     }
 
@@ -96,6 +99,7 @@ def main():
             peer = getpass.getpass("Staging peer name: ")
             key = getpass.getpass("Staging peer key: ")
         core = getpass.getpass("Approved staging HTTPS core URL: ")
+        ingress_password = getpass.getpass("Staging core ingress password: ")
         channels = {}
         for role in ROLES:
             channels[role] = {
@@ -104,7 +108,7 @@ def main():
                 "storeUrl": getpass.getpass(role + " staging store URL: "),
             }
         ids = json.loads(getpass.getpass("Approved tester IDs (JSON integer array): "))
-        config = build_config(peer, key, core, channels, ids)
+        config = build_config(peer, key, core, channels, ids, ingress_password=ingress_password)
         if args.new_peer:
             write_config(args.core_peer_output, core_peer)
         try:
