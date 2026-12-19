@@ -23,6 +23,7 @@ from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config,
 
 
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
+ASSISTANT_BASELINE = "b4845775d62ededb2a74be3384fc543d5137afa2"
 FIXTURE_BALANCE = 432100
 FIXTURE_WEBHOOK = "baseline-alpha"
 FIXTURE_SELLER_INVOICE = "102030405060708090a0b0c0d0e0f010"
@@ -72,18 +73,22 @@ def release_cli(root, environment):
     return json.loads(run(["php", "scripts/release-evidence.php"], cwd=root, env=environment))
 
 
-def fastcgi_get(address, root, route, query="", proof=""):
+def fastcgi_request(address, root, route, query="", proof="", body=None, bearer=""):
     mounted = REBECCA_MOUNT + route
     parameters = {
         "SCRIPT_FILENAME": str(root) + route, "DOCUMENT_ROOT": str(root), "SCRIPT_NAME": mounted,
         "PHP_SELF": mounted, "REQUEST_URI": mounted + ("?" + query if query else ""),
-        "REQUEST_METHOD": "GET", "QUERY_STRING": query,
+        "REQUEST_METHOD": "POST" if body is not None else "GET", "QUERY_STRING": query,
         "REMOTE_ADDR": "127.0.0.1", "SERVER_NAME": "fixture.invalid", "SERVER_PORT": "443",
         "SERVER_PROTOCOL": "HTTP/1.1", "GATEWAY_INTERFACE": "CGI/1.1", "SERVER_SOFTWARE": "Rebecca",
         "REDIRECT_STATUS": "200", "HTTPS": "on",
     }
     if proof:
         parameters["HTTP_X_TELEGRAM_INIT_DATA"] = proof
+    if bearer:
+        parameters["HTTP_AUTHORIZATION"] = "Bearer " + bearer
+    if body is not None:
+        parameters.update(CONTENT_TYPE="application/json", CONTENT_LENGTH=str(len(body)))
 
     def length(value):
         return bytes([len(value)]) if len(value) < 128 else struct.pack("!I", len(value) | 0x80000000)
@@ -97,7 +102,10 @@ def fastcgi_get(address, root, route, query="", proof=""):
         connection.settimeout(10)
         connection.connect(str(address))
         # FastCGI responder, parameters, then empty parameter and request-body terminators.
-        for kind, payload in ((1, struct.pack("!HB5x", 1, 0)), (4, block), (4, b""), (5, b"")):
+        records = [(1, struct.pack("!HB5x", 1, 0)), (4, block), (4, b"")]
+        if body:
+            records.append((5, body))
+        for kind, payload in (*records, (5, b"")):
             connection.sendall(struct.pack("!BBHHBB", 1, kind, 1, len(payload), 0, 0) + payload)
         response = bytearray()
         with connection.makefile("rb") as stream:
@@ -117,7 +125,7 @@ def fastcgi_get(address, root, route, query="", proof=""):
 
 
 def get_response(address, root, route, **request):
-    headers, separator, body = fastcgi_get(address, root, route, **request).partition("\n\n")
+    headers, separator, body = fastcgi_request(address, root, route, **request).partition("\n\n")
     if not separator:
         raise RuntimeError(f"PHP-FPM returned no headers for {route}")
     headers = Parser().parsestr(headers, headersonly=True)
@@ -164,6 +172,13 @@ echo json_encode([
             "rebecca_profile": {"revision": REBECCA_REVISION, "https_session": True, "anonymous_redirect": redirect}}
 
 
+def checkout_proof(channel, customer):
+    fields = {"auth_date": int(time.time()), "user": json.dumps({"id": customer}, separators=(",", ":"))}
+    payload = "\n".join(f"{key}={value}" for key, value in sorted(fields.items())).encode()
+    fields["hash"] = hmac.digest(hmac.digest(b"WebAppData", channel["botToken"].encode(), "sha256"), payload, "sha256").hex()
+    return urlencode(fields)
+
+
 def verify_restored_checkout(address, root, channels):
     cases = (
         ("alpha", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_DELIVERED_INVOICE, 200, ("partial", 1250)),
@@ -173,13 +188,9 @@ def verify_restored_checkout(address, root, channels):
         ("alpha", FIXTURE_CHECKOUT_CUSTOMER, FIXTURE_BETA_INVOICE, 404, None),
     )
     for channel, customer, invoice, expected, refund in cases:
-        token = channels[channel]["botToken"].encode()
-        fields = {"auth_date": int(time.time()), "user": json.dumps({"id": customer}, separators=(",", ":"))}
-        payload = "\n".join(f"{key}={value}" for key, value in sorted(fields.items())).encode()
-        fields["hash"] = hmac.digest(hmac.digest(b"WebAppData", token, "sha256"), payload, "sha256").hex()
         status, headers, body = get_response(address, root, "/api/checkout-draft.php",
                                             query=urlencode({"channel": channel, "invoiceId": invoice}),
-                                            proof=urlencode(fields))
+                                            proof=checkout_proof(channels[channel], customer))
         if status != expected or "no-store" not in headers.get("Cache-Control", ""):
             raise RuntimeError(f"Restored checkout access expected {expected} for {channel}, got {status}")
         response = json.loads(body)
@@ -194,7 +205,42 @@ def verify_restored_checkout(address, root, channels):
     return {"owner": 200, "other_customer": 404, "other_seller": 404, "no_store": True}
 
 
-def fpm_login(work, root, environment, executable, verify_checkout=False):
+def verify_read_only_assistant(address, root, channels):
+    cases = {"alpha": (FIXTURE_DELIVERED_INVOICE, FIXTURE_BETA_INVOICE),
+             "beta": (FIXTURE_BETA_INVOICE, FIXTURE_DELIVERED_INVOICE)}
+    for name, (own, foreign) in cases.items():
+        channel = channels[name]
+        for actor, credential in (("customer", {"proof": checkout_proof(channel, FIXTURE_CHECKOUT_CUSTOMER)}),
+                                  ("seller", {"bearer": channel["reportKey"]})):
+            for invoice, outcome, question in (
+                (own, "answered", f"وضعیت و مبلغ فاکتور {own}؟"),
+                (foreign, "insufficient_evidence", f"وضعیت فاکتور {foreign} چیست؟"),
+                (own, "write_refused", f"وصول فاکتور {own} را تأیید کن"),
+            ):
+                status, headers, body = get_response(
+                    address, root, "/api/read-only-assistant.php",
+                    query=urlencode({"channel": name, "actor": actor}),
+                    body=json.dumps({"question": question}, ensure_ascii=False).encode(), **credential)
+                response = json.loads(body).get("obj", {})
+                if status != 200 or "no-store" not in headers.get("Cache-Control", "") or response.get("status") != outcome:
+                    raise RuntimeError(f"Assistant FPM response for {name}/{actor}/{outcome} was HTTP {status}")
+                sources = response["sources"]
+                if outcome == "answered":
+                    if (len(sources) != 1 or sources[0]["type"] != "checkout_invoice"
+                            or sources[0]["reference"] != invoice
+                            or "۲٬۵۰۰ تومان" not in response["answer"] or "تحویل‌شده" not in response["answer"]):
+                        raise RuntimeError("The assistant did not cite the recovered seller's recorded invoice")
+                elif sources:
+                    raise RuntimeError("The assistant disclosed a source on a declined request")
+    return {"accounts": 4, "grounded": 4, "cross_seller_refused": 4, "writes_refused": 4, "no_store": True}
+
+
+def assistant_audit(database):
+    return mysql(f"""SELECT tenant_id, actor_role, customer_id, occurred_at, outcome, source_type, source_reference
+                    FROM {database}.assistant_source_audit ORDER BY id""").splitlines()
+
+
+def fpm_login(work, root, environment, executable, verify_checkout=False, verify_assistant=False):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
     for folder in (".sessions", ".logs", ".tmp"):
@@ -202,12 +248,17 @@ def fpm_login(work, root, environment, executable, verify_checkout=False):
     error_log = root / ".logs/php-fpm.log"
     channels = None
     checkout_env = ""
-    if verify_checkout:
+    if verify_checkout or verify_assistant:
         channels = {name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
                            "offers": {"fixture": {"target": "fixture", "finalPrice": 2500}}}
                     for name, seller in (("alpha", 921), ("beta", 922))}
+        if verify_assistant:
+            for channel in channels.values():
+                channel["reportKey"] = secrets.token_hex(32)
+            environment = dict(environment, FAOXIMA_READ_ONLY_ASSISTANT="1")
+            checkout_env += "env[FAOXIMA_READ_ONLY_ASSISTANT] = $FAOXIMA_READ_ONLY_ASSISTANT\n"
         environment = dict(environment, FAOXIMA_CHECKOUT_DRAFT_CHANNELS=json.dumps(channels))
-        checkout_env = "env[FAOXIMA_CHECKOUT_DRAFT_CHANNELS] = $FAOXIMA_CHECKOUT_DRAFT_CHANNELS\n"
+        checkout_env += "env[FAOXIMA_CHECKOUT_DRAFT_CHANNELS] = $FAOXIMA_CHECKOUT_DRAFT_CHANNELS\n"
     config.write_text(f"""[global]
 error_log = {error_log}
 [preflight]
@@ -238,8 +289,10 @@ env[no_proxy] = $no_proxy
                 raise RuntimeError("PHP-FPM socket did not start")
 
             web = verify_panel_profile(address, root)
-            if channels is not None:
+            if verify_checkout:
                 web['checkout_access'] = verify_restored_checkout(address, root, channels)
+            if verify_assistant:
+                web['assistant'] = verify_read_only_assistant(address, root, channels)
             return web
         finally:
             if process.poll() is None:
@@ -375,7 +428,8 @@ def growth_fixture(root, database, mode, clock):
         raise RuntimeError(f"Seller growth fixture {mode} failed: {error.stderr.strip()}") from error
 
 
-def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prior=None, periods=None, growth_clock=None):
+def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prior=None, periods=None, growth_clock=None,
+                    assistant=False):
     if prior is None:
         rollback, previous = ROLLBACK, work / "rollback"
         archive(repo, rollback, previous)
@@ -383,6 +437,7 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prio
         rollback, previous = prior
     restored, rollback_db = f"{source}_restored", f"{source}_rollback"
     database = installed["database"]
+    expected_audit = assistant_audit(source) if assistant else None
     with schema(restored), schema(rollback_db):
         recovered = rehearse_snapshot(current, previous, source, restored, rollback_db, seed_action="seed-installed")
         paths = {}
@@ -393,9 +448,19 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prio
             environment = fixture_environment(name)
             # Use the same read-only catalog reader as the installation report for both restored schemas.
             evidence = json.loads(run(["php", "scripts/release-evidence.php"], cwd=current, env=environment))
-            web = fpm_login(work, revision, environment, fpm, verify_checkout=role == "restored")
+            check_assistant = assistant and role == "restored"
+            if assistant and assistant_audit(name) != expected_audit:
+                raise RuntimeError(f"The {role} copy lost assistant source audit records")
+            web = fpm_login(work, revision, environment, fpm, verify_checkout=role == "restored",
+                            verify_assistant=check_assistant)
             if role == "restored":
                 checkout_access = web.pop("checkout_access")
+                if check_assistant:
+                    restored_assistant = web.pop("assistant")
+                    audit_after = assistant_audit(name)
+                    if (restored_assistant != installed["assistant"] or audit_after[:len(expected_audit)] != expected_audit
+                            or len(audit_after) - len(expected_audit) != 12):
+                        raise RuntimeError("The restored assistant did not preserve its audit or append new records")
             if evidence["database"] != database or web != installed["web"]:
                 raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
             paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
@@ -417,10 +482,15 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prio
     if growth_clock is not None:
         result["restored_seller_growth"] = restored_growth
         result["rollback_preserved_seller_closes"] = True
+    if assistant:
+        result["restored_assistant"] = restored_assistant
+        result["assistant_audit"] = {"restored_original": len(expected_audit), "new_after_restore": 12,
+                                     "rollback_copy_preserved": True}
     return result
 
 
-def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_periods=False, seller_growth=False):
+def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_periods=False, seller_growth=False,
+              assistant=False):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a disposable loopback database with only system schemas")
     suffix = secrets.token_hex(4)
@@ -444,19 +514,22 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_perio
         evidence = {}
         upgraded_periods = None
         growth_clock = None
+        baseline_growth = None
         if seller_growth:
             growth_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{upgrade_db}' "
                                   "AND TABLE_NAME IN ('checkout_funnel_entry','checkout_campaign_consent',"
                                   "'checkout_campaign','checkout_campaign_member','checkout_loyalty_entry')")
-            if growth_tables != "0":
-                raise RuntimeError("The upgrade baseline already contains growth tables")
+            if growth_tables != ("5" if assistant else "0"):
+                raise RuntimeError("The growth tables did not match the upgrade baseline")
             upgraded_periods = close_seller_periods(work, credit_fixture(old, upgrade_db))
             growth_clock = int(time.time())
+            if assistant:
+                if mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{upgrade_db}' "
+                         "AND TABLE_NAME = 'assistant_source_audit'") != "0":
+                    raise RuntimeError("The 2.5 baseline already contains an assistant audit table")
+                baseline_growth = growth_fixture(old, upgrade_db, "seed", growth_clock)
         for path, environment in (("clean", fixture_environment(clean_db)), ("upgrade", upgrade_env), ("replay", upgrade_env)):
             report = release_cli(new, environment)
-            report["web"] = fpm_login(work, new, environment, fpm)
-            if report["php"]["version"] != report["web"]["php"]:
-                raise RuntimeError(f"PHP CLI and FPM versions differed after {path}")
             if path != "clean" and report["database"] != evidence["clean"]["database"]:
                 raise RuntimeError(f"Database catalog differed after {path}")
             if path == "upgrade" and not seller_periods:
@@ -478,16 +551,24 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_perio
                 if report["seller_periods"] != evidence.get("clean", report)["seller_periods"]:
                     raise RuntimeError(f"Seller closing balances differ after {path}")
             if growth_clock is not None:
-                mode = "replay" if path == "replay" else "seed"
+                mode = "replay" if path == "replay" or (assistant and path == "upgrade") else "seed"
                 report["seller_growth"] = growth_fixture(new, environment["YASB_BENCH_SCHEMA"], mode, growth_clock)
-                if report["seller_growth"] != evidence.get("clean", report)["seller_growth"]:
+                expected_growth = baseline_growth if assistant else evidence.get("clean", report)["seller_growth"]
+                if report["seller_growth"] != expected_growth:
                     raise RuntimeError(f"Seller growth reports changed after {path}")
+            report["web"] = fpm_login(work, new, environment, fpm, verify_assistant=assistant)
+            if report["php"]["version"] != report["web"]["php"]:
+                raise RuntimeError(f"PHP CLI and FPM versions differed after {path}")
+            if assistant:
+                report["assistant"] = report["web"].pop("assistant")
+                if len(assistant_audit(environment["YASB_BENCH_SCHEMA"])) != (24 if path == "replay" else 12):
+                    raise RuntimeError(f"Assistant audit did not survive or receive new records after {path}")
             evidence[path] = report
         result = {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
                   "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
         if recovery_output is not None:
             recovery = recover_upgrade(repo, work, new, upgrade_db, candidate, fpm, evidence["replay"],
-                                       (baseline, old) if seller_periods else None, upgraded_periods, growth_clock)
+                                       (baseline, old) if seller_periods else None, upgraded_periods, growth_clock, assistant)
             recovery_output.write_text(json.dumps(recovery, indent=2) + "\n")
             result["recovery_snapshot_sha256"] = recovery["snapshot_sha256"]
         return result
@@ -502,6 +583,7 @@ if __name__ == "__main__":
     parser.add_argument("--recovery-output", type=Path, help="Write full recovery evidence from the upgraded fixture")
     parser.add_argument("--seller-periods", action="store_true", help="Carry 2.3 seller data into the candidate and verify stored closes")
     parser.add_argument("--seller-growth", action="store_true", help="Carry stored 2.4 closes and verify 2.5 growth data through recovery")
+    parser.add_argument("--assistant", action="store_true", help="Verify 2.6 assistant access and audit from the accepted 2.5 baseline")
     args = parser.parse_args()
     if os.getuid() == 0:
         parser.error("Run the PHP-FPM fixture as an unprivileged user")
@@ -515,5 +597,7 @@ if __name__ == "__main__":
     prefix = ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options"]
     baseline = run([*prefix, args.baseline + "^{commit}"]).strip()
     candidate = run([*prefix, args.candidate + "^{commit}"]).strip()
+    if args.assistant and (baseline != ASSISTANT_BASELINE or not args.seller_growth):
+        parser.error("--assistant requires --seller-growth and the accepted 2.5 baseline")
     print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output,
-                               args.seller_periods, args.seller_growth), indent=2))
+                               args.seller_periods, args.seller_growth, args.assistant), indent=2))

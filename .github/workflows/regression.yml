@@ -137,7 +137,8 @@ jobs:
       - name: Fetch the pinned baselines and receipt rollback revision
         run: |
           git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d \
-            9bad170785c66a478d1d1ef049b3b141c75ce802 1fdb292cfa8041401cfcd2c1449b3136e267f652
+            9bad170785c66a478d1d1ef049b3b141c75ce802 1fdb292cfa8041401cfcd2c1449b3136e267f652 \
+            b4845775d62ededb2a74be3384fc543d5137afa2
       - name: Verify the fixture database engine
         run: |
           engine=$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute="
@@ -175,6 +176,12 @@ jobs:
       - name: Follow a Forapp discrepancy from webhook to admin decision
         run: |
           python3 docs/recovery/benchmark/run-forapp-reconciliation.py --repo "$PWD" > "$RUNNER_TEMP/yasb-forapp-reconciliation.json"
+      - name: Verify install, upgrade from 2.5 and recovery of assistant source audit
+        run: |
+          fpm=$(command -v php-fpm8.3 || command -v php-fpm)
+          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" \
+            --baseline b4845775d62ededb2a74be3384fc543d5137afa2 --seller-periods --seller-growth --assistant \
+            --recovery-output "$RUNNER_TEMP/yasb-assistant-recovery.json" > "$RUNNER_TEMP/yasb-assistant-installation.json"
       - name: Recover the Rialit service and queued payments from a staged outage
         run: |
           python3 docs/recovery/benchmark/run-rialit-paid.py --repo "$PWD" --recovery-trials 1 \
@@ -259,6 +266,8 @@ jobs:
             ${{ runner.temp }}/yasb-forapp-reconciliation.json
             ${{ runner.temp }}/yasb-operational-recovery.json
             ${{ runner.temp }}/yasb-read-only-assistant.json
+            ${{ runner.temp }}/yasb-assistant-installation.json
+            ${{ runner.temp }}/yasb-assistant-recovery.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04
