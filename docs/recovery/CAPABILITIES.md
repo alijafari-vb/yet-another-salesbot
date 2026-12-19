@@ -37,7 +37,7 @@
 | D05 | گزارش فروش/آمار | `exp-016`، `exp-032/034/037` cohort/recency/repeat/retention | Shop گزارش، Amo order states | شمارش رخداد، مخرج ثابت قیف، گروه‌های ماهانه، نرخ خرید یا تمدید دوباره و وصول خالص پس از استرداد برای دو فروشنده در Cloud تطبیق یافتند. [گزارش و آزمون](CHECKOUT-FUNNEL-FA.md#گروه‌های-ماهانه-و-وصول-خالص) |
 | D06 | تیکت و reactions | جریان rating مستقل مجهول | Amo store review و Shop ticket | بهبود 2.5. یک دعوت/پاسخ، retention و حریم داده. |
 | D07 | تخفیف، کد و رزرو تمدید | `PurchasePriceStages` و مسیرهای discount؛ سیاست برابری کامل نامعلوم | Shop `renewal_rules.py`؛ Amo discounts | بهبود 2.4. رزرو اتمیک برای نخستین خرید و اثر درست تجمیع مدت. |
-| D08 | loyalty Remnawave، referral و cashback | `Cron/Services/RemnawaveLoyalty.php`، لایه پایه | Amo tiers/cashback؛ Shop `engagement.py` | بهبود 2.5. journal امتیاز، dedupe و برگشت reward. |
+| D08 | loyalty Remnawave، referral و cashback | `Cron/Services/RemnawaveLoyalty.php`، لایه پایه | Amo tiers/cashback؛ Shop `engagement.py` | دفتر امتیاز خرید و تمدید فروشگاه، برگشت امتیاز در استرداد و بازپخش بی‌اثر برای دو فروشنده روی Cloud پاس شدند. [گزارش وفاداری](SELLER-LOYALTY-FA.md) |
 | D09 | `wheel_list` و برنامه هدیه | `GiftCampaign`؛ مأموریت روزانه عمومی مجهول | Shop `daily_quiz.py`؛ Amo wheel | تعویق 2.5. reward محدود، اختیاری و بدون قابلیت نقدشوندگی. |
 | E01 | تیکت، FAQ و راهنما | دستیار اجراشده با policy مجهول | Shop `ai_support.py` | تعویق 2.6. KB فارسی، محدودیت actor/tenant و ارجاع کارشناس. |
 | E02 | داشبورد و گزارش | assistant مورد تأیید مجهول | Shop `ai_admin.py` | تعویق 2.6. read-only، سند پاسخ، کنترل هزینه و جلوگیری از دسترسی به اسرار. |

@@ -97,7 +97,7 @@ final class CheckoutGateway
                 Response::fail(413, 'Checkout body is too large');
             }
         } elseif ($method !== 'GET' || count($data) !== 3 || count($selector) !== 1
-            || !(is_string($selector['invoiceId'] ?? null) || in_array($selector['view'] ?? null, ['brand', 'offers'], true))) {
+            || !(is_string($selector['invoiceId'] ?? null) || in_array($selector['view'] ?? null, ['brand', 'offers', 'loyalty'], true))) {
             Response::badRequest('Invalid checkout operation');
         }
         // Only this authenticated adapter may supply an internal body and a notification channel.

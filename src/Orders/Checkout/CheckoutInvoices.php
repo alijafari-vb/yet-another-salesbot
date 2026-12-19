@@ -61,6 +61,7 @@ final class CheckoutInvoices
             ...SellerCredit::schema(),
             SellerPeriodClose::schema(),
             CheckoutRefunds::schema(),
+            SellerLoyalty::schema(),
             CheckoutFunnel::schema(),
             ...SellerCampaigns::schema(),
             CheckoutRenewals::schema(),

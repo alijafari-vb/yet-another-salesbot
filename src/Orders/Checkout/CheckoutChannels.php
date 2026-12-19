@@ -64,7 +64,13 @@ final class CheckoutChannels
                     || (array_key_exists('wholesalePrice', $offer) && (!is_int($offer['wholesalePrice']) || $offer['wholesalePrice'] <= 0))) {
                     throw new InvalidArgumentException('Invalid checkout offer registration');
                 }
-                if (array_key_exists('renewalPrice', $offer) || array_key_exists('renewalWholesalePrice', $offer)) {
+                foreach (['loyaltyPoints', 'renewalLoyaltyPoints'] as $pointsKey) {
+                    if (array_key_exists($pointsKey, $offer) && (!is_int($offer[$pointsKey]) || $offer[$pointsKey] < 0)) {
+                        throw new InvalidArgumentException('Invalid checkout loyalty points');
+                    }
+                }
+                if (array_key_exists('renewalPrice', $offer) || array_key_exists('renewalWholesalePrice', $offer)
+                    || array_key_exists('renewalLoyaltyPoints', $offer)) {
                     $renewal = $offer['renewalPrice'] ?? null;
                     $wholesale = $offer['renewalWholesalePrice'] ?? null;
                     if (!is_int($renewal) || $renewal <= 0

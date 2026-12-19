@@ -154,6 +154,9 @@ final class CheckoutDelivery
             if ($deliveredAt !== null && $job['wholesale_toman'] !== null) {
                 SellerCredit::capture($pdo, $sellerId, $invoiceId, $deliveredAt);
             }
+            if ($deliveredAt !== null && $job['paid'] !== null) {
+                SellerLoyalty::award($pdo, $sellerId, $job['customer_id'], $invoiceId, (int) $job['loyalty_points'], $deliveredAt);
+            }
             $pdo->prepare('UPDATE checkout_seller_delivery SET state = ?, delivered_at = ? WHERE invoice_id = UNHEX(?)')
                 ->execute([$state, $deliveredAt, $invoiceId]);
             return $state === 'ready_for_delivery' ? 'retry' : $state;
@@ -162,7 +165,7 @@ final class CheckoutDelivery
 
     private static function lockJob(PDO $pdo, int $sellerId, string $invoiceId): ?array
     {
-        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, d.wholesale_toman, p.invoice_id AS paid
+        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, d.wholesale_toman, d.loyalty_points, p.invoice_id AS paid
             FROM checkout_seller_delivery AS j
             JOIN checkout_seller_invoice AS i ON i.id = j.invoice_id
             JOIN checkout_draft AS d ON d.id = i.draft_id

@@ -39,8 +39,9 @@ final class CheckoutOffers
             $price = $offer['finalPrice'];
             $wholesale = $offer['wholesalePrice'] ?? null;
         }
+        $pointsKey = $source === null ? 'loyaltyPoints' : 'renewalLoyaltyPoints';
         $draft = CheckoutDrafts::open($pdo, $seller, $customer, $reference, $operation, $price, $now, $terms,
-            $channel['forappAccount'] ?? null, $wholesale);
+            $channel['forappAccount'] ?? null, $wholesale, $offer[$pointsKey] ?? null);
         return $draft === null ? ['status' => 'conflict'] : ['status' => 'ok', 'draft' => $draft];
     }
 

@@ -29,7 +29,7 @@ const shops = Object.fromEntries(names.map((name, index) => [name, {
     sellerId: 21 + index, botToken: `${101 + index}:${nonce()}`, webhookSecret: nonce(), paymentSigningKey: nonce(), reportKey: nonce(),
     brand: { name, mark: name[0], accent: '#64a8e8' },
     offers: { standard: { target: 'standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000,
-        renewalPrice: 45000, renewalWholesalePrice: 28000 } },
+        loyaltyPoints: 11, renewalPrice: 45000, renewalWholesalePrice: 28000, renewalLoyaltyPoints: 7 } },
 }]));
 const routes = Object.fromEntries(names.map((name, i) => [21 + i, { standard: { driver: 'rebecca',
     panelCode: name, rebeccaAdminId: 51 + i, serviceId: 71 + i, durationDays: 30, dataLimitBytes: 10737418240 } }]));
@@ -190,6 +190,8 @@ async function runGatewayCases() {
             }
             let purchase;
             for (const [kind, price] of [['purchase', 89000], ['renewal', 45000]]) {
+                const pointsBefore = await call(local('&view=loyalty'));
+                assert.deepEqual(await call(api('&view=loyalty')), pointsBefore);
                 const order = { offer: 'standard', requestReference: `p1-${index}-${kind}`, ...(purchase ? { renewalOf: purchase } : {}) };
                 const started = performance.now();
                 const quote = await call(api('', order));
@@ -217,6 +219,10 @@ async function runGatewayCases() {
                 }
                 assert.equal(JSON.parse(await cli([workerCli, String(shop.sellerId), id])).status, 'delivered');
                 assert.equal((await pay()).status, 'delivered');
+                const pointsAfter = await call(api('&view=loyalty'));
+                assert.deepEqual(pointsAfter, await call(local('&view=loyalty')));
+                assert.equal(Number(pointsAfter.earnedPoints) - Number(pointsBefore.earnedPoints), kind === 'purchase' ? 11 : 7);
+                assert.equal(pointsAfter.earnEvents, pointsBefore.earnEvents + 1);
                 const result = await call(api(`&invoiceId=${id}`));
                 assert.equal(result.status, 'delivered');
                 assert.deepEqual(result, await call(local(`&invoiceId=${id}`)));

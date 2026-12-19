@@ -92,6 +92,7 @@ final class CheckoutRefunds
             if ($wholesale > 0) {
                 SellerCredit::reverseCapture($pdo, $seller, $invoiceId, $wholesale, $reversal);
             }
+            SellerLoyalty::reverse($pdo, $seller, $invoiceId, $reference, $retail, (int) $refunded, (int) $refunded + $amount, $now);
             return 'recorded';
         });
     }

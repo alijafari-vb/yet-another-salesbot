@@ -3902,6 +3902,7 @@ try {
         rxSafeAddColumn($connect, 'checkout_draft', 'delivery_terms', 'TEXT NULL AFTER final_price');
         rxSafeAddColumn($connect, 'checkout_draft', 'forapp_account', 'VARBINARY(64) NULL AFTER expired_at');
         rxSafeAddColumn($connect, 'checkout_draft', 'wholesale_toman', 'BIGINT UNSIGNED NULL AFTER forapp_account');
+        rxSafeAddColumn($connect, 'checkout_draft', 'loyalty_points', 'BIGINT UNSIGNED NULL AFTER wholesale_toman');
         rxSafeAddCompositeIndex($connect, 'checkout_draft', 'idx_checkout_draft_forapp', ['tenant_id', 'forapp_account', 'final_price', 'expires_at']);
     } catch (Throwable $e) {
         error_log('[table.php] checkout_draft create: ' . $e->getMessage());

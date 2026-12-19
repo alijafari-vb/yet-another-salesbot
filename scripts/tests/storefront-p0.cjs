@@ -23,7 +23,7 @@ const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
     paymentInstructions: 'مبلغ فاکتور را طبق اطلاعات پرداخت فروشنده واریز کنید.',
     brand: { name: i === 0 ? 'فروشگاه اصلی' : 'فروشگاه نماینده', mark: i === 0 ? 'ا' : 'ن', accent: i === 0 ? '#64a8e8' : '#7fc987' },
     offers: { standard: { target: 'standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000,
-        renewalPrice: 45000, renewalWholesalePrice: 28000 } },
+        loyaltyPoints: i === 0 ? 11 : 13, renewalPrice: 45000, renewalWholesalePrice: 28000, renewalLoyaltyPoints: i === 0 ? 7 : 5 } },
 }]));
 const routes = Object.fromEntries(['alpha', 'beta'].map((name, i) => [21 + i, { standard: { driver: 'rebecca',
     panelCode: name, rebeccaAdminId: 51 + i, serviceId: 71 + i, durationDays: 30, dataLimitBytes: 10737418240 } }]));
@@ -135,17 +135,27 @@ function miniAppUrl(origin, channel, proof) {
         const api = (name, query, options) => context.request.fetch(
             `${origin}/api/storefront.php?channel=${name}${query ? '&' + query : ''}`, options);
         const post = (name, body) => api(name, '', { method: 'POST', headers: { Origin: origin }, data: body });
-        const saleReport = async (name, invoiceId) => {
-            const response = await context.request.get(`${origin}/api/checkout-draft.php?channel=${name}&export=seller-invoices&invoiceId=${invoiceId}`, {
+        const saleReport = async (name, invoiceId, type = 'seller-invoices') => {
+            const response = await context.request.get(`${origin}/api/checkout-draft.php?channel=${name}&export=${type}&invoiceId=${invoiceId}`, {
                 headers: { Authorization: `Bearer ${shops[name].reportKey}` },
             });
             assert.equal(response.status(), 200, await response.text());
             assert.match(response.headers()['cache-control'] ?? '', /\bno-store\b/);
             return (await response.json()).obj;
         };
+        const pointsReport = (name, invoiceId) => saleReport(name, invoiceId, 'seller-loyalty');
+        const pointsBalance = (earned, reversed, earnEvents, refundEvents) => ({ unit: 'points', earnedPoints: String(earned),
+            reversedPoints: String(reversed), balancePoints: String(earned - reversed), earnEvents, refundEvents });
+        const buyerPoints = async name => {
+            const response = await api(name, 'view=loyalty');
+            assert.equal(response.status(), 200, await response.text());
+            assert.match(response.headers()['cache-control'] ?? '', /\bno-store\b/);
+            return (await response.json()).obj;
+        };
         const repriced = Object.fromEntries(Object.entries(shops).map(([name, shop]) => [name, {
             ...shop, offers: { standard: { ...shop.offers.standard,
-                finalPrice: 97000, wholesalePrice: 61000, renewalPrice: 52000, renewalWholesalePrice: 32000 } },
+                finalPrice: 97000, wholesalePrice: 61000, loyaltyPoints: 99,
+                renewalPrice: 52000, renewalWholesalePrice: 32000, renewalLoyaltyPoints: 77 } },
         }]));
         const repricedEnv = { ...env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(repriced) };
         const priceFile = path.join(lab, 'channels.json');
@@ -256,12 +266,16 @@ function miniAppUrl(origin, channel, proof) {
                 assert.equal(report.renewalOf, renewalOf);
                 assert.deepEqual(report.reconciliation, { unit: 'whole_toman', status: 'matched',
                     wholesalePriceToman: String(wholesale), priceDifferenceToman: '0', netToman: String(expected) });
+                assert.deepEqual(await pointsReport(name, invoiceId), pointsBalance(0, 0, 0, 0));
                 const command = [worker, String(shop.sellerId), invoiceId];
                 if (index === 0 || renewalOf) {
                     assert.equal(JSON.parse(runPhp(repricedEnv, command, 3)).status, 'retry');
+                    assert.deepEqual(await pointsReport(name, invoiceId), pointsBalance(0, 0, 0, 0));
                 }
                 assert.equal(JSON.parse(runPhp(repricedEnv, command)).status, 'delivered');
                 assert.equal(JSON.parse(runPhp(repricedEnv, command)).status, 'delivered');
+                const award = renewalOf ? shop.offers.standard.renewalLoyaltyPoints : shop.offers.standard.loyaltyPoints;
+                assert.deepEqual(await pointsReport(name, invoiceId), pointsBalance(award, 0, 1, 0));
                 const capture = JSON.parse(runPhp(repricedEnv, [credit, 'journal', name, 'capture', invoiceId]));
                 assert.deepEqual(capture.lines.map(line => line.amountToman), [String(wholesale), String(wholesale)]);
             });
@@ -291,6 +305,7 @@ function miniAppUrl(origin, channel, proof) {
             collectionTimes.renew = Date.now();
             await verifyIssuedPrice(renewed, 'renew', 45000, 28000, purchased);
             await pay(renewed, 'renew', 45000, 'delivered');
+            assert.deepEqual(await buyerPoints(name), pointsBalance(18, 0, 2, 0));
             const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))[name];
             assert.equal(state.creates, 1);
             assert.equal(state.renewals, 1);
@@ -373,6 +388,7 @@ function miniAppUrl(origin, channel, proof) {
         fs.writeFileSync(statePath, JSON.stringify(data));
         assert.equal(JSON.parse(runPhp(env, [worker, '22', guarded], 3)).status, 'review_required');
         assert.equal(JSON.parse(runPhp(env, [worker, '22', guarded], 3)).status, 'review_required');
+        assert.deepEqual(await pointsReport('beta', guarded), pointsBalance(0, 0, 0, 0));
         assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).beta.renewals, 1);
         assert.equal((await (await api('beta', `invoiceId=${guarded}`)).json()).obj.status, 'review_required');
         assert.equal(JSON.parse(runPhp(env, [routeFile, 'snapshot'])).payments, 5);
@@ -389,18 +405,19 @@ function miniAppUrl(origin, channel, proof) {
         await withRepricedCatalog(async () => {
             for (const [index, name] of ['alpha', 'beta'].entries()) {
                 const cases = index === 0 ? [
-                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 33000, net: 56000, wholesaleRefund: 20022 },
-                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 45000, net: 0, wholesaleRefund: 28000 },
+                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 33000, net: 56000, wholesaleRefund: 20022, award: 11, reversal: 4 },
+                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 45000, net: 0, wholesaleRefund: 28000, award: 7, reversal: 7 },
                 ] : [
-                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 89000, net: 0, wholesaleRefund: 54000 },
-                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 12000, net: 33000, wholesaleRefund: 7466 },
+                    { invoiceId: sales[index], price: 89000, wholesale: 54000, refund: 89000, net: 0, wholesaleRefund: 54000, award: 13, reversal: 13 },
+                    { invoiceId: renewals[index], price: 45000, wholesale: 28000, refund: 12000, net: 33000, wholesaleRefund: 7466, award: 5, reversal: 1 },
                 ];
-                for (const { invoiceId, price, wholesale, refund, net, wholesaleRefund } of cases) {
+                for (const { invoiceId, price, wholesale, refund, net, wholesaleRefund, award, reversal } of cases) {
                     const sale = await saleReport(name, invoiceId);
                     const reference = `fixture-refund-${price}`;
                     const refundArgs = [credit, 'refund', name, invoiceId, sale.payment.reference, reference, String(refund)];
                     assert.equal(JSON.parse(runPhp(repricedEnv, refundArgs)).status, 'recorded');
                     assert.equal(JSON.parse(runPhp(repricedEnv, refundArgs)).status, 'replayed');
+                    assert.deepEqual(await pointsReport(name, invoiceId), pointsBalance(award, reversal, 1, 1));
                     const after = await saleReport(name, invoiceId);
                     assert.equal(after.finalPrice, price);
                     assert.deepEqual(after.payment, sale.payment);
@@ -415,8 +432,19 @@ function miniAppUrl(origin, channel, proof) {
                     assert.deepEqual(customerOrder.refund, after.refund);
                     assert.equal(customerOrder.reconciliation, undefined);
                 }
+                const reversed = index === 0 ? 11 : 14;
+                assert.deepEqual(await buyerPoints(name), pointsBalance(18, reversed, 2, 2));
             }
         });
+        const otherSellerPoints = await context.request.get(`${origin}/api/checkout-draft.php?channel=alpha&export=seller-loyalty&invoiceId=${sales[1]}`, {
+            headers: { Authorization: `Bearer ${shops.alpha.reportKey}` },
+        });
+        assert.equal(otherSellerPoints.status(), 404);
+        const wrongReportKey = await context.request.get(`${origin}/api/checkout-draft.php?channel=alpha&export=seller-loyalty`, {
+            headers: { Authorization: `Bearer ${shops.beta.reportKey}` },
+        });
+        assert.equal(wrongReportKey.status(), 401);
+        console.log('Seller loyalty: two purchases and two renewals keep their original award, with zero before delivery, no repeated award and balances of seven and four points after refunds.');
         console.log('Seller price reconciliation: two purchases and two renewals keep issued retail and wholesale amounts after repricing; exact rial/toman collection, wrong and fractional receipts, partial/full refunds, and matched net amounts passed.');
         runPhp(env, [routeFile, 'identity-fixture']);
         const tgOrder = {};

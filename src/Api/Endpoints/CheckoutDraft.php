@@ -15,6 +15,7 @@ use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use DomainException;
 use InvalidArgumentException;
@@ -53,7 +54,7 @@ final class CheckoutDraft
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;
             }
-            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel', 'seller-cohorts'], true)) {
+            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel', 'seller-cohorts', 'seller-loyalty'], true)) {
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
@@ -75,6 +76,13 @@ final class CheckoutDraft
             }
 
             if ($method === 'GET') {
+                if (($_GET['view'] ?? null) === 'loyalty') {
+                    if (count($_GET) !== 2) {
+                        Response::badRequest('Unexpected query fields');
+                    }
+                    Response::ok(SellerLoyalty::summary($connect(), $sellerId, $customerId));
+                    return;
+                }
                 if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
                     if (count($_GET) !== 2) {
                         Response::badRequest('Unexpected query fields');
@@ -263,6 +271,19 @@ final class CheckoutDraft
         }
         if (in_array($_GET['export'], ['seller-funnel', 'seller-cohorts'], true)) {
             self::sendSellerAnalytics($connect, $channel['sellerId'], $_GET['export']);
+            return;
+        }
+        if ($_GET['export'] === 'seller-loyalty') {
+            $invoice = $_GET['invoiceId'] ?? null;
+            if (count($_GET) !== ($invoice === null ? 2 : 3)
+                || ($invoice !== null && (!is_string($invoice) || !preg_match('/\A[0-9a-f]{32}\z/', $invoice)))) {
+                Response::badRequest('A loyalty export with an optional invoice ID is required');
+            }
+            $pdo = $connect();
+            if ($invoice !== null && CheckoutInvoices::findSellerSale($pdo, $channel['sellerId'], $invoice) === null) {
+                Response::notFound();
+            }
+            Response::ok(SellerLoyalty::summary($pdo, $channel['sellerId'], invoice: $invoice));
             return;
         }
         if ($_GET['export'] === 'seller-credit') {

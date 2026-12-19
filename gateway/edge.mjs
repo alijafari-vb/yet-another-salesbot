@@ -22,7 +22,7 @@ async function checkout(request, url) {
         return { method: 'POST', selector, proof, body: await readJson(request, 2048) };
     }
     if (request.method !== 'GET' || fields.length !== 1
-        || !('invoiceId' in selector || ['brand', 'offers'].includes(selector.view))) return null;
+        || !('invoiceId' in selector || ['brand', 'offers', 'loyalty'].includes(selector.view))) return null;
     return { method: 'GET', selector, proof };
 }
 

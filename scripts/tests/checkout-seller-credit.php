@@ -122,10 +122,10 @@ foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
 
-function creditQuote(PDO $pdo, int $seller, string $reference, ?int $cost = 60000, ?int $at = null): int
+function creditQuote(PDO $pdo, int $seller, string $reference, ?int $cost = 60000, ?int $at = null, ?int $points = null): int
 {
     $quote = CheckoutDrafts::open($pdo, $seller, 'fixture-customer', $reference, 'getconfigafterpay|trial', 95000,
-        $at ?? time(), null, null, $cost);
+        $at ?? time(), null, null, $cost, $points);
     checkCredit($quote !== null, 'Could not create a quote');
     return (int) $quote['id'];
 }
