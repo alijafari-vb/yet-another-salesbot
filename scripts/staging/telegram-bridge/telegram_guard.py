@@ -97,7 +97,7 @@ class Identity:
 
 
 class Guard:
-    def __init__(self, identities, tester_ids, staging_origins=()):
+    def __init__(self, identities, tester_ids, staging_origins=(), blocked_values=()):
         identities = tuple(identities)
         self.identities = {item.alias: item for item in identities}
         require(len(identities) == len(self.identities) == 2 and {i.role for i in identities} == set(PINS))
@@ -110,6 +110,8 @@ class Guard:
             parsed = urlsplit(origin)
             require(parsed.scheme == 'https' and parsed.hostname and not parsed.username and not parsed.password and not parsed.path and not parsed.query and not parsed.fragment)
         self.callbacks = OrderedDict()
+        self.blocked_values = tuple(blocked_values)
+        require(len(self.blocked_values) <= 20000 and all(isinstance(v,str) and 4 <= len(v) <= 4096 for v in self.blocked_values))
 
     def private_actor(self, message):
         require(isinstance(message, dict))
@@ -179,6 +181,11 @@ class Guard:
             if method in ('sendmessage','editmessagetext'): require(isinstance(data.get('text'), str) and 0 < len(data['text']) <= 4096)
         else:
             raise Denied('method not permitted')
+        # Refuse known private credentials embedded in application output. Never log the rejected payload.
+        text = json.dumps(data, ensure_ascii=False)
+        require(not re.search(r'[1-9][0-9]{5,15}:[A-Za-z0-9_-]{20,128}', text))
+        require('-----BEGIN PRIVATE KEY-----' not in text and '-----BEGIN RSA PRIVATE KEY-----' not in text)
+        require(not any(value in text for value in self.blocked_values))
         # Token and destination are selected by validated alias, never request input.
         # Disable remote URL preview fetches and paid operations on staging messages.
         safe = dict(data)

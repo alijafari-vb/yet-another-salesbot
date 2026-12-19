@@ -1,0 +1,84 @@
+name: Staging connect (owner-approved primary bot)
+on:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+concurrency:
+  group: yasb-staging-operator
+  cancel-in-progress: false
+jobs:
+  connect:
+    if: >-
+      github.repository == 'alijafari-vb/yet-another-salesbot' &&
+      github.event.issue.number == 309 && !github.event.issue.pull_request &&
+      github.event.comment.user.id == 359990323 &&
+      github.event.comment.author_association == 'OWNER' &&
+      startsWith(github.event.comment.body, '/staging-connect ')
+    environment: staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact owner-approved main commit and fixed deployment digest
+        env:
+          REQUEST: ${{ github.event.comment.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST" =~ ^/staging-connect\ ([a-f0-9]{40})\ ([a-f0-9]{64})\ legacy-admin$ ]]
+          [[ ${BASH_REMATCH[1]} == "$GITHUB_SHA" && $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ $(python3 scripts/staging/telegram-bridge/packet.py digest) == "${BASH_REMATCH[2]}" ]]
+          printf 'DIGEST=%s\n' "${BASH_REMATCH[2]}" >> "$GITHUB_ENV"
+      - name: Execute only the reviewed staging deploy bundle on the pinned host
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          HOST: ${{ secrets.STAGING_HOST || vars.STAGING_HOST }}
+          PORT: ${{ secrets.STAGING_SSH_PORT || vars.STAGING_SSH_PORT }}
+          HOST_LINE: ${{ secrets.STAGING_SSH_KNOWN_HOSTS || vars.STAGING_SSH_KNOWN_HOSTS }}
+          BOT_A: ${{ secrets.STAGING_BOT_TOKEN }}
+          BOT_B: ${{ secrets.STAGING_SELLER_BOT_TOKEN }}
+          TESTER_ID: ${{ secrets.STAGING_TESTER_TELEGRAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$PORT" == 22 && "$HOST" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail 'Invalid staging address'
+          tmp=$(mktemp -d "$RUNNER_TEMP/yasb-connect.XXXXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$tmp/key"
+          unset SSH_KEY
+          ssh-keygen -y -P '' -f "$tmp/key" >/dev/null 2>&1 || fail 'Invalid SSH key'
+          line=$(printf '%s' "$HOST_LINE" | tr -d '\r')
+          [[ "$line" != *$'\n'* ]] || fail 'Invalid host record'
+          read -r address kind key extra <<< "$line"
+          [[ "$address" == "$HOST" && "$kind" == ssh-ed25519 && -z "$extra" ]] || fail 'Invalid host record'
+          printf '%s %s %s\n' "$address" "$kind" "$key" > "$tmp/hosts"
+          fp=$(ssh-keygen -lf "$tmp/hosts" 2>/dev/null | awk '{print $2}')
+          [[ "$fp" == 'SHA256:S2XHMFY3WcUgYcC80KA/Da4uCxwqf2uIfFcMC2cEvRg' ]] || fail 'Wrong staging host'
+          cd scripts/staging/telegram-bridge
+          # The owner-approved fixed file manifest is checked again before secret-bearing SSH.
+          python3 packet.py pack "$DIGEST" > "$tmp/payload" || fail 'Missing/invalid dedicated staging credentials or digest mismatch'
+          unset BOT_A BOT_B TESTER_ID
+          # Compose a deterministic loader from the checked-out, approved main commit (no secrets in argv).
+          python3 - "$DIGEST" > "$tmp/command" <<'PY'
+          import base64, pathlib, shlex, sys
+          definitions=pathlib.Path('packet.py').read_text().split("if __name__=='__main__':",1)[0]
+          loader=definitions+'\n'+pathlib.Path('root_loader.py').read_text()
+          compile(loader,'<fixed loader>','exec')
+          wrapper='import base64; exec(compile(base64.b64decode('+repr(base64.b64encode(loader.encode()).decode())+'),"<approved loader>","exec"))'
+          print('/usr/bin/python3 -I -c '+shlex.quote(wrapper)+' '+shlex.quote(sys.argv[1]))
+          PY
+          status=0
+          ssh -F /dev/null -T -a -x -i "$tmp/key" -p "$PORT" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ClearAllForwardings=yes \
+            -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o HostKeyAlgorithms=ssh-ed25519 \
+            -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$tmp/hosts" \
+            -o ConnectTimeout=12 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            "root@$HOST" "$(cat "$tmp/command")" < "$tmp/payload" > "$tmp/out" 2> "$tmp/err" || status=$?
+          grep -Ex 'YASB_STATUS (MYSQL_CLASS_[A-Z_]{1,40}|TASK_OK|TASK_FAILED)|STAGING_TASK_EXIT=[0-9]{1,3}' "$tmp/out" | head -n 40 || true
+          (( status == 0 )) || fail 'Fixed staging connection task failed; check sanitized status'

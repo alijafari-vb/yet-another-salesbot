@@ -5,10 +5,12 @@ on:
     paths:
       - 'scripts/staging/telegram-bridge/**'
       - '.github/workflows/staging-telegram-bridge-checks.yml'
+      - '.github/workflows/staging-connect.yml'
   pull_request:
     paths:
       - 'scripts/staging/telegram-bridge/**'
       - '.github/workflows/staging-telegram-bridge-checks.yml'
+      - '.github/workflows/staging-connect.yml'
 permissions:
   contents: read
 jobs:
@@ -22,5 +24,6 @@ jobs:
       - name: Test broker and HTTP boundary (no provider credentials)
         working-directory: scripts/staging/telegram-bridge
         run: |
+          python3 -m py_compile *.py
           python3 -m unittest -v
           php -l telegram_transport.php

@@ -125,7 +125,7 @@ def load_private(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         s = os.fstat(fd)
-        require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == 0o600 and 0 < s.st_size < 32768)
+        require(stat.S_ISREG(s.st_mode) and s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == 0o600 and 0 < s.st_size <= 2 * 1024 * 1024)
         with os.fdopen(fd, 'rb', closefd=False) as f: return json.load(f)
     finally: os.close(fd)
 
@@ -153,12 +153,15 @@ def main():
         TCPServer(('127.0.0.1', FRONT_PORT),handler(outbound)).serve_forever()
     else:
         identities=[Identity(role,cfg['tokens'][role],cfg['aliases'][role]) for role in ('primary','seller')]
-        gate=Guard(identities,cfg['tester_ids'],cfg.get('staging_origins',[]))
+        gate=Guard(identities,cfg['tester_ids'],cfg.get('staging_origins',[]),cfg.get('blocked_values',[]))
+        active_roles=set(cfg.get('active_roles',['primary','seller']))
+        require('primary' in active_roles and active_roles <= {'primary','seller'})
         broker=Broker(gate,Provider(),lambda ident, update: app_delivery(front_sock,ident,update))
         broker.verify()
         listener=UnixServer(broker_sock,broker_post(broker))
-        for alias in gate.identities:
-            threading.Thread(target=loop,args=(broker,alias),daemon=True).start()
+        for alias,identity in gate.identities.items():
+            if identity.role in active_roles:
+                threading.Thread(target=loop,args=(broker,alias),daemon=True).start()
         listener.serve_forever()
 
 if __name__ == '__main__':
