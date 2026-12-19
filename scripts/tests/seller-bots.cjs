@@ -142,8 +142,23 @@ async function setHostTheme(page, light) {
         const invoiceIds = [];
         for (const [index, [channel, config]] of Object.entries(channels).entries()) {
             const link = new URL(sent[index].message.reply_markup.inline_keyboard[0][0].web_app.url);
+            const ordersLink = new URL(sent[index].message.reply_markup.inline_keyboard[0][1].web_app.url);
             const width = index === 0 ? 390 : 360;
             await page.setViewportSize({ width, height: 844 });
+            let catalogAttempts = 0;
+            const failCatalog = route => {
+                if (new URL(route.request().url()).searchParams.get('view') !== 'offers') return route.fallback();
+                catalogAttempts++;
+                return route.fulfill({ status: 503 });
+            };
+            const checkoutRoute = '**/api/checkout-draft.php?*';
+            await page.route(checkoutRoute, failCatalog);
+            await page.goto(launchUrl(origin + ordersLink.pathname + ordersLink.search, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
+            await expect(page.getByRole('button', { name: 'سفارش‌های من' })).toHaveAttribute('aria-pressed', 'true');
+            await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
+            assert.equal(catalogAttempts, 0, 'Opening orders must not depend on the catalog');
+            await page.unroute(checkoutRoute, failCatalog);
             await page.goto(launchUrl(origin + link.pathname + link.search, initData(config.botToken)));
             await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
             await expect(page.locator('.brand-mark')).toHaveText(config.brand.mark);
@@ -270,8 +285,8 @@ async function setHostTheme(page, light) {
                 'Rebecca must receive the volume promised before payment, even on the first attempt');
             assert.ok(Math.abs(state.accounts[invoiceIds[index]].expire - Math.floor(Date.now() / 1000) - bought.durationDays * 86400) < 60,
                 'Rebecca must receive the duration promised before payment');
-            await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}`, initData(config.botToken)));
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.goto(launchUrl(`${origin}/app/seller.php?channel=${name}&section=orders`, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
             await page.getByRole('button', { name: /آمادهٔ استفاده/ }).click();
             await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toHaveValue(`${providerFixture.origin}/${name}/sub/${invoiceIds[index]}`);
             if (index === 1) {
