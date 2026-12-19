@@ -52,7 +52,7 @@ final class CheckoutDraft
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;
             }
-            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel'], true)) {
+            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel', 'seller-cohorts'], true)) {
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
@@ -233,8 +233,8 @@ final class CheckoutDraft
         if ($proof === null || !hash_equals($key, $proof)) {
             Response::unauthorized('Invalid seller report credential');
         }
-        if ($_GET['export'] === 'seller-funnel') {
-            self::sendFunnel($connect, $channel['sellerId']);
+        if (in_array($_GET['export'], ['seller-funnel', 'seller-cohorts'], true)) {
+            self::sendSellerAnalytics($connect, $channel['sellerId'], $_GET['export']);
             return;
         }
         if ($_GET['export'] === 'seller-credit') {
@@ -283,7 +283,7 @@ final class CheckoutDraft
         self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
     }
 
-    private static function sendFunnel(callable $connect, int $seller): void
+    private static function sendSellerAnalytics(callable $connect, int $seller, string $export): void
     {
         $source = $_GET['source'] ?? null;
         $int = ['options' => ['min_range' => 1]];
@@ -295,7 +295,10 @@ final class CheckoutDraft
             || ($source !== null && !in_array($source, CheckoutFunnel::SOURCES, true))) {
             Response::badRequest('A valid cohort window and observation cutoff are required');
         }
-        Response::ok(CheckoutFunnel::report($connect(), $seller, $from, $until, $asOf, $source));
+        $pdo = $connect();
+        Response::ok($export === 'seller-cohorts'
+            ? CheckoutFunnel::cohorts($pdo, $seller, $from, $until, $asOf, $source)
+            : CheckoutFunnel::report($pdo, $seller, $from, $until, $asOf, $source));
     }
 
     private static function exportCursor(string $type): ?string

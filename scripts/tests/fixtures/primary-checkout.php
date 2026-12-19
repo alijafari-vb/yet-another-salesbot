@@ -213,6 +213,7 @@ PHP);
         ->fetchAll(PDO::FETCH_COLUMN);
     check($sources === ['web', 'telegram'], 'Independent web account and native first touch must retain their sources after Mini App access');
     $request("$web&export=seller-funnel", 404, null, [], $browser);
+    $request("$web&export=seller-cohorts", 404, null, [], $browser);
     $postUpdate($makeUpdate($id, $button($catalog, 'q')));
     $buyQuote = $last();
     check(str_contains($buyQuote['text'], '89,000'), 'Bot purchase price mismatch');

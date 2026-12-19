@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-function exerciseCheckoutFunnel(PDO $pdo, Closure $request, Closure $pay, Closure $deliver, array $shops): void
+function exerciseCheckoutFunnel(PDO $pdo, Closure $request, Closure $pay, Closure $deliver, array $shops): array
 {
     $from = 1776000000;
     $until = $from + 100;
@@ -39,6 +39,7 @@ function exerciseCheckoutFunnel(PDO $pdo, Closure $request, Closure $pay, Closur
         }
     }
 
+    $orders = [];
     foreach ([
         ['alpha', 610003, 'quote-only', 25, null, null],
         ['alpha', 610004, 'paid-only', 27, 30, null],
@@ -48,37 +49,8 @@ function exerciseCheckoutFunnel(PDO $pdo, Closure $request, Closure $pay, Closur
         ['beta', 610001, 'first-order', 40, 42, 43],
         ['beta', 610005, 'quote-only', 50, null, null],
     ] as [$name, $id, $reference, $started, $verified, $delivered]) {
-        [$seller, $token, $paymentKey, , $amount] = $shops[$name];
-        $proof = signDraftCustomer($id, $token);
-        $input = ['requestReference' => "funnel-$reference", 'offer' => 'standard'];
-        $quote = $request($name, $proof, 200, $input, 'credit-enabled');
-        verifyDraftApi($request($name, $proof, 200, $input, 'credit-enabled') === $quote, 'Retry must preserve the counted quote');
-        if ($verified !== null) {
-            $issue = ['draftId' => $quote['draftId']];
-            $invoice = $request($name, $proof, 200, $issue);
-            verifyDraftApi($request($name, $proof, 200, $issue) === $invoice, 'Retry must preserve the counted invoice');
-            $invoiceId = $invoice['invoiceId'];
-            $payment = ['invoiceId' => $invoiceId, 'paymentId' => "funnel-$reference", 'amountToman' => $amount];
-            $pay($name, $paymentKey, array_replace($payment, ['amountToman' => $amount + 1]), 409);
-            $paid = $pay($name, $paymentKey, $payment, 200);
-            verifyDraftApi($pay($name, $paymentKey, $payment, 200) === $paid, 'Retry must preserve the counted payment');
-            if ($delivered !== null) {
-                $deliver($seller, $invoiceId);
-                $findDelivery = $pdo->prepare('SELECT delivered_at FROM checkout_seller_delivery WHERE invoice_id = UNHEX(?)');
-                $findDelivery->execute([$invoiceId]);
-                $finished = $findDelivery->fetchColumn();
-                $deliver($seller, $invoiceId);
-                $findDelivery->execute([$invoiceId]);
-                verifyDraftApi((int) $finished > $asOf && $findDelivery->fetchColumn() === $finished, 'Worker must stamp delivery exactly once');
-                $pdo->prepare('UPDATE checkout_seller_delivery SET delivered_at = ? WHERE invoice_id = UNHEX(?)')
-                    ->execute([$from + $delivered, $invoiceId]);
-            }
-            $pdo->prepare('UPDATE checkout_seller_payment SET received_at = ? WHERE tenant_id = ? AND invoice_id = UNHEX(?)')
-                ->execute([$from + $verified, $seller, $invoiceId]);
-            $pdo->prepare('UPDATE checkout_seller_invoice SET issued_at = ? WHERE id = UNHEX(?)')
-                ->execute([$from + $started + 1, $invoiceId]);
-        }
-        $pdo->prepare('UPDATE checkout_draft SET created_at = ? WHERE id = ?')->execute([$from + $started, $quote['draftId']]);
+        $orders[$name][$reference] = createFunnelOrder($pdo, $request, $pay, $deliver, $name, $shops[$name], $id, $reference,
+            $from + $started, $verified === null ? null : $from + $verified, $delivered === null ? null : $from + $delivered);
     }
 
     $window = http_build_query(['export' => 'seller-funnel', 'from' => $from, 'until' => $until, 'asOf' => $asOf]);
@@ -107,4 +79,43 @@ function exerciseCheckoutFunnel(PDO $pdo, Closure $request, Closure $pay, Closur
         && $request("alpha&$window", '', 200, reportKey: $alphaKey) === $alpha,
         'The entry source, fixed observation cutoff and empty denominators must reproduce the original report');
     echo "Seller funnel passed: alpha 6/5/4/2/1/1, beta 3/2/2/1/1/0, verified event totals, replay, boundaries, source and seller isolation.\n";
+    return $orders;
+}
+
+function createFunnelOrder(PDO $pdo, Closure $request, Closure $pay, Closure $deliver, string $name, array $shop,
+    int $customer, string $reference, int $createdAt, ?int $verifiedAt, ?int $deliveredAt): ?string
+{
+    [$seller, $token, $paymentKey, , $amount] = $shop;
+    $proof = signDraftCustomer($customer, $token);
+    $input = ['requestReference' => "funnel-$reference", 'offer' => 'standard'];
+    $invoiceId = null;
+    $quote = $request($name, $proof, 200, $input, 'credit-enabled');
+    verifyDraftApi($request($name, $proof, 200, $input, 'credit-enabled') === $quote, 'Retry must preserve the counted quote');
+    if ($verifiedAt !== null) {
+        $issue = ['draftId' => $quote['draftId']];
+        $invoice = $request($name, $proof, 200, $issue);
+        verifyDraftApi($request($name, $proof, 200, $issue) === $invoice, 'Retry must preserve the counted invoice');
+        $invoiceId = $invoice['invoiceId'];
+        $payment = ['invoiceId' => $invoiceId, 'paymentId' => "funnel-$reference", 'amountToman' => $amount];
+        $pay($name, $paymentKey, array_replace($payment, ['amountToman' => $amount + 1]), 409);
+        $paid = $pay($name, $paymentKey, $payment, 200);
+        verifyDraftApi($pay($name, $paymentKey, $payment, 200) === $paid, 'Retry must preserve the counted payment');
+        if ($deliveredAt !== null) {
+            $deliver($seller, $invoiceId);
+            $findDelivery = $pdo->prepare('SELECT delivered_at FROM checkout_seller_delivery WHERE invoice_id = UNHEX(?)');
+            $findDelivery->execute([$invoiceId]);
+            $finished = $findDelivery->fetchColumn();
+            $deliver($seller, $invoiceId);
+            $findDelivery->execute([$invoiceId]);
+            verifyDraftApi((int) $finished >= $deliveredAt && $findDelivery->fetchColumn() === $finished, 'Worker must stamp delivery exactly once');
+            $pdo->prepare('UPDATE checkout_seller_delivery SET delivered_at = ? WHERE invoice_id = UNHEX(?)')
+                ->execute([$deliveredAt, $invoiceId]);
+        }
+        $pdo->prepare('UPDATE checkout_seller_payment SET received_at = ? WHERE tenant_id = ? AND invoice_id = UNHEX(?)')
+            ->execute([$verifiedAt, $seller, $invoiceId]);
+        $pdo->prepare('UPDATE checkout_seller_invoice SET issued_at = ? WHERE id = UNHEX(?)')
+            ->execute([$createdAt + 1, $invoiceId]);
+    }
+    $pdo->prepare('UPDATE checkout_draft SET created_at = ? WHERE id = ?')->execute([$createdAt, $quote['draftId']]);
+    return $invoiceId;
 }

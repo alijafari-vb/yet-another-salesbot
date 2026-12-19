@@ -34,7 +34,7 @@
 | D02 | اعلان expiry و cron | `PurchaseRetentionReport` گزارش؛ مدل churn اثبات نشده | Shop `churn_prediction.py` | تعویق 2.5. backtest، توضیح وزن و سنجه false positive. |
 | D03 | تخفیف ثابت، referral و گروه | پیشنهاد رفتاری اثبات نشده | Shop `campaign_ai.py` | تعویق 2.5. cohort کنترل و حداقل سود. |
 | D04 | broadcast و cron reminder | report/notification موجود؛ orchestration رضایت‌محور کامل مجهول | Shop `admin_campaign.py` | بهبود 2.5. preview و dedupe، بودجه، TTL و لغو. |
-| D05 | گزارش فروش/آمار | `exp-016`، `exp-032/034/037` cohort/recency/repeat/retention | Shop گزارش، Amo order states | شمارش رخداد و مخرج ثابت قیف فروشگاه برای دو فروشنده در Cloud پذیرفته شد. مرحلهٔ بعد تطبیق cohort و وصول خالص است. [تعریف و آزمون قیف](CHECKOUT-FUNNEL-FA.md) |
+| D05 | گزارش فروش/آمار | `exp-016`، `exp-032/034/037` cohort/recency/repeat/retention | Shop گزارش، Amo order states | شمارش رخداد، مخرج ثابت قیف، گروه‌های ماهانه، نرخ خرید یا تمدید دوباره و وصول خالص پس از استرداد برای دو فروشنده در Cloud تطبیق یافتند. [گزارش و آزمون](CHECKOUT-FUNNEL-FA.md#گروه‌های-ماهانه-و-وصول-خالص) |
 | D06 | تیکت و reactions | جریان rating مستقل مجهول | Amo store review و Shop ticket | بهبود 2.5. یک دعوت/پاسخ، retention و حریم داده. |
 | D07 | تخفیف، کد و رزرو تمدید | `PurchasePriceStages` و مسیرهای discount؛ سیاست برابری کامل نامعلوم | Shop `renewal_rules.py`؛ Amo discounts | بهبود 2.4. رزرو اتمیک برای نخستین خرید و اثر درست تجمیع مدت. |
 | D08 | loyalty Remnawave، referral و cashback | `Cron/Services/RemnawaveLoyalty.php`، لایه پایه | Amo tiers/cashback؛ Shop `engagement.py` | بهبود 2.5. journal امتیاز، dedupe و برگشت reward. |

@@ -647,6 +647,7 @@ try {
     $creditCommand(['configure', 'alpha', '100000', 'active']);
     $creditCommand(['configure', 'beta', '100000', 'active']);
     require __DIR__ . '/fixtures/checkout-funnel.php';
+    require __DIR__ . '/fixtures/checkout-cohorts.php';
     $deliverFunnel = static function (int $seller, string $invoice) use ($startDelivery, $finishDelivery, $routes): void {
         static $recoveredAlpha = [];
         if ($seller === 21 && !isset($recoveredAlpha[$invoice])) {
@@ -655,10 +656,12 @@ try {
         }
         $finishDelivery($startDelivery($seller, $invoice, $routes), 'delivered');
     };
-    exerciseCheckoutFunnel($pdo, $request, $pay, $deliverFunnel, [
+    $shops = [
         'alpha' => [21, $alphaToken, $alphaPaymentKey, $alphaReportKey, 1000],
         'beta' => [22, $betaToken, $betaPaymentKey, $betaReportKey, 3000],
-    ]);
+    ];
+    $orders = exerciseCheckoutFunnel($pdo, $request, $pay, $deliverFunnel, $shops);
+    exerciseCheckoutCohorts($pdo, $request, $pay, $deliverFunnel, $creditCommand, $shops, $orders);
     echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery, idempotent repayment and period close passed.\n";
 } finally {
     foreach ([$provider, $server] as $process) {
