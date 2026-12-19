@@ -26,3 +26,15 @@ test('unconfigured staging worker fails closed without a network call', async ()
     assert.equal(response.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await response.json(), { status: false });
 });
+
+test('staging entry requires the recipient policy even with other fixture configuration present', async () => {
+    const env = {
+        GATEWAY_CHANNELS: JSON.stringify({ primary: {}, seller: {} }),
+        CORE_GATEWAY_URL: 'https://fixture.invalid/api/checkout-gateway.php',
+    };
+    const request = new Request('https://fixture.invalid/');
+    const denied = await worker.fetch(request, env);
+    assert.equal(denied.status, 503);
+    const allowed = await worker.fetch(request, { ...env, STAGING_TESTER_IDS: '[101]' });
+    assert.equal(allowed.status, 404);
+});
