@@ -5,10 +5,12 @@ import getpass
 import json
 import os
 import re
+import secrets
 import warnings
 from urllib.parse import urlsplit
 
 ROLES = ("primary", "seller")
+NEW_STAGING_PEER = "yasb-staging-edge-v1"
 
 def https_url(value, *, core=False):
     parsed = urlsplit(value)
@@ -56,6 +58,14 @@ def build_config(peer, key, core_url, channels, tester_ids):
         "STAGING_TESTER_IDS": json.dumps(tester_ids, separators=(",", ":")),
     }
 
+def new_staging_peer():
+    """Generate an independent staging identity; no existing settings are read."""
+    key = secrets.token_hex(32)
+    return NEW_STAGING_PEER, key, {
+        NEW_STAGING_PEER: {"key": key, "channels": list(ROLES)}
+    }
+
+
 def write_config(path, config):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -67,13 +77,24 @@ def write_config(path, config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="New private file; never overwritten")
+    parser.add_argument("--new-peer", action="store_true", help="Generate a fresh staging peer, not an existing credential")
+    parser.add_argument("--core-peer-output", help="New private core peer fragment; required with --new-peer")
     args = parser.parse_args()
+    if args.new_peer != bool(args.core_peer_output):
+        parser.error("--new-peer and --core-peer-output must be used together")
+    if args.new_peer and os.path.abspath(args.output) == os.path.abspath(args.core_peer_output):
+        parser.error("Output paths must differ")
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
         # All values are supplied by the owner from an approved staging source.
         # This utility never reads the existing runtime, environment, or bot config.
-        peer = getpass.getpass("Staging peer name: ")
-        key = getpass.getpass("Staging peer key: ")
+        if args.new_peer:
+            if os.path.lexists(args.output) or os.path.lexists(args.core_peer_output):
+                raise FileExistsError()
+            peer, key, core_peer = new_staging_peer()
+        else:
+            peer = getpass.getpass("Staging peer name: ")
+            key = getpass.getpass("Staging peer key: ")
         core = getpass.getpass("Approved staging HTTPS core URL: ")
         channels = {}
         for role in ROLES:
@@ -84,11 +105,22 @@ def main():
             }
         ids = json.loads(getpass.getpass("Approved tester IDs (JSON integer array): "))
         config = build_config(peer, key, core, channels, ids)
-        write_config(args.output, config)
+        if args.new_peer:
+            write_config(args.core_peer_output, core_peer)
+        try:
+            write_config(args.output, config)
+        except OSError:
+            if args.new_peer:
+                # Remove only the new fragment this invocation wrote.
+                os.unlink(args.core_peer_output)
+            raise
     except (ValueError, TypeError, KeyError, OSError, EOFError, KeyboardInterrupt, getpass.GetPassWarning):
         print("STOP: input invalid, unavailable, or output already exists; no values disclosed.")
         return 1
-    print("PASS: new private staging JSON created. No publication or transfer performed.")
+    if args.new_peer:
+        print("PASS: two new private staging artifacts created. Peer NOT registered; no publication or transfer performed.")
+    else:
+        print("PASS: new private staging JSON created. No publication or transfer performed.")
     return 0
 
 if __name__ == "__main__":
