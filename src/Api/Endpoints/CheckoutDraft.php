@@ -8,6 +8,7 @@ use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
+use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
@@ -51,7 +52,7 @@ final class CheckoutDraft
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;
             }
-            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit'], true)) {
+            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel'], true)) {
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
@@ -73,6 +74,8 @@ final class CheckoutDraft
                     if ($result === null) {
                         Response::notFound();
                     }
+                    CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
+                        $_GET['view'] === 'offers');
                     Response::ok($result);
                     return;
                 }
@@ -230,6 +233,10 @@ final class CheckoutDraft
         if ($proof === null || !hash_equals($key, $proof)) {
             Response::unauthorized('Invalid seller report credential');
         }
+        if ($_GET['export'] === 'seller-funnel') {
+            self::sendFunnel($connect, $channel['sellerId']);
+            return;
+        }
         if ($_GET['export'] === 'seller-credit') {
             if (count($_GET) !== 2) {
                 Response::badRequest('Unexpected query fields');
@@ -274,6 +281,21 @@ final class CheckoutDraft
         }
         $after = self::exportCursor('seller-invoices');
         self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
+    }
+
+    private static function sendFunnel(callable $connect, int $seller): void
+    {
+        $source = $_GET['source'] ?? null;
+        $int = ['options' => ['min_range' => 1]];
+        $from = filter_var($_GET['from'] ?? null, FILTER_VALIDATE_INT, $int);
+        $until = filter_var($_GET['until'] ?? null, FILTER_VALIDATE_INT, $int);
+        $asOf = filter_var($_GET['asOf'] ?? null, FILTER_VALIDATE_INT, $int);
+        if (count($_GET) !== ($source === null ? 5 : 6) || $from === false || $until === false || $asOf === false
+            || $from >= $until || $until > $asOf || $asOf > time()
+            || ($source !== null && !in_array($source, CheckoutFunnel::SOURCES, true))) {
+            Response::badRequest('A valid cohort window and observation cutoff are required');
+        }
+        Response::ok(CheckoutFunnel::report($connect(), $seller, $from, $until, $asOf, $source));
     }
 
     private static function exportCursor(string $type): ?string

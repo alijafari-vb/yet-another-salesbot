@@ -200,8 +200,6 @@ PHP);
     $session = $request("$web&session=start", 200, [], [$origin, 'X-Fixture-Login: ' . $webSubjectKey], $browser);
     check(($session['status'] ?? false) === true && $sessionCookie !== null, 'Web login did not issue a secure session');
     $webOffers = $request("$web&view=offers", 200, null, [], $browser)['obj'];
-    $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
-    check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
 
     $postUpdate($makeUpdate($id, '/shop'), 403, 'invalid');
     $postUpdate($makeUpdate($id, 'acceptrule'));
@@ -209,6 +207,12 @@ PHP);
     check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
 
     $catalog = $last();
+    $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
+    check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
+    $sources = $pdo->query('SELECT source FROM checkout_funnel_entry WHERE tenant_id = 21 AND viewed_at IS NOT NULL ORDER BY source')
+        ->fetchAll(PDO::FETCH_COLUMN);
+    check($sources === ['web', 'telegram'], 'Independent web account and native first touch must retain their sources after Mini App access');
+    $request("$web&export=seller-funnel", 404, null, [], $browser);
     $postUpdate($makeUpdate($id, $button($catalog, 'q')));
     $buyQuote = $last();
     check(str_contains($buyQuote['text'], '89,000'), 'Bot purchase price mismatch');
@@ -300,6 +304,12 @@ PHP);
     $credit = \Faoxima\Orders\Checkout\SellerCredit::statement($pdo, 21);
     check($credit['outstandingToman'] === 164000 && $credit['reservedToman'] === 0 && $credit['reconciled'],
         'Wholesale ledger did not match the four invoices');
+    $from = (int) $pdo->query('SELECT MIN(entered_at) FROM checkout_funnel_entry WHERE tenant_id = 21')->fetchColumn();
+    $asOf = time() + 1;
+    $funnel = \Faoxima\Orders\Checkout\CheckoutFunnel::report($pdo, 21, $from, $asOf, $asOf, null);
+    check(array_column($funnel['stages'], 'count') === [2, 2, 2, 2, 2, 2]
+        && $funnel['events'] === ['quotes' => 4, 'invoices' => 4, 'verifiedPayments' => 4, 'deliveries' => 4],
+        'Each real renewal must advance its original channel actor once in the funnel');
 
     if (($evidence = getenv('YASB_PRIMARY_EVIDENCE')) !== false) {
         $proofMessages = [];

@@ -644,6 +644,21 @@ try {
             'Operator did not save, read and replay the same seller period close');
     }
     $creditCommand(['close-period', 'alpha', $periodFile], 2);
+    $creditCommand(['configure', 'alpha', '100000', 'active']);
+    $creditCommand(['configure', 'beta', '100000', 'active']);
+    require __DIR__ . '/fixtures/checkout-funnel.php';
+    $deliverFunnel = static function (int $seller, string $invoice) use ($startDelivery, $finishDelivery, $routes): void {
+        static $recoveredAlpha = [];
+        if ($seller === 21 && !isset($recoveredAlpha[$invoice])) {
+            $finishDelivery($startDelivery($seller, $invoice, $routes), 'retry');
+            $recoveredAlpha[$invoice] = true;
+        }
+        $finishDelivery($startDelivery($seller, $invoice, $routes), 'delivered');
+    };
+    exerciseCheckoutFunnel($pdo, $request, $pay, $deliverFunnel, [
+        'alpha' => [21, $alphaToken, $alphaPaymentKey, $alphaReportKey, 1000],
+        'beta' => [22, $betaToken, $betaPaymentKey, $betaReportKey, 3000],
+    ]);
     echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery, idempotent repayment and period close passed.\n";
 } finally {
     foreach ([$provider, $server] as $process) {

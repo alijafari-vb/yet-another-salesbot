@@ -57,8 +57,8 @@ def release_cli(root, environment):
                             "'checkout_seller_delivery_result','checkout_seller_credit','checkout_seller_credit_hold',"
                             "'checkout_seller_credit_settlement','checkout_seller_period_close','checkout_seller_refund',"
                             "'checkout_seller_renewal','checkout_gateway_notice',"
-                            "'checkout_identity_request','checkout_identity_link')")
-    if checkout_tables != "16":
+                            "'checkout_identity_request','checkout_identity_link','checkout_funnel_entry')")
+    if checkout_tables != "17":
         raise RuntimeError("The installer did not create the seller checkout tables")
     for action in ("install", "people-install", "receipts-install"):
         run(["php", "scripts/manual-sales.php", action], cwd=root, env=environment)

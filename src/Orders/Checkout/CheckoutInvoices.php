@@ -38,6 +38,7 @@ final class CheckoutInvoices
             "CREATE TABLE IF NOT EXISTS checkout_seller_delivery (
                 invoice_id BINARY(16) PRIMARY KEY,
                 state VARCHAR(24) NOT NULL DEFAULT 'awaiting_payment',
+                delivered_at BIGINT UNSIGNED NULL,
                 CONSTRAINT fk_seller_delivery_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             'CREATE TABLE IF NOT EXISTS checkout_seller_payment (
@@ -60,6 +61,7 @@ final class CheckoutInvoices
             ...SellerCredit::schema(),
             SellerPeriodClose::schema(),
             CheckoutRefunds::schema(),
+            CheckoutFunnel::schema(),
             CheckoutRenewals::schema(),
             Notices::schema(),
             ...StorefrontIdentityLink::schema(),

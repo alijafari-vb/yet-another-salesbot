@@ -150,10 +150,12 @@ final class CheckoutDelivery
                 $pdo->prepare('INSERT INTO checkout_seller_delivery_result (invoice_id, subscription_url) VALUES (UNHEX(?), ?)')
                     ->execute([$invoiceId, $link]);
             }
-            if ($state === 'delivered' && $job['wholesale_toman'] !== null) {
-                SellerCredit::capture($pdo, $sellerId, $invoiceId, time());
+            $deliveredAt = $state === 'delivered' ? time() : null;
+            if ($deliveredAt !== null && $job['wholesale_toman'] !== null) {
+                SellerCredit::capture($pdo, $sellerId, $invoiceId, $deliveredAt);
             }
-            $pdo->prepare('UPDATE checkout_seller_delivery SET state = ? WHERE invoice_id = UNHEX(?)')->execute([$state, $invoiceId]);
+            $pdo->prepare('UPDATE checkout_seller_delivery SET state = ?, delivered_at = ? WHERE invoice_id = UNHEX(?)')
+                ->execute([$state, $deliveredAt, $invoiceId]);
             return $state === 'ready_for_delivery' ? 'retry' : $state;
         });
     }

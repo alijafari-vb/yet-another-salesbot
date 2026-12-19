@@ -18,7 +18,7 @@ if (!$channels || !$issuer || !is_string($origin) || !preg_match('~\Ahttps://[a-
 if (($_SERVER['HTTP_HOST'] ?? '') !== substr($origin, 8)) {
     Response::forbidden();
 }
-if (array_key_exists('event', $_GET) || in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit'], true)) {
+if (array_key_exists('event', $_GET) || in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel'], true)) {
     Response::notFound();
 }
 

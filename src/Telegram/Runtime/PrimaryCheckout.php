@@ -6,6 +6,7 @@ namespace Faoxima\Telegram\Runtime;
 
 use DomainException;
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
@@ -87,6 +88,7 @@ final class PrimaryCheckout
         $order = null;
         switch ($action) {
             case 'c':
+                CheckoutFunnel::observe(static fn (): PDO => $pdo, $shop, $customer, 'telegram', true);
                 return self::catalog($channel, ctype_digit($value) ? (int) $value : 0);
             case 's':
                 $rows = [];
