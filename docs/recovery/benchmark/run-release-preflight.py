@@ -18,6 +18,7 @@ from urllib.parse import urlencode
 
 from receipt_recovery import ROLLBACK, rehearse_snapshot
 from rebecca_profile import REBECCA_MOUNT, REBECCA_REVISION, pool_settings
+from release_seller_periods import close_seller_periods, pin_fixture_dates, summarize_seller_periods, verify_seller_periods
 from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config, run, schema
 
 
@@ -250,6 +251,45 @@ env[no_proxy] = $no_proxy
             address.unlink(missing_ok=True)
 
 
+def seed_checkout(database):
+    mysql(f"""USE {database}; INSERT INTO checkout_draft
+        (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+        VALUES (921,'fixture-customer','alpha-fixture-draft','getconfigafterpay|fixture',2500,4102443000,4102444800)""")
+    mysql(f"""USE {database}; INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+        SELECT UNHEX('{FIXTURE_SELLER_INVOICE}'),id,4102443000 FROM checkout_draft
+        WHERE tenant_id=921 AND customer_id='fixture-customer' AND request_reference='alpha-fixture-draft';
+        INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
+        VALUES (921,'fixture-payment',UNHEX('{FIXTURE_SELLER_INVOICE}'),2500,4102443001);
+        INSERT INTO checkout_seller_delivery (invoice_id,state)
+        VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),'delivering');
+        INSERT INTO checkout_seller_delivery_lease (invoice_id,token,expires_at)
+        VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX('0123456789abcdef0123456789abcdef'),4102443121);
+        INSERT INTO checkout_seller_delivery_intent (invoice_id,binding,service_expires_at)
+        VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX(REPEAT('5a',32)),4102530000);
+        INSERT INTO checkout_draft
+        (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+        VALUES (921,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered','getconfigafterpay|fixture',2500,4102443000,4102444800);
+        INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+        VALUES (UNHEX('{FIXTURE_DELIVERED_INVOICE}'),LAST_INSERT_ID(),4102443000);
+        INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
+        VALUES (921,'fixture-paid-delivery',UNHEX(REPEAT('ee',16)),2500,4102443001);
+        INSERT INTO checkout_seller_delivery (invoice_id,state)
+        VALUES (UNHEX(REPEAT('ee',16)),'delivered');
+        INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
+        VALUES (UNHEX(REPEAT('ee',16)),'https://fixture.invalid/sub/example');
+        INSERT INTO checkout_draft
+        (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+        VALUES (922,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered-beta','getconfigafterpay|fixture',2500,4102443000,4102444800);
+        INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
+        VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),LAST_INSERT_ID(),4102443000);
+        INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
+        VALUES (922,'fixture-paid-beta',UNHEX('{FIXTURE_BETA_INVOICE}'),2500,4102443001);
+        INSERT INTO checkout_seller_delivery (invoice_id,state)
+        VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'delivered');
+        INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
+        VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'https://fixture.invalid/sub/beta-example')""")
+
+
 def verify_upgrade_data(database):
     balance = mysql(f"USE {database}; SELECT Balance FROM user WHERE id='101'")
     webhook = mysql(f"USE {database}; SELECT state, attempts, order_id FROM rialit_webhook_event WHERE event_id='{FIXTURE_WEBHOOK}'")
@@ -281,7 +321,7 @@ def verify_upgrade_data(database):
         raise RuntimeError(f"Seller delivery result changed in {database}")
 
 
-def finance_fixture(root, database, seed=False):
+def credit_fixture(root, database):
     channels = {
         name: {"sellerId": seller, "botToken": f"{seller}:{secrets.token_hex(24)}",
                "offers": {"fixture": {"target": "fixture", "finalPrice": 2500, "wholesalePrice": wholesale}}}
@@ -292,6 +332,11 @@ def finance_fixture(root, database, seed=False):
     def credit(*args):
         return json.loads(run(["php", "scripts/checkout-seller-credit.php", *args], cwd=root, env=environment))
 
+    return credit
+
+
+def finance_fixture(root, database, seed=False):
+    credit = credit_fixture(root, database)
     if seed:
         for name, seller, invoice, wholesale, _, _ in FINANCE_CASES:
             credit("configure", name, "6000", "active")
@@ -321,9 +366,12 @@ def finance_fixture(root, database, seed=False):
     return evidence
 
 
-def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
-    previous = work / "rollback"
-    archive(repo, ROLLBACK, previous)
+def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prior=None, periods=None):
+    if prior is None:
+        rollback, previous = ROLLBACK, work / "rollback"
+        archive(repo, rollback, previous)
+    else:
+        rollback, previous = prior
     restored, rollback_db = f"{source}_restored", f"{source}_rollback"
     database = installed["database"]
     with schema(restored), schema(rollback_db):
@@ -343,14 +391,19 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed):
                 raise RuntimeError(f"{role} catalog or panel differs from the upgraded installation")
             paths[role] = {"catalog_sha256": evidence["database"]["catalog_sha256"], "web": web,
                            "wallet_balance": FIXTURE_BALANCE, "pending_webhooks": 1}
-            restored_finance[role] = finance_fixture(current, name)
+            restored_finance[role] = finance_fixture(revision if periods is not None else current, name)
         verify_upgrade_data(source)
 
-    return {"candidate": candidate, "rollback": ROLLBACK, "ci_run": ci_run(), **recovered,
-            "installed_paths": paths, "restored_checkout_access": checkout_access, "restored_seller_finance": restored_finance}
+        if periods is not None:
+            restored_periods = verify_seller_periods(work, credit_fixture(current, restored), periods)
+    result = {"candidate": candidate, "rollback": rollback, "ci_run": ci_run(), **recovered,
+              "installed_paths": paths, "restored_checkout_access": checkout_access, "restored_seller_finance": restored_finance}
+    if periods is not None:
+        result["restored_seller_periods"] = restored_periods
+    return result
 
 
-def preflight(repo, baseline, candidate, fpm, recovery_output=None):
+def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_periods=False):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a disposable loopback database with only system schemas")
     suffix = secrets.token_hex(4)
@@ -366,7 +419,13 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
         mysql(f"USE {upgrade_db}; INSERT INTO user (id,username,Balance,agent) VALUES ('101','fixture',{FIXTURE_BALANCE},'f')")
         mysql(f"""USE {upgrade_db}; INSERT INTO rialit_webhook_event (event_id,event_type,order_id,token,payload)
             VALUES ('{FIXTURE_WEBHOOK}','payment.paid','alpha-fixture','FixtureToken','{{}}')""")
+        if seller_periods:
+            # The credit accounts, refunds and settlement must already exist when the candidate migrates 2.3.
+            seed_checkout(upgrade_db)
+            finance_fixture(old, upgrade_db, seed=True)
+            pin_fixture_dates(upgrade_db)
         evidence = {}
+        upgraded_periods = None
         for path, environment in (("clean", fixture_environment(clean_db)), ("upgrade", upgrade_env), ("replay", upgrade_env)):
             report = release_cli(new, environment)
             report["web"] = fpm_login(work, new, environment, fpm)
@@ -374,51 +433,30 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None):
                 raise RuntimeError(f"PHP CLI and FPM versions differed after {path}")
             if path != "clean" and report["database"] != evidence["clean"]["database"]:
                 raise RuntimeError(f"Database catalog differed after {path}")
-            if path == "upgrade":
-                mysql(f"""USE {upgrade_db}; INSERT INTO checkout_draft
-                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
-                    VALUES (921,'fixture-customer','alpha-fixture-draft','getconfigafterpay|fixture',2500,4102443000,4102444800)""")
-                mysql(f"""USE {upgrade_db}; INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
-                    SELECT UNHEX('{FIXTURE_SELLER_INVOICE}'),id,4102443000 FROM checkout_draft
-                    WHERE tenant_id=921 AND customer_id='fixture-customer' AND request_reference='alpha-fixture-draft';
-                    INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
-                    VALUES (921,'fixture-payment',UNHEX('{FIXTURE_SELLER_INVOICE}'),2500,4102443001);
-                    INSERT INTO checkout_seller_delivery (invoice_id,state)
-                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),'delivering');
-                    INSERT INTO checkout_seller_delivery_lease (invoice_id,token,expires_at)
-                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX('0123456789abcdef0123456789abcdef'),4102443121);
-                    INSERT INTO checkout_seller_delivery_intent (invoice_id,binding,service_expires_at)
-                    VALUES (UNHEX('{FIXTURE_SELLER_INVOICE}'),UNHEX(REPEAT('5a',32)),4102530000);
-                    INSERT INTO checkout_draft
-                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
-                    VALUES (921,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered','getconfigafterpay|fixture',2500,4102443000,4102444800);
-                    INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
-                    VALUES (UNHEX('{FIXTURE_DELIVERED_INVOICE}'),LAST_INSERT_ID(),4102443000);
-                    INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
-                    VALUES (921,'fixture-paid-delivery',UNHEX(REPEAT('ee',16)),2500,4102443001);
-                    INSERT INTO checkout_seller_delivery (invoice_id,state)
-                    VALUES (UNHEX(REPEAT('ee',16)),'delivered');
-                    INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
-                    VALUES (UNHEX(REPEAT('ee',16)),'https://fixture.invalid/sub/example');
-                    INSERT INTO checkout_draft
-                    (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
-                    VALUES (922,'{FIXTURE_CHECKOUT_CUSTOMER}','fixture-delivered-beta','getconfigafterpay|fixture',2500,4102443000,4102444800);
-                    INSERT INTO checkout_seller_invoice (id,draft_id,issued_at)
-                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),LAST_INSERT_ID(),4102443000);
-                    INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at)
-                    VALUES (922,'fixture-paid-beta',UNHEX('{FIXTURE_BETA_INVOICE}'),2500,4102443001);
-                    INSERT INTO checkout_seller_delivery (invoice_id,state)
-                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'delivered');
-                    INSERT INTO checkout_seller_delivery_result (invoice_id,subscription_url)
-                    VALUES (UNHEX('{FIXTURE_BETA_INVOICE}'),'https://fixture.invalid/sub/beta-example')""")
+            if path == "upgrade" and not seller_periods:
+                seed_checkout(upgrade_db)
             if path != "clean":
                 verify_upgrade_data(upgrade_db)
-                report["seller_finance"] = finance_fixture(new, upgrade_db, seed=path == "upgrade")
+                report["seller_finance"] = finance_fixture(new, upgrade_db, seed=path == "upgrade" and not seller_periods)
+            if seller_periods:
+                if path == "clean":
+                    seed_checkout(clean_db)
+                    report["seller_finance"] = finance_fixture(new, clean_db, seed=True)
+                    pin_fixture_dates(clean_db)
+                    report["seller_periods"] = summarize_seller_periods(close_seller_periods(work, credit_fixture(new, clean_db)))
+                elif path == "upgrade":
+                    upgraded_periods = close_seller_periods(work, credit_fixture(new, upgrade_db))
+                    report["seller_periods"] = summarize_seller_periods(upgraded_periods)
+                else:
+                    report["seller_periods"] = verify_seller_periods(work, credit_fixture(new, upgrade_db), upgraded_periods)
+                if report["seller_periods"] != evidence.get("clean", report)["seller_periods"]:
+                    raise RuntimeError(f"Seller closing balances differ after {path}")
             evidence[path] = report
         result = {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
                   "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
         if recovery_output is not None:
-            recovery = recover_upgrade(repo, work, new, upgrade_db, candidate, fpm, evidence["replay"])
+            recovery = recover_upgrade(repo, work, new, upgrade_db, candidate, fpm, evidence["replay"],
+                                       (baseline, old) if seller_periods else None, upgraded_periods)
             recovery_output.write_text(json.dumps(recovery, indent=2) + "\n")
             result["recovery_snapshot_sha256"] = recovery["snapshot_sha256"]
         return result
@@ -431,13 +469,16 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", default=BASELINE)
     parser.add_argument("--php-fpm", default="php-fpm8.3")
     parser.add_argument("--recovery-output", type=Path, help="Write full recovery evidence from the upgraded fixture")
+    parser.add_argument("--seller-periods", action="store_true", help="Carry 2.3 seller data into the candidate and verify stored closes")
     args = parser.parse_args()
     if os.getuid() == 0:
         parser.error("Run the PHP-FPM fixture as an unprivileged user")
     if "MYSQL_PWD" not in os.environ:
         parser.error("MYSQL_PWD is required for the disposable database")
+    if args.seller_periods and args.recovery_output is None:
+        parser.error("--seller-periods requires --recovery-output")
     repo = args.repo.resolve()
     prefix = ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options"]
     baseline = run([*prefix, args.baseline + "^{commit}"]).strip()
     candidate = run([*prefix, args.candidate + "^{commit}"]).strip()
-    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output), indent=2))
+    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output, args.seller_periods), indent=2))

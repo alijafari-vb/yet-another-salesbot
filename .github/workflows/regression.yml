@@ -134,9 +134,10 @@ jobs:
           php-version: '8.3'
           extensions: mysqli, pdo_mysql, curl, mbstring, intl, gd, zip, redis
           coverage: none
-      - name: Fetch the pinned baseline and receipt rollback revision
+      - name: Fetch the pinned baselines and receipt rollback revision
         run: |
-          git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d
+          git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d \
+            9bad170785c66a478d1d1ef049b3b141c75ce802
       - name: Verify the fixture database engine
         run: |
           engine=$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute="
@@ -159,6 +160,12 @@ jobs:
           printf '### Full alpha recovery rehearsal\n\n```json\n' >> "$GITHUB_STEP_SUMMARY"
           tee -a "$GITHUB_STEP_SUMMARY" < "$recovery"
           printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify install, upgrade from 2.3 and recovery of seller closes
+        run: |
+          fpm=$(command -v php-fpm8.3 || command -v php-fpm)
+          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" \
+            --baseline 9bad170785c66a478d1d1ef049b3b141c75ce802 --seller-periods \
+            --recovery-output "$RUNNER_TEMP/yasb-seller-period-recovery.json" > "$RUNNER_TEMP/yasb-seller-period-installation.json"
       - name: Exercise two sellers against a shared database and Redis
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_checkout_isolation;charset=utf8mb4
@@ -224,6 +231,8 @@ jobs:
             ${{ runner.temp }}/yasb-release-preflight.json
             ${{ runner.temp }}/yasb-receipt-recovery.json
             ${{ runner.temp }}/yasb-alpha-readiness.json
+            ${{ runner.temp }}/yasb-seller-period-installation.json
+            ${{ runner.temp }}/yasb-seller-period-recovery.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04
