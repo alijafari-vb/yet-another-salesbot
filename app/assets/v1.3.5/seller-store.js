@@ -19,7 +19,7 @@ const statusLabels = {
     expired: 'منقضی شده',
     review_required: 'تمدید در حال بررسی است',
 };
-let offers = [];
+let offers = null;
 let selected = 'shop';
 let busy = false;
 
@@ -173,7 +173,8 @@ function select(section) {
     for (const tab of nav.querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.section === selected));
 }
 
-function shop() {
+async function shop() {
+    offers ??= await request({ view: 'offers' });
     select('shop');
     content.innerHTML = `<h2>انتخاب اشتراک</h2>${offers.length ? `<div class="seller-list">${offers.map((offer, index) => `
         <button type="button" class="plan" data-offer="${index}">
@@ -255,7 +256,7 @@ async function checkout({ offer, finalPrice }, renewalOf) {
             if (error.status === 409 && !renewalOf) {
                 try {
                     offers = await request({ view: 'offers' });
-                    shop();
+                    await shop();
                     lock(true);
                 } catch (_) { }
             }
@@ -289,7 +290,7 @@ shell.addEventListener('click', async event => {
             linkRequest = null;
             await request({ session }, {});
             await boot();
-        } else if (section === 'shop') shop();
+        } else if (section === 'shop') await shop();
         else if (section === 'orders' || after) await orders(after);
         else if (section === 'identity') await identity();
         else if (section === 'campaigns') await campaignPreferences();
@@ -346,7 +347,14 @@ async function boot() {
             telegram.expand();
         }
         renderTheme();
-        const [brand, catalog] = await Promise.all([request({ view: 'brand' }), request({ view: 'offers' })]);
+        const section = new URLSearchParams(location.search).get('section');
+        const campaignLink = !web && section === 'campaigns';
+        const identityLink = identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_');
+        const ordersLink = section === 'orders' && !identityLink;
+        const [brand, catalog] = await Promise.all([
+            request({ view: 'brand' }),
+            campaignLink || identityLink || ordersLink ? null : request({ view: 'offers' }),
+        ]);
         offers = catalog;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;
@@ -354,21 +362,30 @@ async function boot() {
         document.title = brand.name;
         brandHeader.hidden = false;
         nav.hidden = false;
-        if (!web && new URLSearchParams(location.search).get('section') === 'campaigns') {
+        if (campaignLink) {
             try {
                 await campaignPreferences();
             } catch (_) {
                 select('campaigns');
                 content.innerHTML = '<h2>پیام‌های فروشگاه</h2><p>تنظیم پیام‌ها در دسترس نیست.</p>';
             }
-        } else if (identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_')) {
+        } else if (identityLink) {
             try {
                 await identity();
             } catch (_) {
                 identityCard('<p>درخواست پیوند معتبر نیست یا مهلت آن پایان یافته است.</p>');
             }
+        } else if (ordersLink) {
+            try {
+                await orders();
+            } catch (error) {
+                if ([401, 403, 404].includes(error.status)) throw error;
+                select('orders');
+                content.innerHTML = '<h2>سفارش‌های من</h2><p>دریافت سفارش‌ها ناموفق بود.</p>'
+                    + '<button type="button" class="btn btn-secondary" data-section="orders">دریافت دوبارهٔ سفارش‌ها</button>';
+            }
         } else {
-            shop();
+            await shop();
         }
     } catch (error) {
         if (web && error.status === 401) {
@@ -392,7 +409,7 @@ async function boot() {
 telegram?.onEvent('themeChanged', renderTheme);
 function hidePrivateView() {
     linkRequest = null;
-    offers = [];
+    offers = null;
     brandHeader.hidden = true;
     nav.hidden = true;
     signal();
