@@ -110,10 +110,25 @@ def archive_admin():
 
 
 def select_tester(candidate):
-    uid=positive(candidate) if candidate else archive_admin()
-    # Both original and migrated clones must contain the same administrator.
-    for name in (OLD,DB):
-        require(sql(name,"SELECT COUNT(*) FROM admin WHERE id_admin='"+str(uid)+"' AND rule='administrator';")==b'1')
+    # Fixed category markers only: never emit the candidate, SQL, row counts,
+    # exceptions or any content from the private archive.
+    marker('MYSQL_CLASS_TESTER_SECRET_SET' if candidate else 'MYSQL_CLASS_TESTER_ARCHIVE_FALLBACK')
+    try:
+        uid=positive(candidate) if candidate else archive_admin()
+    except Exception:
+        marker('MYSQL_CLASS_TESTER_SOURCE_FAILED')
+        raise
+    # Keep the original administrator access rule unchanged on both databases.
+    for name, label in ((OLD,'LEGACY'),(DB,'TARGET')):
+        try:
+            matches=sql(name,"SELECT COUNT(*) FROM admin WHERE id_admin='"+str(uid)+"' AND rule='administrator';")
+        except Exception:
+            marker('MYSQL_CLASS_TESTER_'+label+'_QUERY_FAILED')
+            raise
+        if matches!=b'1':
+            marker('MYSQL_CLASS_TESTER_'+label+'_NO_MATCH')
+        require(matches==b'1')
+        marker('MYSQL_CLASS_TESTER_'+label+'_MATCH')
     return uid
 
 
@@ -198,7 +213,11 @@ def main(config_path):
     require(not RUNTIME.exists() and not RUNTIME.is_symlink())
     require(run('stat','-f','-c','%T','/run').stdout.strip()==b'tmpfs')
     pid=guard_target(); marker('MYSQL_CLASS_CONNECT_TARGET_VERIFIED')
-    cfg=load_private(config_path); require(set(cfg)=={'tokens','tester_id'})
+    try:
+        cfg=load_private(config_path); require(set(cfg)=={'tokens','tester_id'})
+    except Exception:
+        marker('MYSQL_CLASS_TESTER_CONFIG_FAILED')
+        raise
     tester=select_tester(cfg['tester_id']); marker('MYSQL_CLASS_CONNECT_TESTER_VERIFIED')
     identities=[]; usernames={}; provider=Provider()
     for role in ('primary','seller'):
