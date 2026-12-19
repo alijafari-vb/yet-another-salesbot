@@ -2871,14 +2871,12 @@ try {
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend','0')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend_agent','$agent_cashback')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('chashbackextend_target','all')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('miniapp_short_name','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_name','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_mark','')");
-        $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_logo','')");
         $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value) VALUES ('brand_accent','#7c5cff')");
 
 
     }
+    $connect->query("INSERT IGNORE INTO shopSetting (Namevalue,value)
+        VALUES ('miniapp_short_name',''), ('brand_name',''), ('brand_mark',''), ('brand_logo','')");
 } catch (Exception $e) {
     error_log('[panels] ' . $e->getMessage());
 }

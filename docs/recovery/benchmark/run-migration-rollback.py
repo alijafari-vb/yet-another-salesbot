@@ -24,6 +24,7 @@ LATE_INVOICE = "cc" * 16
 LATE_PAYMENT = "fixture-after-migration"
 LATE_AMOUNT = 60000
 CHECKOUT = "/api/checkout-draft.php"
+STOREFRONT_DEFAULTS = ("brand_logo", "brand_mark", "brand_name", "miniapp_short_name")
 
 
 def require(condition, message):
@@ -53,12 +54,28 @@ def restore(database, path, comparison, catalog, expected):
     return elapsed_ms
 
 
+def storefront_defaults(database):
+    names = ",".join(f"'{setting}'" for setting in STOREFRONT_DEFAULTS)
+    return mysql(f"""SELECT Namevalue, LENGTH(value) FROM {database}.shopSetting
+                     WHERE Namevalue IN ({names}) ORDER BY Namevalue""").splitlines()
+
+
+def expected_defaults_snapshot(database, path, comparison, catalog, before, expected_path):
+    with schema(database):
+        restore(database, path, comparison, catalog, before)
+        require(not storefront_defaults(database), "The baseline must exercise all four missing storefront defaults")
+        values = ",".join(f"('{setting}','')" for setting in STOREFRONT_DEFAULTS)
+        mysql(f"INSERT INTO {database}.shopSetting (Namevalue,value) VALUES {values}")
+        return snapshot(database, expected_path, catalog)
+
+
 def seed(root, database):
     PREFLIGHT["release_cli"](root, PREFLIGHT["fixture_environment"](database))
     mysql(f"""USE {database};
         INSERT INTO user (id,username,Balance,agent) VALUES ('101','fixture',{PREFLIGHT['FIXTURE_BALANCE']},'f');
         INSERT INTO rialit_webhook_event (event_id,event_type,order_id,token,payload)
             VALUES ('{PREFLIGHT['FIXTURE_WEBHOOK']}','payment.paid','alpha-fixture','FixtureToken','{{}}');
+        UPDATE shopSetting SET value='#13579b' WHERE Namevalue='brand_accent';
         INSERT INTO checkout_draft
             (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
             VALUES ({LATE_SELLER},'{LATE_CUSTOMER}','r902-late-purchase','getconfigafterpay|fixture',{LATE_AMOUNT},4102443000,4102444800);
@@ -125,6 +142,8 @@ def late_receipt(root, database, generation):
 
 def reconcile(root, database):
     PREFLIGHT["verify_upgrade_data"](database)
+    require(mysql(f"SELECT value FROM {database}.shopSetting WHERE Namevalue='brand_accent'") == "#13579b",
+            "The existing storefront customization changed")
     return {
         "wallet_toman": PREFLIGHT["FIXTURE_BALANCE"],
         "preserved_webhook": "pending",
@@ -153,17 +172,30 @@ def rehearse(repo, baseline, candidate, executable):
         PREFLIGHT["archive"](repo, baseline, previous)
         PREFLIGHT["archive"](repo, candidate, current)
         catalog = (current / CATALOG).read_text()
+        comparison = work / "compare.sql"
+        with schema(f"{prefix}_clean"):
+            clean_env = PREFLIGHT["fixture_environment"](f"{prefix}_clean")
+            PREFLIGHT["release_cli"](current, clean_env)
+            require(storefront_defaults(f"{prefix}_clean") == [f"{name}\t0" for name in STOREFRONT_DEFAULTS],
+                    "The clean install must include the same storefront defaults as an upgrade")
+            clean = snapshot(f"{prefix}_clean", work / "clean.sql", catalog)
+            run(["php", "table.php"], cwd=current, env=clean_env)
+            compare_snapshot(f"{prefix}_clean", comparison, catalog, clean)
 
         initial = seed(previous, source)
         with fpm(work, previous, environment, executable, channels) as address:
             verify_checkout(address, previous, channels, "awaiting_payment")
         payment_projection(source, 0)
-        before_path, after_path, comparison = (work / f"{name}.sql" for name in ("before", "after", "compare"))
+        before_path, after_path = work / "before.sql", work / "after.sql"
         before = snapshot(source, before_path, catalog)
         replay_import_ms = restore(replay, before_path, comparison, catalog, before)
+        expected_migration = expected_defaults_snapshot(f"{prefix}_expected", before_path, comparison, catalog,
+                                                        before, work / "expected.sql")
 
         run(["php", "table.php"], cwd=current, env=environment)
-        compare_snapshot(source, comparison, catalog, before)
+        compare_snapshot(source, comparison, catalog, expected_migration)
+        run(["php", "table.php"], cwd=current, env=environment)
+        compare_snapshot(source, comparison, catalog, expected_migration)
         with fpm(work, current, environment, executable, channels) as address:
             migrated_web = PREFLIGHT["verify_panel_profile"](address, current)
             verify_checkout(address, current, channels, "awaiting_payment")
@@ -194,9 +226,12 @@ def rehearse(repo, baseline, candidate, executable):
     return {
         "baseline": baseline, "candidate": candidate, "database": mysql("SELECT VERSION()"),
         "php": run(["php", "-r", "echo PHP_VERSION;"]),
-        "snapshots": {"before_migration": before, "after_late_writes": after},
+        "snapshots": {"before_migration": before, "migrated_before_writes": expected_migration,
+                      "after_late_writes": after},
         "restore_ms": {"pre_migration_copy": replay_import_ms, "latest_rollback_copy": rollback_import_ms},
-        "migration_snapshot_equal": True, "both_restores_snapshot_equal": True,
+        "migration_added_empty_defaults_only": list(STOREFRONT_DEFAULTS),
+        "clean_and_upgrade_installer_replay_equal": True,
+        "both_restores_snapshot_equal": True,
         "rollback_replay_snapshot_equal": True, "early_snapshot_replay_projection_equal": True,
         "web": {"migrated": migrated_web, "rollback": rollback_web},
         "before_late_writes": {"late_payment_count": 0, "manual_receipt": initial["projection"]},
