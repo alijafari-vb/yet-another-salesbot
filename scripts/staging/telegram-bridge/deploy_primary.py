@@ -3,6 +3,7 @@ Never exposes the application or its database to the network. Test provider
 credentials remain in RAM outside the app. No production service is touched.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -33,6 +34,18 @@ PAY_NAME=re.compile(r'(?:key|token|merchant|password|secret|credential|cardnumbe
 
 
 def marker(value): print('YASB_STATUS '+value,flush=True)
+
+
+@contextmanager
+def stage(name):
+    # Never emit exceptions, inputs, paths, credentials, or data. Fixed call-site
+    # categories only, within the root loader's existing marker allowlist.
+    require(re.fullmatch(r'[A-Z_]{1,23}',name) is not None)
+    try:
+        yield
+    except Exception:
+        marker('MYSQL_CLASS_STAGE_'+name+'_FAILED')
+        raise
 
 
 def run(*args, data=None, check=True, limit=90, env=None):
@@ -134,19 +147,29 @@ def select_tester(candidate):
 
 def secret_values():
     # Collect credential-shaped DB columns privately, not records or financial fields.
-    rows=sql(DB,"SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND DATA_TYPE IN ('varchar','char','text','mediumtext','longtext','tinytext') ORDER BY TABLE_NAME,COLUMN_NAME;").decode().splitlines()
+    with stage('CRED_CATALOG'):
+        rows=sql(DB,"SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND DATA_TYPE IN ('varchar','char','text','mediumtext','longtext','tinytext') ORDER BY TABLE_NAME,COLUMN_NAME;").decode().splitlines()
     values=set()
     for row in rows:
-        table,column=row.split('\t'); require(NAME.fullmatch(table) and NAME.fullmatch(column))
+        with stage('CRED_COLUMN_NAME'):
+            table,column=row.split('\t'); require(NAME.fullmatch(table) and NAME.fullmatch(column))
         if not CREDENTIAL_COLUMN.search(column): continue
-        for encoded in sql(DB,f"SELECT DISTINCT HEX(`{column}`) FROM `{table}` WHERE CHAR_LENGTH(`{column}`) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines():
-            v=bytes.fromhex(encoded.decode()).decode('utf-8','strict')
-            if v: values.add(v)
-        require(len(values)<=20000)
-    for row in sql(DB,"SELECT HEX(NamePay),HEX(ValuePay) FROM PaySetting WHERE CHAR_LENGTH(ValuePay) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines():
-        key,val=row.split(b'\t'); k=bytes.fromhex(key.decode()).decode(); v=bytes.fromhex(val.decode()).decode()
-        if PAY_NAME.search(k): values.add(v)
-    require(len(values)<=20000 and sum(len(v.encode()) for v in values)<=1024*1024)
+        with stage('CRED_COLUMN_QUERY'):
+            entries=sql(DB,f"SELECT DISTINCT HEX(`{column}`) FROM `{table}` WHERE CHAR_LENGTH(`{column}`) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
+        with stage('CRED_COLUMN_DECODE'):
+            for encoded in entries:
+                v=bytes.fromhex(encoded.decode()).decode('utf-8','strict')
+                if v: values.add(v)
+        with stage('CRED_LIMIT'):
+            require(len(values)<=20000)
+    with stage('CRED_PAYMENT_QUERY'):
+        rows=sql(DB,"SELECT HEX(NamePay),HEX(ValuePay) FROM PaySetting WHERE CHAR_LENGTH(ValuePay) BETWEEN 4 AND 4096 LIMIT 20001;").splitlines()
+    with stage('CRED_PAYMENT_DECODE'):
+        for row in rows:
+            key,val=row.split(b'\t'); k=bytes.fromhex(key.decode()).decode(); v=bytes.fromhex(val.decode()).decode()
+            if PAY_NAME.search(k): values.add(v)
+    with stage('CRED_FINAL_LIMIT'):
+        require(len(values)<=20000 and sum(len(v.encode()) for v in values)<=1024*1024)
     return sorted(values)
 
 
@@ -223,41 +246,64 @@ def main(config_path):
     for role in ('primary','seller'):
         token=cfg['tokens'][role]; prefix=token.split(':',1)[0]
         identity=Identity(role,token,prefix+':'+secrets.token_urlsafe(36)); identities.append(identity)
-        reply=provider.call(identity,'getMe',{}); identity.verify(reply); usernames[role]=reply['result']['username']
-    gate=Guard(identities,[tester],(),secret_values()); check=Broker(gate,provider,lambda *_:False); check.verify()
+        with stage(role.upper()+'_GETME'):
+            reply=provider.call(identity,'getMe',{})
+        with stage(role.upper()+'_IDENTITY'):
+            identity.verify(reply); usernames[role]=reply['result']['username']
+    marker('MYSQL_CLASS_CONNECT_IDENTITIES_OK')
+    with stage('CREDENTIAL_SCAN'):
+        values=secret_values()
+    with stage('BROKER_GUARD'):
+        gate=Guard(identities,[tester],(),values)
+    with stage('BOT_RECHECK'):
+        check=Broker(gate,provider,lambda *_:False); check.verify(stage)
+    marker('MYSQL_CLASS_CONNECT_CREDENTIALS_OK')
     marker('MYSQL_CLASS_CONNECT_BOTS_VERIFIED')
-    require(all(run('systemctl','is-active','--quiet',unit,check=False).returncode!=0 for unit in UNITS))
-    require(docker('exec',APP,'sh','-ec','test ! -e /tmp/yasb27-telegram.pid && test ! -e /app/.yasb-staging-telegram.php',check=False).returncode==0)
-    require(docker('exec',APP,'sh','-ec','! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:8081/ && ! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:8765/',check=False).returncode==0)
-    original=docker('exec',APP,'cat','/app/config.php').stdout
-    aliases={i.role:i.alias for i in identities}
-    patched=patch_config(original,{'APIKEY':aliases['primary'],'adminnumber':tester,'usernamebot':usernames['primary']})
-    RUNTIME.mkdir(mode=0o700)
+    with stage('RUNTIME_PRECHECK'):
+        require(all(run('systemctl','is-active','--quiet',unit,check=False).returncode!=0 for unit in UNITS))
+        require(docker('exec',APP,'sh','-ec','test ! -e /tmp/yasb27-telegram.pid && test ! -e /app/.yasb-staging-telegram.php',check=False).returncode==0)
+        require(docker('exec',APP,'sh','-ec','! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:8081/ && ! curl -sS --max-time 1 -o /dev/null http://127.0.0.1:8765/',check=False).returncode==0)
+    with stage('CONFIG_PATCH'):
+        original=docker('exec',APP,'cat','/app/config.php').stdout
+        aliases={i.role:i.alias for i in identities}
+        patched=patch_config(original,{'APIKEY':aliases['primary'],'adminnumber':tester,'usernamebot':usernames['primary']})
+    with stage('RUNTIME_DIR'):
+        RUNTIME.mkdir(mode=0o700)
     modified=False; dml=False; php=False; rebecca=False; started=[]; result=False
     try:
-        for name in ('telegram_guard.py','telegram_broker.py','telegram_bridge.py'):
-            target=RUNTIME/name; shutil.copyfile(Path(__file__).with_name(name),target); os.chmod(target,0o600)
-        sockets=RUNTIME/'sockets'; sockets.mkdir(mode=0o700)
-        private_json(RUNTIME/'front.json',{'socket_directory':str(sockets),'aliases':aliases})
-        private_json(RUNTIME/'broker.json',{'socket_directory':str(sockets),'aliases':aliases,'tokens':cfg['tokens'],'tester_ids':[tester],'staging_origins':[],'blocked_values':gate.blocked_values,'active_roles':['primary']})
-        write_app('/app/config.php',patched); modified=True
-        write_app('/app/.yasb-staging-telegram.php',Path(__file__).with_name('telegram_transport.php').read_bytes())
+        with stage('RUNTIME_FILES'):
+            for name in ('telegram_guard.py','telegram_broker.py','telegram_bridge.py'):
+                target=RUNTIME/name; shutil.copyfile(Path(__file__).with_name(name),target); os.chmod(target,0o600)
+            sockets=RUNTIME/'sockets'; sockets.mkdir(mode=0o700)
+            private_json(RUNTIME/'front.json',{'socket_directory':str(sockets),'aliases':aliases})
+            private_json(RUNTIME/'broker.json',{'socket_directory':str(sockets),'aliases':aliases,'tokens':cfg['tokens'],'tester_ids':[tester],'staging_origins':[],'blocked_values':gate.blocked_values,'active_roles':['primary']})
+        with stage('WRITE_APP'):
+            write_app('/app/config.php',patched); modified=True
+            write_app('/app/.yasb-staging-telegram.php',Path(__file__).with_name('telegram_transport.php').read_bytes())
         # Grant only necessary application DML, exclusively on the already migrated test clone.
-        sql(DB,"GRANT INSERT, UPDATE, DELETE ON yasb.* TO 'lab'@'%';",True); dml=True
-        docker('exec',APP,'php','-l','/app/config.php'); docker('exec',APP,'php','-l','/app/.yasb-staging-telegram.php')
+        with stage('DML_GRANT'):
+            sql(DB,"GRANT INSERT, UPDATE, DELETE ON yasb.* TO 'lab'@'%';",True); dml=True
+        with stage('PHP_LINT'):
+            docker('exec',APP,'php','-l','/app/config.php'); docker('exec',APP,'php','-l','/app/.yasb-staging-telegram.php')
         # No cron, schema installer, external provider or public ingress is started.
-        docker('exec','-d',APP,'sh','-ec','echo $$ >/tmp/yasb27-telegram.pid; exec php -d display_errors=0 -d auto_prepend_file=/app/.yasb-staging-telegram.php -S 127.0.0.1:8081 -t /app >/dev/null 2>&1'); php=True
-        wait_for(lambda: docker('exec',APP,'sh','-ec','curl -fsS --max-time 4 http://127.0.0.1:8081/panel/login.php | grep -q loginUsername',check=False).returncode==0,20)
+        with stage('PHP_START'):
+            docker('exec','-d',APP,'sh','-ec','echo $ >/tmp/yasb27-telegram.pid; exec php -d display_errors=0 -d auto_prepend_file=/app/.yasb-staging-telegram.php -S 127.0.0.1:8081 -t /app >/dev/null 2>&1'); php=True
+        with stage('PANEL_HTTP'):
+            wait_for(lambda: docker('exec',APP,'sh','-ec','curl -fsS --max-time 4 http://127.0.0.1:8081/panel/login.php | grep -q loginUsername',check=False).returncode==0,20)
         rebecca=start_rebecca()
         base=['/usr/bin/python3','-E','-s','-B',str(RUNTIME/'telegram_bridge.py')]
-        service(UNITS[0],['/usr/bin/nsenter','-t',str(pid),'-n','--',*base,'front',str(RUNTIME/'front.json')]); started.append(UNITS[0])
-        wait_for(lambda:(sockets/'front.sock').is_socket())
-        service(UNITS[1],[*base,'broker',str(RUNTIME/'broker.json')]); started.append(UNITS[1])
-        wait_for(lambda:(sockets/'broker.sock').is_socket() and all(run('systemctl','is-active','--quiet',unit,check=False).returncode==0 for unit in UNITS))
-        require(docker('exec',APP,'sh','-ec','ls /sys/class/net').stdout.strip()==b'lo' and db_readonly(OLD))
+        with stage('FRONT_START'):
+            service(UNITS[0],['/usr/bin/nsenter','-t',str(pid),'-n','--',*base,'front',str(RUNTIME/'front.json')]); started.append(UNITS[0])
+            wait_for(lambda:(sockets/'front.sock').is_socket())
+        with stage('BROKER_START'):
+            service(UNITS[1],[*base,'broker',str(RUNTIME/'broker.json')]); started.append(UNITS[1])
+            wait_for(lambda:(sockets/'broker.sock').is_socket() and all(run('systemctl','is-active','--quiet',unit,check=False).returncode==0 for unit in UNITS))
+        with stage('BASELINE_GUARD'):
+            require(docker('exec',APP,'sh','-ec','ls /sys/class/net').stdout.strip()==b'lo' and db_readonly(OLD))
         # Actual getMe over the local alias boundary. No raw provider response leaves host.
-        response=docker('exec',APP,'curl','-fsS','--max-time','15','-X','POST','-H','Content-Type: application/json','-d','{}','http://127.0.0.1:8765/bot'+aliases['primary']+'/getMe').stdout
-        require(json.loads(response).get('ok') is True)
+        with stage('ALIAS_PROBE'):
+            response=docker('exec',APP,'curl','-fsS','--max-time','15','-X','POST','-H','Content-Type: application/json','-d','{}','http://127.0.0.1:8765/bot'+aliases['primary']+'/getMe').stdout
+            require(json.loads(response).get('ok') is True)
         marker('MYSQL_CLASS_CONNECT_PRIMARY_BROKER_READY'); marker('MYSQL_CLASS_BASELINE_UNCHANGED'); result=True
     finally:
         if not result:
