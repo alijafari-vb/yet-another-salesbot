@@ -127,7 +127,7 @@ def sql(data, admin=False):
     user = "root" if admin else "lab"
     variable = "MYSQL_ROOT_PASSWORD" if admin else "MYSQL_PASSWORD"
     return inside(DB, "sh", "-ec",
-                  'export MYSQL_PWD="$'+variable+'"; exec mysql --binary-mode --local-infile=0 --batch --skip-column-names "$@"',
+                  'export MYSQL_PWD="$'+variable+'"; exec mysql --no-defaults --socket=/tmp/lab.sock --binary-mode --local-infile=0 --batch --skip-column-names "$@"',
                   "sql", "-u"+user, "yasb",
                   data=data, limit=360).stdout.strip()
 
@@ -146,7 +146,7 @@ def load_dump(path):
     check_large_dump(path)
     with sp.Popen(["gzip", "-dc", str(path)], stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:
         result = sp.run([engine,"exec","-i",DB,"sh","-ec",
-                         'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --binary-mode --local-infile=0 -ulab yasb'],
+                         'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysql --no-defaults --socket=/tmp/lab.sock --binary-mode --local-infile=0 -ulab yasb'],
                         stdin=reader.stdout, stdout=sp.DEVNULL, stderr=sp.PIPE, timeout=420)
         reader.stdout.close()
         require(reader.wait()==0 and result.returncode==0, "database import failed")
@@ -184,14 +184,26 @@ def start_lab(tmp, fixture):
         receive(sys.stdin.buffer, tmp)
     pack_code(tmp/"code-private.tar.gz", tmp/"app.tar", template.decode(), password_lab)
     step("mysql-start")
-    create(DB,"--network=none","--memory=1536m","--tmpfs=/var/lib/mysql:rw,size=1050m",
-           "-e","MYSQL_ROOT_PASSWORD="+password_root,"-e","MYSQL_DATABASE=yasb","-e","MYSQL_USER=lab",
-           "-e","MYSQL_PASSWORD="+password_lab,MYSQL,"--event-scheduler=DISABLED","--local-infile=0",
-           "--secure-file-priv=NULL","--skip-log-bin","--mysqlx=OFF","--innodb-buffer-pool-size=96M",
-           "--max-connections=24","--bind-address=127.0.0.1","--collation-server=utf8mb4_unicode_ci")
-    wait_for(lambda: inside(DB,"sh","-ec",
-             'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -ulab yasb -e "SELECT 1"',
-             check=False).returncode==0, "MySQL failed to start",150)
+    create(DB,"--network=none","--memory=1536m","--user=mysql","--cap-drop=ALL",
+           "--tmpfs=/var/lib/mysql:rw,size=1050m,mode=1777","--entrypoint=/bin/bash",
+           "-e","MYSQL_ROOT_PASSWORD="+password_root,"-e","MYSQL_PASSWORD="+password_lab,
+           MYSQL,"-c","exec sleep infinity")
+    step("mysql-initialize")
+    opts = ["mysqld","--no-defaults","--datadir=/var/lib/mysql/lab","--socket=/tmp/lab.sock",
+            "--pid-file=/tmp/lab.pid","--event-scheduler=DISABLED","--local-infile=0",
+            "--secure-file-priv=NULL","--skip-log-bin","--mysqlx=OFF","--innodb-buffer-pool-size=96M",
+            "--max-connections=24","--bind-address=127.0.0.1","--collation-server=utf8mb4_unicode_ci"]
+    inside(DB,"mkdir","-m","700","/var/lib/mysql/lab")
+    inside(DB,*opts,"--initialize-insecure")
+    step("mysql-local-socket")
+    inside(DB,*opts,"--daemonize","--log-error=/tmp/mysql.log")
+    step("create-lab-schema")
+    commands = ("ALTER USER 'root'@'localhost' IDENTIFIED BY '"+password_root+"';"
+                "CREATE DATABASE yasb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+                "CREATE USER 'lab'@'%' IDENTIFIED BY '"+password_lab+"';"
+                "GRANT ALL ON yasb.* TO 'lab'@'%';")
+    inside(DB,"mysql","--no-defaults","--socket=/tmp/lab.sock","-uroot",data=commands.encode())
+    step("mysql-check")
     require(sql(b"SELECT @@event_scheduler;") == b"DISABLED", "scheduler active")
     require(sql(b"SELECT VERSION();").startswith(b"8.0.46"), "incorrect MySQL version")
     step("MYSQL_8046_OK")
@@ -210,6 +222,12 @@ def start_lab(tmp, fixture):
     if fixture:
         step("install-synthetic-fixture")
         inside(APP,"php","/app/table.php",limit=300)
+        step("round-trip-synthetic-dump")
+        with gzip.open(tmp/"db.sql.gz","wb") as target:
+            target.write(inside(DB,"sh","-ec",
+                'MYSQL_PWD="$MYSQL_PASSWORD" mysqldump --no-defaults --socket=/tmp/lab.sock -ulab --no-tablespaces --set-gtid-purged=OFF yasb').stdout)
+        sql(b"DROP DATABASE yasb; CREATE DATABASE yasb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",True)
+        load_dump(tmp/"db.sql.gz")
     # Do not run installer or scheduled jobs on restored data. Make the web user's DB read-only.
     count = sql(b"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='yasb' AND lower(table_name) IN ('invoice','admin','user','payment_report');")
     require(count==b"4","wrong schema")
@@ -269,5 +287,8 @@ if __name__=="__main__":
     try:
         main()
     except Exception as e:
+        if isinstance(e,sp.CalledProcessError) and sys.argv[1:]==["--fixture"] and e.stderr:
+            # Synthetic diagnostics only. Redact even this temporary account password.
+            print(re.sub(r"[a-f0-9]{32,}", "[redacted]", e.stderr.decode(errors="replace")[-1400:]))
         print("LAB_STOP",stage,str(e) if isinstance(e,ValueError) else type(e).__name__,file=sys.stderr)
         sys.exit(1)
