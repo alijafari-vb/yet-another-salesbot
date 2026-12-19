@@ -19,16 +19,15 @@ jobs:
         shell: bash
         env:
           SSH_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
-          HOST: ${{ vars.STAGING_HOST }}
-          PORT: ${{ vars.STAGING_SSH_PORT }}
-          LOGIN: ${{ vars.STAGING_SSH_USER }}
-          HOST_LINE: ${{ vars.STAGING_SSH_KNOWN_HOSTS }}
+          HOST: ${{ secrets.STAGING_HOST || vars.STAGING_HOST }}
+          PORT: ${{ secrets.STAGING_SSH_PORT || vars.STAGING_SSH_PORT }}
+          LOGIN: yasb-stage
+          HOST_LINE: ${{ secrets.STAGING_SSH_KNOWN_HOSTS || vars.STAGING_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           umask 077
           fail() { echo "::error::$1"; exit 1; }
           [[ -n "$SSH_KEY" ]] || fail 'Missing STAGING_SSH_PRIVATE_KEY'
-          [[ "$LOGIN" == yasb-stage ]] || fail 'Check STAGING_SSH_USER'
           [[ "$PORT" == 22 ]] || fail 'Check STAGING_SSH_PORT'
           [[ "$HOST" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || fail 'Check STAGING_HOST'
           tmp=$(mktemp -d "$RUNNER_TEMP/yasb-ssh.XXXXXXXX")
