@@ -1,5 +1,6 @@
 import json
 import hashlib
+import socket
 from pathlib import Path
 from unittest import TestCase, main
 from unittest.mock import patch, call
@@ -77,6 +78,21 @@ class DeployTest(TestCase):
             with self.assertRaises(g.Denied): broker.verify(deploy.stage)
         marker.assert_called_once_with('MYSQL_CLASS_STAGE_PRIMARY_WEBHOOK_EMPTY_FAILED')
         self.assertFalse(broker.ready)
+
+    @patch.object(deploy, 'marker')
+    def test_provider_failure_has_fixed_reason(self, marker):
+        with self.assertRaises(deploy.ProviderFailure):
+            with deploy.stage('PRIMARY_GETME'):
+                raise deploy.ProviderFailure('TLS')
+        self.assertEqual(marker.call_args_list,[call('MYSQL_CLASS_PROVIDER_TLS'),call('MYSQL_CLASS_STAGE_PRIMARY_GETME_FAILED')])
+
+    @patch('telegram_broker.HTTPSConnection')
+    def test_provider_dns_failure_contains_no_private_data(self, connection):
+        connection.return_value.request.side_effect=socket.gaierror('private text')
+        with self.assertRaises(deploy.ProviderFailure) as ctx:
+            deploy.Provider().call(A,'getMe',{})
+        self.assertEqual(ctx.exception.category,'DNS')
+        self.assertEqual(str(ctx.exception),'provider unavailable')
 
     def test_exact_offline_config(self):
         data=b"<?php\n$APIKEY = '0:offline';\n$adminnumber = '0';\n$usernamebot = 'offline_bot';\n$dbname='yasb';\n"
