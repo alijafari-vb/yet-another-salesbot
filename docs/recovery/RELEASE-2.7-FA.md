@@ -7,9 +7,9 @@
 | بسته | `yasb-2.7-rc1.tar.gz` · ۲٬۴۹۰ فایل · ۱۷٬۱۷۸٬۹۶۵ بایت |
 | SHA-256 | `2fa9ab7d0564b19b958e7b3a4d797d25d047c97f1511354d609695b1f61f1896` |
 | نسخهٔ داخلی کد بسته | `1.3.5`، همان مقداری که در فایل `version` این SHA آمده است. |
-| وضعیت | معیار فنی بسته آزموده شد. تصمیم صریح انتشار در گیت R9-05 باقی است. |
+| وضعیت | R9-05 در R0.113 با تأیید مالک بسته شد. نامزد در GitHub به‌عنوان [پیش‌انتشار](https://github.com/alijafari-vb/yet-another-salesbot/releases/tag/2.7-rc1) منتشر شد. |
 
-بسته از درخت Git همان SHA با سرآیند ثابت gzip ساخته شد. بازتولید بسته همان هش را داد و نمونهٔ تغییریافته در بازبینی پیش از استخراج رد شد. ساختار Docker Compose از بستهٔ بازشده با تنظیمات نمونه اعتبارسنجی شد. گردش GitHub Actions فایل بایگانی و فایل کنترل SHA-256 را پس از تطبیق با شاهد Cloud ارائه می‌کند. [گردش ساخت و دریافت بسته](https://github.com/alijafari-vb/yet-another-salesbot/actions/workflows/release-package.yml) · [کد نامزد](https://github.com/alijafari-vb/yet-another-salesbot/commit/fdf4eb3785790c59f45ed2717248847bc8994185) · [شاهد ماشین‌خوان نصب و برگشت](monitoring/release-package-r112.json)
+بسته از درخت Git همان SHA با سرآیند ثابت gzip ساخته شد. بازتولید بسته همان هش را داد و نمونهٔ تغییریافته در بازبینی پیش از استخراج رد شد. ساختار Docker Compose از بستهٔ بازشده با تنظیمات نمونه اعتبارسنجی شد. فایل GitHub Actions پس از دانلود بایت‌به‌بایت با بستهٔ Cloud برابر بود. [دریافت بسته و checksum](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50506616955/artifacts/17316524103) · [کد نامزد](https://github.com/alijafari-vb/yet-another-salesbot/commit/fdf4eb3785790c59f45ed2717248847bc8994185) · [شاهد ماشین‌خوان نصب و برگشت](monitoring/release-package-r112.json)
 
 ## نصب، ارتقا، راه‌اندازی دوباره و برگشت
 
