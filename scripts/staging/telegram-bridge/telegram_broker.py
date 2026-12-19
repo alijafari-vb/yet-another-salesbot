@@ -2,11 +2,22 @@
 No deployment or credential provisioning is performed by importing this module.
 """
 from http.client import HTTPSConnection
+from contextlib import nullcontext
 import threading
 import json
+import socket
+import ssl
 from telegram_guard import Guard, Denied, parse_body, positive, require
 
 MAX_REPLY = 1024 * 1024
+PROVIDER_FAILURES = frozenset({'DNS','TLS','TIMEOUT','NETWORK','HTTP_AUTH','HTTP_STATUS','RESPONSE_LIMIT','INVALID_JSON','INVALID_RESPONSE','INTERNAL'})
+
+
+class ProviderFailure(Denied):
+    def __init__(self, category):
+        require(category in PROVIDER_FAILURES)
+        super().__init__('provider unavailable')
+        self.category = category
 
 
 class Provider:
@@ -18,13 +29,28 @@ class Provider:
             conn.request('POST', '/bot' + identity.token + '/' + method, body, {'Content-Type': 'application/json'})
             response = conn.getresponse()
             raw = response.read(MAX_REPLY + 1)
-            if response.status not in (200, 400, 403, 429) or len(raw) > MAX_REPLY:
-                raise Denied('provider unavailable')
+            if response.status not in (200, 400, 403, 429):
+                raise ProviderFailure('HTTP_AUTH' if response.status == 401 else 'HTTP_STATUS')
+            if len(raw) > MAX_REPLY:
+                raise ProviderFailure('RESPONSE_LIMIT')
             result = json.loads(raw)
-            require(isinstance(result, dict) and type(result.get('ok')) is bool)
+            if not isinstance(result, dict) or type(result.get('ok')) is not bool:
+                raise ProviderFailure('INVALID_RESPONSE')
             return result
+        except ProviderFailure:
+            raise
+        except socket.gaierror:
+            raise ProviderFailure('DNS') from None
+        except ssl.SSLError:
+            raise ProviderFailure('TLS') from None
+        except TimeoutError:
+            raise ProviderFailure('TIMEOUT') from None
+        except OSError:
+            raise ProviderFailure('NETWORK') from None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise ProviderFailure('INVALID_JSON') from None
         except Exception:
-            raise Denied('provider unavailable') from None
+            raise ProviderFailure('INTERNAL') from None
         finally:
             conn.close()
 
@@ -39,13 +65,19 @@ class Broker:
         self.offset = {alias: 0 for alias in guard.identities}
         self.ready = False
 
-    def verify(self):
+    def verify(self, phase=lambda _: nullcontext()):
         # Fail closed if either identity differs or has an existing webhook. Never change webhooks.
         self.ready = False
         for identity in self.guard.identities.values():
-            identity.verify(self.provider.call(identity, 'getMe', {}))
-            info = self.provider.call(identity, 'getWebhookInfo', {})
-            require(isinstance(info, dict) and info.get('ok') is True and isinstance(info.get('result'), dict) and info['result'].get('url') == '')
+            role=identity.role.upper()
+            with phase(role+'_RECHECK_GETME'):
+                reply=self.provider.call(identity, 'getMe', {})
+            with phase(role+'_RECHECK_ID'):
+                identity.verify(reply)
+            with phase(role+'_WEBHOOK_REQUEST'):
+                info = self.provider.call(identity, 'getWebhookInfo', {})
+            with phase(role+'_WEBHOOK_EMPTY'):
+                require(isinstance(info, dict) and info.get('ok') is True and isinstance(info.get('result'), dict) and info['result'].get('url') == '')
         self.ready = True
 
     def outbound(self, path, content_type, raw):
