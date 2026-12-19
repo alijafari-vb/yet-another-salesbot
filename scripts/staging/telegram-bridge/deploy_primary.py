@@ -287,7 +287,7 @@ def main(config_path):
             docker('exec',APP,'php','-l','/app/config.php'); docker('exec',APP,'php','-l','/app/.yasb-staging-telegram.php')
         # No cron, schema installer, external provider or public ingress is started.
         with stage('PHP_START'):
-            docker('exec','-d',APP,'sh','-ec','echo $ >/tmp/yasb27-telegram.pid; exec php -d display_errors=0 -d auto_prepend_file=/app/.yasb-staging-telegram.php -S 127.0.0.1:8081 -t /app >/dev/null 2>&1'); php=True
+            docker('exec','-d',APP,'sh','-ec','echo $$ >/tmp/yasb27-telegram.pid; exec php -d display_errors=0 -d auto_prepend_file=/app/.yasb-staging-telegram.php -S 127.0.0.1:8081 -t /app >/dev/null 2>&1'); php=True
         with stage('PANEL_HTTP'):
             wait_for(lambda: docker('exec',APP,'sh','-ec','curl -fsS --max-time 4 http://127.0.0.1:8081/panel/login.php | grep -q loginUsername',check=False).returncode==0,20)
         rebecca=start_rebecca()
