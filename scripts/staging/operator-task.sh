@@ -1,230 +1,294 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-shopt -s nullglob
-choices=()
-for q in /root/yasb-quarantine.*; do
-  [[ -f "$q/bot.cms" && -f "$q/unlock.key" && -f "$q/rebecca-server" ]] && choices+=("$q")
-done
-if (( ${#choices[@]} != 1 )); then echo YASB_STATUS BACKUP_MISSING; exit 2; fi
-q=${choices[0]}
-echo YASB_STATUS PRIVATE_BACKUP_READY
-echo YASB_STATUS REBECCA_BINARY_READY
-# Rehearsal data lives in tmpfs and is removed even on failure.
-work=$(mktemp -d /dev/shm/yasb-restore.XXXXXXXX)
+work=$(mktemp -d /dev/shm/yasb-upgrade.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
-openssl cms -decrypt -binary -inform DER -in "$q/bot.cms" -inkey "$q/unlock.key" | python3 -c '
-import sys, tarfile, shutil
-from pathlib import Path
-expected={"db.sql.gz":160*1024**2,"code-private.tar.gz":96*1024**2}
-with tarfile.open(fileobj=sys.stdin.buffer,mode="r|") as t:
-    for m in t:
-        if m.name not in expected or not m.isfile() or m.issparse() or not 0<m.size<=expected.pop(m.name):
-            raise ValueError("unexpected archive entry")
-        with (Path(sys.argv[1])/m.name).open("xb") as f:
-            shutil.copyfileobj(t.extractfile(m),f)
-    if expected: raise ValueError("incomplete archive")
-while sys.stdin.buffer.read(1024**2): pass
-' "$work"
-ln -s "$q/rebecca-server" "$work/exe"
-# Validate the normalizer against synthetic known forms before opening the private stream.
-cat > "$work/normalize_definers.py" <<'YASB_NORMALIZER'
-"""Normalize explicit owners in mysqldump DDL, not data. Private bytes stay in a pipe."""
-import argparse
+cat > "$work/migrate.py" <<'YASB_MIGRATION'
+"""Private pre-write 1.3.5 -> 2.7 rehearsal. Never export SQL, rows or digests."""
 import gzip
-import io
+import hashlib
+import os
+from pathlib import Path, PurePosixPath
 import re
+import secrets
+import signal
+import shutil
+import subprocess as sp
 import sys
+import tarfile
+import tempfile
+import time
 
-# Accept the accounts emitted by mysqldump, including backtick-escaped accounts.
-_Q = rb"(?:`(?:``|[^`\r\n])*`|'(?:''|\\[^\r\n]|[^'\\\r\n])*'|[A-Za-z0-9_$%.:\-]+)"
-_ACCOUNT = _Q + rb"[ \t]*@[ \t]*" + _Q
-_DDL = rb"(?:VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT)\b"
-_CREATE = rb"CREATE[ \t]+(?:OR[ \t]+REPLACE[ \t]+)?(?:ALGORITHM[ \t]*=[ \t]*(?:UNDEFINED|MERGE|TEMPTABLE)[ \t]+)?"
-_PREFIX = rb"[ \t]*DEFINER[ \t]*=[ \t]*"
-_SEC = rb"(?:[ \t]+SQL[ \t]+SECURITY[ \t]+(?:DEFINER|INVOKER))?"
-_EXEC = rb"/\*![0-9]{5,6}[ \t]+"
-PATTERNS = tuple(re.compile(p, re.I) for p in (
-    rb"^[ \t]*" + _CREATE + _PREFIX + rb"(?P<account>" + _ACCOUNT + rb")(?=" + _SEC + rb"[ \t]+" + _DDL + rb")",
-    rb"^[ \t]*" + _EXEC + _CREATE + _PREFIX + rb"(?P<account>" + _ACCOUNT + rb")(?=" + _SEC + rb"[ \t]+" + _DDL + rb")",
-    rb"^[ \t]*(?:" + _EXEC + rb"CREATE[ \t]*\*/[ \t]*)?" + _EXEC + _PREFIX + rb"(?P<account>" + _ACCOUNT + rb")(?=" + _SEC + rb"[ \t]*\*/)",
-))
-_TOKEN = re.compile(rb"['\"`]|/\*|#[^\r\n]*|--(?=[\x00-\x20])")
-_QUOTE = {q: re.compile(rb"\\[\s\S]|" + re.escape(q) + rb"(?:" + re.escape(q) + rb")?") for q in (b"'", b'"', b'`')}
-_MAX_LINE = 64 * 1024 * 1024
-
-
-def next_state(line, state):
-    """Keep track of quoted strings and comments across physical lines."""
-    i = 0
-    while i < len(line):
-        if state == b"/*":
-            end = line.find(b"*/", i)
-            if end < 0:
-                return state
-            i = end + 2
-            state = None
-        elif state in _QUOTE:
-            match = _QUOTE[state].search(line, i)
-            if not match:
-                return state
-            i = match.end()
-            if match.group() == state:
-                state = None
-        else:
-            match = _TOKEN.search(line, i)
-            if not match:
-                return None
-            i = match.end()
-            token = match.group()
-            if token.startswith(b"#") or token == b"--":
-                return None
-            state = token
-    return state
+SOURCE = 'yasb135-db'
+SOURCE_APP = 'yasb135-app'
+SOURCE_REBECCA = 'yasb135-rebecca'
+REF = 'fdf4eb3785790c59f45ed2717248847bc8994185'
+PACKAGE = '2fa9ab7d0564b19b958e7b3a4d797d25d047c97f1511354d609695b1f61f1896'
+PREFIX = 'yasb-2.7-rc1'
+MYSQL = 'docker.io/library/mysql:8.0.46'
+PHP = 'localhost/yasb-legacy-php:8.3'
+M = 1024 * 1024
+SCOPED = ('user', 'invoice', 'Payment_report', 'wallet_ledger', 'sale_ledger', 'payment_fulfillment', 'marzban_panel', 'product', 'manualsell')
+REQUIRED = {'user': {'id', 'Balance'}, 'invoice': {'id_invoice', 'id_user', 'username', 'Service_location', 'price_product', 'Volume', 'Service_time', 'Status'}, 'Payment_report': {'id', 'id_order', 'id_user', 'price', 'payment_Status'}}
+TOKEN = re.compile(r'^[A-Za-z0-9_]+$')
+created = []
+stage = 'PREFLIGHT'
 
 
-def rewrite(source, target, required_line=55):
-    """Only replace explicitly named accounts in recognized DDL headers."""
-    state = None
-    changed = False
-    number = 0
-    while True:
-        raw = source.readline(_MAX_LINE + 1)
-        if not raw:
-            break
-        number += 1
-        if len(raw) > _MAX_LINE:
-            raise ValueError("unsupported line size")
-        patched = raw
-        if state is None:
-            for pattern in PATTERNS:
-                match = pattern.match(raw)
-                if match:
-                    start, end = match.span("account")
-                    patched = raw[:start] + b"CURRENT_USER" + raw[end:]
-                    if number == required_line:
-                        changed = True
-                    break
-        if number == required_line and not changed:
-            raise ValueError("reported definer statement not safely recognized")
-        state = next_state(raw, state)
-        target.write(patched)
-    if not changed or state is not None:
-        raise ValueError("dump cannot be normalized safely")
+def require(ok):
+    if not ok:
+        raise ValueError('invariant failed')
 
 
-def fixture():
-    cases = [
-        (b"CREATE DEFINER=`old`@`localhost` TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.id=1;\n", b"CREATE DEFINER=CURRENT_USER TRIGGER t BEFORE INSERT ON a FOR EACH ROW SET NEW.id=1;\n"),
-        (b"/*!50003 CREATE*/ /*!50017 DEFINER=`old`@`localhost`*/ /*!50003 TRIGGER t ... */;;\n", b"/*!50003 CREATE*/ /*!50017 DEFINER=CURRENT_USER*/ /*!50003 TRIGGER t ... */;;\n"),
-        (b"/*!50013 DEFINER=`old``name`@`localhost` SQL SECURITY DEFINER */\n", b"/*!50013 DEFINER=CURRENT_USER SQL SECURITY DEFINER */\n"),
-        (b"CREATE ALGORITHM=UNDEFINED DEFINER='old'@'host' SQL SECURITY INVOKER VIEW v AS SELECT 1;\n", b"CREATE ALGORITHM=UNDEFINED DEFINER=CURRENT_USER SQL SECURITY INVOKER VIEW v AS SELECT 1;\n"),
-        (b"/*!50106 CREATE*/ /*!50117 DEFINER=`old`@`localhost`*/ /*!50106 EVENT e ON SCHEDULE ... */;;\n", b"/*!50106 CREATE*/ /*!50117 DEFINER=CURRENT_USER*/ /*!50106 EVENT e ON SCHEDULE ... */;;\n"),
-        (b"/*!50003 CREATE DEFINER=`old`@`localhost` PROCEDURE p() SELECT 1 */;;\n", b"/*!50003 CREATE DEFINER=CURRENT_USER PROCEDURE p() SELECT 1 */;;\n"),
-    ]
-    prefix = b"-- synthetic\n" * 54
-    tail = (b"INSERT INTO t VALUES ('synthetic DEFINER=`old`@`host`');\n"
-            b"INSERT INTO t VALUES ('multiline\nCREATE DEFINER=`old`@`host` VIEW v AS SELECT 1;\nend');\n"
-            b"/* synthetic\nCREATE DEFINER=`old`@`host` VIEW v AS SELECT 1;\n*/\n"
-            b"-- CREATE DEFINER=`old`@`host` VIEW v AS SELECT 1;\n"
-            b"INSERT INTO t VALUES ('escaped\\\'quote');\n")
-    for raw, expected in cases:
-        out = io.BytesIO()
-        rewrite(io.BytesIO(prefix + raw + tail), out)
-        assert out.getvalue() == prefix + expected + tail
-    # Refuse unknown clauses; do not silently import a partially normalized dump.
-    for raw in (b"INSERT INTO t VALUES ('DEFINER=`old`@`host`');\n", b"CREATE DEFINER=unknown VIEW v AS SELECT 1;\n", b"-- no definition\n", b""):
-        try:
-            rewrite(io.BytesIO(prefix + raw), io.BytesIO())
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("unsafe header accepted")
-    # Subsequent recognized definitions should change; data and delimiters must not.
-    out = io.BytesIO()
-    rewrite(io.BytesIO(prefix + cases[0][0] + b"DELIMITER ;;\n" + cases[1][0] + b"DELIMITER ;\n"), out)
-    assert out.getvalue() == prefix + cases[0][1] + b"DELIMITER ;;\n" + cases[1][1] + b"DELIMITER ;\n"
-    print("11 synthetic normalization cases passed")
+def status(name):
+    # Fixed enums only. Do not include exceptions, paths, data or credentials.
+    print('YASB_STATUS ' + name, flush=True)
+
+
+def run(*args, data=None, limit=120, env=None, cwd=None, check=True, stdout=sp.PIPE):
+    return sp.run(args, input=data, stdin=sp.DEVNULL if data is None else None, stdout=stdout,
+                  stderr=sp.PIPE, check=check, timeout=limit, env=env, cwd=cwd)
+
+
+def docker(*args, **kw):
+    return run('docker', *args, **kw)
+
+
+def inspect(name, fmt):
+    return docker('inspect', '-f', fmt, name).stdout.decode().strip()
+
+
+def dbcmd(name, admin=False):
+    var = 'MYSQL_ROOT_PASSWORD' if admin else 'MYSQL_PASSWORD'
+    user = 'root' if admin else 'lab'
+    return ['docker','exec','-i',name,'sh','-ec',
+            'MYSQL_PWD="$'+var+'" exec mysql --binary-mode --local-infile=0 --batch --skip-column-names -u'+user+' yasb']
+
+
+def sql(name, statement, admin=False):
+    return run(*dbcmd(name, admin), data=statement.encode(), limit=180).stdout.strip()
+
+
+def wait_for(test, seconds=100):
+    for _ in range(seconds):
+        if test():
+            return
+        time.sleep(1)
+    raise ValueError('timeout')
+
+
+def source_guard():
+    for name in (SOURCE, SOURCE_APP, SOURCE_REBECCA):
+        require(inspect(name, '{{ index .Config.Labels "yasb.lab" }}') == 'offline-135')
+        require(inspect(name, '{{.State.Running}}') == 'true')
+    require(inspect(SOURCE, '{{.HostConfig.NetworkMode}}') == 'none')
+    require(inspect(SOURCE_REBECCA, '{{.HostConfig.NetworkMode}}') == 'none')
+    require(docker('exec', SOURCE_APP,'sh','-ec','ls /sys/class/net').stdout.strip() == b'lo')
+    require(sql(SOURCE, 'SELECT @@event_scheduler;') == b'DISABLED')
+    require(sql(SOURCE, 'SELECT VERSION();').startswith(b'8.0.46'))
+    require(sql(SOURCE, 'SELECT CURRENT_USER();') == b'lab@%')
+    grants = sql(SOURCE, 'SHOW GRANTS FOR CURRENT_USER();').splitlines()
+    require(len(grants) == 2 and any(b'GRANT SELECT ON `yasb`.*' in x for x in grants)
+            and any(b'GRANT USAGE ON *.*' in x for x in grants) and not any(b'WITH GRANT OPTION' in x for x in grants))
+
+
+def columns(name, tables):
+    result = {}
+    for table in tables:
+        require(TOKEN.fullmatch(table))
+        values = sql(name, "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND BINARY TABLE_NAME='"+table+"' ORDER BY ORDINAL_POSITION;").decode().splitlines()
+        require(all(TOKEN.fullmatch(v) for v in values))
+        if values:
+            result[table] = values
+    return result
+
+
+def hash_query(name, query):
+    # Keep outputs in a private pipe; only digest comparisons occur locally.
+    with sp.Popen(dbcmd(name), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:
+        reader.stdin.write(query.encode())
+        reader.stdin.close()
+        h = hashlib.sha256()
+        while data := reader.stdout.read(M):
+            h.update(data)
+        reader.stdout.close()
+        require(reader.wait(timeout=180) == 0)
+        return h.digest()
+
+
+def primary_keys(name, tables):
+    result = {}
+    for table in tables:
+        require(TOKEN.fullmatch(table))
+        keys = sql(name, "SELECT COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='yasb' AND BINARY TABLE_NAME='"+table+"' AND CONSTRAINT_NAME='PRIMARY' ORDER BY ORDINAL_POSITION;").decode().splitlines()
+        require(all(TOKEN.fullmatch(key) for key in keys))
+        result[table] = keys
+    return result
+
+
+def projections(name, source_catalog, ordering):
+    values = {}
+    current = columns(name, source_catalog)
+    for table, fields in source_catalog.items():
+        require(set(fields) <= set(current.get(table, ())))
+        # Prefer the source primary key; tables without one use every legacy column.
+        cols = ','.join('`'+f+'`' for f in fields)
+        order = ','.join('CAST(`'+f+'` AS BINARY)' for f in (ordering[table] or fields))
+        values[table] = hash_query(name, 'SELECT '+cols+' FROM `'+table+'` ORDER BY '+order+';')
+    return values
+
+
+def schema_digest(name):
+    return hash_query(name, "SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' ORDER BY TABLE_NAME,ORDINAL_POSITION;")
+
+
+def public_package(work):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_SYSTEM='/dev/null', HOME=str(work))
+    repo = work/'repo'
+    repo.mkdir()
+    run('git','init','-q',str(repo),env=env)
+    run('git','-C',str(repo),'-c','credential.helper=','-c','core.hooksPath=/dev/null','fetch','--no-tags','--depth=1','https://github.com/alijafari-vb/yet-another-salesbot.git',REF,limit=120,env=env)
+    require(run('git','-C',str(repo),'rev-parse','FETCH_HEAD',env=env).stdout.strip() == REF.encode())
+    raw, pack = work/'candidate.tar', work/'candidate.tar.gz'
+    run('git','-C',str(repo),'archive','--format=tar','--prefix='+PREFIX+'/','-o',str(raw),REF,env=env)
+    with pack.open('xb') as f:
+        run('gzip','-n','-9','-c',str(raw),stdout=f,limit=90)
+    with pack.open('rb') as f:
+        require(hashlib.file_digest(f,'sha256').hexdigest() == PACKAGE)
+    raw.unlink()
+    shutil.rmtree(repo)
+    return pack
+
+
+def pack_app(path, target, password):
+    seen = set()
+    total = 0
+    with tarfile.open(path,'r:gz') as package, tarfile.open(target,'w') as out:
+        require(package.pax_headers.get('comment') == REF)
+        for entry in package:
+            p = PurePosixPath(entry.name)
+            require(not p.is_absolute() and p.parts and p.parts[0] == PREFIX and '..' not in p.parts)
+            require(entry.isdir() or (entry.isfile() and not entry.issparse()))
+            if entry.isdir():
+                continue
+            name = str(p.relative_to(PREFIX))
+            require(name not in seen and '.env' not in p.parts and '.git' not in p.parts)
+            seen.add(name)
+            total += entry.size
+            require(total < 240*M and len(seen) < 40000)
+            f = package.extractfile(entry)
+            if name == 'config.php':
+                import io
+                config = f.read().decode()
+                for key, value in {'dbname':'yasb','usernamedb':'lab','passworddb':password,'dbhost':'127.0.0.1','domainhosts':'localhost','APIKEY':'0:offline','usernamebot':'offline_bot','adminnumber':'0'}.items():
+                    config, n = re.subn(r'(?m)^\$'+key+r"\s*=\s*'';", '$'+key+" = '"+value+"';",config)
+                    require(n == 1)
+                content = config.encode()
+                f = io.BytesIO(content)
+                size = len(content)
+            else:
+                size = entry.size
+            info = tarfile.TarInfo(name)
+            info.size = size
+            info.mode = 0o600
+            out.addfile(info, f)
+        require({'config.php','table.php','panel/login.php','vendor/autoload.php','version'} <= seen)
+
+
+def create(name, nonce, *args):
+    require(docker('container','inspect',name,check=False).returncode == 1)
+    cid = docker('run','--pull=never','-d','--name',name,'--log-driver=none','--pids-limit=170',
+                 '--security-opt=no-new-privileges','--label','yasb.lab=offline-direct-upgrade','--label','yasb.run='+nonce,*args).stdout.decode().strip()
+    require(re.fullmatch(r'[a-f0-9]{64}',cid))
+    created.append(cid)
+    return cid
+
+
+def copy_db(target):
+    # Read-only native MySQL dump from the already-restored baseline; no files outside either isolated lab.
+    cmd = ['docker','exec',SOURCE,'sh','-ec','MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --skip-lock-tables --no-tablespaces --set-gtid-purged=OFF --column-statistics=0 --routines --events --triggers --hex-blob yasb']
+    with sp.Popen(cmd,stdout=sp.PIPE,stderr=sp.DEVNULL) as src:
+        result = sp.run(dbcmd(target),stdin=src.stdout,stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=420)
+        src.stdout.close()
+        require(src.wait(timeout=60)==0 and result.returncode==0)
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("archive", nargs="?")
-    parser.add_argument("--fixture", action="store_true")
-    args = parser.parse_args()
-    if args.fixture:
-        fixture()
-        return
-    if not args.archive:
-        raise ValueError("archive required")
-    with gzip.open(args.archive, "rb") as source:
-        rewrite(source, sys.stdout.buffer)
+    global stage
+    require(os.geteuid()==0 and not os.getenv('DOCKER_HOST') and not os.getenv('DOCKER_CONTEXT'))
+    require(shutil.which('git') and shutil.which('docker'))
+    require(run('stat','-f','-c','%T','/dev/shm').stdout.strip()==b'tmpfs')
+    require(shutil.disk_usage('/dev/shm').free > 512*M)
+    mem = re.search(r'(?m)^MemAvailable:\s+(\d+) kB', Path('/proc/meminfo').read_text())
+    require(mem is not None and int(mem.group(1))*1024 > 2400*M)
+    source_guard()
+    nonce = secrets.token_hex(4)
+    db, app = 'yasb27-db-'+nonce, 'yasb27-app-'+nonce
+    root_pwd, lab_pwd = secrets.token_hex(24), secrets.token_hex(24)
+    with tempfile.TemporaryDirectory(dir='/dev/shm') as tmp:
+        work=Path(tmp)
+        stage='PACKAGE'
+        pack=public_package(work)
+        pack_app(pack,work/'app.tar',lab_pwd)
+        status('MYSQL_CLASS_MIGRATION_PACKAGE_VERIFIED')
+        stage='BASELINE_PROJECTIONS'
+        source_catalog=columns(SOURCE,SCOPED)
+        require(all(required <= set(source_catalog.get(table,())) for table,required in REQUIRED.items()))
+        ordering=primary_keys(SOURCE,source_catalog)
+        before=projections(SOURCE,source_catalog,ordering)
+        stage='CLONE_DATABASE'
+        create(db,nonce,'--network=none','--memory=1536m','--tmpfs=/var/lib/mysql:rw,size=1050m',
+               '-e','MYSQL_ROOT_PASSWORD='+root_pwd,'-e','MYSQL_DATABASE=yasb','-e','MYSQL_USER=lab','-e','MYSQL_PASSWORD='+lab_pwd,'-e','MYSQL_INITDB_SKIP_TZINFO=1',MYSQL,
+               '--event-scheduler=DISABLED','--local-infile=0','--skip-log-bin','--mysqlx=OFF','--innodb-buffer-pool-size=96M','--max-connections=24','--bind-address=127.0.0.1','--collation-server=utf8mb4_unicode_ci')
+        wait_for(lambda: docker('exec',db,'sh','-ec','MYSQL_PWD="$MYSQL_PASSWORD" mysql -h127.0.0.1 -ulab yasb -e "SELECT 1"',check=False,limit=10).returncode==0,75)
+        require(inspect(db,'{{.HostConfig.NetworkMode}}')=='none' and sql(db,'SELECT @@event_scheduler;')==b'DISABLED' and sql(db,'SELECT VERSION();').startswith(b'8.0.46'))
+        copy_db(db)
+        require(projections(db,source_catalog,ordering)==before)
+        status('MYSQL_CLASS_MIGRATION_CLONE_MATCH')
+        stage='CANDIDATE_BOOTSTRAP'
+        create(app,nonce,'--network=container:'+db,'--memory=650m','--read-only','--cap-drop=ALL','--user=10001:10001','--tmpfs=/app:rw,size=300m,mode=1777','--tmpfs=/tmp:rw,size=64m,mode=1777',PHP,'sleep','infinity')
+        require(docker('exec',app,'sh','-ec','ls /sys/class/net').stdout.strip()==b'lo')
+        with (work/'app.tar').open('rb') as src:
+            sp.run(['docker','exec','-i',app,'tar','--no-same-owner','-xf','-','-C','/app'],stdin=src,stdout=sp.DEVNULL,stderr=sp.DEVNULL,check=True,timeout=120)
+        stage='CANDIDATE_INSTALLER'
+        docker('exec',app,'php','/app/table.php',limit=320)
+        require(projections(db,source_catalog,ordering)==before)
+        require(sql(db,"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='yasb' AND TABLE_NAME='invoice' AND COLUMN_NAME='pricing_snapshot';")==b'1')
+        after=schema_digest(db)
+        status('MYSQL_CLASS_DIRECT_UPGRADE_OK')
+        stage='INSTALLER_REPLAY'
+        docker('exec',app,'php','/app/table.php',limit=320)
+        require(projections(db,source_catalog,ordering)==before and schema_digest(db)==after)
+        status('MYSQL_CLASS_MIGRATION_REPLAY_OK')
+        stage='CANDIDATE_LOGIN'
+        sql(db,"REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'lab'@'%'; GRANT SELECT ON yasb.* TO 'lab'@'%';",True)
+        docker('exec','-d',app,'php','-d','display_errors=0','-S','127.0.0.1:8080','-t','/app')
+        wait_for(lambda: docker('exec',app,'sh','-ec','curl -fsS --max-time 5 http://127.0.0.1:8080/panel/login.php | grep -q loginUsername',check=False,limit=10).returncode==0,15)
+        status('MYSQL_CLASS_TARGET_LOGIN_OK')
+        stage='BASELINE_PRESERVATION'
+        source_guard()
+        require(projections(SOURCE,source_catalog,ordering)==before)
+        status('MYSQL_CLASS_BASELINE_UNCHANGED')
 
 
-if __name__ == "__main__":
+def interrupted(signum, frame):
+    raise InterruptedError('operator interrupted')
+
+
+if __name__=='__main__':
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    os.umask(0o077)
+    rc=0
     try:
         main()
-    except (ValueError, OSError, EOFError):
-        # Never print the SQL, filenames or exception text.
-        sys.exit(2)
-YASB_NORMALIZER
-python3 -I "$work/normalize_definers.py" --fixture >/dev/null
-# A complete read-only preflight, without exporting any SQL bytes.
-if ! python3 -I "$work/normalize_definers.py" "$work/db.sql.gz" >/dev/null 2>&1; then
-  echo YASB_STATUS MYSQL_CLASS_DEFINER_UNSUPPORTED
-  exit 2
-fi
-echo YASB_STATUS MYSQL_CLASS_DEFINER_NORMALIZED
-curl --proto '=https' --tlsv1.2 -fsSL --max-time 45 https://raw.githubusercontent.com/alijafari-vb/yet-another-salesbot/d5c6f633189f17990d224673f54cc4ae137534aa/scripts/staging/legacy_lab.py -o "$work/lab.py"
-printf '%s  %s\n' 39de4abcd1f9382b819d8939635e0c91a9b684e947cf4e508705454fb7d1dc23 "$work/lab.py" | sha256sum -c --status
-python3 - "$work/lab.py" <<'PY'
-import sys
-from pathlib import Path
-p=Path(sys.argv[1]); s=p.read_text()
-old='        require(reader.wait()==0 and result.returncode==0, "database import failed")'
-new=r'''        gz=reader.wait()
-        if gz or result.returncode:
-            err=result.stderr or b""
-            code=re.search(rb"\bERROR\s+(\d{4})\b",err,re.I)
-            state=re.search(rb"\(([A-Z0-9]{5})\)",err)
-            line=re.search(rb"\bat line (\d{1,10})\b",err,re.I)
-            v=lambda x: x.group(1).decode() if x else "NA"
-            print("MYSQL_IMPORT_DIAG", "code="+v(code), "state="+v(state), "line="+v(line), "mysql_rc="+str(result.returncode), "gzip_rc="+str(gz), "stderr_bytes="+str(len(err)),flush=True)
-            for k,phrases in {"SANDBOX":(b"unknown command",b"sandbox mode"),"ACCESS":(b"access denied",b"privilege"),"SYNTAX":(b"syntax",b"unknown collation",b"unknown variable"),"PACKET":(b"max_allowed_packet",b"packet bigger"),"CONNECTION":(b"lost connection",b"server has gone away",b"can't connect"),"DOCKER":(b"oci runtime",b"docker daemon",b"container is not running"),"BINARY":(b"ascii",b"binary-mode"),"STORAGE":(b"disk full",b"no space left",b"table is full"),"DEFINER":(b"definer",)}.items():
-                if any(x in err.lower() for x in phrases): print("YASB_STATUS MYSQL_CLASS_"+k,flush=True)
-        require(gz==0 and result.returncode==0, "database import failed")'''
-assert s.count(old)==1
-s=s.replace(old,new)
-# The private restore must not print raw MySQL/PHP errors, only known stage markers.
-# Reuse the restricted lab DB account; never grant a global privilege or import as root.
-old_reader='    with sp.Popen(["gzip", "-dc", str(path)], stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:'
-new_reader='    with sp.Popen([sys.executable, "-I", str(Path(__file__).with_name("normalize_definers.py")), str(path)], stdout=sp.PIPE, stderr=sp.DEVNULL) as reader:'
-assert s.count(old_reader)==1
-s=s.replace(old_reader,new_reader)
-old_import='        load_dump(tmp/"db.sql.gz")\n    step("php-start")'
-new_import='''        load_dump(tmp/"db.sql.gz")
-        # All stored objects in this private schema must now use the scoped lab account.
-        owners = sql(b"SELECT COUNT(*), COALESCE(SUM(d <> 'lab@%'),0) FROM (SELECT DEFINER d FROM information_schema.VIEWS WHERE TABLE_SCHEMA='yasb' UNION ALL SELECT DEFINER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='yasb' UNION ALL SELECT DEFINER FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='yasb' UNION ALL SELECT DEFINER FROM information_schema.EVENTS WHERE EVENT_SCHEMA='yasb') objects", True).split(b"\t")
-        require(len(owners)==2 and int(owners[0])>0 and owners[1]==b"0", "unexpected stored-object ownership")
-        print("YASB_STATUS MYSQL_CLASS_DEFINER_VERIFIED",flush=True)
-    step("php-start")'''
-assert s.count(old_import)==1
-s=s.replace(old_import,new_import)
-p.write_text(s)
-compile(s,str(p),"exec")
-PY
-systemctl start docker
-rc=0
-tar -chf - -C "$work" db.sql.gz code-private.tar.gz exe | python3 -I "$work/lab.py" --restore > "$work/log" 2>&1 || rc=$?
-# Keep output limited to known markers; never export the private log.
-for marker in MYSQL_8046_OK SCHEMA_OK LEGACY_LOGIN_OK REBECCA_HTTP_OK ISOLATED_COPY_OK; do
-  if grep -qx "$marker" "$work/log"; then echo "YASB_STATUS $marker"; fi
-done
-grep -E '^MYSQL_IMPORT_DIAG |^YASB_STATUS MYSQL_CLASS_' "$work/log" || true
-if (( rc )); then
-  stage=$(sed -nE 's/^LAB_STOP ([a-z0-9_-]+) .*/\1/p' "$work/log" | tail -n 1 | tr '[:lower:]-' '[:upper:]_')
-  if [[ "$stage" =~ ^[A-Z_]{1,40}$ ]]; then echo "YASB_STATUS LAB_STOP_$stage"; fi
-  echo YASB_STATUS TASK_FAILED
-  exit "$rc"
-fi
-echo YASB_STATUS TASK_OK
+    except Exception:
+        status('LAB_STOP_MIGRATION_'+stage)
+        rc=1
+    finally:
+        for cid in reversed(created):
+            docker('rm','-f','-v',cid,check=False)
+    status('TASK_FAILED' if rc else 'TASK_OK')
+    sys.exit(rc)
+YASB_MIGRATION
+python3 -I "$work/migrate.py"
