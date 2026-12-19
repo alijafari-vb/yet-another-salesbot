@@ -9,12 +9,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium, expect } = require('playwright/test');
 const { exerciseStorefrontPwa } = require('./fixtures/storefront-pwa.cjs');
+const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const checkout = path.resolve(__dirname, '../..');
 const php = process.env.FAOXIMA_TEST_PHP || 'php';
 const lab = fs.mkdtempSync(path.join(process.env.YASB_STOREFRONT_WORK_DIR || os.tmpdir(), 'yasb-storefront-'));
 const root = path.join(lab, 'product');
 const screenshotDir = process.env.YASB_STOREFRONT_SCREENSHOTS;
+const accessibility = accessibilitySuite('storefront');
 const token = () => randomBytes(32).toString('hex');
 const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
     sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
@@ -194,6 +196,21 @@ function miniAppUrl(origin, channel, proof) {
             }));
             await page.getByRole('button', { name: 'ورود به فروشگاه' }).click();
             await expect(page.getByRole('heading', { name: shop.brand.name })).toBeVisible();
+            if (accessibility && index === 0) {
+                for (const theme of themes) {
+                    await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+                    for (const width of widths) {
+                        await page.setViewportSize({ width, height: 900 });
+                        await page.reload();
+                        await expect(page.locator('#seller-content')).toHaveAttribute('aria-busy', 'false');
+                        await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toBeVisible();
+                        await accessibility.scan(page, 'catalog', theme);
+                    }
+                }
+                await page.setViewportSize({ width: 390, height: 900 });
+                await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+                await page.reload();
+            }
             assert.equal(await page.evaluate(() => Boolean(window.Telegram)), false);
             if (index === 1) {
                 assert.equal((await api('alpha', 'view=offers')).status(), 200, 'A second seller login rotated the first seller session');
@@ -623,6 +640,7 @@ function miniAppUrl(origin, channel, proof) {
             browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
             setAssetUnavailable: value => { unavailableAsset = value; },
         });
+        accessibility?.finish();
         console.log('Storefront browser sessions: two sellers on one hostname and one seller on two HTTPS hostnames, scoped cookies, origin binding, independent logout, and no-store passed.');
         console.log('Storefront P0: 2 independent web shops, 2 purchases and 2 single-effect renewals, 4 verified payments, 0 foreign browser requests with Bot API offline; provider account replacement held for review without a mutation.');
     } finally {

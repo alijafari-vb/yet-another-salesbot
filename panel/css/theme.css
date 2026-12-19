@@ -1360,7 +1360,8 @@ table.dataTable tbody tr:hover td:first-child, table.app-table tbody tr:hover td
 }
 .login-terminal-bar .terminal__url { font-size: 12px; }
 .login-body { padding: 36px 32px 32px; text-align: center; }
-.login-body h2 { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+.login-body h1 { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+.login-body .alert-error:focus { outline: 2px solid currentColor; outline-offset: 3px; }
 .login-body > p { color: var(--text-muted); font-size: 13px; margin-bottom: 26px; }
 .login-body .form-group { text-align: right; }
 .login-body .btn-primary { width: 100%; padding: 13px 18px; font-size: 14px; }
@@ -1375,7 +1376,7 @@ table.dataTable tbody tr:hover td:first-child, table.app-table tbody tr:hover td
     padding: 32px 28px;
     box-shadow: var(--shadow-2);
 }
-.ip-card h2 { font-size: 22px; margin: 14px 0 10px; }
+.ip-card h1 { font-size: 22px; margin: 14px 0 10px; }
 .ip-card p { color: var(--text-muted); font-size: 13px; line-height: 1.8; }
 .ip-card .ip-box {
     margin-top: 22px;

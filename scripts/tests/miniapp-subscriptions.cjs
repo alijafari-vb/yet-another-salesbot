@@ -3,6 +3,7 @@ const { createServer } = require('node:http');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { chromium } = require('playwright');
+const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const assets = join(__dirname, '../../app/assets');
 const primaryNav = readFileSync(join(assets, '../index.php'), 'utf8').match(/<nav class="tabbar"[^>]*>[\s\S]+?<\/nav>/)[0];
@@ -15,14 +16,18 @@ const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'exp
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+const accessibility = accessibilitySuite('miniapp');
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname === '/') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8');
         response.end(`<!doctype html><html lang="fa" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1">
-            <link rel="stylesheet" href="/css/app.css"><div id="app" class="app-shell"><main id="view"></main>${primaryNav}</div><div id="toast-host"></div>
+            <title>فاکسیما — Faoxima</title><link rel="stylesheet" href="/css/app.css"><div id="app" class="app-shell">
+            <main id="view" class="view" aria-live="polite"></main>${primaryNav}<div id="toast-host" class="toast-host" aria-live="polite" aria-atomic="true"></div></div>
             <script type="module">import {start} from '/v1.3.5/router.js';
+            import {applyColor, applyMode} from '/v1.3.5/theme.js';
             window.Telegram = { WebApp: { initDataUnsafe: { user: { id: ${transferUser} } } } };
+            applyColor('purple'); applyMode(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
             sessionStorage.setItem('faoxima.token', location.search.includes('admin') ? 'admin' : 'buyer'); start();</script>`);
         return;
     }
@@ -285,6 +290,33 @@ const server = createServer(async (request, response) => {
         await page.waitForResponse(res => res.url().includes('actions=transactions'));
         await page.getByRole('heading', {name: 'صفحه پیدا نشد'}).waitFor();
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
+        if (accessibility) {
+            const auditPage = await browser.newPage();
+            for (const theme of themes) {
+                await auditPage.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+                for (const width of widths) {
+                    await auditPage.setViewportSize({ width, height: 900 });
+                    await auditPage.goto(`${origin}/?a11y=subscriptions-${theme}-${width}#/services`);
+                    await auditPage.locator('.service-preview').getByText(name).waitFor();
+                    const nav = auditPage.getByRole('navigation', { name: 'ناوبری اصلی' });
+                    await nav.getByRole('link', { name: 'خانه' }).focus();
+                    await auditPage.keyboard.press('Tab');
+                    const focused = await nav.locator(':focus-visible').evaluate(tab => ({
+                        route: tab.dataset.route, outline: getComputedStyle(tab).outlineStyle,
+                        height: tab.getBoundingClientRect().height,
+                    }));
+                    assert.equal(focused.route, '/services');
+                    assert.ok(focused.height >= 44);
+                    if (process.env.YASB_A11Y_OBSERVE !== '1') assert.equal(focused.outline, 'solid');
+                    await accessibility.scan(auditPage, 'subscriptions', theme);
+                    await auditPage.goto(`${origin}/?a11y=purchase-${theme}-${width}#/buy`);
+                    await auditPage.locator('[data-id="offer"]').waitFor();
+                    await accessibility.scan(auditPage, 'purchase', theme);
+                }
+            }
+            await auditPage.context().close();
+            accessibility.finish();
+        }
         console.log('Mobile subscriptions, exact-order actions, retired customer controls, payment recovery, transfer retry after reload, and checkout passed.');
     } finally {
         await browser.close();

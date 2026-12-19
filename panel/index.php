@@ -124,7 +124,7 @@ unset($adminWebPage);
     <title>پنل مدیریت ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
-    <link rel="stylesheet" href="css/dashboard-workspace.css?v=1">
+    <link rel="stylesheet" href="css/dashboard-workspace.css?v=2">
     <script src="js/theme.js?v=contrast1" defer>
 
 </script>

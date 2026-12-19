@@ -2230,7 +2230,7 @@ body{
   inset-inline:12px;
   bottom:calc(var(--tg-safe-area-bottom) + 12px);
   padding:8px 8px;
-  background:color-mix(in oklab, var(--surface) 22%, transparent);
+  background:color-mix(in oklab, var(--surface) 92%, transparent);
   border:1px solid color-mix(in oklab, var(--border-strong, var(--border)) 70%, transparent);
   border-radius:26px;
   box-shadow:var(--card-shadow), inset 0 1px 0 color-mix(in oklab, white 18%, transparent);
@@ -2242,16 +2242,14 @@ body{
      compositor layer up front via translateZ(0), so scrolling content behind a fixed,
      blurred element doesn't force layout/paint work on every scroll frame just to keep
      the blur in sync.
-     Note: background opacity is intentionally low (~22%) so the blur — not the tint —
-     is what's doing the work of obscuring content behind the bar; the higher saturation/
-     brightness below compensate so labels stay legible against whatever is blurred. */
+     The surface tint keeps the labels readable when content scrolls behind the bar. */
   backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
   -webkit-backdrop-filter: blur(28px) saturate(1.9) brightness(1.08);
   transform: translateZ(0);
 }
 [data-theme="light"] .tabbar{
   box-shadow:0 14px 34px rgba(20,24,55,0.14), inset 0 1px 0 rgba(255,255,255,0.6);
-  background:color-mix(in oklab, var(--surface) 30%, transparent);
+  background:color-mix(in oklab, var(--surface) 92%, transparent);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   /* No backdrop-filter support (older WebViews): fall back to the original solid bar
@@ -2259,7 +2257,7 @@ body{
   .tabbar{ background:var(--surface); }
 }
 
-.tab{ position:relative; color:var(--text-dim); border-radius:18px; }
+.tab{ position:relative; color:var(--text-muted); border-radius:18px; }
 .tab.is-active{ color:var(--accent-bright); }
 [data-theme="light"] .tab.is-active{ color:var(--accent-ink); }
 .tab.is-active::before{
@@ -2286,8 +2284,8 @@ body{
 .btn-accent:hover, .btn-ghost:hover{ border-color:var(--border-strong); background:var(--surface-3); }
 .btn-accent > .ico-leading, .btn-ghost > .ico-leading{ width:36px; height:36px; padding:8px; box-sizing:border-box; margin-inline-end:12px; border-radius:11px; color:#f3f6ff; background:var(--accent); border:1px solid var(--border-strong); box-shadow:none; }
 .tab{ border-radius:16px; }
-.tab.is-active{ background:var(--accent); color:var(--on-accent); box-shadow:none; }
-.tab.is-active span{ color:var(--on-accent); }
+.tab.is-active{ background:var(--surface-3); color:var(--text); box-shadow:inset 0 0 0 1px var(--accent); }
+.tab.is-active span{ color:inherit; }
 .tab.is-active::before{ display:none; }
 .plan, .pay-card, .list-item, .theme-tile, .action-tile{ border:1px solid var(--border); border-radius:16px; box-shadow:none; }
 .form-row input, .form-row textarea, .input-mono{ border:1px solid var(--border); border-radius:14px; }
@@ -2303,7 +2301,8 @@ body{
 .view > *:nth-child(6){ animation-delay:.32s; }
 .view > *:nth-child(n+7){ animation-delay:.36s; }
 .btn, .icon-btn, .chip, .pay-card, .plan, .action-tile, .list-item, .theme-tile, .tab, .seg-btn{ transition:background-color .15s ease, border-color .15s ease, color .15s ease; }
-.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .chip:focus-visible{ outline:none; box-shadow:0 0 0 3px var(--accent-soft); }
+.btn:focus-visible, .icon-btn:focus-visible, .chip:focus-visible{ outline:none; box-shadow:0 0 0 3px var(--accent-soft); }
+.tab:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
 .badge.is-active::before{ background:var(--green); }
 @media (prefers-reduced-motion: reduce){ .view > *{ animation:none; } #action-panel-host > *{ animation:none; } }
 /* Clears the floating pill .tabbar (~72px tall) plus the 12px gap it floats above the

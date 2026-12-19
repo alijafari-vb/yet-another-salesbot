@@ -19,7 +19,7 @@
     background: var(--surface-1);
 }
 .dashboard-overview .aw-card__head { justify-content: start; margin-block-end: 12px; }
-.dashboard-overview .aw-card__head h2 { font-size: 1rem; }
+.dashboard-overview .aw-card__head h2 { color: var(--text-main); font-size: 1rem; }
 .dashboard-overview .aw-card__head .aw-metric__icon { width: 33px; height: 33px; }
 .dashboard-overview :is(.dashboard-queue__grid, .aw-metrics) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .dashboard-overview :is(.dashboard-queue__item, .aw-metric) {
