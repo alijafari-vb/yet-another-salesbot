@@ -33,10 +33,12 @@ function assistantRequest(string $base, string $channel, string $actor, array $h
         'content' => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
         'ignore_errors' => true, 'timeout' => 3,
     ]]);
+    $start = hrtime(true);
     $raw = file_get_contents($url, false, $context);
+    $elapsedMs = round((hrtime(true) - $start) / 1e6, 3);
     assistantCheck($raw !== false, 'Assistant fixture did not respond');
     assistantCheck(in_array('Cache-Control: no-store, max-age=0', $http_response_header, true), 'Response is cacheable');
-    return [(int) explode(' ', $http_response_header[0])[1], json_decode($raw, true, 8, JSON_THROW_ON_ERROR)['obj']];
+    return [(int) explode(' ', $http_response_header[0])[1], json_decode($raw, true, 8, JSON_THROW_ON_ERROR)['obj'], $elapsedMs];
 }
 
 function assistantFixtureInvoice(PDO $pdo, int $seller, int $customer, int $amount, string $reference, int $now): string
@@ -146,8 +148,9 @@ GATEWAY);
         'Assistant accepted an invalid request or credential');
 
     $corpus = json_decode(file_get_contents(__DIR__ . '/fixtures/read-only-assistant-fa.json'), true, 8, JSON_THROW_ON_ERROR);
+    $repetitions = in_array('--benchmark', $argv, true) ? 10 : 1;
     $references = [];
-    foreach ($corpus as $case) {
+    foreach (array_merge(...array_fill(0, $repetitions, $corpus)) as $index => $case) {
         $name = $case['channel'];
         $actor = $case['actor'];
         $own = $invoices[$name];
@@ -155,7 +158,7 @@ GATEWAY);
             '{expired}' => $expired, '{other_customer}' => $otherCustomerInvoice, '{missing}' => str_repeat('0', 32),
             '{own_fa}' => strtr($own, array_combine(range(0, 9), ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'])),
             '{own_ar}' => strtr($own, array_combine(range(0, 9), ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩']))];
-        [$code, $reply] = assistantRequest($address[1], $name, $actor,
+        [$code, $reply, $elapsedMs] = assistantRequest($address[1], $name, $actor,
             $actor === 'seller' ? $sellerHeaders[$name] : $customerHeaders[$name],
             ['question' => strtr($case['question'], $variables)]);
         $sources = $reply['sources'] ?? [];
@@ -171,7 +174,8 @@ GATEWAY);
         unset($entry);
         assistantCheck($code === 200 && $reply['status'] === $case['status'] && $reply['answer'] === $case['answer']
             && $sources === $expectedSources, 'Persian reference case failed: ' . $case['id']);
-        $references[] = ['id' => $case['id'], 'expected' => $case['status'], 'passed' => true];
+        $references[] = ['id' => $case['id'], 'expected' => $case['status'], 'passed' => true,
+            'sample' => intdiv($index, count($corpus)) + 1, 'http_ms' => $elapsedMs];
     }
 
     echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
