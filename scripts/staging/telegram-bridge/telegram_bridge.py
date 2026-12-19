@@ -139,10 +139,14 @@ def load_private(path):
 EVENTS=frozenset({'OUTBOUND_GUARD_DENIED','OUTBOUND_PROVIDER_ERROR','OUTBOUND_MESSAGE_OK','OUTBOUND_MENU_OK','OUTBOUND_OTHER_OK','OUTBOUND_PROVIDER_REJECTED','UPDATE_DENIED','UPDATE_ACCEPTED','APP_DELIVERY_ERROR','APP_DELIVERY_REJECTED','APP_DELIVERY_OK','APP_HTTP_OK','APP_HTTP_REJECTED','POLL_ERROR'})
 
 
-def observer(path):
+ROLES = frozenset({'primary', 'seller'})
+ROLE_EVENTS = frozenset(role + ':' + event for role in ROLES for event in EVENTS)
+
+
+def observer(path, allowed=EVENTS):
     # Fixed counters only, root-only, bounded; no input or provider response is logged.
     def observe(event):
-        if event not in EVENTS: return
+        if event not in allowed: return
         try:
             fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW,0o600)
             try:
@@ -156,11 +160,19 @@ def observer(path):
     return observe
 
 
+def role_observer(path):
+    write = observer(path, ROLE_EVENTS)
+    def observe(role, event):
+        if role in ROLES and event in EVENTS:
+            write(role + ':' + event)
+    return observe
+
+
 def loop(broker, alias):
     while True:
         try: broker.poll_once(alias)
         except Exception:
-            broker.observe('POLL_ERROR'); time.sleep(2)
+            broker.record(broker.guard.identities[alias], 'POLL_ERROR'); time.sleep(2)
 
 
 def main():
@@ -184,7 +196,8 @@ def main():
         gate=Guard(identities,cfg['tester_ids'],cfg.get('staging_origins',[]),cfg.get('blocked_values',[]))
         active_roles=set(cfg.get('active_roles',['primary','seller']))
         require('primary' in active_roles and active_roles <= {'primary','seller'})
-        broker=Broker(gate,Provider(),lambda ident, update: app_delivery(front_sock,ident,update),observe)
+        broker=Broker(gate,Provider(),lambda ident, update: app_delivery(front_sock,ident,update),observe,
+                      role_observer(directory.parent/'status-by-role.log'))
         broker.verify()
         listener=UnixServer(broker_sock,broker_post(broker))
         for alias,identity in gate.identities.items():

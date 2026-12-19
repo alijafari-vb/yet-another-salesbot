@@ -7,7 +7,7 @@ import json
 from email.message import Message
 import os
 import http.client
-from telegram_bridge import handler, UnixServer, UnixConnection, response, serve, broker_post, front_post, app_delivery
+from telegram_bridge import handler, UnixServer, UnixConnection, response, serve, broker_post, front_post, app_delivery, observer, role_observer
 from telegram_broker import Broker
 import telegram_guard as g
 from test_telegram_guard import A,B,message
@@ -53,4 +53,18 @@ class HTTPBridgeTest(TestCase):
             self.assertEqual(proxy.call_args.args[1],'/api/seller-bot.php?channel=seller')
             self.assertEqual(proxy.call_args.kwargs['headers']['X-Telegram-Bot-Api-Secret-Token'],hashlib.sha256((B.alias+'_faoxima_webhook_secret').encode()).hexdigest())
             with self.assertRaises(g.Denied): front('/deliver/arbitrary','application/json',b'{}')
+    def test_role_observer_separate_private_file_and_fixed_labels(self):
+        with TemporaryDirectory() as d:
+            aggregate=Path(d)/'status.log'
+            scoped=Path(d)/'status-by-role.log'
+            observer(aggregate)('UPDATE_ACCEPTED')
+            log=role_observer(scoped)
+            log('primary','UPDATE_ACCEPTED')
+            log('seller','OUTBOUND_MENU_OK')
+            log('unknown','UPDATE_ACCEPTED')
+            log('primary','unrecognized')
+            self.assertEqual(aggregate.read_text(),'UPDATE_ACCEPTED\n')
+            self.assertEqual(scoped.read_text(),'primary:UPDATE_ACCEPTED\nseller:OUTBOUND_MENU_OK\n')
+            self.assertEqual(scoped.stat().st_mode & 0o777,0o600)
+
 if __name__=='__main__': main()

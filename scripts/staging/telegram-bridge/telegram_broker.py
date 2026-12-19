@@ -56,15 +56,20 @@ class Provider:
 
 
 class Broker:
-    def __init__(self, guard, provider, deliver, observe=lambda _: None):
+    def __init__(self, guard, provider, deliver, observe=lambda _: None, observe_role=lambda *_: None):
         require(isinstance(guard, Guard))
         self.guard = guard
         self.provider = provider
         self.deliver = deliver
         self.observe = observe
+        self.observe_role = observe_role
         self.lock = threading.Lock()
         self.offset = {alias: 0 for alias in guard.identities}
         self.ready = False
+
+    def record(self, identity, event):
+        self.observe(event)
+        self.observe_role(identity.role, event)
 
     def verify(self, phase=lambda _: nullcontext()):
         # Fail closed if either identity differs or has an existing webhook. Never change webhooks.
@@ -94,18 +99,18 @@ class Broker:
         try:
             reply=self.provider.call(identity, method, data)
         except Exception:
-            self.observe('OUTBOUND_PROVIDER_ERROR')
+            self.record(identity, 'OUTBOUND_PROVIDER_ERROR')
             raise
         if reply.get('ok') is True:
-            self.observe('OUTBOUND_MESSAGE_OK' if method=='sendmessage' else 'OUTBOUND_OTHER_OK')
+            self.record(identity, 'OUTBOUND_MESSAGE_OK' if method=='sendmessage' else 'OUTBOUND_OTHER_OK')
             if method=='sendmessage':
                 markup=data.get('reply_markup')
                 if isinstance(markup,str):
                     try: markup=json.loads(markup)
                     except ValueError: markup=None
                 if isinstance(markup,dict) and any(isinstance(markup.get(k),list) and any(isinstance(row,list) and row for row in markup[k]) for k in ('inline_keyboard','keyboard')):
-                    self.observe('OUTBOUND_MENU_OK')
-        else: self.observe('OUTBOUND_PROVIDER_REJECTED')
+                    self.record(identity, 'OUTBOUND_MENU_OK')
+        else: self.record(identity, 'OUTBOUND_PROVIDER_REJECTED')
         return reply
 
     def poll_once(self, alias, timeout=15):
@@ -124,20 +129,20 @@ class Broker:
                     self.guard.accept_update(alias, update)
             except Denied:
                 # Excluded actors/updates are dropped, not forwarded or logged.
-                self.observe('UPDATE_DENIED')
+                self.record(identity, 'UPDATE_DENIED')
                 self.offset[alias] = update_id + 1
                 continue
-            self.observe('UPDATE_ACCEPTED')
+            self.record(identity, 'UPDATE_ACCEPTED')
             # Only acknowledge delivery after app accepts. On failure, do not advance offset.
             try:
                 delivered=self.deliver(identity, update)
             except Exception:
-                self.observe('APP_DELIVERY_ERROR')
+                self.record(identity, 'APP_DELIVERY_ERROR')
                 raise
             if not delivered:
-                self.observe('APP_DELIVERY_REJECTED')
+                self.record(identity, 'APP_DELIVERY_REJECTED')
                 break
-            self.observe('APP_DELIVERY_OK')
+            self.record(identity, 'APP_DELIVERY_OK')
             self.offset[alias] = update_id + 1
             accepted += 1
         return accepted
