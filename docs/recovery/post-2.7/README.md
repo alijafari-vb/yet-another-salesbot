@@ -7,6 +7,7 @@
 - [سند کامل معماری، شواهد رقبا، منطق‌ها، طراحی رابط و آزمون‌های ۵۱ قابلیت](YASB-Blueprint-FA.md)
 - [نسخهٔ ثابت ۲۴ صفحه‌ای برای مطالعه](YASB-Blueprint-FA.pdf)
 - [نمونهٔ قابل اجرای مدل رابطه‌ای با ۱۶ کنترل](YASB-Model-Checks.py)
+- [بازبینی اولیهٔ P0 روی پیش‌انتشار ۲.۷ و نخستین اصلاح](P0-AUDIT-FA.md)
 - [راهنمای دائمی](../PROJECT-GUIDE-FA.md) · [وضعیت](../STATUS.md) · [معیارهای نسخه‌ها](../RELEASE-PROGRESS.md) · [مدل داده](../DATA.md) · [ممیزی قابلیت‌ها](../CAPABILITIES.md)
 - [معماری و قطع ارتباط](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7832551182) · [فروش مصرفی، اعتبار و نمایندگی](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7848195150)
 

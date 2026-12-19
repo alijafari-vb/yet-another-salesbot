@@ -35,7 +35,36 @@ async function run() {
         await filter.fill('no-such-tool-12345');
         assert.equal(await main.locator('[data-tool-group]:visible').count(), 0);
 
+        const search = page.locator('#hdrSearchInput');
+        const cleanup = page.locator('#hdrSearchResults a[href="settings.php?section=schedule#cleanup-settings"]');
+        await page.keyboard.press('Control+KeyK');
+        assert.ok(await search.evaluate(node => node === document.activeElement));
+        for (const term of ['حذف', 'پاك‌سازي', 'إنقضا']) {
+            const response = page.waitForResponse(item => item.url().endsWith('index.php?ajax=search')
+                && new URLSearchParams(item.request().postData()).get('q') === term);
+            await search.fill(term);
+            assert.ok((await response).ok());
+            await cleanup.waitFor();
+        }
+        await search.press('Tab');
+        assert.ok(await cleanup.evaluate(node => node === document.activeElement));
+        await page.keyboard.press('Enter');
+        await page.waitForURL('**/settings.php?section=schedule#cleanup-settings');
+        assert.ok(await main.locator('#cleanup-settings').isVisible());
+
         await page.setViewportSize({width: 375, height: 812});
+        await page.goto('workspace.php');
+        const mobileSearch = page.locator('#hdrSearchMob');
+        await mobileSearch.click();
+        await search.fill('پاک سازی');
+        await cleanup.click();
+        await page.waitForURL('**/settings.php?section=schedule#cleanup-settings');
+        assert.ok(await main.locator('#cleanup-settings').isVisible());
+        await page.keyboard.press('Control+KeyK');
+        assert.ok(await search.evaluate(node => node === document.activeElement));
+        await page.keyboard.press('Escape');
+        assert.ok(await mobileSearch.evaluate(node => node === document.activeElement));
+
         await page.goto('settings.php?section=app');
         const toggle = page.locator('#panel-menu-toggle');
         await toggle.click();

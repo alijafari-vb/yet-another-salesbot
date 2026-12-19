@@ -363,7 +363,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
         <div class="hdr-search" id="hdrSearch">
             <?php echo \Faoxima\Admin\Web\Support\Icons::icon('search', 'svg-icon'); ?>
-            <input type="search" id="hdrSearchInput" placeholder="جستجو در پنل…" aria-label="جستجو" autocomplete="off" spellcheck="false"
+            <input type="search" id="hdrSearchInput" placeholder="جستجو در پنل…" aria-label="جستجو" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" spellcheck="false"
                 data-search-csrf="<?= htmlspecialchars(\Faoxima\Admin\Web\Support\Csrf::fx_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <div class="hdr-search__dd">
                 <div class="hdr-search__quick">
@@ -660,6 +660,16 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
         input.addEventListener('focus', openSearch);
         input.addEventListener('click', openSearch);
+        document.addEventListener('keydown', function (ev) {
+            if (ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || ev.code !== 'KeyK') return;
+            ev.preventDefault();
+            if (mob && mob.offsetWidth > 0 && !wrap.classList.contains('is-mobile-open')) {
+                mob.click();
+                return;
+            }
+            input.focus({preventScroll: true});
+            openSearch();
+        });
         wrap.addEventListener('focusout', function (ev) {
             if (!wrap.contains(ev.relatedTarget) && ev.relatedTarget !== mob) closeSearch();
         });
