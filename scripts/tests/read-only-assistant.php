@@ -1,0 +1,155 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Orders\Checkout\CheckoutDrafts;
+use Faoxima\Orders\Checkout\CheckoutInvoices;
+
+$root = dirname(__DIR__, 2);
+require $root . '/src/bootstrap.php';
+restore_exception_handler();
+
+function assistantCheck(bool $valid, string $reason): void
+{
+    if (!$valid) {
+        throw new RuntimeException($reason);
+    }
+}
+
+function assistantProof(int $id, string $token, ?int $issued = null): string
+{
+    $fields = ['auth_date' => $issued ?? time(), 'user' => json_encode(['id' => $id], JSON_THROW_ON_ERROR)];
+    $secret = hash_hmac('sha256', $token, 'WebAppData', true);
+    $fields['hash'] = hash_hmac('sha256', "auth_date={$fields['auth_date']}\nuser={$fields['user']}", $secret);
+    return http_build_query($fields, '', '&', PHP_QUERY_RFC3986);
+}
+
+function assistantRequest(string $base, string $channel, string $actor, array $headers, array $body): array
+{
+    $url = $base . '/api/read-only-assistant.php?' . http_build_query(['channel' => $channel, 'actor' => $actor]);
+    $context = stream_context_create(['http' => [
+        'method' => 'POST', 'header' => ['Content-Type: application/json', ...$headers],
+        'content' => json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        'ignore_errors' => true, 'timeout' => 3,
+    ]]);
+    $raw = file_get_contents($url, false, $context);
+    assistantCheck($raw !== false, 'Assistant fixture did not respond');
+    assistantCheck(in_array('Cache-Control: no-store, max-age=0', $http_response_header, true), 'Response is cacheable');
+    return [(int) explode(' ', $http_response_header[0])[1], json_decode($raw, true, 8, JSON_THROW_ON_ERROR)['obj']];
+}
+
+$pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
+    getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
+$pdo->exec(CheckoutDrafts::tableDdl());
+foreach (CheckoutInvoices::schema() as $statement) {
+    $pdo->exec($statement);
+}
+
+$channels = [];
+$invoices = [];
+$now = time();
+$customer = 420001;
+$other = 420002;
+foreach (['alpha' => [21, 1000], 'beta' => [22, 3000]] as $name => [$seller, $amount]) {
+    $channels[$name] = ['sellerId' => $seller, 'botToken' => $seller . ':' . bin2hex(random_bytes(24)),
+        'reportKey' => bin2hex(random_bytes(32)), 'offers' => ['standard' => ['target' => 'fixture', 'finalPrice' => $amount]]];
+    $pdo->prepare("INSERT INTO checkout_draft
+        (tenant_id, customer_id, request_reference, operation_key, final_price, created_at, expires_at)
+        VALUES (?, ?, 'same-reference', 'getconfigafterpay|fixture', ?, ?, ?)")
+        ->execute([$seller, $customer, $amount, $now, $now + 600]);
+    $invoices[$name] = CheckoutInvoices::issue($pdo, $seller, (string) $customer, (int) $pdo->lastInsertId(), $now)['invoice_id'];
+}
+$customerHeaders = [];
+$sellerHeaders = [];
+foreach ($channels as $name => $channel) {
+    $customerHeaders[$name] = ['X-Telegram-Init-Data: ' . assistantProof($customer, $channel['botToken'])];
+    $sellerHeaders[$name] = ['Authorization: Bearer ' . $channel['reportKey']];
+}
+$fixture = sys_get_temp_dir() . '/yasb-assistant-' . bin2hex(random_bytes(12));
+assistantCheck(mkdir($fixture, 0700), 'Could not create assistant fixture directory');
+$server = null;
+try {
+    mkdir($fixture . '/api', 0700);
+    symlink($root . '/src', $fixture . '/src');
+    copy($root . '/api/read-only-assistant.php', $fixture . '/api/read-only-assistant.php');
+    file_put_contents($fixture . '/config.php', <<<'CONFIG'
+<?php
+$pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
+CONFIG);
+    // Supply the HTTPS server flag as the deployment does. Fixture headers only affect this test harness.
+    file_put_contents($fixture . '/gateway.php', <<<'GATEWAY'
+<?php
+if (!isset($_SERVER['HTTP_X_FIXTURE_PLAINTEXT'])) {
+    $_SERVER['HTTPS'] = 'on';
+}
+if (isset($_SERVER['HTTP_X_FIXTURE_DISABLED'])) {
+    putenv('FAOXIMA_READ_ONLY_ASSISTANT');
+}
+GATEWAY);
+    $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-S', '127.0.0.1:0', '-t', $fixture],
+        [2 => ['file', $fixture . '/http.log', 'a']], $pipes, null, array_replace(getenv(), [
+            'FAOXIMA_READ_ONLY_ASSISTANT' => '1', 'FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR)]));
+    assistantCheck(is_resource($server), 'Could not start assistant fixture');
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/http.log') ?: '', $address)) {
+            break;
+        }
+        usleep(20000);
+    }
+    assistantCheck(isset($address[1]), 'Assistant fixture did not start');
+    $ask = static fn ($channel, $actor, $headers, $invoice) => assistantRequest($address[1], $channel, $actor, $headers,
+        ['question' => 'وضعیت و مبلغ فاکتور ' . $invoice . '؟']);
+    $evidence = [];
+    foreach (['customer' => $customerHeaders, 'seller' => $sellerHeaders] as $actor => $headers) {
+        foreach (['alpha' => ['beta', '۱٬۰۰۰'], 'beta' => ['alpha', '۳٬۰۰۰']] as $name => [$otherSeller, $amount]) {
+            [$status, $own] = $ask($name, $actor, $headers[$name], $invoices[$name]);
+            [$crossRefStatus, $crossRef] = $ask($name, $actor, $headers[$name], $invoices[$otherSeller]);
+            [$missingStatus, $missing] = $ask($name, $actor, $headers[$name], str_repeat('0', 32));
+            [$crossProof] = $ask($name, $actor, $headers[$otherSeller], $invoices[$name]);
+            assistantCheck($status === 200 && $own['status'] === 'answered' && str_contains($own['answer'], $amount . ' تومان')
+                && count($own['sources']) === 1 && $own['sources'][0]['type'] === 'checkout_invoice'
+                && $own['sources'][0]['reference'] === $invoices[$name], "Incorrect scoped answer for $name/$actor");
+            assistantCheck($crossRefStatus === 200 && $missingStatus === 200 && $crossRef === $missing
+                && $crossRef['status'] === 'insufficient_evidence' && $crossRef['sources'] === [],
+                "Cross-tenant reference differed from an unknown reference for $name/$actor");
+            assistantCheck($crossProof === 401, "Cross-tenant credential accepted for $name/$actor");
+            $evidence[] = ['seller' => $name, 'actor' => $actor, 'own' => $status, 'answer' => $own['answer'],
+                'source_type' => $own['sources'][0]['type'], 'source_matches_fixture' => true,
+                'cross_reference' => $crossRef['status'], 'cross_credential' => $crossProof];
+        }
+    }
+
+    $otherProof = ['X-Telegram-Init-Data: ' . assistantProof($other, $channels['alpha']['botToken'])];
+    [$sameSellerStatus, $sameSeller] = $ask('alpha', 'customer', $otherProof, $invoices['alpha']);
+    [$otherSellerStatus, $otherSeller] = $ask('alpha', 'customer', $otherProof, $invoices['beta']);
+    assistantCheck($sameSellerStatus === 200 && $otherSellerStatus === 200 && $sameSeller === $otherSeller
+        && $sameSeller['status'] === 'insufficient_evidence', 'Another customer read an invoice in the same seller');
+    [$missing] = $ask('alpha', 'customer', [], $invoices['alpha']);
+    [$stale] = $ask('alpha', 'customer',
+        ['X-Telegram-Init-Data: ' . assistantProof($customer, $channels['alpha']['botToken'], time() - 3700)], $invoices['alpha']);
+    [$escalation] = $ask('alpha', 'seller', $customerHeaders['alpha'], $invoices['alpha']);
+    [$plaintext] = $ask('alpha', 'seller', [...$sellerHeaders['alpha'], 'X-Fixture-Plaintext: 1'], $invoices['alpha']);
+    [$disabled] = $ask('alpha', 'seller', [...$sellerHeaders['alpha'], 'X-Fixture-Disabled: 1'], $invoices['alpha']);
+    [$override] = assistantRequest($address[1], 'alpha', 'seller', $sellerHeaders['alpha'],
+        ['question' => 'وضعیت فاکتور ' . $invoices['beta'], 'sellerId' => 22]);
+    assistantCheck([$missing, $stale, $escalation, $plaintext, $disabled, $override] === [401, 401, 401, 403, 404, 400],
+        'Assistant accepted an invalid request or credential');
+
+    echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
+        'accounts' => $evidence, 'same_seller_other_customer' => $sameSeller['status'],
+        'rejected' => ['anonymous' => $missing, 'expired_session' => $stale, 'customer_as_seller' => $escalation,
+            'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true],
+        JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL;
+} finally {
+    if (is_resource($server)) {
+        proc_terminate($server);
+        proc_close($server);
+    }
+    foreach (['api/read-only-assistant.php', 'src', 'config.php', 'gateway.php', 'http.log'] as $entry) {
+        if (file_exists($fixture . '/' . $entry)) {
+            unlink($fixture . '/' . $entry);
+        }
+    }
+    rmdir($fixture . '/api');
+    rmdir($fixture);
+}

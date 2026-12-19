@@ -196,6 +196,14 @@ jobs:
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_credit CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           php scripts/tests/checkout-seller-credit.php
+      - name: Verify the read-only assistant for two sellers and their customers
+        env:
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_read_only_assistant;charset=utf8mb4
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_read_only_assistant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/read-only-assistant.php > "$RUNNER_TEMP/yasb-read-only-assistant.json"
       - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
         env:
           YASB_TICKET_FIXTURE_DB: yasb_ticket_flow
@@ -250,6 +258,7 @@ jobs:
             ${{ runner.temp }}/yasb-seller-growth-recovery.json
             ${{ runner.temp }}/yasb-forapp-reconciliation.json
             ${{ runner.temp }}/yasb-operational-recovery.json
+            ${{ runner.temp }}/yasb-read-only-assistant.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04
