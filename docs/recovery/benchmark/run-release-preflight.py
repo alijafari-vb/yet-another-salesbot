@@ -244,7 +244,7 @@ def assistant_audit(database):
 
 
 @contextmanager
-def fpm_application(work, root, environment, executable, channels=None, enable_assistant=False):
+def fpm_application(work, root, environment, executable, channels=None, enable_assistant=False, delivery_routes=None):
     address = work / "php-fpm.sock"
     config = work / "php-fpm.conf"
     for folder in (".sessions", ".logs", ".tmp"):
@@ -257,6 +257,9 @@ def fpm_application(work, root, environment, executable, channels=None, enable_a
             checkout_env += "env[FAOXIMA_READ_ONLY_ASSISTANT] = $FAOXIMA_READ_ONLY_ASSISTANT\n"
         environment = dict(environment, FAOXIMA_CHECKOUT_DRAFT_CHANNELS=json.dumps(channels))
         checkout_env += "env[FAOXIMA_CHECKOUT_DRAFT_CHANNELS] = $FAOXIMA_CHECKOUT_DRAFT_CHANNELS\n"
+    if delivery_routes is not None:
+        environment = dict(environment, FAOXIMA_CHECKOUT_DELIVERY_ROUTES=json.dumps(delivery_routes))
+        checkout_env += "env[FAOXIMA_CHECKOUT_DELIVERY_ROUTES] = $FAOXIMA_CHECKOUT_DELIVERY_ROUTES\n"
     config.write_text(f"""[global]
 error_log = {error_log}
 [preflight]
