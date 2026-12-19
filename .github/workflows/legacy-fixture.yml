@@ -1,0 +1,28 @@
+name: Legacy isolated rehearsal
+on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/staging/legacy_lab.py', '.github/workflows/legacy-fixture.yml']
+  push:
+    branches: [main]
+    paths: ['scripts/staging/legacy_lab.py', '.github/workflows/legacy-fixture.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare disposable runtime
+        run: |
+          if ! command -v podman >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends podman
+          fi
+      - name: Verify the offline baseline on synthetic data
+        run: sudo git -c safe.directory="$GITHUB_WORKSPACE" rev-parse --verify HEAD && sudo env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE" python3 scripts/staging/legacy_lab.py --fixture
