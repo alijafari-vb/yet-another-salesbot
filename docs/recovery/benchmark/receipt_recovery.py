@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from run import mysql, mysql_command, run
+from run import fixture_db_host, mysql, mysql_command, run
 
 
 ROLLBACK = "419668245d1c1019a155a1026cf236e32578ea2d"
@@ -24,7 +24,7 @@ MYSQL_COLUMN_CHARSET = re.compile(
 def fixture(path, root, database, action, previous_generation="", post_snapshot_generation=""):
     environment = dict(os.environ, YASB_REHEARSAL_ROOT=str(root), YASB_REHEARSAL_OLD_GENERATION=previous_generation,
                        YASB_REHEARSAL_POST_SNAPSHOT_GENERATION=post_snapshot_generation,
-                       FAOXIMA_TEST_DSN=f"mysql:host=127.0.0.1;dbname={database};charset=utf8mb4",
+                       FAOXIMA_TEST_DSN=f"mysql:host={fixture_db_host()};dbname={database};charset=utf8mb4",
                        FAOXIMA_TEST_DB_USER="root", FAOXIMA_TEST_DB_PASSWORD=os.environ["MYSQL_PWD"])
     return json.loads(run(["php", str(path), action], cwd=root, env=environment))
 

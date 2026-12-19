@@ -47,6 +47,13 @@ def mysql(statement):
     return run([*mysql_command(), "-e", statement]).strip()
 
 
+def fixture_db_host():
+    host = os.environ.get("YASB_PREFLIGHT_DB_HOST", "127.0.0.1")
+    if host not in ("127.0.0.1", "localhost"):
+        raise ValueError("Use a disposable local database or Unix socket")
+    return host
+
+
 def archive_checkout(repo, revision, target, *paths):
     with tempfile.TemporaryFile() as output:
         subprocess.run(["git", "-C", str(repo), "archive", revision, *paths], stdout=output, check=True, timeout=30)

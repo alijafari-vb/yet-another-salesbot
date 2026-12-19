@@ -20,7 +20,7 @@ from urllib.parse import urlencode
 from receipt_recovery import ROLLBACK, rehearse_snapshot
 from rebecca_profile import REBECCA_MOUNT, REBECCA_REVISION, pool_settings
 from release_seller_periods import close_seller_periods, pin_fixture_dates, summarize_seller_periods, verify_seller_periods
-from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, mysql, prepare_config, run, schema
+from run import SYSTEM_SCHEMAS, archive_checkout, ci_run, fixture_db_host, mysql, prepare_config, run, schema
 
 
 BASELINE = "982cf2369627f01ce38d8914611f33ec9371f25e"
@@ -46,7 +46,7 @@ def archive(repo, revision, target):
 def fixture_environment(database):
     # Legacy installation attempts webhook registration even with an empty fixture token.
     proxy = "http://127.0.0.1:1"
-    return dict(os.environ, YASB_BENCH_SCHEMA=database, YASB_BENCH_USER="root", YASB_BENCH_DB_HOST="127.0.0.1",
+    return dict(os.environ, YASB_BENCH_SCHEMA=database, YASB_BENCH_USER="root", YASB_BENCH_DB_HOST=fixture_db_host(),
                 http_proxy=proxy, https_proxy=proxy, ALL_PROXY=proxy, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
 
 

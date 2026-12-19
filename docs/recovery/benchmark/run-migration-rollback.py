@@ -153,7 +153,7 @@ def reconcile(root, database):
     }
 
 
-def rehearse(repo, baseline, candidate, executable):
+def rehearse(repo, baseline, candidate, executable, unpack_candidate=None):
     require(baseline != candidate, "Use distinct baseline and candidate commits")
     require(not (set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS),
             "Use a disposable loopback database with only system schemas")
@@ -170,7 +170,10 @@ def rehearse(repo, baseline, candidate, executable):
         work = Path(directory)
         previous, current = work / "baseline", work / "candidate"
         PREFLIGHT["archive"](repo, baseline, previous)
-        PREFLIGHT["archive"](repo, candidate, current)
+        if unpack_candidate is None:
+            PREFLIGHT["archive"](repo, candidate, current)
+        else:
+            unpack_candidate(current)
         catalog = (current / CATALOG).read_text()
         comparison = work / "compare.sql"
         with schema(f"{prefix}_clean"):
@@ -205,6 +208,13 @@ def rehearse(repo, baseline, candidate, executable):
         migrated = reconcile(current, source)
         after = snapshot(source, after_path, catalog)
         require(before["sha256"] != after["sha256"], "The late writes must distinguish the two snapshots")
+        if unpack_candidate is not None:
+            with fpm(work, current, environment, executable, channels) as address:
+                restarted = PREFLIGHT["verify_panel_profile"](address, current)
+                verify_checkout(address, current, channels, "ready_for_delivery")
+                verified_payment(address, current, channels["late"])
+            require(restarted == migrated_web, "The candidate did not recover its panel after restart")
+            compare_snapshot(source, comparison, catalog, after)
         rollback_import_ms = restore(rollback, after_path, comparison, catalog, after)
 
         with fpm(work, previous, PREFLIGHT["fixture_environment"](rollback), executable, channels) as address:
