@@ -137,7 +137,7 @@ jobs:
       - name: Fetch the pinned baselines and receipt rollback revision
         run: |
           git fetch --depth=1 origin 982cf2369627f01ce38d8914611f33ec9371f25e 419668245d1c1019a155a1026cf236e32578ea2d \
-            9bad170785c66a478d1d1ef049b3b141c75ce802
+            9bad170785c66a478d1d1ef049b3b141c75ce802 1fdb292cfa8041401cfcd2c1449b3136e267f652
       - name: Verify the fixture database engine
         run: |
           engine=$(mysql --host=127.0.0.1 --user=root --batch --skip-column-names --execute="
@@ -166,6 +166,12 @@ jobs:
           python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" \
             --baseline 9bad170785c66a478d1d1ef049b3b141c75ce802 --seller-periods \
             --recovery-output "$RUNNER_TEMP/yasb-seller-period-recovery.json" > "$RUNNER_TEMP/yasb-seller-period-installation.json"
+      - name: Verify install, upgrade from 2.4 and recovery of seller growth records
+        run: |
+          fpm=$(command -v php-fpm8.3 || command -v php-fpm)
+          python3 docs/recovery/benchmark/run-release-preflight.py --repo "$PWD" --php-fpm "$fpm" \
+            --baseline 1fdb292cfa8041401cfcd2c1449b3136e267f652 --seller-periods --seller-growth \
+            --recovery-output "$RUNNER_TEMP/yasb-seller-growth-recovery.json" > "$RUNNER_TEMP/yasb-seller-growth-installation.json"
       - name: Exercise two sellers against a shared database and Redis
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_checkout_isolation;charset=utf8mb4
@@ -233,6 +239,8 @@ jobs:
             ${{ runner.temp }}/yasb-alpha-readiness.json
             ${{ runner.temp }}/yasb-seller-period-installation.json
             ${{ runner.temp }}/yasb-seller-period-recovery.json
+            ${{ runner.temp }}/yasb-seller-growth-installation.json
+            ${{ runner.temp }}/yasb-seller-growth-recovery.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04

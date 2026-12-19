@@ -367,7 +367,15 @@ def finance_fixture(root, database, seed=False):
     return evidence
 
 
-def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prior=None, periods=None):
+def growth_fixture(root, database, mode, clock):
+    try:
+        return json.loads(run(["php", "docs/recovery/benchmark/release-seller-growth.php", mode, str(clock)],
+                              cwd=root, env=fixture_environment(database)))
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"Seller growth fixture {mode} failed: {error.stderr.strip()}") from error
+
+
+def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prior=None, periods=None, growth_clock=None):
     if prior is None:
         rollback, previous = ROLLBACK, work / "rollback"
         archive(repo, rollback, previous)
@@ -397,14 +405,22 @@ def recover_upgrade(repo, work, current, source, candidate, fpm, installed, prio
 
         if periods is not None:
             restored_periods = verify_seller_periods(work, credit_fixture(current, restored), periods)
+        if growth_clock is not None:
+            verify_seller_periods(work, credit_fixture(previous, rollback_db), periods)
+            restored_growth = growth_fixture(current, restored, "replay", growth_clock)
+            if restored_growth != installed["seller_growth"]:
+                raise RuntimeError("Seller growth reports changed after recovery")
     result = {"candidate": candidate, "rollback": rollback, "ci_run": ci_run(), **recovered,
               "installed_paths": paths, "restored_checkout_access": checkout_access, "restored_seller_finance": restored_finance}
     if periods is not None:
         result["restored_seller_periods"] = restored_periods
+    if growth_clock is not None:
+        result["restored_seller_growth"] = restored_growth
+        result["rollback_preserved_seller_closes"] = True
     return result
 
 
-def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_periods=False):
+def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_periods=False, seller_growth=False):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a disposable loopback database with only system schemas")
     suffix = secrets.token_hex(4)
@@ -421,12 +437,21 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_perio
         mysql(f"""USE {upgrade_db}; INSERT INTO rialit_webhook_event (event_id,event_type,order_id,token,payload)
             VALUES ('{FIXTURE_WEBHOOK}','payment.paid','alpha-fixture','FixtureToken','{{}}')""")
         if seller_periods:
-            # The credit accounts, refunds and settlement must already exist when the candidate migrates 2.3.
+            # The credit accounts, refunds and settlement must already exist before the upgrade.
             seed_checkout(upgrade_db)
             finance_fixture(old, upgrade_db, seed=True)
             pin_fixture_dates(upgrade_db)
         evidence = {}
         upgraded_periods = None
+        growth_clock = None
+        if seller_growth:
+            growth_tables = mysql(f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{upgrade_db}' "
+                                  "AND TABLE_NAME IN ('checkout_funnel_entry','checkout_campaign_consent',"
+                                  "'checkout_campaign','checkout_campaign_member','checkout_loyalty_entry')")
+            if growth_tables != "0":
+                raise RuntimeError("The upgrade baseline already contains growth tables")
+            upgraded_periods = close_seller_periods(work, credit_fixture(old, upgrade_db))
+            growth_clock = int(time.time())
         for path, environment in (("clean", fixture_environment(clean_db)), ("upgrade", upgrade_env), ("replay", upgrade_env)):
             report = release_cli(new, environment)
             report["web"] = fpm_login(work, new, environment, fpm)
@@ -445,19 +470,24 @@ def preflight(repo, baseline, candidate, fpm, recovery_output=None, seller_perio
                     report["seller_finance"] = finance_fixture(new, clean_db, seed=True)
                     pin_fixture_dates(clean_db)
                     report["seller_periods"] = summarize_seller_periods(close_seller_periods(work, credit_fixture(new, clean_db)))
-                elif path == "upgrade":
+                elif path == "upgrade" and upgraded_periods is None:
                     upgraded_periods = close_seller_periods(work, credit_fixture(new, upgrade_db))
                     report["seller_periods"] = summarize_seller_periods(upgraded_periods)
                 else:
                     report["seller_periods"] = verify_seller_periods(work, credit_fixture(new, upgrade_db), upgraded_periods)
                 if report["seller_periods"] != evidence.get("clean", report)["seller_periods"]:
                     raise RuntimeError(f"Seller closing balances differ after {path}")
+            if growth_clock is not None:
+                mode = "replay" if path == "replay" else "seed"
+                report["seller_growth"] = growth_fixture(new, environment["YASB_BENCH_SCHEMA"], mode, growth_clock)
+                if report["seller_growth"] != evidence.get("clean", report)["seller_growth"]:
+                    raise RuntimeError(f"Seller growth reports changed after {path}")
             evidence[path] = report
         result = {"baseline": baseline, "candidate": candidate, "ci_run": ci_run(),
                   "fixture_wallet_balance": FIXTURE_BALANCE, "paths": evidence}
         if recovery_output is not None:
             recovery = recover_upgrade(repo, work, new, upgrade_db, candidate, fpm, evidence["replay"],
-                                       (baseline, old) if seller_periods else None, upgraded_periods)
+                                       (baseline, old) if seller_periods else None, upgraded_periods, growth_clock)
             recovery_output.write_text(json.dumps(recovery, indent=2) + "\n")
             result["recovery_snapshot_sha256"] = recovery["snapshot_sha256"]
         return result
@@ -471,6 +501,7 @@ if __name__ == "__main__":
     parser.add_argument("--php-fpm", default="php-fpm8.3")
     parser.add_argument("--recovery-output", type=Path, help="Write full recovery evidence from the upgraded fixture")
     parser.add_argument("--seller-periods", action="store_true", help="Carry 2.3 seller data into the candidate and verify stored closes")
+    parser.add_argument("--seller-growth", action="store_true", help="Carry stored 2.4 closes and verify 2.5 growth data through recovery")
     args = parser.parse_args()
     if os.getuid() == 0:
         parser.error("Run the PHP-FPM fixture as an unprivileged user")
@@ -478,8 +509,11 @@ if __name__ == "__main__":
         parser.error("MYSQL_PWD is required for the disposable database")
     if args.seller_periods and args.recovery_output is None:
         parser.error("--seller-periods requires --recovery-output")
+    if args.seller_growth and not args.seller_periods:
+        parser.error("--seller-growth requires --seller-periods")
     repo = args.repo.resolve()
     prefix = ["git", "-C", str(repo), "rev-parse", "--verify", "--end-of-options"]
     baseline = run([*prefix, args.baseline + "^{commit}"]).strip()
     candidate = run([*prefix, args.candidate + "^{commit}"]).strip()
-    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output, args.seller_periods), indent=2))
+    print(json.dumps(preflight(repo, baseline, candidate, args.php_fpm, args.recovery_output,
+                               args.seller_periods, args.seller_growth), indent=2))
