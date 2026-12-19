@@ -43,11 +43,26 @@ async function run() {
             await submit.press('Enter');
             await expect(page.getByText('نام کاربری یا رمز عبور درست نیست.')).toBeVisible();
             if (process.env.YASB_A11Y_OBSERVE !== '1') {
-                await expect(page.getByRole('alert')).toBeFocused();
+                const alert = page.getByRole('alert');
+                await expect(alert).toBeFocused();
+                const contrast = await alert.evaluate(element => {
+                    const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number)
+                        .map(channel => channel / 255)
+                        .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+                        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+                    const styles = getComputedStyle(element);
+                    const foreground = luminance(styles.color);
+                    const background = luminance(styles.backgroundColor);
+                    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+                });
+                assert.ok(contrast >= 4.5, `Login error needs 4.5:1 contrast in ${theme}, measured ${contrast.toFixed(2)}`);
+                console.log(`Panel login error contrast (${theme}): ${contrast.toFixed(2)}:1`);
                 await page.keyboard.press('Tab');
                 await expect(username).toBeFocused();
-                await page.getByRole('alert').focus();
+                await alert.focus();
             }
+            await suite.scan(page, 'login-error', theme);
+            await page.setViewportSize({ width: 1440, height: 900 });
             await suite.scan(page, 'login-error', theme);
             await page.goto('login.php');
             await username.fill('fixture-admin');

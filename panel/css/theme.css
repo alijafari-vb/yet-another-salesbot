@@ -1361,6 +1361,11 @@ table.dataTable tbody tr:hover td:first-child, table.app-table tbody tr:hover td
 .login-terminal-bar .terminal__url { font-size: 12px; }
 .login-body { padding: 36px 32px 32px; text-align: center; }
 .login-body h1 { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+.login-body .alert-error {
+    background: var(--sem-danger-bg);
+    color: var(--sem-danger-fg);
+    border-color: var(--sem-danger-fg);
+}
 .login-body .alert-error:focus { outline: 2px solid currentColor; outline-offset: 3px; }
 .login-body > p { color: var(--text-muted); font-size: 13px; margin-bottom: 26px; }
 .login-body .form-group { text-align: right; }
