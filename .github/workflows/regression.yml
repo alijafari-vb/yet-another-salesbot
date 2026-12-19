@@ -175,6 +175,10 @@ jobs:
       - name: Follow a Forapp discrepancy from webhook to admin decision
         run: |
           python3 docs/recovery/benchmark/run-forapp-reconciliation.py --repo "$PWD" > "$RUNNER_TEMP/yasb-forapp-reconciliation.json"
+      - name: Recover the Rialit service and queued payments from a staged outage
+        run: |
+          python3 docs/recovery/benchmark/run-rialit-paid.py --repo "$PWD" --recovery-trials 1 \
+            > "$RUNNER_TEMP/yasb-operational-recovery.json"
       - name: Exercise two sellers against a shared database and Redis
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_checkout_isolation;charset=utf8mb4
@@ -245,6 +249,7 @@ jobs:
             ${{ runner.temp }}/yasb-seller-growth-installation.json
             ${{ runner.temp }}/yasb-seller-growth-recovery.json
             ${{ runner.temp }}/yasb-forapp-reconciliation.json
+            ${{ runner.temp }}/yasb-operational-recovery.json
 
   release-preflight-mysql:
     runs-on: ubuntu-24.04

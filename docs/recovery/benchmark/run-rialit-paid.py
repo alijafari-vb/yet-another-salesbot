@@ -15,6 +15,7 @@ import time
 
 from run import SYSTEM_SCHEMAS, mysql, prepare_config, run, schema, summary
 from rialit_incident import exercise_incident
+from rialit_recovery import RECOVERY_TARGETS, rehearse_recovery
 
 
 FIXTURE = Path(__file__).resolve().parent / "rialit-paid"
@@ -48,10 +49,11 @@ def assert_ingress_contract(port):
 
 
 @contextlib.contextmanager
-def php_server(root, log_file, env, server_args):
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        port = reservation.getsockname()[1]
+def php_server(root, log_file, env, server_args, port=None):
+    if port is None:
+        with socket.socket() as reservation:
+            reservation.bind(("127.0.0.1", 0))
+            port = reservation.getsockname()[1]
     command = ["php", *server_args(port)]
     with log_file.open("w") as log:
         process = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log)
@@ -78,7 +80,25 @@ def php_server(root, log_file, env, server_args):
                 process.wait()
 
 
-def measure(repo, revision, count, backlog=False, incident_audit=None):
+def prepare_checkout(archive, root, pinned_fixtures):
+    with tarfile.open(archive, "r") as stream:
+        stream.extractall(root, filter="data")
+    prepare_config(root)
+    fixtures = root / "docs/recovery/benchmark/rialit-paid" if pinned_fixtures else FIXTURE
+    for file in ("worker.php", "gateway.php", "ingress-profile.php"):
+        shutil.copyfile(fixtures / file, root / file)
+
+
+def configure_gateway(root, port):
+    constants = root / "src/Core/Bootstrap/constants.php"
+    source = constants.read_text()
+    upstream = "const RIALIT_API_BASE_URL = 'https://api.rialit.io/api/v1';"
+    if source.count(upstream) != 1:
+        raise RuntimeError("Unexpected Rialit API base in the fixture checkout")
+    constants.write_text(source.replace(upstream, f"const RIALIT_API_BASE_URL = 'http://127.0.0.1:{port}/api/v1';"))
+
+
+def measure(repo, revision, count, backlog=False, incident_audit=None, operational_recovery=False):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a dedicated MariaDB containing only the system schemas")
 
@@ -87,25 +107,22 @@ def measure(repo, revision, count, backlog=False, incident_audit=None):
         root = work / "checkout"
         archive = work / "checkout.tar"
         run(["git", "-c", f"safe.directory={repo}", "-C", str(repo), "archive", "-o", str(archive), revision])
-        with tarfile.open(archive, "r") as stream:
-            stream.extractall(root, filter="data")
-        prepare_config(root)
-        fixtures = root / "docs/recovery/benchmark/rialit-paid" if incident_audit else FIXTURE
-        for file in ("worker.php", "gateway.php", "ingress-profile.php"):
-            shutil.copyfile(fixtures / file, root / file)
+        prepare_checkout(archive, root, bool(incident_audit or operational_recovery))
         env = dict(os.environ, YASB_BENCH_SCHEMA=DATABASE, YASB_BENCH_USER="root",
                    YASB_BENCH_DB_HOST="127.0.0.1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
                    YASB_BENCH_INGRESS_COUNTER=str(work / "ingress-counter"))
+        if operational_recovery:
+            proxy = "http://127.0.0.1:1"
+            env.update(http_proxy=proxy, https_proxy=proxy, HTTP_PROXY=proxy, HTTPS_PROXY=proxy, ALL_PROXY=proxy)
+
+        def ingress(checkout, environment, port=None):
+            return php_server(checkout, work / f"{checkout.name}-ingress.log", environment,
+                              lambda p: ["-d", f"auto_prepend_file={checkout / 'ingress-profile.php'}",
+                                         "-S", f"127.0.0.1:{p}", "-t", str(checkout)], port)
 
         with php_server(root, work / "gateway.log", env,
                         lambda port: ["-S", f"127.0.0.1:{port}", "gateway.php"]) as gateway_port:
-            constants = root / "src/Core/Bootstrap/constants.php"
-            source = constants.read_text()
-            upstream = "const RIALIT_API_BASE_URL = 'https://api.rialit.io/api/v1';"
-            if source.count(upstream) != 1:
-                raise RuntimeError("Unexpected Rialit API base in the fixture checkout")
-            constants.write_text(source.replace(upstream,
-                f"const RIALIT_API_BASE_URL = 'http://127.0.0.1:{gateway_port}/api/v1';"))
+            configure_gateway(root, gateway_port)
             run(["php", "table.php"], cwd=root, env=env)
             mysql(f"USE {DATABASE}; "
                   "DELETE FROM PaySetting WHERE NamePay IN "
@@ -115,9 +132,19 @@ def measure(repo, revision, count, backlog=False, incident_audit=None):
                   "('apirialit','test-fixture'),('chashbackrialit','0'); "
                   "INSERT INTO user (id,username,Balance,agent) VALUES ('101','fixture',0,'f'); "
                   "UPDATE setting SET Channel_Report='';")
-            with php_server(root, work / "ingress.log", env,
-                            lambda port: ["-d", f"auto_prepend_file={root / 'ingress-profile.php'}",
-                                          "-S", f"127.0.0.1:{port}", "-t", str(root)]) as ingress_port:
+            if operational_recovery:
+                def restore_application():
+                    restored = work / "restored"
+                    prepare_checkout(archive, restored, True)
+                    configure_gateway(restored, gateway_port)
+                    return restored
+
+                def deliver(port, event):
+                    assert_ingress(port, "POST", json.dumps(event), (200, b"ok"))
+
+                return rehearse_recovery(work, root, env, DATABASE, ingress, deliver, restore_application)
+
+            with ingress(root, env) as ingress_port:
                 assert_ingress_contract(ingress_port)
                 env["YASB_BENCH_INGRESS_PORT"] = str(ingress_port)
                 if incident_audit:
@@ -131,7 +158,7 @@ def measure(repo, revision, count, backlog=False, incident_audit=None):
                     arguments = ["--backlog"] if backlog else [str(count)]
                     output = run(["php", "-d", "display_errors=stderr", "worker.php", *arguments], cwd=root, env=env)
                 except subprocess.CalledProcessError as error:
-                    raise RuntimeError(error.stdout[-2000:] + error.stderr[-2000:] + (work / "ingress.log").read_text()[-1400:]) from error
+                    raise RuntimeError(error.stdout[-2000:] + error.stderr[-2000:] + (work / "checkout-ingress.log").read_text()[-1400:]) from error
 
         samples = [json.loads(line) for line in output.splitlines()]
         environment = {"revision": revision, "php": run(["php", "-r", "echo PHP_VERSION;"]), "database": mysql("SELECT VERSION()")}
@@ -152,14 +179,23 @@ if __name__ == "__main__":
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--samples", type=int, default=20)
-    parser.add_argument("--backlog", action="store_true", help="exercise a full worker batch and a persistent quota block")
-    parser.add_argument("--incident-audit", type=Path, help="Exercise staged alerts and write a new JSONL audit file")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--backlog", action="store_true", help="exercise a full worker batch and a persistent quota block")
+    modes.add_argument("--incident-audit", type=Path, help="Exercise staged alerts and write a new JSONL audit file")
+    modes.add_argument("--recovery-trials", type=int, help="Stop, restore and verify the service for this many recovery trials")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
-    if args.backlog and args.incident_audit:
-        parser.error("--backlog and --incident-audit are separate rehearsals")
+    if args.recovery_trials is not None and args.recovery_trials < 1:
+        parser.error("--recovery-trials must be positive")
     repo = args.repo.resolve()
     revision = run(["git", "-c", f"safe.directory={repo}", "-C", str(repo), "rev-parse",
                     "--verify", "--end-of-options", args.ref + "^{commit}"]).strip()
-    print(json.dumps(measure(repo, revision, args.samples, args.backlog, args.incident_audit), indent=2))
+    if args.recovery_trials is None:
+        report = measure(repo, revision, args.samples, args.backlog, args.incident_audit)
+    else:
+        trials = [measure(repo, revision, args.samples, operational_recovery=True) for _ in range(args.recovery_trials)]
+        report = {"candidate": revision, "database": mysql("SELECT VERSION()"), "php": run(["php", "-r", "echo PHP_VERSION;"]),
+                  "targets": RECOVERY_TARGETS, "trials": trials,
+                  "maximum_observed": {metric: max(trial[metric] for trial in trials) for metric in RECOVERY_TARGETS}}
+    print(json.dumps(report, indent=2))

@@ -11,7 +11,10 @@ namespace {
 
     require __DIR__ . '/config.php';
     require __DIR__ . '/src/bootstrap.php';
-    if ($pdo->query('SELECT DATABASE()')->fetchColumn() !== 'yasb_bench_rialit_paid') {
+    $mode = $argv[1] ?? '';
+    $database = $pdo->query('SELECT DATABASE()')->fetchColumn();
+    if ($database !== 'yasb_bench_rialit_paid'
+        && !($mode === '--operational-recovery' && $database === 'yasb_bench_rialit_paid_restored')) {
         throw new RuntimeException('Run on the isolated benchmark database');
     }
     if (!preg_match('~\Ahttp://127\.0\.0\.1:[0-9]{1,5}/api/v1\z~D', RIALIT_API_BASE_URL)) {
@@ -22,9 +25,10 @@ namespace {
     $setting = ['Channel_Report' => ''];
     $textbotlang = ['users' => ['stateus' => []]];
     $datatextbot = ['textafterpay' => '', 'textaftertext' => '', 'textmanual' => '', 'textselectlocation' => '', 'text_wgdashboard' => ''];
-    if (($argv[1] ?? '') === '--incident-recovery') {
-        $worker = WebhookQueue::processWebhookEvents($pdo, $setting, 1);
-        $repeat = WebhookQueue::processWebhookEvents($pdo, $setting, 1);
+    if (in_array($mode, ['--incident-recovery', '--operational-recovery'], true)) {
+        $limit = $mode === '--incident-recovery' ? 1 : 20;
+        $worker = WebhookQueue::processWebhookEvents($pdo, $setting, $limit);
+        $repeat = WebhookQueue::processWebhookEvents($pdo, $setting, $limit);
         echo json_encode(['worker' => $worker, 'replay' => $repeat, 'notifications' => count($benchmarkMessages)],
             JSON_THROW_ON_ERROR), PHP_EOL;
         exit;
