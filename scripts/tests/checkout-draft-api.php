@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Support\StorefrontTickets;
 
 $root = dirname(__DIR__, 2);
 $rebecca = defined('YASB_TEST_REBECCA_CHECKOUT');
@@ -31,6 +32,9 @@ $pdo->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
+foreach (StorefrontTickets::schema() as $statement) {
+    $pdo->exec($statement);
+}
 $redisPort = getenv('FAOXIMA_TEST_CHECKOUT_REDIS_PORT');
 $redis = null;
 if ($redisPort !== false) {
@@ -48,16 +52,18 @@ $alphaPaymentKey = bin2hex(random_bytes(32));
 $betaPaymentKey = bin2hex(random_bytes(32));
 $alphaReportKey = bin2hex(random_bytes(32));
 $betaReportKey = bin2hex(random_bytes(32));
+$alphaSupportKey = bin2hex(random_bytes(32));
+$betaSupportKey = bin2hex(random_bytes(32));
 $alphaBrand = ['name' => 'آلفا نت', 'mark' => 'آ', 'accent' => '#4263eb'];
 $betaBrand = ['name' => 'بتا ارتباط', 'mark' => 'ب', 'accent' => '#19805e'];
 $channels = [
     'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
-        'brand' => $alphaBrand, 'offers' => [
+        'supportKey' => $alphaSupportKey, 'brand' => $alphaBrand, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
     'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
-        'brand' => $betaBrand, 'offers' => [
+        'supportKey' => $betaSupportKey, 'brand' => $betaBrand, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
     ]],
@@ -174,6 +180,9 @@ try {
     $alphaProof = signDraftCustomer(420001, $alphaToken);
     $betaProof = signDraftCustomer(420001, $betaToken);
     $otherCustomer = signDraftCustomer(420002, $alphaToken);
+    require __DIR__ . '/fixtures/storefront-ticket-isolation.php';
+    exerciseStorefrontTicketIsolation($request, $address[1], $alphaProof, $betaProof, $otherCustomer,
+        $alphaSupportKey, $betaSupportKey, $alphaReportKey);
     $quote = ['requestReference' => 'shared-request', 'offer' => 'standard'];
 
     $request('alpha', $alphaProof, 404, $quote, 'disabled');

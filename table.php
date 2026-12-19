@@ -3918,6 +3918,14 @@ try {
     }
 
     try {
+        foreach (\Faoxima\Support\StorefrontTickets::schema() as $storefrontTicketStatement) {
+            $connect->query($storefrontTicketStatement);
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] storefront tickets create: ' . $e->getMessage());
+    }
+
+    try {
         $connect->query(\Faoxima\Support\CheckoutAssistant::auditSchema());
     } catch (Throwable $e) {
         error_log('[table.php] assistant source audit create: ' . $e->getMessage());

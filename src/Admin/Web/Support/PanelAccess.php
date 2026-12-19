@@ -6,6 +6,7 @@ namespace Faoxima\Admin\Web\Support;
 
 use Faoxima\Admin\Activity\ActivityActor;
 use Faoxima\Admin\Security\WebAccess;
+use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
 
 final class PanelAccess
@@ -24,9 +25,26 @@ final class PanelAccess
     {
         $read = in_array($method, ['GET', 'HEAD'], true);
         $write = $method === 'POST';
+        if ($page === 'tickets.php' && WebAccess::allowsRole($admin, ['seller'])
+            && !WebAccess::allowsRole($admin, ['administrator'], $owner) && self::hasSharedStorefronts()) {
+            return false;
+        }
         return ($read || $write) && (WebAccess::allowsRole($admin, ['administrator'], $owner)
             || (WebAccess::allowsRole($admin, self::STAFF_ROLES)
                 && ($read ? in_array($page, self::STAFF_PAGES, true) : self::staffCanWrite($page, $action))));
+    }
+
+    private static function hasSharedStorefronts(): bool
+    {
+        $registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        if ($registration === false || $registration === '') {
+            return false;
+        }
+        try {
+            return count(array_unique(array_column(CheckoutChannels::parse($registration), 'sellerId'))) > 1;
+        } catch (\InvalidArgumentException | \JsonException) {
+            return true;
+        }
     }
 
     private static function staffCanWrite(string $page, mixed $action): bool

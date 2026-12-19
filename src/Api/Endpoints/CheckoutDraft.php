@@ -17,6 +17,7 @@ use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
+use Faoxima\Support\StorefrontTickets;
 use DomainException;
 use InvalidArgumentException;
 use JsonException;
@@ -63,6 +64,28 @@ final class CheckoutDraft
                 Response::badRequest('Unsupported checkout contract version');
             }
             $sellerId = $channel['sellerId'];
+            if (array_key_exists('tickets', $_GET)) {
+                $role = $_GET['tickets'];
+                if (!isset($channel['supportKey']) || $gatewayChannel !== null
+                    || !in_array($role, ['customer', 'seller'], true)) {
+                    Response::notFound();
+                }
+                if ($role === 'seller') {
+                    if ($webCustomer !== null) {
+                        Response::notFound();
+                    }
+                    $proof = Auth::extractBearerToken();
+                    if ($proof === null || !hash_equals($channel['supportKey'], $proof)) {
+                        Response::unauthorized('Invalid seller support credential');
+                    }
+                    $customer = null;
+                } else {
+                    $customer = $webCustomer === null
+                        ? self::authenticateCustomer($channel['botToken']) : $webCustomer($name, $channel);
+                }
+                StorefrontTicketRequest::serve(new StorefrontTickets($connect(), $sellerId, $customer), $method, $role === 'seller');
+                return;
+            }
             $customerId = $webCustomer === null
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel);

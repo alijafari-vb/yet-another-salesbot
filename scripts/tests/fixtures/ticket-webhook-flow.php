@@ -13,7 +13,7 @@ function checkTicket(bool $condition, string $message): void
 $app = realpath($argv[1] ?? '');
 checkTicket($app !== false && is_file($app . '/config.php') && !is_dir($app . '/.git'), 'Use a disposable source archive');
 $fixture = dirname($app);
-$host = '127.0.0.1';
+$host = getenv('YASB_PREFLIGHT_DB_HOST') === 'localhost' ? 'localhost' : '127.0.0.1';
 $database = getenv('YASB_TICKET_FIXTURE_DB');
 $username = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
 $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
@@ -80,6 +80,11 @@ try {
     $staff->execute(['9101', 'support', 'ticket-support', password_hash($staffPassword, PASSWORD_DEFAULT)]);
     $staff->execute(['9102', 'seller', 'ticket-seller', password_hash($staffPassword, PASSWORD_DEFAULT)]);
 
+    $offer = ['offers' => ['fixture' => ['target' => 'fixture', 'finalPrice' => 1]]];
+    putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode([
+        'alpha' => ['sellerId' => 21, 'botToken' => '101:fixture'] + $offer,
+        'beta' => ['sellerId' => 22, 'botToken' => '202:fixture'] + $offer,
+    ], JSON_THROW_ON_ERROR));
     [$server, $base] = startTicketServer(['-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0'],
         $app, "$fixture/http.log");
     $request = static function (string $path, int $status, ?string $body = null, array $headers = [], ?CurlHandle $client = null) use ($base): string {
@@ -141,7 +146,17 @@ try {
         '_csrf' => $tokenFromForm($panelPage), '_action' => $verb, 't' => $tracking, 'text' => $text,
     ]);
     $request($panel, 303, $action('reply', 'Anonymous reply'), $form);
+    $request($panel, 403, null, [], $seller);
     $request($panel, 403, $action('delete'), $form, $seller);
+    $sellerHome = $request('/panel/index.php', 200, null, [], $seller);
+    checkTicket(!str_contains($sellerHome, 'تیکت‌های منتظر پاسخ') && !str_contains($sellerHome, $tracking),
+        'A shared installation does not expose legacy ticket queues or identifiers on the unassigned seller dashboard');
+    checkTicket(preg_match('/data-search-csrf="([^"]+)"/', $sellerHome, $searchToken) === 1, 'Search token is missing');
+    $sellerSearch = json_decode($request('/panel/index.php?ajax=search', 200,
+        http_build_query(['_csrf' => $searchToken[1], 'q' => 'Fixture support request']), $form, $seller),
+        true, 16, JSON_THROW_ON_ERROR);
+    checkTicket(!in_array('tickets', array_column($sellerSearch['groups'], 'type'), true),
+        'Global search follows the legacy inbox permission');
     $request($panel, 302, $action('reply', 'Support reply from panel'), $form, $support);
     $ownerThread = $request($thread, 200, null, [$customer]);
     checkTicket(str_contains($ownerThread, 'Support reply from panel'), 'Panel reply must be visible to the ticket owner');

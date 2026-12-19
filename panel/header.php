@@ -61,7 +61,8 @@ if (isset($pdo) && $pdo instanceof PDO) {
 $__hdr_open_tickets = 0;
 $__hdr_ticket_latest = 0;
 $__hdr_ticket_seen = 0;
-if (isset($pdo) && $pdo instanceof PDO) {
+if (isset($pdo) && $pdo instanceof PDO
+    && \Faoxima\Admin\Web\Support\PanelAccess::allows($__header_admin, 'tickets.php', 'GET', $__owner)) {
     try {
         [$__hdr_open_tickets, $__hdr_ticket_latest] = array_map('intval', $pdo->query(
             'SELECT COUNT(*), COALESCE(MAX(id),0) FROM support_message WHERE id IN (' . \Faoxima\Admin\Web\Pages\TicketsRequestHelpers::LATEST
