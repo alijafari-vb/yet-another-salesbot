@@ -628,8 +628,23 @@ try {
         verifyDraftApi($statement['availableToman'] === (int) $amount && $statement['outstandingToman'] === (int) $amount
             && $statement['capturedToman'] === $cost && $statement['settledToman'] === (int) $amount && $statement['reconciled'],
             'Seller report does not reconcile with the verified delivery and repayment');
+
+        $periodFile = "$fixture/period-statement.json";
+        $control = ['sellerId' => $seller, 'unit' => 'whole_toman', 'from' => 100, 'until' => 200,
+            'openingRetailFundsToman' => (string) $retail, 'closingRetailFundsToman' => (string) $retail,
+            'openingWholesaleToman' => '0', 'closingWholesaleToman' => '0', 'movements' => []];
+        file_put_contents($periodFile, json_encode(array_replace($control, ['closingRetailFundsToman' => '1']), JSON_THROW_ON_ERROR));
+        $creditCommand(['close-period', $name, $periodFile], 3);
+        $creditCommand(['closed-period', $name, '200'], 3);
+        file_put_contents($periodFile, json_encode($control, JSON_THROW_ON_ERROR));
+        $closed = $creditCommand(['close-period', $name, $periodFile]);
+        verifyDraftApi($closed['status'] === 'closed' && $closed['report']['closingRetailFundsToman'] === (string) $retail
+            && $creditCommand(['closed-period', $name, '200']) === $closed
+            && $creditCommand(['close-period', $name, $periodFile]) === array_replace($closed, ['status' => 'replayed']),
+            'Operator did not save, read and replay the same seller period close');
     }
-    echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery and idempotent repayment passed.\n";
+    $creditCommand(['close-period', 'alpha', $periodFile], 2);
+    echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery, idempotent repayment and period close passed.\n";
 } finally {
     foreach ([$provider, $server] as $process) {
         if (is_resource($process)) {
@@ -638,7 +653,8 @@ try {
         }
     }
     foreach (['/api/checkout-draft.php', '/config.php', '/gateway.php', '/http.log', '/src', '/rx_redis_unavailable.flag',
-        '/scripts/checkout-delivery.php', '/scripts/checkout-seller-credit.php', '/marzban.log', '/marzban.json', '/marzban.json.release'] as $file) {
+        '/scripts/checkout-delivery.php', '/scripts/checkout-seller-credit.php', '/period-statement.json', '/marzban.log',
+        '/marzban.json', '/marzban.json.release'] as $file) {
         if (file_exists($fixture . $file)) {
             unlink($fixture . $file);
         }

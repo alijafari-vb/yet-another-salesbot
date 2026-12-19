@@ -54,7 +54,7 @@ function exerciseSellerPeriodJournal(PDO $pdo, CheckoutDeliveryDriver $driver): 
     }
     checkCredit(SellerCredit::statement($pdo, 31)['outstandingToman'] === 50000
         && SellerCredit::statement($pdo, 32)['outstandingToman'] === 20500, 'Independent closing wholesale snapshots differ');
-    periodSale($pdo, $driver, 32, 'at-next-cut', 1000, 1000, $until, false);
+    $betaNext = periodSale($pdo, $driver, 32, 'at-next-cut', 1000, 1000, $until, false);
 
     // Independent normalized statement fixture. The amounts and references do not come from database queries.
     $alpha = [
@@ -139,4 +139,5 @@ function exerciseSellerPeriodJournal(PDO $pdo, CheckoutDeliveryDriver $driver): 
         }
     }
     echo "Seller period journals passed: independent statements, zero balance and reference differences, half-open cut, replay and seller isolation.\n";
+    exerciseSellerPeriodClose($pdo, $driver, $alpha, $beta, $alphaInvoice, $betaInvoice, $betaNext);
 }

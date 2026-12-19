@@ -6,6 +6,7 @@ use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutRefunds;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerPeriodClose;
 use Faoxima\Orders\Checkout\SellerPeriodJournal;
 
 if (PHP_SAPI !== 'cli') {
@@ -28,7 +29,8 @@ if (!match ($action) {
     'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
     'statement' => $argc === 3,
-    'reconcile' => $argc === 4,
+    'reconcile', 'close-period' => $argc === 4,
+    'closed-period' => $argc === 4 && filter_var($argv[3], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false,
     'journal' => $argc === 3 || ($argc === 5 && match ($argv[3]) {
         'capture' => preg_match('/\A[0-9a-f]{32}\z/', $argv[4]),
         'settlement', 'refund' => preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[4]),
@@ -41,7 +43,9 @@ if (!match ($action) {
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n"
         . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n"
-        . "       php scripts/checkout-seller-credit.php reconcile <channel> <statement.json>\n");
+        . "       php scripts/checkout-seller-credit.php reconcile <channel> <statement.json>\n"
+        . "       php scripts/checkout-seller-credit.php close-period <channel> <statement.json>\n"
+        . "       php scripts/checkout-seller-credit.php closed-period <channel> <until-utc>\n");
     exit(2);
 }
 
@@ -61,7 +65,7 @@ try {
         throw new RuntimeException('database_unavailable');
     }
 
-    if ($action === 'reconcile') {
+    if ($action === 'reconcile' || $action === 'close-period') {
         $json = is_file($argv[3]) ? @file_get_contents($argv[3]) : false;
         if ($json === false) {
             throw new InvalidArgumentException('journal_statement_unreadable');
@@ -70,9 +74,23 @@ try {
         if (!is_array($statement)) {
             throw new InvalidArgumentException('invalid_journal_statement');
         }
+        if ($action === 'close-period') {
+            $result = SellerPeriodClose::close($pdo, $seller, $statement, time());
+            echo json_encode($result, JSON_THROW_ON_ERROR) . PHP_EOL;
+            exit($result['status'] === 'mismatch' ? 3 : 0);
+        }
         $report = SellerPeriodJournal::reconcile($pdo, $seller, $statement);
         echo json_encode($report, JSON_THROW_ON_ERROR) . PHP_EOL;
         exit($report['reconciled'] ? 0 : 3);
+    }
+
+    if ($action === 'closed-period') {
+        $snapshot = SellerPeriodClose::snapshot($pdo, $seller, (int) $argv[3]);
+        if ($snapshot === null) {
+            throw new SellerCreditConflict('closed_period_not_found');
+        }
+        echo json_encode($snapshot, JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit;
     }
 
     if ($action === 'journal') {
@@ -110,7 +128,7 @@ try {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);
     exit(3);
 } catch (InvalidArgumentException | JsonException $error) {
-    if ($action !== 'reconcile') {
+    if ($action !== 'reconcile' && $action !== 'close-period') {
         fwrite(STDERR, "Checkout seller credit is unavailable.\n");
         exit(1);
     }

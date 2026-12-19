@@ -8,6 +8,7 @@ use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerPeriodClose;
 
 require dirname(__DIR__, 2) . '/src/bootstrap.php';
 restore_exception_handler();
@@ -50,6 +51,7 @@ if (($argv[1] ?? null) === '--worker') {
         'expire' => CheckoutDrafts::expire($pdo, (int) $seller, (int) $input, time()),
         'settle' => SellerCredit::settle($pdo, (int) $seller, $input, 20000, time()),
         'refund' => applyFixtureRefund($pdo, (int) $seller, substr($input, 0, 32), 'verified-receipt', substr($input, 33), 40000),
+        'close' => SellerPeriodClose::close($pdo, (int) $seller, json_decode($input, true, 16, JSON_THROW_ON_ERROR), time()),
     }), JSON_THROW_ON_ERROR);
     exit;
 }
@@ -368,6 +370,7 @@ checkCredit($journal['totalDebitToman'] === '24000000000000000000' && $journal['
 echo "Wholesale journal passed: two isolated sellers, balanced capture/settlement/refund documents, zero unexplained differences, detected injected discrepancies, exact large totals.\n";
 
 require __DIR__ . '/fixtures/seller-period-journal.php';
+require __DIR__ . '/fixtures/seller-period-close.php';
 exerciseSellerPeriodJournal($pdo, $driver);
 
 require __DIR__ . '/fixtures/seller-refund-reservation.php';
