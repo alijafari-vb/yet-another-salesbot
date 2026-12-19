@@ -3,8 +3,11 @@ import os
 import stat
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 from pathlib import Path
-from prepare_staging_worker import build_config, write_config
+from prepare_staging_worker import build_config, write_config, new_staging_peer, NEW_STAGING_PEER, main
 
 def fixture():
     channels = {
@@ -16,6 +19,41 @@ def fixture():
 class TestStagingBuilder(unittest.TestCase):
     def build(self, channels=None, url="https://fixture.invalid/api/checkout-gateway.php", ids=None):
         return build_config("fixture", "c"*64, url, channels or fixture(), ids if ids is not None else [101,202])
+    def test_new_staging_peer_has_fresh_key_and_only_test_roles(self):
+        peer, key, core_fragment = new_staging_peer()
+        self.assertEqual(peer, NEW_STAGING_PEER)
+        self.assertRegex(key, r"^[0-9a-f]{64}$")
+        self.assertEqual(core_fragment, {peer: {"key": key, "channels": ["primary", "seller"]}})
+        self.assertNotEqual(key, new_staging_peer()[1])
+        cfg = build_config(peer, key, "https://fixture.invalid/api/checkout-gateway.php", fixture(), [101, 202])
+        self.assertEqual(cfg["GATEWAY_PEER"], peer)
+        self.assertEqual(cfg["GATEWAY_KEY"], core_fragment[peer]["key"])
+
+    def test_new_mode_writes_private_matching_fragments_without_peer_prompts(self):
+        channels = fixture()
+        answers = ["https://fixture.invalid/api/checkout-gateway.php"]
+        for role in ("primary", "seller"):
+            answers.extend(channels[role][field] for field in ("botToken", "webhookSecret", "storeUrl"))
+        answers.append("[101, 202]")
+        with tempfile.TemporaryDirectory() as d:
+            worker = Path(d) / "worker.json"
+            core = Path(d) / "core.json"
+            argv = ["prepare_staging_worker.py", "--new-peer", "--output", str(worker), "--core-peer-output", str(core)]
+            output = StringIO()
+            with patch("sys.argv", argv), patch("getpass.getpass", side_effect=answers) as prompts, redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertEqual(prompts.call_count, len(answers))
+            self.assertTrue(all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in (worker, core)))
+            cfg = json.loads(worker.read_text())
+            fragment = json.loads(core.read_text())
+            self.assertEqual(fragment[cfg["GATEWAY_PEER"]]["key"], cfg["GATEWAY_KEY"])
+            self.assertNotIn(cfg["GATEWAY_KEY"], output.getvalue())
+            self.assertIn("Peer NOT registered", output.getvalue())
+            with patch("sys.argv", argv), patch("getpass.getpass") as prompts, redirect_stdout(StringIO()):
+                self.assertEqual(main(), 1)
+                prompts.assert_not_called()
+            self.assertEqual(json.loads(worker.read_text()), cfg)
+
     def test_exact_five_keys_and_private_file(self):
         config = self.build()
         self.assertEqual(set(config), {"GATEWAY_PEER","GATEWAY_KEY","GATEWAY_CHANNELS","CORE_GATEWAY_URL","STAGING_TESTER_IDS"})
