@@ -22,6 +22,13 @@ namespace {
     $setting = ['Channel_Report' => ''];
     $textbotlang = ['users' => ['stateus' => []]];
     $datatextbot = ['textafterpay' => '', 'textaftertext' => '', 'textmanual' => '', 'textselectlocation' => '', 'text_wgdashboard' => ''];
+    if (($argv[1] ?? '') === '--incident-recovery') {
+        $worker = WebhookQueue::processWebhookEvents($pdo, $setting, 1);
+        $repeat = WebhookQueue::processWebhookEvents($pdo, $setting, 1);
+        echo json_encode(['worker' => $worker, 'replay' => $repeat, 'notifications' => count($benchmarkMessages)],
+            JSON_THROW_ON_ERROR), PHP_EOL;
+        exit;
+    }
     $counter = static fn (): int => array_sum(array_column($pdo->query("SHOW SESSION STATUS WHERE Variable_name IN
         ('Com_select','Com_insert','Com_update','Com_delete','Com_replace')")->fetchAll(PDO::FETCH_NUM), 1));
     $sample = static function (callable $call) use ($counter): array {

@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from run import SYSTEM_SCHEMAS, mysql, prepare_config, run, schema, summary
+from rialit_incident import exercise_incident
 
 
 FIXTURE = Path(__file__).resolve().parent / "rialit-paid"
@@ -77,7 +78,7 @@ def php_server(root, log_file, env, server_args):
                 process.wait()
 
 
-def measure(repo, revision, count, backlog=False):
+def measure(repo, revision, count, backlog=False, incident_audit=None):
     if set(mysql("SHOW DATABASES").splitlines()) - SYSTEM_SCHEMAS:
         raise RuntimeError("Use a dedicated MariaDB containing only the system schemas")
 
@@ -89,8 +90,9 @@ def measure(repo, revision, count, backlog=False):
         with tarfile.open(archive, "r") as stream:
             stream.extractall(root, filter="data")
         prepare_config(root)
+        fixtures = root / "docs/recovery/benchmark/rialit-paid" if incident_audit else FIXTURE
         for file in ("worker.php", "gateway.php", "ingress-profile.php"):
-            shutil.copyfile(FIXTURE / file, root / file)
+            shutil.copyfile(fixtures / file, root / file)
         env = dict(os.environ, YASB_BENCH_SCHEMA=DATABASE, YASB_BENCH_USER="root",
                    YASB_BENCH_DB_HOST="127.0.0.1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1",
                    YASB_BENCH_INGRESS_COUNTER=str(work / "ingress-counter"))
@@ -118,6 +120,13 @@ def measure(repo, revision, count, backlog=False):
                                           "-S", f"127.0.0.1:{port}", "-t", str(root)]) as ingress_port:
                 assert_ingress_contract(ingress_port)
                 env["YASB_BENCH_INGRESS_PORT"] = str(ingress_port)
+                if incident_audit:
+                    def enqueue():
+                        payload = json.dumps({"event_id": "incident-fixture-event", "type": "payment.paid",
+                                              "data": {"id": "Fixture1", "order_id": "bench-order-1"}})
+                        assert_ingress(ingress_port, "POST", payload, (200, b"ok"))
+
+                    return exercise_incident(root, work, env, DATABASE, incident_audit, revision, enqueue)
                 try:
                     arguments = ["--backlog"] if backlog else [str(count)]
                     output = run(["php", "-d", "display_errors=stderr", "worker.php", *arguments], cwd=root, env=env)
@@ -144,10 +153,13 @@ if __name__ == "__main__":
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--backlog", action="store_true", help="exercise a full worker batch and a persistent quota block")
+    parser.add_argument("--incident-audit", type=Path, help="Exercise staged alerts and write a new JSONL audit file")
     args = parser.parse_args()
     if args.samples < 1:
         parser.error("--samples must be positive")
+    if args.backlog and args.incident_audit:
+        parser.error("--backlog and --incident-audit are separate rehearsals")
     repo = args.repo.resolve()
     revision = run(["git", "-c", f"safe.directory={repo}", "-C", str(repo), "rev-parse",
                     "--verify", "--end-of-options", args.ref + "^{commit}"]).strip()
-    print(json.dumps(measure(repo, revision, args.samples, args.backlog), indent=2))
+    print(json.dumps(measure(repo, revision, args.samples, args.backlog, args.incident_audit), indent=2))
