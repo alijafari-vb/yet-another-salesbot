@@ -27,6 +27,8 @@ $pdo = new PDO("mysql:host=$host;dbname=$database;charset=utf8mb4", $username, $
 check($pdo->query('SHOW TABLES')->fetchColumn() === false, 'Fixture database must be empty');
 $botKey = '123:' . bin2hex(random_bytes(24));
 $webhookSecret = hash('sha256', $botKey . '_faoxima_webhook_secret');
+$sellerBotKey = '124:' . bin2hex(random_bytes(24));
+$sellerWebhookSecret = bin2hex(random_bytes(32));
 $forappKey = bin2hex(random_bytes(32));
 $webSubjectKey = bin2hex(random_bytes(32));
 $vars = ['dbname' => $database, 'usernamedb' => $username, 'passworddb' => $password, 'dbhost' => $host, 'APIKEY' => $botKey,
@@ -74,18 +76,26 @@ try {
     $relayScript = <<<'PHP'
 <?php
 $method = strtolower($_GET['method'] ?? '');
+$payload = $_POST;
+if ($method === '' && preg_match('~\A/bot124:[a-f0-9]+/(sendMessage|answerCallbackQuery)\z~', $_SERVER['REQUEST_URI'], $parts)) {
+    $method = 'seller:' . strtolower($parts[1]);
+    $payload = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
+}
 if ($method === 'sendmessage' && is_file(__DIR__ . '/fail-next-send')) {
     unlink(__DIR__ . '/fail-next-send');
     http_response_code(500);
     echo '{"ok":false,"description":"Fixture failure before send"}';
     exit;
 }
-file_put_contents(__DIR__ . '/calls.jsonl', json_encode([$method, $_POST], JSON_THROW_ON_ERROR) . PHP_EOL, FILE_APPEND | LOCK_EX);
+file_put_contents(__DIR__ . '/calls.jsonl', json_encode([$method, $payload], JSON_THROW_ON_ERROR) . PHP_EOL, FILE_APPEND | LOCK_EX);
 header('Content-Type: application/json');
 echo json_encode(['ok' => true, 'result' => ['message_id' => 999, 'id' => 123, 'username' => 'PrimaryFixtureBot']]);
 PHP;
     file_put_contents("$lab/telegram/index.php", $relayScript);
-    putenv('YASB_PRIMARY_RELAY=' . server("$lab/telegram", 'telegram'));
+    $relay = server("$lab/telegram", 'telegram', router: "$lab/telegram/index.php");
+    putenv('YASB_PRIMARY_RELAY=' . $relay);
+    putenv('FAOXIMA_SELLER_BOT_FIXTURE_API=' . $relay);
+    putenv('FAOXIMA_SELLER_MINIAPP_URL=https://store-fixture.invalid/app/seller.php');
     putenv("YASB_PRIMARY_WEB_LOGIN=$webSubjectKey");
     file_put_contents("$lab/prepend.php", <<<'PHP'
 <?php
@@ -102,10 +112,14 @@ function faoxima_apply_curl_proxy(CurlHandle $handle, string $service): void {
 }
 PHP);
     $channels = ['primary' => ['sellerId' => 21, 'botToken' => $botKey, 'forappAccount' => 'primary',
+        'webhookSecret' => $webhookSecret,
         'forappKey' => $forappKey, 'paymentInstructions' => 'راهنمای پرداخت آزمایشی فروشگاه',
         'brand' => ['name' => 'فروشگاه آزمایشی', 'mark' => 'آ', 'accent' => '#155e75'],
         'offers' => ['standard' => ['target' => 'standard', 'label' => 'اشتراک ۳۰ روزه', 'finalPrice' => 89000,
             'wholesalePrice' => 54000, 'renewalPrice' => 45000, 'renewalWholesalePrice' => 28000]]]];
+    $channels['seller'] = ['sellerId' => 22, 'botToken' => $sellerBotKey, 'webhookSecret' => $sellerWebhookSecret,
+        'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
+        'offers' => $channels['primary']['offers']];
     $routes = [21 => ['standard' => ['driver' => 'rebecca', 'panelCode' => 'alpha', 'rebeccaAdminId' => 51,
         'serviceId' => 71, 'durationDays' => 30, 'dataLimitBytes' => 10737418240]]];
     putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
@@ -113,11 +127,12 @@ PHP);
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode($routes, JSON_THROW_ON_ERROR));
     $gatewayKey = random_bytes(32);
     $gatewayPeers = [
-        'stage-peer' => ['key' => bin2hex($gatewayKey), 'channels' => ['primary'], 'primaryMiniApp' => true],
+        'stage-peer' => ['key' => bin2hex($gatewayKey), 'channels' => ['primary', 'seller'], 'primaryMiniApp' => true, 'telegramUpdates' => true],
         'checkout-peer' => ['key' => bin2hex($gatewayKey), 'channels' => ['primary']],
     ];
     putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
     putenv('FAOXIMA_STAGING_PRIMARY_MINIAPP_TESTERS=["420001"]');
+    putenv('FAOXIMA_STAGING_TELEGRAM_TESTERS={"primary":["420001"],"seller":["420001"]}');
     [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
     check($code === 0, 'Install fixture failed');
     \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
@@ -184,6 +199,12 @@ PHP);
     $postUpdate = static function (array $update, int $status = 200, ?string $secret = null) use ($request, $webhookSecret): void {
         $request('/index.php', $status, $update, ['X-Telegram-Bot-Api-Secret-Token: ' . ($secret ?? $webhookSecret)]);
     };
+    $edgeUpdate = static function (array $update, int $status = 200, string $channel = 'primary', string $peer = 'stage-peer') use ($request, $gatewayKey): void {
+        $packet = json_encode(['version' => 1, 'time' => time(), 'nonce' => '12345678-0000-4000-8000-0123456789ab',
+            'kind' => 'telegram-update', 'channel' => $channel, 'data' => ['update' => json_encode($update, JSON_THROW_ON_ERROR)]], JSON_THROW_ON_ERROR);
+        $mac = hash_hmac('sha256', "yasb-gateway-v1\ncore\n$peer\n$packet", $gatewayKey);
+        $request('/api/checkout-gateway.php', $status, compact('peer', 'packet', 'mac'));
+    };
     $messages = static function () use ($lab): array {
         $rows = is_file("$lab/telegram/calls.jsonl") ? file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES) : [];
         return array_values(array_map(static fn ($row) => $row[1], array_filter(array_map(
@@ -215,10 +236,27 @@ PHP);
 
     $postUpdate($makeUpdate($id, '/shop'), 403, 'invalid');
     $postUpdate($makeUpdate($id, 'acceptrule'));
-    $postUpdate($makeUpdate($id, '/shop'));
+    $edgeUpdate($makeUpdate($id, '/shop'), 404, 'primary', 'checkout-peer');
+    $edgeUpdate($makeUpdate($id + 1, '/shop'), 403);
+    $primaryShop = $makeUpdate($id, '/shop');
+    $edgeUpdate($primaryShop);
     check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
 
     $catalog = $last();
+    $sellerMenu = $makeUpdate($id, '/menu');
+    $sellerMenu['update_id'] = $primaryShop['update_id'];
+    $edgeUpdate($sellerMenu, 200, 'seller');
+    $edgeUpdate($sellerMenu, 200, 'seller');
+    $sellerHelp = $makeUpdate($id, 'ys:fixture');
+    $sellerHelp['callback_query']['data'] = 'seller:help';
+    $edgeUpdate($sellerHelp, 200, 'seller');
+    $edgeUpdate($sellerHelp, 200, 'seller');
+    $sellerCalls = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
+        file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => str_starts_with($row[0], 'seller:')));
+    check(array_column($sellerCalls, 0) === ['seller:sendmessage', 'seller:answercallbackquery'],
+        'Seller menu and callback must each send exactly once for their bot');
+    check(($sellerCalls[0][1]['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
+        === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Seller menu must target its own storefront');
     $legacySession = static fn (int $buyer): string => $request('/api/verify.php', 200, [], [$proof($buyer)])['token'];
     $gatewayRequest = static function (string $method, array $payload, string $token, int $status, string $peer = 'stage-peer')
         use ($request, $gatewayKey): array {
@@ -245,16 +283,16 @@ PHP);
     check($sources === ['web', 'telegram'], 'Independent web account and native first touch must retain their sources after Mini App access');
     $request("$web&export=seller-funnel", 404, null, [], $browser);
     $request("$web&export=seller-cohorts", 404, null, [], $browser);
-    $postUpdate($makeUpdate($id, $button($catalog, 'q')));
+    $edgeUpdate($makeUpdate($id, $button($catalog, 'q')));
     $buyQuote = $last();
     check(str_contains($buyQuote['text'], '89,000'), 'Bot purchase price mismatch');
     $payButton = $button($buyQuote, 'p');
     $click = $makeUpdate($id, $payButton);
     touch("$lab/telegram/fail-next-send");
-    $postUpdate($click, 503);
+    $edgeUpdate($click, 503);
     check((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 1,
         'Bot API failure lost the durable invoice');
-    $postUpdate($click);
+    $edgeUpdate($click);
     $buyInvoice = $last();
     $bought = $invoice($buyInvoice);
     $num = count($messages());

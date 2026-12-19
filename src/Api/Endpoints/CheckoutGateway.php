@@ -8,6 +8,7 @@ use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Telegram\Gateway\Notices;
 use Faoxima\Telegram\Gateway\Protocol;
+use Faoxima\Telegram\Gateway\TelegramUpdate;
 use JsonException;
 use Throwable;
 
@@ -18,8 +19,9 @@ final class CheckoutGateway
         if (!in_array($_SERVER['HTTPS'] ?? '', ['1', 'on'], true) || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || $_GET !== []) {
             Response::forbidden();
         }
-        $raw = file_get_contents('php://input', false, null, 0, 32769);
-        if ($raw === false || strlen($raw) > 32768) {
+        // The Telegram payload is a JSON string inside the packet and the envelope.
+        $raw = file_get_contents('php://input', false, null, 0, 270001);
+        if ($raw === false || strlen($raw) > 270000) {
             Response::fail(413, 'Gateway body is too large');
         }
         try {
@@ -35,6 +37,14 @@ final class CheckoutGateway
                 Response::notFound();
             }
             $data = $packet['data'];
+            if ($packet['kind'] === 'telegram-update') {
+                if (!in_array($channel, ['primary', 'seller'], true)
+                    || ($peers[$envelope['peer']]['telegramUpdates'] ?? false) !== true
+                    || !isset($registration['webhookSecret'])) {
+                    Response::notFound();
+                }
+                return self::telegramUpdate($data, $channel, $registration['webhookSecret']);
+            }
             if ($packet['kind'] === 'primary-miniapp') {
                 if ($channel !== 'primary' || ($peers[$envelope['peer']]['primaryMiniApp'] ?? false) !== true) {
                     Response::notFound();
@@ -88,6 +98,30 @@ final class CheckoutGateway
             Response::fail(503, 'Gateway core unavailable');
         }
         return null;
+    }
+
+    private static function telegramUpdate(array $data, string $channel, string $secret): array
+    {
+        $testers = json_decode(getenv('FAOXIMA_STAGING_TELEGRAM_TESTERS', true) ?: 'null', true);
+        $allowed = $testers[$channel] ?? null;
+        if (!is_array($allowed) || !array_is_list($allowed) || $allowed === []
+            || array_filter($allowed, static fn ($id) => !is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id)) !== []) {
+            Response::notFound();
+        }
+        $raw = $data['update'] ?? null;
+        if (count($data) !== 1 || !is_string($raw) || strlen($raw) > 65536) {
+            Response::badRequest('Invalid Telegram update');
+        }
+        $update = json_decode($raw, true, 24, JSON_THROW_ON_ERROR);
+        if (!is_array($update) || !is_int($update['update_id'] ?? null) || $update['update_id'] <= 0
+            || $update['update_id'] > 9007199254740991) {
+            Response::badRequest('Invalid Telegram update ID');
+        }
+        $sender = TelegramUpdate::privateSender($update);
+        if ($sender === null || !in_array((string) $sender, $allowed, true)) {
+            Response::forbidden();
+        }
+        return ['channel' => $channel, 'update' => $update, 'secret' => $secret];
     }
 
     private static function primaryMiniApp(array $data): array

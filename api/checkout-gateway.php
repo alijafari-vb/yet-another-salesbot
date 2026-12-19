@@ -16,7 +16,7 @@ if (!$peers || !$channels) {
     Response::notFound();
 }
 
-$miniAppRequest = CheckoutGateway::run($peers, $channels, static function (): PDO {
+$gatewayRequest = CheckoutGateway::run($peers, $channels, static function (): PDO {
     define('FAOXIMA_LAZY_MYSQLI', true);
     require __DIR__ . '/../config.php';
     if (!$pdo instanceof PDO) {
@@ -25,14 +25,28 @@ $miniAppRequest = CheckoutGateway::run($peers, $channels, static function (): PD
     return $pdo;
 });
 
-if ($miniAppRequest !== null) {
+if (isset($gatewayRequest['update'])) {
+    http_response_code(200);
+    $gatewayTelegramUpdate = $gatewayRequest['update'];
+    // Both handlers still enforce their native credential. This value comes from core configuration.
+    $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] = $gatewayRequest['secret'];
+    if ($gatewayRequest['channel'] === 'primary') {
+        require __DIR__ . '/../index.php';
+    } else {
+        $_GET = ['channel' => $gatewayRequest['channel']];
+        require __DIR__ . '/seller-bot.php';
+    }
+    return;
+}
+
+if ($gatewayRequest !== null) {
     try {
         define('FAOXIMA_SKIP_BOTAPI_ROUTER', true);
         require_once __DIR__ . '/../src/Api/Runtime/bootstrap.php';
-        $_SERVER['REQUEST_METHOD'] = $miniAppRequest['method'];
-        $payload = Input::sanitise($miniAppRequest['payload']);
+        $_SERVER['REQUEST_METHOD'] = $gatewayRequest['method'];
+        $payload = Input::sanitise($gatewayRequest['payload']);
         MiniApp::dispatch($payload, static fn (string $action): array => MiniApp::rx_miniapp_user(
-            $action, $miniAppRequest['token'], $miniAppRequest['allowed']
+            $action, $gatewayRequest['token'], $gatewayRequest['allowed']
         ));
     } catch (Throwable $error) {
         error_log('[primary-miniapp-gateway] ' . $error::class);

@@ -33,4 +33,49 @@ const rejected = await edge(new Request('https://fixture.invalid/api/checkout-dr
 }));
 assert.equal(rejected.status, 400);
 assert.equal(exchanges.length, 1);
-console.log('Gateway envelope, fixed checkout routes, and independent checkout passed.');
+
+const testerId = 420001;
+const sender = { id: testerId, is_bot: false };
+const chat = { id: testerId, type: 'private' };
+const callback = { update_id: 7, callback_query: { id: '32', data: 'seller:help', from: sender, message: { chat } } };
+const message = { update_id: 7, message: { from: sender, chat, text: '/shop' } };
+let upstream = 200;
+const telegramEdge = createEdge({
+    peer,
+    channels: { primary: { webhookSecret: 'primary-fixture' }, seller: { webhookSecret: 'seller-fixture' } },
+    enableTelegramUpdates: true,
+    allowTester: (_, id) => id === testerId,
+    callCore: async envelope => {
+        exchanges.push(await open(peer, 'core', envelope));
+        return new Response('private core response', { status: upstream });
+    },
+});
+const hook = (channel, secret, update) => telegramEdge(new Request('https://fixture.invalid/webhook?channel=' + channel, {
+    method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': secret },
+    body: JSON.stringify(update),
+}));
+assert.equal((await hook('primary', 'seller-fixture', message)).status, 401);
+assert.equal((await hook('primary', 'primary-fixture', { ...message, update_id: '7' })).status, 400);
+assert.equal((await hook('primary', 'primary-fixture', {
+    ...message, message: { ...message.message, from: { ...sender, id: testerId + 1 }, chat: { ...chat, id: testerId + 1 } },
+})).status, 200);
+assert.equal((await hook('primary', 'primary-fixture', { ...message, callback_query: callback.callback_query })).status, 200);
+assert.equal(exchanges.length, 1);
+for (const [channel, update] of [['primary', message], ['seller', callback]]) {
+    const delivered = await hook(channel, channel + '-fixture', update);
+    assert.equal(delivered.status, 200);
+    assert.equal(delivered.headers.get('X-YASB-Telegram-Ingress'), 'core');
+    assert.deepEqual(await delivered.json(), { status: true, obj: {} });
+    const last = exchanges.at(-1);
+    assert.equal(last.kind, 'telegram-update');
+    assert.equal(last.channel, channel);
+    assert.deepEqual(JSON.parse(last.data.update), update);
+}
+upstream = 503;
+assert.equal((await hook('seller', 'seller-fixture', callback)).status, 503);
+upstream = 302;
+assert.equal((await hook('seller', 'seller-fixture', callback)).status, 503);
+assert.equal((await hook('primary', 'primary-fixture', {
+    ...message, message: { ...message.message, text: 'ا'.repeat(32768) },
+})).status, 400);
+console.log('Gateway envelope, fixed checkout routes, Telegram message/callback, channel isolation, and retry passed.');

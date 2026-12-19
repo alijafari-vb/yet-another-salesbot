@@ -3742,13 +3742,16 @@ if (defined('FAOXIMA_SKIP_BOTAPI_ROUTER') && FAOXIMA_SKIP_BOTAPI_ROUTER) {
 }
 
 
-$rx_raw_body = @file_get_contents('php://input');
-if (!is_string($rx_raw_body) || $rx_raw_body === '') {
-    return;
+if (isset($gatewayTelegramUpdate)) {
+    $rx_update_probe = $gatewayTelegramUpdate;
+} else {
+    $rx_raw_body = @file_get_contents('php://input');
+    if (!is_string($rx_raw_body) || $rx_raw_body === '') {
+        return;
+    }
+    $rx_update_probe = json_decode($rx_raw_body, true);
 }
 
-
-$rx_update_probe = json_decode($rx_raw_body, true);
 if (!is_array($rx_update_probe)) {
     return;
 }
@@ -3782,8 +3785,9 @@ if (!\Faoxima\Telegram\Context\UpdateContext::isNumericId($from_id)) {
     exit;
 }
 $from_id = (int) $from_id;
-if (!defined('RX_DEFER_UPDATE_DEDUPE') || !RX_DEFER_UPDATE_DEDUPE
-    || !\Faoxima\Telegram\Runtime\PrimaryCheckout::ownsUpdate($update)) {
+// The Worker acknowledges an update only after the native handler and receipt are done.
+if (!isset($gatewayTelegramUpdate) && (!defined('RX_DEFER_UPDATE_DEDUPE') || !RX_DEFER_UPDATE_DEDUPE
+    || !\Faoxima\Telegram\Runtime\PrimaryCheckout::ownsUpdate($update))) {
     rx_releaseWebhookConnection();
 }
 if (method_exists(\Faoxima\Cron\Health\CronHealth::class, 'rx_cron_health_webhook_tick')) {
