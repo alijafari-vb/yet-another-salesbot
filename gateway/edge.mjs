@@ -41,8 +41,54 @@ function telegramUserId(proof) {
     try { return JSON.parse(users[0])?.id; } catch { return null; }
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester }) {
-    const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data));
+const primaryMiniAppActions = new Map([
+    ['countries', 'GET'],
+    ['categories', 'GET'],
+    ['time_ranges', 'GET'],
+    ['services', 'GET'],
+    ['custom_price', 'GET'],
+    ['service_renew_options', 'GET'],
+    ['service_renew_preview', 'POST'],
+    ['purchase', 'POST'],
+    ['service_renew_confirm', 'POST'],
+]);
+
+async function primaryMiniApp(request, url, call) {
+    const action = url.searchParams.get('actions');
+    if (primaryMiniAppActions.get(action) !== request.method) return reply(404);
+    const token = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/i)?.[1];
+    if (!token || !/^[0-9a-f]{64}$/.test(token)) return reply(401);
+    const query = Object.fromEntries(url.searchParams);
+    if (url.search.length > 2048 || Object.keys(query).length !== url.searchParams.size) return reply(400);
+
+    let payload = query;
+    if (request.method === 'POST') {
+        if (url.searchParams.size !== 1 || request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
+            return reply(400);
+        }
+        try { payload = await readJson(request, 4096); } catch { return reply(400); }
+        if (payload.actions !== action) return reply(400);
+        if (['purchase', 'service_renew_confirm'].includes(action) && (typeof payload.operation_id !== 'string'
+            || !/^[A-Za-z0-9_-]{16,64}$/.test(payload.operation_id))) return reply(400);
+    }
+
+    try {
+        return coreResponse(await call('primary-miniapp', 'primary', { method: request.method, payload, token }));
+    } catch {
+        return reply(503);
+    }
+}
+
+function coreResponse(result) {
+    if (result.status >= 300 && result.status < 400) return reply(502);
+    const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+    const version = result.headers.get('X-YASB-Checkout-Version');
+    if (version === '1') headers['X-YASB-Checkout-Version'] = version;
+    return new Response(result.body, { status: result.status, headers });
+}
+
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false }) {
+    const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
         let request;
@@ -69,6 +115,9 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester }) {
 
     return async request => {
         const url = new URL(request.url);
+        if (enablePrimaryMiniApp && url.pathname === '/api/miniapp.php') {
+            return primaryMiniApp(request, url, call);
+        }
         if (url.pathname === '/notify' && request.method === 'POST' && !url.search) {
             let envelope;
             try { envelope = await readJson(request); } catch { return reply(400); }
@@ -99,12 +148,7 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester }) {
             return reply(400);
         }
         try {
-            const result = await call(kind, channel, payload);
-            if (result.status >= 300 && result.status < 400) return reply(502);
-            const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
-            const version = result.headers.get('X-YASB-Checkout-Version');
-            if (version === '1') headers['X-YASB-Checkout-Version'] = version;
-            return new Response(result.body, { status: result.status, headers });
+            return coreResponse(await call(kind, channel, payload));
         } catch {
             return reply(503);
         }

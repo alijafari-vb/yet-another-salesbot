@@ -81,7 +81,7 @@ final class Input
     }
 
 
-    private static function sanitise($data)
+    public static function sanitise($data)
     {
         if (is_array($data)) {
             $out = [];

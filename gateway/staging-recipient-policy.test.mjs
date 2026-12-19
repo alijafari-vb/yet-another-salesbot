@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stagingRecipientPolicy, stagingTesterPolicy } from './staging-recipient-policy.mjs';
+import { open } from './protocol.mjs';
+import normalWorker from './worker.mjs';
 import worker from './worker.staging.mjs';
 
 const env = {
@@ -69,4 +71,44 @@ test('the staging worker gates both channels and forwards only to the authentica
             [env.CORE_GATEWAY_URL, 'POST', 'Basic ' + btoa(`${env.GATEWAY_PEER}:${env.CORE_GATEWAY_PASSWORD}`), 'manual'],
         ]);
     }
+});
+
+test('the staging Worker forwards only approved primary Mini App operations', async t => {
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        const packet = await open({ name: env.GATEWAY_PEER, key: env.GATEWAY_KEY }, 'core', JSON.parse(options.body));
+        calls.push({ address: url.href, packet, headers: options.headers });
+        return Response.json({ status: true, obj: ['existing checkout response'] }, {
+            headers: { 'Set-Cookie': 'upstream=discard' },
+        });
+    });
+    const token = 'a'.repeat(64);
+    const buy = '/api/miniapp.php?actions=purchase';
+    const request = (path, body, bearer = token) => new Request('https://edge.fixture.invalid' + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json', Cookie: 'stage=private' },
+        body: JSON.stringify(body),
+    });
+    const operation_id = 'checkout_fixture_123';
+    const purchase = { actions: 'purchase', operation_id, custom_service: { traffic_gb: 10, time_days: 30 } };
+    const renew = { actions: 'service_renew_confirm', operation_id, username: 'fixture', order_id: '1234' };
+    assert.equal((await worker.fetch(request(buy, purchase, 'invalid'), env)).status, 401);
+    assert.equal((await worker.fetch(request(buy, { ...purchase, operation_id: '' }), env)).status, 400);
+    assert.equal((await worker.fetch(request(buy, renew), env)).status, 400);
+    assert.equal((await worker.fetch(request(buy + '&actions=purchase', purchase), env)).status, 400);
+    assert.equal((await worker.fetch(request('/api/miniapp.php?actions=payment_init', purchase), env)).status, 404);
+    assert.equal((await normalWorker.fetch(request(buy, purchase), env)).status, 404);
+    assert.equal(calls.length, 0);
+
+    const result = await worker.fetch(request(buy, purchase), env);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.equal(result.headers.get('set-cookie'), null);
+    assert.deepEqual(await result.json(), { status: true, obj: ['existing checkout response'] });
+    assert.equal((await worker.fetch(request('/api/miniapp.php?actions=service_renew_confirm', renew), env)).status, 200);
+    assert.deepEqual(calls.map(({ address, packet, headers }) => [
+        address, packet.kind, packet.channel, packet.data, Object.keys(headers).sort(),
+    ]), [purchase, renew].map(payload => [
+        env.CORE_GATEWAY_URL, 'primary-miniapp', 'primary', { method: 'POST', payload, token }, ['Authorization', 'Content-Type'],
+    ]));
 });

@@ -75,7 +75,7 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
             $volume = $product['Volume_constraint'];
             $days = $product['Service_time'];
             $product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($product, $panel, $agent);
-            $rewardBase = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($product['price_product'], $panel, 'product');
+            $rewardBase = (float) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($product['price_product'], $panel, 'product');
             if ($discountCode !== '') {
                 $discount = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(
                     \Faoxima\Api\Runtime\Db::pdo(), $discountCode, 'extend', (string) $product['code_product'],
@@ -84,13 +84,17 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
                 if (empty($discount['ok'])) {
                     \Faoxima\Api\Runtime\Response::fail(422, (string) ($discount['reason'] ?? 'کد تخفیف نامعتبر است.'));
                 }
-                $rewardBase = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(
+                $rewardBase = (float) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(
                     \Faoxima\Orders\Discounts\DiscountRules::applyToPrice($discount['row'], $rewardBase), $panel, 'product'
                 );
             }
-            $priceBeforeReward = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount((int) round(
-                \Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount($rewardBase, (int) ($this->user['pricediscount'] ?? 0))
-            ), $panel, 'product');
+            $discountedPrice = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyUserDiscount(
+                $rewardBase,
+                (int) ($this->user['pricediscount'] ?? 0)
+            );
+            $priceBeforeReward = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(
+                (int) round($discountedPrice), $panel, 'product'
+            );
         }
         $reward = \Faoxima\Cashback\RenewalReward::amount(\Faoxima\Api\Runtime\Db::pdo(), $this->user, $rewardBase, $priceBeforeReward);
 
