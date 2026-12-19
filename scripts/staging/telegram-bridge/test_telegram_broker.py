@@ -45,4 +45,17 @@ class BrokerTest(TestCase):
         for path,body in [('/bot'+B.token+'/sendMessage',b'{"chat_id":91,"text":"hello"}'),('/bot'+A.alias+'/sendMessage',b'{"chat_id":92,"text":"hello"}'),('/bot'+A.alias+'/setWebhook',b'{}'),('/bot'+A.alias+'/sendMessage?x=1',b'{"chat_id":91,"text":"hello"}')]:
             with self.assertRaises(g.Denied): self.broker.outbound(path,'application/json',body)
         self.assertEqual(len(self.provider.calls),n)
+    def test_role_observation_preserves_aggregate_and_independent_delivery(self):
+        aggregate=[]; scoped=[]
+        self.broker.observe=aggregate.append
+        self.broker.observe_role=lambda role,event: scoped.append((role,event))
+        self.verify()
+        for identity in (A,B):
+            self.provider.updates=[{**message(),'update_id':5}]
+            self.assertEqual(self.broker.poll_once(identity.alias,0),1)
+            self.broker.outbound('/bot'+identity.alias+'/sendMessage','application/json',b'{"chat_id":91,"text":"hello"}')
+        events=['UPDATE_ACCEPTED','APP_DELIVERY_OK','OUTBOUND_MESSAGE_OK']
+        self.assertEqual(aggregate, events*2)
+        self.assertEqual(scoped,[(role,event) for role in ('primary','seller') for event in events])
+
 if __name__=='__main__': main()
