@@ -92,9 +92,15 @@ function miniAppUrl(origin, channel, proof) {
 
     const upstreams = new Map();
     let unavailableAsset = false;
+    let requireAssetCookie = false;
     const gateway = https.createServer({ key: fs.readFileSync(path.join(lab, 'key.pem')), cert: fs.readFileSync(path.join(lab, 'cert.pem')) }, (req, res) => {
         const upstream = upstreams.get(req.headers.host);
         if (!upstream) return res.writeHead(421).end();
+        if (requireAssetCookie && ['/app/assets/css/seller-store.css?', '/app/storefront-manifest.php?']
+            .some(prefix => req.url.startsWith(prefix))
+            && !req.headers.cookie?.split('; ').includes('fixture_asset_gate=allowed')) {
+            return res.writeHead(303, { Location: '/fixture-gate-login' }).end();
+        }
         if (unavailableAsset && req.url.startsWith('/app/assets/css/seller-store.css?')) return res.writeHead(503).end();
         const upstreamRequest = http.request(upstream + req.url, { method: req.method, headers: req.headers }, response => {
             res.writeHead(response.statusCode, response.headers);
@@ -636,6 +642,25 @@ function miniAppUrl(origin, channel, proof) {
             }
         }
         await alphaTab.close();
+        const gatedContext = await browser.newContext({ ignoreHTTPSErrors: true });
+        try {
+            requireAssetCookie = true;
+            const denied = await gatedContext.request.get(origin + '/app/assets/css/seller-store.css?v=gate', { maxRedirects: 0 });
+            assert.equal(denied.status(), 303);
+            await gatedContext.addCookies([{ name: 'fixture_asset_gate', value: 'allowed', url: origin, secure: true, httpOnly: true }]);
+            const gatedPage = await gatedContext.newPage();
+            assert.equal((await gatedPage.goto(`${origin}/app/storefront.php?channel=alpha`)).status(), 200);
+            await gatedPage.waitForFunction(() => !!navigator.serviceWorker.controller);
+            const devtools = await gatedContext.newCDPSession(gatedPage);
+            const manifest = await devtools.send('Page.getAppManifest');
+            assert.deepEqual(manifest.errors, []);
+            assert.equal(JSON.parse(manifest.data).name, shops.alpha.brand.name);
+            await devtools.detach();
+        } finally {
+            requireAssetCookie = false;
+            await gatedContext.close();
+        }
+        console.log('Storefront PWA: worker activates and Chromium parses the manifest behind a same-origin cookie gate.');
         await exerciseStorefrontPwa({
             browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
             setAssetUnavailable: value => { unavailableAsset = value; },

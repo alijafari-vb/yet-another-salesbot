@@ -35,7 +35,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <meta name="theme-color" content="#1b1b1d">
     <title>فروشگاه اشتراک</title>
     <?php if ($web): ?>
-    <link rel="manifest" href="./storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
+    <link rel="manifest" crossorigin="use-credentials" href="./storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
     <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
     <?php endif; ?>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
