@@ -662,6 +662,8 @@ try {
     ];
     $orders = exerciseCheckoutFunnel($pdo, $request, $pay, $deliverFunnel, $shops);
     exerciseCheckoutCohorts($pdo, $request, $pay, $deliverFunnel, $creditCommand, $shops, $orders);
+    require __DIR__ . '/fixtures/checkout-campaign.php';
+    exerciseCheckoutCampaign($pdo, $request, $pay, $deliverFunnel, $shops, $fixture, $root, $channels);
     echo "Seller credit HTTP and CLI: scoped reports, trusted wholesale terms, suspension, delivery, idempotent repayment and period close passed.\n";
 } finally {
     foreach ([$provider, $server] as $process) {

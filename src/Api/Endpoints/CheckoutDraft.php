@@ -12,6 +12,7 @@ use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
+use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
@@ -64,6 +65,14 @@ final class CheckoutDraft
             $customerId = $webCustomer === null
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel);
+
+            if (array_key_exists('preference', $_GET)) {
+                if ($webCustomer !== null || $gatewayChannel !== null || $_GET['preference'] !== 'campaign' || count($_GET) !== 2) {
+                    Response::notFound();
+                }
+                self::campaignPreference($method, $connect, $sellerId, strstr($channel['botToken'], ':', true), (int) $customerId);
+                return;
+            }
 
             if ($method === 'GET') {
                 if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
@@ -151,6 +160,25 @@ final class CheckoutDraft
         } catch (Throwable $error) {
             error_log('[checkout-draft] ' . $error::class . ' ' . $error->getCode());
             Response::fail(503, 'Checkout drafts unavailable');
+        }
+    }
+
+    private static function campaignPreference(string $method, callable $connect, int $seller, string $bot, int $chat): void
+    {
+        if ($method === 'GET') {
+            Response::ok(SellerCampaigns::preference($connect(), $seller, $bot, $chat));
+            return;
+        }
+        $payload = self::decodePayload(self::readPostBody());
+        $subscribe = $payload['subscribed'] ?? null;
+        $revision = $payload['revision'] ?? null;
+        if (count($payload) !== 2 || !is_bool($subscribe) || !is_int($revision) || $revision < 0) {
+            Response::badRequest('A subscription choice and preference revision are required');
+        }
+        try {
+            Response::ok(SellerCampaigns::setPreference($connect(), $seller, $bot, $chat, $subscribe, $revision));
+        } catch (DomainException) {
+            Response::fail(409, 'Read the latest campaign preference before changing it');
         }
     }
 

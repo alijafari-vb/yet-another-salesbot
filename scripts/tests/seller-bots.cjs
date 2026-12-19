@@ -319,6 +319,19 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
         await page.getByRole('button', { name: 'سفارش‌های من' }).click();
         await expect(page.getByText(invoiceIds[0], { exact: true })).toBeVisible();
+
+        const campaignScreen = name => launchUrl(`${origin}/app/seller.php?channel=${name}&section=campaigns`, initData(channels[name].botToken));
+        await page.goto(campaignScreen('alpha'));
+        await expect(page.getByRole('heading', { name: 'پیام‌های فروشگاه' })).toBeVisible();
+        await page.getByRole('button', { name: 'عضویت در پیام‌ها', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'لغو دریافت پیام‌ها', exact: true })).toBeVisible();
+        await page.goto(campaignScreen('beta'));
+        await expect(page.getByRole('button', { name: 'عضویت در پیام‌ها', exact: true })).toBeVisible();
+        await page.goto(campaignScreen('alpha'));
+        await page.getByRole('button', { name: 'لغو دریافت پیام‌ها', exact: true }).click();
+        await expect(page.getByText('دریافت پیام‌های تبلیغاتی غیرفعال است.', { exact: true })).toBeVisible();
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'عضویت در پیام‌ها', exact: true })).toBeVisible();
         await expect(page.getByText(invoiceIds[1], { exact: true })).toHaveCount(0);
 
         const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
@@ -389,7 +402,7 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toHaveCount(0);
         assert.deepEqual(pageErrors, []);
-        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms and two Rebecca-owned deliveries and scoped refunds passed.');
+        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms, two Rebecca-owned deliveries, scoped refunds and campaign consent passed.');
     } finally {
         await browser?.close();
         for (const child of [server, provider]) {

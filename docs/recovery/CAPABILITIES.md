@@ -33,7 +33,7 @@
 | D01 | دسته مشتری و گروه قیمت | تحلیل گروهی و cohort؛ DSL/opt-out نامعلوم | Shop `engagement.py` | بهبود 2.5. preview، رضایت و فیلتر tenant. |
 | D02 | اعلان expiry و cron | `PurchaseRetentionReport` گزارش؛ مدل churn اثبات نشده | Shop `churn_prediction.py` | تعویق 2.5. backtest، توضیح وزن و سنجه false positive. |
 | D03 | تخفیف ثابت، referral و گروه | پیشنهاد رفتاری اثبات نشده | Shop `campaign_ai.py` | تعویق 2.5. cohort کنترل و حداقل سود. |
-| D04 | broadcast و cron reminder | report/notification موجود؛ orchestration رضایت‌محور کامل مجهول | Shop `admin_campaign.py` | بهبود 2.5. preview و dedupe، بودجه، TTL و لغو. |
+| D04 | broadcast و cron reminder | report/notification موجود؛ orchestration رضایت‌محور کامل مجهول | Shop `admin_campaign.py` | کمپین زمان‌بندی‌شده با پیش‌نمایش، سقف مخاطبان، گروه کنترل، رضایت و لغو عضویت برای دو فروشنده در Cloud پاس شد. [قرارداد و آزمون کمپین](SELLER-CAMPAIGN-FA.md) |
 | D05 | گزارش فروش/آمار | `exp-016`، `exp-032/034/037` cohort/recency/repeat/retention | Shop گزارش، Amo order states | شمارش رخداد، مخرج ثابت قیف، گروه‌های ماهانه، نرخ خرید یا تمدید دوباره و وصول خالص پس از استرداد برای دو فروشنده در Cloud تطبیق یافتند. [گزارش و آزمون](CHECKOUT-FUNNEL-FA.md#گروه‌های-ماهانه-و-وصول-خالص) |
 | D06 | تیکت و reactions | جریان rating مستقل مجهول | Amo store review و Shop ticket | بهبود 2.5. یک دعوت/پاسخ، retention و حریم داده. |
 | D07 | تخفیف، کد و رزرو تمدید | `PurchasePriceStages` و مسیرهای discount؛ سیاست برابری کامل نامعلوم | Shop `renewal_rules.py`؛ Amo discounts | بهبود 2.4. رزرو اتمیک برای نخستین خرید و اثر درست تجمیع مدت. |

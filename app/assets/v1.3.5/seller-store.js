@@ -84,6 +84,17 @@ async function identityRequest(action, input = {}) {
     return (await response.json()).obj;
 }
 
+async function campaignPreferences(choice) {
+    const preference = await request({ preference: 'campaign' }, choice);
+    select('campaigns');
+    const label = preference.subscribed ? 'لغو دریافت پیام‌ها' : 'عضویت در پیام‌ها';
+    const status = preference.subscribed ? 'دریافت پیام‌های تبلیغاتی فعال است.' : 'دریافت پیام‌های تبلیغاتی غیرفعال است.';
+    content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>پیام‌های فروشگاه</h2>
+        <p>${status}</p><button type="button" class="btn btn-secondary" data-campaign-choice="${!preference.subscribed}"
+        data-campaign-revision="${Number(preference.revision)}">${label}</button></div></article>`;
+    if (choice) signal('تنظیم دریافت پیام‌ها ذخیره شد.');
+}
+
 function identityCard(body) {
     content.innerHTML = `<article class="card seller-order seller-identity"><div class="card-body">
         <h2>پیوند حساب وب و تلگرام</h2>${body}</div></article>`;
@@ -256,7 +267,8 @@ async function checkout({ offer, finalPrice }, renewalOf) {
 shell.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button || busy || button.type === 'submit') return;
-    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction } = button.dataset;
+    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
+        campaignChoice, campaignRevision } = button.dataset;
     if (retry !== undefined) return boot();
     signal();
     lock(true);
@@ -280,6 +292,8 @@ shell.addEventListener('click', async event => {
         } else if (section === 'shop') shop();
         else if (section === 'orders' || after) await orders(after);
         else if (section === 'identity') await identity();
+        else if (section === 'campaigns') await campaignPreferences();
+        else if (campaignChoice !== undefined) await campaignPreferences({ subscribed: campaignChoice === 'true', revision: Number(campaignRevision) });
         else if (offer !== undefined) await checkout(offers[Number(offer)]);
         else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
@@ -296,7 +310,9 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined;
     } catch (error) {
-        if (linkAction || section === 'identity') {
+        if (campaignChoice !== undefined || section === 'campaigns') {
+            signal('تنظیم پیام‌ها ذخیره نشد. دوباره بخش پیام‌های فروشگاه را باز کنید.');
+        } else if (linkAction || section === 'identity') {
             signal(linkAction === 'redeem'
                 ? 'پیوند کامل نشد. تأیید تلگرام را بررسی کنید یا یک درخواست تازه بسازید.'
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
@@ -338,7 +354,14 @@ async function boot() {
         document.title = brand.name;
         brandHeader.hidden = false;
         nav.hidden = false;
-        if (identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_')) {
+        if (!web && new URLSearchParams(location.search).get('section') === 'campaigns') {
+            try {
+                await campaignPreferences();
+            } catch (_) {
+                select('campaigns');
+                content.innerHTML = '<h2>پیام‌های فروشگاه</h2><p>تنظیم پیام‌ها در دسترس نیست.</p>';
+            }
+        } else if (identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_')) {
             try {
                 await identity();
             } catch (_) {
