@@ -51,19 +51,28 @@ final class SellerBot
             $link = self::miniAppLink($appUrl, $name);
             $update = $gatewayUpdate ?? self::readUpdate();
             $callback = $update['callback_query'] ?? null;
-            $message = $update['message'] ?? $callback['message'] ?? [];
+            $message = $callback === null ? ($update['message'] ?? []) : ($callback['message'] ?? []);
             $chat = $message['chat'] ?? [];
             $chatId = $chat['id'] ?? null;
+            $sender = ($callback ?? $message)['from']['id'] ?? null;
             $text = $message['text'] ?? null;
             $callbackId = $callback['id'] ?? null;
-            $help = ($callback['data'] ?? null) === 'seller:help' && is_string($callbackId)
-                && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $validCallback = is_string($callbackId) && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $help = $validCallback && ($callback['data'] ?? null) === 'seller:help';
             $command = $callback === null && is_string($text)
                 && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders))\z/', $text, $match)
                 ? ($match[2] ?? $match[1]) : null;
-            if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0
-                || ($callback['from']['id'] ?? $message['from']['id'] ?? null) !== $chatId || (!$help && $command === null)) {
+            $action = match ($command) {
+                'shop' => ['c', '0'],
+                'orders' => ['s', '0'],
+                default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
+            };
+            if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
+                || (!$help && $command === null && $action === null)) {
                 Response::ok();
+            }
+            if ($action !== null && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
+                Response::notFound();
             }
             $botId = strstr($channel['botToken'], ':', true);
             $updateId = $update['update_id'];
@@ -73,40 +82,69 @@ final class SellerBot
             if ($claim->rowCount() !== 1) {
                 Response::ok();
             }
-            $method = $help ? 'answerCallbackQuery' : 'sendMessage';
-            $client = new CurlRequest($apiOrigin . '/bot' . $channel['botToken'] . '/' . $method);
-            $client->redactUrl();
-            $client->requireTlsVerification();
-            $client->setTimeout(6);
-            $client->setHeaders(['Content-Type: application/json']);
-            $payload = $help ? ['callback_query_id' => $callbackId, 'text' => 'خرید را از فروشگاه و وضعیت اشتراک را از سفارش‌های من دنبال کنید.'] : [
-                'chat_id' => $chatId,
-                'text' => match ($command) {
-                    'start' => 'به ' . $brand['name'] . ' خوش آمدید.' . "\n" . 'اشتراک‌ها و سفارش‌هایتان را در فروشگاه ببینید.',
-                    'orders' => 'سفارش‌های ' . $brand['name'] . ' را از اینجا ببینید.',
-                    default => 'فروشگاه ' . $brand['name'],
-                },
-                'reply_markup' => ['inline_keyboard' => [
-                    [['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],
-                        ['text' => 'سفارش‌های من', 'web_app' => ['url' => $link . '&section=orders']]],
-                    [['text' => 'راهنما', 'callback_data' => 'seller:help']],
-                ]],
-            ];
-            $result = $client->post(json_encode($payload, JSON_THROW_ON_ERROR));
-            $reply = json_decode((string) ($result['body'] ?? ''), true);
+            try {
+                [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action, $help ? $callbackId : null);
+            } catch (Throwable $error) {
+                // No call to Telegram has started. Checkout retries reuse the same draft or invoice.
+                self::release($pdo, $botId, $updateId);
+                throw $error;
+            }
+            [$reply, $status] = self::send($apiOrigin, $channel['botToken'], $method, $payload);
             if (($reply['ok'] ?? null) !== true) {
-                if (($reply['ok'] ?? null) === false && ($result['status'] ?? 0) === 429) {
-                    $pdo->prepare('DELETE FROM seller_bot_updates WHERE bot_id = ? AND update_id = ?')->execute([$botId, $updateId]);
+                if (($reply['ok'] ?? null) === false && $status === 429) {
+                    self::release($pdo, $botId, $updateId);
                     Response::fail(503, 'Telegram rate limited the send');
                 }
                 // A missing response cannot establish delivery. Keep the claim to avoid a second message.
                 error_log('[seller-bot] outbound message was not confirmed');
+            } elseif ($validCallback && !$help) {
+                self::send($apiOrigin, $channel['botToken'], 'answerCallbackQuery', ['callback_query_id' => $callbackId]);
             }
             Response::ok();
         } catch (Throwable $error) {
             error_log('[seller-bot] ' . $error::class . ' ' . $error->getCode());
             Response::fail(503, 'Seller bot temporarily unavailable');
         }
+    }
+
+    private static function reply(
+        PDO $pdo, array $channel, string $brand, string $link, int $chatId, int $updateId, ?array $action, ?string $helpId
+    ): array {
+        if ($helpId !== null) {
+            return ['answerCallbackQuery', ['callback_query_id' => $helpId,
+                'text' => 'پلن‌ها و سفارش‌ها در همین گفت‌وگو و مینی‌اپ در دسترس‌اند.']];
+        }
+        if ($action !== null) {
+            [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId);
+        } else {
+            $text = 'به ' . $brand . ' خوش آمدید.';
+            $buttons = [
+                [['text' => 'خرید اشتراک', 'callback_data' => 'ys:c:0'], ['text' => 'پیگیری سفارش', 'callback_data' => 'ys:s:0']],
+                [['text' => 'راهنما', 'callback_data' => 'seller:help']],
+            ];
+        }
+        array_unshift($buttons, [
+            ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],
+            ['text' => 'سفارش‌های من', 'web_app' => ['url' => $link . '&section=orders']],
+        ]);
+        return ['sendMessage', ['chat_id' => $chatId, 'text' => $text,
+            'reply_markup' => ['inline_keyboard' => $buttons]]];
+    }
+
+    private static function release(PDO $pdo, string $botId, int $updateId): void
+    {
+        $pdo->prepare('DELETE FROM seller_bot_updates WHERE bot_id = ? AND update_id = ?')->execute([$botId, $updateId]);
+    }
+
+    private static function send(string $origin, string $token, string $method, array $payload): array
+    {
+        $client = new CurlRequest($origin . '/bot' . $token . '/' . $method);
+        $client->redactUrl();
+        $client->requireTlsVerification();
+        $client->setTimeout(6);
+        $client->setHeaders(['Content-Type: application/json']);
+        $result = $client->post(json_encode($payload, JSON_THROW_ON_ERROR));
+        return [json_decode((string) ($result['body'] ?? ''), true), $result['status'] ?? 0];
     }
 
     private static function miniAppLink(string $url, string $channel): string

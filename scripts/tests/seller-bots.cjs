@@ -36,12 +36,22 @@ const boughtRoutes = {
         'beta-plus': { driver: 'rebecca', panelCode: 'beta', rebeccaAdminId: 52, serviceId: 72, durationDays: 90, dataLimitBytes: 42949672960 } },
 };
 const sent = [];
+const acknowledgements = [];
+let rateLimitedChannel = null;
 const mockBotApi = http.createServer(async (request, response) => {
-    const channel = Object.keys(channels).find(key => request.url === `/bot${channels[key].botToken}/sendMessage`);
-    if (!channel || request.method !== 'POST') return response.writeHead(404).end();
+    const channel = Object.keys(channels).find(key => request.url.startsWith(`/bot${channels[key].botToken}/`));
+    const method = request.url.split('/').at(-1);
+    if (!channel || request.method !== 'POST' || !['sendMessage', 'answerCallbackQuery'].includes(method)) {
+        return response.writeHead(404).end();
+    }
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
-    sent.push({ channel, message: JSON.parse(Buffer.concat(chunks).toString()) });
+    const message = JSON.parse(Buffer.concat(chunks).toString());
+    if (method === 'sendMessage' && rateLimitedChannel === channel) {
+        rateLimitedChannel = null;
+        return response.writeHead(429, { 'Content-Type': 'application/json' }).end('{"ok":false,"error_code":429}');
+    }
+    (method === 'sendMessage' ? sent : acknowledgements).push({ channel, message });
     response.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true,"result":{"message_id":17}}');
 });
 
@@ -417,7 +427,57 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: 'فروشگاه در دسترس نیست' })).toBeVisible();
         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toHaveCount(0);
         assert.deepEqual(pageErrors, []);
-        console.log('Two seller shops and Forapp accounts: same-amount isolation, receipt retry and rollback, frozen purchase terms, two Rebecca-owned deliveries, scoped refunds and campaign consent passed.');
+
+        fs.writeFileSync(fixtureConfig, JSON.stringify(channels));
+        const nativeUpdate = (id, value, callback = false, customerId = customer) => {
+            const from = { id: customerId, is_bot: false };
+            const message = { chat: { id: customerId, type: 'private' } };
+            return callback
+                ? { update_id: id, callback_query: { id: String(id), from, message, data: value } }
+                : { update_id: id, message: { ...message, from, text: value } };
+        };
+        const callbacks = message => message.reply_markup.inline_keyboard.flat().map(button => button.callback_data).filter(Boolean);
+        const nativeIds = [];
+        for (const [name, config] of Object.entries(channels)) {
+            const native = async (update, status = 200) => assert.equal((await hook(name, config.webhookSecret, update)).status, status);
+            await native(nativeUpdate(19001, '/shop'));
+            assert.match(sent.at(-1).message.text, new RegExp(config.brand.name));
+            const quoteButton = callbacks(sent.at(-1).message).find(value => value.startsWith('ys:q:'));
+            assert.ok(quoteButton, 'The seller catalog must support a native quote');
+            await native(nativeUpdate(19002, quoteButton, true));
+            assert.match(sent.at(-1).message.text, /89,000 تومان/);
+            const confirm = callbacks(sent.at(-1).message).find(value => value.startsWith('ys:p:'));
+            assert.ok(confirm, 'The quote must require a separate confirmation');
+
+            const issue = nativeUpdate(19003, confirm, true);
+            const previousResponses = sent.length;
+            rateLimitedChannel = name;
+            await native(issue, 503);
+            await native(issue);
+            await native(issue);
+            assert.equal(sent.length, previousResponses + 1);
+            assert.match(sent.at(-1).message.text, /در انتظار پرداخت/);
+            assert.ok(acknowledgements.some(entry => entry.channel === name && entry.message.callback_query_id === '19003'));
+            const id = sent.at(-1).message.text.match(/\b[0-9a-f]{32}\b/)[0];
+            nativeIds.push(id);
+            await native(nativeUpdate(19004, '/orders'));
+            assert.ok(callbacks(sent.at(-1).message).includes('ys:o:' + id));
+            await native(nativeUpdate(19005, 'ys:o:' + id, true, customer + 1));
+            assert.match(sent.at(-1).message.text, /در دسترس نیست/);
+            assert.ok(!sent.at(-1).message.text.includes(id));
+        }
+        assert.notEqual(nativeIds[0], nativeIds[1]);
+        for (const [index, [name, config]] of Object.entries(channels).entries()) {
+            const foreignId = nativeIds[1 - index];
+            assert.equal((await hook(name, config.webhookSecret, nativeUpdate(19006, 'ys:o:' + foreignId, true))).status, 200);
+            assert.match(sent.at(-1).message.text, /در دسترس نیست/);
+            assert.ok(!sent.at(-1).message.text.includes(foreignId));
+        }
+        const finalSnapshot = JSON.parse(await runPhp(['scripts/tests/fixtures/seller-bots.php', 'snapshot'], env));
+        const createdByBot = finalSnapshot.invoices.filter(order => order.request_reference.startsWith('bot:'));
+        assert.deepEqual(createdByBot.map(order => Number(order.tenant_id)), [21, 22]);
+        assert.equal(finalSnapshot.payments, 2);
+        console.log('Two seller shops and native bots: scoped orders, explicit confirmation, retry-safe issuance, completed deliveries, refunds and campaign consent passed.');
     } finally {
         await browser?.close();
         for (const child of [server, provider]) {
