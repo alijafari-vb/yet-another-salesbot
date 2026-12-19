@@ -96,7 +96,8 @@ function miniAppUrl(origin, channel, proof) {
     const gateway = https.createServer({ key: fs.readFileSync(path.join(lab, 'key.pem')), cert: fs.readFileSync(path.join(lab, 'cert.pem')) }, (req, res) => {
         const upstream = upstreams.get(req.headers.host);
         if (!upstream) return res.writeHead(421).end();
-        if (requireAssetCookie && req.url.startsWith('/app/assets/css/seller-store.css?')
+        if (requireAssetCookie && ['/app/assets/css/seller-store.css?', '/app/storefront-manifest.php?']
+            .some(prefix => req.url.startsWith(prefix))
             && !req.headers.cookie?.split('; ').includes('fixture_asset_gate=allowed')) {
             return res.writeHead(303, { Location: '/fixture-gate-login' }).end();
         }
@@ -650,11 +651,16 @@ function miniAppUrl(origin, channel, proof) {
             const gatedPage = await gatedContext.newPage();
             assert.equal((await gatedPage.goto(`${origin}/app/storefront.php?channel=alpha`)).status(), 200);
             await gatedPage.waitForFunction(() => !!navigator.serviceWorker.controller);
+            const devtools = await gatedContext.newCDPSession(gatedPage);
+            const manifest = await devtools.send('Page.getAppManifest');
+            assert.deepEqual(manifest.errors, []);
+            assert.equal(manifest.parsed?.name, shops.alpha.brand.name);
+            await devtools.detach();
         } finally {
             requireAssetCookie = false;
             await gatedContext.close();
         }
-        console.log('Storefront PWA: worker activates behind a same-origin cookie gate.');
+        console.log('Storefront PWA: worker activates and Chromium parses the manifest behind a same-origin cookie gate.');
         await exerciseStorefrontPwa({
             browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
             setAssetUnavailable: value => { unavailableAsset = value; },
