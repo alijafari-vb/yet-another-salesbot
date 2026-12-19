@@ -35,7 +35,7 @@ export async function open(peer, destination, envelope) {
 export async function readJson(request, limit = 32768) {
     const reader = request.body?.getReader();
     if (!reader) throw new Error('Missing body');
-    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
     let text = '';
     let size = 0;
     while (true) {
