@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 from unittest import TestCase, main
 from unittest.mock import patch, call
@@ -7,6 +8,7 @@ import telegram_guard as g
 import packet
 from deploy_primary import parse_admin,patch_config
 from test_telegram_guard import A,B
+from test_telegram_broker import FakeProvider
 
 class DeployTest(TestCase):
     def test_exact_legacy_admin_literal(self):
@@ -39,6 +41,42 @@ class DeployTest(TestCase):
     def test_sql_failure_reports_only_fixed_category(self, sql, marker):
         with self.assertRaises(RuntimeError): deploy.select_tester('999999999')
         self.assertEqual(marker.call_args_list[-1], call('MYSQL_CLASS_TESTER_LEGACY_QUERY_FAILED'))
+
+    @patch.object(deploy, 'marker')
+    def test_stage_reports_fixed_category_without_exception(self, marker):
+        with self.assertRaises(RuntimeError):
+            with deploy.stage('PRIMARY_GETME'):
+                raise RuntimeError('private input')
+        marker.assert_called_once_with('MYSQL_CLASS_STAGE_PRIMARY_GETME_FAILED')
+        marker.reset_mock()
+        with deploy.stage('CREDENTIAL_SCAN'):
+            pass
+        marker.assert_not_called()
+        with self.assertRaises(g.Denied):
+            with deploy.stage('private input'):
+                pass
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql', side_effect=[b'example\tpassword',b'FF'])
+    def test_credential_scan_invalid_encoding_is_classified(self, sql, marker):
+        with self.assertRaises(UnicodeDecodeError):
+            deploy.secret_values()
+        marker.assert_called_once_with('MYSQL_CLASS_STAGE_CRED_COLUMN_DECODE_FAILED')
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql', side_effect=[b'example\tpassword',b'746573742D6F6E6C79',b''])
+    def test_credential_scan_keeps_original_values(self, sql, marker):
+        self.assertEqual(deploy.secret_values(),['test-only'])
+        marker.assert_not_called()
+
+    @patch.object(deploy, 'marker')
+    def test_existing_webhook_is_classified_and_denied(self, marker):
+        provider=FakeProvider(); provider.webhook='https://existing.example.test'
+        broker=deploy.Broker(g.Guard([A,B],[91]),provider,lambda *_:False)
+        with patch.dict(g.PINS,{i:hashlib.sha256((i+'bot').encode()).hexdigest() for i in ('primary','seller')}):
+            with self.assertRaises(g.Denied): broker.verify(deploy.stage)
+        marker.assert_called_once_with('MYSQL_CLASS_STAGE_PRIMARY_WEBHOOK_EMPTY_FAILED')
+        self.assertFalse(broker.ready)
 
     def test_exact_offline_config(self):
         data=b"<?php\n$APIKEY = '0:offline';\n$adminnumber = '0';\n$usernamebot = 'offline_bot';\n$dbname='yasb';\n"
