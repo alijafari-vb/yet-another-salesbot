@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 from unittest import TestCase, main
+from unittest.mock import patch, call
+import deploy_primary as deploy
 import telegram_guard as g
 import packet
 from deploy_primary import parse_admin,patch_config
@@ -11,6 +13,33 @@ class DeployTest(TestCase):
         self.assertEqual(parse_admin(b"<?php\n$adminnumber = '123456789';\n$APIKEY = 'fake';\n"),123456789)
         for data in (b"$adminnumber = getenv('x');", b"$adminnumber = '0';", b"$adminnumber='91';\n$adminnumber='92';"):
             with self.assertRaises((g.Denied,ValueError)): parse_admin(data)
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql', side_effect=[b'1',b'1'])
+    def test_explicit_tester_must_match_both(self, sql, marker):
+        self.assertEqual(deploy.select_tester('999999999'),999999999)
+        self.assertEqual([x.args[0] for x in sql.call_args_list],[deploy.OLD,deploy.DB])
+        self.assertEqual(marker.call_args_list,[call('MYSQL_CLASS_TESTER_SECRET_SET'),call('MYSQL_CLASS_TESTER_LEGACY_MATCH'),call('MYSQL_CLASS_TESTER_TARGET_MATCH')])
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql', side_effect=[b'1',b'0'])
+    def test_target_mismatch_fails_closed(self, sql, marker):
+        with self.assertRaises(g.Denied): deploy.select_tester('999999999')
+        self.assertEqual(marker.call_args_list[-1],call('MYSQL_CLASS_TESTER_TARGET_NO_MATCH'))
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql')
+    @patch.object(deploy, 'archive_admin', side_effect=ValueError('private'))
+    def test_archive_failure_does_not_query(self, archive, sql, marker):
+        with self.assertRaises(ValueError): deploy.select_tester('')
+        sql.assert_not_called()
+        self.assertEqual(marker.call_args_list,[call('MYSQL_CLASS_TESTER_ARCHIVE_FALLBACK'),call('MYSQL_CLASS_TESTER_SOURCE_FAILED')])
+
+    @patch.object(deploy, 'marker')
+    @patch.object(deploy, 'sql', side_effect=RuntimeError('private'))
+    def test_sql_failure_reports_only_fixed_category(self, sql, marker):
+        with self.assertRaises(RuntimeError): deploy.select_tester('999999999')
+        self.assertEqual(marker.call_args_list[-1], call('MYSQL_CLASS_TESTER_LEGACY_QUERY_FAILED'))
+
     def test_exact_offline_config(self):
         data=b"<?php\n$APIKEY = '0:offline';\n$adminnumber = '0';\n$usernamebot = 'offline_bot';\n$dbname='yasb';\n"
         out=patch_config(data,{'APIKEY':A.alias,'adminnumber':'91','usernamebot':'StagingBot'})
