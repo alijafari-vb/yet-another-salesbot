@@ -22,7 +22,7 @@ final class CheckoutAssistant
             return self::reply('access_denied', 'این اطلاعات در محدودهٔ دسترسی حساب شما نیست.');
         }
 
-        if (preg_match('/\A(?:مانده|اعتبار|مانده اعتبار|اعتبار قابل استفاده)(?: فروشنده)?(?: چقدر است| چقدره| را نشان بده)?\z/u', $question)) {
+        if (preg_match('/\A(?:اعتبار|مانده اعتبار|اعتبار قابل استفاده)(?: فروشنده)?(?: چقدر است| چقدره| را نشان بده)?\z/u', $question)) {
             if ($customer !== null) {
                 return self::reply('access_denied', 'گزارش اعتبار فقط در دسترس حساب مجاز فروشنده است.');
             }

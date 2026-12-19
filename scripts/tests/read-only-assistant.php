@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\SellerCredit;
 
 $root = dirname(__DIR__, 2);
 require $root . '/src/bootstrap.php';
@@ -38,6 +39,15 @@ function assistantRequest(string $base, string $channel, string $actor, array $h
     return [(int) explode(' ', $http_response_header[0])[1], json_decode($raw, true, 8, JSON_THROW_ON_ERROR)['obj']];
 }
 
+function assistantFixtureInvoice(PDO $pdo, int $seller, int $customer, int $amount, string $reference, int $now): string
+{
+    $pdo->prepare("INSERT INTO checkout_draft
+        (tenant_id, customer_id, request_reference, operation_key, final_price, created_at, expires_at)
+        VALUES (?, ?, ?, 'getconfigafterpay|fixture', ?, ?, ?)")
+        ->execute([$seller, $customer, $reference, $amount, $now, $now + 600]);
+    return CheckoutInvoices::issue($pdo, $seller, (string) $customer, (int) $pdo->lastInsertId(), $now)['invoice_id'];
+}
+
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 $pdo->exec(CheckoutDrafts::tableDdl());
@@ -53,12 +63,12 @@ $other = 420002;
 foreach (['alpha' => [21, 1000], 'beta' => [22, 3000]] as $name => [$seller, $amount]) {
     $channels[$name] = ['sellerId' => $seller, 'botToken' => $seller . ':' . bin2hex(random_bytes(24)),
         'reportKey' => bin2hex(random_bytes(32)), 'offers' => ['standard' => ['target' => 'fixture', 'finalPrice' => $amount]]];
-    $pdo->prepare("INSERT INTO checkout_draft
-        (tenant_id, customer_id, request_reference, operation_key, final_price, created_at, expires_at)
-        VALUES (?, ?, 'same-reference', 'getconfigafterpay|fixture', ?, ?, ?)")
-        ->execute([$seller, $customer, $amount, $now, $now + 600]);
-    $invoices[$name] = CheckoutInvoices::issue($pdo, $seller, (string) $customer, (int) $pdo->lastInsertId(), $now)['invoice_id'];
+    $invoices[$name] = assistantFixtureInvoice($pdo, $seller, $customer, $amount, 'same-reference', $now);
 }
+$expired = assistantFixtureInvoice($pdo, 21, $customer, 750, 'expired-fixture', $now - 700);
+$otherCustomerInvoice = assistantFixtureInvoice($pdo, 21, $other, 2250, 'other-customer-fixture', $now);
+SellerCredit::configure($pdo, 21, 11000, false);
+SellerCredit::configure($pdo, 22, 22000, false);
 $customerHeaders = [];
 $sellerHeaders = [];
 foreach ($channels as $name => $channel) {
@@ -135,10 +145,40 @@ GATEWAY);
     assistantCheck([$missing, $stale, $escalation, $plaintext, $disabled, $override] === [401, 401, 401, 403, 404, 400],
         'Assistant accepted an invalid request or credential');
 
+    $corpus = json_decode(file_get_contents(__DIR__ . '/fixtures/read-only-assistant-fa.json'), true, 8, JSON_THROW_ON_ERROR);
+    $references = [];
+    foreach ($corpus as $case) {
+        $name = $case['channel'];
+        $actor = $case['actor'];
+        $own = $invoices[$name];
+        $variables = ['{own}' => $own, '{other}' => $invoices[$name === 'alpha' ? 'beta' : 'alpha'],
+            '{expired}' => $expired, '{other_customer}' => $otherCustomerInvoice, '{missing}' => str_repeat('0', 32),
+            '{own_fa}' => strtr($own, array_combine(range(0, 9), ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'])),
+            '{own_ar}' => strtr($own, array_combine(range(0, 9), ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩']))];
+        [$code, $reply] = assistantRequest($address[1], $name, $actor,
+            $actor === 'seller' ? $sellerHeaders[$name] : $customerHeaders[$name],
+            ['question' => strtr($case['question'], $variables)]);
+        $sources = $reply['sources'] ?? [];
+        $source = $case['source'] ?? null;
+        $expectedSources = $source === null ? [] : [['type' => $source['type'], 'reference' => strtr($source['reference'], $variables)]];
+        foreach ($sources as &$entry) {
+            if ($entry['type'] !== 'help') {
+                $observedAt = strtotime($entry['observedAt'] ?? '');
+                assistantCheck($observedAt !== false && abs(time() - $observedAt) <= 5, 'Invalid source observation in ' . $case['id']);
+                unset($entry['observedAt']);
+            }
+        }
+        unset($entry);
+        assistantCheck($code === 200 && $reply['status'] === $case['status'] && $reply['answer'] === $case['answer']
+            && $sources === $expectedSources, 'Persian reference case failed: ' . $case['id']);
+        $references[] = ['id' => $case['id'], 'expected' => $case['status'], 'passed' => true];
+    }
+
     echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
         'accounts' => $evidence, 'same_seller_other_customer' => $sameSeller['status'],
         'rejected' => ['anonymous' => $missing, 'expired_session' => $stale, 'customer_as_seller' => $escalation,
-            'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true],
+            'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true,
+        'persian_reference_cases' => $references],
         JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL;
 } finally {
     if (is_resource($server)) {
