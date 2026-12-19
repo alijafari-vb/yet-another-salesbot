@@ -1,0 +1,26 @@
+name: Staging Telegram bridge checks
+on:
+  push:
+    branches: ['staging/telegram-bridge']
+    paths:
+      - 'scripts/staging/telegram-bridge/**'
+      - '.github/workflows/staging-telegram-bridge-checks.yml'
+  pull_request:
+    paths:
+      - 'scripts/staging/telegram-bridge/**'
+      - '.github/workflows/staging-telegram-bridge-checks.yml'
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test broker and HTTP boundary (no provider credentials)
+        working-directory: scripts/staging/telegram-bridge
+        run: |
+          python3 -m unittest -v
+          php -l telegram_transport.php
