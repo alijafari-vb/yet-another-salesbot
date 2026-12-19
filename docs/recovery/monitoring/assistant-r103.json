@@ -1,0 +1,58 @@
+{
+  "candidate": "fcee821f1c294dd586fe317fd202775190174ce9",
+  "environment": "private_codex_cloud_synthetic",
+  "php": "8.3.38",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "accounts": [
+    {
+      "seller": "alpha",
+      "actor": "customer",
+      "own": 200,
+      "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۱٬۰۰۰ تومان است.",
+      "source_type": "checkout_invoice",
+      "source_matches_fixture": true,
+      "cross_reference": "insufficient_evidence",
+      "cross_credential": 401
+    },
+    {
+      "seller": "beta",
+      "actor": "customer",
+      "own": 200,
+      "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۳٬۰۰۰ تومان است.",
+      "source_type": "checkout_invoice",
+      "source_matches_fixture": true,
+      "cross_reference": "insufficient_evidence",
+      "cross_credential": 401
+    },
+    {
+      "seller": "alpha",
+      "actor": "seller",
+      "own": 200,
+      "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۱٬۰۰۰ تومان است.",
+      "source_type": "checkout_invoice",
+      "source_matches_fixture": true,
+      "cross_reference": "insufficient_evidence",
+      "cross_credential": 401
+    },
+    {
+      "seller": "beta",
+      "actor": "seller",
+      "own": 200,
+      "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۳٬۰۰۰ تومان است.",
+      "source_type": "checkout_invoice",
+      "source_matches_fixture": true,
+      "cross_reference": "insufficient_evidence",
+      "cross_credential": 401
+    }
+  ],
+  "same_seller_other_customer": "insufficient_evidence",
+  "rejected": {
+    "anonymous": 401,
+    "expired_session": 401,
+    "customer_as_seller": 401,
+    "http": 403,
+    "feature_disabled": 404,
+    "scope_override": 400
+  },
+  "no_store": true
+}
