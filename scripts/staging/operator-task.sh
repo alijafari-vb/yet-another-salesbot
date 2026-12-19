@@ -4,7 +4,7 @@ umask 077
 work=$(mktemp -d /dev/shm/yasb-upgrade.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 cat > "$work/migrate.py" <<'YASB_MIGRATION'
-"""Private pre-write 1.3.5 -> 2.7 rehearsal. Never export SQL, rows or digests."""
+"""Retain verified private 1.3.5 -> 2.7 staging session. Never export SQL, rows or digests."""
 import gzip
 import hashlib
 import os
@@ -198,7 +198,7 @@ def pack_app(path, target, password):
 def create(name, nonce, *args):
     require(docker('container','inspect',name,check=False).returncode == 1)
     cid = docker('run','--pull=never','-d','--name',name,'--log-driver=none','--pids-limit=170',
-                 '--security-opt=no-new-privileges','--label','yasb.lab=offline-direct-upgrade','--label','yasb.run='+nonce,*args).stdout.decode().strip()
+                 '--security-opt=no-new-privileges','--label','yasb.lab=offline-27-test','--label','yasb.run='+nonce,*args).stdout.decode().strip()
     require(re.fullmatch(r'[a-f0-9]{64}',cid))
     created.append(cid)
     return cid
@@ -223,7 +223,9 @@ def main():
     require(mem is not None and int(mem.group(1))*1024 > 2400*M)
     source_guard()
     nonce = secrets.token_hex(4)
-    db, app = 'yasb27-db-'+nonce, 'yasb27-app-'+nonce
+    db, app = 'yasb27-test-db', 'yasb27-test-app'
+    for name in (db, app):
+        require(docker('container','inspect',name,check=False).returncode == 1)
     root_pwd, lab_pwd = secrets.token_hex(24), secrets.token_hex(24)
     with tempfile.TemporaryDirectory(dir='/dev/shm') as tmp:
         work=Path(tmp)
@@ -269,6 +271,7 @@ def main():
         source_guard()
         require(projections(SOURCE,source_catalog,ordering)==before)
         status('MYSQL_CLASS_BASELINE_UNCHANGED')
+        status('MYSQL_CLASS_TARGET_RETAINED')
 
 
 def interrupted(signum, frame):
@@ -286,8 +289,9 @@ if __name__=='__main__':
         status('LAB_STOP_MIGRATION_'+stage)
         rc=1
     finally:
-        for cid in reversed(created):
-            docker('rm','-f','-v',cid,check=False)
+        if rc:
+            for cid in reversed(created):
+                docker('rm','-f','-v',cid,check=False)
     status('TASK_FAILED' if rc else 'TASK_OK')
     sys.exit(rc)
 YASB_MIGRATION
