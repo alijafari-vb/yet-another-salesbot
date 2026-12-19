@@ -3785,8 +3785,9 @@ if (!\Faoxima\Telegram\Context\UpdateContext::isNumericId($from_id)) {
     exit;
 }
 $from_id = (int) $from_id;
-if (!defined('RX_DEFER_UPDATE_DEDUPE') || !RX_DEFER_UPDATE_DEDUPE
-    || !\Faoxima\Telegram\Runtime\PrimaryCheckout::ownsUpdate($update)) {
+// The Worker acknowledges an update only after the native handler and receipt are done.
+if (!isset($gatewayTelegramUpdate) && (!defined('RX_DEFER_UPDATE_DEDUPE') || !RX_DEFER_UPDATE_DEDUPE
+    || !\Faoxima\Telegram\Runtime\PrimaryCheckout::ownsUpdate($update))) {
     rx_releaseWebhookConnection();
 }
 if (method_exists(\Faoxima\Cron\Health\CronHealth::class, 'rx_cron_health_webhook_tick')) {
