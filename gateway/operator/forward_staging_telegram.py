@@ -30,7 +30,8 @@ def worker_delivery(config):
             return False
         request = urllib.request.Request(
             url + "?channel=" + identity.role, data=body, method="POST",
-            headers={"Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secrets[identity.role]},
+            headers={"Content-Type": "application/json", "User-Agent": "YASB-Staging-Telegram/1",
+                     "X-Telegram-Bot-Api-Secret-Token": secrets[identity.role]},
         )
         try:
             with opener.open(request, timeout=30) as response:
