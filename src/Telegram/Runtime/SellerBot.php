@@ -24,7 +24,7 @@ final class SellerBot
         ) ENGINE=InnoDB';
     }
 
-    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin): void
+    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -49,14 +49,20 @@ final class SellerBot
                 Response::notFound();
             }
             $link = self::miniAppLink($appUrl, $name);
-            $update = self::readUpdate();
-            $message = $update['message'] ?? [];
+            $update = $gatewayUpdate ?? self::readUpdate();
+            $callback = $update['callback_query'] ?? null;
+            $message = $update['message'] ?? $callback['message'] ?? [];
             $chat = $message['chat'] ?? [];
             $chatId = $chat['id'] ?? null;
             $text = $message['text'] ?? null;
+            $callbackId = $callback['id'] ?? null;
+            $help = ($callback['data'] ?? null) === 'seller:help' && is_string($callbackId)
+                && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $command = $callback === null && is_string($text)
+                && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders))\z/', $text, $match)
+                ? ($match[2] ?? $match[1]) : null;
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0
-                || ($message['from']['id'] ?? null) !== $chatId || !is_string($text)
-                || !preg_match('/\A\/start(?: [A-Za-z0-9_-]{1,64})?\z/', $text)) {
+                || ($callback['from']['id'] ?? $message['from']['id'] ?? null) !== $chatId || (!$help && $command === null)) {
                 Response::ok();
             }
             $botId = strstr($channel['botToken'], ':', true);
@@ -67,16 +73,26 @@ final class SellerBot
             if ($claim->rowCount() !== 1) {
                 Response::ok();
             }
-            $client = new CurlRequest($apiOrigin . '/bot' . $channel['botToken'] . '/sendMessage');
+            $method = $help ? 'answerCallbackQuery' : 'sendMessage';
+            $client = new CurlRequest($apiOrigin . '/bot' . $channel['botToken'] . '/' . $method);
             $client->redactUrl();
             $client->requireTlsVerification();
             $client->setTimeout(6);
             $client->setHeaders(['Content-Type: application/json']);
-            $result = $client->post(json_encode([
+            $payload = $help ? ['callback_query_id' => $callbackId, 'text' => 'خرید را از فروشگاه و وضعیت اشتراک را از سفارش‌های من دنبال کنید.'] : [
                 'chat_id' => $chatId,
-                'text' => 'به ' . $brand['name'] . ' خوش آمدید.' . "\n" . 'اشتراک‌ها و سفارش‌هایتان را در فروشگاه ببینید.',
-                'reply_markup' => ['inline_keyboard' => [[['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]]]]],
-            ], JSON_THROW_ON_ERROR));
+                'text' => match ($command) {
+                    'start' => 'به ' . $brand['name'] . ' خوش آمدید.' . "\n" . 'اشتراک‌ها و سفارش‌هایتان را در فروشگاه ببینید.',
+                    'orders' => 'سفارش‌های ' . $brand['name'] . ' را از اینجا ببینید.',
+                    default => 'فروشگاه ' . $brand['name'],
+                },
+                'reply_markup' => ['inline_keyboard' => [
+                    [['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],
+                        ['text' => 'سفارش‌های من', 'web_app' => ['url' => $link . '&section=orders']]],
+                    [['text' => 'راهنما', 'callback_data' => 'seller:help']],
+                ]],
+            ];
+            $result = $client->post(json_encode($payload, JSON_THROW_ON_ERROR));
             $reply = json_decode((string) ($result['body'] ?? ''), true);
             if (($reply['ok'] ?? null) !== true) {
                 if (($reply['ok'] ?? null) === false && ($result['status'] ?? 0) === 429) {

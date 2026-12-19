@@ -1,7 +1,7 @@
-import { open, readJson, seal } from './protocol.mjs';
+import { open, readJson, seal, webhookSecretMatches } from './protocol.mjs';
 
-const reply = (status, obj = {}) => Response.json({ status: status === 200, obj }, {
-    status, headers: { 'Cache-Control': 'no-store' },
+const reply = (status, obj = {}, headers = {}) => Response.json({ status: status === 200, obj }, {
+    status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 const noticeCopy = Object.freeze({
     welcome: 'به فروشگاه اشتراک خوش آمدید.',
@@ -33,6 +33,26 @@ function privateStart(update) {
         || message.from?.id !== chat.id || !Number.isSafeInteger(updateId) || updateId <= 0
         || !/^\/start(?: [A-Za-z0-9_-]{1,64})?$/.test(message.text ?? '')) return null;
     return { chatId: chat.id, updateId };
+}
+
+function privateTelegramSender(update) {
+    const { message, callback_query: callback } = update;
+    if (Object.keys(update).length !== 2 || Boolean(message) === Boolean(callback)) return null;
+    const event = message ?? callback;
+    const sender = event?.from;
+    if (sender?.is_bot !== false || !Number.isSafeInteger(sender.id) || sender.id <= 0) return null;
+    const chat = (message ?? callback.message)?.chat;
+    if (chat?.type !== 'private' || chat.id !== sender.id) return null;
+    if (message) {
+        if (typeof message.text !== 'string' || !message.text || Array.from(message.text).length > 4096
+            || ['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
+                'forward_origin', 'via_bot', 'business_connection_id'].some(field => Object.hasOwn(message, field))) return null;
+    } else if (typeof callback.id !== 'string' || !/^[0-9]{1,32}$/.test(callback.id)
+        || Object.hasOwn(callback, 'inline_message_id') || typeof callback.data !== 'string'
+        || !callback.data || new TextEncoder().encode(callback.data).byteLength > 64) {
+        return null;
+    }
+    return sender.id;
 }
 
 function telegramUserId(proof) {
@@ -87,7 +107,7 @@ function coreResponse(result) {
     return new Response(result.body, { status: result.status, headers });
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false }) {
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
@@ -135,12 +155,21 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 // The core still authenticates the complete signed Telegram payload.
                 if (allowTester && !allowTester(channel, telegramUserId(payload.proof))) return reply(403);
             } else if (url.pathname === '/webhook' && request.method === 'POST' && [...url.searchParams].length === 1) {
-                if (!channels[channel].webhookSecret
-                    || request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== channels[channel].webhookSecret) return reply(401);
-                kind = 'start';
-                payload = privateStart(await readJson(request, 65536));
-                if (!payload) return reply(200);
-                if (allowTester && !allowTester(channel, payload.chatId)) return reply(200);
+                if (!await webhookSecretMatches(peer, channels[channel]?.webhookSecret,
+                    request.headers.get('X-Telegram-Bot-Api-Secret-Token'))) return reply(401);
+                const update = await readJson(request, 65536);
+                if (enableTelegramUpdates) {
+                    if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
+                    const sender = privateTelegramSender(update);
+                    if (sender === null || !allowTester?.(channel, sender)) return reply(200);
+                    kind = 'telegram-update';
+                    payload = { update: JSON.stringify(update) };
+                    if (new TextEncoder().encode(payload.update).byteLength > 65536) return reply(413);
+                } else {
+                    kind = 'start';
+                    payload = privateStart(update);
+                    if (!payload || (allowTester && !allowTester(channel, payload.chatId))) return reply(200);
+                }
             } else {
                 return reply(404);
             }
@@ -148,7 +177,12 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
             return reply(400);
         }
         try {
-            return coreResponse(await call(kind, channel, payload));
+            const result = await call(kind, channel, payload);
+            if (kind === 'telegram-update') {
+                if (result.body) await result.body.cancel();
+                return result.status === 200 ? reply(200, {}, { 'X-YASB-Telegram-Ingress': 'core' }) : reply(503);
+            }
+            return coreResponse(result);
         } catch {
             return reply(503);
         }

@@ -33,12 +33,13 @@ final class Protocol
         $name = $envelope['peer'] ?? null;
         $packet = $envelope['packet'] ?? null;
         $mac = $envelope['mac'] ?? null;
-        if (!is_string($name) || !isset($peers[$name]) || !is_string($packet) || strlen($packet) > 24000 || !is_string($mac)
+        if (!is_string($name) || !isset($peers[$name]) || !is_string($packet) || strlen($packet) > 132000 || !is_string($mac)
             || !hash_equals(self::mac($name, $peers[$name]['key'], 'core', $packet), $mac)) {
             return null;
         }
         $decoded = json_decode($packet, true, 10, JSON_THROW_ON_ERROR);
         if (($decoded['version'] ?? null) !== 1 || !is_int($decoded['time'] ?? null) || abs(time() - $decoded['time']) > 60
+            || (($decoded['kind'] ?? null) !== 'telegram-update' && strlen($packet) > 24000)
             || !is_string($decoded['nonce'] ?? null) || !preg_match('/\A[0-9a-f-]{36}\z/', $decoded['nonce'])
             || !in_array($decoded['channel'] ?? null, $peers[$name]['channels'], true)
             || !is_array($decoded['data'] ?? null)) {

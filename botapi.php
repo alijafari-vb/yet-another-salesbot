@@ -3742,13 +3742,16 @@ if (defined('FAOXIMA_SKIP_BOTAPI_ROUTER') && FAOXIMA_SKIP_BOTAPI_ROUTER) {
 }
 
 
-$rx_raw_body = @file_get_contents('php://input');
-if (!is_string($rx_raw_body) || $rx_raw_body === '') {
-    return;
+if (isset($gatewayTelegramUpdate)) {
+    $rx_update_probe = $gatewayTelegramUpdate;
+} else {
+    $rx_raw_body = @file_get_contents('php://input');
+    if (!is_string($rx_raw_body) || $rx_raw_body === '') {
+        return;
+    }
+    $rx_update_probe = json_decode($rx_raw_body, true);
 }
 
-
-$rx_update_probe = json_decode($rx_raw_body, true);
 if (!is_array($rx_update_probe)) {
     return;
 }

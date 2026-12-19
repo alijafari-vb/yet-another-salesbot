@@ -26,4 +26,4 @@ SellerBot::run($channels, $appUrl, static function (): PDO {
         throw new RuntimeException('Seller bot database unavailable');
     }
     return $pdo;
-}, $apiOrigin);
+}, $apiOrigin, $gatewayTelegramUpdate ?? null);

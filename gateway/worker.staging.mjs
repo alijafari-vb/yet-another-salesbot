@@ -25,9 +25,11 @@ export default {
                 callCore: (envelope, kind) => fetch(address, {
                     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: authorization },
                     body: JSON.stringify(envelope),
-                    redirect: 'manual', signal: AbortSignal.timeout(kind === 'primary-miniapp' ? 25000 : 6000),
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(['primary-miniapp', 'telegram-update'].includes(kind) ? 25000 : 6000),
                 }),
                 enablePrimaryMiniApp: true,
+                enableTelegramUpdates: env.ENABLE_TELEGRAM_UPDATES === '1',
                 allowTester,
                 sendBot: stagingRecipientPolicy(allowTester, botSender(channels)),
             });
