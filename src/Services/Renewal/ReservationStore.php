@@ -211,13 +211,18 @@ final class ReservationStore
             return false;
         }
         try {
-            $pdo->exec("CREATE TABLE IF NOT EXISTS renewal_lock (
+            $installed = $pdo->query("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()
+                AND TABLE_NAME IN ('renewal_lock', 'renewal_operation')")->fetchAll(PDO::FETCH_COLUMN);
+            if (!in_array('renewal_lock', $installed, true)) {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS renewal_lock (
                 service_key VARCHAR(191) NOT NULL PRIMARY KEY,
                 owner VARCHAR(128) NOT NULL,
                 lease_expires_at INT UNSIGNED NOT NULL,
                 updated_at INT UNSIGNED NOT NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-            $pdo->exec("CREATE TABLE IF NOT EXISTS renewal_operation (
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            }
+            if (!in_array('renewal_operation', $installed, true)) {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS renewal_operation (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 op_id VARCHAR(128) NOT NULL,
                 source VARCHAR(40) NOT NULL,
@@ -241,7 +246,8 @@ final class ReservationStore
                 UNIQUE KEY uniq_ro_op_id (op_id),
                 KEY idx_ro_state (state, next_attempt_at),
                 KEY idx_ro_service (service_key)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+            }
             $opColumns = [];
             foreach ($pdo->query("SHOW COLUMNS FROM renewal_operation")->fetchAll(PDO::FETCH_ASSOC) as $opCol) {
                 $opColumns[(string) $opCol['Field']] = true;

@@ -384,6 +384,13 @@ PHP);
     $preview = $gatewayRequest('POST', ['actions' => 'service_renew_preview', 'order_id' => 'legacy-fixture',
         'username' => $bought, 'product_code' => 'legacy-renewal'], $buyerSession, 200)['obj'];
     check($preview['payable'] === 1200, 'Legacy renewal preview must accept a stored string price with no customer discount');
+    $pdo->exec('START TRANSACTION READ ONLY');
+    try {
+        check(\Faoxima\Services\Renewal\ReservationStore::ensureSchema($pdo) && $pdo->inTransaction(),
+            'An installed renewal schema must be accepted without implicit commit or DDL');
+    } finally {
+        $pdo->exec('ROLLBACK');
+    }
 
     if (($evidence = getenv('YASB_PRIMARY_EVIDENCE')) !== false) {
         $proofMessages = [];
