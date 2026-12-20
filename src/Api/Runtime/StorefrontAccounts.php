@@ -103,7 +103,7 @@ final class StorefrontAccounts
         $login = strtolower($input['username']);
         $password = $input['password'];
         if (!preg_match('/\A[a-z0-9_]{3,32}\z/', $login)
-            || !preg_match('/\A.{10,128}\z/us', $password)) {
+            || !preg_match('/\A.{6,128}\z/us', $password)) {
             Response::badRequest('Invalid username or password format');
         }
         // Only a trusted proxy adapter may set this non-HTTP server parameter.
@@ -132,7 +132,7 @@ final class StorefrontAccounts
                 }
                 throw $error;
             }
-            return ['id' => $id, 'revision' => 1];
+            return ['id' => $id, 'revision' => 1, 'username' => $login];
         }
         $query = $db->prepare('SELECT LOWER(HEX(id)) AS id, password_hash, revision FROM storefront_account WHERE login_key=?');
         $query->execute([$login]);
@@ -154,7 +154,7 @@ final class StorefrontAccounts
         if (!password_verify($password, $row['password_hash'] ?? self::DUMMY) || !$row) {
             Response::unauthorized('Invalid credentials');
         }
-        return ['id' => $row['id'], 'revision' => (int) $row['revision']];
+        return ['id' => $row['id'], 'revision' => (int) $row['revision'], 'username' => $login];
     }
 
     public static function current(PDO $db, array $account): bool
@@ -184,7 +184,7 @@ final class StorefrontAccounts
         }
         $input = self::input($action === 'change' ? ['password', 'replacement'] : ['password']);
         self::reauthenticate($db, $account, $input['password']);
-        if ($action === 'change' && !preg_match('/\A.{10,128}\z/us', $input['replacement'])) {
+        if ($action === 'change' && !preg_match('/\A.{6,128}\z/us', $input['replacement'])) {
             Response::badRequest();
         }
         $db->beginTransaction();

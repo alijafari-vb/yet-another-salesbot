@@ -63,32 +63,30 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         const click = name => ui.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
         const account = () => click('حساب');
         await account();
-        await click('پیوند حساب');
-        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
-            path: process.env.YASB_LINK_PROOF + '/later.png' });
-        await click('بعداً');
-        await click('لغو یادآوری پیوند');
+        await link('later');
+        await account();
+        await click('لغو یادآوری');
         await ui.getByText('یادآوری لغو شد.').waitFor({ timeout: 5000 });
         fixture('due-reminder');
         assert.equal((await (await link('reminder')).json()).obj.state, 'off');
-        await click('پیوند حساب');
-        await click('بعداً');
-        await ui.getByText('لغو یادآوری پیوند').waitFor();
+        await link('later');
         fixture('due-reminder');
         await account();
-        await ui.getByText('یادآوری پیوند با تلگرام').waitFor({ timeout: 5000 });
-        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
-            path: process.env.YASB_LINK_PROOF + '/reminder.png' });
+        await ui.getByText('یادآوری اتصال به تلگرام').waitFor({ timeout: 5000 });
         assert.equal((await (await link('reminder')).json()).obj.state, 'off');
         await ui.setViewportSize({ width: 390, height: 844 });
-        await click('پیوند حساب');
-        await ui.locator('[data-identity-form] [name=password]').fill(credentials.password);
+        await device.route('https://t.me/**', route => route.fulfill({ contentType: 'text/plain', body: 'bot fixture' }));
+        const opened = ui.waitForEvent('popup');
         const identityResponse = action => ui.waitForResponse(response =>
             response.url().includes('/api/storefront-identity.php') && response.request().postDataJSON()?.action === action,
             { timeout: 5000 });
         const started = identityResponse('begin');
-        await click('ساخت درخواست پیوند');
+        await click('اتصال به تلگرام');
         const request = (await (await started).json()).obj;
+        const popup = await opened;
+        await popup.waitForURL(request.telegramUrl, { timeout: 5000 });
+        await popup.close();
+        await ui.close(); // resume this same browser after the competing updates below
         const url = new URL(request.telegramUrl);
         assert.equal(url.pathname, '/alpha_fixture_bot');
         const chat = { type: 'private', id: customer };
@@ -120,23 +118,13 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         });
         assert.equal(fixture('financial-snapshot'), prior);
         const arriving = await issue(web);
-        const displayed = identityResponse('preview');
-        await click('بررسی سوابق');
-        const first = (await (await displayed).json()).obj;
+        const first = await preview();
         assert.ok(first.web.paid > 0 && first.telegram.paid > 0);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 404);
         await settle(arriving, 89000);
-        const conflict = identityResponse('redeem');
-        const updated = identityResponse('preview');
-        await click('تأیید و تکمیل پیوند');
-        assert.equal((await conflict).status(), 409);
-        const refreshed = (await (await updated).json()).obj;
-        await ui.getByText('سوابق به‌روز شد.', { exact: false }).waitFor({ timeout: 5000 });
-        assert.ok((await ui.locator('#seller-content').innerText()).includes(refreshed.web.paid.toLocaleString('en-US')));
+        assert.equal((await approve(first)).status(), 409);
+        const refreshed = await preview();
         assert.equal((await (await link('status')).json()).obj.state, 'unlinked');
-        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
-            mask: [ui.locator('#seller-content bdi')], path: process.env.YASB_LINK_PROOF + '/link-refreshed.png' });
-        await ui.close();
         assert.equal(refreshed.web.paid, first.web.paid + 89000);
         fixture('change-observation');
         assert.equal((await approve(refreshed)).status(), 409);
@@ -153,7 +141,10 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         const originalBot = await botOwner();
         const afterUsage = fixture('financial-snapshot');
         assert.equal((await get(ticket)).status(), 404);
-        assert.equal((await approve(await preview())).status(), 200);
+        const resumed = await device.newPage();
+        await resumed.goto(origin + '/app/storefront.php?channel=alpha#/account');
+        await resumed.getByText('تلگرام متصل است').waitFor({ timeout: 10000 });
+        await resumed.close();
         assert.equal((await get(ticket)).status(), 200);
         assert.deepEqual((await (await get('view=loyalty')).json()).obj,
             (await (await tgApi('alpha', 'view=loyalty')).json()).obj);

@@ -72,7 +72,7 @@ export async function account(view) {
 
     $body.innerHTML = `
         <div class="account-page-heading">
-            <div><p class="account-eyebrow">فضای شخصی شما</p><h1>حساب کاربری</h1></div>
+            <div><h1>حساب کاربری</h1></div>
             <a href="#/tickets" class="account-help" aria-label="پشتیبانی" title="پشتیبانی">${icon('shield')}</a>
         </div>
         <section class="account-profile" aria-label="پروفایل">
@@ -140,17 +140,17 @@ export async function account(view) {
         <nav class="account-shortcuts" aria-label="خدمات حساب">
             <a href="#/buy" class="account-shortcut account-shortcut-buy">
                 <span class="account-shortcut-icon">${icon('cart')}</span>
-                <span class="account-shortcut-copy"><b>خرید اشتراک</b><small>انتخاب پلن و شروع یک اتصال تازه</small></span>
+                <span class="account-shortcut-copy"><b>خرید اشتراک</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
             <a href="#/services" class="account-shortcut account-shortcut-services">
                 <span class="account-shortcut-icon">${icon('fileText')}</span>
-                <span class="account-shortcut-copy"><b>اشتراک‌های من</b><small>مشاهده، مدیریت و تمدید</small></span>
+                <span class="account-shortcut-copy"><b>اشتراک‌های من</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
             <a href="#/tickets" class="account-shortcut account-shortcut-support">
                 <span class="account-shortcut-icon">${icon('shield')}</span>
-                <span class="account-shortcut-copy"><b>پشتیبانی</b><small>ارسال تیکت و پیگیری درخواست‌ها</small></span>
+                <span class="account-shortcut-copy"><b>پشتیبانی</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
         </nav>
@@ -168,4 +168,3 @@ export async function account(view) {
         }
     } catch (_) { }
 }
-

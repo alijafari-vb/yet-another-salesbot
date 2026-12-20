@@ -599,22 +599,35 @@ function miniAppUrl(origin, channel, proof) {
             await webTab.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
             await webTab.goto(`${origin}/app/storefront.php?channel=${name}`);
             await webTab.getByRole('button', { name: 'حساب', exact: true }).click();
-            await webTab.getByRole('button', { name: 'پیوند حساب', exact: true }).click();
-            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
-                path: path.join(process.env.YASB_LINK_PROOF, 'link-' + name + '.png') });
-            await webTab.getByLabel('شناسهٔ حساب تلگرام').fill(index === 0 ? '۷۱۰۰۰۰۰۱۰۰۰۲' : String(customer));
+            await expect(webTab.locator('[name=telegramId]')).toHaveCount(0);
+            await webTab.addInitScript(() => { window.open = () => null; });
+            await webTab.evaluate(() => { window.open = () => null; });
+            if (index === 0) {
+                // Older API clients may still pin an ID. A different signed account must fail.
+                const pinned = (await (await linkApi(context.request, name, 'begin', { telegramId: String(customer) })).json()).obj;
+                const wrong = initData(shop.botToken, new URL(pinned.telegramUrl).searchParams.get('start'), customer + 1);
+                assert.equal((await linkApi(context.request, name, 'confirm', { initData: wrong, approved: true })).status(), 409);
+            }
             const startResponse = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php') && response.status() === 201);
-            await webTab.getByRole('button', { name: 'ساخت درخواست پیوند' }).click();
+            await webTab.getByRole('button', { name: 'اتصال به تلگرام' }).click();
             const { obj: requested } = await (await startResponse).json();
             const param = new URL(requested.telegramUrl).searchParams.get('start');
             assert.equal(await webTab.getByRole('link', { name: 'باز کردن تلگرام' }).getAttribute('href'), requested.telegramUrl);
             await expect(webTab.locator('.seller-match')).toHaveText(requested.matchCode);
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                mask: [webTab.locator('.seller-match')], path: path.join(process.env.YASB_LINK_PROOF, 'link-' + name + '.png') });
+            const submitted = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php')
+                && response.request().postDataJSON().action === 'complete' && response.status() === 200
+                && response.json().then(body => body.obj.state === 'linked'));
             if (index === 0) {
                 const expected = { challenge: requested.challenge };
                 assert.equal((await linkApi(context.request, name, 'redeem', expected)).status(), 409);
                 assert.equal((await linkApi(context.request, other, 'review', { initData: initData(shops[other].botToken, param) })).status(), 409);
                 assert.equal((await linkApi(context.request, name, 'review', { initData: initData(shops[other].botToken, param) })).status(), 401);
-                assert.equal((await linkApi(context.request, name, 'confirm', { initData: initData(shop.botToken, param, customer + 1), approved: true })).status(), 409);
+                const view = (await api(name, 'view=brand')).headers()['x-store-view'];
+                assert.equal((await linkApi(context.request, name, 'complete', expected)).status(), 403);
+                const waiting = await linkApi(context.request, name, 'complete', expected, { 'X-Store-View': view });
+                assert.equal((await waiting.json()).obj.state, 'pending');
                 assert.equal((await linkApi(context.request, name, 'review', { initData: initData(shop.botToken, param) }, { Origin: 'https://other.invalid' })).status(), 403);
                 const wrongBrowser = await browser.newContext({ ignoreHTTPSErrors: true });
                 try {
@@ -633,8 +646,8 @@ function miniAppUrl(origin, channel, proof) {
                         await webTab.screenshot({ path: path.join(screenshotDir, 'storefront-link-web.png'), animations: 'disabled', fullPage: true });
                         await mini.screenshot({ path: path.join(screenshotDir, 'storefront-link-miniapp.png'), animations: 'disabled', fullPage: true });
                     }
-                    await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
-                    await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
+                    await mini.getByRole('button', { name: 'تأیید اتصال' }).click();
+                    await expect(mini.getByText('تأیید شد. به فروشگاه برگردید.')).toBeVisible();
                     assert.equal((await linkApi(wrongBrowser.request, name, 'preview', expected)).status(), 409);
                 } finally {
                     await wrongBrowser.close();
@@ -644,21 +657,19 @@ function miniAppUrl(origin, channel, proof) {
                 miniTabs[name] = mini;
                 await mini.goto(miniAppUrl(origin, name, initData(shop.botToken, param)));
                 await expect(mini.locator('.seller-match')).toHaveText(requested.matchCode);
-                await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
-                await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
+                await mini.getByRole('button', { name: 'تأیید اتصال' }).click();
+                await expect(mini.getByText('تأیید شد. به فروشگاه برگردید.')).toBeVisible();
             }
-            await webTab.getByRole('button', { name: 'بررسی سوابق' }).click();
-            await expect(webTab.getByText('بررسی سوابق همین فروشگاه')).toBeVisible();
-            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
-                mask: [webTab.locator('#seller-content bdi')], path: path.join(process.env.YASB_LINK_PROOF, 'review-' + name + '.png') });
-            const submitted = webTab.waitForRequest(req => req.method() === 'POST'
-                && req.url().includes('/api/storefront-identity.php') && req.postDataJSON().action === 'redeem');
-            await webTab.getByRole('button', { name: 'تأیید و تکمیل پیوند' }).click();
-            await expect(webTab.getByText('به همین فروشگاه پیوند خورده است.')).toBeVisible();
-            redeemed[name] = (await submitted).postDataJSON();
+            await webTab.bringToFront();
+            await expect(webTab.getByText('تلگرام متصل است')).toBeVisible({ timeout: 12000 });
+            const completed = (await submitted).request();
+            redeemed[name] = completed.postDataJSON();
             assert.equal(redeemed[name].challenge, requested.challenge);
-            assert.ok(redeemed[name].approved && redeemed[name].digest);
-            assert.equal((await linkApi(context.request, name, 'redeem', redeemed[name])).status(), 409);
+            assert.equal((await linkApi(context.request, name, 'complete', redeemed[name], {
+                'X-Store-View': completed.headers()['x-store-view'],
+            })).status(), 409);
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                path: path.join(process.env.YASB_LINK_PROOF, 'connected-' + name + '.png') });
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 200);
             const oldWebOrder = await tgApi(name, `invoiceId=${sales[index]}`);
             assert.equal(oldWebOrder.status(), 200);
@@ -714,7 +725,9 @@ function miniAppUrl(origin, channel, proof) {
         assert.equal((await api('alpha', `invoiceId=${sales[0]}`)).status(), 200);
         assert.equal((await tgApi('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 200);
         assert.equal((await api('beta', `invoiceId=${tgOrder.beta}`)).status(), 200);
-        assert.equal((await linkApi(context.request, 'alpha', 'redeem', redeemed.alpha)).status(), 409);
+        assert.equal((await linkApi(context.request, 'alpha', 'complete', redeemed.alpha, {
+            'X-Store-View': (await api('alpha', 'view=brand')).headers()['x-store-view'],
+        })).status(), 409);
         const pending = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         runPhp(env, [routeFile, 'expire-identity']);
         const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('start'));

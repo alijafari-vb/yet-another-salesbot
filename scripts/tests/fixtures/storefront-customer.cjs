@@ -55,7 +55,8 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         const pass = page.getByLabel('رمز عبور');
         const click = title => page.getByRole('button', { name: title, exact: true }).click();
         const username = 'Customer_' + name;
-        const password = randomUUID();
+        const password = name === 'alpha' ? '730519' : randomUUID();
+        if (process.env.YASB_LINK_PROOF) await page.screenshot({ animations: "disabled", path: path.join(process.env.YASB_LINK_PROOF, "login-" + width + ".png") });
         const post = (session, data, seller = name, client = context.request) =>
             client.post(origin + '/api/storefront.php?channel=' + seller + '&session=' + session,
                 { headers: { Origin: origin }, data });
@@ -63,10 +64,31 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(page.locator('input:visible')).toHaveCount(2);
         await expect(pass).toHaveAttribute('type', 'password');
         await capture('signup-' + width);
+        const proof = async step => {
+            if (process.env.YASB_LINK_PROOF) await page.screenshot({ animations: 'disabled',
+                path: path.join(process.env.YASB_LINK_PROOF, step + '-' + width + '.png') });
+        };
+        await expect(user).toHaveValue('');
+        await expect(page.locator('.auth-field small:visible')).toHaveCount(0);
+        await proof('signup');
+        await user.fill('ab');
+        await pass.fill('12345');
+        await click('ساخت حساب');
+        await expect(page.locator('.auth-field small:visible')).toHaveCount(2);
+        await proof('validation');
+        await user.fill('bad name');
+        await expect(page.locator('#error-username')).toContainText('انگلیسی');
+        await click('نمایش رمز');
+        await expect(pass).toHaveAttribute('type', 'text');
+        await click('پنهان کردن رمز');
+        await expect(pass).toHaveAttribute('type', 'password');
+        assert.equal((await post('register', { username, password: '12345' })).status(), 400);
         await user.fill(username);
         await pass.fill(password);
         await click('ساخت حساب');
-        await click('ساخت کدهای بازیابی');
+        await expect(page.locator('.home-action-grid')).toBeVisible();
+        await click('حساب');
+        await click('کدهای بازیابی');
         await pass.fill(password);
         await click('ساخت کدهای بازیابی');
         await expect(page.locator('code')).toHaveCount(5);
@@ -244,6 +266,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await expect(page.getByText('18 امتیاز', { exact: true })).toBeVisible();
         await capture('account-' + width);
+        await proof('account');
         await page.getByRole('button', { name: 'تاریخچهٔ امتیازها' }).click();
         await expect(page.locator('[data-invoice]')).toHaveCount(2);
         await expect(page.locator('[data-invoice="' + invoice + '"]')).toBeVisible();
@@ -269,7 +292,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(sibling.locator('.service-preview')).toHaveCount(0);
         const device = await browser.newContext({ ignoreHTTPSErrors: true });
         assert.equal((await post('login', { username, password }, name, device.request)).status(), 200);
-        const reset = { username, password: randomUUID(), code };
+        const reset = { username, password: "504362", code };
         assert.equal((await post('recover', reset)).status(), 200);
         assert.equal((await post('recover', reset)).status(), 401);
         assert.equal((await post('login', { username, password })).status(), 401);
@@ -277,7 +300,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         const remote = (action, data) => post(action, data, name, device.request);
         assert.equal((await remote('login', { username, password: reset.password })).status(), 200);
         assert.equal((await device.request.get(api + '&invoiceId=' + invoice)).status(), 200);
-        const replacement = randomUUID();
+        const replacement = "831095";
         assert.equal((await remote('change', { password: reset.password, replacement })).status(), 200);
         assert.equal((await remote('login', { username, password: reset.password })).status(), 401);
         assert.equal((await remote('login', { username, password: replacement })).status(), 200);
@@ -301,7 +324,8 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await user.fill('other_' + name);
         await pass.fill(randomUUID());
         await click('ساخت حساب');
-        await click('بعداً');
+        if (shop.identityApp) await click('بعداً');
+        else await expect(page.locator('[data-connect]')).toHaveCount(0);
         await expect(page.locator('.empty')).toBeVisible();
         await expect(sibling.locator('.empty')).toBeVisible();
         await sibling.close();

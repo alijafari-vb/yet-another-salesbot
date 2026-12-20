@@ -87,6 +87,9 @@ final class StorefrontSession
             }
             $_SESSION = ['account' => $account, 'scope' => $scope, 'expires' => time() + self::LIFETIME,
                 'customer' => $customer];
+            if ($local) {
+                $_SESSION['authenticatedAt'] = time();
+            }
             // Shared staging gateways do not attest individual ownership.
             if (!$local && ($email || getenv('YASB_INDIVIDUAL_GATEWAY', true) === '1')) {
                 $_SESSION['legacyUntil'] = time() + 300;

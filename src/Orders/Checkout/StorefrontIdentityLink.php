@@ -144,6 +144,18 @@ final class StorefrontIdentityLink
         }
     }
 
+    public function approved(string $web, string $browser, string $challenge): bool
+    {
+        $statement = $this->pdo->prepare('SELECT confirmed FROM checkout_identity_request WHERE ' . self::SCOPE . '
+            AND web_customer = ? AND browser_hash = UNHEX(?) AND challenge_hash = UNHEX(?) AND expires_at > ?');
+        $statement->execute([...$this->scope, $web, $browser, hash('sha256', $challenge), time()]);
+        $value = $statement->fetchColumn();
+        if ($value === false) {
+            throw new DomainException('Request expired or replaced');
+        }
+        return (int) $value === 1;
+    }
+
     public function preview(string $web, string $browser, string $challenge): array
     {
         return Store::tx($this->pdo, fn () => $this->history($web, $browser, $challenge, false));
