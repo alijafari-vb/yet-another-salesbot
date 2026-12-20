@@ -2,13 +2,14 @@
 
 **۲۰ دسامبر ۲۰۲۶ · تثبیت · تولید HOLD · درصد رسمی کل در انتظار P0**
 
-آخرین تصمیم بررسی‌شده در [۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) تا [کامنت 7877648745](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877648745) در `2026-12-20T00:41:04Z`.
+آخرین تصمیم بررسی‌شده در [۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) تا [تحویل 7877808022](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877808022) در `2026-12-20T00:53:16Z`.
 
 ## شروع هر نشست
 
-1. نسخهٔ [جاری همین فایل](https://github.com/alijafari-vb/yet-another-salesbot/blob/recovery/next/docs/recovery/CURRENT-STATE.md) در `recovery/next` را بگیرید، حتی اگر روی شاخهٔ دیگری هستید. بالای ۳۰۹، دستور تازهٔ مالک و تحویل‌های جدید یا ویرایش‌شده را تطبیق دهید. در API از `GET /repos/alijafari-vb/yet-another-salesbot/issues/309/comments?since=2026-12-20T00:41:03Z&per_page=100` با صفحه‌بندی تا آخر استفاده کنید. هم‌پوشانی را با شناسه و زمان ویرایش حذف کنید.
+1. نسخهٔ [جاری همین فایل](https://github.com/alijafari-vb/yet-another-salesbot/blob/recovery/next/docs/recovery/CURRENT-STATE.md) در `recovery/next` را بگیرید، حتی اگر روی شاخهٔ دیگری هستید. بالای ۳۰۹، دستور تازهٔ مالک و تحویل‌های جدید یا ویرایش‌شده را تطبیق دهید. در API از `GET /repos/alijafari-vb/yet-another-salesbot/issues/309/comments?since=2026-12-20T00:53:15Z&per_page=100` با صفحه‌بندی تا آخر استفاده کنید. هم‌پوشانی را با شناسه و زمان ویرایش حذف کنید.
 2. HEADهای راه‌دور، تغییرات محلی و diff مرتبط، CI همان SHA و در کار اجرایی شناسهٔ نصب را مقایسه کنید. آخرین تصمیم صریح مالک معیار خواسته است. برای واقعیت اجرا، شاهد قابل تکرار روی همان نسخه ملاک است. اختلاف را ثبت کنید و کار موجود را بازنویسی نکنید.
 3. فقط بخش‌های مرتبط [راهنما](PROJECT-GUIDE-FA.md)، [تثبیت](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877648745)، [برنامه](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877358659) و [ماتریس ۵۱+۸](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877260366) را باز کنید. بازخوانی کامل تاریخچه در هر نشست لغو است. در صورت ابهام، شکاف یا قدیمی بودن این فایل، از آخرین تحویل معتبر عقب بروید و شواهد لازم را بازیابی کنید. معیارها پابرجا هستند.
+4. برای دسترسی اجرایی به staging، [راهنمای دسترسی ایجنت مجاز](STAGING-AGENT-ACCESS-FA.md) را اجرا کنید. لینک‌های جاری و کنترل ورود از میزبان مدیریت‌شده به دست می‌آیند.
 
 ## کار بعدی به ترتیب اجرا
 
