@@ -116,7 +116,8 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
         <p>${live ? 'این لینک را برای مشتری بفرستید. تغییرات بعدی تا تأیید انتشار خصوصی می‌ماند.' : 'این آدرس فعلاً فقط برای شماست. با همین حساب در دستگاه دیگر ادامه دهید.'}</p>
         ${live ? `<a class="btn btn-primary" href="${escapeHtml(address.href)}" target="_blank" rel="noopener">دید مشتری</a>` : ''}
         <button type="button" class="btn btn-ghost" data-copy-setup>کپی آدرس</button>
-        ${live ? '<button type="button" class="btn btn-ghost" data-section="transfer">تأیید واریز</button><button type="button" class="btn btn-ghost" data-section="wholesale">صورتحساب عمده</button>' : ''}
+        ${live ? '<button type="button" class="btn btn-ghost" data-section="transfer">تأیید واریز</button>' : ''}
+        ${state.membership?.wholesaleBound || live ? '<button type="button" class="btn btn-ghost" data-section="wholesale">صورتحساب عمده</button>' : ''}
         ${membership(state.membership)}
         <p>کد پیگیری <bdi dir="ltr">${escapeHtml(state.reference)}</bdi></p>
         ${back}</form></article>`;

@@ -45,7 +45,8 @@ final class SellerMembership
     {
         $q = $db->prepare('SELECT * FROM seller_membership WHERE application_id=UNHEX(?)' . ($lock ? ' FOR UPDATE' : ''));
         $q->execute([$reference]);
-        return self::describe($q->fetch(PDO::FETCH_ASSOC) ?: []);
+        $row = $q->fetch(PDO::FETCH_ASSOC) ?: [];
+        return self::describe($row) + ['wholesaleBound' => isset($row['tenant_id'])];
     }
 
     public static function listing(PDO $db, int $source): array

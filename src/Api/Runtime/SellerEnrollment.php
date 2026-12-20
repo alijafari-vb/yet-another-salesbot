@@ -121,25 +121,29 @@ final class SellerEnrollment
                 if (!$row || !$row['active'] || (int) $row['source_id'] !== $policy['source']) {
                     throw new DomainException();
                 }
+                if ($action === 'seller-credit') {
+                    // A wholesale membership may exist before the first shop publication.
+                    $bound = $db->prepare('SELECT tenant_id FROM seller_membership
+                        WHERE application_id=UNHEX(?) AND tenant_id IS NOT NULL FOR UPDATE');
+                    $bound->execute([$row['reference']]);
+                    $tenant = $bound->fetchColumn();
+                    $credit = $tenant === false ? null : SellerCredit::statement($db, (int) $tenant);
+                    if (!$credit || !$credit['reconciled']) throw new DomainException();
+                    return ['availableToman' => $credit['availableToman'], 'reservedToman' => $credit['reservedToman'],
+                        'outstandingToman' => $credit['outstandingToman'], 'suspended' => $credit['suspended']];
+                }
                 $destination = $db->prepare('SELECT p.tenant_id FROM seller_publication p
                     JOIN seller_membership m ON m.application_id=p.application_id AND m.tenant_id=p.tenant_id
                     WHERE p.application_id=UNHEX(?)');
                 $destination->execute([$row['reference']]);
                 $tenant = $destination->fetchColumn();
+                if ($tenant === false) throw new DomainException();
                 if ($action === 'seller-register-card') {
-                    if ($tenant === false) throw new DomainException();
                     \Faoxima\Orders\Checkout\SellerTransfer::register($db, (int) $tenant, 'web/' . $owner, $data['card']);
                     return ['registered' => true];
                 }
-                if ($action !== 'seller-credit') {
-                    if ($tenant === false) throw new DomainException();
-                    return \Faoxima\Orders\Checkout\SellerTransfer::owner($db, (int) $tenant,
-                        'web/' . $owner, explode('-', $action)[1], $data);
-                }
-                $credit = $tenant === false ? null : SellerCredit::statement($db, (int) $tenant);
-                if (!$credit || !$credit['reconciled']) throw new DomainException();
-                return ['availableToman' => $credit['availableToman'], 'reservedToman' => $credit['reservedToman'],
-                    'outstandingToman' => $credit['outstandingToman'], 'suspended' => $credit['suspended']];
+                return \Faoxima\Orders\Checkout\SellerTransfer::owner($db, (int) $tenant,
+                    'web/' . $owner, explode('-', $action)[1], $data);
             }
             $offers = $policy['offers'] ?? [];
             unset($policy['offers']);

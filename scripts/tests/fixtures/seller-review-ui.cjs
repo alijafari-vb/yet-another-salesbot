@@ -77,7 +77,22 @@ module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
                 const draft = await status();
                 expect(draft.state).toBe('draft');
                 expect(draft.membership).toMatchObject({ status: 'active', level: 'standard', support: 'platform', revision: 1 });
+                const request = session => page.request.post(api + '&session=' + session, { headers, data: {} });
+                expect(draft.membership.wholesaleBound).toBe(false);
+                expect((await request('seller-credit')).status()).toBe(409);
                 expect(bind(draft.reference).status).toBe('bound');
+                expect((await status()).membership.wholesaleBound).toBe(true);
+                expect((await (await request('seller-credit')).json()).obj).toEqual({
+                    availableToman: 250000, reservedToman: 0, outstandingToman: 0, suspended: false,
+                });
+                expect((await request('seller-inbox-card')).status()).toBe(409);
+                await click('حساب شخصی');
+                await click('فروشگاه من');
+                await expect(page.locator('[data-section="transfer"]')).toHaveCount(0);
+                await click('صورتحساب عمده');
+                await expect(page.getByText('ماندهٔ اعتبار عمده')).toBeVisible();
+                await click('فروشگاه من');
+                await expect(page.getByLabel('نام فروشگاه')).toBeVisible();
                 const member = admin.locator('.seller-membership-form').filter({ hasText: username });
                 const change = async (operation, revision) => {
                     await member.locator('[name=operation]').selectOption(operation);
