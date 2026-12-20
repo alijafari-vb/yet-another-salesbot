@@ -11,6 +11,7 @@ use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use PDO;
 
 final class CheckoutConversation
@@ -19,6 +20,9 @@ final class CheckoutConversation
 
     public static function action(mixed $data): ?array
     {
+        if (is_string($data) && preg_match('/\Ays:v:(0|[1-9][0-9]{0,18}-[ip][a-f0-9]{32})\z/', $data, $match)) {
+            return ['v', $match[1]];
+        }
         return is_string($data) && preg_match('/\Ays:([cqpors]):([0-9a-f]{1,32})\z/', $data, $match)
             ? [$match[1], $match[2]] : null;
     }
@@ -38,6 +42,8 @@ final class CheckoutConversation
         $now = time();
         $order = null;
         switch ($action) {
+            case 'v':
+                return self::services($pdo, $shop, $customer, $value);
             case 'c':
                 CheckoutFunnel::observe(static fn (): PDO => $pdo, $shop, $customer, 'telegram', true);
                 return self::catalog($channel, ctype_digit($value) ? (int) $value : 0);
@@ -80,6 +86,37 @@ final class CheckoutConversation
             : self::order($pdo, $channel, $customer, $order, $now);
     }
 
+    private static function services(PDO $pdo, int $shop, string $customer, string $cursor): array
+    {
+        $page = CheckoutSubscriptions::page($pdo, $shop, $customer, null, $cursor === '0' ? null : $cursor, self::PAGE_SIZE);
+        $lines = ['سرویس‌های من · آخرین وضعیت ثبت‌شده'];
+        $buttons = [];
+        foreach ($page['items'] as $item) {
+            $label = substr($item['service_id'], 0, 8);
+            $state = match ($item['status']) {
+                'active' => 'فعال', 'expired' => 'منقضی', 'limited' => 'پایان حجم',
+                'on_hold' => 'در انتظار شروع', 'disabled' => 'غیرفعال', default => 'وضعیت نامشخص',
+            };
+            $days = $item['days_remaining'];
+            $bytes = $item['remaining_bytes'];
+            $time = match ($days) { null => 'نامشخص', -1 => 'نامحدود', default => "$days روز" };
+            $volume = match ($bytes) {
+                null => 'نامشخص', -1 => 'نامحدود', 0 => 'پایان حجم',
+                default => $bytes < 1048576 ? 'کمتر از ۱ مگابایت' : number_format($bytes / 1048576) . ' مگابایت',
+            };
+            $lines[] = "$label · $state\nزمان باقی‌مانده: $time · حجم: $volume";
+            if ($item['invoice_id'] !== null) {
+                $buttons[] = self::button("جزئیات سرویس $label", 'o', $item['invoice_id']);
+            }
+        }
+        if (!$page['items']) $lines[] = 'در این صفحه اشتراکی ندارید.';
+        if ($page['next']) $buttons[] = self::button('سرویس‌های قدیمی‌تر', 'v', $page['next']);
+        if ($cursor !== '0') $buttons[] = self::button('جدیدترین سرویس‌ها', 'v', '0');
+        $buttons[] = self::button('خرید اشتراک', 'c', '0');
+        $buttons[] = self::orderListButton();
+        return [implode("\n\n", $lines), $buttons];
+    }
+
     private static function catalog(array $channel, int $offset): array
     {
         $offers = CheckoutChannels::catalog($channel);
@@ -97,6 +134,7 @@ final class CheckoutConversation
         if ($offset + self::PAGE_SIZE < count($offers)) {
             $rows[] = self::button('پیشنهادهای بعدی', 'c', (string) ($offset + self::PAGE_SIZE));
         }
+        $rows[] = self::button('سرویس‌های من و تمدید', 'v', '0');
         $rows[] = self::orderListButton();
         $brand = CheckoutChannels::brand($channel)['name'] ?? 'فروشگاه اشتراک';
         return [$brand . "\n" . ($offers === [] ? 'فعلاً پیشنهادی برای خرید نداریم.' : 'پلن خود را انتخاب کنید.'), $rows];

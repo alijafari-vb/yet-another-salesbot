@@ -15,7 +15,7 @@ final class PrimaryCheckout
             return false;
         }
         $data = $update['callback_query']['data'] ?? null;
-        return ($update['message']['text'] ?? null) === '/shop'
+        return in_array($update['message']['text'] ?? null, ['/shop', '/services'], true)
             || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
     }
@@ -36,8 +36,12 @@ final class PrimaryCheckout
             return false;
         }
         $data = $callback['data'] ?? null;
-        if ($callback === null && ($message['text'] ?? null) === '/shop') {
-            $data = 'ys:c:0';
+        if ($callback === null) {
+            $data = match ($message['text'] ?? null) {
+                '/shop' => 'ys:c:0',
+                '/services' => 'ys:v:0',
+                default => null,
+            };
         }
         $action = CheckoutConversation::action($data);
         $challenge = StorefrontLinkPrompt::challenge($callback === null ? ($message['text'] ?? null) : null, $data);

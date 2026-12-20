@@ -1015,7 +1015,8 @@ async function boot() {
                     + '<button type="button" class="btn btn-ghost" data-section="orders">دریافت دوبارهٔ سفارش‌ها</button>';
             }
         } else {
-            const route = location.hash.slice(2);
+            const route = !web && ['services', 'account', 'tickets'].includes(section)
+                ? section : location.hash.slice(2);
             if (route === 'buy') await shop();
             else if (route === 'account') await account();
             else if (route === 'orders') await orders();

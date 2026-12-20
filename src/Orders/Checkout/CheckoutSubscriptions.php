@@ -78,8 +78,9 @@ final class CheckoutSubscriptions
         if ($check->fetchColumn() !== $customer) throw new RuntimeException('Subscription owner conflict');
     }
 
-    public static function page(PDO $db, int $seller, string $customer, ?string $linked, ?string $after): array
+    public static function page(PDO $db, int $seller, string $customer, ?string $linked, ?string $after, int $size = 25): array
     {
+        if ($size < 1 || $size > 25) throw new InvalidArgumentException('Invalid service page size');
         $scope = [$seller, $customer, $linked ?? $customer];
         $sql = "SELECT * FROM (
             SELECT CONCAT('p', LOWER(HEX(i.id))) AS cursor_id, i.issued_at AS started, s.source, s.observed_at, s.observation
@@ -98,12 +99,12 @@ final class CheckoutSubscriptions
             [$stamp, $cursor] = explode('-', $after);
             array_push($params, $stamp, $stamp, $cursor);
         }
-        $read = $db->prepare($sql . ' ORDER BY started DESC, cursor_id DESC LIMIT 26');
+        $read = $db->prepare($sql . ' ORDER BY started DESC, cursor_id DESC LIMIT ' . ($size + 1));
         $read->execute($params);
         $rows = $read->fetchAll(PDO::FETCH_ASSOC);
         $now = time();
         $items = [];
-        foreach (array_slice($rows, 0, 25) as $row) {
+        foreach (array_slice($rows, 0, $size) as $row) {
             $id = substr($row['cursor_id'], 1);
             $info = json_decode($row['observation'] ?? '[]', true, 4, JSON_THROW_ON_ERROR);
             $status = SubscriptionStatus::providerState($info, $now);
@@ -115,6 +116,6 @@ final class CheckoutSubscriptions
                 'used_bytes' => $info['used_traffic'] ?? null,
             ] + ServiceSearch::usage(['Status' => $status, 'panel_usage' => $info], $now);
         }
-        return ['items' => $items, 'next' => count($rows) > 25 ? $rows[24]['started'] . '-' . $rows[24]['cursor_id'] : null];
+        return ['items' => $items, 'next' => count($rows) > $size ? $rows[$size - 1]['started'] . '-' . $rows[$size - 1]['cursor_id'] : null];
     }
 }

@@ -398,6 +398,10 @@ PHP);
         };
     }
     $settle($bought, 89000, 'bot-buy', $cutover);
+    if ($upgrade === null) {
+        $postUpdate($makeUpdate($id, '/services'));
+        check($button($last(), 'o') === 'ys:o:' . $bought, 'Primary service list must open the purchased service');
+    }
     $postUpdate($makeUpdate($id, 'ys:o:' . $bought));
     $delivered = $last();
     check(str_contains($delivered['text'], 'سرویس تحویل شد.'), 'The native bot did not display delivery');
@@ -573,6 +577,15 @@ PHP);
         $nativeSeller($open);
         check(str_contains($lastSeller()['text'], $sellerInvoice) && str_contains($lastSeller()['text'], 'سرویس تحویل شد'),
             'Reconnected order must show completed delivery');
+        $nativeSeller('/renew');
+        $serviceList = $lastSeller();
+        $serviceAction = $button(['reply_markup' => json_encode($serviceList['reply_markup'], JSON_THROW_ON_ERROR)], 'o');
+        check($serviceAction === $open && str_contains($serviceList['text'], 'حجم:'), 'Wrong seller service summary');
+        $nativeSeller($serviceAction);
+        $renew = $button(['reply_markup' => json_encode($lastSeller()['reply_markup'], JSON_THROW_ON_ERROR)], 'r');
+        $nativeSeller($renew);
+        check(str_contains($lastSeller()['text'], '45,000'), 'Seller renewal quote differs from primary');
+        echo "Primary and seller service lookup and explicit renewal quote passed.\n";
         $newBase = $base;
         $base = $oldBase;
         $gateway('notice-claim', $purchase, 404);

@@ -155,6 +155,21 @@ async function setHostTheme(page, light) {
             const ordersLink = new URL(sent[index].message.reply_markup.inline_keyboard[0][1].web_app.url);
             const width = index === 0 ? 390 : 360;
             await page.setViewportSize({ width, height: 844 });
+            const menu = sent[index].message.reply_markup.inline_keyboard.flat();
+            assert.ok(menu.some(button => button.callback_data === 'ys:v:0'));
+            assert.ok(!menu.some(button => ['requestagent', 'agentpanel', 'admin'].includes(button.callback_data)));
+            for (const section of ['services', 'account', 'tickets', 'campaigns']) {
+                const target = new URL(menu.find(button => button.web_app?.url.endsWith('&section=' + section)).web_app.url);
+                assert.equal(target.searchParams.get('channel'), channel);
+                await page.goto(launchUrl(origin + target.pathname + target.search, initData(config.botToken)));
+                await page.locator('#seller-content[aria-busy="false"]').waitFor();
+                if (section === 'account') {
+                    await expect(page.locator('#seller-content [data-section="tickets"]')).toBeVisible();
+                } else {
+                    const title = { services: 'اشتراک‌های من', tickets: 'پشتیبانی', campaigns: 'پیام‌های فروشگاه' }[section];
+                    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+                }
+            }
             let catalogAttempts = 0;
             const failCatalog = route => {
                 if (new URL(route.request().url()).searchParams.get('view') !== 'offers') return route.fallback();
@@ -470,6 +485,27 @@ async function setHostTheme(page, light) {
         const nativeIds = [];
         for (const [name, config] of Object.entries(channels)) {
             const native = async (update, status = 200) => assert.equal((await hook(name, config.webhookSecret, update)).status, status);
+            const prior = [sent.length, acknowledgements.length];
+            await native(nativeUpdate(19100, 'درخواست نمایندگی'));
+            await native(nativeUpdate(19101, '/start requestagent'));
+            await native(nativeUpdate(19102, 'requestagent', true));
+            await native(nativeUpdate(19103, 'agentpanel', true));
+            await native(nativeUpdate(19104, 'admin', true));
+            await native(nativeUpdate(19105, 'ys:v:bad', true));
+            assert.deepEqual([sent.length, acknowledgements.length], prior);
+            await native(nativeUpdate(19106, '/services'));
+            const services = sent.at(-1).message;
+            assert.match(services.text, /سرویس‌های من/);
+            assert.ok(callbacks(services).includes('ys:o:' + invoiceIds[nativeIds.length]));
+            assert.ok(!callbacks(services).includes('ys:o:' + invoiceIds[1 - nativeIds.length]));
+            await native(nativeUpdate(19107, 'ys:v:0', true, customer + 1));
+            assert.ok(!callbacks(sent.at(-1).message).some(value => value.startsWith('ys:o:')));
+            await native(nativeUpdate(19108, '/account'));
+            assert.ok(sent.at(-1).message.text.includes(String(customer)));
+            await native(nativeUpdate(19109, '/support'));
+            assert.ok(sent.at(-1).message.text.includes('پشتیبانی'));
+            await native(nativeUpdate(19110, '/help'));
+            assert.ok(sent.at(-1).message.text.includes('/services'));
             await native(nativeUpdate(19001, '/shop'));
             assert.match(sent.at(-1).message.text, new RegExp(config.brand.name));
             const quoteButton = callbacks(sent.at(-1).message).find(value => value.startsWith('ys:q:'));

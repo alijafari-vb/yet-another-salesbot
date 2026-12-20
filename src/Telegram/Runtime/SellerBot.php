@@ -62,11 +62,17 @@ final class SellerBot
                 ? StorefrontLinkPrompt::challenge($callback === null ? $text : null, $callback['data'] ?? null) : null;
             $help = $validCallback && ($callback['data'] ?? null) === 'seller:help';
             $command = $callback === null && is_string($text)
-                && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders))\z/', $text, $match)
+                && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders|services|renew|account|support|help))\z/', $text, $match)
                 ? ($match[2] ?? $match[1]) : null;
+            // Only customer actions are routed here. Never forward unknown seller
+            // commands or callbacks into the main bot's admin/enrollment handlers.
+            if ($command === 'start' && preg_match('/\A\/start (?:requestagent|agentpanel|reseller|agent|seller-apply)(?:[_-]|\z)/i', $text)) {
+                Response::ok();
+            }
             $action = match ($command) {
                 'shop' => ['c', '0'],
                 'orders' => ['s', '0'],
+                'services', 'renew' => ['v', '0'],
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
@@ -101,7 +107,7 @@ final class SellerBot
                     }
                 } else {
                     [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
-                        $help ? $callbackId : null, $gatewayUpdate !== null ? $name : null);
+                        $help ? $callbackId : null, $command, $gatewayUpdate !== null ? $name : null);
                 }
             } catch (Throwable $error) {
                 // No call to Telegram has started. Checkout retries reuse the same draft or invoice.
@@ -128,20 +134,34 @@ final class SellerBot
 
     private static function reply(
         PDO $pdo, array $channel, string $brand, string $link, int $chatId, int $updateId, ?array $action, ?string $helpId,
-        ?string $notificationChannel
+        ?string $command, ?string $notificationChannel
     ): array {
         if ($helpId !== null) {
             return ['answerCallbackQuery', ['callback_query_id' => $helpId,
-                'text' => 'پلن‌ها و سفارش‌ها در همین گفت‌وگو و مینی‌اپ در دسترس‌اند.']];
+                'text' => 'برای تمدید، سرویس‌های من و سپس جزئیات سرویس را انتخاب کنید. برای پیگیری پرداخت به سفارش‌های من بروید.']];
         }
         if ($action !== null) {
             [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId, $notificationChannel);
         } else {
-            $text = 'به ' . $brand . ' خوش آمدید.';
+            $text = match ($command) {
+                'account' => "$brand\nشناسهٔ مشتری: $chatId\nبرای مشاهدهٔ حساب، «حساب من» را باز کنید.",
+                'support' => isset($channel['supportKey']) ? 'برای ثبت درخواست یا دیدن پاسخ‌ها «پشتیبانی» را باز کنید.'
+                    : 'پشتیبانی تیکتی این فروشگاه فعال نیست. وضعیت پرداخت را در سفارش‌های من بررسی کنید.',
+                'help' => "خرید اشتراک: /shop\nمصرف و تمدید: /services\nوضعیت پرداخت: /orders\nحساب من: /account\nپشتیبانی: /support",
+                default => "به $brand خوش آمدید.\nبرای بررسی مصرف یا تمدید، «سرویس‌های من» را انتخاب کنید.",
+            };
             $buttons = [
                 [['text' => 'خرید اشتراک', 'callback_data' => 'ys:c:0'], ['text' => 'پیگیری سفارش', 'callback_data' => 'ys:s:0']],
-                [['text' => 'راهنما', 'callback_data' => 'seller:help']],
+                [['text' => 'سرویس‌های من', 'callback_data' => 'ys:v:0'],
+                    ['text' => 'جزئیات مصرف', 'web_app' => ['url' => $link . '&section=services']]],
+                [['text' => 'حساب من', 'web_app' => ['url' => $link . '&section=account']],
+                    ['text' => 'تنظیم پیام‌ها', 'web_app' => ['url' => $link . '&section=campaigns']]],
             ];
+            $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
+            if (isset($channel['supportKey'])) {
+                $helpRow[] = ['text' => 'پشتیبانی', 'web_app' => ['url' => $link . '&section=tickets']];
+            }
+            $buttons[] = $helpRow;
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],
