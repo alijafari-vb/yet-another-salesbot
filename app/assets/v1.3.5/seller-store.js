@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=5';
+import { sellerEnrollment } from './seller-enrollment.js?v=6';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -849,6 +849,18 @@ shell.addEventListener('click', async event => {
     try {
         if (button.hasAttribute('data-seller-space')) {
             await sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }).open();
+        } else if (section === 'wholesale') {
+            const credit = await request({ session: 'seller-credit' }, {});
+            const toman = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';
+            content.innerHTML = `<article class="card"><div class="card-body">
+                <h2>صورتحساب عمده</h2>
+                ${credit.suspended ? '<p>اعتبار عمده تعلیق شده است.</p>' : ''}
+                <dl><dt>ماندهٔ اعتبار عمده</dt><dd>${toman(credit.availableToman)}</dd>
+                    <dt>رزروشده برای سفارش‌ها</dt><dd>${toman(credit.reservedToman)}</dd>
+                    <dt>بدهی عمده</dt><dd>${toman(credit.outstandingToman)}</dd></dl>
+                <button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>
+                <button class="btn btn-ghost" type="button" data-section="account">حساب شخصی</button>
+                </div></article>`;
         } else if (ticketAction) {
             await support.open(button.dataset);
         } else if (linkAction) {
@@ -910,6 +922,8 @@ shell.addEventListener('click', async event => {
             signal('اتصال ممکن نشد. دوباره امتحان کنید.');
         } else if (web && error.status === 401 && !session) {
             await boot();
+        } else if (section === 'wholesale') {
+            signal('صورتحساب عمده در دسترس نیست. دوباره از فروشگاه من وارد شوید.');
         } else if (button.dataset.refreshService) {
             signal('استعلام تازه ممکن نشد. در سرویس‌ها آخرین اطلاعات ثبت‌شده را ببینید.');
         } else if (ticketAction) {

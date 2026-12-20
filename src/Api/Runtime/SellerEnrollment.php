@@ -6,6 +6,7 @@ namespace Faoxima\Api\Runtime;
 
 use DomainException;
 use Faoxima\Orders\Checkout\SellerMembership;
+use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
@@ -102,6 +103,20 @@ final class SellerEnrollment
                 WHERE a.account_id=UNHEX(?) FOR UPDATE');
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
+            if ($action === 'seller-credit') {
+                if (!$row || !$row['active'] || (int) $row['source_id'] !== $policy['source']) {
+                    throw new DomainException();
+                }
+                $destination = $db->prepare('SELECT p.tenant_id FROM seller_publication p
+                    JOIN seller_membership m ON m.application_id=p.application_id AND m.tenant_id=p.tenant_id
+                    WHERE p.application_id=UNHEX(?)');
+                $destination->execute([$row['reference']]);
+                $tenant = $destination->fetchColumn();
+                $credit = $tenant === false ? null : SellerCredit::statement($db, (int) $tenant);
+                if (!$credit || !$credit['reconciled']) throw new DomainException();
+                return ['availableToman' => $credit['availableToman'], 'reservedToman' => $credit['reservedToman'],
+                    'outstandingToman' => $credit['outstandingToman'], 'suspended' => $credit['suspended']];
+            }
             $offers = $policy['offers'] ?? [];
             unset($policy['offers']);
             if (!$row) {

@@ -120,6 +120,9 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             const view = (await context.request.get(origin + '/api/storefront.php?channel=alpha&view=brand')).headers()['x-store-view'];
             const apply = (data, token = view) => context.request.post(origin + '/api/storefront.php?channel=alpha&session=seller-apply',
                 { headers: { Origin: origin, 'X-Store-View': token }, data });
+            const beforeEnrollment = await context.request.post(origin + '/api/storefront.php?channel=alpha&session=seller-credit',
+                { headers: { Origin: origin, 'X-Store-View': view }, data: {} });
+            assert.equal(beforeEnrollment.status(), 409);
             const terms = { terms: 'free-prepaid-v1', sample: '54000', password };
             assert.equal((await post('seller-apply', terms)).status(), 403);
             assert.equal((await apply(terms, 'old-view')).status(), 401);
@@ -199,6 +202,32 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             console.log('Product step through publication (ms)', Date.now() - started);
             assert.equal((await publish(payload)).status(), 200);
             await capture('published');
+            await click('صورتحساب عمده');
+            await expect(page.getByRole('heading', { name: 'صورتحساب عمده' })).toBeVisible();
+            await expect(page.locator('dd').first()).toContainText('۲۵۰٬۰۰۰');
+            const statementUrl = origin + '/api/storefront.php?channel=alpha&session=seller-credit';
+            const statement = data => context.request.post(statementUrl, {
+                headers: { Origin: origin, 'X-Store-View': view }, data,
+            });
+            assert.deepEqual((await (await statement({})).json()).obj,
+                { availableToman: 250000, reservedToman: 0, outstandingToman: 0, suspended: false });
+            assert.equal((await statement({ tenant: 21 })).status(), 400);
+            const adminPanel = origin + '/panel/shopsettings.php';
+            assert.equal((await context.request.get(adminPanel)).status(), 403);
+            const operator = await browser.newContext({ ignoreHTTPSErrors: true });
+            try {
+                assert.equal((await operator.request.get(adminPanel, { headers: { 'X-Fixture-Admin': key } })).status(), 200);
+                assert.equal((await operator.request.post(statementUrl, {
+                    headers: { Origin: origin, 'X-Fixture-Admin': key }, data: {},
+                })).status(), 401);
+            } finally {
+                await operator.close();
+            }
+            await capture('wholesale-statement');
+            await click('حساب شخصی');
+            await expect(page.locator('.profile-panel')).toBeVisible();
+            await expect(page.getByText('ماندهٔ اعتبار عمده')).toHaveCount(0);
+            await click('فروشگاه من');
             publishedLink = link;
             await click('ویرایش محصول و قیمت');
             await page.locator('[name=price]').fill('99000');
@@ -279,6 +308,18 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
         await page.locator('[data-invoice]').click();
         await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', invoice);
+        if (name === 'alpha') {
+            await click('حساب');
+            await click('فروشگاه من');
+            await click('صورتحساب عمده');
+            await expect(page.locator('dd').first()).toHaveText('۲۵۰٬۰۰۰ تومان');
+            await expect(page.locator('[data-invoice-id]')).toHaveCount(0);
+            await click('حساب شخصی');
+            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('[data-invoice]').click();
+            await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', invoice);
+            await expect(page.getByText('ماندهٔ اعتبار عمده')).toHaveCount(0);
+        }
         await capture('invoice-' + width);
         const transfer = page.getByText('واریز بانکی', { exact: true });
         await transfer.click({ timeout: 5000 });
