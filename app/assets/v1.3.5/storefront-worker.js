@@ -10,8 +10,9 @@ self.addEventListener('install', event => {
         // Keep the active graph available if a deploy is incomplete or a file no longer matches.
         const files = await Promise.all(Object.values(graph.files).map(async file => {
             const url = new URL(file.url, base).href;
+            // A same-origin access gate can require a session even for these public bytes.
             const response = await fetch(url, {
-                cache: 'reload', credentials: 'omit', redirect: 'error', integrity: file.integrity,
+                cache: 'reload', credentials: 'same-origin', redirect: 'error', integrity: file.integrity,
             });
             if (!response.ok) throw new Error('Public asset unavailable');
             return [url, response];
