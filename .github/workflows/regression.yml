@@ -1,25 +1,61 @@
 name: Faoxima regression
+run-name: Regression PR ${{ github.event.pull_request.number || github.ref }} base ${{ github.event.pull_request.base.sha || github.sha }}
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
-    # The long-running #329 branch already tests the integrated change on pull_request.
-    branches-ignore: ['stabilization/309-web']
+    # These branches publish through long-running PRs #310 and #329.
+    branches-ignore: ['recovery/next', 'stabilization/309-web']
     tags: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only supersede stale work for the same draft. Never cancel a release, tag or manual check.
+concurrency:
+  group: regression-${{ github.event.pull_request.draft && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check roadmap, evidence, and staging groups
+        working-directory: docs/recovery/post-2.7/roadmap
+        run: |
+          python3 score.py --check
+          python3 -m unittest test_score
+      - name: Test change selection
+        run: python3 -m unittest discover -s .github/ci -p 'test_*.py'
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/scope.py
+
   php:
+    needs: plan
+    # Keep both required matrix names even on a documentation-only push.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
         php: ['8.2', '8.4']
     services:
-      mariadb: &mariadb-fixture
+      mariadb:
         # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
-        image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+        image: ${{ needs.plan.outputs.mode == 'full' && 'mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0' || '' }}
         env:
           MARIADB_ROOT_PASSWORD: ci-local-password
         ports:
@@ -33,18 +69,33 @@ jobs:
       FAOXIMA_TEST_USER: root
       FAOXIMA_TEST_PASSWORD: ci-local-password
     steps:
-      - uses: actions/checkout@v5
-      - uses: shivammathur/setup-php@v2
+      - name: Enforce roadmap validation and explain scope
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          test "$PLAN" = success
+          case "$MODE" in
+            full) echo "Running PHP regression" ;;
+            docs|ui) echo "PHP unchanged. Scope $MODE validated against a passing draft baseline." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+      - if: needs.plan.outputs.mode == 'full'
+        uses: actions/checkout@v5
+      - if: needs.plan.outputs.mode == 'full'
+        uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           extensions: &php-test-extensions mysqli, pdo_mysql, curl, mbstring, intl, gd, zip
           coverage: none
-      - name: Check project syntax
+      - if: needs.plan.outputs.mode == 'full'
+        name: Check project syntax
         run: |
           git ls-files -z '*.php' ':!:vendor/**' | xargs -0 -n 1 php -l
           bash -n install.sh
           bash -n docker/entrypoint.sh
-      - name: Run fixture-backed regressions
+      - if: needs.plan.outputs.mode == 'full'
+        name: Run fixture-backed regressions
         env:
           MYSQL_PWD: ci-local-password
         shell: bash
@@ -81,6 +132,8 @@ jobs:
           done
 
   activity-mysql:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-latest
     services:
       mysql: &mysql-fixture
@@ -113,10 +166,21 @@ jobs:
         run: *php-fixture-regressions
 
   release-preflight:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
-      mariadb: *mariadb-fixture
+      mariadb: &mariadb-fixture
+        # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
+        image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+        env:
+          MARIADB_ROOT_PASSWORD: ci-local-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=3s --health-retries=20
       redis: &redis-fixture
         image: mirror.gcr.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
@@ -273,6 +337,8 @@ jobs:
             ${{ runner.temp }}/yasb-assistant-recovery.json
 
   release-preflight-mysql:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -285,6 +351,8 @@ jobs:
     steps: *release-preflight-steps
 
   miniapp:
+    needs: plan
+    if: needs.plan.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     services:
       mariadb: *mariadb-fixture

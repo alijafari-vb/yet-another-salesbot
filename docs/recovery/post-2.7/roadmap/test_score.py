@@ -77,3 +77,32 @@ class RoadmapTests(unittest.TestCase):
         after = score.render(*self.data, score.compute(*self.data))
         self.assertEqual(before[2], after[2])
         self.assertIn(score.pct(earned - self.weights[c["id"]]) + "% /", after[1])
+
+    def packages(self, batches):
+        return list(score.packages(self.groups(), self.proof, batches))
+
+    def test_package_partition(self):
+        batches = score.read("batches", "id title stages gate status proof")
+        groups = self.packages(batches)
+        self.assertEqual(len(groups), 5)
+        ids = [c['id'] for _, cs in groups for c in cs]
+        self.assertCountEqual(ids, list(self.weights))
+        self.assertEqual(sum(self.weights[k] for k in ids), 10000)
+        self.assertRaises(ValueError, self.packages, batches[:-1])
+        batches[2]["stages"] = "STG-04,STG-06"
+        self.assertRaises(ValueError, self.packages, batches)
+
+    def test_package_proof_and_candidate(self):
+        batches = score.read("batches", "id title stages gate status proof")
+        batches[1].update(status="ACCEPTED", proof="-")
+        self.assertRaises(ValueError, self.packages, batches)
+        batches[1]["proof"] = "stg02r3"
+        next(c for c in self.checks if c["id"] == "B05.04")["state"] = "OPEN"
+        self.assertRaises(ValueError, self.packages, batches)
+        for c in self.checks:
+            c["state"] = "PASS"
+        for v in self.versions[1:4]:
+            v.update(status="ACCEPTED", proof="stg02r3")
+        self.assertEqual(self.packages(batches)[1][0]["status"], "ACCEPTED")
+        self.versions[2]["proof"] = "stg01r2"
+        self.assertRaises(ValueError, self.packages, batches)

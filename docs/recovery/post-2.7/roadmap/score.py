@@ -140,6 +140,31 @@ def releases(checks, proof, versions):
     require(used == ids, "unassigned checks")
 
 
+# Deployment cadence is independent of the frozen product scope and weights.
+PACKAGES = ((1,), (2, 3, 4), (5, 6), (7, 8, 9), (10, 11, 12))
+
+
+def packages(groups, proof, batches):
+    require(len(groups) == 12 and len(batches) == len(PACKAGES), "missing package or stage")
+    for i, (indices, batch) in enumerate(zip(PACKAGES, batches), 1):
+        ids = [f"STG-{n:02}" for n in indices]
+        key, status, ref = batch["id"], batch["status"], batch["proof"]
+        require(key == f"PKG-{i:02}" and batch["stages"].split(",") == ids, "package partition " + key)
+        require(status in ("PLANNED", "READY", "RETEST", "HOLD", "ACCEPTED"), key)
+        stages = [groups[n-1] for n in indices]
+        require([v["id"] for v, _ in stages] == ids, "stage order")
+        cs = [c for _, items in stages for c in items]
+        if ref != "-" or status in ("RETEST", "ACCEPTED"):
+            require(ref in proof and proof[ref]["environment"] == "staging", "package evidence " + key)
+        if status in ("READY", "ACCEPTED"):
+            require(all(c["state"] == "PASS" for c in cs), "unfinished package " + key)
+        if status == "ACCEPTED":
+            require(all(v["status"] == "ACCEPTED" and v["proof"] in proof and
+                        proof[v["proof"]]["sha"] == proof[ref]["sha"] for v, _ in stages),
+                    "all stages must be accepted on the same candidate " + key)
+        yield batch, cs
+
+
 def render(rows, checks, evidence, weights):
     versions = read("versions","id title includes gate status proof")
     baseline = {r["id"]:int(r["earned_bp"]) for r in read("baseline","id earned_bp")}
@@ -176,13 +201,26 @@ def render(rows, checks, evidence, weights):
     base = sum(baseline.values())
     gain = earned([c for c in checks if not baseline[c["id"]]])
     lost = base + gain - score
+    groups = list(releases(checks, proof, versions))
+    batches = read("batches", "id title stages gate status proof")
+    overview = ["", "## پنج بستهٔ ارتقای staging", "",
+                "هر معیار یک‌بار شمرده می‌شود. وزن و کسب برحسب واحد از ۱۰۰ است. وضعیت نصب با گزارش همان نامزد ثبت می‌شود. [سیاست اجرا](README.md)",
+                "", "| بسته | مرحله‌ها | وزن | کسب | پیشرفت فنی | نصب بسته | آزمون عبور |",
+                "|---|---|---:|---:|---:|---|---|"]
+    for batch, cs in packages(groups, proof, batches):
+        ref = batch["proof"]
+        stage_range = batch["stages"].replace(",", "، ")
+        status = batch["status"]
+        if ref in proof:
+            status = f"[{status}]({proof[ref]['url']})"
+        overview.append(f"| {batch['id']} · {batch['title']} | {stage_range} | {pct(points(cs))} | {pct(earned(cs))} | {ratio(earned(cs),points(cs))}٪ | {status} | {batch['gate']} |")
     out[12:12] = ["",f"پوشش اولیه {pct(base)}٪ · کسب تازه {pct(gain)} واحد · پس‌رفت {pct(lost)} واحد · پیشرفت خالص نسبت به کار باز مبنا {ratio(score-base,10000-base)}٪",
-                  "", "## نسخه‌های آزمایشی به ترتیب تحویل", "",
+                  *overview, "", "## دوازده مرحلهٔ فنی", "",
                   "وزن و کسب از ۱۰۰ واحد کل محاسبه می‌شوند. درصد هر نسخه فقط پیشرفت فنی همان بخش است. پذیرش نصب در ستون جدا ثبت می‌شود.",
                   "", "| شناسه | خروجی | وزن | کسب | پیشرفت | نصب | آزمون تعیین‌کننده |",
                   "|---|---|---:|---:|---:|---|---|"]
     pos = out.index("## تفکیک ۱۰۰ واحد محصول")
-    for v,cs in releases(checks, proof, versions):
+    for v,cs in groups:
         status = v["status"]
         if v["proof"] in proof:
             status = f"[{status}]({proof[v['proof']]['url']})"
