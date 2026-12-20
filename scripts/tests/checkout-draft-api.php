@@ -54,6 +54,25 @@ foreach (CheckoutInvoices::schema() as $statement) {
                 && $item['used_bytes'] === 3 && $item['remaining_bytes'] === 7 && $item['observed_at'] === $now,
                 'Older observation replaced current data or wrong seller');
         }
+        $conversation = \Faoxima\Telegram\Runtime\CheckoutConversation::class;
+        $cursor = '0';
+        $seen = [];
+        for ($page = 0; $page < 5; ++$page) {
+            [$text, $buttons] = $conversation::respond($pdo, ['sellerId' => 901], 'buyer', ['v', $cursor], 100);
+            preg_match_all('/^([a-f0-9]{8}) · /m', $text, $matches);
+            array_push($seen, ...$matches[1]);
+            $cursor = null;
+            foreach ($buttons as $row) {
+                $data = $row[0]['callback_data'];
+                verifyDraftApi(strlen($data) <= 64 && !str_starts_with($data, 'ys:o:'), 'Invalid imported service action');
+                if (str_starts_with($data, 'ys:v:') && $data !== 'ys:v:0') {
+                    $cursor = $conversation::action($data)[1];
+                }
+            }
+            verifyDraftApi(($cursor !== null) === ($page < 4), 'Unexpected native page boundary');
+        }
+        verifyDraftApi($seen === array_map(static fn ($row) => substr($row['service_id'], -8), $items),
+            'Chat and Mini App subscription lists differ');
         $unknown = CheckoutSubscriptions::page($pdo, 902, 'buyer', null, null)['items'][0];
         verifyDraftApi($unknown['observed_at'] === null && $unknown['used_bytes'] === null
             && $unknown['status'] === '' && $unknown['remaining_bytes'] === null, 'Unknown service reported as active or zero');

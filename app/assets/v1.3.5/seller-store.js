@@ -972,6 +972,7 @@ async function boot() {
         const campaignLink = !web && section === 'campaigns';
         const identityLink = identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_');
         const ordersLink = section === 'orders' && !identityLink;
+        const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
         offers = null;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
@@ -1004,6 +1005,16 @@ async function boot() {
                 await identity();
             } catch (_) {
                 identityCard('<p>لینک معتبر نیست یا منقضی شده.</p>');
+            }
+        } else if (invoice !== null) {
+            select('orders');
+            try {
+                if (!/^[a-f0-9]{32}$/.test(invoice)) throw new Error('Invalid invoice');
+                invoiceDetails(await request({ invoiceId: invoice }));
+            } catch (error) {
+                if (error.status === 401 || error.status === 403) throw error;
+                content.innerHTML = '<h2>سفارش در دسترس نیست</h2>'
+                    + '<button type="button" class="btn btn-ghost" data-section="orders">سفارش‌های من</button>';
             }
         } else if (ordersLink) {
             try {

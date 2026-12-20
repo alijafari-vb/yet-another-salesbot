@@ -48,7 +48,7 @@ final class SellerBot
             if ($brand === null) {
                 Response::notFound();
             }
-            $link = self::miniAppLink($appUrl, $name);
+            $link = CheckoutConversation::miniAppLink($appUrl, $name);
             $update = $gatewayUpdate ?? self::readUpdate();
             $callback = $update['callback_query'] ?? null;
             $message = $callback === null ? ($update['message'] ?? []) : ($callback['message'] ?? []);
@@ -141,7 +141,7 @@ final class SellerBot
                 'text' => 'برای تمدید، سرویس‌های من و سپس جزئیات سرویس را انتخاب کنید. برای پیگیری پرداخت به سفارش‌های من بروید.']];
         }
         if ($action !== null) {
-            [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId, $notificationChannel);
+            [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId, $notificationChannel, $link);
         } else {
             $text = match ($command) {
                 'account' => "$brand\nشناسهٔ مشتری: $chatId\nبرای مشاهدهٔ حساب، «حساب من» را باز کنید.",
@@ -185,16 +185,6 @@ final class SellerBot
         $client->setHeaders(['Content-Type: application/json']);
         $result = $client->post(json_encode($payload, JSON_THROW_ON_ERROR));
         return [json_decode((string) ($result['body'] ?? ''), true), $result['status'] ?? 0];
-    }
-
-    private static function miniAppLink(string $url, string $channel): string
-    {
-        $parts = parse_url($url);
-        if (!filter_var($url, FILTER_VALIDATE_URL) || ($parts['scheme'] ?? null) !== 'https'
-            || isset($parts['user']) || isset($parts['fragment']) || isset($parts['query'])) {
-            throw new \InvalidArgumentException('Seller Mini App requires an HTTPS URL without query or fragment');
-        }
-        return $url . '?channel=' . rawurlencode($channel);
     }
 
     private static function readUpdate(): array

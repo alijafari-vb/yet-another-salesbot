@@ -526,6 +526,16 @@ async function setHostTheme(page, light) {
             assert.ok(acknowledgements.some(entry => entry.channel === name && entry.message.callback_query_id === '19003'));
             const id = sent.at(-1).message.text.match(/\b[0-9a-f]{32}\b/)[0];
             nativeIds.push(id);
+            const direct = new URL(sent.at(-1).message.reply_markup.inline_keyboard.flat()
+                .find(button => button.web_app?.url.includes('&invoice=')).web_app.url);
+            assert.equal(direct.searchParams.get('channel'), name);
+            assert.equal(direct.searchParams.get('invoice'), id);
+            await page.goto(launchUrl(origin + direct.pathname + direct.search, initData(config.botToken)));
+            await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', id);
+            direct.searchParams.set('invoice', invoiceIds[1 - (nativeIds.length - 1)]);
+            await page.goto(launchUrl(origin + direct.pathname + direct.search, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: 'سفارش در دسترس نیست' })).toBeVisible();
+            await expect(page.locator('[data-invoice-id]')).toHaveCount(0);
             await native(nativeUpdate(19004, '/orders'));
             assert.ok(callbacks(sent.at(-1).message).includes('ys:o:' + id));
             await native(nativeUpdate(19005, 'ys:o:' + id, true, customer + 1));

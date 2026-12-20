@@ -60,9 +60,18 @@ final class PrimaryCheckout
         if ($challenge !== null && !isset($channel['identityApp'])) {
             return false;
         }
+        $link = null;
+        $appUrl = getenv('FAOXIMA_SELLER_MINIAPP_URL', true);
+        if ($appUrl && isset($channel['brand'])) {
+            try {
+                $link = CheckoutConversation::miniAppLink($appUrl, $name);
+            } catch (\InvalidArgumentException) {
+                // A missing storefront must not interrupt a native purchase.
+            }
+        }
         [$text, $buttons] = $challenge !== null
             ? StorefrontLinkPrompt::respond($pdo, $name, $channel, $customer, $challenge, $callback !== null)
-            : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId);
+            : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId, null, $link);
         $sent = \telegram('sendMessage', [
             'chat_id' => $customer,
             'text' => $text,

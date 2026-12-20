@@ -18,6 +18,16 @@ final class CheckoutConversation
 {
     private const PAGE_SIZE = 6;
 
+    public static function miniAppLink(string $url, string $channel): string
+    {
+        $parts = parse_url($url);
+        if (!filter_var($url, FILTER_VALIDATE_URL) || ($parts['scheme'] ?? null) !== 'https'
+            || isset($parts['user']) || isset($parts['fragment']) || isset($parts['query'])) {
+            throw new \InvalidArgumentException('Seller Mini App requires an HTTPS URL without query or fragment');
+        }
+        return $url . '?channel=' . rawurlencode($channel);
+    }
+
     public static function action(mixed $data): ?array
     {
         if (is_string($data) && preg_match('/\Ays:v:(0|[1-9][0-9]{0,18}-[ip][a-f0-9]{32})\z/', $data, $match)) {
@@ -27,10 +37,17 @@ final class CheckoutConversation
             ? [$match[1], $match[2]] : null;
     }
 
-    public static function respond(PDO $pdo, array $channel, string $customer, array $action, int $updateId, ?string $notificationChannel = null): array
+    public static function respond(PDO $pdo, array $channel, string $customer, array $action, int $updateId, ?string $notificationChannel = null, ?string $storefront = null): array
     {
         try {
-            return self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId, $notificationChannel);
+            $reply = self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId, $notificationChannel);
+            [$text, $buttons] = $reply;
+            if ($storefront !== null && isset($reply[2])) {
+                $buttons[] = [['text' => 'باز کردن همین سفارش', 'web_app' => [
+                    'url' => $storefront . '&section=orders&invoice=' . $reply[2],
+                ]]];
+            }
+            return [$text, $buttons];
         } catch (DomainException | SellerCreditConflict) {
             return ['در حال حاضر صدور این فاکتور ممکن نیست. از بخش سفارش‌ها وضعیت را بررسی کنید.', [self::orderListButton()]];
         }
@@ -92,7 +109,7 @@ final class CheckoutConversation
         $lines = ['سرویس‌های من · آخرین وضعیت ثبت‌شده'];
         $buttons = [];
         foreach ($page['items'] as $item) {
-            $label = substr($item['service_id'], 0, 8);
+            $label = substr($item['service_id'], -8);
             $state = match ($item['status']) {
                 'active' => 'فعال', 'expired' => 'منقضی', 'limited' => 'پایان حجم',
                 'on_hold' => 'در انتظار شروع', 'disabled' => 'غیرفعال', default => 'وضعیت نامشخص',
@@ -189,7 +206,7 @@ final class CheckoutConversation
         if ((int) $order['refunded_toman'] > 0) {
             $text .= "\n" . 'استرداد ثبت‌شده ' . self::money((int) $order['refunded_toman']);
         }
-        return [$text, $rows];
+        return [$text, $rows, $id];
     }
 
     private static function offerKey(string $offer): string

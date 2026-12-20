@@ -404,6 +404,12 @@ PHP);
     }
     $postUpdate($makeUpdate($id, 'ys:o:' . $bought));
     $delivered = $last();
+    if ($upgrade === null) {
+        $markup = json_decode($delivered['reply_markup'], true, 16, JSON_THROW_ON_ERROR);
+        check(end($markup['inline_keyboard'])[0]['web_app']['url'] ===
+            "https://store-fixture.invalid/app/seller.php?channel=primary&section=orders&invoice=$bought",
+            'Primary bot must open the specific order');
+    }
     check(str_contains($delivered['text'], 'سرویس تحویل شد.'), 'The native bot did not display delivery');
     $postUpdate($makeUpdate($id, $button($delivered, 'r')));
     $renewQuote = $last();
