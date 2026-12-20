@@ -90,3 +90,5 @@ assert.equal((await hook('primary', 'primary-fixture', {
     ...message, message: { ...message.message, text: 'ا'.repeat(32768) },
 })).status, 400);
 console.log('Gateway envelope, fixed checkout routes, Telegram message/callback, channel isolation, and retry passed.');
+
+await import('./gateway-reconnect.mjs');
