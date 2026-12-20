@@ -37,3 +37,6 @@ u9	777de486c9ccee3c90dc68bb56642dea77e884ae	staging	https://github.com/alijafari
 owner-link	fe52f895159cc59961ce1638917754d1a620d08a	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/5d84dea320aef08ebecad7bcb4b04424f508cc43/docs/recovery/evidence/owner-link/README.md
 stg01r2	6da4d8d587871b7db51aa20cfcf9ad5535e16f3a	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md
 stg02-pilot	1eae61a56f16b1dd417680fcb44681169000c099	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50612062991/job/156170434759
+stg02r1	b949ce10013daf1776a986cd0db78ad67443ad2a	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/a96472cd0920d540e24a9432205d8fa027643185/docs/recovery/evidence/stg02/README.md
+stg02r2	1eae61a56f16b1dd417680fcb44681169000c099	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/f5ac5fc9736a88393e927af772f785e87a500832/docs/recovery/evidence/stg02/retest.md
+stg02r3	8662f490bf11a3de74f8c081efdbf1e07cc28969	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/f5ac5fc9736a88393e927af772f785e87a500832/docs/recovery/evidence/stg02/retest.md
