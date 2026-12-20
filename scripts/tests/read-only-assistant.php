@@ -105,9 +105,12 @@ try {
 <?php
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 CONFIG);
+    copy($root . '/api/checkout-draft.php', $fixture . '/api/checkout-draft.php');
+    file_put_contents($fixture . '/channels.json', json_encode($channels, JSON_THROW_ON_ERROR));
     // Supply the HTTPS server flag as the deployment does. Fixture headers only affect this test harness.
     file_put_contents($fixture . '/gateway.php', <<<'GATEWAY'
 <?php
+putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . file_get_contents(__DIR__ . '/channels.json'));
 if (!isset($_SERVER['HTTP_X_FIXTURE_PLAINTEXT'])) {
     $_SERVER['HTTPS'] = 'on';
 }
@@ -132,6 +135,23 @@ GATEWAY);
         ['Authorization: Bearer ' . $collaboratorKey], $invoices['alpha']);
     assistantCheck($collaboratorStatus === 200 && $collaboratorAnswer['status'] === 'answered',
         'Registered report collaborator could not read the assigned store invoice');
+    $invoiceUrl = $address[1] . '/api/checkout-draft.php?' . http_build_query([
+        'channel' => 'alpha', 'export' => 'seller-invoices', 'invoiceId' => $invoices['alpha'],
+    ]);
+    $readInvoice = static function (string $key) use ($invoiceUrl): array {
+        $context = stream_context_create(['http' => ['header' => 'Authorization: Bearer ' . $key,
+            'ignore_errors' => true, 'timeout' => 3]]);
+        $body = file_get_contents($invoiceUrl, false, $context);
+        return [(int) explode(' ', $http_response_header[0])[1], json_decode($body, true, 8, JSON_THROW_ON_ERROR)['obj']];
+    };
+    [$foundStatus, $found] = $readInvoice($collaboratorKey);
+    assistantCheck($foundStatus === 200 && $found['invoiceId'] === $invoices['alpha'], 'Collaborator invoice search failed');
+    unset($channels['alpha']['collaboratorReportKeys']['analyst']);
+    file_put_contents($fixture . '/channels.json', json_encode($channels, JSON_THROW_ON_ERROR));
+    [$oldLink] = $readInvoice($collaboratorKey);
+    [$revokedAssistant] = $ask('alpha', 'seller', ['Authorization: Bearer ' . $collaboratorKey], $invoices['alpha']);
+    [$ownerSearch] = $readInvoice($channels['alpha']['reportKey']);
+    assistantCheck([$oldLink, $revokedAssistant, $ownerSearch] === [401, 401, 200], 'Revocation failed on saved requests');
     $evidence = [];
     foreach (['customer' => $customerHeaders, 'seller' => $sellerHeaders] as $actor => $headers) {
         foreach (['alpha' => ['beta', '۱٬۰۰۰'], 'beta' => ['alpha', '۳٬۰۰۰']] as $name => [$otherSeller, $amount]) {
@@ -258,7 +278,7 @@ GATEWAY);
         proc_terminate($server);
         proc_close($server);
     }
-    foreach (['api/read-only-assistant.php', 'src', 'config.php', 'gateway.php', 'http.log'] as $entry) {
+    foreach (['api/read-only-assistant.php', 'api/checkout-draft.php', 'channels.json', 'src', 'config.php', 'gateway.php', 'http.log'] as $entry) {
         if (file_exists($fixture . '/' . $entry)) {
             unlink($fixture . '/' . $entry);
         }
