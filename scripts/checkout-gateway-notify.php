@@ -36,6 +36,11 @@ try {
         throw new RuntimeException('Gateway database unavailable');
     }
 
+    if (isset($channels[$channel]['registrationOwner'])
+        && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($pdo, $channel, $channels[$channel])) {
+        echo json_encode(['paused' => true, 'sent' => 0], JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit(0);
+    }
     $pending = Notices::pending($pdo, $channel, $channels[$channel]['sellerId']);
     $results = ['pending' => count($pending), 'sent' => 0, 'review' => 0, 'unconfirmed' => 0];
     foreach ($pending as $id) {

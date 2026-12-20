@@ -56,7 +56,9 @@ final class CheckoutGateway
                 return null;
             }
 
-            if (isset($registration['registrationOwner'])
+            // A previously granted send can finish during disconnection. Its scoped
+            // claim can record only the outcome, never authorize another send.
+            if ($packet['kind'] !== 'notice-ack' && isset($registration['registrationOwner'])
                 && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $channel, $registration)) {
                 Response::notFound();
             }

@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Faoxima\Telegram\Runtime\SellerBotRegistry;
+use Faoxima\Telegram\Gateway\Notices;
+
 function check(bool $valid, string $message): void
 {
     if (!$valid) {
@@ -120,6 +123,10 @@ PHP);
     $channels['seller'] = ['sellerId' => 22, 'botToken' => $sellerBotKey, 'webhookSecret' => $sellerWebhookSecret,
         'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
         'offers' => $channels['primary']['offers']];
+    if ($upgrade === null) {
+        $channels['seller'] += ['registrationOwner' => 420001, 'forappAccount' => 'seller',
+            'forappKey' => bin2hex(random_bytes(32))];
+    }
     $channels['coast'] = ['sellerId' => 23, 'webOnly' => true, 'managedOwner' => 420001,
         'offers' => $channels['primary']['offers']];
     $routes = [21 => ['standard' => ['driver' => 'rebecca', 'panelCode' => 'alpha', 'rebeccaAdminId' => 51,
@@ -141,7 +148,7 @@ PHP);
     check($code === 0, 'Install fixture failed');
     \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
     $statePath = "$lab/rebecca.json";
-    file_put_contents($statePath, json_encode(['alpha' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false, 'loseRenewalReply' => true], 'beta' => ['accounts' => []]]));
+    file_put_contents($statePath, json_encode(['alpha' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false, 'loseRenewalReply' => true], 'beta' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false]]));
     file_put_contents("$statePath.release", '');
     putenv("FAOXIMA_MARZBAN_FIXTURE_STATE=$statePath");
     $provider = server($app, 'rebecca', router: "$app/scripts/tests/fixtures/checkout-rebecca.php");
@@ -271,6 +278,12 @@ PHP);
     check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
 
     $catalog = $last();
+    $bindSeller = static function (array $seller) use ($pdo, $edgeUpdate, $makeUpdate, $id): void {
+        $command = SellerBotRegistry::issue($pdo, 'seller', $seller, 'fixture');
+        $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
+        check(SellerBotRegistry::active($pdo, 'seller', $seller), 'Owner could not enable seller');
+    };
+    if ($upgrade === null) $bindSeller($channels['seller']);
     $sellerMenu = $makeUpdate($id, '/menu');
     $sellerMenu['update_id'] = $primaryShop['update_id'];
     $edgeUpdate($sellerMenu, 200, 'seller');
@@ -335,11 +348,14 @@ PHP);
     $postUpdate($makeUpdate($id + 1, 'ys:o:' . $bought));
     check(!str_contains($last()['text'] ?? '', $bought), 'Bot exposed another customer invoice');
 
-    $settle = static function (string $invoice, int $amount, string $event, ?callable $cutover = null) use ($request, $forappKey): void {
+    $settle = static function (string $invoice, int $amount, string $event, ?callable $cutover = null,
+        string $account = 'primary') use ($request, $channels): void {
+        $forappKey = $channels[$account]['forappKey'];
+        $tenant = (string) $channels[$account]['sellerId'];
         usleep(1050000);
         $body = ['id' => $event, 'amount' => $amount, 'unit' => 'toman', 'test' => false, 'is_deposit' => true,
             'sender' => 'Fixture bank', 'body' => "Synthetic receipt $event", 'received_at_ms' => (int) (microtime(true) * 1000)];
-        $pay = static fn () => $request('/payment/forapp.php?account=primary', 200, $body,
+        $pay = static fn () => $request('/payment/forapp.php?account=' . $account, 200, $body,
             ['X-API-Key: ' . $forappKey, 'Idempotency-Key: ' . $event])['payment'];
         $matched = $pay();
         check($matched === ['status' => 'ready_for_delivery', 'invoice_id' => $invoice],
@@ -348,11 +364,11 @@ PHP);
             $cutover($invoice);
             check($pay() === $matched, 'The same verified payment did not resume after the upgrade');
         }
-        [$first, $detail] = cli('scripts/checkout-delivery.php', '21', $invoice);
+        [$first, $detail] = cli('scripts/checkout-delivery.php', $tenant, $invoice);
         if ($first === 3) {
             check((json_decode($detail, true)['status'] ?? '') === 'retry', 'Expected a controlled provider retry');
         }
-        [$code, $out] = cli('scripts/checkout-delivery.php', '21', $invoice);
+        [$code, $out] = cli('scripts/checkout-delivery.php', $tenant, $invoice);
         check($code === 0 && (json_decode($out, true)['status'] ?? '') === 'delivered', 'Delivery failed');
         check($pay() === ['status' => 'delivered', 'invoice_id' => $invoice], 'Forapp replay was not idempotent');
     };
@@ -510,6 +526,66 @@ PHP);
             'Seller native order through Worker must reserve a notice in its own channel');
         check(\Faoxima\Telegram\Gateway\Notices::pending($pdo, 'seller', 22) === [],
             'The notice must wait for actual fulfillment');
+        $gateway = static function (string $kind, array $data, int $status, string $channel = 'seller') use ($gatewayKey, $request): array {
+            $peer = 'stage-peer';
+            $packet = json_encode(['version' => 1, 'time' => time(), 'nonce' => '12345678-0000-4000-8000-0123456789ab',
+                'kind' => $kind, 'channel' => $channel, 'data' => $data], JSON_THROW_ON_ERROR);
+            $mac = hash_hmac('sha256', "yasb-gateway-v1\ncore\n$peer\n$packet", $gatewayKey);
+            return $request('/api/checkout-gateway.php', $status, compact('peer', 'packet', 'mac'))['obj'] ?? [];
+        };
+        $gateway('start', ['chatId' => $id, 'updateId' => 90001], 200);
+        $welcome = ['id' => 'start:90001'];
+        $grant = $gateway('notice-claim', $welcome, 200);
+        $ack = $welcome + ['claim' => $grant['claim'], 'outcome' => 'sent'];
+        check(SellerBotRegistry::revoke($pdo, 'seller', $channels['seller'], 'fixture'), 'Seller did not stop');
+        $gateway('notice-ack', $ack, 409, 'primary');
+        $gateway('notice-ack', ['claim' => str_repeat('0', 32)] + $ack, 409);
+        $gateway('notice-ack', $ack, 200);
+        $gateway('notice-ack', $ack, 409);
+        $before = filesize("$lab/telegram/calls.jsonl");
+        $nativeSeller('/menu');
+        $nativeSeller('/orders');
+        clearstatcache();
+        check(filesize("$lab/telegram/calls.jsonl") === $before, 'Disconnected seller sent replies');
+
+        $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
+            version_panel,conecton,api_key,on_hold_test) VALUES ('beta','rebecca','active',?,'beta','0','offconecton','fixture-beta','0')")->execute([$provider]);
+        $settle($sellerInvoice, 89000, 'seller-reconnect', null, 'seller');
+        $purchase = ['id' => $sellerInvoice];
+        $gateway('notice-claim', $purchase, 404);
+        putenv('FAOXIMA_CHECKOUT_GATEWAY_NOTIFY=http://127.0.0.1:1/notify');
+        [$exit, $output] = cli('scripts/checkout-gateway-notify.php', 'stage-peer', 'seller');
+        check($exit === 0 && (json_decode($output, true)['paused'] ?? false), 'Disconnected dispatcher must pause');
+        check(Notices::pending($pdo, 'seller', 22) === [$sellerInvoice], 'Purchase notification lost during pause');
+
+        $oldBase = $base;
+        $channels['seller']['botToken'] = '124:' . bin2hex(random_bytes(24));
+        $channels['seller']['webhookSecret'] = bin2hex(random_bytes(32));
+        putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+        $base = server($app, 'reconnected', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
+        $bindSeller($channels['seller']);
+        $nativeSeller('/menu');
+        check(($lastSeller()['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
+            === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Wrong reconnected menu');
+        $nativeSeller('/orders');
+        $open = $button(['reply_markup' => json_encode($lastSeller()['reply_markup'], JSON_THROW_ON_ERROR)], 'o');
+        check($open === 'ys:o:' . $sellerInvoice, 'Order history did not survive rotation');
+        $nativeSeller($open);
+        check(str_contains($lastSeller()['text'], $sellerInvoice) && str_contains($lastSeller()['text'], 'سرویس تحویل شد'),
+            'Reconnected order must show completed delivery');
+        $newBase = $base;
+        $base = $oldBase;
+        $gateway('notice-claim', $purchase, 404);
+        $base = $newBase;
+        $gateway('notice-claim', $purchase, 409, 'primary');
+        $delivery = $gateway('notice-claim', $purchase, 200);
+        check($delivery['chatId'] === $id && $delivery['kind'] === 'purchase', 'Wrong notice destination');
+        $gateway('notice-claim', $purchase, 409);
+        $gateway('notice-ack', $purchase + ['claim' => $delivery['claim'], 'outcome' => 'sent'], 200);
+        $gateway('notice-claim', $purchase, 409);
+        check(Notices::pending($pdo, 'seller', 22) === [], 'Completed notification is still pending');
+        echo "Seller reconnect passed: scoped menu, delivered invoice, paused dispatch, in-flight ack and single notice claim.\n";
+
     }
     echo "Primary checkout parity passed: native Telegram webhook, Mini App, independent web, two buys, two renewals, four Forapp receipts, 164000 toman reconciled.\n";
 } catch (Throwable $error) {
