@@ -53,6 +53,9 @@ final class CheckoutChannels
                     || $name === 'primary' || $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true))) {
                 throw new InvalidArgumentException('Invalid seller bot owner');
             }
+            if (array_key_exists('customerWallet', $channel) && !is_bool($channel['customerWallet'])) {
+                throw new InvalidArgumentException('Invalid customer wallet setting');
+            }
             $sellerIds[$sellerId] = true;
             if (!$webOnly) {
                 $botIds[$bot[1]] = true;

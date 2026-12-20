@@ -89,6 +89,9 @@ final class CheckoutRefunds
                 }
                 throw $error;
             }
+            if ($paymentId === 'wallet/' . $invoiceId) {
+                CustomerWallet::returnFunds($pdo, $seller, $invoiceId, $reference);
+            }
             if ($wholesale > 0) {
                 SellerCredit::reverseCapture($pdo, $seller, $invoiceId, $wholesale, $reversal);
             }

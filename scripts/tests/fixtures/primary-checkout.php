@@ -124,6 +124,7 @@ PHP);
         'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
         'offers' => $channels['primary']['offers']];
     if ($upgrade === null) {
+        $channels['primary']['customerWallet'] = $channels['seller']['customerWallet'] = true;
         $channels['primary']['supportKey'] = bin2hex(random_bytes(32));
         $channels['seller']['supportKey'] = bin2hex(random_bytes(32));
         $channels['seller'] += ['registrationOwner' => 420001, 'forappAccount' => 'seller',
@@ -608,6 +609,11 @@ PHP);
             };
             $asPrompt = static fn (array $out) => ['message_id' => 101, 'from' => ['id' => $bot, 'is_bot' => true],
                 'chat' => ['id' => $id, 'type' => 'private'], 'text' => $out['text']];
+            $amount = $shop === 'primary' ? 11000 : 100000;
+            $sellerId = $channels[$shop]['sellerId'];
+            \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn () =>
+                \Faoxima\Orders\Checkout\CustomerWallet::verifiedTopUp($pdo, $sellerId, (string) $id, 'fixture-credit', $amount));
+            check(str_contains($send('/storewallet')['text'], number_format($amount) . ' تومان'), 'Incorrect bot wallet scope');
             $list = $send('/tickets');
             $prompt = $send($button($list, 't:new'));
             check(json_decode($prompt['reply_markup'], true)['force_reply'] ?? false, 'Missing support prompt');
@@ -635,6 +641,19 @@ PHP);
                 ["Connection $shop\nSynthetic message", 'Mini App reply', 'Chat reply'], 'Ticket closure or transcript mismatch');
         }
         echo "Primary and seller chat ticket creation, Mini App replies, older messages, isolation and closure passed.\n";
+        $renewal = $send($button($send($renew), 'p'));
+        $walletInvoice = $invoice($renewal);
+        $review = $send($button($renewal, 'x'));
+        check(str_contains($review['text'], '55,000') && str_contains($send('/storewallet')['text'], '100,000'),
+            'Wallet preview must not spend');
+        $approval = $button($review, 'y');
+        $send($approval);
+        $send($approval);
+        check(str_contains($send('/storewallet')['text'], '55,000')
+            && \Faoxima\Orders\Checkout\CustomerWallet::balance($pdo, 21, (string) $id) === 11000
+            && \Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, (string) $id, $walletInvoice)['state'] === 'ready_for_delivery',
+            'Wallet payment must affect one storefront and invoice once');
+        echo "Primary and seller wallet isolation, renewal preview and repeated approval passed.\n";
         $newBase = $base;
         $base = $oldBase;
         $gateway('notice-claim', $purchase, 404);

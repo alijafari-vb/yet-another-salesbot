@@ -15,7 +15,7 @@ final class PrimaryCheckout
             return false;
         }
         $data = $update['callback_query']['data'] ?? null;
-        return in_array($update['message']['text'] ?? null, ['/shop', '/services'], true)
+        return in_array($update['message']['text'] ?? null, ['/shop', '/services', '/storewallet'], true)
             || TicketConversation::action($update) !== null
             || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
@@ -41,6 +41,7 @@ final class PrimaryCheckout
             $data = match ($message['text'] ?? null) {
                 '/shop' => 'ys:c:0',
                 '/services' => 'ys:v:0',
+                '/storewallet' => 'ys:w:0',
                 default => null,
             };
         }

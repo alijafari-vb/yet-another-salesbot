@@ -62,7 +62,7 @@ final class SellerBot
                 ? StorefrontLinkPrompt::challenge($callback === null ? $text : null, $callback['data'] ?? null) : null;
             $help = $validCallback && ($callback['data'] ?? null) === 'seller:help';
             $command = $callback === null && is_string($text)
-                && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders|services|renew|account|support|help))\z/', $text, $match)
+                && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders|services|renew|account|support|help|storewallet))\z/', $text, $match)
                 ? ($match[2] ?? $match[1]) : null;
             // Only customer actions are routed here. Never forward unknown seller
             // commands or callbacks into the main bot's admin/enrollment handlers.
@@ -74,6 +74,7 @@ final class SellerBot
             $action = match ($command) {
                 'shop' => ['c', '0'],
                 'orders' => ['s', '0'],
+                'storewallet' => ['w', '0'],
                 'services', 'renew' => ['v', '0'],
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
@@ -164,6 +165,9 @@ final class SellerBot
                 [['text' => 'حساب من', 'web_app' => ['url' => $link . '&section=account']],
                     ['text' => 'تنظیم پیام‌ها', 'web_app' => ['url' => $link . '&section=campaigns']]],
             ];
+            if (($channel['customerWallet'] ?? false) === true) {
+                $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
+            }
             $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
             if (isset($channel['supportKey'])) {
                 $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],

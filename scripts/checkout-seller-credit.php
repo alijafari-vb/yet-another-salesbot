@@ -19,7 +19,7 @@ $action = $argv[1] ?? '';
 $channel = $argv[2] ?? '';
 $amountIndex = match ($action) {
     'configure' => 3,
-    'refund' => 6,
+    'refund', 'refund-wallet' => 6,
     default => 4,
 };
 $amount = filter_var($argv[$amountIndex] ?? '', FILTER_VALIDATE_INT);
@@ -27,7 +27,7 @@ $state = $argv[4] ?? '';
 if (!match ($action) {
     'configure' => $argc === 5 && $amount !== false && $amount >= 0 && in_array($state, ['active', 'suspended'], true),
     'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
-    'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
+    'refund', 'refund-wallet' => $argc === 7 && (($action === 'refund-wallet') === str_starts_with($argv[4], 'wallet/')) && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
     'bind-membership' => $argc === 4 && preg_match('/^[0-9a-fA-F]{32}$/D', $argv[3]),
     'statement' => $argc === 3,
@@ -43,6 +43,7 @@ if (!match ($action) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
+        . "       php scripts/checkout-seller-credit.php refund-wallet <channel> <invoice-id> wallet/<invoice-id> <reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php bind-membership <channel> <accepted-reference>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n"
         . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n"
@@ -116,7 +117,7 @@ try {
         exit(($journal['reconciled'] ?? true) ? 0 : 3);
     }
 
-    if ($action === 'refund') {
+    if (in_array($action, ['refund', 'refund-wallet'], true)) {
         $result = CheckoutRefunds::record($pdo, $seller, $argv[3], $argv[4], $argv[5], $amount, time());
         if (!in_array($result, ['recorded', 'replayed'], true)) {
             throw new SellerCreditConflict($result);

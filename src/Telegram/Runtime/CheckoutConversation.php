@@ -12,6 +12,7 @@ use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
+use Faoxima\Orders\Checkout\CustomerWallet;
 use PDO;
 
 final class CheckoutConversation
@@ -33,7 +34,10 @@ final class CheckoutConversation
         if (is_string($data) && preg_match('/\Ays:v:(0|[1-9][0-9]{0,18}-[ip][a-f0-9]{32})\z/', $data, $match)) {
             return ['v', $match[1]];
         }
-        return is_string($data) && preg_match('/\Ays:([cqpors]):([0-9a-f]{1,32})\z/', $data, $match)
+        if (is_string($data) && preg_match('/\Ays:y:([a-f0-9]{32}:[A-Za-z0-9_-]{26})\z/', $data, $match)) {
+            return ['y', $match[1]];
+        }
+        return is_string($data) && preg_match('/\Ays:([cqporswx]):([0-9a-f]{1,32})\z/', $data, $match)
             ? [$match[1], $match[2]] : null;
     }
 
@@ -59,6 +63,37 @@ final class CheckoutConversation
         $now = time();
         $order = null;
         switch ($action) {
+            case 'w':
+                if (($channel['customerWallet'] ?? false) !== true || $value !== '0') break;
+                return ["موجودی کیف پول این فروشگاه\n" . self::money(CustomerWallet::balance($pdo, $shop, $customer)),
+                    [self::orderListButton(), self::button('فروشگاه', 'c', '0')]];
+            case 'x':
+            case 'y':
+                [$value, $proof] = array_pad(explode(':', $value, 2), 2, null);
+                if (($channel['customerWallet'] ?? false) !== true || strlen($value) !== 32) break;
+                $order = CheckoutInvoices::find($pdo, $shop, $customer, $value);
+                if (!$order || $order['state'] !== 'awaiting_payment' || $order['expired_at'] !== null
+                    || (int) $order['expires_at'] <= $now) break;
+                $amount = (int) $order['final_price'];
+                $back = self::button('بازگشت به فاکتور', 'o', $value);
+                if ($action === 'x') {
+                    $balance = CustomerWallet::balance($pdo, $shop, $customer);
+                    $summary = "فاکتور $value\nموجودی: " . self::money($balance) . "\nمبلغ خرید: " . self::money($amount);
+                    if ($balance < $amount) return [$summary . "\nموجودی کافی نیست.", [$back]];
+                    return [$summary . "\nپس از پرداخت: " . self::money($balance - $amount)
+                        . "\nاگر قبلاً واریز کرده‌اید، دوباره پرداخت نکنید.",
+                        [self::button('تأیید پرداخت از کیف پول', 'y', $value . ':' . self::confirmation($channel, $customer, $value, $amount, $now)), $back]];
+                }
+                $raw = base64_decode(strtr($proof ?? '', '-_', '+/'), true);
+                $issued = is_string($raw) && strlen($raw) === 19 ? unpack('N', $raw)[1] : 0;
+                if ($issued > $now || $issued < $now - 300
+                    || !hash_equals(self::confirmation($channel, $customer, $value, $amount, $issued), $proof ?? '')) {
+                    return ['تأیید معتبر نیست. مبلغ را دوباره بررسی کنید.', [$back]];
+                }
+                $result = CustomerWallet::pay($pdo, $shop, $customer, $value);
+                if ($result === 'insufficient') return ['موجودی کافی نیست.', [$back]];
+                $order = CheckoutInvoices::find($pdo, $shop, $customer, $value);
+                break;
             case 'v':
                 return self::services($pdo, $shop, $customer, $value);
             case 'c':
@@ -101,6 +136,15 @@ final class CheckoutConversation
         return $order === null
             ? ['این سفارش یا پیشنهاد در دسترس نیست.', [self::orderListButton(), self::button('فروشگاه', 'c', '0')]]
             : self::order($pdo, $channel, $customer, $order, $now);
+    }
+
+    // Telegram limits callback_data to 64 bytes. Bind each five-minute approval
+    // to the server's quote, authenticated customer, store and current bot.
+    private static function confirmation(array $channel, string $customer, string $invoice, int $amount, int $issued): string
+    {
+        $scope = json_encode(['store-wallet-v1', $channel['sellerId'], $customer, $invoice, $amount, $issued], JSON_THROW_ON_ERROR);
+        $tag = substr(hash_hmac('sha256', $scope, $channel['botToken'], true), 0, 15);
+        return rtrim(strtr(base64_encode(pack('N', $issued) . $tag), '+/', '-_'), '=');
     }
 
     private static function services(PDO $pdo, int $shop, string $customer, string $cursor): array
@@ -153,6 +197,7 @@ final class CheckoutConversation
         }
         $rows[] = self::button('سرویس‌های من و تمدید', 'v', '0');
         $rows[] = self::orderListButton();
+        if (($channel['customerWallet'] ?? false) === true) $rows[] = self::button('کیف پول این فروشگاه', 'w', '0');
         if (isset($channel['supportKey'])) $rows[] = [['text' => 'پشتیبانی', 'callback_data' => 'ys:t:list:0']];
         $brand = CheckoutChannels::brand($channel)['name'] ?? 'فروشگاه اشتراک';
         return [$brand . "\n" . ($offers === [] ? 'فعلاً پیشنهادی برای خرید نداریم.' : 'پلن خود را انتخاب کنید.'), $rows];
@@ -185,6 +230,9 @@ final class CheckoutConversation
             $text .= "\n" . 'مهلت پرداخت پایان یافته است.';
         } elseif ($status === 'awaiting_payment') {
             $text .= "\n" . 'در انتظار پرداخت';
+            if (($channel['customerWallet'] ?? false) === true) {
+                array_unshift($rows, self::button('بررسی پرداخت از کیف پول', 'x', $id));
+            }
             if (isset($channel['paymentInstructions'])) {
                 $text .= "\n\n" . $channel['paymentInstructions'];
             }
