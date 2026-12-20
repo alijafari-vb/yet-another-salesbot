@@ -55,3 +55,4 @@ bot-registry	742c6b3d79e34d9b8a9084e67b269607df99f988	Chromium	https://github.co
 managed-bot	ac18cf265eaffc38d864a92db67da22adb5782ff	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/ac18cf265eaffc38d864a92db67da22adb5782ff/docs/recovery/evidence/managed-bots/README.md
 bot-rotation	071723c67fe3cdccbbf2d0504fbf4a5dcdca194e	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/071723c67fe3cdccbbf2d0504fbf4a5dcdca194e/docs/recovery/evidence/seller-bot-rotation/README.md
 bot-reconnect	aa978786438f7609e854295036aad74bddb32af0	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/aa978786438f7609e854295036aad74bddb32af0/docs/recovery/evidence/seller-bot-reconnect/README.md
+domain-stg03	1064c3e47bebe9fde00a405527d76dc607da7e73	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7893940009
