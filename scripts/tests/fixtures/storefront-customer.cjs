@@ -88,7 +88,16 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await pass.fill(password);
         await click('ساخت حساب');
         await expect(page.locator('.home-action-grid')).toBeVisible();
-        await click('حساب');
+        if (shop.identityApp) {
+            await page.evaluate(() => { window.open = () => null; });
+            await click('اتصال به تلگرام');
+            await expect(page.locator('.seller-match')).toBeVisible();
+            await expect(page.locator('[name=telegramId]')).toHaveCount(0);
+            await click('لغو');
+            await expect(page.locator('.profile-panel')).toBeVisible();
+        } else {
+            await click('حساب');
+        }
         await click('تغییر رمز');
         await page.locator('[data-reveal=replacement]').click();
         await expect(page.locator('[name=replacement]')).toHaveAttribute('type', 'text');
@@ -271,6 +280,8 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(page.getByLabel('متن پیام')).toHaveCount(0);
         await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await expect(page.getByText('18 امتیاز', { exact: true })).toBeVisible();
+        await expect(page.locator('.profile-heading h2')).toHaveText(username.toLowerCase());
+        await expect(page.locator('#seller-brand [data-section=account]')).toBeHidden();
         await capture('account-' + width);
         await proof('account');
         await page.getByRole('button', { name: 'تاریخچهٔ امتیازها' }).click();

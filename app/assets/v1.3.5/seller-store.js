@@ -16,9 +16,10 @@ const web = shell.dataset.client === 'web';
 const identityEnabled = shell.hasAttribute('data-identity-enabled');
 let linkRequest = null;
 let sessionView = null;
+let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
-    linkRequest = pendingReview = offers = sessionView = null;
+    linkRequest = pendingReview = offers = sessionView = sessionUsername = null;
     pendingReferences.clear();
     try {
         for (const key of Object.keys(sessionStorage)) {
@@ -92,6 +93,7 @@ async function request(fields = {}, body) {
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
     if (web && fields.view === 'brand') {
         sessionView = response.headers.get('X-Store-View');
+        sessionUsername = response.headers.get('X-Store-Username');
         canMigrate = response.headers.get('X-Store-Account') === 'legacy';
         localAccount = response.headers.get('X-Store-Account') === 'local';
     }
@@ -292,6 +294,7 @@ brandHeader.querySelector('[data-retry]').innerHTML = icon('refresh');
 
 function select(section) {
     selected = section;
+    brandHeader.querySelector('[data-section="account"]').hidden = section === 'account';
     for (const tab of nav.querySelectorAll('button')) {
         const active = tab.dataset.section === selected;
         tab.classList.toggle('is-active', active);
@@ -330,8 +333,12 @@ async function pointHistory(before) {
 }
 
 function accountRow(attributes, glyph, label, style = '') {
+    const symbol = glyph === 'lock'
+        ? '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">'
+            + '<rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v3"/></svg>'
+        : icon(glyph);
     return `<button type="button" class="profile-row ${style}" ${attributes}>
-        <span class="profile-icon" aria-hidden="true">${icon(glyph)}</span>
+        <span class="profile-icon" aria-hidden="true">${symbol}</span>
         <span>${label}</span>${icon('chevronLeft', 'class="ico profile-arrow" aria-hidden="true"')}</button>`;
 }
 
@@ -347,9 +354,14 @@ async function account() {
     ]);
     select('account');
     if (connection?.state === 'pending') return waitForTelegram(connection);
+    // The return route is only needed while switching to the bot. A later
+    // refresh, login or recovery-code acknowledgement should open the shop.
+    if (web && connection && location.hash === '#/account') {
+        history.replaceState(history.state, '', location.pathname + location.search);
+    }
     linkRequest = null;
     const linked = connection?.state === 'linked';
-    const name = web ? connection?.username : telegram?.initDataUnsafe?.user?.first_name;
+    const name = web ? sessionUsername || connection?.username : telegram?.initDataUnsafe?.user?.first_name;
     const title = name ? `<bdi>${escapeHtml(name)}</bdi>` : 'حساب من';
     const connectionRow = !identityEnabled ? '' : !connection
         ? accountRow('data-section="account"', 'refresh', 'بررسی دوبارهٔ اتصال')
@@ -368,7 +380,7 @@ async function account() {
             ${connectionRow}
             ${reminder?.state === 'scheduled' ? accountRow('data-link-action="dismiss"', 'bell', 'لغو یادآوری') : ''}
             ${canMigrate ? accountRow('data-auth="migrate"', 'user', 'انتخاب نام و رمز') : ''}
-            ${localAccount ? accountRow('data-auth="change"', 'shield', 'تغییر رمز')
+            ${localAccount ? accountRow('data-auth="change"', 'lock', 'تغییر رمز')
                 + accountRow('data-auth="codes"', 'config', 'کدهای بازیابی') : ''}
             ${supportEnabled ? accountRow('data-section="tickets"', 'phone', 'پشتیبانی') : ''}
             ${!web ? accountRow('data-section="campaigns"', 'bell', 'پیام‌های فروشگاه') : ''}

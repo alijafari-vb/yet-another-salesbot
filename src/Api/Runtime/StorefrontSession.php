@@ -170,6 +170,10 @@ final class StorefrontSession
             Response::unauthorized('Storefront session changed');
         }
         header('X-Store-View: ' . $view);
+        // Only the verified, non-cacheable web bootstrap needs the local display name.
+        if (($_GET['view'] ?? null) === 'brand' && isset($session['account']['username'])) {
+            header('X-Store-Username: ' . $session['account']['username']);
+        }
         return $session['customer'];
     }
 
