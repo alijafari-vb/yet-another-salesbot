@@ -1,0 +1,30 @@
+# وضعیت جاری YASB و نقطهٔ ادامه
+
+**۲۰ دسامبر ۲۰۲۶ · تثبیت · تولید HOLD · درصد رسمی کل در انتظار P0**
+
+آخرین تصمیم بررسی‌شده در [۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) تا [کامنت 7877648745](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877648745) در `2026-12-20T00:41:04Z`.
+
+## شروع هر نشست
+
+1. نسخهٔ [جاری همین فایل](https://github.com/alijafari-vb/yet-another-salesbot/blob/recovery/next/docs/recovery/CURRENT-STATE.md) در `recovery/next` را بگیرید، حتی اگر روی شاخهٔ دیگری هستید. بالای ۳۰۹، دستور تازهٔ مالک و تحویل‌های جدید یا ویرایش‌شده را تطبیق دهید. در API از `GET /repos/alijafari-vb/yet-another-salesbot/issues/309/comments?since=2026-12-20T00:41:03Z&per_page=100` با صفحه‌بندی تا آخر استفاده کنید. هم‌پوشانی را با شناسه و زمان ویرایش حذف کنید.
+2. HEADهای راه‌دور، تغییرات محلی و diff مرتبط، CI همان SHA و در کار اجرایی شناسهٔ نصب را مقایسه کنید. آخرین تصمیم صریح مالک معیار خواسته است. برای واقعیت اجرا، شاهد قابل تکرار روی همان نسخه ملاک است. اختلاف را ثبت کنید و کار موجود را بازنویسی نکنید.
+3. فقط بخش‌های مرتبط [راهنما](PROJECT-GUIDE-FA.md)، [تثبیت](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877648745)، [برنامه](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877358659) و [ماتریس ۵۱+۸](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877260366) را باز کنید. بازخوانی کامل تاریخچه در هر نشست لغو است. در صورت ابهام، شکاف یا قدیمی بودن این فایل، از آخرین تحویل معتبر عقب بروید و شواهد لازم را بازیابی کنید. معیارها پابرجا هستند.
+
+## کار بعدی به ترتیب اجرا
+
+- **۰الف، باز** — یک نامزد بسازید. تبار PRها، کد، شِما، دارایی‌ها، Worker، broker، jobها و تنظیمات مؤثر را با نصب staging تطبیق دهید. اختلاف‌ها و راه بازگشت را ثبت کنید. اول خطر S0 شامل نشت بین فروشگاه‌ها، برداشت یا تحویل تکراری و حذف اشتباه را مهار کنید.
+- **۰ب، باز** — [WEB-02/05/06](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877555592) را با مرورگر خالی، تلگرام قطع و از ورودی عمومی بازتولید کنید. هویت آماده یا ثبت رسید با API جای کار مشتری را نمی‌گیرد. نخستین مانع را با آزمون شکست ثبت، علت را اصلاح و روی همان نامزد بازآزمایی کنید. اگر قبلاً بسته شده، اولین مانع بعدی را بردارید.
+- **معیار عبور** — ورود مستقل، انتخاب بدون صدور، تأیید، پرداخت تستی، بازگشت به همان فاکتور، تحویل، تمدید و تیکت. فروشگاه اصلی و نماینده، فروشگاه دوم برای جداسازی، تکرار پس از قطع بدون اثر دوم. [رد UX و ۱۶ یافته](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877500173) بازند. تجربهٔ قبلی مینی‌اپ فاکسیما مرجع است. پنل مدیر اصلی و مدیریت فروشگاه توسط نماینده جدا آزموده شوند. توسعهٔ نامرتبط متوقف است.
+
+## آخرین شواهد و حدود آن‌ها
+
+- مبنای کد پیش از این سند [#310](https://github.com/alijafari-vb/yet-another-salesbot/pull/310) در `3b0e66bf` است. زنجیرهٔ #322، #324، #325، #326، #327 و [#328](https://github.com/alijafari-vb/yet-another-salesbot/pull/328) تا `89ce105df5a14de817abcfe0a1ca8d347748fc91` با [CI موفق](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50556922878) پیش رفته است. #321 از main و #323 از recovery/next جدا هستند. همه پیش‌نویس‌اند. انطباق نصب نهایی با مجموعهٔ تغییرات هنوز اثبات نشده است.
+- شواهد قبلی staging شامل [بازیابی ۱.۳.۵](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7870420706)، [تمرین ارتقا به ۲.۷ RC](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7870599807)، [خرید محدود مینی‌اپ](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7876178042)، [مسیر broker و Worker](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7876808391) و [گفت‌وگوی دو بات](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877154629) است. [اختلاف نصب و داده](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7876470160) را دوباره بسنجید. شمار جاری نقص‌ها و پوشش مسیرها اندازه‌گیری نشده است.
+
+## پایان هر تحویل یا پیش از اتمام سهمیه
+
+یک ایجنت، یک سند جاری. همین فایل را کوتاه و درجا به‌روز کنید. تاریخ و مرز کامنت‌های واقعاً خوانده‌شده را با زمان UTC و پارامتر since یک ثانیه قبل از آن عوض کنید. **شاخه و SHA کد، شناسهٔ نصب، شناسهٔ مسیر و نقص، آخرین موفقیت، اولین شکست و بازتولید، تغییر و شاهد تست، مانع، برگشت و قدم بعد** را ثبت کنید. جزئیات در [سوابق](STATUS.md)، دفتر نقص‌ها و ۳۰۹ بماند. [درصد وزنی](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7868357264) فقط پس از مبنا و پذیرش.
+
+با آخرین نسخه تطبیق دهید، تغییرات مرتبط را یکجا منتشر و SHA را از راه دور تأیید کنید. سپس در ۳۰۹ یک خلاصه با لینک ثابت سند و شواهد بگذارید. اگر انتشار فایل ممکن نبود، همان اطلاعات و علت را در ۳۰۹ بگذارید و در اولین فرصت همگام کنید. تغییر سند به‌تنهایی پیشرفت محصول نیست.
+
+[آزمون مستقل](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7868280644) و [تصاویر تغییر UI در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7868495227) الزامی‌اند. فقط staging مجاز، دادهٔ ساختگی برای ارتباط بیرونی، نسخهٔ خصوصی مهاجرت ایزوله. هیچ راز، دادهٔ واقعی یا لاگ خام منتشر نشود. بدون حساب شخصی مالک و بدون تغییر تولید، هزینه یا تراکنش واقعی مگر با مجوز صریح همان اقدام. مانع یک آزمون، کار مستقل را متوقف نمی‌کند.
