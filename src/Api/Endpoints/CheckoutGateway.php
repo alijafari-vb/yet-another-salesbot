@@ -56,6 +56,10 @@ final class CheckoutGateway
                 return null;
             }
 
+            if (isset($registration['registrationOwner'])
+                && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $channel, $registration)) {
+                Response::notFound();
+            }
             $seller = $registration['sellerId'];
             if ($packet['kind'] === 'start') {
                 $chatId = $data['chatId'] ?? null;

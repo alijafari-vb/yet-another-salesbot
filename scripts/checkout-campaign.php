@@ -40,6 +40,9 @@ try {
         throw new RuntimeException('database_unavailable');
     }
 
+    if (isset($channel['registrationOwner']) && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($pdo, $name, $channel)) {
+        throw new RuntimeException('inactive_seller_bot');
+    }
     if ($action === 'preview' || $action === 'create') {
         $limit = filter_var($argv[4], FILTER_VALIDATE_INT, ['options' => ['min_range' => 2, 'max_range' => 10000]]);
         if ($limit === false) {

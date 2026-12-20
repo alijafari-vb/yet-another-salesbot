@@ -10,6 +10,7 @@ require dirname(__DIR__, 2) . '/src/bootstrap.php';
 $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use an empty fixture database'),
     getenv('FAOXIMA_TEST_DB_USER') ?: null, getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [PDO::ATTR_EMULATE_PREPARES => false]);
 $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', Registry::schema()));
+$db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', Registry::credentialSchema()));
 $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', ManagedBotRequest::schema()));
 
 function sendmessage($owner, $reply, $markup, $format): void
@@ -89,3 +90,12 @@ $check(1, 1);
 $send('/cancelbot');
 $check(0, 1);
 echo "Managed bot owner, private scope, order, cancellation, expiry, replay and confirmation passed.\n";
+
+$ready = ['sellerId' => 21, 'registrationOwner' => 42, 'botToken' => '800001:' . bin2hex(random_bytes(32)),
+    'webhookSecret' => bin2hex(random_bytes(32)), 'brand' => ['name' => 'Coast']];
+if (Registry::active($db, 'coast', $ready)) throw new RuntimeException('Managed bot auto-activated');
+$proof = substr(Registry::issue($db, 'coast', $ready, 'fixture'), strlen('/start bind_'));
+if (!Registry::confirm($db, 'coast', $ready, 42, $proof) || !Registry::active($db, 'coast', $ready)) {
+    throw new RuntimeException('Managed bot activation failed');
+}
+echo "Managed registration activated with matching owner and fresh challenge.\n";

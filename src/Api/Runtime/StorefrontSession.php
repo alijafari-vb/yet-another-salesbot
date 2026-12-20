@@ -168,6 +168,10 @@ final class StorefrontSession
             || ($action === 'tg-reset' && $input['purpose'] !== 'reset')) {
             Response::badRequest();
         }
+        if (isset($config['registrationOwner'])
+            && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($db, $scope[2], $config)) {
+            Response::notFound();
+        }
         $auth = new StorefrontTelegramAuth($db, $scope[2], $config);
         if ($action === 'tg-start') {
             if (isset($_SESSION['customer']) && ($_SESSION['expires'] ?? 0) > time()

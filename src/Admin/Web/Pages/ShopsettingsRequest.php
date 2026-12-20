@@ -112,14 +112,19 @@ final class ShopsettingsRequest
         $memberSource = $reviewSource = null;
         $admin = (string) $adminRow['username'];
         $botRegistrations = [];
-        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['register_bot'])) {
-            $name = $_POST['register_bot'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['register_bot']) || isset($_POST['revoke_bot']))) {
+            $name = $_POST['register_bot'] ?? $_POST['revoke_bot'];
             try {
                 if (!is_string($name) || !isset($channels[$name]) || count($_POST) !== 2) throw new \DomainException();
-                $command = SellerBotRegistry::issue($pdo, $name, $channels[$name], $admin);
-                $_SESSION['bot_command'] = [$name, $command, time() + 300];
+                if (isset($_POST['revoke_bot'])) {
+                    if (!SellerBotRegistry::revoke($pdo, $name, $channels[$name], $admin)) throw new \DomainException();
+                    unset($_SESSION['bot_command']);
+                } else {
+                    $command = SellerBotRegistry::issue($pdo, $name, $channels[$name], $admin);
+                    $_SESSION['bot_command'] = [$name, $command, time() + 300];
+                }
             } catch (\DomainException | \PDOException) {
-                $_SESSION['shop_save_error'] = 'ثبت انجام نشد. شناسهٔ ربات، فروشگاه و وضعیت ثبت را بررسی کنید.';
+                $_SESSION['shop_save_error'] = 'درخواست انجام نشد. شناسه و مالک را بررسی کنید. پس از قطع اتصال، توکن و کلید وب‌هوک هر دو باید تازه باشند.';
             }
             header('Location: shopsettings.php#seller-bots', true, 303);
             exit;
@@ -130,10 +135,11 @@ final class ShopsettingsRequest
             if (!isset($config['registrationOwner'])) continue;
             header('Cache-Control: private, no-store');
             try {
-                $active = SellerBotRegistry::active($pdo, $name, $config);
+                $status = SellerBotRegistry::status($pdo, $name, $config);
+                $active = $status === 'active';
                 $botRegistrations[$name] = [
                     'name' => $config['brand']['name'], 'id' => strstr($config['botToken'], ':', true),
-                    'active' => $active, 'command' => !$active && $pending && $pending[0] === $name
+                    'changed' => $status === 'changed', 'active' => $active, 'command' => !$active && $pending && $pending[0] === $name
                         && $pending[2] > time() ? $pending[1] : null,
                 ];
             } catch (\PDOException) {

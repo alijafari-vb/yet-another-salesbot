@@ -44,6 +44,10 @@ final class ReadOnlyAssistant
                 if (!isset($channel['botToken'])) {
                     Response::notFound();
                 }
+                if (isset($channel['registrationOwner'])
+                    && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $name, $channel)) {
+                    Response::notFound();
+                }
                 $customer = self::customer($channel['botToken']);
             }
 

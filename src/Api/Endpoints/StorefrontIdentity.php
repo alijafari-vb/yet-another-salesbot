@@ -39,6 +39,10 @@ final class StorefrontIdentity
             if (!isset($channel['identityApp'])) {
                 Response::notFound();
             }
+            if (isset($channel['registrationOwner'])
+                && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $name, $channel)) {
+                Response::notFound();
+            }
             $raw = file_get_contents('php://input', false, null, 0, 8193);
             if ($raw === false || strlen($raw) > 8192) {
                 Response::fail(413, 'Invalid request size');

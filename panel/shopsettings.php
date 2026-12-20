@@ -97,8 +97,13 @@ unset($adminWebPage);
                             <input type="hidden" name="_csrf" value="<?= htmlspecialchars($_csrf, ENT_QUOTES) ?>">
                             <h3><?= htmlspecialchars($bot['name'], ENT_QUOTES) ?> · <bdi><?= htmlspecialchars($channel) ?></bdi></h3>
                             <p>شناسهٔ ربات <bdi><?= htmlspecialchars($bot['id']) ?></bdi></p>
-                            <?php if ($bot['active']): ?>
-                                <p role="status">ثبت و تأیید شد</p>
+                            <?php if ($bot['active'] || $bot['changed']): ?>
+                                <p role="status"><?= $bot['active'] ? 'ثبت و تأیید شد' : 'تنظیمات تغییر کرده است. ابتدا اتصال قبلی را قطع کنید.' ?></p>
+                                <details>
+                                    <summary>تعویض توکن یا قطع اتصال</summary>
+                                    <p>با قطع اتصال، دسترسی ربات و مینی‌اپ در این سامانه متوقف می‌شود. توکن قبلی را در تلگرام لغو کنید. برای اتصال دوباره، توکن و کلید وب‌هوک جدید را روی سرور و ورکر تنظیم کنید و از مالک تأیید بگیرید.</p>
+                                    <button type="submit" class="btn btn-outline" name="revoke_bot" value="<?= htmlspecialchars($channel) ?>">قطع اتصال این ربات</button>
+                                </details>
                             <?php else: ?>
                                 <?php if ($bot['command']): ?>
                                     <p>صاحب مجاز فروشگاه تا پنج دقیقه فرصت دارد این دستور را در گفت‌وگوی خصوصی همین ربات بفرستد. سپس وضعیت را بررسی کنید.</p>
