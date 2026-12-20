@@ -58,11 +58,14 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal((await link('begin', { password: randomUUID() })).status(), 401);
         assert.equal((await link('begin', { initData: 'unverified', password: credentials.password })).status(), 403);
         const ui = await device.newPage();
+        await ui.setViewportSize({ width: 390, height: 1100 });
         await ui.goto(origin + '/app/storefront.php?channel=alpha');
         const click = name => ui.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
         const account = () => click('حساب');
         await account();
         await click('پیوند حساب');
+        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
+            path: process.env.YASB_LINK_PROOF + '/later.png' });
         await click('بعداً');
         await click('لغو یادآوری پیوند');
         await ui.getByText('یادآوری لغو شد.').waitFor({ timeout: 5000 });

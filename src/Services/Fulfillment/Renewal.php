@@ -147,6 +147,13 @@ final class Renewal
                 return \Faoxima\Payments\Fulfillment\Settlement::abort($pdo, $order_id, $rxToken, 'manage_panel_unavailable', true);
             }
             $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
+            if (($marzban_list_get['type'] ?? '') === 'rebecca') {
+                $known = \Faoxima\Services\Subscriptions\ServiceSearch::cachedPanelUserId($latest);
+                if (($DataUserOut['username'] ?? null) !== $latest['username'] || ($known !== null &&
+                    \Faoxima\Services\Subscriptions\ServiceSearch::livePanelUserId($pdo, $latest, $DataUserOut['panel_user_id'] ?? null) !== $known)) {
+                    return \Faoxima\Payments\Fulfillment\Settlement::manualReview($pdo, $order_id, $rxToken, 'renewal_provider_identity_changed');
+                }
+            }
             $Balance_Low_user = 0;
             $rxRenewMode = \Faoxima\Services\Renewal\Plans::renewalMode($marzban_list_get['Methodextend'] ?? '');
             if (\Faoxima\Services\Renewal\ReservationCriteria::reservationStoredSelection($rxReservationSel) !== null) {

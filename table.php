@@ -3907,6 +3907,12 @@ try {
     }
 
     try {
+        $connect->query(\Faoxima\Services\Subscriptions\SubscriptionIdentity::schema());
+    } catch (Throwable $e) {
+        error_log('[table.php] subscription identity create: ' . $e->getMessage());
+    }
+
+    try {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
             $connect->query($sellerCheckoutStatement);
         }

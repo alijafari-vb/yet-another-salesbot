@@ -9,6 +9,25 @@ namespace Faoxima\Services\Panels;
  */
 trait PanelLifecycle
 {
+    /** Inspect the provider link directly. DataUser may return a local proxy URL. */
+    public function rotationFingerprint(string $panel, string $name, string $expectedId): ?string
+    {
+        $config = Drivers\Rebecca::getRebeccaPanelConfig($panel);
+        if (!$config['status']) {
+            return null;
+        }
+        $reply = Drivers\Rebecca::rebeccaDecodeResponse(Drivers\Rebecca::rebeccaApiRequest(
+            $config, 'GET', '/api/user/' . rawurlencode($name), redactUrl: true, verifyTls: true
+        ), true);
+        $user = $reply['data'] ?? null;
+        if (!is_array($user) || ($user['username'] ?? '') !== $name || (string) ($user['id'] ?? '') !== $expectedId) {
+            return null;
+        }
+        $url = Drivers\Rebecca::rebeccaSubscriptionUrl($user, $config['panel']['url_panel']);
+        $path = (string) parse_url($url, PHP_URL_PATH);
+        return preg_match('~/sub/([A-Za-z0-9._=-]{12,})/?\z~', $path, $match) ? hash('sha256', $match[1]) : null;
+    }
+
     function Revoke_sub($name_panel, $username)
     {
         $Output = array();

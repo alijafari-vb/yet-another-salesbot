@@ -143,7 +143,9 @@ final class SubscriptionInvoice
             return null;
         }
 
-        return self::find($pdo, $owner, $username, (string) $rows[0]['id_invoice']);
+        $prior = $pdo->prepare('SELECT 1 FROM subscription_identity_history WHERE account_name=? AND invoice_id<>? LIMIT 1');
+        $prior->execute([$username, $rows[0]['id_invoice']]);
+        return $prior->fetchColumn() ? null : self::find($pdo, $owner, $username, (string) $rows[0]['id_invoice']);
     }
 
     public static function paymentTime(string $raw): ?int

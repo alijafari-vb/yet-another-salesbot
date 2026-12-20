@@ -66,6 +66,7 @@ final class SubscriptionRelocation
                     || !SubscriptionRefunds::eligible($current) || SubscriptionInvoice::sharesPanelAccount($pdo, $current)) {
                     throw new RuntimeException('subscription_changed');
                 }
+                SubscriptionIdentity::record($pdo, $current);
                 $block = SubscriptionInvoice::pendingMutation($pdo, $current);
                 if ($block !== null) {
                     throw new RuntimeException($block);
@@ -286,6 +287,7 @@ final class SubscriptionRelocation
             if ($write->rowCount() !== 1) {
                 throw new RuntimeException('local_subscription_changed');
             }
+            SubscriptionIdentity::record($pdo, SubscriptionRefunds::invoice($pdo, $id, $owner, true));
             $count = $pdo->prepare('UPDATE user SET limitchangeloc = COALESCE(limitchangeloc, 0) + 1 WHERE id = ?');
             $count->execute([$owner]);
             if ($count->rowCount() !== 1) {
