@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 31.66% / 68.34% | 72/217`
+`YASB v1.1 | 32.02% / 67.98% | 73/217`
+
+**STG-03 · A05.04 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/3b740a4f75f519cd9f1ff2a4c42f58b9a8508508) · [آزمون موفق](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50645871205) · [تصویر، شِما و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/439c7c4e9bf2dca4851d68997faba0f5c9abdcd9/docs/recovery/evidence/seller-brand/restore.md). در Chromium ایزوله ظاهر قبلی برگشت، فاکتور ۹۱ هزار و قیمت جدید ۹۹ هزار تومانی حفظ شدند. تکرار تأیید ۴۰۹، مانیفست فروشگاه دیگر ثابت و کش مرورگر فاقد دادهٔ سفارش بود. نصب تازه صفر. پیش از نصب جدول seller_brand_history را کنترل کنید. افزایش فنی ۰٫۳۶ واحد، مرحله ۸۹٫۹۸٪ و بستهٔ دوم ۵۹٪. بعد B07.03 جست‌وجوی تنظیمات فارسی و انگلیسی. تأیید واقعی دامنه در A05.02 و آزمون بیرونی STG-02 بازند.
 
 **STG-03 · A05.03 · شاهد فنی** · [کد و تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/4f100cee02f6aeb43e576fab46eb8f8e6a9310fd/docs/recovery/evidence/seller-brand/README.md) · [آزمون مرورگر #329](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50642825020). پیش‌نمایش پیام و راهنمای نماینده، ادامه از دستگاه دوم و نمایش نسخهٔ منتشرشده برای خریدار دوم در محیط ایزوله گذشت. ۴ قالب در ۳ عرض، حداقل کنتراست معرفی ۷٫۵ به یک. هنگام نصب جدول seller_brand_draft را کنترل کنید. افزایش فنی ۰٫۳۷ واحد، مرحله ۸۴٫۲۶٪ و بستهٔ دوم ۵۷٫۴۲٪. نصب تازه صفر. بعد A05.04 برگشت برند با حفظ سفارش باز و جداسازی کش. A05.02 و تأیید بیرونی STG-02 بازند.
 
