@@ -6,7 +6,7 @@ namespace Faoxima\Telegram\Gateway;
 
 final class TelegramUpdate
 {
-    public static function privateSender(array $update): ?int
+    public static function privateSender(array $update, bool $allowCreation = false): ?int
     {
         $message = $update['message'] ?? null;
         $callback = $update['callback_query'] ?? null;
@@ -24,6 +24,13 @@ final class TelegramUpdate
             return null;
         }
         if ($message !== null) {
+            if (array_key_exists('managed_bot_created', $message)) {
+                $bot = $message['managed_bot_created']['bot'] ?? null;
+                return $allowCreation && ($bot['is_bot'] ?? null) === true && is_int($bot['id'] ?? null)
+                    && $bot['id'] > 0 && $bot['id'] <= 9007199254740991
+                    && !array_diff(array_keys($message), ['message_id', 'date', 'from', 'chat', 'managed_bot_created'])
+                    ? $sender : null;
+            }
             $text = $message['text'] ?? null;
             if (!is_string($text) || $text === '' || mb_strlen($text, 'UTF-8') > 4096
                 || array_intersect(['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',

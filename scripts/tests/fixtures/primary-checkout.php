@@ -120,6 +120,8 @@ PHP);
     $channels['seller'] = ['sellerId' => 22, 'botToken' => $sellerBotKey, 'webhookSecret' => $sellerWebhookSecret,
         'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
         'offers' => $channels['primary']['offers']];
+    $channels['coast'] = ['sellerId' => 23, 'webOnly' => true, 'managedOwner' => 420001,
+        'offers' => $channels['primary']['offers']];
     $routes = [21 => ['standard' => ['driver' => 'rebecca', 'panelCode' => 'alpha', 'rebeccaAdminId' => 51,
         'serviceId' => 71, 'durationDays' => 30, 'dataLimitBytes' => 10737418240]]];
     $routes[22] = ['standard' => ['driver' => 'rebecca', 'panelCode' => 'beta', 'rebeccaAdminId' => 52,
@@ -240,6 +242,30 @@ PHP);
     $postUpdate($makeUpdate($id, 'acceptrule'));
     $edgeUpdate($makeUpdate($id, '/shop'), 404, 'primary', 'checkout-peer');
     $edgeUpdate($makeUpdate($id + 1, '/shop'), 403);
+    $created = static function () use ($makeUpdate, $id): array {
+        $event = $makeUpdate($id, '');
+        unset($event['message']['text']);
+        $event['message']['managed_bot_created'] = ['bot' => ['id' => 803001, 'is_bot' => true, 'first_name' => 'Coast']];
+        return $event;
+    };
+    $edgeUpdate($makeUpdate($id, '/createbot coast'));
+    $keyboard = json_decode($last()['reply_markup'] ?? '{}', true);
+    check(isset($keyboard['keyboard'][0][0]['request_managed_bot']['request_id']), 'Missing managed bot keyboard');
+    $edgeUpdate($created());
+    $stale = $button($last(), 'bind');
+    $edgeUpdate($makeUpdate($id, $button($last(), 'abort')));
+    $edgeUpdate($makeUpdate($id, '/createbot coast'));
+    $edgeUpdate($created());
+    $accept = $button($last(), 'bind');
+    $edgeUpdate($makeUpdate($id, $stale));
+    $registered = static fn () => (int) $pdo->query("SELECT COUNT(*) FROM seller_bot_registry WHERE channel='coast'
+        AND tenant_id=23 AND bot_id=803001 AND owner_id=420001 AND confirmed_at IS NOT NULL")->fetchColumn();
+    check($registered() === 0, 'Canceled confirmation registered a bot');
+    $edgeUpdate($makeUpdate($id, $accept));
+    check($registered() === 1, 'Managed bot owner confirmation missing');
+    $edgeUpdate($makeUpdate($id, $accept));
+    check($registered() === 1, 'Duplicate managed bot');
+    echo "Managed bot keyboard, cancellation, stale approval and confirmed owner passed.\n";
     $primaryShop = $makeUpdate($id, '/shop');
     $edgeUpdate($primaryShop);
     check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));

@@ -117,7 +117,7 @@ final class CheckoutGateway
             || $update['update_id'] > 9007199254740991) {
             Response::badRequest('Invalid Telegram update ID');
         }
-        $sender = TelegramUpdate::privateSender($update);
+        $sender = TelegramUpdate::privateSender($update, $channel === 'primary');
         if ($sender === null || !in_array((string) $sender, $allowed, true)) {
             Response::forbidden();
         }

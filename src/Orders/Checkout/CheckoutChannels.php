@@ -39,6 +39,11 @@ final class CheckoutChannels
                 || isset($botIds[$bot[1]]))) || !is_array($offers) || $offers === []) {
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
+            if (array_key_exists('managedOwner', $channel)
+                && (!$webOnly || $name === 'primary' || !is_int($channel['managedOwner'])
+                    || $channel['managedOwner'] < 1 || $channel['managedOwner'] > 9007199254740991)) {
+                throw new InvalidArgumentException('Invalid managed bot owner');
+            }
             // Orders, tickets and account mappings share the seller namespace.
             if (array_key_exists('registrationOwner', $channel)
                 && ($webOnly || !isset($channel['webhookSecret'], $channel['brand'])

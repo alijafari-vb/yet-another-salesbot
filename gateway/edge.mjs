@@ -35,7 +35,7 @@ function privateStart(update) {
     return { chatId: chat.id, updateId };
 }
 
-function privateTelegramSender(update) {
+function privateTelegramSender(update, channel) {
     const { message, callback_query: callback } = update;
     if (Object.keys(update).length !== 2 || Boolean(message) === Boolean(callback)) return null;
     const event = message ?? callback;
@@ -44,6 +44,12 @@ function privateTelegramSender(update) {
     const chat = (message ?? callback.message)?.chat;
     if (chat?.type !== 'private' || chat.id !== sender.id) return null;
     if (message) {
+        if (Object.hasOwn(message, 'managed_bot_created')) {
+            const bot = message.managed_bot_created?.bot;
+            return channel === 'primary' && bot?.is_bot === true && Number.isSafeInteger(bot.id) && bot.id > 0
+                && Object.keys(message).every(key => ['message_id', 'date', 'from', 'chat', 'managed_bot_created'].includes(key))
+                ? sender.id : null;
+        }
         if (typeof message.text !== 'string' || !message.text || Array.from(message.text).length > 4096
             || ['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
                 'forward_origin', 'via_bot', 'business_connection_id'].some(field => Object.hasOwn(message, field))) return null;
@@ -160,7 +166,7 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 const update = await readJson(request, 65536);
                 if (enableTelegramUpdates) {
                     if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
-                    const sender = privateTelegramSender(update);
+                    const sender = privateTelegramSender(update, channel);
                     if (sender === null || !allowTester?.(channel, sender)) return reply(200);
                     kind = 'telegram-update';
                     payload = { update: JSON.stringify(update) };

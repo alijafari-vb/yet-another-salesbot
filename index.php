@@ -68,6 +68,9 @@ try {
             }
         });
     }
+    if (isset($lock) && is_array($update) && \Faoxima\Telegram\Runtime\ManagedBotRequest::handle($pdo, $update)) {
+        return;
+    }
     require_once 'keyboard.php';
     require_once 'vendor/autoload.php';
     require_once 'panels.php';

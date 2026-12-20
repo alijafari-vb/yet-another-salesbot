@@ -71,6 +71,17 @@ for (const [channel, update] of [['primary', message], ['seller', callback]]) {
     assert.equal(last.channel, channel);
     assert.deepEqual(JSON.parse(last.data.update), update);
 }
+const created = { update_id: 8, message: { from: sender, chat, managed_bot_created: { bot: { id: 802, is_bot: true } } } };
+const beforeCreation = exchanges.length;
+for (const unsafe of [{ ...created.message, forward_origin: {} }, { ...created.message, text: '/start' },
+    { ...created.message, managed_bot_created: { bot: sender } }]) {
+    await hook('primary', 'primary-fixture', { ...created, message: unsafe });
+}
+await hook('seller', 'seller-fixture', created);
+assert.equal(exchanges.length, beforeCreation);
+await hook('primary', 'primary-fixture', created);
+assert.equal(exchanges.length, beforeCreation + 1);
+assert.deepEqual(JSON.parse(exchanges.at(-1).data.update), created);
 upstream = 503;
 assert.equal((await hook('seller', 'seller-fixture', callback)).status, 503);
 upstream = 302;
