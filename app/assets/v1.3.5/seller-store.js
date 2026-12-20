@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=3';
+import { sellerEnrollment } from './seller-enrollment.js?v=4';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -714,7 +714,7 @@ shell.addEventListener('submit', async event => {
         if (session === 'register' || session === 'migrate') {
             resetSession(true);
             const home = new URL(location.href);
-            home.hash = '';
+            if (!home.hash.startsWith('#shop/')) home.hash = '';
             home.searchParams.delete('section');
             history.replaceState(history.state, '', home);
             firstVisit = true;
@@ -814,6 +814,18 @@ shell.addEventListener('click', async event => {
     const { offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
         campaignChoice, campaignRevision } = button.dataset;
     const ticketAction = supportEnabled && (section === 'tickets' || file || button.matches('[data-thread],[data-new-ticket],[data-close-ticket],[data-ticket-page]'));
+    const setup = content.querySelector('[data-setup-step]');
+    if (setup && section) {
+        lock(true);
+        try {
+            if (!await setup.flushSetup()) return;
+        } finally {
+            lock(false);
+        }
+    }
+    if (section && web && location.hash.startsWith('#shop/')) {
+        history.replaceState(history.state, '', location.pathname + location.search);
+    }
     if (button.dataset.auth) {
         signal();
         return button.dataset.auth === 'legacy' ? loginForm() : credentials(button.dataset.auth);
@@ -946,7 +958,17 @@ async function boot() {
         brandHeader.hidden = false;
         brandHeader.querySelector('.header-actions').hidden = false;
         nav.hidden = false;
-        if (campaignLink) {
+        if (web && location.hash.startsWith('#shop/')) {
+            select('account');
+            const slug = location.hash.slice(6);
+            const opened = sellerEnabled && localAccount && await sellerEnrollment({
+                content, request, passwordField, signal, lock, focusHeading,
+            }).open(slug);
+            if (!opened) {
+                content.innerHTML = '<h2>این پیش‌نویس در دسترس نیست</h2>'
+                    + '<button type="button" class="btn btn-ghost" data-section="account">حساب شخصی</button>';
+            }
+        } else if (campaignLink) {
             try {
                 await campaignPreferences();
             } catch (_) {
@@ -1028,6 +1050,10 @@ function hidePrivateView() {
     signal();
 }
 window.addEventListener('offline', () => {
+    if (content.querySelector('[data-setup-step]')) {
+        signal('ارتباط قطع است. پس از اتصال، تغییرات خود را ذخیره کنید.');
+        return;
+    }
     if (content.querySelector('[data-pending-link],[data-tg-pending],[data-login],[data-identity-form]')) {
         clearTimeout(checkTimer);
         signal('ارتباط قطع است. پس از اتصال دوباره تلاش کنید.');
@@ -1043,6 +1069,7 @@ window.addEventListener('pagehide', event => {
     }
 });
 window.addEventListener('online', () => {
+    if (content.querySelector('[data-setup-step]')) return signal();
     if (content.querySelector('[data-pending-link],[data-tg-pending],[data-login],[data-identity-form]')) {
         signal();
         scheduleCheck(linkRequest);
@@ -1050,6 +1077,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('pageshow', event => { if (event.persisted) boot(); });
 window.addEventListener('hashchange', () => {
+    if (web && location.hash.startsWith('#shop/')) return boot();
     const launch = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');
     if (launch !== null && launch !== telegram?.initData) location.reload();
 });

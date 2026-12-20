@@ -1,3 +1,4 @@
+import { sellerSetup } from './seller-setup.js?v=1';
 import { escapeHtml } from './utils.js?v=0.0.52';
 
 const money = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';
@@ -37,6 +38,9 @@ function review(state, confirming) {
 
 export function sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }) {
     function render(state, accepted = false, confirming = false) {
+        if (state.state === 'draft' && state.setup && !accepted) {
+            return sellerSetup({ content, request, lock, focusHeading, membership, back }, state);
+        }
         const eligible = state.state === 'eligible';
         const reviewing = ['pending', 'withdrawn', 'rejected'].includes(state.state);
         const paid = eligible && state.manual && state.fee > 0;
@@ -95,5 +99,10 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
             }
         };
     }
-    return { open: async () => render(await request({ session: 'seller' }, {})) };
+    return { open: async (slug = null) => {
+        const state = await request({ session: 'seller' }, {});
+        if (slug !== null && (state.state !== 'draft' || !slug || state.setup?.slug !== slug)) return false;
+        render(state);
+        return true;
+    } };
 }

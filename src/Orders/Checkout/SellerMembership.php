@@ -41,9 +41,9 @@ final class SellerMembership
             'support' => $status === 'active' && $level === 'plus' ? 'seller' : 'platform'];
     }
 
-    public static function read(PDO $db, string $reference): array
+    public static function read(PDO $db, string $reference, bool $lock = false): array
     {
-        $q = $db->prepare('SELECT * FROM seller_membership WHERE application_id=UNHEX(?)');
+        $q = $db->prepare('SELECT * FROM seller_membership WHERE application_id=UNHEX(?)' . ($lock ? ' FOR UPDATE' : ''));
         $q->execute([$reference]);
         return self::describe($q->fetch(PDO::FETCH_ASSOC) ?: []);
     }

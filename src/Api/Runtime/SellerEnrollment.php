@@ -33,6 +33,7 @@ final class SellerEnrollment
                 FOREIGN KEY (account_id) REFERENCES storefront_account(id)
             ) ENGINE=InnoDB",
             ...SellerReview::schema(),
+            ...SellerSetup::schema(),
         ];
     }
 
@@ -54,12 +55,14 @@ final class SellerEnrollment
         return ['source' => $seller, 'terms' => 'free-prepaid-v1', 'sample' => $config['wholesaleToman']];
     }
 
-    public static function handle(PDO $db, array $account, array $policy, string $action): void
+    public static function handle(PDO $db, array $account, array $policy, string $action, array $offers): void
     {
         $data = StorefrontAccounts::input(match ($action) {
             'seller-apply' => empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee'],
             'seller-withdraw' => ['reference'],
             'seller-save' => ['brand', 'revision'],
+            'seller-setup' => ['brand', 'revision', 'step', 'offer', 'price', 'renewal'],
+            'seller-trial' => ['revision', 'slug'],
             default => [],
         });
         if ($action === 'seller-apply') {
@@ -69,12 +72,12 @@ final class SellerEnrollment
             }
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
         }
-        if ($action === 'seller-save' && (!preg_match('/\A[\p{L}\p{N}][\p{L}\p{N}\p{M} .\x{200C}-]{1,47}\z/u', trim($data['brand']))
+        if (in_array($action, ['seller-save', 'seller-setup'], true) && (!preg_match('/\A[\p{L}\p{N}][\p{L}\p{N}\p{M} .\x{200C}-]{1,47}\z/u', trim($data['brand']))
             || !preg_match('/\A[1-9][0-9]{0,18}\z/', $data['revision']))) {
             Response::badRequest();
         }
         try {
-            $result = self::transact($db, $account, $policy, $action, $data);
+            $result = self::transact($db, $account, $policy + ['offers' => $offers], $action, $data);
         } catch (DomainException) {
             Response::fail(409, 'Reload account');
         }
@@ -97,7 +100,10 @@ final class SellerEnrollment
                 WHERE a.account_id=UNHEX(?) FOR UPDATE');
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
+            $offers = $policy['offers'] ?? [];
+            unset($policy['offers']);
             if (!$row) {
+                if (in_array($action, ['seller-setup', 'seller-trial'], true)) throw new DomainException();
                 $review = SellerReview::customer($db, $owner, $policy, $action, $data);
                 if ($review !== null) return $review;
             }
@@ -113,20 +119,13 @@ final class SellerEnrollment
             if (!$row || (int) $row['source_id'] !== $policy['source'] || !$row['active']) {
                 throw new DomainException();
             }
-            if ($action === 'seller-save') {
-                $brand = trim($data['brand']);
-                if ($row['brand'] !== $brand) {
-                    if ((string) $row['revision'] !== $data['revision']) {
-                        throw new DomainException();
-                    }
-                    $db->prepare('UPDATE seller_shop_draft SET brand=?, revision=revision+1 WHERE application_id=UNHEX(?)')
-                        ->execute([$brand, $row['reference']]);
-                    $row['brand'] = $brand;
-                    ++$row['revision'];
-                }
+            $membership = SellerMembership::read($db, $row['reference'], true);
+            if ($membership['status'] !== 'active' && $action === 'seller-trial') {
+                throw new DomainException();
             }
+            $setup = SellerSetup::process($db, $row, $offers, $action, $data);
             return ['state' => 'draft', 'reference' => $row['reference'], 'acceptedAt' => $row['accepted_at'],
-                'membership' => SellerMembership::read($db, $row['reference']),
+                'membership' => $membership, 'setup' => $setup,
                 'brand' => $row['brand'], 'revision' => (string) $row['revision']];
         });
     }
