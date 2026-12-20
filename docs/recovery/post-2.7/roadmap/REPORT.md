@@ -224,7 +224,7 @@
 | A04.02 | 0.34 | PASS | ثبت فروشگاه webOnly بدون توکن و SDK و رد ورودی بات | [new](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878942433) |
 | A04.03 | 0.52 | OPEN | انتشار از پیش‌نویس تا سفارش مشتری دوم با آدرس رایگان و بدون کمک فنی | — |
 | A04.04 | 0.34 | OPEN | سبد مستقل روی دو میزبان با خروج و لغو دامنه و ادامهٔ سفارش | — |
-| A04.05 | 0.34 | PASS | ذخیرهٔ خودکار مراحل و ادامه روی دستگاه دیگر با لینک رایگان و خرید آزمایشی قبل از انتشار | [seller-setup](https://github.com/alijafari-vb/yet-another-salesbot/blob/004ce33c2f8a6f12c6838f2e5bfc0c1b271bcab3/docs/recovery/evidence/seller-setup/README.md) |
+| A04.05 | 0.34 | PASS | ذخیرهٔ خودکار مراحل و ادامه روی دستگاه دیگر با لینک رایگان و خرید آزمایشی قبل از انتشار | [seller-setup](https://github.com/alijafari-vb/yet-another-salesbot/blob/afac3c75e6693fe6472b8ffbae8a9b9839501fa7/docs/recovery/evidence/seller-setup/README.md) |
 
 ### A05
 
