@@ -196,6 +196,10 @@ final class CheckoutDraft
                     if ($result === null) {
                         Response::notFound();
                     }
+                    if ($_GET['view'] === 'brand' && $webCustomer === null
+                        && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
+                        $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
+                    }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
                     Response::ok($result);
@@ -375,12 +379,12 @@ final class CheckoutDraft
         }
         $body = self::invoiceSummary($invoice, time());
         $payment = $body['status'] === 'awaiting_payment'
-            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel) : null;
+            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card) : null;
         if ($body['status'] === 'awaiting_payment' && $payment !== null) {
             if (!empty($channel['manualCardOnly'])) {
                 $body['paymentMethod'] = 'manual_card';
                 $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
-                $body['transferCard'] = SellerTransfer::card($db, $channel['sellerId']);
+                $body['transferCard'] = $card;
             }
             $body['paymentInstructions'] = $payment;
         }

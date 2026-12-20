@@ -19,6 +19,7 @@ const identityEnabled = shell.hasAttribute('data-identity-enabled');
 let linkRequest = null;
 let sessionView = null;
 let sellerEnabled = false;
+let ownerReceipts = null;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
@@ -360,7 +361,8 @@ const latinDigits = value => value.trim().replace(/[۰-۹٠-٩]/g, c => String(c
 
 async function transferInbox() {
     const { items, last4 } = await transferRequest('inbox');
-    content.innerHTML = `<article class="card auth-card"><div class="card-body">
+    if (!web) ownerReceipts = items.length;
+    content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>رسیدهای کارت‌به‌کارت</h2>
         ${last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
@@ -394,6 +396,13 @@ async function reviewPhoto({ receipt, price, order }) {
     </div></article>`;
     content.querySelector('.transfer-photo').src = 'data:' + file.type + ';base64,' + file.photo;
 }
+
+shell.addEventListener('change', event => {
+    const input = event.target;
+    if (input.matches('.receipt-picker input')) {
+        input.previousElementSibling.textContent = input.files.length ? 'عکس انتخاب شد · تغییر عکس' : 'انتخاب عکس رسید';
+    }
+});
 
 async function prepareReceipt(file) {
     if (!file?.size || file.size > 12582912 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw new TypeError();
@@ -606,6 +615,9 @@ async function account() {
         <div class="card profile-group">
             ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
+            ${ownerReceipts !== null || seller?.setup?.pendingReceipts
+                ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((ownerReceipts || seller?.setup?.pendingReceipts)
+                    ? ' (' + (ownerReceipts || seller.setup.pendingReceipts) + ')' : '')) : ''}
             ${connectionRow}
             ${web && localAccount && connection?.state === 'unlinked'
                 ? '<p class="connection-note">با اتصال، سوابق مشترک می‌شوند و اجازهٔ ورود و بازیابی رمز همین فروشگاه را به تلگرام می‌دهید.</p>' : ''}
@@ -644,7 +656,7 @@ function paymentDetails(invoice) {
         return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
             ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
             : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>`}
-            <label>عکس رسید<input class="seller-link" type="file" name="photo" accept="image/png,image/jpeg,image/webp" required></label>
+            <label class="receipt-picker"><span>انتخاب عکس رسید</span><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" aria-label="عکس رسید" required></label>
             <button class="btn btn-primary" type="submit">ارسال رسید</button></form>`;
     }
     const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
@@ -1083,6 +1095,7 @@ async function boot() {
         const ordersLink = section === 'orders' && !identityLink;
         const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
+        ownerReceipts = brand.pendingReceipts ?? null;
         offers = null;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;

@@ -39,6 +39,13 @@ final class CheckoutChannels
                 || isset($botIds[$bot[1]]))) || !is_array($offers) || $offers === []) {
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
+            if (array_key_exists('cardOwner', $channel)
+                && ($webOnly || isset($channel['registrationOwner']) || !is_int($channel['cardOwner'])
+                    || $channel['cardOwner'] < 1 || $channel['cardOwner'] > 9007199254740991
+                    || !isset($channel['webhookSecret']) || $name === 'primary'
+                    || $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true))) {
+                throw new InvalidArgumentException('Invalid transfer owner');
+            }
             if (array_key_exists('managedOwner', $channel)
                 && (!$webOnly || $name === 'primary' || !is_int($channel['managedOwner'])
                     || $channel['managedOwner'] < 1 || $channel['managedOwner'] > 9007199254740991)) {

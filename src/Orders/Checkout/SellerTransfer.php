@@ -10,6 +10,13 @@ use PDO;
 
 final class SellerTransfer
 {
+    public static function pending(PDO $db, int $shop): int
+    {
+        $q = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt WHERE tenant_id=? AND state='pending'");
+        $q->execute([$shop]);
+        return (int) $q->fetchColumn();
+    }
+
     public static function card(PDO $db, int $shop): ?string
     {
         $query = $db->prepare('SELECT destination FROM checkout_transfer_card WHERE tenant_id=?');
@@ -39,7 +46,7 @@ final class SellerTransfer
         else Store::tx($db, $work);
     }
 
-    public static function instructions(PDO $db, array $channel): ?string
+    public static function instructions(PDO $db, array $channel, ?string &$card = null): ?string
     {
         if (empty($channel['manualCardOnly'])) return $channel['paymentInstructions'] ?? null;
         $card = self::card($db, $channel['sellerId']);
@@ -78,11 +85,12 @@ final class SellerTransfer
                 if ($previous['state'] === 'pending' && $previous['photo_hash'] === $hash) return;
                 throw new DomainException();
             }
+            $id = random_bytes(16);
             $db->prepare("INSERT INTO checkout_card_receipt
                 (invoice_id,tenant_id,receipt_id,photo,photo_hash,state,submitted_at)
                 VALUES (UNHEX(?),?,?,?,?,'pending',?) ON DUPLICATE KEY UPDATE receipt_id=?,photo=?,photo_hash=?,
-                state='pending',submitted_at=?,reviewed_at=NULL,reviewed_by=NULL")
-                ->execute([$invoice, $shop, $id = random_bytes(16), $bytes, $hash, time(), $id, $bytes, $hash, time()]);
+                state='pending',submitted_at=?,reviewed_at=NULL,reviewed_by=NULL,notice_state='pending',notice_token=NULL")
+                ->execute([$invoice, $shop, $id, $bytes, $hash, time(), $id, $bytes, $hash, time()]);
         });
     }
 

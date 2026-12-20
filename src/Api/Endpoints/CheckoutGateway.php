@@ -76,11 +76,17 @@ final class CheckoutGateway
             }
 
             $id = $data['id'] ?? null;
-            if (!is_string($id) || !preg_match('/\A(?:[0-9a-f]{32}|start:[1-9][0-9]{0,18})\z/', $id)) {
+            if (!is_string($id) || !preg_match('/\A(?:(?:receipt:)?[0-9a-f]{32}|start:[1-9][0-9]{0,18})\z/', $id)) {
                 Response::badRequest('Invalid notice reference');
             }
             if ($packet['kind'] === 'notice-claim' && count($data) === 1) {
-                $notice = Notices::claim($connect(), $channel, $seller, $id);
+                if (str_starts_with($id, 'receipt:')) {
+                    $owner = $registration['registrationOwner'] ?? $registration['cardOwner'] ?? null;
+                    if (!is_int($owner)) Response::notFound();
+                    $notice = Notices::claimReceipt($connect(), $seller, $id, $owner);
+                } else {
+                    $notice = Notices::claim($connect(), $channel, $seller, $id);
+                }
                 if ($notice === null) {
                     Response::fail(409, 'Notice cannot be claimed');
                 }

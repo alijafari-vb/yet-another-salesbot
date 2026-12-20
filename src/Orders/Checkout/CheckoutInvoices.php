@@ -60,6 +60,8 @@ final class CheckoutInvoices
                 receipt_id BINARY(16) NOT NULL UNIQUE, photo MEDIUMBLOB NULL,
                 photo_hash BINARY(32) NOT NULL, state ENUM('pending','approved','rejected') NOT NULL,
                 submitted_at BIGINT UNSIGNED NOT NULL, reviewed_at BIGINT UNSIGNED NULL, reviewed_by VARBINARY(64) NULL,
+                notice_state ENUM('pending','sending','sent','review') NOT NULL DEFAULT 'pending',
+                notice_token BINARY(16) NULL,
                 KEY card_inbox (tenant_id,state,submitted_at),
                 FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB",

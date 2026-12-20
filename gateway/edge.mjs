@@ -4,6 +4,7 @@ const reply = (status, obj = {}, headers = {}) => Response.json({ status: status
     status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 const noticeCopy = Object.freeze({
+    receipt: 'رسید کارت‌به‌کارت جدید برای بررسی دارید. پیش از تأیید، واریز را در حساب بانکی بررسی کنید.',
     welcome: 'به فروشگاه اشتراک خوش آمدید.',
     purchase: 'اشتراک شما آماده شد. لینک را در سفارش‌های من ببینید.',
     renewal: 'تمدید اشتراک شما انجام شد.',
@@ -200,10 +201,11 @@ export function botSender(channels) {
         const { botToken, storeUrl } = channels[channel];
         if (!/^[1-9][0-9]*:[A-Za-z0-9_-]+$/.test(botToken ?? '')) return false;
         const body = { chat_id: chatId, text };
-        if (kind === 'welcome' && storeUrl) {
+        if ((kind === 'welcome' || kind === 'receipt') && storeUrl) {
             const url = new URL(storeUrl);
             if (url.protocol !== 'https:' || url.username || url.password) return false;
-            body.reply_markup = { inline_keyboard: [[{ text: 'باز کردن فروشگاه', web_app: { url: url.href } }]] };
+            if (kind === 'receipt') url.searchParams.set('section', 'transfer');
+            body.reply_markup = { inline_keyboard: [[{ text: kind === 'receipt' ? 'بررسی رسیدها' : 'باز کردن فروشگاه', web_app: { url: url.href } }]] };
         }
         const result = await fetch('https://api.telegram.org/bot' + botToken + '/sendMessage', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },

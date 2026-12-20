@@ -587,6 +587,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await expect(buyer.locator('.seller-payment')).toContainText('1111');
     await expect(buyer.locator('.seller-transfer')).toHaveCount(0);
     const id = await buyer.locator('[data-invoice-id]').getAttribute('data-invoice-id');
+    await uploadPhoto(buyer);
     const after = snapshot();
     assert.equal(after.invoices.length, before.invoices.length + 1);
     const order = after.invoices.find(row => row.invoiceId === id);
@@ -651,7 +652,6 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat());
     assert(!cached.some(path => path.startsWith('/api/') || path === new URL(publishedLink).pathname || path.endsWith('manifest.php')));
     const approve = data => owner.request.post(ownerApi + '&session=seller-approve-card', { headers, data });
-    await uploadPhoto(buyer);
     const list = await owner.request.post(ownerApi + '&session=seller-inbox-card', { headers, data: {} });
     const data = { receipt: (await list.json()).obj.items[0].receipt, amount: '91000', tracking: '31000412' };
     assert.equal((await approve({ ...data, amount: '99000' })).status(), 409);

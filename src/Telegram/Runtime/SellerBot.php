@@ -189,7 +189,8 @@ final class SellerBot
                 $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
             }
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
-                $buttons[] = [['text' => 'کارت و رسیدهای فروشگاه', 'web_app' => ['url' => $link . '&section=transfer']]];
+                $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
+                $buttons[] = [['text' => $pending ? "بررسی رسیدها ($pending)" : 'کارت و رسیدهای فروشگاه', 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
         }

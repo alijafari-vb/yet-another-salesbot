@@ -42,6 +42,9 @@ try {
         exit(0);
     }
     $pending = Notices::pending($pdo, $channel, $channels[$channel]['sellerId']);
+    if (isset($channels[$channel]['registrationOwner']) || isset($channels[$channel]['cardOwner'])) {
+        $pending = array_merge($pending, Notices::pendingReceipts($pdo, $channels[$channel]['sellerId']));
+    }
     $results = ['pending' => count($pending), 'sent' => 0, 'review' => 0, 'unconfirmed' => 0];
     foreach ($pending as $id) {
         $body = json_encode(Protocol::notice($peer, $peers[$peer]['key'], $channel, $id), JSON_THROW_ON_ERROR);

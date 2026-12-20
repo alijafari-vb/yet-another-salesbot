@@ -167,6 +167,12 @@ final class SellerEnrollment
             $setup = SellerSetup::process($db, $row, $offers, $action, $data);
             $setup['publishedRevision'] = SellerPublication::update($db, $row, $setup, $action, $data);
             if ($setup['publishedRevision'] !== null) {
+                if ($action === 'seller' && $membership['status'] === 'active') {
+                    $count = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt r JOIN seller_publication p
+                        ON p.tenant_id=r.tenant_id WHERE p.application_id=UNHEX(?) AND r.state='pending'");
+                    $count->execute([$row['reference']]);
+                    $setup['pendingReceipts'] = (int) $count->fetchColumn();
+                }
                 $setup['history'] = SellerPublication::history($db, $row, $action, $data);
             } elseif ($action === 'seller-restore') {
                 throw new DomainException();
