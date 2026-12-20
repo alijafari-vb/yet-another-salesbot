@@ -61,7 +61,12 @@ assert.equal((await hook('primary', 'primary-fixture', {
 })).status, 200);
 assert.equal((await hook('primary', 'primary-fixture', { ...message, callback_query: callback.callback_query })).status, 200);
 assert.equal(exchanges.length, 1);
-for (const [channel, update] of [['primary', message], ['seller', callback]]) {
+const ticketReply = { update_id: 31, message: { from: sender, chat, text: 'پاسخ آزمایشی',
+    reply_to_message: { from: { id: 101, is_bot: true }, chat, message_id: 29, text: 'درخواست پاسخ' } } };
+const olderMessage = { update_id: 32, callback_query: { ...callback.callback_query,
+    data: 'ys:t:view:' + 'b'.repeat(32) + ':' + '1'.repeat(19) } };
+for (const [channel, update] of [['primary', message], ['seller', callback],
+    ['primary', ticketReply], ['seller', ticketReply], ['primary', olderMessage], ['seller', olderMessage]]) {
     const delivered = await hook(channel, channel + '-fixture', update);
     assert.equal(delivered.status, 200);
     assert.equal(delivered.headers.get('X-YASB-Telegram-Ingress'), 'core');
