@@ -205,3 +205,4 @@
 }
 .seller-setup :is(.setup-preview, .setup-receipt) h3 { margin: 0; font-size: 17px; }
 .seller-setup [data-setup-step] dl { grid-template-columns: 1fr minmax(0, 1.4fr); overflow-wrap: anywhere; }
+.seller-setup .setup-input [data-setup-url] { font-size: 14px; font-weight: 500; resize: none; overflow-wrap: anywhere; }

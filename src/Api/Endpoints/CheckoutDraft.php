@@ -6,6 +6,7 @@ namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
+use Faoxima\Api\Runtime\SellerPublication;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
@@ -55,6 +56,10 @@ final class CheckoutDraft
                 Response::notFound();
             }
             $channel = $channels[$name];
+            if (isset($channel['publicationSource'])) {
+                $channel = SellerPublication::storefront($connect(), $name, $channels);
+                if (!$channel) Response::notFound();
+            }
             if (($_GET['event'] ?? null) === 'payment') {
                 self::acceptPayment($method, $name, $channel, $connect);
                 return;

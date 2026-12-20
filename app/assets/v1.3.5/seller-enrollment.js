@@ -1,4 +1,4 @@
-import { sellerSetup } from './seller-setup.js?v=1';
+import { sellerSetup } from './seller-setup.js?v=2';
 import { escapeHtml } from './utils.js?v=0.0.52';
 
 const money = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';

@@ -135,7 +135,13 @@ function miniAppUrl(origin, channel, proof) {
             delete shops.beta.botToken;
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
-            env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
+            const slot = { ...shops.beta, sellerId: 23, publicationSource: 'alpha',
+                forappKey: token(), forappAccount: 'slot-collection', paymentSigningKey: token(),
+                supportKey: token(), platformSupportKey: token(), reportKey: token(),
+                brand: { ...shops.beta.brand, name: 'جایگاه وب' } };
+            env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify({ ...shops, slot });
+            env.FAOXIMA_CHECKOUT_DELIVERY_ROUTES = JSON.stringify({ ...routes,
+                23: { standard: { ...routes[22].standard, panelCode: "slot", rebeccaAdminId: 53, serviceId: 73 } } });
             env.YASB_INDIVIDUAL_GATEWAY = '0';
             env.YASB_FREE_SELLER_AUTO = JSON.stringify({ origin, channel: 'alpha', seller: 21, wholesaleToman: 54000 });
             delete env.YASB_WEB_LOGIN_SOCKET;

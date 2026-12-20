@@ -17,11 +17,13 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     const disabled = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=register',
         { headers: { Origin: origin }, data: { username: 'disabled', password: randomUUID() } });
     assert.equal(disabled.status(), 404);
-    for (const name of Object.keys(shops)) {
+    for (const name of [...Object.keys(shops), 'slot']) {
         await admin.getByText(new RegExp('ورود وب.*' + name)).click();
     }
     await admin.getByRole('button', { name: 'ذخیره' }).click();
-    await expect(admin.locator('[name^="f_web_password_"]:checked')).toHaveCount(2);
+    await expect(admin.locator('[name^="f_web_password_"]:checked')).toHaveCount(3);
+    assert.equal((await admin.request.get(origin + '/app/storefront.php?channel=slot')).status(), 404);
+    assert.equal((await admin.request.get(origin + '/api/storefront.php?channel=slot&view=brand')).status(), 404);
     const shared = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=start',
         { headers: { Origin: origin, 'X-Fixture-Web-Login': 'alpha:' + key } });
     assert.equal(shared.status(), 401);
@@ -46,10 +48,11 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await page.screenshot({ animations: 'disabled', mask, path: path.join(process.env.YASB_WEB_PROOF, name + '.png') });
         if (height > size.height) await page.setViewportSize(size);
     };
+    let publishedLink;
     for (const [name, shop] of Object.entries(shops)) {
         const width = name === 'alpha' ? 390 : 1440;
         await page.setViewportSize({ width, height: 900 });
-        await page.goto(origin + '/' + name + '/');
+        await page.goto(origin + '/shop/' + name);
         await expect(page.locator('input:visible')).toHaveCount(2);
         const user = page.getByLabel('نام کاربری');
         const pass = page.getByLabel('رمز عبور');
@@ -141,7 +144,8 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await expect(page.locator('[data-setup-url]')).toBeVisible();
             const link = await page.locator('[data-setup-url]').inputValue();
             assert.equal(new URL(link).origin, origin);
-            assert.match(new URL(link).hash, /^#shop\/s-[a-f0-9]{16}$/);
+            assert.match(link.slice(origin.length), /^\/s\/[a-f0-9]{12}$/);
+            const started = Date.now();
             const beforeTrial = snapshot();
             await click('انتخاب محصول');
             await page.locator('select[name=offer]').selectOption('standard');
@@ -150,7 +154,8 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await expect(page.locator('[data-save-status]')).toHaveText('پیش‌نویس ذخیره شد');
             await capture('setup-product');
             const desktop = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 1100 } });
-            await desktop.goto(link);
+            await desktop.goto(origin + '/app/storefront.php?channel=alpha#shop/s-' + link.split('/').pop());
+            await expect(desktop).toHaveURL(link);
             await expect(desktop.locator('[data-setup-step]')).toHaveCount(0);
             await desktop.getByLabel('نام کاربری').fill(username);
             await desktop.getByLabel('رمز عبور').fill(password);
@@ -177,6 +182,28 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await click('دریافت نسخهٔ تازه');
             await expect(page.locator('[data-trial-receipt] bdi')).toHaveText(number);
             await capture('setup-receipt');
+            assert.deepEqual(snapshot(), beforeTrial);
+            const publish = body => context.request.post(origin + '/api/storefront.php?channel=alpha&session=seller-publish',
+                { headers: { Origin: origin, 'X-Store-View': view }, data: body });
+            const slug = 's-' + link.split('/').pop();
+            const read = await context.request.post(origin + '/api/storefront.php?channel=alpha&session=seller',
+                { headers: { Origin: origin, 'X-Store-View': view }, data: {} });
+            const { revision } = (await read.json()).obj;
+            const payload = { revision, slug, receipt: number };
+            assert.equal((await publish({ ...payload, revision: '1' })).status(), 409);
+            assert.equal((await publish({ ...payload, receipt: 'wrong' })).status(), 409);
+            await click('انتشار فروشگاه');
+            assert.equal((await context.request.get(origin + '/shop/slot')).status(), 404);
+            await click('تأیید انتشار');
+            await expect(page.locator('[data-published]')).toBeVisible();
+            console.log('Product step through publication (ms)', Date.now() - started);
+            assert.equal((await publish(payload)).status(), 200);
+            await capture('published');
+            publishedLink = link;
+            await click('ویرایش محصول و قیمت');
+            await page.locator('[name=price]').fill('99000');
+            await expect(page.locator('[data-save-status]')).toHaveText('پیش‌نویس ذخیره شد');
+            assert.equal((await publish(payload)).status(), 409);
             assert.deepEqual(snapshot(), beforeTrial);
             await click('حساب شخصی');
         } else {
@@ -443,6 +470,45 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         assert.deepEqual(snapshot(), renewed);
     }
 
+    const buyer = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 980 } });
+    const before = snapshot();
+    await buyer.goto(publishedLink);
+    assert.equal(buyer.url(), publishedLink);
+    const clickBuyer = name => buyer.getByRole('button', { name, exact: true }).click({ timeout: 8000 });
+    await clickBuyer('ساخت حساب');
+    await buyer.getByLabel('نام کاربری').fill('sea_customer');
+    await buyer.getByLabel('رمز عبور').fill(randomUUID());
+    await clickBuyer('ساخت حساب');
+    await expect(buyer.getByRole('heading', { name: 'فروشگاه دریا' })).toBeVisible();
+    await expect(buyer.locator('[data-setup-step]')).toHaveCount(0);
+    await buyer.getByRole('link', { name: /خرید اشتراک/ }).click();
+    await buyer.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+    await expect(buyer.getByRole('heading', { name: 'مرور سفارش' })).toBeVisible();
+    if (process.env.YASB_WEB_PROOF) await buyer.screenshot({ path: path.join(process.env.YASB_WEB_PROOF, 'public-review.png') });
+    await clickBuyer('تأیید و صدور فاکتور');
+    await expect(buyer.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
+    const id = await buyer.locator('[data-invoice-id]').getAttribute('data-invoice-id');
+    const after = snapshot();
+    assert.equal(after.invoices.length, before.invoices.length + 1);
+    const order = after.invoices.find(row => row.invoiceId === id);
+    assert.equal(Number(order.tenant_id), 23);
+    assert.equal(Number(order.final_price), 91000);
+    assert.equal(after.payments, before.payments);
+    assert.equal(after.botUpdates, before.botUpdates);
+    const manifest = await (await buyer.request.get(origin + '/app/storefront-manifest.php?channel=slot')).json();
+    assert.equal(manifest.start_url, new URL(publishedLink).pathname);
+    assert.equal(manifest.name, 'فروشگاه دریا');
+    assert.equal((await buyer.request.post(origin + '/api/storefront.php?channel=slot&session=seller',
+        { headers: { Origin: origin }, data: {} })).status(), 404);
+    await expect.poll(() => buyer.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(origin + '/s/worker.js');
+    const scope = await buyer.evaluate(async () => (await navigator.serviceWorker.ready).scope);
+    assert.equal(scope, origin + '/s/');
+    await buyer.context().setOffline(true);
+    const offline = await buyer.reload();
+    assert.equal(offline.status(), 503);
+    await expect(buyer.locator('[data-invoice-id]')).toHaveCount(0);
+    await buyer.close();
+    console.log('Private draft published, second account ordered under its assigned tenant.');
     await context.close();
 }
 module.exports = { newCustomer };

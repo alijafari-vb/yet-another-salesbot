@@ -32,6 +32,7 @@ if (PHP_SAPI === 'cli') {
         exit;
     }
     if ($argv[1] === 'web-admin') {
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 23, 250000, false);
         $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
         $db->exec("INSERT INTO admin VALUES ('fixture-admin')");
         exit;
@@ -203,6 +204,15 @@ if (is_file($lab . '/channels.json')) {
 }
 if (is_file($lab . '/routes.json')) {
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
+}
+if (in_array($path, ['/s/worker.js', '/shop/worker.js'], true)) {
+    require $root . '/app/storefront-worker.php';
+    exit;
+}
+if (preg_match('~^/(s|shop)/([a-z0-9-]+)$~D', $path, $match)) {
+    $_GET = [$match[1] === 's' ? 'shop' : 'channel' => $match[2]];
+    require $root . '/app/storefront.php';
+    exit;
 }
 if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/api/storefront-identity.php', '/api/checkout-gateway.php', '/payment/forapp.php'], true)) {
     if (!is_dir($lab . '/api')) {

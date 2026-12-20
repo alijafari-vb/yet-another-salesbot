@@ -5,11 +5,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../src/bootstrap.php';
 
 use Faoxima\Api\Runtime\StorefrontAssets;
+use Faoxima\Api\Runtime\SellerPublication;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
-$channel = $_GET['channel'] ?? '';
+$short = defined('YASB_STOREFRONT_WEB') && isset($_GET['shop']);
+$privateSlug = null;
+$channel = $short ? 'pending' : ($_GET['channel'] ?? '');
 $web = defined('YASB_STOREFRONT_WEB');
 $registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
 if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
@@ -21,7 +24,25 @@ if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
 $identityEnabled = $supportEnabled = $pointsEnabled = false;
 $publicBrand = null;
 try {
-    $store = CheckoutChannels::parse($registration)[$channel] ?? [];
+    $channels = CheckoutChannels::parse($registration);
+    $db = null;
+    if ($short) {
+        $code = $_GET['shop'];
+        if (!is_string($code) || !preg_match('/\A[a-f0-9]{12}(?:[a-f0-9]{4})?\z/', $code)
+            || !($route = SellerPublication::resolve($db = SellerPublication::database(), 's-' . $code, $channels))) {
+            http_response_code(404);
+            exit('این پیش‌نویس در دسترس نیست');
+        }
+        [$channel, $privateSlug] = $route;
+    }
+    $store = $channels[$channel] ?? [];
+    if ($web && isset($store['publicationSource'])) {
+        $store = SellerPublication::storefront($db ?? SellerPublication::database(), $channel, $channels);
+        if (!$store) {
+            http_response_code(404);
+            exit;
+        }
+    }
     if (!$web && ($store['webOnly'] ?? false)) {
         http_response_code(404);
         exit;
@@ -33,9 +54,13 @@ try {
     }
     if ($web) $publicBrand = CheckoutChannels::brand($store);
 } catch (InvalidArgumentException | JsonException) {
+    if ($short) {
+        http_response_code(404);
+        exit;
+    }
     // Checkout will report an unavailable registration through its API.
 }
-$asset = static fn (string $file): string => htmlspecialchars(StorefrontAssets::url($file), ENT_QUOTES);
+$asset = static fn (string $file): string => htmlspecialchars('../app/' . StorefrontAssets::url($file), ENT_QUOTES);
 $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICONS), PHP_URL_QUERY);
 ?>
 <!doctype html>
@@ -46,7 +71,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <meta name="theme-color" content="#1b1b1d">
     <title>فروشگاه اشتراک</title>
     <?php if ($web): ?>
-    <link rel="manifest" crossorigin="use-credentials" href="./storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
+    <link rel="manifest" crossorigin="use-credentials" href="../app/storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
     <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
     <?php endif; ?>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
@@ -59,6 +84,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
 <body>
     <main id="app" class="app-shell seller-store"
         <?= $supportEnabled ? 'data-support' : '' ?> <?= $pointsEnabled ? 'data-points' : '' ?>
+        <?php if ($privateSlug): ?>data-private-shop="<?= htmlspecialchars($privateSlug, ENT_QUOTES) ?>"<?php endif; ?>
         data-brand="<?= htmlspecialchars(json_encode($publicBrand, JSON_THROW_ON_ERROR), ENT_QUOTES) ?>" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
         <header class="home-header home-header-v2" id="seller-brand" hidden>
             <div class="home-header-main">

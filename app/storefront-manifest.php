@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../src/bootstrap.php';
 
 use Faoxima\Api\Runtime\StorefrontAssets;
+use Faoxima\Api\Runtime\SellerPublication;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
@@ -16,7 +17,11 @@ if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
     exit;
 }
 try {
-    $seller = CheckoutChannels::parse($registration)[$channel] ?? null;
+    $channels = CheckoutChannels::parse($registration);
+    $seller = $channels[$channel] ?? null;
+    if (isset($seller['publicationSource'])) {
+        $seller = SellerPublication::storefront(SellerPublication::database(), $channel, $channels);
+    }
 } catch (InvalidArgumentException | JsonException) {
     $seller = null;
 }
@@ -28,6 +33,10 @@ if ($seller === null) {
 $name = $seller['brand']['name'] ?? 'فروشگاه اشتراک';
 $storefront = rtrim(dirname($_SERVER['SCRIPT_NAME'] ?? '/app/storefront-manifest.php'), '/') . '/storefront.php';
 $launch = $storefront . '?channel=' . rawurlencode($channel);
+if (isset($seller['publicSlug'])) {
+    $launch = rtrim(dirname(dirname($_SERVER['SCRIPT_NAME'])), '/') . '/s/' . substr($seller['publicSlug'], 2);
+    $storefront = $launch;
+}
 header('Content-Type: application/manifest+json; charset=utf-8');
 echo json_encode([
     'id' => $launch,

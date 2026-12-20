@@ -89,6 +89,12 @@ if (!$receipt || (int) $receipt['price'] !== 91000 || (int) $receipt['renewal'] 
     || $tested !== $run('seller-trial', $trial) || (int) $reader->query('SELECT COUNT(*) FROM seller_trial')->fetchColumn() !== 1) {
     throw new RuntimeException('Repeated trial changed its receipt or charges');
 }
+// The destination is still closed to web logins. A failed publish cannot reserve it.
+$reject(fn () => $run('seller-publish', $trial + ['receipt' => $receipt['id']]));
+if ((int) $reader->query('SELECT COUNT(*) FROM seller_publication')->fetchColumn() !== 0
+    || (int) $reader->query('SELECT COUNT(*) FROM seller_membership WHERE tenant_id=23')->fetchColumn() !== 0) {
+    throw new RuntimeException('An unavailable destination was bound');
+}
 foreach (SellerEnrollment::schema() as $sql) $db->exec($sql);
 if ($tested !== $read() || $before !== $live()) throw new RuntimeException('Trial or migration affected live checkout');
 $renamed = $run('seller-save', ['revision' => $tested['revision'], 'brand' => 'نام جدید']);

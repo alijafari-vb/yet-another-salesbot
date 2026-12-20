@@ -80,14 +80,18 @@ final class SellerMembership
     /** Only the trusted provisioning process may associate an existing checkout tenant. */
     public static function bind(PDO $db, string $reference, int $tenant): void
     {
-        Store::tx($db, static function () use ($db, $reference, $tenant): void {
-            $row = self::lock($db, $reference);
-            if ($tenant <= 0 || $tenant === $row['source']
-                || ($row['tenant_id'] !== null && (int) $row['tenant_id'] !== $tenant)) {
-                throw new DomainException();
-            }
-            $db->prepare('UPDATE seller_membership SET tenant_id=? WHERE application_id=UNHEX(?)')->execute([$tenant, $reference]);
-        });
+        Store::tx($db, static fn () => self::bindLocked($db, $reference, $tenant));
+    }
+
+    public static function bindLocked(PDO $db, string $reference, int $tenant): void
+    {
+        if (!$db->inTransaction()) throw new DomainException();
+        $row = self::lock($db, $reference);
+        if ($tenant <= 0 || $tenant === $row['source']
+            || ($row['tenant_id'] !== null && (int) $row['tenant_id'] !== $tenant)) {
+            throw new DomainException();
+        }
+        $db->prepare('UPDATE seller_membership SET tenant_id=? WHERE application_id=UNHEX(?)')->execute([$tenant, $reference]);
     }
 
     public static function change(PDO $db, int $source, string $reference, int $revision, string $operation, string $reason, string $admin): void

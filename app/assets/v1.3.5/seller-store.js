@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=4';
+import { sellerEnrollment } from './seller-enrollment.js?v=5';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -823,8 +823,9 @@ shell.addEventListener('click', async event => {
             lock(false);
         }
     }
-    if (section && web && location.hash.startsWith('#shop/')) {
-        history.replaceState(history.state, '', location.pathname + location.search);
+    if (section && web && shell.dataset.privateShop) {
+        delete shell.dataset.privateShop;
+        history.replaceState(history.state, '', new URL('../shop/' + channel, location.href));
     }
     if (button.dataset.auth) {
         signal();
@@ -939,6 +940,8 @@ async function boot() {
     signal();
     lock(true);
     try {
+        const oldLink = web && /^#shop\/s-([a-f0-9]{12}(?:[a-f0-9]{4})?)$/.exec(location.hash);
+        if (oldLink) return location.replace(new URL('../s/' + oldLink[1], location.href));
         if (!web) {
             if (!telegram?.initData) throw Object.assign(new Error('Telegram session required'), { status: 401 });
             telegram.ready();
@@ -958,9 +961,9 @@ async function boot() {
         brandHeader.hidden = false;
         brandHeader.querySelector('.header-actions').hidden = false;
         nav.hidden = false;
-        if (web && location.hash.startsWith('#shop/')) {
+        if (web && shell.dataset.privateShop) {
             select('account');
-            const slug = location.hash.slice(6);
+            const slug = shell.dataset.privateShop;
             const opened = sellerEnabled && localAccount && await sellerEnrollment({
                 content, request, passwordField, signal, lock, focusHeading,
             }).open(slug);
@@ -1083,5 +1086,6 @@ window.addEventListener('hashchange', () => {
 });
 boot();
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./storefront-worker.php', { updateViaCache: 'none' }).catch(() => {});
+    const worker = /\/(s|shop)\/[^/]+$/.test(location.pathname) ? './worker.js' : '../app/storefront-worker.php';
+    navigator.serviceWorker.register(worker, { updateViaCache: 'none' }).catch(() => {});
 }

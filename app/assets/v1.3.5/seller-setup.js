@@ -7,8 +7,24 @@ const submit = (value, label, style = 'primary') =>
 const priceField = (field, label, value) => `<label class="setup-input">${label}
     <input class="seller-link" dir="ltr" name="${field}" inputmode="numeric" maxlength="10" value="${escapeHtml(value)}"></label>`;
 
+function publication(state, confirming) {
+    if (state.setup.publishedRevision === state.revision) return '<h3 data-published>فروشگاه منتشر شد</h3>';
+    if (state.membership.status !== 'active') return '<p>انتشار به عضویت فعال نیاز دارد.</p>';
+    if ([...state.brand].length > 40) return '<p>برای انتشار، نام فروشگاه را به ۴۰ نویسه یا کمتر کاهش دهید.</p>';
+    return confirming
+        ? `<p>با انتشار، مشتریان می‌توانند با همین قیمت سفارش بدهند. مبلغ به مقصد تأییدشدهٔ فروشگاه واریز می‌شود.</p>
+            ${submit('publish', 'تأیید انتشار')}${submit('cancel', 'لغو', 'ghost')}`
+        : submit('confirm', state.setup.publishedRevision ? 'انتشار تغییرات' : 'انتشار فروشگاه');
+}
+
 function preview(state, confirming) {
     const { offers, offer, price, renewal, receipt } = state.setup;
+    if (state.setup.publishedRevision === state.revision) {
+        return `<div class="setup-preview">${publication(state, false)}
+            <strong>${escapeHtml(state.brand)}</strong>
+            <p>${escapeHtml(receipt.label)} · ${money(receipt.price)}</p></div>
+            ${submit('product', 'ویرایش محصول و قیمت', 'ghost')}`;
+    }
     const product = offers.find(item => item.id === offer);
     return `<div class="setup-preview">
         <h3>${escapeHtml(state.brand)}</h3>
@@ -21,7 +37,8 @@ function preview(state, confirming) {
             <p>${escapeHtml(receipt.label)} · ${money(receipt.price)}</p>
             <p>سود نمونهٔ فروش · ${money(receipt.price - receipt.cost)}</p>
             <p>کد رسید <bdi dir="ltr">${escapeHtml(receipt.id)}</bdi></p>
-            <p>فروشگاه همچنان خصوصی است.</p></section>`
+            </section>
+            ${publication(state, confirming)}`
         : state.membership.status !== 'active' ? '<p>خرید آزمایشی به عضویت فعال نیاز دارد.</p>'
         : confirming ? `<p>خرید ${escapeHtml(product.label)} به مبلغ ${money(price)} را شبیه‌سازی می‌کنید؟</p>
             ${submit('trial', 'تأیید خرید آزمایشی')}${submit('cancel', 'لغو', 'ghost')}`
@@ -46,12 +63,11 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
     const { setup } = state;
     const { step, slug } = setup;
     const titles = { brand: '۱ از ۳ · نام فروشگاه', product: '۲ از ۳ · محصول و قیمت', preview: '۳ از ۳ · پیش‌نمایش فروشگاه' };
-    const address = new URL(location.pathname, location.origin);
-    address.searchParams.set('channel', content.closest('.seller-store').dataset.channel);
-    address.hash = 'shop/' + slug;
+    const address = new URL('../s/' + slug.slice(2), location.href);
+    const live = setup.publishedRevision;
     content.innerHTML = `<article class="card auth-card seller-setup"><form class="card-body" data-setup-step="${escapeHtml(step)}">
         <h2>فروشگاه من</h2>
-        <p>مالک فروشگاه · پیش‌نویس خصوصی</p>
+        <p>مالک فروشگاه · ${!live ? 'پیش‌نویس خصوصی' : live === state.revision ? 'نسخهٔ عمومی' : 'تغییرات منتشرنشده'}</p>
         <strong class="setup-step">${titles[step]}</strong>
         ${step === 'brand' ? `<label class="setup-input">نام فروشگاه
             <input class="seller-link" name="brand" maxlength="48" value="${escapeHtml(state.brand)}" dir="auto"></label>
@@ -62,8 +78,9 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
         <button type="button" class="btn btn-ghost" data-seller-space hidden>دریافت نسخهٔ تازه</button>
         ${step !== 'preview' ? submit('save', 'ذخیره پیش‌نویس', 'ghost') : ''}
         <label class="setup-input">آدرس رایگان فروشگاه
-            <textarea class="seller-link" rows="3" dir="ltr" data-setup-url readonly>${escapeHtml(address.href)}</textarea></label>
-        <p>این آدرس فعلاً فقط برای شماست. با همین حساب در دستگاه دیگر ادامه دهید.</p>
+            <textarea class="seller-link" rows="2" dir="ltr" data-setup-url readonly>${escapeHtml(address.href)}</textarea></label>
+        <p>${live ? 'این لینک را برای مشتری بفرستید. تغییرات بعدی تا تأیید انتشار خصوصی می‌ماند.' : 'این آدرس فعلاً فقط برای شماست. با همین حساب در دستگاه دیگر ادامه دهید.'}</p>
+        ${live ? `<a class="btn btn-primary" href="${escapeHtml(address.href)}" target="_blank" rel="noopener">دید مشتری</a>` : ''}
         <button type="button" class="btn btn-ghost" data-copy-setup>کپی آدرس</button>
         ${membership(state.membership)}
         <p>کد پیگیری <bdi dir="ltr">${escapeHtml(state.reference)}</bdi></p>
@@ -129,7 +146,9 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
             if (stale || !form.isConnected) return;
             status.textContent = 'در حال ذخیره…';
             try {
-                const result = action === 'trial'
+                const result = action === 'publish'
+                    ? await request({ session: 'seller-publish' }, { revision, slug, receipt: setup.receipt.id })
+                    : action === 'trial'
                     ? await request({ session: 'seller-trial' }, { revision, slug })
                     : await request({ session: 'seller-setup' }, { revision, ...data });
                 revision = String(result.revision);
@@ -142,7 +161,8 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
             } catch (error) {
                 stale = error.status === 409;
                 form.querySelector('[data-seller-space]').hidden = !stale;
-                status.textContent = stale ? 'نسخه یا شرایط تغییر کرده است. پیش از دریافت نسخهٔ تازه، تغییرات خود را یادداشت کنید.'
+                status.textContent = action === 'publish' && stale ? 'انتشار انجام نشد. نسخهٔ تازه را بگیرید و آمادگی مقصد فروش، اعتبار و وضعیت عضویت را بررسی کنید.'
+                    : stale ? 'نسخه یا شرایط تغییر کرده است. پیش از دریافت نسخهٔ تازه، تغییرات خود را یادداشت کنید.'
                     : error.status === 400 ? 'نام را با حرف یا عدد شروع کنید و بین ۲ تا ۴۸ نویسه بنویسید.'
                     : 'ذخیره تأیید نشد. دوباره تلاش کنید.';
             }

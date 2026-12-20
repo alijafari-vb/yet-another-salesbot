@@ -94,6 +94,15 @@ final class CheckoutChannels
                 }
             }
         }
+        foreach ($channels as $name => $channel) {
+            if (!array_key_exists('publicationSource', $channel)) continue;
+            $source = $channel['publicationSource'];
+            if (!is_string($source) || !isset($channels[$source]) || isset($channels[$source]['publicationSource'])
+                || empty($channel['webOnly']) || !isset($channel['forappKey'], $channel['paymentInstructions'],
+                    $channel['platformSupportKey'], $channel['supportKey'])) {
+                throw new InvalidArgumentException('Invalid storefront publication destination');
+            }
+        }
         return $channels;
     }
 

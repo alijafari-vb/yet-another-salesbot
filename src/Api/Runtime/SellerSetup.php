@@ -76,7 +76,7 @@ final class SellerSetup
         $row = $query->fetch(PDO::FETCH_ASSOC);
         if (!$row) {
             // Reserve an address for older drafts on first access, without changing their revision.
-            $slug = 's-' . bin2hex(random_bytes(8));
+            $slug = 's-' . bin2hex(random_bytes(6));
             $db->prepare('INSERT INTO seller_setup (application_id,slug) VALUES (UNHEX(?),?)')->execute([$ref, $slug]);
             $query->execute([$ref]);
             $row = $query->fetch(PDO::FETCH_ASSOC);

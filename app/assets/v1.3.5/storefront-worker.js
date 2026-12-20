@@ -1,5 +1,6 @@
-const base = new URL('./', self.location.href);
-const cachePrefix = 'yasb-storefront:' + base.pathname + ':';
+const scope = new URL('./', self.location.href);
+const base = new URL('../app/', scope);
+const cachePrefix = 'yasb-storefront:' + scope.pathname + ':';
 const cacheName = cachePrefix + graph.revision;
 const publicUrls = new Set(Object.values(graph.files).map(file => new URL(file.url, base).href));
 const storePages = new Set(['storefront.php', 'seller.php'].map(file => new URL(file, base).pathname));
@@ -40,7 +41,7 @@ self.addEventListener('fetch', event => {
     const request = event.request;
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.origin !== base.origin) return;
-    if (request.mode === 'navigate' && storePages.has(url.pathname)) {
+    if (request.mode === 'navigate' && (storePages.has(url.pathname) || (scope.pathname !== base.pathname && url.pathname.startsWith(scope.pathname)))) {
         event.respondWith(fetch(request, { cache: 'no-store' }).catch(async () => {
             const fallback = await (await caches.open(cacheName)).match(offlinePage);
             return fallback ? new Response(fallback.body, { status: 503, headers: {

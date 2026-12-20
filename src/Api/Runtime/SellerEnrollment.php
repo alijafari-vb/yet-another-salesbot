@@ -34,6 +34,7 @@ final class SellerEnrollment
             ) ENGINE=InnoDB",
             ...SellerReview::schema(),
             ...SellerSetup::schema(),
+            SellerPublication::schema(),
         ];
     }
 
@@ -63,6 +64,7 @@ final class SellerEnrollment
             'seller-save' => ['brand', 'revision'],
             'seller-setup' => ['brand', 'revision', 'step', 'offer', 'price', 'renewal'],
             'seller-trial' => ['revision', 'slug'],
+            'seller-publish' => ['revision', 'slug', 'receipt'],
             default => [],
         });
         if ($action === 'seller-apply') {
@@ -103,7 +105,7 @@ final class SellerEnrollment
             $offers = $policy['offers'] ?? [];
             unset($policy['offers']);
             if (!$row) {
-                if (in_array($action, ['seller-setup', 'seller-trial'], true)) throw new DomainException();
+                if (in_array($action, ['seller-setup', 'seller-trial', 'seller-publish'], true)) throw new DomainException();
                 $review = SellerReview::customer($db, $owner, $policy, $action, $data);
                 if ($review !== null) return $review;
             }
@@ -120,10 +122,11 @@ final class SellerEnrollment
                 throw new DomainException();
             }
             $membership = SellerMembership::read($db, $row['reference'], true);
-            if ($membership['status'] !== 'active' && $action === 'seller-trial') {
+            if ($membership['status'] !== 'active' && in_array($action, ['seller-trial', 'seller-publish'], true)) {
                 throw new DomainException();
             }
             $setup = SellerSetup::process($db, $row, $offers, $action, $data);
+            $setup['publishedRevision'] = SellerPublication::update($db, $row, $setup, $action, $data);
             return ['state' => 'draft', 'reference' => $row['reference'], 'acceptedAt' => $row['accepted_at'],
                 'membership' => $membership, 'setup' => $setup,
                 'brand' => $row['brand'], 'revision' => (string) $row['revision']];
