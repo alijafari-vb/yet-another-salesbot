@@ -16,6 +16,7 @@ final class PrimaryCheckout
         }
         $data = $update['callback_query']['data'] ?? null;
         return in_array($update['message']['text'] ?? null, ['/shop', '/services'], true)
+            || TicketConversation::action($update) !== null
             || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
     }
@@ -45,7 +46,8 @@ final class PrimaryCheckout
         }
         $action = CheckoutConversation::action($data);
         $challenge = StorefrontLinkPrompt::challenge($callback === null ? ($message['text'] ?? null) : null, $data);
-        if ($action === null && $challenge === null) {
+        $ticket = TicketConversation::action($update);
+        if ($ticket === null && $action === null && $challenge === null) {
             return false;
         }
         $updateId = $update['update_id'] ?? null;
@@ -69,14 +71,20 @@ final class PrimaryCheckout
                 // A missing storefront must not interrupt a native purchase.
             }
         }
-        [$text, $buttons] = $challenge !== null
-            ? StorefrontLinkPrompt::respond($pdo, $name, $channel, $customer, $challenge, $callback !== null)
-            : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId, null, $link);
+        if ($ticket !== null) {
+            [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
+        } else {
+            [$text, $buttons] = $challenge !== null
+                ? StorefrontLinkPrompt::respond($pdo, $name, $channel, $customer, $challenge, $callback !== null)
+                : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId, null, $link);
+            $markup = ['inline_keyboard' => $buttons];
+        }
         $sent = \telegram('sendMessage', [
             'chat_id' => $customer,
             'text' => $text,
             '_rx_no_network_retry' => true,
-            'reply_markup' => json_encode(['inline_keyboard' => $buttons], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            '_rx_already_transformed' => $ticket !== null,
+            ...($markup ? ['reply_markup' => json_encode($markup, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)] : []),
             'link_preview_options' => json_encode(['is_disabled' => true], JSON_THROW_ON_ERROR),
         ]);
         if (($sent['ok'] ?? false) !== true) {

@@ -124,6 +124,8 @@ PHP);
         'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
         'offers' => $channels['primary']['offers']];
     if ($upgrade === null) {
+        $channels['primary']['supportKey'] = bin2hex(random_bytes(32));
+        $channels['seller']['supportKey'] = bin2hex(random_bytes(32));
         $channels['seller'] += ['registrationOwner' => 420001, 'forappAccount' => 'seller',
             'forappKey' => bin2hex(random_bytes(32))];
     }
@@ -191,7 +193,8 @@ PHP);
         return json_decode((string) $raw, true) ?? [];
     };
     $id = 420001;
-    $proof = static function (int $id) use ($botKey): string {
+    $proof = static function (int $id, ?string $token = null) use ($botKey): string {
+        $botKey = $token ?? $botKey;
         $fields = ['auth_date' => time(), 'user' => json_encode(['id' => $id])];
         $key = hash_hmac('sha256', $botKey, 'WebAppData', true);
         $fields['hash'] = hash_hmac('sha256', "auth_date={$fields['auth_date']}\nuser={$fields['user']}", $key);
@@ -592,6 +595,46 @@ PHP);
         $nativeSeller($renew);
         check(str_contains($lastSeller()['text'], '45,000'), 'Seller renewal quote differs from primary');
         echo "Primary and seller service lookup and explicit renewal quote passed.\n";
+        $otherView = null;
+        foreach (['primary' => 123, 'seller' => 124] as $shop => $bot) {
+            $send = static function (string $input, ?array $prompt = null) use ($makeUpdate, $id, $shop, $edgeUpdate, $last, $lastSeller): array {
+                $event = $makeUpdate($id, $input);
+                if ($prompt) $event['message']['reply_to_message'] = $prompt;
+                $edgeUpdate($event, 200, $shop);
+                if ($shop === 'primary') return $last();
+                $out = $lastSeller();
+                $out['reply_markup'] = json_encode($out['reply_markup'] ?? [], JSON_THROW_ON_ERROR);
+                return $out;
+            };
+            $asPrompt = static fn (array $out) => ['message_id' => 101, 'from' => ['id' => $bot, 'is_bot' => true],
+                'chat' => ['id' => $id, 'type' => 'private'], 'text' => $out['text']];
+            $list = $send('/tickets');
+            $prompt = $send($button($list, 't:new'));
+            check(json_decode($prompt['reply_markup'], true)['force_reply'] ?? false, 'Missing support prompt');
+            $createdTicket = $send("Connection $shop\nSynthetic message", $asPrompt($prompt));
+            $view = $button($createdTicket, 't:view');
+            $ticket = substr($view, -32);
+            $endpoint = "/api/checkout-draft.php?channel=$shop&tickets=customer&ticketId=$ticket";
+            $auth = [$proof($id, $channels[$shop]['botToken'])];
+            $request($endpoint, 404, null, [$proof($id + 1, $channels[$shop]['botToken'])]);
+            $thread = $request($endpoint, 200, null, $auth)['obj'];
+            check($thread['subject'] === "Connection $shop" && count($thread['messages']) === 1, 'Chat ticket missing in Mini App');
+            if ($otherView) check(str_contains($send($otherView)['text'], 'در دسترس نیست'), 'Cross-shop ticket visible');
+            $otherView = $view;
+            $request($endpoint, 200, ['id' => bin2hex(random_bytes(16)), 'body' => 'Mini App reply'], $auth);
+            $read = $send($view);
+            check(str_contains($read['text'], 'Mini App reply'), 'Chat missed Mini App reply');
+            check(str_contains($send($button($read, 't:view'))['text'], "Connection $shop"), 'Missing earlier message');
+            $replyPrompt = $asPrompt($send($button($read, 't:reply')));
+            $send('Chat reply', $replyPrompt);
+            $confirm = $send($button($read, 't:ask'));
+            $send($button($confirm, 't:close'));
+            $send('Late reply', $replyPrompt);
+            $thread = $request($endpoint, 200, null, $auth)['obj'];
+            check($thread['closed'] && array_column($thread['messages'], 'body') ===
+                ["Connection $shop\nSynthetic message", 'Mini App reply', 'Chat reply'], 'Ticket closure or transcript mismatch');
+        }
+        echo "Primary and seller chat ticket creation, Mini App replies, older messages, isolation and closure passed.\n";
         $newBase = $base;
         $base = $oldBase;
         $gateway('notice-claim', $purchase, 404);

@@ -69,6 +69,8 @@ final class SellerBot
             if ($command === 'start' && preg_match('/\A\/start (?:requestagent|agentpanel|reseller|agent|seller-apply)(?:[_-]|\z)/i', $text)) {
                 Response::ok();
             }
+            $ticket = TicketConversation::action($update);
+            if ($command === 'support' && isset($channel['supportKey'])) $ticket = ['list', '0', null];
             $action = match ($command) {
                 'shop' => ['c', '0'],
                 'orders' => ['s', '0'],
@@ -76,10 +78,10 @@ final class SellerBot
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
-                || ($challenge === null && !$help && $command === null && $action === null)) {
+                || ($ticket === null && $challenge === null && !$help && $command === null && $action === null)) {
                 Response::ok();
             }
-            if ($action !== null && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
+            if (($action !== null || $ticket !== null) && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
                 Response::notFound();
             }
             $botId = strstr($channel['botToken'], ':', true);
@@ -98,7 +100,12 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                if ($challenge !== null) {
+                if ($ticket !== null) {
+                    [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text, 'link_preview_options' => ['is_disabled' => true]];
+                    if ($markup) $payload['reply_markup'] = $markup;
+                } elseif ($challenge !== null) {
                     [$text, $buttons] = StorefrontLinkPrompt::respond($pdo, $name, $channel, $chatId, $challenge, $validCallback);
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text];
@@ -159,7 +166,9 @@ final class SellerBot
             ];
             $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
             if (isset($channel['supportKey'])) {
-                $helpRow[] = ['text' => 'پشتیبانی', 'web_app' => ['url' => $link . '&section=tickets']];
+                $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
+                    ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
+                $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
             }
             $buttons[] = $helpRow;
         }
