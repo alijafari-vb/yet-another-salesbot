@@ -217,7 +217,7 @@ function miniAppUrl(origin, channel, proof) {
                 addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
             await bank.close();
-            console.log('Customer UI passed: two isolated shops, password signup and recovery, re-entry, invoice recovery, simulated Forapp and single delivery.');
+            console.log('Customer UI passed: two isolated shops, password signup and seller-scoped change, re-entry, invoice recovery, simulated Forapp and single delivery.');
             return;
         }
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });

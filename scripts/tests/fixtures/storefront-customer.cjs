@@ -60,7 +60,12 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         const post = (session, data, seller = name, client = context.request) =>
             client.post(origin + '/api/storefront.php?channel=' + seller + '&session=' + session,
                 { headers: { Origin: origin }, data });
+        const { eyes, matrix } = require('./storefront-auth-layout.cjs');
+        await expect(page.locator('[data-tg-start]')).toHaveCount(shop.identityApp ? 2 : 0);
+        await expect(page.locator('[data-auth=recover]')).toHaveCount(0);
+        if (shop.identityApp) await matrix(page);
         await click('ساخت حساب');
+        await eyes(page);
         await expect(page.locator('input:visible')).toHaveCount(2);
         await expect(pass).toHaveAttribute('type', 'password');
         await capture('signup-' + width);
@@ -89,6 +94,11 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await click('ساخت حساب');
         await expect(page.locator('.home-action-grid')).toBeVisible();
         if (shop.identityApp) {
+            await expect(page.locator('.telegram-offer [data-connect]')).toBeVisible();
+            await proof('offer');
+            await click('بعداً');
+            await expect(page.locator('.telegram-offer')).toHaveCount(0);
+            await click('حساب');
             await page.evaluate(() => { window.open = () => null; });
             await click('اتصال به تلگرام');
             await expect(page.locator('.seller-match')).toBeVisible();
@@ -98,17 +108,16 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         } else {
             await click('حساب');
         }
+        await expect(page.locator('[data-auth=codes]')).toHaveCount(0);
         await click('تغییر رمز');
+        await eyes(page);
         await page.locator('[data-reveal=replacement]').click();
         await expect(page.locator('[name=replacement]')).toHaveAttribute('type', 'text');
         await expect(page.locator('[name=password]')).toHaveAttribute('type', 'password');
         await click('بازگشت');
-        await click('کدهای بازیابی');
-        await pass.fill(password);
-        await click('ساخت کدهای بازیابی');
-        await expect(page.locator('code')).toHaveCount(5);
-        const code = await page.locator('code').first().textContent();
-        await click('ذخیره کردم');
+        assert.ok([400, 404].includes((await post('codes', { password })).status()));
+        assert.ok([400, 404].includes((await post('recover', { username, password, code: randomUUID() })).status()));
+        await page.locator('.seller-nav [data-section=home]').click();
         const other = name === 'alpha' ? 'beta' : 'alpha';
         assert.equal((await post('register', { username: username.toLowerCase(), password }, other)).status(), 409);
         assert.equal((await post('register', { username, password, email: '' })).status(), 400);
@@ -158,6 +167,12 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await user.fill(username.toUpperCase());
         await pass.fill(password);
         await click('ورود');
+        if (shop.identityApp) {
+            await expect(page.locator('.telegram-offer')).toHaveCount(1);
+            await proof('reminder');
+            await click('بعداً');
+            await expect(page.locator('.telegram-offer')).toHaveCount(0);
+        }
         await page.getByRole('button', { name: 'سفارش‌های من' }).click();
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
         await page.locator('[data-invoice]').click();
@@ -309,19 +324,14 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(sibling.locator('.service-preview')).toHaveCount(0);
         const device = await browser.newContext({ ignoreHTTPSErrors: true });
         assert.equal((await post('login', { username, password }, name, device.request)).status(), 200);
-        const reset = { username, password: "504362", code };
-        assert.equal((await post('recover', reset)).status(), 200);
-        assert.equal((await post('recover', reset)).status(), 401);
-        assert.equal((await post('login', { username, password })).status(), 401);
-        assert.equal((await device.request.get(api + '&view=subscriptions')).status(), 401);
         const remote = (action, data) => post(action, data, name, device.request);
-        assert.equal((await remote('login', { username, password: reset.password })).status(), 200);
         assert.equal((await device.request.get(api + '&invoiceId=' + invoice)).status(), 200);
-        const replacement = "831095";
-        assert.equal((await remote('change', { password: reset.password, replacement })).status(), 200);
-        assert.equal((await remote('login', { username, password: reset.password })).status(), 401);
+        const replacement = '831095';
+        assert.equal((await remote('change', { password, replacement })).status(), 200);
+        assert.equal((await remote('login', { username, password })).status(), 401);
         assert.equal((await remote('login', { username, password: replacement })).status(), 200);
-        assert.equal((await post('login', { username, password: replacement }, other, device.request)).status(), 200);
+        assert.equal((await post('login', { username, password: replacement }, other, device.request)).status(), 401);
+        assert.equal((await post('login', { username, password }, other, device.request)).status(), 200);
         const otherApi = origin + '/api/storefront.php?channel=' + other;
         assert.equal((await device.request.get(otherApi + '&invoiceId=' + invoice)).status(), 404);
         const before = snapshot();

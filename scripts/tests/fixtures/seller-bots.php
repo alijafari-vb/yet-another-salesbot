@@ -91,6 +91,7 @@ if (PHP_SAPI === 'cli') {
         $link->redeem($web, $browser, $challenge, $preview['digest']);
         if ($link->linkedCustomer($web) !== (string) $chat['id']) throw new RuntimeException('Primary link');
         $link->disconnect($web);
+        require __DIR__ . "/storefront-auth-grants.php";
         exit;
     }
     if ($argv[1] === 'enable-email') {
@@ -98,7 +99,7 @@ if (PHP_SAPI === 'cli') {
         exit;
     }
     if ($argv[1] === 'enable-migration') {
-        $db->exec("INSERT INTO shopSetting VALUES ('web_password_21_alpha','on')");
+        $db->exec("INSERT INTO shopSetting VALUES ('web_password_21_alpha','on'),('web_password_22_beta','on')");
         exit;
     }
     if ($argv[1] === 'extend-credit') {

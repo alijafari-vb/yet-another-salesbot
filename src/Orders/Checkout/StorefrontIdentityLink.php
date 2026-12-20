@@ -6,6 +6,8 @@ namespace Faoxima\Orders\Checkout;
 
 use DomainException;
 use Faoxima\Api\Runtime\CustomerIdentityLink;
+use Faoxima\Api\Runtime\StorefrontAccounts;
+use Faoxima\Api\Runtime\StorefrontTelegramAuth;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
@@ -63,7 +65,15 @@ final class StorefrontIdentityLink
                 PRIMARY KEY (tenant_id, channel, bot_id, web_customer),
                 UNIQUE KEY uq_checkout_identity_telegram (tenant_id, channel, bot_id, telegram_customer)
             ) ENGINE=InnoDB',
+            ...StorefrontTelegramAuth::schema(),
         ];
+    }
+
+    public function allowsLogin(string $web): bool
+    {
+        $q = $this->pdo->prepare('SELECT 1 FROM storefront_auth_grant WHERE ' . self::SCOPE . ' AND web_customer=?');
+        $q->execute([...$this->scope, $web]);
+        return (bool) $q->fetchColumn();
     }
 
     public function linkedCustomer(string $customer): ?string
@@ -102,7 +112,9 @@ final class StorefrontIdentityLink
         return $pending->fetchColumn() ? 'scheduled' : 'off';
     }
 
-    public function begin(string $web, string $browser, string $telegram): string
+    // Preserve legacy 0/1 (pending/approved sharing). -1/2 require explicit browser
+    // consent and private bot approval for login and password reset as well.
+    public function begin(string $web, string $browser, string $telegram, bool $authConsent = false): string
     {
         if ($this->linkedCustomer($web) !== null) {
             throw new DomainException('Disconnect the existing web link first');
@@ -112,11 +124,12 @@ final class StorefrontIdentityLink
         $challenge = bin2hex(random_bytes(24));
         $hash = hash('sha256', $challenge);
         $expires = time() + 300;
+        $pending = $authConsent ? -1 : 0;
         $this->pdo->prepare('INSERT INTO checkout_identity_request
-            (tenant_id, channel, bot_id, browser_hash, challenge_hash, web_customer, telegram_customer, expires_at)
-            VALUES (?, ?, ?, UNHEX(?), UNHEX(?), ?, ?, ?)
-            ON DUPLICATE KEY UPDATE challenge_hash = UNHEX(?), web_customer = ?, telegram_customer = ?, expires_at = ?, confirmed = 0')
-            ->execute([...$this->scope, $browser, $hash, $web, $telegram, $expires, $hash, $web, $telegram, $expires]);
+            (tenant_id, channel, bot_id, browser_hash, challenge_hash, web_customer, telegram_customer, expires_at, confirmed)
+            VALUES (?, ?, ?, UNHEX(?), UNHEX(?), ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE challenge_hash = UNHEX(?), web_customer = ?, telegram_customer = ?, expires_at = ?, confirmed = ?')
+            ->execute([...$this->scope, $browser, $hash, $web, $telegram, $expires, $pending, $hash, $web, $telegram, $expires, $pending]);
         return $challenge;
     }
 
@@ -129,15 +142,17 @@ final class StorefrontIdentityLink
         if ($confirmed === false || $this->linkedCustomer($telegram) !== null) {
             throw new DomainException('No valid link request');
         }
-        return ['matchCode' => CustomerIdentityLink::matchCode($challenge), 'state' => (int) $confirmed === 1 ? 'approved' : 'pending'];
+        return ['matchCode' => CustomerIdentityLink::matchCode($challenge),
+            'state' => (int) $confirmed > 0 ? 'approved' : 'pending',
+            'authConsent' => (int) $confirmed === -1];
     }
 
-    public function confirm(string $telegram, string $challenge): void
+    public function confirm(string $telegram, string $challenge, bool $privateBot = false): void
     {
-        $statement = $this->pdo->prepare('UPDATE checkout_identity_request SET confirmed = 1, telegram_customer = ? WHERE ' . self::SCOPE . '
-            AND challenge_hash = UNHEX(?) AND telegram_customer IN (?, 0x30) AND expires_at > ? AND confirmed = 0
+        $statement = $this->pdo->prepare('UPDATE checkout_identity_request SET confirmed = IF(confirmed=-1,2,1), telegram_customer = ? WHERE ' . self::SCOPE . '
+            AND challenge_hash = UNHEX(?) AND telegram_customer IN (?, 0x30) AND expires_at > ? AND confirmed IN (0, ?)
             AND NOT EXISTS (SELECT 1 FROM checkout_identity_link WHERE ' . self::SCOPE . ' AND telegram_customer = ?)');
-        $statement->execute([$telegram, ...$this->scope, hash('sha256', $challenge), $telegram, time(),
+        $statement->execute([$telegram, ...$this->scope, hash('sha256', $challenge), $telegram, time(), $privateBot ? -1 : 0,
             ...$this->scope, $telegram]);
         if ($statement->rowCount() !== 1) {
             throw new DomainException('No valid link request');
@@ -153,7 +168,7 @@ final class StorefrontIdentityLink
         if ($value === false) {
             throw new DomainException('Request expired or replaced');
         }
-        return (int) $value === 1;
+        return (int) $value > 0;
     }
 
     public function preview(string $web, string $browser, string $challenge): array
@@ -161,12 +176,12 @@ final class StorefrontIdentityLink
         return Store::tx($this->pdo, fn () => $this->history($web, $browser, $challenge, false));
     }
 
-    private function history(string $web, string $browser, string $challenge, bool $lock): array
+    private function history(string $web, string $browser, string $challenge, bool $lock, bool $privateOnly = false): array
     {
         $request = $this->pdo->prepare('SELECT telegram_customer FROM checkout_identity_request WHERE ' . self::SCOPE . '
-            AND browser_hash = UNHEX(?) AND web_customer = ? AND challenge_hash = UNHEX(?) AND confirmed = 1
+            AND browser_hash = UNHEX(?) AND web_customer = ? AND challenge_hash = UNHEX(?) AND confirmed >= ?
             AND expires_at > ? FOR UPDATE');
-        $request->execute([...$this->scope, $browser, $web, hash('sha256', $challenge), time()]);
+        $request->execute([...$this->scope, $browser, $web, hash('sha256', $challenge), $privateOnly ? 2 : 1, time()]);
         $telegram = $request->fetchColumn();
         if (!$telegram || $this->linkedCustomer($telegram) !== null || $this->linkedCustomer($web) !== null) {
             throw new DomainException('No eligible pair');
@@ -178,10 +193,10 @@ final class StorefrontIdentityLink
                 $first['digest'], $second['digest']]))];
     }
 
-    public function redeem(string $web, string $browser, string $challenge, string $digest): string
+    public function redeem(string $web, string $browser, string $challenge, string $digest, ?array $account = null): string
     {
-        return Store::tx($this->pdo, function (PDO $pdo) use ($web, $browser, $challenge, $digest): string {
-            $current = $this->history($web, $browser, $challenge, true);
+        return Store::tx($this->pdo, function (PDO $pdo) use ($web, $browser, $challenge, $digest, $account): string {
+            $current = $this->history($web, $browser, $challenge, true, $account !== null);
             if (!hash_equals($current['digest'], $digest)) {
                 throw new DomainException('History changed');
             }
@@ -191,6 +206,17 @@ final class StorefrontIdentityLink
                 ->execute([...$this->scope, $web, $telegram, time()]);
             if ($this->linkedCustomer($web) !== $telegram) {
                 throw new DomainException('Account already linked');
+            }
+            if ($account !== null) {
+                $lock = $pdo->prepare('SELECT revision FROM storefront_account WHERE id=UNHEX(?) FOR UPDATE');
+                $lock->execute([$account['id']]);
+                if ((int) $lock->fetchColumn() !== $account['revision']
+                    || StorefrontAccounts::customer($pdo, $this->scope[0], $account['id']) !== $web) {
+                    throw new DomainException('Account changed');
+                }
+                $pdo->prepare('INSERT INTO storefront_auth_grant
+                    (tenant_id,channel,bot_id,web_customer,telegram_customer,grant_id,account_id,granted_at)
+                    VALUES (?,?,?,?,?,?,UNHEX(?),NOW(6))')->execute([...$this->scope, $web, $telegram, random_bytes(16), $account['id']]);
             }
             $this->reminder($web, 'dismiss');
             $pdo->prepare('INSERT INTO checkout_identity_audit

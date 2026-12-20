@@ -19,7 +19,10 @@ let sessionView = null;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
-    linkRequest = pendingReview = offers = sessionView = sessionUsername = null;
+    stopChecking();
+    firstVisit = false;
+    markLater(false);
+    pendingReview = offers = sessionView = sessionUsername = null;
     pendingReferences.clear();
     try {
         for (const key of Object.keys(sessionStorage)) {
@@ -135,75 +138,153 @@ function identityCard(body) {
 }
 
 let checkTimer;
-function scheduleCheck(current, delay = 3500) {
+let telegramAvailable = false;
+function stopChecking() {
     clearTimeout(checkTimer);
-    if (linkRequest !== current || !current) return;
+    linkRequest = null;
+}
+
+function returnToLogin(message = '') {
+    stopChecking();
+    credentials();
+    signal(message);
+    focusHeading();
+}
+
+function proof(current) {
+    return { challenge: current.challenge, purpose: current.purpose };
+}
+
+function scheduleCheck(current, delay = 100) {
+    clearTimeout(checkTimer);
+    if (!current || current !== linkRequest || current.approved || document.hidden || !navigator.onLine) return;
     checkTimer = setTimeout(async () => {
-        if (linkRequest !== current || !content.querySelector('[data-pending-link]')) return;
-        if (document.hidden || !navigator.onLine) return;
+        if (linkRequest !== current || current.checking || document.hidden || !navigator.onLine) return;
+        if (!content.querySelector('[data-pending-link],[data-tg-pending]')) return;
         if (busy) return scheduleCheck(current, 1000);
-        if (current.checking) return;
+        const auth = Boolean(current.purpose);
+        if (Date.now() >= current.stopAt) {
+            if (auth) return returnToLogin('مهلت تأیید تمام شد. دوباره تلاش کنید.');
+            stopChecking();
+            identityCard('<button type="button" class="btn btn-ghost" data-section="account">بررسی اتصال</button>');
+            signal('مهلت تأیید تمام شد.');
+            return;
+        }
         current.checking = true;
         try {
-            const result = await identityRequest('complete', { challenge: current.challenge });
+            const result = auth ? await request({ session: 'tg-poll' }, proof(current))
+                : await identityRequest('complete', { challenge: current.challenge });
             if (linkRequest !== current) return;
-            if (result.state === 'linked') {
+            if (auth) {
+                if (result.state === 'unlinked') return returnToLogin('حساب متصلی پیدا نشد');
+                if (result.state === 'authenticated' && current.purpose === 'login') {
+                    resetSession(true);
+                    return boot();
+                }
+                if (result.state === 'approved' && current.purpose === 'reset') {
+                    current.approved = true;
+                    signal();
+                    credentials('tg-reset');
+                    focusHeading();
+                    return;
+                }
+            } else if (result.state === 'linked') {
+                stopChecking();
+                markLater(false);
                 if (content.querySelector('[data-pending-link]') && !busy) {
-                    await account();
-                } else if (linkRequest === current) {
-                    linkRequest = null;
+                    await account().catch(() => identityCard('<button type="button" class="btn btn-ghost" data-section="account">بررسی اتصال</button>'));
                 }
                 return;
             }
+            signal();
         } catch (error) {
-            if (linkRequest !== current || !content.querySelector('[data-pending-link]')) return;
+            if (linkRequest !== current) return;
+            if (auth && error.status >= 400 && error.status < 500) {
+                return returnToLogin(error.status === 429 ? 'چند دقیقه دیگر تلاش کنید.' : 'درخواست معتبر نیست. دوباره تلاش کنید.');
+            }
             if (error.status === 401 || error.status === 403) return boot();
             if (error.status === 409) {
-                linkRequest = null;
+                stopChecking();
                 await account().catch(() => identityCard('<button type="button" class="btn btn-ghost" data-section="account">بازگشت</button>'));
                 if (!content.querySelector('[data-linked]')) signal('لینک منقضی شده یا اطلاعات تغییر کرده. دوباره وصل شوید.');
                 return;
             }
-            if (Date.now() > current.stopAt) {
-                linkRequest = null;
-                identityCard('<button type="button" class="btn btn-ghost" data-section="account">بررسی اتصال</button>');
-                signal('وضعیت اتصال مشخص نیست.');
-                return;
-            }
+            signal('بررسی تأیید ممکن نشد. دوباره تلاش می‌کنیم.');
         } finally {
             current.checking = false;
         }
-        scheduleCheck(current);
+        current.interval = Math.min(12000, (current.interval || 1200) * 1.5);
+        scheduleCheck(current, Math.min(current.interval, current.stopAt - Date.now()));
     }, delay);
 }
+
 if (web) {
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && linkRequest) scheduleCheck(linkRequest, 50);
-    });
-    window.addEventListener('focus', () => {
-        if (linkRequest) scheduleCheck(linkRequest, 50);
-    });
+    const resume = () => scheduleCheck(linkRequest);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
 }
 
-function waitForTelegram(request) {
-    const target = new URL(request.telegramUrl);
-    if (target.origin !== 'https://t.me' || target.searchParams.get('start') !== 'seller_' + request.challenge) {
-        throw new Error('Invalid bot link');
-    }
-    select('account');
-    history.replaceState(history.state, '', '#/account');
-    linkRequest = { ...request, stopAt: Date.now() + 300000 };
-    identityCard(`<div data-pending-link>
-        <p>اگر کد یکسان است، در ربات تأیید کنید.</p>
-        <bdi dir="ltr" class="seller-match">${escapeHtml(request.matchCode)}</bdi>
-        <a class="btn btn-primary" href="${escapeHtml(target.href)}" rel="noopener noreferrer" target="_blank">${icon('send')} باز کردن تلگرام</a>
-        <button type="button" class="account-text" data-link-action="cancel">لغو</button></div>`);
-    scheduleCheck(linkRequest, request.state === 'pending' ? 100 : 2400);
-    focusHeading();
+function botLink(url, challenge) {
+    const target = new URL(url);
+    if (target.origin !== 'https://t.me' || target.username || target.password
+        || target.searchParams.get('start') !== 'seller_' + challenge) throw new Error('Invalid bot link');
     return target.href;
 }
 
-async function connectTelegram(password) {
+function waitForAuth(pending) {
+    const { purpose, challenge, url, device, expiresIn } = pending;
+    const href = botLink(url, challenge);
+    const login = purpose === 'login';
+    if ((!login && purpose !== 'reset') || !device || !(expiresIn > 0)) throw new Error('Invalid request');
+    linkRequest = { purpose, challenge, stopAt: Date.now() + expiresIn * 1000 };
+    content.innerHTML = `<article class="card seller-order seller-identity"><div class="card-body" data-tg-pending>
+        <h2>${icon('send')} ${login ? 'ورود با تلگرام' : 'بازیابی رمز'}</h2>
+        <p>فقط اگر ${login ? 'ورود' : 'تغییر رمز'} را برای همین دستگاه درخواست کرده‌اید، مشخصات زیر را در ربات بررسی و تأیید کنید.</p>
+        <bdi dir="auto" class="seller-match" data-tg-device>${escapeHtml(device)}</bdi>
+        <a class="btn btn-primary" href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${icon('send')} باز کردن تلگرام</a>
+        <p role="status">منتظر تأیید در تلگرام هستیم. سپس به همین صفحه برگردید.</p>
+        <button type="button" class="account-text" data-tg-cancel>لغو و بازگشت</button>
+    </div></article>`;
+    scheduleCheck(linkRequest);
+    focusHeading();
+    return href;
+}
+
+async function cancelAuth() {
+    const current = linkRequest;
+    if (!current?.purpose) return;
+    stopChecking();
+    lock(true);
+    try {
+        await request({ session: 'tg-cancel' }, proof(current));
+        returnToLogin();
+    } catch (_) {
+        // A poll may have finished in parallel. Re-read the server session.
+        await boot();
+        if (linkRequest) signal('لغو درخواست انجام نشد. دوباره تلاش کنید.');
+    } finally {
+        lock(false);
+    }
+}
+
+function waitForTelegram(request) {
+    const href = botLink(request.telegramUrl, request.challenge);
+    const consent = request.authConsent === true;
+    select('account');
+    history.replaceState(history.state, '', '#/account');
+    linkRequest = { challenge: request.challenge, stopAt: request.until ? request.until * 1000 : Date.now() + 300000 };
+    identityCard(`<div data-pending-link>
+        <p>فقط اگر کد یکسان است و تلگرام متعلق به شماست، در ربات تأیید کنید.</p>
+        <bdi dir="ltr" class="seller-match">${escapeHtml(request.matchCode)}</bdi>
+        <p>${consent ? 'با اتصال، سوابق مشترک می‌شوند و این تلگرام اجازهٔ ورود و تغییر رمز همین فروشگاه را می‌گیرد.' : 'فقط سوابق مشترک می‌شوند.'} موجودی جابه‌جا نمی‌شود.</p>
+        <a class="btn btn-primary" href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${icon('send')} باز کردن تلگرام</a>
+        <button type="button" class="account-text" data-link-action="cancel">لغو</button></div>`);
+    scheduleCheck(linkRequest, request.state === 'pending' ? 100 : 2400);
+    focusHeading();
+    return href;
+}
+
+async function connectTelegram(password, purpose) {
     // Open during the actual user gesture. Blocked popups still have a normal link.
     let tab;
     try { tab = window.open('about:blank', '_blank'); } catch (_) { /* use the fallback link */ }
@@ -211,14 +292,23 @@ async function connectTelegram(password) {
     lock(true);
     signal();
     try {
-        const request = await identityRequest('begin', { direct: true, password });
-        const href = waitForTelegram(request);
+        const href = purpose
+            ? waitForAuth({ ...await request({ session: 'tg-start' }, { purpose }), purpose })
+            : waitForTelegram({ ...await identityRequest('begin', { direct: true, authConsent: localAccount, password }), authConsent: localAccount });
         if (tab && !tab.closed) {
             try { tab.location.replace(href); } catch (_) { tab.close(); }
         }
     } catch (error) {
         tab?.close();
-        if (error.status === 428) {
+        if (purpose) {
+            signal(error.status === 429 ? 'چند دقیقه دیگر تلاش کنید.'
+                : error.status === 409 ? 'درخواست قبلی دیگر معتبر نیست.' : 'درخواست انجام نشد.');
+            const retry = document.createElement('button');
+            retry.className = 'account-text';
+            retry.dataset.tgRetry = purpose;
+            retry.textContent = 'تلاش دوباره';
+            feedback.append(retry);
+        } else if (error.status === 428) {
             identityCard(`<form data-identity-form novalidate>
                 ${passwordField('password', 'رمز عبور', false)}
                 <button type="submit" class="btn btn-primary">اتصال به تلگرام</button>
@@ -245,7 +335,7 @@ async function identity() {
         identityCard('<p>تأیید شد. به فروشگاه برگردید.</p>');
         return;
     }
-    identityCard(`<p>فقط اگر کد را در حساب وب خودتان می‌بینید، تأیید کنید. سفارش‌ها، اشتراک‌ها و تیکت‌ها مشترک می‌شوند.</p>
+    identityCard(`<p>فقط اگر کد را در حساب وب خودتان می‌بینید، تأیید کنید. سفارش‌ها، اشتراک‌ها و تیکت‌ها مشترک می‌شوند. اگر در وب اجازه داده‌اید، ورود و تغییر رمز همین فروشگاه با این تلگرام فعال می‌شود.</p>
         <bdi dir="ltr" class="seller-match">${escapeHtml(review.matchCode)}</bdi>
         <button type="button" class="btn btn-primary" data-link-action="confirm">تأیید اتصال</button>`);
 }
@@ -302,14 +392,45 @@ function select(section) {
     }
 }
 
+const laterKey = 'telegram.later.' + channel;
+function markLater(later) {
+    nav.classList.toggle('telegram-later', later);
+    try {
+        if (later) sessionStorage.setItem(laterKey, '1');
+        else sessionStorage.removeItem(laterKey);
+    } catch (_) { /* Session-only fallback lives in the navigation. */ }
+}
+
+let firstVisit = false;
+function telegramOffer() {
+    if (!web || !identityEnabled || !localAccount) return '';
+    try {
+        if (sessionStorage.getItem(laterKey)) nav.classList.add('telegram-later');
+    } catch (_) { /* storage unavailable */ }
+    if (nav.classList.contains('telegram-later')) return '';
+    const highlight = firstVisit;
+    firstVisit = false;
+    return `<aside class="telegram-offer card${highlight ? ' welcome' : ''}">
+        ${highlight ? '<strong>برای ورود آسان و بازیابی رمز، تلگرام را وصل کنید.</strong><p>بدون اتصال، بازیابی رمز ممکن نیست. خرید و سوابق شما محفوظ است.</p>'
+            : '<p>برای بازیابی رمز، تلگرام را وصل کنید.</p>'}
+        <div class="auth-actions">
+            <button type="button" class="${highlight ? 'btn btn-primary' : 'account-text'}" data-connect>${icon('send')} اتصال به تلگرام</button>
+            <button type="button" class="account-text" data-link-action="later">بعداً</button>
+        </div></aside>`;
+}
+
 async function services(home = false, after = '') {
     select(home ? 'home' : 'services');
+    const connection = home && web && localAccount && identityEnabled
+        ? identityRequest('status').catch(() => null) : null;
     const page = await request({ view: 'subscriptions', ...(after ? { after } : {}) }).catch(error => {
         if (error.status === 401) throw error;
         return null;
     });
     const rows = page && (home ? page.items.slice(0, 3) : page.items);
-    content.innerHTML = `${home ? homeShortcuts(supportEnabled) : ''}
+    const status = await connection;
+    if (status?.state === 'linked') markLater(false);
+    content.innerHTML = `${status?.state === 'unlinked' ? telegramOffer() : ''}${home ? homeShortcuts(supportEnabled) : ''}
         <div class="section-header-row mt-md">
             <h2 class="section-title">${icon('box')} ${home ? 'اشتراک‌های اخیر' : 'اشتراک‌های من'}</h2>
             ${home ? '<button type="button" class="section-link" data-section="services">مشاهده همه</button>' : ''}
@@ -355,19 +476,23 @@ async function account() {
     select('account');
     if (connection?.state === 'pending') return waitForTelegram(connection);
     // The return route is only needed while switching to the bot. A later
-    // refresh, login or recovery-code acknowledgement should open the shop.
+    // refresh or login should open the shop.
     if (web && connection && location.hash === '#/account') {
         history.replaceState(history.state, '', location.pathname + location.search);
     }
     linkRequest = null;
     const linked = connection?.state === 'linked';
+    if (linked) markLater(false);
     const name = web ? sessionUsername || connection?.username : telegram?.initDataUnsafe?.user?.first_name;
     const title = name ? `<bdi>${escapeHtml(name)}</bdi>` : 'حساب من';
     const connectionRow = !identityEnabled ? '' : !connection
         ? accountRow('data-section="account"', 'refresh', 'بررسی دوبارهٔ اتصال')
         : linked
             ? `<div class="profile-connected" data-linked>${icon('checkCircle')}<span>${web ? 'تلگرام متصل است' : 'وب متصل است'}</span>
-                <button type="button" class="account-text" data-link-action="${web ? 'disconnect' : 'telegram-disconnect'}">قطع اتصال</button></div>`
+                <button type="button" class="account-text" data-link-action="${web ? 'disconnect' : 'telegram-disconnect'}">قطع اتصال</button></div>
+                ${web && localAccount ? `<p class="connection-note">${connection.authEnabled
+                    ? 'ورود و بازیابی رمز با تلگرام در این فروشگاه فعال است.'
+                    : 'فقط سوابق مشترک‌اند. برای فعال‌سازی ورود و بازیابی رمز، اتصال را قطع و دوباره برقرار کنید.'}</p>` : ''}`
             : web ? accountRow('data-connect', 'send', 'اتصال به تلگرام', 'profile-telegram') : '';
     content.innerHTML = `<section class="profile-panel">
         <div class="profile-heading"><span class="profile-avatar" aria-hidden="true">${name ? escapeHtml(Array.from(name)[0].toUpperCase()) : icon('user')}</span>
@@ -378,10 +503,11 @@ async function account() {
         ${reminder?.state === 'due' ? '<p role="status">یادآوری اتصال به تلگرام</p>' : ''}
         <div class="card profile-group">
             ${connectionRow}
+            ${web && localAccount && connection?.state === 'unlinked'
+                ? '<p class="connection-note">با اتصال، سوابق مشترک می‌شوند و اجازهٔ ورود و بازیابی رمز همین فروشگاه را به تلگرام می‌دهید.</p>' : ''}
             ${reminder?.state === 'scheduled' ? accountRow('data-link-action="dismiss"', 'bell', 'لغو یادآوری') : ''}
             ${canMigrate ? accountRow('data-auth="migrate"', 'user', 'انتخاب نام و رمز') : ''}
-            ${localAccount ? accountRow('data-auth="change"', 'lock', 'تغییر رمز')
-                + accountRow('data-auth="codes"', 'config', 'کدهای بازیابی') : ''}
+            ${localAccount ? accountRow('data-auth="change"', 'lock', 'تغییر رمز') : ''}
             ${supportEnabled ? accountRow('data-section="tickets"', 'phone', 'پشتیبانی') : ''}
             ${!web ? accountRow('data-section="campaigns"', 'bell', 'پیام‌های فروشگاه') : ''}
         </div>
@@ -465,8 +591,9 @@ let localAccount = false;
 let canMigrate = false;
 let gatewayAvailable = false;
 let legacyAvailable = false;
-function passwordField(name, label, fresh) {
-    return `<div class="auth-field"><label for="auth-${name}">${label}</label>
+function passwordField(name, label, fresh, canReset = false) {
+    return `<div class="auth-field"><div class="auth-actions"><label for="auth-${name}">${label}</label>
+        ${canReset ? '<button type="button" class="account-text" data-tg-start="reset">بازیابی رمز</button>' : ''}</div>
         <div class="secret-field"><input class="seller-link" id="auth-${name}" name="${name}" dir="ltr"
             aria-describedby="error-${name}" type="password" autocomplete="${fresh ? 'new' : 'current'}-password" required>
         <button type="button" class="secret-eye" data-reveal="${name}" aria-label="نمایش رمز" aria-pressed="false" aria-controls="auth-${name}">
@@ -522,24 +649,21 @@ shell.addEventListener('input', event => {
 });
 
 function credentials(action = 'login') {
-    const labels = { migrate: 'انتخاب نام و رمز', login: 'ورود', register: 'ساخت حساب', recover: 'بازیابی رمز', codes: 'ساخت کدهای بازیابی', change: 'تغییر رمز' };
-    const manage = ['codes', 'change'].includes(action);
-    const fresh = ['register', 'migrate', 'recover'].includes(action);
-    const back = manage || action === 'migrate' ? 'data-section="account"' : 'data-auth="login"';
+    const labels = { migrate: 'انتخاب نام و رمز', login: 'ورود', register: 'ساخت حساب', 'tg-reset': 'تعیین رمز جدید', change: 'تغییر رمز' };
+    const reset = action === 'tg-reset';
+    const fresh = ['register', 'migrate', 'tg-reset'].includes(action);
+    const back = reset ? 'data-tg-cancel' : ['change', 'migrate'].includes(action) ? 'data-section="account"' : 'data-auth="login"';
     content.innerHTML = `<article class="card seller-order auth-card"><form class="card-body" data-login="${action}" novalidate>
         <h2>${labels[action]}</h2>
-        ${manage ? '' : `<div class="auth-field"><label for="auth-username">نام کاربری</label>
+        ${reset || action === 'change' ? '<p>رمز فقط برای همین فروشگاه تغییر می‌کند. پس از تغییر، دوباره وارد شوید.</p>' : `<div class="auth-field"><label for="auth-username">نام کاربری</label>
             <input id="auth-username" class="seller-link" dir="ltr" name="username" autocomplete="username" autocapitalize="none"
                 spellcheck="false" aria-describedby="error-username" required>
             <small id="error-username" role="alert" hidden></small></div>`}
-        ${action === 'recover' ? '<div class="auth-field"><label for="auth-code">کد بازیابی</label><input id="auth-code" class="seller-link" dir="ltr" name="code" aria-describedby="error-code" autocomplete="off" required><small id="error-code" role="alert" hidden></small></div>' : ''}
-        ${passwordField('password', action === 'recover' ? 'رمز جدید' : action === 'change' ? 'رمز فعلی' : 'رمز عبور', fresh)}
+        ${passwordField('password', reset ? 'رمز جدید' : action === 'change' ? 'رمز فعلی' : 'رمز عبور', fresh, action === 'login' && telegramAvailable)}
         ${action === 'change' ? passwordField('replacement', 'رمز جدید', true) : ''}
-        ${action === 'codes' ? '<small>کدهای قبلی باطل می‌شوند.</small>' : ''}
         <button type="submit" class="btn btn-primary">${labels[action]}</button>
-        ${action === 'login' ? `<div class="auth-actions">
+        ${action === 'login' ? `${telegramAvailable ? `<button type="button" class="btn btn-ghost" data-tg-start="login">${icon('send')} ورود با تلگرام</button>` : ''}
             <button type="button" class="account-text" data-auth="register">ساخت حساب</button>
-            <button type="button" class="account-text" data-auth="recover">بازیابی رمز</button></div>
             ${gatewayAvailable ? '<button type="button" class="account-text" data-session="start">ورود از درگاه حساب قبلی</button>' : ''}
             ${legacyAvailable ? '<button type="button" class="account-text" data-auth="legacy">ورود حساب قبلی</button>' : ''}`
             : `<button type="button" class="account-text" ${back}>${action === 'register' ? 'ورود به حساب' : 'بازگشت'}</button>`}
@@ -571,32 +695,36 @@ shell.addEventListener('submit', async event => {
     lock(true);
     signal();
     try {
+        if (session === 'tg-reset') {
+            if (!linkRequest?.approved) return returnToLogin('درخواست معتبر نیست.');
+            Object.assign(values, proof(linkRequest));
+        }
         const result = await request({ session }, values);
-        if (session === 'codes') {
-            content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>کدهای یک‌بارمصرف</h2>
-                <p>فقط یک‌بار نمایش داده می‌شوند. ذخیره کنید.</p>
-                ${result.codes.map(code => `<code dir="ltr" class="seller-order-id">${escapeHtml(code)}</code>`).join('')}
-                <button type="button" class="btn btn-primary" data-retry>ذخیره کردم</button></div></article>`;
-            return;
+        if (session === 'tg-reset') {
+            if (result?.authenticated !== false) return boot();
+            resetSession(true);
+            return returnToLogin('رمز تغییر کرد. دوباره وارد شوید.');
         }
         if (session === 'register' || session === 'migrate') {
             resetSession(true);
-            if (location.hash === '#/account') history.replaceState(history.state, '', location.pathname + location.search);
+            const home = new URL(location.href);
+            home.hash = '';
+            home.searchParams.delete('section');
+            history.replaceState(history.state, '', home);
+            firstVisit = true;
             await boot();
-            if (identityEnabled && !nav.hidden && selected === 'home') {
-                content.insertAdjacentHTML('afterbegin', `<div class="telegram-offer card">
-                    <button type="button" class="account-text" data-connect>${icon('send')} اتصال به تلگرام</button>
-                    <button type="button" class="account-text" data-link-action="later">بعداً</button></div>`);
-            }
             return;
         }
         if (session === 'send') loginForm(true);
         else {
             resetSession(true);
             await boot();
-            if (session === 'recover' || session === 'change') signal('رمز تغییر کرد. دوباره وارد شوید.');
+            if (session === 'change') signal('رمز تغییر کرد. دوباره وارد شوید.');
         }
     } catch (error) {
+        if (session === 'tg-reset' && [401, 403, 409, 410].includes(error.status)) {
+            return returnToLogin('درخواست معتبر نیست. بازیابی رمز را دوباره شروع کنید.');
+        }
         if (error.status === 409 && ['register', 'migrate'].includes(session)) {
             const field = event.target.elements.username;
             fieldError(field, 'این نام کاربری در دسترس نیست.');
@@ -684,6 +812,8 @@ shell.addEventListener('click', async event => {
         signal();
         return button.dataset.auth === 'legacy' ? loginForm() : credentials(button.dataset.auth);
     }
+    if (button.dataset.tgStart || button.dataset.tgRetry) return connectTelegram(undefined, button.dataset.tgStart || button.dataset.tgRetry);
+    if (button.hasAttribute('data-tg-cancel')) return cancelAuth();
     if (button.hasAttribute('data-connect')) return connectTelegram();
     if (button.hasAttribute('data-reveal')) {
         const input = button.form.elements[button.dataset.reveal];
@@ -706,13 +836,15 @@ shell.addEventListener('click', async event => {
                 ...(['confirm', 'telegram-disconnect'].includes(linkAction) ? { approved: true } : {}),
             });
             if (linkAction === 'later') {
+                markLater(true);
                 button.closest('.telegram-offer')?.remove();
                 return;
             }
             if (linkAction === 'confirm' && result.state === 'approved') {
                 identityCard('<p>تأیید شد. به فروشگاه برگردید.</p>');
             } else {
-                linkRequest = null;
+                stopChecking();
+                if (linkAction === 'disconnect') markLater(false);
                 await account();
                 if (linkAction === 'dismiss') signal('یادآوری لغو شد.');
             }
@@ -856,6 +988,11 @@ async function boot() {
             }
             gatewayAvailable = method.gateway;
             legacyAvailable = method.email;
+            telegramAvailable = method.telegram === true;
+            if (telegramAvailable && method.pendingTelegram) {
+                try { return waitForAuth(method.pendingTelegram); }
+                catch (_) { return returnToLogin('درخواست قبلی دیگر معتبر نیست.'); }
+            }
             if (method.password) return credentials();
             if (method.email) return loginForm();
             content.innerHTML = `<article class="card seller-order"><div class="card-body">
@@ -876,13 +1013,18 @@ async function boot() {
 
 telegram?.onEvent('themeChanged', renderTheme);
 function hidePrivateView() {
-    linkRequest = null;
+    stopChecking();
     offers = null;
     brandHeader.hidden = true;
     nav.hidden = true;
     signal();
 }
 window.addEventListener('offline', () => {
+    if (content.querySelector('[data-pending-link],[data-tg-pending],[data-login],[data-identity-form]')) {
+        clearTimeout(checkTimer);
+        signal('ارتباط قطع است. پس از اتصال دوباره تلاش کنید.');
+        return;
+    }
     hidePrivateView();
     content.innerHTML = '<h2>ارتباط با فروشگاه قطع است</h2><p class="muted">پس از وصل شدن اینترنت دوباره تلاش کنید.</p>';
 });
@@ -892,7 +1034,12 @@ window.addEventListener('pagehide', event => {
         content.replaceChildren();
     }
 });
-window.addEventListener('online', boot);
+window.addEventListener('online', () => {
+    if (content.querySelector('[data-pending-link],[data-tg-pending],[data-login],[data-identity-form]')) {
+        signal();
+        scheduleCheck(linkRequest);
+    } else boot();
+});
 window.addEventListener('pageshow', event => { if (event.persisted) boot(); });
 window.addEventListener('hashchange', () => {
     const launch = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');

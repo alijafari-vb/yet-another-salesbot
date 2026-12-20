@@ -117,18 +117,40 @@
 .auth-field .seller-link { min-height: 50px; margin: 0; font-size: 16px; background: var(--surface-2); padding-inline: 14px; }
 .secret-field { position: relative; min-width: 0; }
 .seller-store .auth-field input { min-width: 0; font-size: 16px; }
-.secret-field input.seller-link { padding-right: 50px; }
+.secret-field input.seller-link { padding-left: 52px; }
 .seller-store :is(.account-text, .secret-eye, .profile-row, .profile-points) {
     appearance: none; border: 0; cursor: pointer; color: inherit; background: transparent; font: inherit;
     min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0;
 }
-.seller-store .secret-eye { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 44px; border-radius: 12px; color: var(--muted); }
+.seller-store .secret-eye { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); width: 44px; border-radius: 12px; color: var(--muted); }
 .secret-eye svg { width: 22px; height: 22px; }
 .secret-eye[aria-pressed=false] .eye-slash { display: none; }
 .seller-store .account-text { font-size: 14px; font-weight: 600; color: var(--accent-ink); padding: 0 4px; }
 [data-theme=dark] .seller-store .account-text { color: var(--accent-bright); }
-.auth-actions, .telegram-offer { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.telegram-offer { padding: 6px 12px; margin-bottom: 14px; }
+.auth-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.telegram-offer { padding: 8px 14px; margin-bottom: 14px; font-size: 14px; }
+.telegram-offer p, .connection-note { margin: 0; font-size: 14px; line-height: 1.8; }
+.connection-note { padding-block: 10px; }
+.telegram-offer.welcome { padding: 16px; border: 1px solid var(--border-strong); }
+.telegram-offer.welcome strong { display: block; font-size: 16px; margin-bottom: 4px; }
+.telegram-offer.welcome .auth-actions { margin-top: 12px; }
+.telegram-offer.welcome .btn { flex: 1; padding-inline: 8px; white-space: normal; }
+.telegram-offer [data-link-action=later] { color: var(--text); font-weight: 500; }
+.telegram-later [data-section=account] span { position: relative; }
+.telegram-later [data-section=account] span::after {
+    content: ""; position: absolute; inset-inline-end: -9px; top: 0; width: 6px; height: 6px;
+    background: var(--accent-ink); border-radius: 50%;
+}
+[data-theme=dark] .telegram-later [data-section=account] span::after { background: var(--accent-bright); }
+.auth-card [data-tg-start=reset] { margin-block: -8px; }
+.auth-card [data-tg-start=login] { background: var(--accent-soft); color: var(--accent-ink); }
+[data-theme=dark] .auth-card [data-tg-start=login] { color: var(--accent-bright); }
+.seller-identity [data-tg-device] { font: inherit; font-weight: 700; letter-spacing: normal; justify-self: center; }
+.seller-store:has([data-tg-pending]) { max-width: 480px; }
+@media (max-height: 740px) {
+    .seller-store:has([data-login]) .home-header { margin-top: 0; }
+    .seller-store .auth-card .card-body { gap: 12px; }
+}
 .auth-card .btn { margin-top: 4px; }
 .seller-store .auth-field small, .profile-group .profile-exit { color: #b42338; }
 [data-theme=dark] .seller-store :is(.auth-field small, .profile-exit) { color: #ff9aab; }

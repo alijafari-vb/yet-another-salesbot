@@ -83,8 +83,10 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         const started = identityResponse('begin');
         await click('اتصال به تلگرام');
         const request = (await (await started).json()).obj;
+        assert.equal((await started).request().postDataJSON().authConsent, true);
+        assert.equal((await started).request().postDataJSON().direct, true);
         const popup = await opened;
-        await popup.waitForURL(request.telegramUrl, { timeout: 5000 });
+        await popup.waitForURL(url => url.href === request.telegramUrl, { timeout: 5000 });
         await popup.close();
         await ui.close(); // resume this same browser after the competing updates below
         const url = new URL(request.telegramUrl);
@@ -165,7 +167,10 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal((await web(reply(), ticket)).status(), 200);
         assert.equal((await telegram(reply(), ticket)).status(), 200);
         const ledger = fixture('financial-snapshot');
-        assert.equal((await link('disconnect')).status(), 200);
+        await require('./storefront-telegram-auth.cjs')({
+            browser, origin, credentials, invoice, device, shop, chat, hook, messages, link,
+        });
+        assert.equal(fixture('financial-snapshot'), ledger);
         await nextReportSecond();
         assert.equal((await crm()).cohortSize, 2);
         assert.deepEqual(await crm('funnel', combined.asOf), combined);
@@ -199,7 +204,7 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         checkLedger(JSON.parse(withheld), JSON.parse(final), [fresh], 89000, 54000);
         assert.deepEqual(await webOwner(), expected(renewedWeb, provider().accounts, fresh, fresh, 11));
         assert.deepEqual(await botOwner(), renewedBot);
-        await require('./storefront-recovery-pwa.cjs')({ browser, origin, credentials, invoice: fresh, device });
+        assert.equal((await get('invoiceId=' + fresh)).status(), 200);
         assert.equal(fixture('financial-snapshot'), final);
         const rate = { username: 'limit_' + randomUUID().slice(0, 8), password: randomUUID() };
         for (let i = 0; i < 10; ++i) assert.equal((await action('login', rate)).status(), 401);
