@@ -112,6 +112,22 @@ final class SellerEnrollment
         if (isset($policy['agentScope']) && $action === 'seller-apply') {
             \Faoxima\Admin\Agents\AgentRequests::ensureSchema($db);
         }
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return self::attempt($db, $account, $policy, $action, $data);
+            } catch (\PDOException $error) {
+                // A concurrent Telegram decision can invalidate the MariaDB read snapshot.
+                // Recheck identity, role and quote only after the entire transaction rolled back.
+                if (!isset($policy['agentScope']) || !in_array($action, ['seller', 'seller-apply'], true)
+                    || ($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $db->inTransaction()) {
+                    throw $error;
+                }
+            }
+        }
+    }
+
+    private static function attempt(PDO $db, array $account, array $policy, string $action, array $data): array
+    {
         return Store::tx($db, static function () use ($db, $account, $policy, $action, $data): array {
             $owner = $account['id'];
             $lock = $db->prepare('SELECT revision FROM storefront_account WHERE id=UNHEX(?) FOR UPDATE');

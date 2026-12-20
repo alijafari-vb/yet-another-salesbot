@@ -37,7 +37,14 @@ denied(fn () => $apply($offer));
 $pdo->exec("UPDATE setting SET statusagentrequest='onrequestagent',agentreqprice='60000'");
 denied(fn () => $apply($offer));
 $offer = $read();
+// Reproduce a changed snapshot after the finance row was written, before the wallet debit.
+$pdo->exec('SET @agent_conflict=1');
+$pdo->exec("CREATE TRIGGER agent_conflict BEFORE UPDATE ON user FOR EACH ROW BEGIN
+    IF @agent_conflict=1 THEN SET @agent_conflict=0;
+        SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO=1020, MESSAGE_TEXT='changed snapshot';
+    END IF; END");
 check($apply($offer)['state'] === 'agent-pending' && $apply($offer)['state'] === 'agent-pending', 'Web retry');
+$pdo->exec('DROP TRIGGER agent_conflict');
 check(AgentRequests::submit($pdo, '44001', 'sample', 'duplicate', 'tg1') === null && $balance() === 240000,
     'Web then Telegram charges once');
 $token = $pdo->query("SELECT token FROM agent_request_finance WHERE user_id='44001'")->fetchColumn();
