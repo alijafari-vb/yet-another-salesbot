@@ -66,3 +66,6 @@
     border-radius: 12px;
     padding: 10px 12px;
 }
+.seller-transfer summary { cursor: pointer; list-style: none; }
+.seller-transfer summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.seller-transfer[open] p { margin-block-start: 12px; }

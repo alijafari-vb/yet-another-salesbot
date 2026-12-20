@@ -187,6 +187,19 @@ function refundLabel(refund) {
     return refund.status === 'full' ? 'بازپرداخت کامل' : 'بازپرداخت جزئی';
 }
 
+function paymentDetails(invoice) {
+    if (!invoice.paymentInstructions) return '';
+    const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
+    if (!web) return instructions;
+    return `<details class="seller-transfer">
+        <summary class="btn btn-primary">واریز بانکی</summary>
+        ${instructions}
+        <p>مبلغ به تومان <strong>${fmtPrice(invoice.finalPrice)}</strong></p>
+        <p>معادل ریالی <bdi>${(BigInt(invoice.finalPrice) * 10n).toLocaleString('en-US')}</bdi> ریال</p>
+        <p class="muted">پس از واریز، وضعیت همین سفارش را بررسی کنید. اگر پول از حسابتان کم شده، دوباره واریز نکنید.</p>
+    </details>`;
+}
+
 function invoiceDetails(invoice, created = false) {
     const url = invoice.subscriptionUrl;
     const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
@@ -200,12 +213,12 @@ function invoiceDetails(invoice, created = false) {
                 <dt>مبلغ سفارش</dt><dd>${fmtPrice(invoice.finalPrice)}</dd>
                 <dt>${refundLabel(invoice.refund)}</dt><dd>${fmtPrice(invoice.refund.amountToman)}</dd>
             </dl>` : `<p><strong>${fmtPrice(invoice.finalPrice)}</strong></p>`}
-            ${invoice.paymentInstructions ? `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>` : ''}
+            ${paymentDetails(invoice)}
             <p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
             ${renewal ? `<button type="button" class="btn btn-secondary"
-                data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
+                data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-days="${Number(renewal.durationDays)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
                 تمدید ${Number(renewal.durationDays).toLocaleString('fa-IR')} روزه · ${fmtPrice(renewal.finalPrice)}</button>` : ''}
             <button type="button" class="btn btn-secondary" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
         </div></article>`;
@@ -260,14 +273,18 @@ shell.addEventListener('submit', async event => {
     }
 });
 
-function review(index) {
-    const plan = offers[index];
+let pendingReview = null;
+function review(plan, renewalOf = null) {
+    pendingReview = { plan, renewalOf };
     content.innerHTML = `<article class="card seller-order"><div class="card-body">
-        <h2>مرور سفارش</h2><strong>${escapeHtml(plan.label)}</strong>
+        <h2>${renewalOf ? 'مرور تمدید' : 'مرور سفارش'}</h2>
+        <strong>${escapeHtml(plan.label)}</strong>
+        ${renewalOf ? `<bdi class="seller-order-id">${escapeHtml(renewalOf)}</bdi>` : ''}
         <p>مبلغ قابل پرداخت ${fmtPrice(plan.finalPrice)}</p>
         <p class="muted">با تأیید شما فاکتور صادر می‌شود.</p>
-        <button type="button" class="btn btn-primary" data-confirm-offer="${index}">تأیید و صدور فاکتور</button>
-        <button type="button" class="btn btn-secondary" data-section="shop">بازگشت به پلن‌ها</button>
+        <button type="button" class="btn btn-primary" data-confirm-offer>تأیید و صدور فاکتور</button>
+        ${renewalOf ? `<button type="button" class="btn btn-secondary" data-invoice="${escapeHtml(renewalOf)}">بازگشت به سفارش</button>`
+            : '<button type="button" class="btn btn-secondary" data-section="shop">بازگشت به پلن‌ها</button>'}
     </div></article>`;
 }
 
@@ -342,9 +359,10 @@ shell.addEventListener('click', async event => {
         else if (section === 'identity') await identity();
         else if (section === 'campaigns') await campaignPreferences();
         else if (campaignChoice !== undefined) await campaignPreferences({ subscribed: campaignChoice === 'true', revision: Number(campaignRevision) });
-        else if (offer !== undefined && web) review(Number(offer));
-        else if (button.dataset.confirmOffer !== undefined) await checkout(offers[Number(button.dataset.confirmOffer)]);
+        else if (offer !== undefined && web) review(offers[Number(offer)]);
+        else if (button.dataset.confirmOffer !== undefined) await checkout(pendingReview.plan, pendingReview.renewalOf);
         else if (offer !== undefined) await checkout(offers[Number(offer)]);
+        else if (renew && web) review({ offer: renewOffer, finalPrice: Number(renewPrice), label: `تمدید ${Number(button.dataset.renewDays).toLocaleString('fa-IR')} روزه` }, renew);
         else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
         else if (copyLink !== undefined) {
@@ -368,7 +386,7 @@ shell.addEventListener('click', async event => {
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
         } else if (web && error.status === 401 && !session) {
             await boot();
-        } else if (error.status === 409 && renew) {
+        } else if (error.status === 409 && (renew || (button.hasAttribute('data-confirm-offer') && pendingReview?.renewalOf))) {
             signal('یک تمدید باز دارید. وضعیت آن را در سفارش‌های من بررسی کنید.');
         } else {
             signal(error.status === 401 ? (web ? 'ورود تأیید نشد. دوباره وارد فروشگاه شوید.'
@@ -384,6 +402,7 @@ shell.addEventListener('click', async event => {
 });
 
 async function boot() {
+    pendingReview = null;
     brandHeader.hidden = true;
     nav.hidden = true;
     content.innerHTML = '<p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p>';

@@ -22,7 +22,7 @@ const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
     sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
     identityApp: `${name}_fixture_bot/shop`, paymentSigningKey: token(),
     forappKey: token(), forappAccount: `${name}-web-collection`,
-    paymentInstructions: 'مبلغ فاکتور را طبق اطلاعات پرداخت فروشنده واریز کنید.',
+    paymentInstructions: `مبلغ فاکتور را به مقصد آزمایشی TEST-${name} واریز کنید.`,
     brand: { name: i === 0 ? 'فروشگاه اصلی' : 'فروشگاه نماینده', mark: i === 0 ? 'ا' : 'ن', accent: i === 0 ? '#64a8e8' : '#7fc987' },
     offers: { standard: { target: 'standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000,
         loyaltyPoints: i === 0 ? 11 : 13, renewalPrice: 45000, renewalWholesalePrice: 28000, renewalLoyaltyPoints: i === 0 ? 7 : 5 } },
@@ -151,10 +151,49 @@ function miniAppUrl(origin, channel, proof) {
         const bin = process.env.CHROMIUM_BIN;
         browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
             args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
+        const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
+        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
+        fs.mkdirSync(path.dirname(worker), { recursive: true });
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
         if (inbox) {
-            await customerTest.newCustomer({ browser, origin, shops, key, messages: inbox.messages,
+            const bank = await browser.newContext({ ignoreHTTPSErrors: true });
+            // Simulate only the bank/Forapp boundary. No payment API credentials enter the storefront.
+            const settle = async (name, invoiceId, renewal = false) => {
+                const shop = shops[name];
+                const reference = name + (renewal ? '-web-renew' : '-web-bank');
+                // A receipt in the invoice's own second must stay in review, never be credited automatically.
+                const issued = Number(runPhp(env, [routeFile, 'issued-at', invoiceId])) * 1000;
+                assert.ok(issued > 0);
+                const notify = (reference, observed) => bank.request.post(origin + '/payment/forapp.php?account=' + shop.forappAccount, {
+                    headers: { 'X-API-Key': shop.forappKey, 'Idempotency-Key': reference },
+                    data: { id: reference, amount: renewal ? 450000 : 890000, unit: 'rial', test: false, is_deposit: true,
+                        sender: 'Fixture Bank', body: 'Fixture SMS ' + reference, received_at_ms: observed },
+                });
+                const boundary = await notify(reference + '-boundary', issued);
+                assert.deepEqual((await boundary.json()).payment, { status: 'review', reason: 'no_matching_invoice' });
+                await new Promise(resolve => setTimeout(resolve, Math.max(0, issued + 1001 - Date.now())));
+                const observed = Date.now();
+                const first = await notify(reference, observed);
+                assert.equal(first.status(), 200);
+                assert.equal((await first.json()).payment.invoice_id, invoiceId);
+                assert.equal((await notify(reference, observed)).status(), 200);
+                const command = [worker, String(shop.sellerId), invoiceId];
+                if (renewal || name === 'alpha') assert.equal(JSON.parse(runPhp(env, command, 3)).status, 'retry');
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    assert.equal(JSON.parse(runPhp(env, command)).status, 'delivered');
+                }
+                assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].creates, 1);
+                const capture = JSON.parse(runPhp(env, [credit, 'journal', name, 'capture', invoiceId]));
+                const expected = renewal ? '28000' : '54000';
+                assert.deepEqual(capture.lines.map(line => line.amountToman), [expected, expected]);
+                if (renewal) assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].renewals, 1);
+            };
+
+            await customerTest.newCustomer({ browser, origin, shops, key, settle, messages: inbox.messages,
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
-            console.log('Customer UI passed');
+            await bank.close();
+            console.log('Customer UI passed: two isolated shops, email login, re-entry, invoice recovery, simulated Forapp and single delivery.');
             return;
         }
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
@@ -200,11 +239,6 @@ function miniAppUrl(origin, channel, proof) {
                 fs.rmSync(priceFile);
             }
         };
-        const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
-        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
-        fs.mkdirSync(path.dirname(worker), { recursive: true });
-        fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
-        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
         const sales = [];
         let firstCookie;
         const renewals = [];
@@ -342,6 +376,7 @@ function miniAppUrl(origin, channel, proof) {
             await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
             await expect(page.getByRole('button', { name: /تمدید ۳۰ روزه/ })).toBeVisible();
             await page.getByRole('button', { name: /تمدید ۳۰ روزه/ }).click();
+            await page.getByRole('button', { name: 'تأیید و صدور فاکتور' }).click();
             await expect(invoice).not.toHaveAttribute('data-invoice-id', purchased);
             const renewed = await invoice.getAttribute('data-invoice-id');
             const quoteRequest = { requestReference: 'another-attempt', offer: 'standard', renewalOf: purchased };

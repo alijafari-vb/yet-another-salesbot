@@ -27,7 +27,7 @@ async function mailbox(socket) {
     return { server, messages };
 }
 
-async function newCustomer({ browser, origin, messages, shops, key, snapshot }) {
+async function newCustomer({ browser, origin, messages, shops, key, snapshot, settle }) {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     await admin.route('**/*', route => {
         if (new URL(route.request().url()).origin !== origin) return route.abort();
@@ -88,7 +88,7 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot }) 
         await capture('review-' + width);
         await page.getByRole('button', { name: 'بازگشت به پلن‌ها' }).click();
         await expect(pick).toBeVisible();
-        const count = name === 'alpha' ? 0 : 1;
+        const count = name === 'alpha' ? 0 : 2;
         assert.equal(snapshot().invoices.length, count);
         await pick.click();
         const confirm = page.getByRole('button', { name: 'تأیید و صدور فاکتور' });
@@ -111,7 +111,7 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot }) 
         const invoice = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
         const state = snapshot();
         assert.equal(state.invoices.length, count + 1);
-        assert.equal(state.payments, 0);
+        assert.equal(state.payments, count);
         assert.equal(state.invoices[count].invoiceId, invoice);
         await page.getByRole('button', { name: 'خروج' }).click();
         await expect(email).toBeVisible();
@@ -126,6 +126,43 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot }) 
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
         await page.locator('[data-invoice]').click();
         await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', invoice);
+        await capture('invoice-' + width);
+        const transfer = page.getByText('واریز بانکی', { exact: true });
+        await transfer.click({ timeout: 5000 });
+        await expect(page.locator('.seller-payment')).toContainText('TEST-' + name);
+        await expect(page.getByText('89,000 تومان', { exact: true }).first()).toBeVisible();
+        await expect(page.locator('.seller-transfer')).toContainText('890,000 ریال');
+        await capture('transfer-' + width);
+        await settle(name, invoice);
+        await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
+        await expect(page.getByRole('button', { name: 'کپی لینک اشتراک' })).toBeVisible();
+        await expect(page.getByRole('button', { name: /تمدید ۳۰ روزه/ })).toBeVisible();
+        await expect(transfer).toHaveCount(0);
+        const delivered = snapshot();
+        assert.equal(delivered.payments, count + 1);
+        assert.equal(delivered.forapp.filter(row => row.invoiceId === invoice).length, 1);
+        assert.equal(delivered.invoices[count].state, 'delivered');
+        const renew = page.getByRole('button', { name: /تمدید ۳۰ روزه/ });
+        await renew.click();
+        await expect(page.getByRole('heading', { name: 'مرور تمدید' })).toBeVisible();
+        await capture('renew-' + width);
+        await page.getByRole('button', { name: 'بازگشت به سفارش' }).click();
+        await expect(renew).toBeVisible();
+        assert.equal(snapshot().invoices.length, count + 1);
+        await renew.click();
+        await confirm.click();
+        await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
+        const renewal = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
+        assert.notEqual(renewal, invoice);
+        await transfer.click();
+        await expect(page.locator('.seller-transfer')).toContainText('450,000 ریال');
+        await settle(name, renewal, true);
+        await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
+        await expect(page.getByText('تمدید انجام شد', { exact: true })).toBeVisible();
+        const renewed = snapshot();
+        assert.equal(renewed.payments, count + 2);
+        assert.equal(renewed.invoices.length, count + 2);
+
     }
 
     await context.close();
