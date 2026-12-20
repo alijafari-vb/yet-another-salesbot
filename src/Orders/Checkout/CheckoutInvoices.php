@@ -140,12 +140,19 @@ final class CheckoutInvoices
             [$tenantId, $customerId, $linked ?? $customerId], $after);
     }
 
+    public static function services(PDO $pdo, int $tenantId, string $customerId, ?string $after, ?string $linked): ?array
+    {
+        $scope = self::SELECT_TENANT_INVOICE . " AND d.customer_id IN (?, ?) AND delivery.state = 'delivered'
+            AND d.operation_key NOT LIKE ?";
+        return self::exportByScope($pdo, $scope, [$tenantId, $customerId, $linked ?? $customerId, CheckoutRenewals::KEY . '%'], $after, true);
+    }
+
     public static function exportSellerPage(PDO $pdo, int $tenantId, ?string $after): ?array
     {
         return self::exportByScope($pdo, self::SELECT_TENANT_INVOICE, [$tenantId], $after);
     }
 
-    private static function exportByScope(PDO $pdo, string $sql, array $params, ?string $after): ?array
+    private static function exportByScope(PDO $pdo, string $sql, array $params, ?string $after, bool $newestFirst = false): ?array
     {
         if ($after !== null) {
             $cursor = $pdo->prepare($sql . ' AND i.id = UNHEX(?)');
@@ -155,10 +162,12 @@ final class CheckoutInvoices
             if ($row === false) {
                 return null;
             }
-            $sql .= ' AND (i.issued_at > ? OR (i.issued_at = ? AND i.id > UNHEX(?)))';
+            $op = $newestFirst ? '<' : '>';
+            $sql .= " AND (i.issued_at $op ? OR (i.issued_at = ? AND i.id $op UNHEX(?)))";
             array_push($params, $row['issued_at'], $row['issued_at'], $after);
         }
-        $statement = $pdo->prepare($sql . ' ORDER BY i.issued_at, i.id LIMIT ' . (self::EXPORT_PAGE_SIZE + 1));
+        $order = $newestFirst ? ' ORDER BY i.issued_at DESC, i.id DESC' : ' ORDER BY i.issued_at, i.id';
+        $statement = $pdo->prepare($sql . $order . ' LIMIT ' . (self::EXPORT_PAGE_SIZE + 1));
         $statement->execute($params);
         $invoices = $statement->fetchAll(PDO::FETCH_ASSOC);
         $next = null;

@@ -51,8 +51,14 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
-    const capture = async name => {
-        if (process.env.YASB_WEB_PROOF) await page.screenshot({ path: path.join(process.env.YASB_WEB_PROOF, name + '.png') });
+    const capture = async (name, mask = []) => {
+        if (!process.env.YASB_WEB_PROOF) return;
+        const size = page.viewportSize();
+        const height = await page.evaluate(() => document.documentElement.scrollHeight);
+        // Keep the fixed tab bar below the last action in tall evidence captures.
+        if (height > size.height) await page.setViewportSize({ width: size.width, height });
+        await page.screenshot({ animations: 'disabled', mask, path: path.join(process.env.YASB_WEB_PROOF, name + '.png') });
+        if (height > size.height) await page.setViewportSize(size);
     };
     for (const [name, shop] of Object.entries(shops)) {
         const width = name === 'alpha' ? 390 : 1440;
@@ -80,7 +86,12 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         await code.fill(valid);
         await verify.click();
         await expect(page.getByRole('heading', { name: shop.brand.name })).toBeVisible();
+        await expect(page.locator('.seller-nav')).toBeVisible();
         assert.equal((await replay(name)).status(), 401);
+        await expect(page.locator('.home-action-grid a')).toHaveCount(4);
+        await capture('home-' + width);
+        await page.getByRole('link', { name: /خرید اشتراک/ }).click();
+        await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toBeVisible();
         await capture('shop-' + width);
         const pick = page.getByRole('button', { name: /اشتراک ۳۰ روزه/ });
         await pick.click();
@@ -113,6 +124,7 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         assert.equal(state.invoices.length, count + 1);
         assert.equal(state.payments, count);
         assert.equal(state.invoices[count].invoiceId, invoice);
+        await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await page.getByRole('button', { name: 'خروج' }).click();
         await expect(email).toBeVisible();
         await page.reload();
@@ -142,6 +154,10 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         assert.equal(delivered.payments, count + 1);
         assert.equal(delivered.forapp.filter(row => row.invoiceId === invoice).length, 1);
         assert.equal(delivered.invoices[count].state, 'delivered');
+        await page.getByText('راهنمای اتصال', { exact: true }).click();
+        await expect(page.getByText(/در برنامهٔ اتصال/)).toBeVisible();
+        await capture('guide-' + width, [page.locator('input[readonly]')]);
+        await expect(page.getByRole('button', { name: 'پشتیبانی این سفارش' })).toBeVisible();
         const renew = page.getByRole('button', { name: /تمدید ۳۰ روزه/ });
         await renew.click();
         await expect(page.getByRole('heading', { name: 'مرور تمدید' })).toBeVisible();
@@ -162,6 +178,73 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         const renewed = snapshot();
         assert.equal(renewed.payments, count + 2);
         assert.equal(renewed.invoices.length, count + 2);
+        await page.getByRole('button', { name: 'خانه' }).click();
+        await expect(page.locator('.home-action-grid')).toBeVisible();
+        await capture('active-home-' + width);
+        if (width === 1440) {
+            const size = page.viewportSize();
+            await page.setViewportSize({ width: 390, height: 844 });
+            await capture('representative-mobile');
+            await page.setViewportSize(size);
+        }
+        await page.getByRole('link', { name: /اشتراک‌های من/ }).click();
+        await expect(page.locator('[data-invoice]')).toHaveCount(1);
+        await page.locator('[data-invoice]').click();
+        await page.getByRole('button', { name: 'پشتیبانی این سفارش' }).click();
+        await page.getByLabel('موضوع').fill('اتصال به سرویس ' + name);
+        await page.getByLabel('متن پیام').fill('برای اتصال راهنمایی می‌خواهم.');
+        const file = page.locator('input[type=file]');
+        await file.setInputFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\nSynthetic attachment\n') });
+        const send = page.getByRole('button', { name: 'ارسال تیکت' });
+        const lost = async route => {
+            const result = await route.fetch();
+            assert.equal(result.status(), 200);
+            return route.abort();
+        };
+        await page.route('**/api/storefront.php?*tickets=customer*', lost, { times: 1 });
+        await send.click();
+        await expect(page.getByText(/پاسخ دریافت نشد/)).toBeVisible();
+        await send.click();
+        await expect(page.getByRole('link', { name: 'دریافت پیوست' })).toBeVisible();
+        const attachment = page.getByRole('link', { name: 'دریافت پیوست' });
+        const received = page.waitForEvent('download');
+        await attachment.click();
+        const download = await received;
+        assert.equal(download.suggestedFilename(), 'ticket-attachment.pdf');
+        assert.equal(require('node:fs').readFileSync(await download.path(), 'utf8'), '%PDF-1.4\nSynthetic attachment\n');
+        const id = await attachment.getAttribute('data-for');
+        const url = new URL(origin + '/api/storefront.php?tickets=customer&ticketId=' + id + '&attachmentId=' + await attachment.getAttribute('data-file'));
+        const other = name === 'alpha' ? 'beta' : 'alpha';
+        url.searchParams.set('channel', other);
+        assert.equal((await context.request.get(url.href)).status(), name === 'alpha' ? 401 : 404);
+        const staff = origin + '/api/checkout-draft.php?channel=' + name + '&tickets=seller';
+        const auth = { Authorization: 'Bearer ' + shop.supportKey };
+        assert.equal((await (await context.request.get(staff, { headers: auth })).json()).obj.items.length, 1);
+        assert.equal((await context.request.post(staff + '&ticketId=' + id, { headers: auth,
+            data: { id: randomUUID().replaceAll('-', ''), body: 'اشتراک را به‌روز کنید.' } })).status(), 200);
+        await page.reload();
+        await page.getByRole('link', { name: /پشتیبانی/ }).click();
+        await expect(page.getByText('اتصال به سرویس ' + other)).toHaveCount(0);
+        await page.getByText('اتصال به سرویس ' + name).click();
+        await expect(page.getByText('اشتراک را به‌روز کنید.')).toBeVisible();
+        await page.getByLabel('متن پیام').fill('اتصال برقرار شد.');
+        await page.getByRole('button', { name: 'ارسال پاسخ' }).click();
+        await expect(page.getByText('اتصال برقرار شد.')).toBeVisible();
+        await capture('thread-' + width);
+        await page.getByText('بستن تیکت', { exact: true }).click();
+        await page.getByRole('button', { name: 'تأیید بستن' }).click();
+        await expect(page.getByText('تیکت بسته شده است.')).toBeVisible();
+        await expect(page.getByLabel('متن پیام')).toHaveCount(0);
+        await page.getByRole('button', { name: 'حساب', exact: true }).click();
+        await expect(page.getByText('18 امتیاز', { exact: true })).toBeVisible();
+        await capture('account-' + width);
+        await page.getByRole('button', { name: 'تاریخچهٔ امتیازها' }).click();
+        await expect(page.locator('[data-invoice]')).toHaveCount(2);
+        await expect(page.locator('[data-invoice="' + invoice + '"]')).toBeVisible();
+        await expect(page.locator('[data-invoice="' + renewal + '"]')).toBeVisible();
+        await capture('points-' + width);
+        assert.deepEqual(snapshot(), renewed);
+
 
     }
 

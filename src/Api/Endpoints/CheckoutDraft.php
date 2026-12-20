@@ -99,6 +99,15 @@ final class CheckoutDraft
             }
 
             if ($method === 'GET') {
+                if (($_GET['view'] ?? null) === 'loyalty-history') {
+                    $before = $_GET['before'] ?? null;
+                    if (count($_GET) !== ($before === null ? 2 : 3)
+                        || ($before !== null && (!is_string($before) || !preg_match('/\A[1-9][0-9]{0,18}\z/', $before)))) {
+                        Response::badRequest('Invalid loyalty history query');
+                    }
+                    Response::ok(SellerLoyalty::history($connect(), $sellerId, $customerId, $before));
+                    return;
+                }
                 if (($_GET['view'] ?? null) === 'loyalty') {
                     if (count($_GET) !== 2) {
                         Response::badRequest('Unexpected query fields');
@@ -120,10 +129,13 @@ final class CheckoutDraft
                     return;
                 }
                 if (array_key_exists('export', $_GET)) {
-                    $after = self::exportCursor('invoices');
+                    $services = $_GET['export'] === 'services';
+                    $after = self::exportCursor($services ? 'services' : 'invoices');
                     $pdo = $connect();
                     $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
-                    self::sendExportPage(CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false);
+                    self::sendExportPage($services
+                        ? CheckoutInvoices::services($pdo, $sellerId, $customerId, $after, $linked)
+                        : CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false);
                     return;
                 }
                 if (array_key_exists('invoiceId', $_GET)) {

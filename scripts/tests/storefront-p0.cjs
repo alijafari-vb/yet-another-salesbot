@@ -124,6 +124,8 @@ function miniAppUrl(origin, channel, proof) {
     try {
         runPhp(env, [routeFile, 'setup']);
         if (process.env.YASB_WEB_CUSTOMER) {
+            for (const shop of Object.values(shops)) shop.supportKey = token();
+            env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
             env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'mail.sock');
             runPhp(env, [routeFile, 'web-admin']);
             // Only the disposable panel copy uses a simulated administrator and a minimal shell.
@@ -261,6 +263,7 @@ function miniAppUrl(origin, channel, proof) {
             }));
             await page.getByRole('button', { name: 'ورود به فروشگاه' }).click();
             await expect(page.getByRole('heading', { name: shop.brand.name })).toBeVisible();
+            await expect(page.locator('.seller-nav')).toBeVisible();
             if (accessibility && index === 0) {
                 for (const theme of themes) {
                     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -268,6 +271,8 @@ function miniAppUrl(origin, channel, proof) {
                         await page.setViewportSize({ width, height: 900 });
                         await page.reload();
                         await expect(page.locator('#seller-content')).toHaveAttribute('aria-busy', 'false');
+                        await accessibility.scan(page, 'home', theme);
+                        await page.getByRole('link', { name: /خرید اشتراک/ }).click();
                         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toBeVisible();
                         await accessibility.scan(page, 'catalog', theme);
                     }
@@ -296,6 +301,7 @@ function miniAppUrl(origin, channel, proof) {
             })).json();
             assert.deepEqual(offers.obj, botOffers.obj);
 
+            await page.getByRole('link', { name: /خرید اشتراک/ }).click();
             await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
             await page.getByRole('button', { name: 'تأیید و صدور فاکتور' }).click();
             const invoice = page.locator('[data-invoice-id]');
@@ -518,6 +524,11 @@ function miniAppUrl(origin, channel, proof) {
                 }
                 const reversed = index === 0 ? 11 : 14;
                 assert.deepEqual(await buyerPoints(name), pointsBalance(18, reversed, 2, 2));
+                const history = (await (await api(name, 'view=loyalty-history')).json()).obj;
+                assert.equal(history.items.length, 2);
+                assert.equal(history.items.reduce((sum, item) => sum + Number(item.earned), 0), 18);
+                assert.equal(history.items.reduce((sum, item) => sum + Number(item.reversed), 0), Number(reversed));
+                assert.equal((await api(name, 'view=loyalty-history&before=0')).status(), 400);
             }
         });
         const otherSellerPoints = await context.request.get(`${origin}/api/checkout-draft.php?channel=alpha&export=seller-loyalty&invoiceId=${sales[1]}`, {
@@ -571,6 +582,7 @@ function miniAppUrl(origin, channel, proof) {
             await webTab.setViewportSize({ width: index === 0 ? 390 : 768, height: 844 });
             await webTab.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
             await webTab.goto(`${origin}/app/storefront.php?channel=${name}`);
+            await webTab.getByRole('button', { name: 'حساب', exact: true }).click();
             await webTab.getByRole('button', { name: 'پیوند حساب', exact: true }).click();
             await webTab.getByLabel('شناسهٔ حساب تلگرام').fill(index === 0 ? '۷۱۰۰۰۰۰۱۰۰۰۲' : String(customer));
             const startResponse = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php') && response.status() === 201);
@@ -686,6 +698,7 @@ function miniAppUrl(origin, channel, proof) {
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);
         await Promise.all([...Object.values(webTabs), ...Object.values(miniTabs)].map(tab => tab.close()));
         console.log('Seller account linking: two verified web sessions, signed Telegram approvals, historical orders and all financial records preserved, cross-seller access/replay/expiry/cancellation rejected.');
+        await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await page.getByRole('button', { name: 'خروج' }).click();
         await expect(page.getByRole('button', { name: 'ورود به فروشگاه' })).toBeVisible();
         assert.equal((await api('beta', `invoiceId=${sales[1]}`)).status(), 401);

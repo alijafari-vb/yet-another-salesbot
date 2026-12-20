@@ -1,3 +1,4 @@
+import { homeShortcuts } from '../home-shortcuts.js?v=1';
 import { call } from '../api.js?v=0.0.53';
 import { fmtPrice, escapeHtml, skeletonList, toast, serviceStatusBadge } from '../utils.js?v=0.0.52';
 import { setUser } from '../state.js';
@@ -83,39 +84,7 @@ export async function home(view) {
 
         <div id="home-pending-host"></div>
 
-        <div class="action-grid home-action-grid mt-md" role="navigation" aria-label="دسترسی به خدمات">
-            <a href="#/buy" class="action-tile home-shortcut-buy">
-                ${icon('cart', 'class="ico ico-xl action-icon is-green"')}
-                <span class="home-shortcut-copy">
-                    <span class="home-shortcut-eyebrow">یک اتصال تازه</span>
-                    <span class="home-shortcut-title">خرید اشتراک</span>
-                    <span class="home-shortcut-description">پلن مناسب خودت را انتخاب کن</span>
-                </span>
-                <span class="home-shortcut-go" aria-hidden="true">${icon('arrowLeft')}</span>
-            </a>
-            <a href="#/services" class="action-tile home-shortcut-services">
-                ${icon('fileText', 'class="ico ico-xl action-icon is-yellow"')}
-                <span class="home-shortcut-copy">
-                    <span class="home-shortcut-title">اشتراک‌های من</span>
-                    <span class="home-shortcut-description">مدیریت و تمدید اشتراک‌ها</span>
-                </span>
-                <span class="home-shortcut-go" aria-hidden="true">${icon('chevronLeft')}</span>
-            </a>
-            <a href="#/tickets" class="action-tile home-shortcut-support">
-                ${icon('shield', 'class="ico ico-xl action-icon is-orange"')}
-                <span class="home-shortcut-copy">
-                    <span class="home-shortcut-title">پشتیبانی</span>
-                    <span class="home-shortcut-description">پیگیری درخواست‌ها</span>
-                </span>
-            </a>
-            <a href="#/account" class="action-tile home-shortcut-account">
-                ${icon('user', 'class="ico ico-xl action-icon is-blue"')}
-                <span class="home-shortcut-copy">
-                    <span class="home-shortcut-title">حساب کاربری</span>
-                    <span class="home-shortcut-description">اطلاعات حساب</span>
-                </span>
-            </a>
-        </div>
+        ${homeShortcuts()}
 
         <div id="home-usertest-host"></div>
 

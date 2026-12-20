@@ -20,6 +20,9 @@ if (PHP_SAPI === 'cli') {
         exit;
     }
     if ($argv[1] === 'setup') {
+        foreach (\Faoxima\Support\StorefrontTickets::schema() as $statement) {
+            $db->exec($statement);
+        }
         $db->exec(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {
             $db->exec($sql);
@@ -89,10 +92,10 @@ if (PHP_SAPI === 'cli') {
     $snapshot = $db->query('SELECT d.tenant_id, d.customer_id, d.request_reference, d.operation_key, d.final_price,
         f.state, LOWER(HEX(i.id)) AS invoiceId
         FROM checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
-        JOIN checkout_seller_delivery f ON i.id = f.invoice_id ORDER BY d.tenant_id')->fetchAll(PDO::FETCH_ASSOC);
+        JOIN checkout_seller_delivery f ON i.id = f.invoice_id ORDER BY d.tenant_id, d.id')->fetchAll(PDO::FETCH_ASSOC);
     $forapp = $db->query("SELECT p.tenant_id, s.checkout_account, s.amount_rial, p.amount_toman, LOWER(HEX(p.invoice_id)) AS invoiceId
         FROM checkout_seller_payment p JOIN card_sms_deposit s ON p.payment_id = CONCAT('forapp:',s.id)
-        AND p.tenant_id = s.checkout_tenant_id WHERE s.state = 'checkout_paid' ORDER BY p.tenant_id")->fetchAll(PDO::FETCH_ASSOC);
+        AND p.tenant_id = s.checkout_tenant_id WHERE s.state = 'checkout_paid' ORDER BY p.tenant_id, p.invoice_id")->fetchAll(PDO::FETCH_ASSOC);
     echo json_encode(['invoices' => $snapshot,
         'forapp' => $forapp,
         'payments' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn(),

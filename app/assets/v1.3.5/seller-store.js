@@ -1,3 +1,6 @@
+import { supportView } from './storefront-support.js?v=1';
+import { icon } from './icons.js?v=0.0.52';
+import { homeShortcuts } from './home-shortcuts.js?v=1';
 import { applyColor, applyMode } from './theme.js?v=0.0.52';
 import { escapeHtml, fmtPrice } from './utils.js?v=0.0.52';
 
@@ -68,6 +71,11 @@ async function request(fields = {}, body) {
         body: body && JSON.stringify(body),
     });
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
+    if (fields.attachmentId) {
+        const name = response.headers.get('Content-Disposition')?.match(/ticket-attachment\.(png|jpg|webp|pdf)/)?.[0];
+        if (!name) throw new Error('Invalid attachment response');
+        return { name, blob: await response.blob() };
+    }
     return (await response.json()).obj;
 }
 
@@ -90,7 +98,7 @@ async function campaignPreferences(choice) {
     const label = preference.subscribed ? 'لغو دریافت پیام‌ها' : 'عضویت در پیام‌ها';
     const status = preference.subscribed ? 'دریافت پیام‌های تبلیغاتی فعال است.' : 'دریافت پیام‌های تبلیغاتی غیرفعال است.';
     content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>پیام‌های فروشگاه</h2>
-        <p>${status}</p><button type="button" class="btn btn-secondary" data-campaign-choice="${!preference.subscribed}"
+        <p>${status}</p><button type="button" class="btn btn-ghost" data-campaign-choice="${!preference.subscribed}"
         data-campaign-revision="${Number(preference.revision)}">${label}</button></div></article>`;
     if (choice) signal('تنظیم دریافت پیام‌ها ذخیره شد.');
 }
@@ -168,17 +176,114 @@ shell.addEventListener('submit', async event => {
     }
 });
 
+const supportEnabled = shell.hasAttribute('data-support');
+const support = supportView(content, request, select);
+shell.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('[data-ticket-form]')) return;
+    event.preventDefault();
+    if (busy || !supportEnabled) return;
+    signal();
+    lock(true);
+    try {
+        await support.submit(form);
+        focusHeading();
+        window.scrollTo(0, 0);
+    } catch (error) {
+        if (error.status === 401) return await boot();
+        const errors = {
+            400: 'موضوع و متن پیام را بررسی کنید.',
+            409: 'وضعیت تیکت تغییر کرده است. فهرست تیکت‌ها را بررسی کنید.',
+            413: 'پیوست باید بین یک بایت و یک مگابایت باشد.',
+            415: 'فقط تصویر PNG، JPEG، WebP یا فایل PDF قابل ارسال است.',
+        };
+        signal(errors[error.status] || 'پاسخ دریافت نشد. برای پیگیری، همین پیام را دوباره ارسال کنید.');
+        feedback.scrollIntoView({ block: 'nearest' });
+    } finally {
+        lock(false);
+    }
+});
+const tabs = [
+    ['home', 'خانه', 'home'], ['services', 'سرویس‌ها', 'globe'], ['shop', 'خرید', 'plus', 'خرید اشتراک'],
+    ['orders', 'سفارش‌ها', 'fileText', 'سفارش‌های من'], ['account', 'حساب', 'user'],
+];
+nav.innerHTML = tabs.map(([route, label, glyph, name]) =>
+    `<button type="button" class="tab" data-section="${route}" aria-label="${name || label}">${icon(glyph)}<span>${label}</span></button>`).join('');
+brandHeader.querySelector('[data-section]').innerHTML = icon('user');
+brandHeader.querySelector('[data-retry]').innerHTML = icon('refresh');
+
 function select(section) {
     selected = section;
-    for (const tab of nav.querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.dataset.section === selected));
+    for (const tab of nav.querySelectorAll('button')) {
+        const active = tab.dataset.section === selected;
+        tab.classList.toggle('is-active', active);
+        tab.setAttribute('aria-pressed', String(active));
+    }
+}
+
+function serviceRows(invoices) {
+    return invoices.map(item => `<button type="button" class="plan" data-invoice="${escapeHtml(item.invoiceId)}">
+        ${icon('globe')}<span class="plan-info"><span class="plan-title">اشتراک <bdi dir="ltr">#${escapeHtml(item.invoiceId.slice(-8))}</bdi></span>
+        <span class="muted">خرید ${new Date(item.issuedAt * 1000).toLocaleDateString('fa-IR')}</span></span>
+        <span>مشاهده ${icon('chevronLeft')}</span></button>`).join('');
+}
+
+async function services(home = false, after = '') {
+    select(home ? 'home' : 'services');
+    const page = await request({ export: 'services', ...(after ? { after } : {}) }).catch(error => {
+        if (error.status === 401) throw error;
+        return null;
+    });
+    const rows = page && (home ? page.invoices.slice(0, 3) : page.invoices);
+    content.innerHTML = `${home ? homeShortcuts(supportEnabled) : ''}
+        <div class="section-header-row mt-md">
+            <h2 class="section-title">${icon('box')} ${home ? 'اشتراک‌های اخیر' : 'اشتراک‌های من'}</h2>
+            ${home ? '<button type="button" class="section-link" data-section="services">مشاهده همه</button>' : ''}
+        </div>
+        <div class="seller-list mt-sm">${!page ? '<button type="button" class="btn btn-ghost" data-section="services">تلاش دوباره برای دریافت اشتراک‌ها</button>'
+            : rows.length ? serviceRows(rows) : '<div class="empty">' + icon('globe', 'class="ico ico-xl ico-muted"') + '<p>هنوز اشتراکی تحویل نگرفته‌اید.</p></div>'}
+        ${!home && page?.next ? `<button type="button" class="btn btn-ghost" data-services-after="${page.next}">اشتراک‌های قدیمی‌تر</button>` : ''}</div>`;
+}
+
+async function pointHistory(before) {
+    const page = await request({ view: 'loyalty-history', ...(before ? { before } : {}) });
+    select('account');
+    content.innerHTML = `<h2>تاریخچهٔ امتیازها</h2><div class="seller-list">
+        ${page.items.map(row => `<button type="button" class="plan" data-invoice="${escapeHtml(row.invoiceId)}">
+            <span class="plan-info"><span class="plan-title">سفارش <bdi dir="ltr">#${escapeHtml(row.invoiceId.slice(-8))}</bdi></span>
+            <span class="muted">آخرین تغییر ${new Date(row.updated * 1000).toLocaleDateString('fa-IR')}</span></span>
+            <span>دریافتی ${escapeHtml(row.earned)}<br>برگشتی ${escapeHtml(row.reversed)}</span></button>`).join('')
+            || '<p>هنوز امتیازی ثبت نشده است.</p>'}
+        ${page.next ? `<button type="button" class="btn btn-ghost" data-points-before="${page.next}">سفارش‌های قبلی</button>` : ''}
+        <button type="button" class="btn btn-ghost" data-section="account">بازگشت به حساب</button></div>`;
+}
+
+async function account() {
+    const points = shell.hasAttribute('data-points') ? await request({ view: 'loyalty' }).catch(error => {
+        if (error.status === 401) throw error;
+        return null;
+    }) : null;
+    select('account');
+    content.innerHTML = `<h2>حساب کاربری</h2><div class="seller-list">
+        ${points ? `<article class="card seller-order"><div class="card-body">
+            <strong>امتیاز من در این فروشگاه</strong><h3>${escapeHtml(points.balancePoints)} امتیاز</h3>
+            <p class="muted">دریافتی ${escapeHtml(points.earnedPoints)} · کسر بابت بازپرداخت ${escapeHtml(points.reversedPoints)}</p>
+            <button type="button" class="btn btn-ghost" data-points-before="">تاریخچهٔ امتیازها</button>
+        </div></article>` : shell.hasAttribute('data-points') ? '<p>دریافت امتیازها ممکن نشد.</p>' : ''}
+        ${supportEnabled ? '<button type="button" class="btn btn-ghost" data-section="tickets">پشتیبانی</button>' : ''}
+        ${identityEnabled ? '<button type="button" class="btn btn-ghost" data-section="identity">پیوند حساب</button>' : ''}
+        ${web ? '<button type="button" class="btn btn-ghost" data-session="end">خروج</button>'
+            : '<button type="button" class="btn btn-ghost" data-section="campaigns">پیام‌های فروشگاه</button>'}
+    </div>`;
 }
 
 async function shop() {
     offers ??= await request({ view: 'offers' });
     select('shop');
-    content.innerHTML = `<h2>انتخاب اشتراک</h2>${offers.length ? `<div class="seller-list">${offers.map((offer, index) => `
+    content.innerHTML = `<h2 class="section-title">${icon('cart')} انتخاب اشتراک</h2>${offers.length ? `<div class="seller-list">${offers.map((offer, index) => `
         <button type="button" class="plan" data-offer="${index}">
-            <span class="plan-info"><span class="plan-title">${escapeHtml(offer.label)}</span></span>
+            <span class="plan-info"><span class="plan-title">${escapeHtml(offer.label)}</span>
+                <span class="plan-meta">مرور سفارش ${icon('chevronLeft')}</span></span>
             <span class="plan-price"><span class="amt">${fmtPrice(offer.finalPrice)}</span></span>
         </button>`).join('')}</div>` : '<p class="muted">در حال حاضر اشتراکی برای خرید موجود نیست.</p>'}`;
 }
@@ -190,7 +295,6 @@ function refundLabel(refund) {
 function paymentDetails(invoice) {
     if (!invoice.paymentInstructions) return '';
     const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
-    if (!web) return instructions;
     return `<details class="seller-transfer">
         <summary class="btn btn-primary">واریز بانکی</summary>
         ${instructions}
@@ -217,10 +321,15 @@ function invoiceDetails(invoice, created = false) {
             <p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
-            ${renewal ? `<button type="button" class="btn btn-secondary"
+            ${link ? `<details class="seller-guide"><summary>راهنمای اتصال</summary>
+                <ol><li>لینک اشتراک را کپی کنید و آن را در اختیار دیگران نگذارید.</li>
+                <li>در برنامهٔ اتصال، افزودن اشتراک از کلیپ‌بورد را انتخاب کنید.</li>
+                <li>اشتراک را به‌روز کنید، یک سرور را انتخاب کنید و اتصال را بزنید.</li></ol></details>` : ''}
+            ${supportEnabled ? `<button type="button" class="btn btn-ghost" data-new-ticket="${escapeHtml(invoice.invoiceId)}">پشتیبانی این سفارش</button>` : ''}
+            ${renewal ? `<button type="button" class="btn btn-ghost"
                 data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-days="${Number(renewal.durationDays)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
                 تمدید ${Number(renewal.durationDays).toLocaleString('fa-IR')} روزه · ${fmtPrice(renewal.finalPrice)}</button>` : ''}
-            <button type="button" class="btn btn-secondary" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
+            <button type="button" class="btn btn-ghost" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
         </div></article>`;
 }
 
@@ -234,7 +343,7 @@ async function orders(after) {
                 <bdi class="seller-order-id muted">${escapeHtml(invoice.invoiceId)}</bdi></span>
             <span class="plan-price"><span class="amt">${fmtPrice(invoice.finalPrice)}</span></span>
         </button>`).join('')}</div>` : '<p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>'}
-        ${result.next ? `<button type="button" class="btn btn-secondary mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
+        ${result.next ? `<button type="button" class="btn btn-ghost mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
 }
 
 function loginForm(verify = false) {
@@ -243,7 +352,7 @@ function loginForm(verify = false) {
         ${verify ? `<p>کد شش‌رقمی فرستاده‌شده به ایمیلتان را تا پنج دقیقه وارد کنید.</p>
             <label>کد تأیید<input class="seller-link" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
             <button type="submit" class="btn btn-primary">تأیید و ورود</button>
-            <button type="button" class="btn btn-secondary" data-retry>تغییر ایمیل یا دریافت دوباره</button>`
+            <button type="button" class="btn btn-ghost" data-retry>تغییر ایمیل یا دریافت دوباره</button>`
             : `<p>برای خرید و پیگیری سفارش‌ها، کد ورود را با ایمیل دریافت کنید.</p>
             <label>ایمیل<input class="seller-link" type="email" name="email" autocomplete="email" maxlength="254" required></label>
             <button type="submit" class="btn btn-primary">دریافت کد</button>`}
@@ -283,8 +392,8 @@ function review(plan, renewalOf = null) {
         <p>مبلغ قابل پرداخت ${fmtPrice(plan.finalPrice)}</p>
         <p class="muted">با تأیید شما فاکتور صادر می‌شود.</p>
         <button type="button" class="btn btn-primary" data-confirm-offer>تأیید و صدور فاکتور</button>
-        ${renewalOf ? `<button type="button" class="btn btn-secondary" data-invoice="${escapeHtml(renewalOf)}">بازگشت به سفارش</button>`
-            : '<button type="button" class="btn btn-secondary" data-section="shop">بازگشت به پلن‌ها</button>'}
+        ${renewalOf ? `<button type="button" class="btn btn-ghost" data-invoice="${escapeHtml(renewalOf)}">بازگشت به سفارش</button>`
+            : '<button type="button" class="btn btn-ghost" data-section="shop">بازگشت به پلن‌ها</button>'}
     </div></article>`;
 }
 
@@ -330,16 +439,24 @@ async function checkout({ offer, finalPrice }, renewalOf) {
 }
 
 shell.addEventListener('click', async event => {
-    const button = event.target.closest('button');
+    const shortcut = event.target.closest('.home-action-grid a');
+    const file = event.target.closest('a[data-file]');
+    if (shortcut || file) event.preventDefault();
+    const button = shortcut || file || event.target.closest('button');
     if (!button || busy || button.type === 'submit') return;
-    const { section, offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
+    const route = shortcut?.getAttribute('href').slice(2);
+    const section = route === 'buy' ? 'shop' : route || button.dataset.section;
+    const { offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
         campaignChoice, campaignRevision } = button.dataset;
+    const ticketAction = supportEnabled && (section === 'tickets' || file || button.matches('[data-thread],[data-new-ticket],[data-close-ticket],[data-ticket-page]'));
     if (retry !== undefined) return boot();
     signal();
     lock(true);
     let focus = false;
     try {
-        if (linkAction) {
+        if (ticketAction) {
+            await support.open(button.dataset);
+        } else if (linkAction) {
             const result = await identityRequest(linkAction, {
                 ...(linkAction === 'redeem' ? { challenge: linkRequest?.challenge } : {}),
                 ...(['confirm', 'telegram-disconnect'].includes(linkAction) ? { approved: true } : {}),
@@ -354,16 +471,18 @@ shell.addEventListener('click', async event => {
             linkRequest = null;
             await request({ session }, {});
             await boot();
-        } else if (section === 'shop') await shop();
+        } else if (section === 'home') await services(true);
+        else if (section === 'services' || button.dataset.servicesAfter) await services(false, button.dataset.servicesAfter);
+        else if (button.dataset.pointsBefore !== undefined) await pointHistory(button.dataset.pointsBefore);
+        else if (section === 'account') await account();
+        else if (section === 'shop') await shop();
         else if (section === 'orders' || after) await orders(after);
         else if (section === 'identity') await identity();
         else if (section === 'campaigns') await campaignPreferences();
         else if (campaignChoice !== undefined) await campaignPreferences({ subscribed: campaignChoice === 'true', revision: Number(campaignRevision) });
-        else if (offer !== undefined && web) review(offers[Number(offer)]);
+        else if (offer !== undefined) review(offers[Number(offer)]);
         else if (button.dataset.confirmOffer !== undefined) await checkout(pendingReview.plan, pendingReview.renewalOf);
-        else if (offer !== undefined) await checkout(offers[Number(offer)]);
-        else if (renew && web) review({ offer: renewOffer, finalPrice: Number(renewPrice), label: `تمدید ${Number(button.dataset.renewDays).toLocaleString('fa-IR')} روزه` }, renew);
-        else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
+        else if (renew) review({ offer: renewOffer, finalPrice: Number(renewPrice), label: `تمدید ${Number(button.dataset.renewDays).toLocaleString('fa-IR')} روزه` }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
         else if (copyLink !== undefined) {
             const input = content.querySelector('.seller-link');
@@ -376,7 +495,7 @@ shell.addEventListener('click', async event => {
                 signal('لینک انتخاب شد. آن را کپی کنید.');
             }
         }
-        focus = copyLink === undefined;
+        focus = copyLink === undefined && !file;
     } catch (error) {
         if (campaignChoice !== undefined || section === 'campaigns') {
             signal('تنظیم پیام‌ها ذخیره نشد. دوباره بخش پیام‌های فروشگاه را باز کنید.');
@@ -386,6 +505,8 @@ shell.addEventListener('click', async event => {
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
         } else if (web && error.status === 401 && !session) {
             await boot();
+        } else if (ticketAction) {
+            signal('دریافت اطلاعات پشتیبانی ممکن نشد. دوباره تلاش کنید.');
         } else if (error.status === 409 && (renew || (button.hasAttribute('data-confirm-offer') && pendingReview?.renewalOf))) {
             signal('یک تمدید باز دارید. وضعیت آن را در سفارش‌های من بررسی کنید.');
         } else {
@@ -396,7 +517,10 @@ shell.addEventListener('click', async event => {
         }
     } finally {
         lock(false);
-        if (focus) focusHeading();
+        if (focus) {
+            window.scrollTo(0, 0);
+            focusHeading();
+        }
         else if (button.isConnected) button.focus();
     }
 });
@@ -419,16 +543,14 @@ async function boot() {
         const campaignLink = !web && section === 'campaigns';
         const identityLink = identityEnabled && !web && new URLSearchParams(telegram.initData).get('start_param')?.startsWith('seller_');
         const ordersLink = section === 'orders' && !identityLink;
-        const [brand, catalog] = await Promise.all([
-            request({ view: 'brand' }),
-            campaignLink || identityLink || ordersLink ? null : request({ view: 'offers' }),
-        ]);
-        offers = catalog;
+        const brand = await request({ view: 'brand' });
+        offers = null;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;
         applySellerAccent(brand.accent);
         document.title = brand.name;
         brandHeader.hidden = false;
+        brandHeader.querySelector('.header-actions').hidden = false;
         nav.hidden = false;
         if (campaignLink) {
             try {
@@ -450,18 +572,31 @@ async function boot() {
                 if ([401, 403, 404].includes(error.status)) throw error;
                 select('orders');
                 content.innerHTML = '<h2>سفارش‌های من</h2><p>دریافت سفارش‌ها ناموفق بود.</p>'
-                    + '<button type="button" class="btn btn-secondary" data-section="orders">دریافت دوبارهٔ سفارش‌ها</button>';
+                    + '<button type="button" class="btn btn-ghost" data-section="orders">دریافت دوبارهٔ سفارش‌ها</button>';
             }
         } else {
-            await shop();
+            const route = location.hash.slice(2);
+            if (route === 'buy') await shop();
+            else if (route === 'account') await account();
+            else if (route === 'orders') await orders();
+            else if (route === 'tickets' && supportEnabled) await support.open({});
+            else await services(route !== 'services');
         }
     } catch (error) {
         if (web && error.status === 401) {
             const method = await request({ session: 'method' }, {}).catch(() => null);
             if (!method) {
                 content.innerHTML = '<h2>دریافت روش ورود ممکن نشد</h2>'
-                    + '<button type="button" class="btn btn-secondary" data-retry>تلاش دوباره</button>';
+                    + '<button type="button" class="btn btn-ghost" data-retry>تلاش دوباره</button>';
                 return;
+            }
+            const brand = JSON.parse(shell.dataset.brand);
+            if (brand) {
+                brandHeader.querySelector('.brand-mark').textContent = brand.mark;
+                brandHeader.querySelector('.brand-title').textContent = brand.name;
+                applySellerAccent(brand.accent);
+                brandHeader.querySelector('.header-actions').hidden = true;
+                brandHeader.hidden = false;
             }
             if (method.email) return loginForm();
             content.innerHTML = `<article class="card seller-order"><div class="card-body">
@@ -474,7 +609,7 @@ async function boot() {
         const reopen = [401, 403, 404].includes(error.status);
         content.innerHTML = `<h2>فروشگاه در دسترس نیست</h2>
             <p class="muted">${reopen && !web ? 'فروشگاه را از ربات همان فروشنده باز کنید.' : 'دریافت اطلاعات ناموفق بود. دوباره تلاش کنید.'}</p>
-            ${reopen ? '' : '<button type="button" class="btn btn-secondary mt-md" data-retry>تلاش دوباره</button>'}`;
+            ${reopen ? '' : '<button type="button" class="btn btn-ghost mt-md" data-retry>تلاش دوباره</button>'}`;
     } finally {
         lock(false);
         performance.mark('yasb-storefront-ready');

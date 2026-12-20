@@ -15,13 +15,13 @@ const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-seller-'));
 const customer = 710000000001;
 const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
 const freshSecret = () => randomBytes(32).toString('hex');
-const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'alpha-collection', forappKey: freshSecret(),
     brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
         standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000 },
         plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000, wholesalePrice: 95000 },
     } };
-const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'beta-collection', forappKey: freshSecret(),
     brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
         standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 60000 },
@@ -177,17 +177,24 @@ async function setHostTheme(page, light) {
             await inViewport(page, 320);
             await page.setViewportSize({ width, height: 844 });
             await inViewport(page, width);
+            await expect(page.locator('.home-action-grid a')).toHaveCount(4);
             await setHostTheme(page, false);
             await capture(`${channel}-mobile-dark`);
             await setHostTheme(page, true);
             await page.keyboard.press('Tab');
-            await expect(page.getByRole('button', { name: 'خرید اشتراک' })).toBeFocused();
+            await expect(page.getByRole('button', { name: 'پروفایل' })).toBeFocused();
+            await page.keyboard.press('Tab');
+            await page.keyboard.press('Tab');
+            await expect(page.getByRole('link', { name: /خرید اشتراک/ })).toBeFocused();
             await capture(`${channel}-mobile-light`);
             await page.getByRole('button', { name: 'سفارش‌های من' }).click();
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
             await page.getByRole('button', { name: 'خرید اشتراک' }).click();
             await page.evaluate(({ channel, customer }) =>
                 sessionStorage.setItem(`checkout.request.${channel}.${customer}.standard`, 'shared-purchase'), { channel, customer });
+            await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await expect(page.getByRole('heading', { name: 'مرور سفارش' })).toBeVisible();
+            const confirm = page.getByRole('button', { name: 'تأیید و صدور فاکتور' });
             if (index === 0) {
                 const lostResponse = async route => {
                     const body = route.request().postDataJSON();
@@ -197,11 +204,11 @@ async function setHostTheme(page, light) {
                     await page.unroute('**/api/checkout-draft.php?*', lostResponse);
                 };
                 await page.route('**/api/checkout-draft.php?*', lostResponse);
-                await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+                await confirm.click();
                 await expect(page.getByRole('status')).toContainText('دوباره تلاش کنید');
                 await capture('alpha-retry-mobile');
             }
-            await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await confirm.click();
             await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
             await expect(page.getByText('در انتظار پرداخت', { exact: true })).toBeVisible();
             const invoiceId = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
@@ -299,6 +306,23 @@ async function setHostTheme(page, light) {
             await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
             await page.getByRole('button', { name: /آمادهٔ استفاده/ }).click();
             await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toHaveValue(`${providerFixture.origin}/${name}/sub/${invoiceIds[index]}`);
+            await page.getByText('راهنمای اتصال', { exact: true }).click();
+            await expect(page.getByText(/در برنامهٔ اتصال/)).toBeVisible();
+            await page.getByRole('button', { name: 'پشتیبانی این سفارش' }).click();
+            await page.getByLabel('موضوع').fill('اتصال ' + name);
+            await page.getByLabel('متن پیام').fill('سرویس را چطور راه‌اندازی کنم؟');
+            await page.getByRole('button', { name: 'ارسال تیکت' }).click();
+            await expect(page.getByText(/سرویس را چطور/)).toBeVisible();
+            await page.getByRole('button', { name: 'خانه' }).click();
+            await expect(page.locator('.home-action-grid')).toBeVisible();
+            await expect(page.locator('[data-invoice]')).toHaveCount(1);
+            await capture(name + '-after-delivery');
+            await page.getByRole('link', { name: /پشتیبانی/ }).click();
+            await expect(page.getByText('اتصال ' + name)).toBeVisible();
+            await expect(page.locator('[data-thread]')).toHaveCount(1);
+            await page.getByRole('button', { name: 'سرویس‌ها' }).click();
+            await page.locator('[data-invoice]').click();
+            await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toBeVisible();
             if (index === 1) {
                 await page.setViewportSize({ width: 1024, height: 800 });
                 await inViewport(page, 1024);

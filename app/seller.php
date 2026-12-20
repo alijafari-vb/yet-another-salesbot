@@ -18,9 +18,16 @@ if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
     http_response_code(404);
     exit;
 }
-$identityEnabled = false;
+$identityEnabled = $supportEnabled = $pointsEnabled = false;
+$publicBrand = null;
 try {
-    $identityEnabled = isset(CheckoutChannels::parse($registration)[$channel]['identityApp']);
+    $store = CheckoutChannels::parse($registration)[$channel] ?? [];
+    $identityEnabled = isset($store['identityApp']);
+    $supportEnabled = isset($store['supportKey']);
+    foreach ($store['offers'] ?? [] as $offer) {
+        if (!empty($offer['loyaltyPoints']) || !empty($offer['renewalLoyaltyPoints'])) $pointsEnabled = true;
+    }
+    if ($web) $publicBrand = CheckoutChannels::brand($store);
 } catch (InvalidArgumentException | JsonException) {
     // Checkout will report an unavailable registration through its API.
 }
@@ -46,26 +53,26 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <script type="module" src="<?= $asset('assets/v1.3.5/seller-store.js') ?>"></script>
 </head>
 <body>
-    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
+    <main id="app" class="app-shell seller-store"
+        <?= $supportEnabled ? 'data-support' : '' ?> <?= $pointsEnabled ? 'data-points' : '' ?>
+        data-brand="<?= htmlspecialchars(json_encode($publicBrand, JSON_THROW_ON_ERROR), ENT_QUOTES) ?>" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
         <header class="home-header home-header-v2" id="seller-brand" hidden>
             <div class="home-header-main">
                 <div class="home-identity">
                     <div class="home-brand">
                         <div class="home-brand-avatar"><span class="brand-mark" aria-hidden="true"></span></div>
-                        <div class="home-brand-copy"><h1 class="brand-title"></h1><small>فروشگاه اشتراک</small></div>
+                        <div class="home-brand-copy"><h1 class="brand-title"></h1><small>پنل کاربری</small></div>
                     </div>
                 </div>
-                <?php if ($web): ?><button type="button" class="btn btn-secondary seller-logout" data-session="end">خروج</button><?php endif; ?>
+                <div class="header-actions">
+                    <button type="button" class="icon-btn" data-section="account" aria-label="پروفایل"></button>
+                    <button type="button" class="icon-btn" data-retry aria-label="به‌روزرسانی"></button>
+                </div>
             </div>
         </header>
-        <nav class="seller-nav" aria-label="فروشگاه" hidden>
-            <button type="button" class="btn" data-section="shop" aria-pressed="true">خرید اشتراک</button>
-            <button type="button" class="btn" data-section="orders" aria-pressed="false">سفارش‌های من</button>
-            <?php if ($identityEnabled): ?><button type="button" class="btn" data-section="identity" aria-pressed="false">پیوند حساب</button><?php endif; ?>
-            <?php if (!$web): ?><button type="button" class="btn" data-section="campaigns" aria-pressed="false">پیام‌های فروشگاه</button><?php endif; ?>
-        </nav>
         <section id="seller-content" aria-busy="true"><p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p></section>
         <p id="seller-feedback" role="status" class="muted" hidden></p>
+        <nav class="tabbar seller-nav" aria-label="ناوبری اصلی" hidden></nav>
     </main>
 </body>
 </html>
