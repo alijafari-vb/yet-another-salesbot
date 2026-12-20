@@ -2,11 +2,11 @@
 
 **27.51٪ احراز شده · 72.49٪ باقی‌مانده تا اثبات کامل**
 
-`YASB v1.0 | 27.51% / 72.49% | 64/217`
+`YASB v1.1 | 27.51% / 72.49% | 64/217`
 
 [راهنمای وزن‌ها و ترتیب اجرا](README.md) · [شواهد](evidence.tsv) · [داده‌ها](checks.tsv)
 
-نسخهٔ مدل 1.0 · اثرانگشت دامنه و وزن‌ها `224d0efd0a7ce25dde4460b09051339610a462cb1631dfcaff4b28cfeb331096`
+نسخهٔ مدل 1.1 · اثرانگشت دامنه و وزن‌ها `541cf4814a66aaec4cbf7b1a8bfef8e4699827b78e3d0c6b5d3c73f0e29ce372`
 
 این جدول از داده‌ها ساخته می‌شود. نتیجهٔ فنی هر معیار فقط در محدودهٔ شاهدش اعتبار دارد. وضعیت انتشار از این عدد مستقل است.
 
@@ -19,7 +19,7 @@
 
 | بسته | مرحله‌ها | وزن | کسب | پیشرفت فنی | نصب بسته | آزمون عبور |
 |---|---|---:|---:|---:|---|---|
-| PKG-01 · مبنای حساب مستقل | STG-01 | 4.17 | 4.17 | 100.00٪ | [ACCEPTED](https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md) | ثبت‌نام بدون تلگرام، بازیابی، لغو نشست، جداسازی و برگشت |
+| PKG-01 · مبنای حساب مستقل | STG-01 | 4.17 | 4.17 | 100.00٪ | [RETEST](https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md) | ثبت‌نام بدون تلگرام، بازیابی، لغو نشست، جداسازی و برگشت |
 | PKG-02 · از حساب تا فروشندگی | STG-02، STG-03، STG-04 | 22.83 | 8.96 | 39.25٪ | PLANNED | تأیید بیرونی بات تا وب و رد بازپخش، تطبیق دو سابقه، درخواست نمایندگی، انتشار فروشگاه، نرخ، تعلیق و مدیریت دو بات |
 | PKG-03 · فروش، داده و ربکا | STG-05، STG-06 | 23.89 | 6.45 | 27.00٪ | PLANNED | خرید مشتری دوم تا تحویل، تمدید و تیکت، مهاجرت کپی ایزولهٔ ۱.۳.۵، تطبیق مالکیت و مبلغ، بازیابی پس از فروش |
 | PKG-04 · مالی، استقرار و مصرف | STG-07، STG-08، STG-09 | 29.33 | 5.44 | 18.55٪ | PLANNED | رسید تکراری، استرداد، تراز دفتر، قطع و بازیابی چندگرهی، Worker و تسویهٔ حجمی و ساعتی بدون کسر تکراری |
@@ -31,7 +31,7 @@
 
 | شناسه | خروجی | وزن | کسب | پیشرفت | نصب | آزمون تعیین‌کننده |
 |---|---|---:|---:|---:|---|---|
-| STG-01 | حساب مستقل | 4.17 | 4.17 | 100.00٪ | [ACCEPTED](https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md) | مرورگر خالی در مادر و نماینده بدون پیام‌رسان، بازیابی، خروج دو دستگاه و حفظ حساب قبلی |
+| STG-01 | حساب مستقل | 4.17 | 4.17 | 100.00٪ | [RETEST](https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md) | مرورگر خالی در مادر و نماینده بدون پیام‌رسان، بازیابی، خروج دو دستگاه و حفظ حساب قبلی |
 | STG-02 | پیوند امن | 6.67 | 6.67 | 100.00٪ | [RETEST](https://github.com/alijafari-vb/yet-another-salesbot/blob/f5ac5fc9736a88393e927af772f785e87a500832/docs/recovery/evidence/stg02/retest.md) | دو سابقه و وصول بینابینی، تأیید مالکیت و قطع پیوند با تطبیق داده و منع تکرار |
 | STG-03 | مشتری تا فروشنده | 6.29 | 1.15 | 18.28٪ | PLANNED | درخواست و ابطال، پیش‌نویس تا انتشار با آدرس رایگان، لغو نقش و تفکیک دفتر |
 | STG-04 | مدیریت و دو بات | 9.87 | 1.14 | 11.55٪ | PLANNED | مادر و دو فروشنده، اتصال و قطع بات تست، نرخ مستقل، سیاست مؤثر و مدیریت مرکزی |
@@ -91,12 +91,12 @@
 | محیط ثبت‌شده | امتیاز |
 |---|---:|
 | CI | 0.31 |
-| Chromium | 8.07 |
+| Chromium | 8.79 |
 | Cloud MySQL+MariaDB+Redis | 0.62 |
 | RC audit | 8.34 |
-| fixture | 2.37 |
+| fixture | 2.01 |
 | isolated backup | 0.30 |
-| staging | 7.50 |
+| staging | 7.14 |
 
 ## صف ۵۹ تعهد
 
@@ -350,8 +350,8 @@
 |---|---:|---|---|---|
 | B04.01 | 0.55 | PASS | ثبت‌نام فقط نام کاربری و رمز در مرورگر خالی اصلی و نماینده بدون ایمیل یا OTP یا تلگرام | [u9](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7879632334) |
 | B04.02 | 0.37 | PASS | نام استاندارد و یکتا در رقابت ثبت و کنترل نرخ ورود | [owner-link](https://github.com/alijafari-vb/yet-another-salesbot/blob/5d84dea320aef08ebecad7bcb4b04424f508cc43/docs/recovery/evidence/owner-link/README.md) |
-| B04.03 | 0.36 | PASS | بازیابی حساب و خروج و ورود مجدد وب و PWA در دستگاه دوم با حفظ سفارش‌ها | [owner-link](https://github.com/alijafari-vb/yet-another-salesbot/blob/5d84dea320aef08ebecad7bcb4b04424f508cc43/docs/recovery/evidence/owner-link/README.md) |
-| B04.04 | 0.36 | PASS | کد بازیابی یک‌بارمصرف و ابطال همهٔ نشست‌ها و رد بازپخش | [u9](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7879632334) |
+| B04.03 | 0.36 | PASS | بازیابی حساب و خروج و ورود مجدد وب و PWA در دستگاه دوم با حفظ سفارش‌ها | [tg-account](https://github.com/alijafari-vb/yet-another-salesbot/blob/d003cd823ec794bcbd854256f4e1222c7905fd65/docs/recovery/evidence/telegram-account/README.md) |
+| B04.04 | 0.36 | PASS | بازیابی فقط با تأیید یک‌بارمصرف تلگرام از پیش متصل همان فروشگاه، حذف کد پشتیبان، ابطال نشست‌ها و رد بازپخش | [tg-account](https://github.com/alijafari-vb/yet-another-salesbot/blob/d003cd823ec794bcbd854256f4e1222c7905fd65/docs/recovery/evidence/telegram-account/README.md) |
 | B04.05 | 0.36 | PASS | انتقال حساب پیشین فقط پس از اثبات مالکیت و رفع تعارض بدون ایجاد هویت مضاعف | [owner-link](https://github.com/alijafari-vb/yet-another-salesbot/blob/5d84dea320aef08ebecad7bcb4b04424f508cc43/docs/recovery/evidence/owner-link/README.md) |
 
 ### B05
