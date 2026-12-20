@@ -158,7 +158,7 @@ async function runGatewayCases() {
         }
     }
 
-    async function checkoutCase(label, request, notifyOrigin, updates = true) {
+    async function checkoutCase(label, request, notifyOrigin, updates = true, interrupt = null) {
         const index = cases.length;
         const initialMessages = sent.length;
         const times = [];
@@ -219,6 +219,16 @@ async function runGatewayCases() {
                 }
                 assert.equal(JSON.parse(await cli([workerCli, String(shop.sellerId), id])).status, 'delivered');
                 assert.equal((await pay()).status, 'delivered');
+                if (interrupt && channel === 'alpha' && kind === 'purchase') {
+                    // Disconnect after delivery and before the customer reads the result. The local shop must still work
+                    // while the external edge is down, and a retry must not grant points twice.
+                    const restore = await interrupt();
+                    assert.equal((await api(`&invoiceId=${id}`)).status, 503);
+                    assert.equal((await call(local(`&invoiceId=${id}`))).status, 'delivered');
+                    await restore();
+                    assert.equal((await pay()).status, 'delivered');
+                    assert.equal((await call(api(`&invoiceId=${id}`))).status, 'delivered');
+                }
                 const pointsAfter = await call(api('&view=loyalty'));
                 assert.deepEqual(pointsAfter, await call(local('&view=loyalty')));
                 assert.equal(Number(pointsAfter.earnedPoints) - Number(pointsBefore.earnedPoints), kind === 'purchase' ? 11 : 7);
@@ -307,16 +317,20 @@ async function runGatewayCases() {
                     await waitFor(async () => (await (await tlsRequest(health(connector))).json()).connected);
                     const edgeOrigin = `https://127.0.0.1:${(initiator === 'edge' ? connector : target).port}`;
                     const notifyOrigin = `https://127.0.0.1:${(initiator === 'core' ? connector : target).port}`;
+                    const interrupt = proxy ? async () => {
+                        const before = proxy.counters().connections;
+                        assert.ok(before >= 1);
+                        proxy.disconnect();
+                        const connected = async node => (await (await tlsRequest(health(node))).json()).connected;
+                        await waitFor(async () => !(await connected(connector)) && !(await connected(target)));
+                        return async () => {
+                            proxy.restore();
+                            await waitFor(async () => await connected(connector) && await connected(target));
+                            assert.ok(proxy.counters().connections > before);
+                        };
+                    } : null;
                     await checkoutCase(`vps-${initiator}-${proxyType ?? 'direct'}`,
-                        (route, method, body, headers) => tlsRequest(edgeOrigin + route, method, body, headers), notifyOrigin);
-                    if (proxy) {
-                        assert.ok(proxy.counters().connections >= 1);
-                        proxy.close();
-                        await waitFor(async () => !(await (await tlsRequest(health(connector))).json()).connected);
-                        const response = await tlsRequest(edgeOrigin + '/api/checkout-draft.php?channel=alpha&view=offers',
-                            'GET', undefined, { 'X-Telegram-Init-Data': proof(shops.alpha.botToken) });
-                        assert.equal(response.status, 503);
-                    }
+                        (route, method, body, headers) => tlsRequest(edgeOrigin + route, method, body, headers), notifyOrigin, true, interrupt);
                 } finally {
                     if (connector) await stop(connector);
                     proxy?.close();

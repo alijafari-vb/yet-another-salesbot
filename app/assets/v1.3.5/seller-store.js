@@ -137,10 +137,25 @@ function identityButton(action, label, style = 'secondary') {
 }
 
 function showLinkRequest() {
-    identityCard(`<p>در بات روی شروع بزنید و کدها را مقایسه کنید. پس از تأیید، تا پنج دقیقه به همین صفحه برگردید.</p>
+    identityCard(`<p>در بات همین فروشگاه روی شروع بزنید و کدها را مقایسه کنید. پس از تأیید به همین صفحه برگردید. مهلت پیوند از زمان ساخت درخواست پنج دقیقه است.</p>
         <bdi dir="ltr" class="seller-match">${escapeHtml(linkRequest.matchCode)}</bdi>
         <a class="btn btn-primary" href="${escapeHtml(linkRequest.telegramUrl)}" rel="noopener noreferrer" target="_blank">باز کردن تلگرام</a>
         <div class="seller-link-actions">${identityButton('preview', 'بررسی سوابق')}${identityButton('cancel', 'لغو درخواست')}</div>`);
+}
+
+function showLinkPreview(result, refreshed = false) {
+    linkRequest.digest = result.digest;
+    const history = (title, row) => `<div class="seller-bubble">
+        <strong>${title}</strong>
+        <p>${Number(row.invoices)} فاکتور، ${Number(row.services)} اشتراک، ${Number(row.tickets)} تیکت</p>
+        <p>پرداخت ${fmtPrice(row.paid)} · بازپرداخت ${fmtPrice(row.refunded)}</p>
+    </div>`;
+    identityCard(`<h3>بررسی سوابق همین فروشگاه</h3>
+        ${refreshed ? '<p role="status">تأیید قبلی معتبر نبود. سوابق به‌روز شد. پیش از تأیید دوباره، هر دو حساب را بررسی کنید.</p>' : ''}
+        ${history('حساب وب', result.web)}
+        ${history('تلگرام <bdi dir="ltr">' + escapeHtml(result.telegramId) + '</bdi>', result.telegram)}
+        <p>فقط اگر این حساب تلگرام متعلق به شماست تأیید کنید. سفارش‌ها، امتیازها، اشتراک‌ها و تیکت‌ها از هر دو حساب در دسترس خواهند بود. پول، مالکیت و نقش‌ها جابه‌جا نمی‌شوند.</p>
+        ${identityButton('redeem', 'تأیید و تکمیل پیوند', 'primary')}${identityButton('cancel', 'لغو درخواست')}`);
 }
 
 async function identity() {
@@ -559,13 +574,7 @@ shell.addEventListener('click', async event => {
                 await account();
                 signal(result.state === 'scheduled' ? 'یادآوری ثبت شد.' : 'یادآوری لغو شد.');
             } else if (linkAction === 'preview') {
-                linkRequest.digest = result.digest;
-                const line = row => `${row.invoices} فاکتور، ${row.services} اشتراک، ${row.tickets} تیکت، پرداخت ${fmtPrice(row.paid)}، بازپرداخت ${fmtPrice(row.refunded)}`;
-                identityCard(`<h3>بررسی سوابق همین فروشگاه</h3>
-                    <p>وب · ${line(result.web)}</p>
-                    <p>تلگرام <bdi>${escapeHtml(result.telegramId)}</bdi> · ${line(result.telegram)}</p>
-                    <p>فقط اگر این حساب تلگرام متعلق به شماست تأیید کنید. سفارش‌ها، امتیازها، اشتراک‌ها و تیکت‌ها از هر دو حساب در دسترس خواهند بود. پول، مالکیت و نقش‌ها جابه‌جا نمی‌شوند.</p>
-                    ${identityButton('redeem', 'تأیید و تکمیل پیوند', 'primary')}${identityButton('cancel', 'لغو درخواست')}`);
+                showLinkPreview(result);
             } else if (linkAction === 'confirm' && result.state === 'approved') {
                 identityCard('<p>تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.</p>');
             } else {
@@ -609,10 +618,24 @@ shell.addEventListener('click', async event => {
     } catch (error) {
         if (campaignChoice !== undefined || section === 'campaigns') {
             signal('تنظیم پیام‌ها ذخیره نشد. دوباره بخش پیام‌های فروشگاه را باز کنید.');
+        } else if (web && linkAction === 'redeem' && linkRequest) {
+            // A preview nonce is single-use. Never retry a write on the customer's behalf.
+            const current = linkRequest;
+            delete current.digest;
+            const fresh = error.status === 409
+                ? await identityRequest('preview', { challenge: current.challenge }).catch(() => null) : null;
+            if (linkRequest !== current) return;
+            if (fresh) {
+                showLinkPreview(fresh, true);
+            } else {
+                linkRequest = null;
+                identityCard(`<p role="status">نتیجهٔ پیوند مشخص نیست. وضعیت حساب را بررسی کنید و در صورت نیاز درخواست تازه بسازید.</p>
+                    <button type="button" class="btn btn-primary" data-section="identity">بررسی وضعیت پیوند</button>`);
+            }
+            focus = true;
         } else if (linkAction || section === 'identity') {
-            if (linkAction === 'redeem' && linkRequest) showLinkRequest();
-            signal(linkAction === 'redeem'
-                ? 'پیوند کامل نشد. سوابق را دوباره بررسی کنید یا درخواست تازه بسازید.'
+            signal(linkAction === 'preview' && error.status === 409
+                ? 'ابتدا درخواست را در بات همین فروشگاه تأیید کنید. اگر مهلت گذشته است، درخواست را لغو کنید و دوباره بسازید.'
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
         } else if (web && error.status === 401 && !session) {
             await boot();

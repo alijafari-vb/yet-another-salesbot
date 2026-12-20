@@ -8,11 +8,16 @@ const password = 'private-test-route';
 
 export async function testProxy(type, port) {
     const sockets = new Set();
+    let offline = false;
     let attempts = 0;
     let connections = 0;
     const target = '127.0.0.1';
     const server = type === 'http' ? http.createServer((_, response) => response.writeHead(405).end()) : net.createServer();
     const track = socket => {
+        if (offline) {
+            socket.destroy();
+            return socket;
+        }
         sockets.add(socket);
         socket.on('error', () => socket.destroy());
         socket.on('close', () => sockets.delete(socket));
@@ -82,6 +87,11 @@ export async function testProxy(type, port) {
     return {
         url: (value = password) => `${type === 'http' ? 'http' : 'socks5h'}://${user}:${value}@${target}:${server.address().port}`,
         counters: () => ({ attempts, connections }),
+        disconnect() {
+            offline = true;
+            for (const socket of sockets) socket.destroy();
+        },
+        restore() { offline = false; },
         close: () => { for (const socket of sockets) socket.destroy(); server.close(); },
     };
 }

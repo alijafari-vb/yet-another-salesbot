@@ -3,6 +3,9 @@ name: Faoxima regression
 on:
   pull_request:
   push:
+    # The long-running #329 branch already tests the integrated change on pull_request.
+    branches-ignore: ['stabilization/309-web']
+    tags: ['**']
 
 permissions:
   contents: read
@@ -321,10 +324,19 @@ jobs:
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
           export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_storefront CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export YASB_LINK_PROOF="$RUNNER_TEMP/yasb-link-proof"
+          mkdir -p "$YASB_LINK_PROOF"
           node scripts/tests/storefront-p0.cjs
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_password CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_password;charset=utf8mb4'
           YASB_WEB_CUSTOMER=1 node scripts/tests/storefront-p0.cjs
+      - name: Save masked storefront link screens from the isolated browser
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storefront-link-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/yasb-link-proof/*.png
+          retention-days: 7
+          if-no-files-found: error
       - name: Exercise Worker and bidirectional VPS checkout and notifications
         env:
           MYSQL_PWD: ci-local-password

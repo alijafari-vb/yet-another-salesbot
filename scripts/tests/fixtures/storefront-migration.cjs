@@ -80,8 +80,15 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
             path: process.env.YASB_LINK_PROOF + '/reminder.png' });
         assert.equal((await (await link('reminder')).json()).obj.state, 'off');
-        await ui.close();
-        const request = (await (await link('begin', { password: credentials.password })).json()).obj;
+        await ui.setViewportSize({ width: 390, height: 844 });
+        await click('پیوند حساب');
+        await ui.locator('[data-identity-form] [name=password]').fill(credentials.password);
+        const identityResponse = action => ui.waitForResponse(response =>
+            response.url().includes('/api/storefront-identity.php') && response.request().postDataJSON()?.action === action,
+            { timeout: 5000 });
+        const started = identityResponse('begin');
+        await click('ساخت درخواست پیوند');
+        const request = (await (await started).json()).obj;
         const url = new URL(request.telegramUrl);
         assert.equal(url.pathname, '/alpha_fixture_bot');
         const chat = { type: 'private', id: customer };
@@ -113,12 +120,23 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         });
         assert.equal(fixture('financial-snapshot'), prior);
         const arriving = await issue(web);
-        const first = await preview();
+        const displayed = identityResponse('preview');
+        await click('بررسی سوابق');
+        const first = (await (await displayed).json()).obj;
         assert.ok(first.web.paid > 0 && first.telegram.paid > 0);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 404);
         await settle(arriving, 89000);
-        assert.equal((await approve(first)).status(), 409);
-        const refreshed = await preview();
+        const conflict = identityResponse('redeem');
+        const updated = identityResponse('preview');
+        await click('تأیید و تکمیل پیوند');
+        assert.equal((await conflict).status(), 409);
+        const refreshed = (await (await updated).json()).obj;
+        await ui.getByText('سوابق به‌روز شد.', { exact: false }).waitFor({ timeout: 5000 });
+        assert.ok((await ui.locator('#seller-content').innerText()).includes(refreshed.web.paid.toLocaleString('en-US')));
+        assert.equal((await (await link('status')).json()).obj.state, 'unlinked');
+        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
+            mask: [ui.locator('#seller-content bdi')], path: process.env.YASB_LINK_PROOF + '/link-refreshed.png' });
+        await ui.close();
         assert.equal(refreshed.web.paid, first.web.paid + 89000);
         fixture('change-observation');
         assert.equal((await approve(refreshed)).status(), 409);
@@ -136,10 +154,15 @@ module.exports = async function migration({ browser, origin, key, shop, customer
             (await (await tgApi('alpha', 'view=loyalty')).json()).obj);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 200);
         assert.equal(fixture('financial-snapshot'), afterUsage);
+        // asOf excludes the current second. Keep a reproducible snapshot between link and unlink.
+        const nextReportSecond = () => new Promise(resolve => setTimeout(resolve, 1050 - Date.now() % 1000));
+        await nextReportSecond();
+        assert.deepEqual(await crm('funnel', separate.asOf), separate);
         const combined = await crm();
         assert.equal(combined.cohortSize, 1);
         assert.deepEqual(combined.events, separate.events);
         assert.deepEqual((await crm('cohorts')).cohorts, [{ ...funds, customers: 1, payingCustomers: 1 }]);
+        const linkedFunds = await crm('cohorts', combined.asOf);
         const webRenewal = await renew(web, telegramInvoice);
         const botRenewal = await renew(telegram, arriving);
         const reply = () => ({ id: randomUUID().replaceAll('-', ''), body: 'پیگیری دوباره' });
@@ -147,7 +170,10 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal((await telegram(reply(), ticket)).status(), 200);
         const ledger = fixture('financial-snapshot');
         assert.equal((await link('disconnect')).status(), 200);
+        await nextReportSecond();
         assert.equal((await crm()).cohortSize, 2);
+        assert.deepEqual(await crm('funnel', combined.asOf), combined);
+        assert.deepEqual(await crm('cohorts', combined.asOf), linkedFunds);
         assert.equal((await get('invoiceId=' + webRenewal)).status(), 404);
         assert.equal((await get('invoiceId=' + botRenewal)).status(), 200);
         assert.equal((await tgApi('alpha', 'invoiceId=' + webRenewal)).status(), 200);
