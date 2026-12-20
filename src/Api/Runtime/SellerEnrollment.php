@@ -68,7 +68,9 @@ final class SellerEnrollment
     {
         $data = StorefrontAccounts::input(match ($action) {
             'seller-apply' => empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee'],
-            'seller-approve-card' => ['invoice', 'amount', 'tracking'],
+            'seller-register-card' => ['card', 'password'],
+            'seller-photo-card', 'seller-reject-card' => ['receipt'],
+            'seller-approve-card' => ['receipt', 'amount', 'tracking'],
             'seller-withdraw' => ['reference'],
             'seller-save' => ['brand', 'revision'],
             'seller-setup' => ['brand', 'revision', 'step', 'offer', 'price', 'renewal'],
@@ -77,6 +79,9 @@ final class SellerEnrollment
             'seller-publish' => ['revision', 'slug', 'receipt'],
             default => [],
         }, $action === 'seller-setup' ? ['theme', 'headline', 'guide'] : []);
+        if ($action === 'seller-register-card') {
+            StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
+        }
         if ($action === 'seller-apply') {
             if ((!empty($policy['manual']) && $data['fee'] !== (string) $policy['fee'])
                 || $data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample']) {
@@ -112,7 +117,7 @@ final class SellerEnrollment
                 WHERE a.account_id=UNHEX(?) FOR UPDATE');
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
-            if (in_array($action, ['seller-credit', 'seller-approve-card'], true)) {
+            if (in_array($action, ['seller-credit', 'seller-inbox-card', 'seller-photo-card', 'seller-reject-card', 'seller-approve-card', 'seller-register-card'], true)) {
                 if (!$row || !$row['active'] || (int) $row['source_id'] !== $policy['source']) {
                     throw new DomainException();
                 }
@@ -121,10 +126,15 @@ final class SellerEnrollment
                     WHERE p.application_id=UNHEX(?)');
                 $destination->execute([$row['reference']]);
                 $tenant = $destination->fetchColumn();
-                if ($action === 'seller-approve-card') {
+                if ($action === 'seller-register-card') {
                     if ($tenant === false) throw new DomainException();
-                    return ['status' => \Faoxima\Orders\Checkout\SellerTransfer::approve($db, (int) $tenant,
-                        'web/' . $owner, $data['invoice'], $data['amount'], $data['tracking'])];
+                    \Faoxima\Orders\Checkout\SellerTransfer::register($db, (int) $tenant, 'web/' . $owner, $data['card']);
+                    return ['registered' => true];
+                }
+                if ($action !== 'seller-credit') {
+                    if ($tenant === false) throw new DomainException();
+                    return \Faoxima\Orders\Checkout\SellerTransfer::owner($db, (int) $tenant,
+                        'web/' . $owner, explode('-', $action)[1], $data);
                 }
                 $credit = $tenant === false ? null : SellerCredit::statement($db, (int) $tenant);
                 if (!$credit || !$credit['reconciled']) throw new DomainException();

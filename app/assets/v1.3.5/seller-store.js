@@ -355,24 +355,93 @@ shell.addEventListener('submit', event => {
     if (!busy && validForm(event.target)) connectTelegram(event.target.elements.password.value);
 });
 
+const transferRequest = (action, data = {}) => request(web ? { session: 'seller-' + action + '-card' } : { card: action }, data);
+const latinDigits = value => value.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
+
+async function transferInbox() {
+    const { items, last4 } = await transferRequest('inbox');
+    content.innerHTML = `<article class="card auth-card"><div class="card-body">
+        <h2>رسیدهای کارت‌به‌کارت</h2>
+        ${last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
+            ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
+                data-price="${item.amount}" data-order="${item.invoice}">${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
+                : '<p>رسیدی در انتظار بررسی نیست.</p>'}
+            <button type="button" class="btn btn-ghost" data-section="transfer">به‌روزرسانی</button>`
+            : `<form data-transfer="register">
+                <p>کارت دریافت وجه را یک بار ثبت کنید. شماره کارت روی فاکتور مشتری نمایش داده می‌شود.</p>
+                <label>شماره کارت<input class="seller-link" dir="ltr" name="card" inputmode="numeric" maxlength="19" required></label>
+                ${web ? '<label>رمز حساب فروشگاه<input class="seller-link" type="password" name="password" autocomplete="current-password" required></label>' : ''}
+                <button class="btn btn-primary" type="submit">ثبت کارت</button>
+            </form>`}
+        ${web ? '<button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>' : ''}
+    </div></article>`;
+}
+
+async function reviewPhoto({ receipt, price, order }) {
+    const file = await transferRequest('photo', { receipt });
+    content.innerHTML = `<article class="card auth-card"><div class="card-body">
+        <h2>بررسی واریز · ${fmtPrice(price)}</h2>
+        <bdi class="seller-payment">${escapeHtml(order)}</bdi>
+        <img class="transfer-photo" alt="عکس رسید مشتری">
+        <form data-transfer="approve" data-id="${receipt}">
+            <p>وصول مبلغ را در حساب بانکی بررسی کنید. تأیید، سفارش را برای تحویل می‌فرستد.</p>
+            <label>مبلغ واریز به تومان<input class="seller-link" dir="ltr" name="amount" inputmode="numeric" maxlength="24" required></label>
+            <label>کد پیگیری بانکی<input class="seller-link" dir="ltr" name="tracking" inputmode="numeric" maxlength="32" required></label>
+            <button class="btn btn-primary" type="submit">واریز را بررسی و تأیید کردم</button>
+            <details><summary>رد رسید</summary><button type="button" class="btn btn-ghost" data-reject="${receipt}">رد و درخواست عکس جدید</button></details>
+        </form>
+        <button type="button" class="btn btn-ghost" data-section="transfer">بازگشت به رسیدها</button>
+    </div></article>`;
+    content.querySelector('.transfer-photo').src = 'data:' + file.type + ';base64,' + file.photo;
+}
+
+async function prepareReceipt(file) {
+    if (!file?.size || file.size > 12582912 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw new TypeError();
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const photo = canvas.toDataURL('image/jpeg', 0.82).split(',')[1];
+    if (!photo || photo.length > 1398104) throw new TypeError();
+    return photo;
+}
+
 shell.addEventListener('submit', async event => {
     const form = event.target;
-    if (!form.matches('[data-card-approval]')) return;
+    if (!form.matches('[data-transfer]')) return;
     event.preventDefault();
-    if (busy || !web) return;
-    const digits = text => text.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
+    if (busy) return;
+    const action = form.dataset.transfer;
     const data = Object.fromEntries(new FormData(form));
-    data.invoice = data.invoice.trim().toLowerCase();
-    data.amount = digits(data.amount).replace(/[,٬]/g, '');
-    data.tracking = digits(data.tracking);
     lock(true);
+    signal();
     try {
-        await request({ session: 'seller-approve-card' }, data);
-        form.reset();
-        signal('واریز این سفارش تأیید شد.');
+        if (action === 'upload') {
+            const invoice = form.dataset.id;
+            const photo = await prepareReceipt(data.photo);
+            await request({ card: 'upload' }, { invoice, photo });
+            invoiceDetails(await request({ invoiceId: invoice }));
+        } else {
+            if (action === 'approve') {
+                data.receipt = form.dataset.id;
+                data.amount = latinDigits(data.amount).replace(/[,٬]/g, '');
+                data.tracking = latinDigits(data.tracking);
+            } else data.card = latinDigits(data.card).replace(/[ -]/g, '');
+            await transferRequest(action, data);
+            form.reset();
+            await transferInbox();
+            signal(action === 'register' ? 'کارت ثبت شد.' : 'واریز این سفارش تأیید شد.');
+        }
     } catch (error) {
-        signal(error.status === 409 ? 'تأیید نشد. شناسه، مهلت سفارش، مبلغ و کد پیگیری را بررسی کنید.'
-            : 'وضعیت تأیید مشخص نیست. فقط با همان کد پیگیری دوباره بررسی کنید.');
+        signal(error.status === 409 ? 'ثبت نشد. اطلاعات، وضعیت رسید و مهلت سفارش را بررسی کنید.'
+            : action === 'upload' ? 'ارسال را بررسی کنید. یک عکس واضح تا ۱۲ مگابایت انتخاب کنید و وضعیت سفارش را تازه کنید.'
+            : 'وضعیت را دوباره بررسی کنید. برای تکرار از همان اطلاعات استفاده کنید.');
     } finally {
         lock(false);
     }
@@ -570,8 +639,13 @@ function refundLabel(refund) {
 function paymentDetails(invoice) {
     if (!invoice.paymentInstructions) return '';
     if (invoice.paymentMethod === 'manual_card') {
-        return `<section class="seller-payment"><strong>کارت‌به‌کارت با تأیید نماینده</strong>
-            <p>${escapeHtml(invoice.paymentInstructions.split('\n').slice(1).join('\n')).replaceAll('\n', '<br>')}</p></section>`;
+        if (invoice.receiptState === 'pending') return '<p class="seller-payment">رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.</p>';
+        if (!invoice.transferCard) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
+        return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
+            ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
+            : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>`}
+            <label>عکس رسید<input class="seller-link" type="file" name="photo" accept="image/png,image/jpeg,image/webp" required></label>
+            <button class="btn btn-primary" type="submit">ارسال رسید</button></form>`;
     }
     const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
     return `<details class="seller-transfer">
@@ -882,18 +956,14 @@ shell.addEventListener('click', async event => {
     try {
         if (button.hasAttribute('data-seller-space')) {
             await sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }).open();
-        } else if (section === 'transfer' && web) {
-            content.innerHTML = `<article class="card auth-card"><div class="card-body">
-                <h2>تأیید واریز کارت‌به‌کارت</h2>
-                <p>مبلغ و کد پیگیری را از گردش حساب خودتان بررسی کنید. تأیید، سفارش را برای تحویل می‌فرستد.</p>
-                <form data-card-approval autocomplete="off">
-                    <label>شناسه سفارش<input class="seller-link" dir="ltr" name="invoice" maxlength="32" required></label>
-                    <label>مبلغ واریز به تومان<input class="seller-link" dir="ltr" name="amount" inputmode="numeric" maxlength="24" required></label>
-                    <label>کد پیگیری بانکی<input class="seller-link" dir="ltr" name="tracking" inputmode="numeric" maxlength="32" required></label>
-                    <button class="btn btn-primary" type="submit">واریز را بررسی و تأیید کردم</button>
-                </form>
-                <button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>
-            </div></article>`;
+        } else if (button.dataset.receipt) {
+            await reviewPhoto(button.dataset);
+        } else if (button.dataset.reject) {
+            await transferRequest('reject', { receipt: button.dataset.reject });
+            await transferInbox();
+            signal('رسید رد شد. مشتری می‌تواند عکس جدید بفرستد.');
+        } else if (section === 'transfer') {
+            await transferInbox();
         } else if (section === 'wholesale') {
             const credit = await request({ session: 'seller-credit' }, {});
             const toman = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';
@@ -1032,6 +1102,8 @@ async function boot() {
                 content.innerHTML = '<h2>این پیش‌نویس در دسترس نیست</h2>'
                     + '<button type="button" class="btn btn-ghost" data-section="account">حساب شخصی</button>';
             }
+        } else if (!web && section === 'transfer') {
+            await transferInbox();
         } else if (campaignLink) {
             try {
                 await campaignPreferences();

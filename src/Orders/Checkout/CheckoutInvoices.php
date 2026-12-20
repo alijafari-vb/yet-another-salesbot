@@ -51,11 +51,18 @@ final class CheckoutInvoices
                 UNIQUE KEY uniq_seller_payment_invoice (invoice_id),
                 CONSTRAINT fk_seller_payment_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB',
-            'CREATE TABLE IF NOT EXISTS checkout_card_approval (
-                tenant_id BIGINT UNSIGNED NOT NULL, invoice_id BINARY(16) PRIMARY KEY,
-                approved_by VARBINARY(64) NOT NULL, approved_at BIGINT UNSIGNED NOT NULL,
-                FOREIGN KEY (invoice_id) REFERENCES checkout_seller_payment(invoice_id)
+            'CREATE TABLE IF NOT EXISTS checkout_transfer_card (
+                tenant_id BIGINT UNSIGNED PRIMARY KEY, destination VARBINARY(16) NOT NULL,
+                registered_by VARBINARY(64) NOT NULL, registered_at BIGINT UNSIGNED NOT NULL
             ) ENGINE=InnoDB',
+            "CREATE TABLE IF NOT EXISTS checkout_card_receipt (
+                invoice_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+                receipt_id BINARY(16) NOT NULL UNIQUE, photo MEDIUMBLOB NULL,
+                photo_hash BINARY(32) NOT NULL, state ENUM('pending','approved','rejected') NOT NULL,
+                submitted_at BIGINT UNSIGNED NOT NULL, reviewed_at BIGINT UNSIGNED NULL, reviewed_by VARBINARY(64) NULL,
+                KEY card_inbox (tenant_id,state,submitted_at),
+                FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
+            ) ENGINE=InnoDB",
             CheckoutDelivery::leaseDdl(),
             CheckoutDeliveryIntent::schema(),
             CheckoutSubscriptions::schema(),

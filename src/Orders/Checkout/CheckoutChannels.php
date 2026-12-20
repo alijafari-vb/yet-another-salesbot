@@ -127,9 +127,26 @@ final class CheckoutChannels
             }
         }
         foreach ($channels as $name => $channel) {
-            $channels[$name] = SellerTransfer::policy($name, $channel);
+            $channels[$name] = self::policy($name, $channel);
         }
         return $channels;
+    }
+
+    /** Apply after validating the original registration, including obsolete credentials. */
+    private static function policy(string $name, array $channel): array
+    {
+        $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
+        $owned = isset($channel['registrationOwner']) || isset($channel['managedOwner'])
+            || isset($channel['publicationSource']) || isset($channel['cardOwner']);
+        // Standalone direct stores have no reseller owner or parent channel.
+        if (!$owned && ($name === $primary || (($channel['independentStore'] ?? false) === true
+            && !getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)))) {
+            return $channel;
+        }
+        unset($channel['customerWallet'], $channel['forappKey'], $channel['forappAccount'], $channel['paymentSigningKey']);
+        $channel['manualCardOnly'] = true;
+        unset($channel['paymentInstructions']);
+        return $channel;
     }
 
     private static function registerKey(array &$registeredKeys, mixed $key): void

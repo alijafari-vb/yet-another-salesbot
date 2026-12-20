@@ -14,6 +14,12 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await admin.setViewportSize({ width, height: 900 });
         if (process.env.YASB_WEB_PROOF) await admin.screenshot({ fullPage: true, path: path.join(process.env.YASB_WEB_PROOF, 'settings-' + width + '.png') });
     }
+    const uploadPhoto = async page => {
+        await page.locator('[name=photo]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png',
+            buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 10, height: 10 } }) });
+        await page.getByRole('button', { name: 'ارسال رسید', exact: true }).click();
+        await expect(page.locator('.seller-payment')).toContainText('در انتظار تأیید');
+    };
     const registry = admin.locator('#seller-bots');
     const bot = shops.alpha;
     const botOwner = bot.registrationOwner;
@@ -43,6 +49,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await admin.reload();
     await expect(registry.getByRole('status')).toHaveText('ثبت و تأیید شد');
     await expect(command).toHaveCount(0);
+    await settle('alpha', null);
     console.log('Seller bot registry: owner confirmed, old challenge, wrong sender, group and replay handled.');
     const disabled = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=register',
         { headers: { Origin: origin }, data: { username: 'disabled', password: randomUUID() } });
@@ -237,6 +244,12 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             console.log('Product step through publication (ms)', Date.now() - started);
             assert.equal((await publish(payload)).status(), 200);
             await capture('published');
+            await click('تأیید واریز');
+            await page.locator('[name=card]').fill('4111111111111111');
+            await page.locator('[name=password]').fill(password);
+            await click('ثبت کارت');
+            await expect(page.getByText('کارت ثبت شد.')).toBeVisible();
+            await click('فروشگاه من');
             await click('صورتحساب عمده');
             await expect(page.getByRole('heading', { name: 'صورتحساب عمده' })).toBeVisible();
             await expect(page.locator('dd').first()).toContainText('۲۵۰٬۰۰۰');
@@ -357,10 +370,13 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         }
         await capture('invoice-' + width);
         const transfer = page.getByText('واریز بانکی', { exact: true });
-        await transfer.click({ timeout: 5000 });
-        await expect(page.locator('.seller-payment')).toContainText('TEST-' + name);
-        await expect(page.getByText('89,000 تومان', { exact: true }).first()).toBeVisible();
-        await expect(page.locator('.seller-transfer')).toContainText('890,000 ریال');
+        if (name === 'alpha') await uploadPhoto(page);
+        else {
+            await transfer.click({ timeout: 5000 });
+            await expect(page.locator('.seller-payment')).toContainText('TEST-' + name);
+            await expect(page.getByText('89,000 تومان', { exact: true }).first()).toBeVisible();
+            await expect(page.locator('.seller-transfer')).toContainText('890,000 ریال');
+        }
         await capture('transfer-' + width);
         await settle(name, invoice);
         await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
@@ -369,7 +385,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(transfer).toHaveCount(0);
         const delivered = snapshot();
         assert.equal(delivered.payments, count + 1);
-        assert.equal(delivered.forapp.filter(row => row.invoiceId === invoice).length, 1);
+        assert.equal(delivered.forapp.filter(row => row.invoiceId === invoice).length, name === 'alpha' ? 0 : 1);
         assert.equal(delivered.invoices[count].state, 'delivered');
         await page.getByText('راهنمای اتصال', { exact: true }).click();
         await expect(page.getByText(/در برنامهٔ اتصال/)).toBeVisible();
@@ -387,8 +403,11 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
         const renewal = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
         assert.notEqual(renewal, invoice);
-        await transfer.click();
-        await expect(page.locator('.seller-transfer')).toContainText('450,000 ریال');
+        if (name === 'alpha') await uploadPhoto(page);
+        else {
+            await transfer.click();
+            await expect(page.locator('.seller-transfer')).toContainText('450,000 ریال');
+        }
         await settle(name, renewal, true);
         await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
         await expect(page.getByText('تمدید انجام شد', { exact: true })).toBeVisible();
@@ -565,7 +584,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await clickBuyer('تأیید و صدور فاکتور');
     await expect(buyer.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
     await expect(buyer.locator('.seller-payment')).toContainText('کارت‌به‌کارت');
-    await expect(buyer.locator('.seller-payment')).toContainText('1234');
+    await expect(buyer.locator('.seller-payment')).toContainText('1111');
     await expect(buyer.locator('.seller-transfer')).toHaveCount(0);
     const id = await buyer.locator('[data-invoice-id]').getAttribute('data-invoice-id');
     const after = snapshot();
@@ -632,11 +651,14 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat());
     assert(!cached.some(path => path.startsWith('/api/') || path === new URL(publishedLink).pathname || path.endsWith('manifest.php')));
     const approve = data => owner.request.post(ownerApi + '&session=seller-approve-card', { headers, data });
-    const data = { invoice: id, amount: '91000', tracking: '31000412' };
+    await uploadPhoto(buyer);
+    const list = await owner.request.post(ownerApi + '&session=seller-inbox-card', { headers, data: {} });
+    const data = { receipt: (await list.json()).obj.items[0].receipt, amount: '91000', tracking: '31000412' };
     assert.equal((await approve({ ...data, amount: '99000' })).status(), 409);
     assert.equal(snapshot().payments, before.payments);
     await ownerClick('تأیید واریز');
-    await owner.locator('[name=invoice]').fill(id);
+    await owner.locator('[data-receipt]').click();
+    await expect.poll(() => owner.locator('.transfer-photo').evaluate(el => el.naturalWidth)).toBeGreaterThan(0);
     await owner.locator('[name=amount]').fill('۹۱٬۰۰۰');
     await owner.locator('[name=tracking]').fill(data.tracking);
     await ownerClick('واریز را بررسی و تأیید کردم');

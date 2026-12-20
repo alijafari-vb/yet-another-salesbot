@@ -19,6 +19,7 @@ use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCampaigns;
+use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\SellerLoyalty;
@@ -116,6 +117,37 @@ final class CheckoutDraft
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel);
 
+            if (array_key_exists('card', $_GET)) {
+                if (empty($channel['manualCardOnly']) || $method !== 'POST' || $gatewayChannel !== null
+                    || count($_GET) !== 2 || !is_string($_GET['card'])) Response::notFound();
+                $action = $_GET['card'];
+                $db = $connect();
+                header('Cache-Control: private, no-store');
+                try {
+                    if ($action === 'upload') {
+                        $data = self::decodePayload(self::readPostBody(1450000));
+                        if (count($data) !== 2 || !is_string($data['invoice'] ?? null)
+                            || !is_string($data['photo'] ?? null)) Response::badRequest();
+                        SellerTransfer::upload($db, $sellerId, $customerId,
+                            self::linkedCustomer($db, $name, $channel, $customerId), $data['invoice'], $data['photo']);
+                        Response::ok(['status' => 'pending']);
+                        return;
+                    }
+                    $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+                    if ($webCustomer !== null || !is_int($owner) || (string) $owner !== $customerId) Response::forbidden();
+                    $data = self::decodePayload(self::readPostBody());
+                    if ($action === 'register') {
+                        if (!is_string($data['card'] ?? null)) Response::badRequest();
+                        SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card']);
+                        Response::ok(['registered' => true]);
+                        return;
+                    }
+                    Response::ok(SellerTransfer::owner($db, $sellerId, 'tg/' . $owner, $action, $data));
+                } catch (\DomainException) {
+                    Response::fail(409, 'Review transfer details');
+                }
+                return;
+            }
             if (array_key_exists('preference', $_GET)) {
                 if ($webCustomer !== null || $gatewayChannel !== null || $_GET['preference'] !== 'campaign' || count($_GET) !== 2) {
                     Response::notFound();
@@ -192,7 +224,7 @@ final class CheckoutDraft
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
                     $renewal = $invoice !== null && $invoice['state'] === 'delivered'
                         ? CheckoutOffers::renewal($pdo, $sellerId, $owner, $invoiceId, $channel) : null;
-                    self::sendInvoice($invoice, $channel, $link, $renewal['summary'] ?? null);
+                    self::sendInvoice($pdo, $invoice, $channel, $link, $renewal['summary'] ?? null);
                     return;
                 }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -238,7 +270,7 @@ final class CheckoutDraft
                     if ($linked !== null && CheckoutDrafts::find($db, $sellerId, $linked, $id) !== null) {
                         $customerId = $linked;
                     }
-                    self::sendInvoice(CheckoutInvoices::issue($db, $sellerId, $customerId, $id, time(), $gatewayChannel),
+                    self::sendInvoice($db, CheckoutInvoices::issue($db, $sellerId, $customerId, $id, time(), $gatewayChannel),
                         $channel);
                     return;
                 }
@@ -336,15 +368,20 @@ final class CheckoutDraft
         Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
     }
 
-    private static function sendInvoice(?array $invoice, array $channel, ?string $link = null, ?array $renewal = null): void
+    private static function sendInvoice(\PDO $db, ?array $invoice, array $channel, ?string $link = null, ?array $renewal = null): void
     {
         if ($invoice === null) {
             Response::notFound();
         }
         $body = self::invoiceSummary($invoice, time());
-        $payment = $channel['paymentInstructions'] ?? null;
+        $payment = $body['status'] === 'awaiting_payment'
+            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel) : null;
         if ($body['status'] === 'awaiting_payment' && $payment !== null) {
-            if (!empty($channel['manualCardOnly'])) $body['paymentMethod'] = 'manual_card';
+            if (!empty($channel['manualCardOnly'])) {
+                $body['paymentMethod'] = 'manual_card';
+                $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
+                $body['transferCard'] = SellerTransfer::card($db, $channel['sellerId']);
+            }
             $body['paymentInstructions'] = $payment;
         }
         if ($renewal !== null) {
@@ -517,14 +554,14 @@ final class CheckoutDraft
         return (string) $id;
     }
 
-    private static function readPostBody(): string
+    private static function readPostBody(int $limit = 2048): string
     {
         $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
         if ($contentType !== 'application/json') {
             Response::fail(415, 'Use application/json');
         }
-        $raw = file_get_contents('php://input', false, null, 0, 2049);
-        if ($raw === false || strlen($raw) > 2048) {
+        $raw = file_get_contents('php://input', false, null, 0, $limit + 1);
+        if ($raw === false || strlen($raw) > $limit) {
             Response::fail(413, 'Checkout request too large');
         }
         return $raw;

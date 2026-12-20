@@ -70,9 +70,9 @@ final class SellerBot
                 Response::ok();
             }
             $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
-            $approval = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
-                && preg_match('/\A\/card ([a-f0-9]{32}) ([0-9]+) ([0-9]+)\z/', $text, $fields);
-            if ($approval) $command = 'card';
+            $activation = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
+                && preg_match('/\A\/setcard ([0-9]{16})\z/', $text, $destination);
+            if ($activation) $command = 'card';
             $ticket = TicketConversation::action($update);
             if ($command === 'support' && isset($channel['supportKey'])) $ticket = ['list', '0', null];
             $action = match ($command) {
@@ -105,13 +105,13 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                if ($approval) {
+                if ($activation) {
                     try {
-                        \Faoxima\Orders\Checkout\SellerTransfer::approve($pdo, $channel['sellerId'], 'tg/' . $sender,
-                            $fields[1], $fields[2], $fields[3]);
-                        $text = "واریز کارت‌به‌کارت تأیید شد.\n" . $fields[1];
+                        \Faoxima\Orders\Checkout\SellerTransfer::register($pdo, $channel['sellerId'], 'tg/' . $sender,
+                            $destination[1]);
+                        $text = 'کارت دریافت وجه با چهار رقم پایانی ' . substr($destination[1], -4) . ' ثبت شد.';
                     } catch (\DomainException) {
-                        $text = 'واریز تأیید نشد. فروشگاه، مهلت، مبلغ و کد پیگیری را بررسی کنید.';
+                        $text = 'کارت نامعتبر است یا قبلاً کارت دیگری ثبت شده است.';
                     }
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text];
@@ -187,6 +187,9 @@ final class SellerBot
                 $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
                     ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
                 $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
+            }
+            if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
+                $buttons[] = [['text' => 'کارت و رسیدهای فروشگاه', 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
         }

@@ -127,7 +127,7 @@ PHP);
         $channels['primary']['customerWallet'] = $channels['seller']['customerWallet'] = true;
         $channels['primary']['supportKey'] = bin2hex(random_bytes(32));
         $channels['seller']['supportKey'] = bin2hex(random_bytes(32));
-        $channels['seller'] += ['registrationOwner' => 420001, 'transferCard' => '0000000000001234', 'forappAccount' => 'seller',
+        $channels['seller'] += ['registrationOwner' => 420001, 'forappAccount' => 'seller',
             'forappKey' => bin2hex(random_bytes(32))];
     }
     $channels['coast'] = ['sellerId' => 23, 'webOnly' => true, 'managedOwner' => 420001,
@@ -526,6 +526,8 @@ PHP);
         $nativeSeller = static function (string $command) use ($id, $makeUpdate, $edgeUpdate): void {
             $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
         };
+        $nativeSeller('/setcard 4111111111111111');
+        check(str_contains($lastSeller()['text'], '1111'), 'Seller card activation failed');
         $nativeSeller('/shop');
         $sellerCatalog = $lastSeller();
         $nativeSeller($button(['reply_markup' => json_encode($sellerCatalog['reply_markup'], JSON_THROW_ON_ERROR)], 'q'));
@@ -552,14 +554,30 @@ PHP);
         $grant = $gateway('notice-claim', $welcome, 200);
         $ack = $welcome + ['claim' => $grant['claim'], 'outcome' => 'sent'];
         $request('/payment/forapp.php?account=seller', 404, ['id' => 'seller-card'], ['X-API-Key: ' . $channels['seller']['forappKey']]);
-        $card = "/card $sellerInvoice 89000 12345678";
-        $edgeUpdate($makeUpdate($id + 1, $card), 200, 'seller');
-        $nativeSeller("/card $sellerInvoice 88000 12345678");
-        check(str_contains($lastSeller()['text'], 'تأیید نشد'), 'Reject wrong card amount');
+        $card = static function (string $action, array $data = [], int $status = 200, int $actor = 420001)
+            use ($request, $proof, &$channels): array {
+            return $request('/api/checkout-draft.php?channel=seller&card=' . $action, $status, $data,
+                [$proof($actor, $channels['seller']['botToken'])])['obj'] ?? [];
+        };
+        $photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
+        $card('inbox', [], 403, $id + 1);
+        $card('upload', ['invoice' => $sellerInvoice, 'photo' => $photo], 409, $id + 1);
+        $upload = ['invoice' => $sellerInvoice, 'photo' => $photo];
+        $card('upload', $upload);
+        $card('upload', $upload);
+        $first = $card('inbox')['items'][0]['receipt'];
+        check($card('photo', ['receipt' => $first])['photo'] === $photo, 'Missing photo');
+        $card('reject', ['receipt' => $first]);
+        $card('upload', $upload);
+        $second = $card('inbox')['items'][0]['receipt'];
+        $amount = ['amount' => '89000', 'tracking' => '12345678'];
+        $card('approve', ['receipt' => $first] + $amount, 409);
+        $card('approve', ['receipt' => $second, 'amount' => '88000'] + $amount, 409);
         $sellerStatus = static fn () => \Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, (string) $id, $sellerInvoice)['state'];
         check($sellerStatus() === 'awaiting_payment', 'Only owner can approve exact amount');
-        $nativeSeller($card);
-        $nativeSeller($card);
+        $card('approve', ['receipt' => $second] + $amount);
+        $card('approve', ['receipt' => $second] + $amount);
+        $card('photo', ['receipt' => $second], 409);
         check($sellerStatus() === 'ready_for_delivery', 'Owner approval did not queue delivery');
         check(SellerBotRegistry::revoke($pdo, 'seller', $channels['seller'], 'fixture'), 'Seller did not stop');
         $gateway('notice-ack', $ack, 409, 'primary');
@@ -656,11 +674,12 @@ PHP);
         echo "Primary and seller chat ticket creation, Mini App replies, older messages, isolation and closure passed.\n";
         $renewal = $send($button($send($renew), 'p'));
         $renewalId = $invoice($renewal);
-        check(str_contains($renewal['text'], 'کارت‌به‌کارت') && str_contains($renewal['text'], '1234')
+        check(str_contains($renewal['text'], 'کارت‌به‌کارت') && str_contains($renewal['text'], '1111')
             && !str_contains($renewal['reply_markup'], 'ys:x:'), 'Manual seller transfer only');
-        $send("/card $renewalId 45000 12345678");
-        check(str_contains($lastSeller()['text'], 'تأیید نشد'), 'No reuse of bank code');
-        $send("/card $renewalId 45000 12345679");
+        $card('upload', ['invoice' => $renewalId, 'photo' => $photo]);
+        $receipt = $card('inbox')['items'][0]['receipt'];
+        $card('approve', ['receipt' => $receipt, 'amount' => '45000', 'tracking' => '12345678'], 409);
+        $card('approve', ['receipt' => $receipt, 'amount' => '45000', 'tracking' => '12345679']);
         check(\Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, (string) $id, $renewalId)['state'] === 'ready_for_delivery'
             && \Faoxima\Orders\Checkout\CustomerWallet::balance($pdo, 21, (string) $id) === 11000, 'Manual renewal');
         echo "Seller manual card approval, renewal, reference reuse rejection and primary wallet separation passed.\n";

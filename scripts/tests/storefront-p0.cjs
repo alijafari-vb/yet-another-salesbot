@@ -137,7 +137,7 @@ function miniAppUrl(origin, channel, proof) {
             delete shops.beta.botToken;
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
-            const slot = { ...shops.beta, sellerId: 23, transferCard: '0000000000001234', publicationSource: 'alpha',
+            const slot = { ...shops.beta, sellerId: 23, publicationSource: 'alpha',
                 forappKey: token(), forappAccount: 'slot-collection', paymentSigningKey: token(),
                 supportKey: token(), platformSupportKey: token(), reportKey: token(),
                 brand: { ...shops.beta.brand, name: 'جایگاه وب' } };
@@ -209,22 +209,36 @@ function miniAppUrl(origin, channel, proof) {
             const settle = async (name, invoiceId, renewal = false) => {
                 const shop = shops[name];
                 const reference = name + (renewal ? '-web-renew' : '-web-bank');
-                // A receipt in the invoice's own second must stay in review, never be credited automatically.
-                const issued = Number(runPhp(env, [routeFile, 'issued-at', invoiceId])) * 1000;
-                assert.ok(issued > 0);
-                const notify = (reference, observed) => bank.request.post(origin + '/payment/forapp.php?account=' + shop.forappAccount, {
-                    headers: { 'X-API-Key': shop.forappKey, 'Idempotency-Key': reference },
-                    data: { id: reference, amount: renewal ? 450000 : 890000, unit: 'rial', test: false, is_deposit: true,
-                        sender: 'Fixture Bank', body: 'Fixture SMS ' + reference, received_at_ms: observed },
-                });
-                const boundary = await notify(reference + '-boundary', issued);
-                assert.deepEqual((await boundary.json()).payment, { status: 'review', reason: 'no_matching_invoice' });
-                await new Promise(resolve => setTimeout(resolve, Math.max(0, issued + 1001 - Date.now())));
-                const observed = Date.now();
-                const first = await notify(reference, observed);
-                assert.equal(first.status(), 200);
-                assert.equal((await first.json()).payment.invoice_id, invoiceId);
-                assert.equal((await notify(reference, observed)).status(), 200);
+                if (name === 'alpha') {
+                    const review = async (action, data) => {
+                        const reply = await bank.request.post(origin + '/api/checkout-draft.php?channel=alpha&card=' + action, {
+                            headers: { 'X-Telegram-Init-Data': initData(shop.botToken, null, shop.registrationOwner) }, data,
+                        });
+                        assert.equal(reply.status(), 200, action);
+                        return (await reply.json()).obj;
+                    };
+                    if (!invoiceId) return review('register', { card: '4111111111111111' });
+                    const [item] = (await review('inbox', {})).items;
+                    assert.equal(item.invoice, invoiceId);
+                    await review('approve', { receipt: item.receipt, amount: String(item.amount), tracking: renewal ? '34567890' : '12345678' });
+                } else {
+                    // A receipt in the invoice's own second must stay in review, never be credited automatically.
+                    const issued = Number(runPhp(env, [routeFile, 'issued-at', invoiceId])) * 1000;
+                    assert.ok(issued > 0);
+                    const notify = (reference, observed) => bank.request.post(origin + '/payment/forapp.php?account=' + shop.forappAccount, {
+                        headers: { 'X-API-Key': shop.forappKey, 'Idempotency-Key': reference },
+                        data: { id: reference, amount: renewal ? 450000 : 890000, unit: 'rial', test: false, is_deposit: true,
+                            sender: 'Fixture Bank', body: 'Fixture SMS ' + reference, received_at_ms: observed },
+                    });
+                    const boundary = await notify(reference + '-boundary', issued);
+                    assert.deepEqual((await boundary.json()).payment, { status: 'review', reason: 'no_matching_invoice' });
+                    await new Promise(resolve => setTimeout(resolve, Math.max(0, issued + 1001 - Date.now())));
+                    const observed = Date.now();
+                    const first = await notify(reference, observed);
+                    assert.equal(first.status(), 200);
+                    assert.equal((await first.json()).payment.invoice_id, invoiceId);
+                    assert.equal((await notify(reference, observed)).status(), 200);
+                }
                 const command = [worker, String(shop.sellerId), invoiceId];
                 if (renewal || name === 'alpha') assert.equal(JSON.parse(runPhp(env, command, 3)).status, 'retry');
                 for (let attempt = 0; attempt < 2; attempt++) {

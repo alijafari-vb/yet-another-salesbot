@@ -47,7 +47,7 @@ final class CheckoutConversation
             $reply = self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId, $notificationChannel);
             [$text, $buttons] = $reply;
             if ($storefront !== null && isset($reply[2])) {
-                $buttons[] = [['text' => 'باز کردن همین سفارش', 'web_app' => [
+                $buttons[] = [['text' => !empty($channel['manualCardOnly']) && str_contains($text, 'در انتظار پرداخت') ? 'ارسال یا پیگیری رسید' : 'باز کردن همین سفارش', 'web_app' => [
                     'url' => $storefront . '&section=orders&invoice=' . $reply[2],
                 ]]];
             }
@@ -233,8 +233,15 @@ final class CheckoutConversation
             if (($channel['customerWallet'] ?? false) === true) {
                 array_unshift($rows, self::button('بررسی پرداخت از کیف پول', 'x', $id));
             }
-            if (isset($channel['paymentInstructions'])) {
-                $text .= "\n\n" . $channel['paymentInstructions'];
+            $instructions = \Faoxima\Orders\Checkout\SellerTransfer::instructions($pdo, $channel);
+            if ($instructions !== null) {
+                $receipt = !empty($channel['manualCardOnly'])
+                    ? \Faoxima\Orders\Checkout\SellerTransfer::status($pdo, $seller, $id) : null;
+                $text .= "\n\n" . match ($receipt) {
+                    'pending' => 'عکس رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.',
+                    'rejected' => 'رسید رد شد. عکس درست را در همین سفارش بفرستید. دوباره واریز نکنید.',
+                    default => $instructions,
+                };
             }
         } elseif ($status === 'delivered') {
             $text .= "\n" . 'سرویس تحویل شد.';
