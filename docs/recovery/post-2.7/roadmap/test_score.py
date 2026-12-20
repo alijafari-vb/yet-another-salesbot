@@ -106,3 +106,30 @@ class RoadmapTests(unittest.TestCase):
         self.assertEqual(self.packages(batches)[1][0]["status"], "ACCEPTED")
         self.versions[2]["proof"] = "stg01r2"
         self.assertRaises(ValueError, self.packages, batches)
+
+    def test_incomplete_cannot_be_ready(self):
+        self.versions[2]["status"] = "READY"
+        for c in self.checks:
+            if c["id"] == "A05.02":
+                c["state"] = "RECHECK"
+        self.assertRaises(ValueError, self.groups)
+
+    def test_12_frozen_rebase(self):
+        base = {r["id"]: int(r["earned_bp"]) for r in score.read("baseline", "id earned_bp")}
+        self.assertEqual((len(base), sum(base.values()), sum(v > 0 for v in base.values())), (217, 2951, 69))
+        for key in "A01.02 A04.01 A04.02 A04.03 A04.05 A05.02 A05.03 A05.04 A06.04 A10.02".split():
+            self.assertEqual(base[key], 0)
+
+    def test_package_gate_is_fingerprinted(self):
+        from unittest.mock import patch
+        original = score.read
+        def changed(name, columns):
+            rows = original(name, columns)
+            if name == 'batches':
+                rows[1]['gate'] += ' modified'
+            return rows
+        before = score.render(*self.data, self.weights)
+        with patch.object(score, 'read', changed):
+            after = score.render(*self.data, self.weights)
+        self.assertNotEqual(before[2], after[2])
+        self.assertEqual(before[1], after[1])
