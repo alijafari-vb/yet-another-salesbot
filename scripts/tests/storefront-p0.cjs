@@ -616,9 +616,13 @@ function miniAppUrl(origin, channel, proof) {
             await expect(webTab.locator('.seller-match')).toHaveText(requested.matchCode);
             if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
                 mask: [webTab.locator('.seller-match')], path: path.join(process.env.YASB_LINK_PROOF, 'link-' + name + '.png') });
-            const submitted = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php')
-                && response.request().postDataJSON().action === 'complete' && response.status() === 200
-                && response.json().then(body => body.obj.state === 'linked'));
+            // Keep the initiating request for the replay check without a stranded
+            // response waiter masking a prior UI failure during browser teardown.
+            let completed;
+            webTab.on('response', response => {
+                if (response.url().includes('/api/storefront-identity.php') && response.status() === 200
+                    && response.request().postDataJSON()?.action === 'complete') completed = response.request();
+            });
             if (index === 0) {
                 const expected = { challenge: requested.challenge };
                 assert.equal((await linkApi(context.request, name, 'redeem', expected)).status(), 409);
@@ -662,7 +666,7 @@ function miniAppUrl(origin, channel, proof) {
             }
             await webTab.bringToFront();
             await expect(webTab.getByText('تلگرام متصل است')).toBeVisible({ timeout: 12000 });
-            const completed = (await submitted).request();
+            assert.ok(completed, 'The same browser must complete the link automatically');
             redeemed[name] = completed.postDataJSON();
             assert.equal(redeemed[name].challenge, requested.challenge);
             assert.equal((await linkApi(context.request, name, 'complete', redeemed[name], {

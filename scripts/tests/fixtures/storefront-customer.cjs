@@ -65,6 +65,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(pass).toHaveAttribute('type', 'password');
         await capture('signup-' + width);
         const proof = async step => {
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), step);
             if (process.env.YASB_LINK_PROOF) await page.screenshot({ animations: 'disabled',
                 path: path.join(process.env.YASB_LINK_PROOF, step + '-' + width + '.png') });
         };
@@ -88,6 +89,11 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await click('ساخت حساب');
         await expect(page.locator('.home-action-grid')).toBeVisible();
         await click('حساب');
+        await click('تغییر رمز');
+        await page.locator('[data-reveal=replacement]').click();
+        await expect(page.locator('[name=replacement]')).toHaveAttribute('type', 'text');
+        await expect(page.locator('[name=password]')).toHaveAttribute('type', 'password');
+        await click('بازگشت');
         await click('کدهای بازیابی');
         await pass.fill(password);
         await click('ساخت کدهای بازیابی');
@@ -324,8 +330,10 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await user.fill('other_' + name);
         await pass.fill(randomUUID());
         await click('ساخت حساب');
-        if (shop.identityApp) await click('بعداً');
-        else await expect(page.locator('[data-connect]')).toHaveCount(0);
+        if (shop.identityApp) {
+            await click('بعداً');
+            await expect(page.locator('.telegram-offer')).toHaveCount(0);
+        } else await expect(page.locator('[data-connect]')).toHaveCount(0);
         await expect(page.locator('.empty')).toBeVisible();
         await expect(sibling.locator('.empty')).toBeVisible();
         await sibling.close();

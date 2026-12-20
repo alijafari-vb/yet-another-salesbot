@@ -146,22 +146,25 @@ function scheduleCheck(current, delay = 3500) {
             const result = await identityRequest('complete', { challenge: current.challenge });
             if (linkRequest !== current) return;
             if (result.state === 'linked') {
-                linkRequest = null;
-                if (content.querySelector('[data-pending-link]')) await account();
+                if (content.querySelector('[data-pending-link]') && !busy) {
+                    await account();
+                } else if (linkRequest === current) {
+                    linkRequest = null;
+                }
                 return;
             }
         } catch (error) {
             if (linkRequest !== current || !content.querySelector('[data-pending-link]')) return;
-            if (error.status === 401) return boot();
+            if (error.status === 401 || error.status === 403) return boot();
             if (error.status === 409) {
                 linkRequest = null;
-                await account().catch(() => identityCard('<button class="btn btn-ghost" data-section="account">بازگشت</button>'));
+                await account().catch(() => identityCard('<button type="button" class="btn btn-ghost" data-section="account">بازگشت</button>'));
                 if (!content.querySelector('[data-linked]')) signal('لینک منقضی شده یا اطلاعات تغییر کرده. دوباره وصل شوید.');
                 return;
             }
             if (Date.now() > current.stopAt) {
                 linkRequest = null;
-                identityCard('<button class="btn btn-ghost" data-section="account">بررسی اتصال</button>');
+                identityCard('<button type="button" class="btn btn-ghost" data-section="account">بررسی اتصال</button>');
                 signal('وضعیت اتصال مشخص نیست.');
                 return;
             }
@@ -185,13 +188,14 @@ function waitForTelegram(request) {
     if (target.origin !== 'https://t.me' || target.searchParams.get('start') !== 'seller_' + request.challenge) {
         throw new Error('Invalid bot link');
     }
+    select('account');
     history.replaceState(history.state, '', '#/account');
     linkRequest = { ...request, stopAt: Date.now() + 300000 };
     identityCard(`<div data-pending-link>
-        <p>کد را در ربات تطبیق دهید و تأیید کنید.</p>
+        <p>اگر کد یکسان است، در ربات تأیید کنید.</p>
         <bdi dir="ltr" class="seller-match">${escapeHtml(request.matchCode)}</bdi>
         <a class="btn btn-primary" href="${escapeHtml(target.href)}" rel="noopener noreferrer" target="_blank">${icon('send')} باز کردن تلگرام</a>
-        <button class="account-text" data-link-action="cancel">لغو</button></div>`);
+        <button type="button" class="account-text" data-link-action="cancel">لغو</button></div>`);
     scheduleCheck(linkRequest, request.state === 'pending' ? 100 : 2400);
     focusHeading();
     return target.href;
@@ -215,7 +219,7 @@ async function connectTelegram(password) {
         if (error.status === 428) {
             identityCard(`<form data-identity-form novalidate>
                 ${passwordField('password', 'رمز عبور', false)}
-                <button class="btn btn-primary" type="submit">اتصال به تلگرام</button>
+                <button type="submit" class="btn btn-primary">اتصال به تلگرام</button>
                 <button type="button" class="account-text" data-section="account">بازگشت</button></form>`);
             content.querySelector('input').focus();
         } else if (error.status === 401 && password !== undefined) {
@@ -241,7 +245,7 @@ async function identity() {
     }
     identityCard(`<p>فقط اگر کد را در حساب وب خودتان می‌بینید، تأیید کنید. سفارش‌ها، اشتراک‌ها و تیکت‌ها مشترک می‌شوند.</p>
         <bdi dir="ltr" class="seller-match">${escapeHtml(review.matchCode)}</bdi>
-        <button class="btn btn-primary" data-link-action="confirm">تأیید اتصال</button>`);
+        <button type="button" class="btn btn-primary" data-link-action="confirm">تأیید اتصال</button>`);
 }
 
 shell.addEventListener('submit', event => {
@@ -351,7 +355,7 @@ async function account() {
         ? accountRow('data-section="account"', 'refresh', 'بررسی دوبارهٔ اتصال')
         : linked
             ? `<div class="profile-connected" data-linked>${icon('checkCircle')}<span>${web ? 'تلگرام متصل است' : 'وب متصل است'}</span>
-                <button class="account-text" data-link-action="${web ? 'disconnect' : 'telegram-disconnect'}">قطع اتصال</button></div>`
+                <button type="button" class="account-text" data-link-action="${web ? 'disconnect' : 'telegram-disconnect'}">قطع اتصال</button></div>`
             : web ? accountRow('data-connect', 'send', 'اتصال به تلگرام', 'profile-telegram') : '';
     content.innerHTML = `<section class="profile-panel">
         <div class="profile-heading"><span class="profile-avatar" aria-hidden="true">${name ? escapeHtml(Array.from(name)[0].toUpperCase()) : icon('user')}</span>
@@ -472,10 +476,10 @@ function validateField(input, submit) {
     const { name, value } = input;
     let message = '';
     if (!value) {
-        if (submit) message = 'این بخش را پر کنید.';
+        if (submit) message = 'این فیلد ضروری است.';
     } else if (name === 'username') {
-        if (/[^A-Za-z0-9_]/.test(value)) message = 'فقط حروف انگلیسی، عدد انگلیسی و زیرخط.';
-        else if (value.length < 3 || value.length > 32) message = 'نام کاربری باید ۳ تا ۳۲ نویسه باشد.';
+        if (/[^A-Za-z0-9_]/.test(value)) message = 'فقط حروف و اعداد انگلیسی و _';
+        else if (value.length < 3 || value.length > 32) message = '۳ تا ۳۲ نویسه وارد کنید.';
     } else if (name === 'password' || name === 'replacement') {
         const length = Array.from(value).length;
         if (length < 6) message = 'حداقل ۶ نویسه وارد کنید.';
@@ -498,7 +502,9 @@ shell.addEventListener('input', event => {
     const input = event.target;
     if (!input.matches('.auth-field input')) return;
     signal();
-    if (input.getAttribute('aria-invalid') === 'true' || input.name === 'username' && /[^A-Za-z0-9_]/.test(input.value)) {
+    if (input.getAttribute('aria-invalid') === 'true'
+        || (input.name === 'username' && (/[^A-Za-z0-9_]/.test(input.value) || input.value.length > 32))
+        || (['password', 'replacement'].includes(input.name) && Array.from(input.value).length > 128)) {
         validateField(input, false);
     }
 });
@@ -563,11 +569,12 @@ shell.addEventListener('submit', async event => {
         }
         if (session === 'register' || session === 'migrate') {
             resetSession(true);
+            if (location.hash === '#/account') history.replaceState(history.state, '', location.pathname + location.search);
             await boot();
             if (identityEnabled && !nav.hidden && selected === 'home') {
                 content.insertAdjacentHTML('afterbegin', `<div class="telegram-offer card">
-                    <button class="account-text" data-connect>${icon('send')} اتصال به تلگرام</button>
-                    <button class="account-text" data-link-action="later">بعداً</button></div>`);
+                    <button type="button" class="account-text" data-connect>${icon('send')} اتصال به تلگرام</button>
+                    <button type="button" class="account-text" data-link-action="later">بعداً</button></div>`);
             }
             return;
         }
@@ -655,7 +662,7 @@ shell.addEventListener('click', async event => {
     const file = event.target.closest('a[data-file]');
     if (shortcut || file) event.preventDefault();
     const button = shortcut || file || event.target.closest('button');
-    if (!button || busy || button.type === 'submit') return;
+    if (!button || busy || (button.form && button.type === 'submit')) return;
     const route = shortcut?.getAttribute('href').slice(2);
     const section = route === 'buy' ? 'shop' : route || button.dataset.section;
     const { offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
@@ -764,7 +771,7 @@ async function boot() {
     pendingReview = null;
     brandHeader.hidden = true;
     nav.hidden = true;
-    content.innerHTML = '<p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p>';
+    content.innerHTML = '<p role="status" class="muted">در حال بارگذاری…</p>';
     signal();
     lock(true);
     try {
@@ -841,7 +848,6 @@ async function boot() {
             if (method.email) return loginForm();
             content.innerHTML = `<article class="card seller-order"><div class="card-body">
                 <h2>فروشگاه اشتراک</h2>
-                <p class="muted">برای خرید یا دیدن سفارش‌ها وارد حساب خود شوید.</p>
                 <button type="button" class="btn btn-primary" data-session="start">ورود به فروشگاه</button>
             </div></article>`;
             return;

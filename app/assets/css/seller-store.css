@@ -110,17 +110,19 @@
 
 /* Account controls inherit the store palette and work in both directions. */
 .seller-store .auth-card .card-body { padding: clamp(18px, 5vw, 28px); gap: 16px; }
-.auth-card h2 { font-size: 21px; }
+.seller-store .auth-card h2 { font-size: 21px; }
+.seller-store .home-shortcut-eyebrow, .seller-store .home-shortcut-description { display: none; }
 .auth-field { display: grid; min-width: 0; gap: 6px; }
 .auth-field label { font-size: 14px; font-weight: 600; }
 .auth-field .seller-link { min-height: 50px; margin: 0; font-size: 16px; background: var(--surface-2); padding-inline: 14px; }
-.secret-field { position: relative; }
-.secret-field input.seller-link { padding-left: 48px; }
+.secret-field { position: relative; min-width: 0; }
+.seller-store .auth-field input { min-width: 0; font-size: 16px; }
+.secret-field input.seller-link { padding-right: 50px; }
 .seller-store :is(.account-text, .secret-eye, .profile-row, .profile-points) {
     appearance: none; border: 0; cursor: pointer; color: inherit; background: transparent; font: inherit;
     min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0;
 }
-.seller-store .secret-eye { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); width: 44px; border-radius: 12px; color: var(--muted); }
+.seller-store .secret-eye { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 44px; border-radius: 12px; color: var(--muted); }
 .secret-eye svg { width: 22px; height: 22px; }
 .secret-eye[aria-pressed=false] .eye-slash { display: none; }
 .seller-store .account-text { font-size: 14px; font-weight: 600; color: var(--accent-ink); padding: 0 4px; }
@@ -153,7 +155,7 @@
 .seller-store .profile-points { border-radius: 18px; padding: 8px 18px; gap: 8px; }
 .profile-points span { font-size: 13px; }
 .seller-identity { max-width: 440px; margin-inline: auto; }
-.seller-identity [data-pending-link] { display: grid; gap: 12px; }
+.seller-identity [data-pending-link] { display: grid; gap: 12px; text-align: center; }
 .seller-identity h2 { display: flex; gap: 8px; align-items: center; }
 .seller-identity .seller-match { justify-self: center; margin-block: 6px; }
 .seller-store button:disabled { cursor: wait; }
