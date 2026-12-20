@@ -1,3 +1,4 @@
+import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
 import { homeShortcuts } from './home-shortcuts.js?v=1';
@@ -14,6 +15,23 @@ const telegram = window.Telegram?.WebApp;
 const web = shell.dataset.client === 'web';
 const identityEnabled = shell.hasAttribute('data-identity-enabled');
 let linkRequest = null;
+let sessionView = null;
+const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
+function resetSession(notify) {
+    linkRequest = pendingReview = offers = sessionView = null;
+    pendingReferences.clear();
+    try {
+        for (const key of Object.keys(sessionStorage)) {
+            if (key.startsWith('checkout.request.' + channel + '.web.')) sessionStorage.removeItem(key);
+        }
+    } catch (_) { /* storage may be blocked */ }
+    if (notify) changes?.postMessage('changed');
+}
+if (changes) changes.onmessage = () => {
+    resetSession(false);
+    shell.hidden = true;
+    location.reload();
+};
 const statusLabels = {
     awaiting_payment: 'در انتظار پرداخت',
     ready_for_delivery: 'پرداخت ثبت شد، در انتظار تحویل',
@@ -64,6 +82,7 @@ async function request(fields = {}, body) {
     const url = new URL(web ? '../api/storefront.php' : '../api/checkout-draft.php', location.href);
     url.search = new URLSearchParams({ channel, ...fields });
     const headers = { 'X-YASB-Checkout-Version': '1' };
+    if (web && sessionView) headers['X-Store-View'] = sessionView;
     if (body) headers['Content-Type'] = 'application/json';
     if (!web) headers['X-Telegram-Init-Data'] = telegram.initData;
     const response = await fetch(url, {
@@ -71,6 +90,7 @@ async function request(fields = {}, body) {
         body: body && JSON.stringify(body),
     });
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
+    if (web && fields.view === 'brand') sessionView = response.headers.get('X-Store-View');
     if (fields.attachmentId) {
         const name = response.headers.get('Content-Disposition')?.match(/ticket-attachment\.(png|jpg|webp|pdf)/)?.[0];
         if (!name) throw new Error('Invalid attachment response');
@@ -85,7 +105,7 @@ async function identityRequest(action, input = {}) {
     url.searchParams.set('channel', channel);
     const response = await fetch(url, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(sessionView ? { 'X-Store-View': sessionView } : {}) },
         body: JSON.stringify({ action, ...input, ...(!web ? { initData: telegram.initData } : {}) }),
     });
     if (!response.ok) throw Object.assign(new Error('Account link request unsuccessful'), { status: response.status });
@@ -221,27 +241,20 @@ function select(section) {
     }
 }
 
-function serviceRows(invoices) {
-    return invoices.map(item => `<button type="button" class="plan" data-invoice="${escapeHtml(item.invoiceId)}">
-        ${icon('globe')}<span class="plan-info"><span class="plan-title">اشتراک <bdi dir="ltr">#${escapeHtml(item.invoiceId.slice(-8))}</bdi></span>
-        <span class="muted">خرید ${new Date(item.issuedAt * 1000).toLocaleDateString('fa-IR')}</span></span>
-        <span>مشاهده ${icon('chevronLeft')}</span></button>`).join('');
-}
-
 async function services(home = false, after = '') {
     select(home ? 'home' : 'services');
-    const page = await request({ export: 'services', ...(after ? { after } : {}) }).catch(error => {
+    const page = await request({ view: 'subscriptions', ...(after ? { after } : {}) }).catch(error => {
         if (error.status === 401) throw error;
         return null;
     });
-    const rows = page && (home ? page.invoices.slice(0, 3) : page.invoices);
+    const rows = page && (home ? page.items.slice(0, 3) : page.items);
     content.innerHTML = `${home ? homeShortcuts(supportEnabled) : ''}
         <div class="section-header-row mt-md">
             <h2 class="section-title">${icon('box')} ${home ? 'اشتراک‌های اخیر' : 'اشتراک‌های من'}</h2>
             ${home ? '<button type="button" class="section-link" data-section="services">مشاهده همه</button>' : ''}
         </div>
-        <div class="seller-list mt-sm">${!page ? '<button type="button" class="btn btn-ghost" data-section="services">تلاش دوباره برای دریافت اشتراک‌ها</button>'
-            : rows.length ? serviceRows(rows) : '<div class="empty">' + icon('globe', 'class="ico ico-xl ico-muted"') + '<p>هنوز اشتراکی تحویل نگرفته‌اید.</p></div>'}
+        <div class="seller-list services-list mt-sm">${!page ? '<button type="button" class="btn btn-ghost" data-section="services">تلاش دوباره برای دریافت اشتراک‌ها</button>'
+            : rows.length ? rows.map(item => serviceCard(item, { storefront: true })).join('') : '<div class="empty">' + icon('globe', 'class="ico ico-xl ico-muted"') + '<p>هنوز اشتراکی تحویل نگرفته‌اید.</p></div>'}
         ${!home && page?.next ? `<button type="button" class="btn btn-ghost" data-services-after="${page.next}">اشتراک‌های قدیمی‌تر</button>` : ''}</div>`;
 }
 
@@ -327,7 +340,8 @@ function invoiceDetails(invoice, created = false) {
                 <li>اشتراک را به‌روز کنید، یک سرور را انتخاب کنید و اتصال را بزنید.</li></ol></details>` : ''}
             ${supportEnabled ? `<button type="button" class="btn btn-ghost" data-new-ticket="${escapeHtml(invoice.invoiceId)}">پشتیبانی این سفارش</button>` : ''}
             ${renewal ? `<button type="button" class="btn btn-ghost"
-                data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-days="${Number(renewal.durationDays)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
+                data-refresh-service="${escapeHtml(invoice.invoiceId)}">به‌روزرسانی مصرف و وضعیت</button>
+                <button type="button" class="btn btn-ghost" data-renew="${escapeHtml(invoice.invoiceId)}" data-renew-days="${Number(renewal.durationDays)}" data-renew-offer="${escapeHtml(renewal.offer)}" data-renew-price="${renewal.finalPrice}">
                 تمدید ${Number(renewal.durationDays).toLocaleString('fa-IR')} روزه · ${fmtPrice(renewal.finalPrice)}</button>` : ''}
             <button type="button" class="btn btn-ghost" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
         </div></article>`;
@@ -372,7 +386,10 @@ shell.addEventListener('submit', async event => {
     try {
         await request({ session }, values);
         if (session === 'send') loginForm(true);
-        else await boot();
+        else {
+            resetSession(true);
+            await boot();
+        }
     } catch (error) {
         signal(error.status === 401 ? 'کد معتبر نیست یا مهلت آن تمام شده است.'
             : error.status === 429 ? 'کمی صبر کنید و دوباره تلاش کنید.'
@@ -399,7 +416,7 @@ function review(plan, renewalOf = null) {
 
 const pendingReferences = new Map();
 function remember(offer, renewalOf) {
-    const user = telegram?.initDataUnsafe?.user?.id ?? 'web';
+    const user = web ? 'web.' + sessionView : telegram?.initDataUnsafe?.user?.id;
     const purchaseKey = `checkout.request.${channel}.${user}.${offer}`;
     const key = renewalOf ? `${purchaseKey}.${renewalOf}` : purchaseKey;
     let cached = pendingReferences.get(key);
@@ -470,9 +487,14 @@ shell.addEventListener('click', async event => {
         } else if (session) {
             linkRequest = null;
             await request({ session }, {});
+            resetSession(true);
             await boot();
         } else if (section === 'home') await services(true);
         else if (section === 'services' || button.dataset.servicesAfter) await services(false, button.dataset.servicesAfter);
+        else if (button.dataset.refreshService) {
+            await request({}, { refreshSubscription: button.dataset.refreshService });
+            await services();
+        }
         else if (button.dataset.pointsBefore !== undefined) await pointHistory(button.dataset.pointsBefore);
         else if (section === 'account') await account();
         else if (section === 'shop') await shop();
@@ -505,6 +527,8 @@ shell.addEventListener('click', async event => {
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
         } else if (web && error.status === 401 && !session) {
             await boot();
+        } else if (button.dataset.refreshService) {
+            signal('استعلام تازه ممکن نشد. در سرویس‌ها آخرین اطلاعات ثبت‌شده را ببینید.');
         } else if (ticketAction) {
             signal('دریافت اطلاعات پشتیبانی ممکن نشد. دوباره تلاش کنید.');
         } else if (error.status === 409 && (renew || (button.hasAttribute('data-confirm-offer') && pendingReview?.renewalOf))) {
@@ -584,6 +608,8 @@ async function boot() {
         }
     } catch (error) {
         if (web && error.status === 401) {
+            resetSession(false);
+            nav.hidden = true;
             const method = await request({ session: 'method' }, {}).catch(() => null);
             if (!method) {
                 content.innerHTML = '<h2>دریافت روش ورود ممکن نشد</h2>'

@@ -33,7 +33,7 @@ final class CheckoutGateway
             }
             $channel = $packet['channel'];
             $registration = CheckoutChannels::parse($channels)[$channel] ?? null;
-            if ($registration === null) {
+            if (!isset($registration['botToken'])) {
                 Response::notFound();
             }
             $data = $packet['data'];

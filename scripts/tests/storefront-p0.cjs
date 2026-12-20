@@ -125,6 +125,9 @@ function miniAppUrl(origin, channel, proof) {
         runPhp(env, [routeFile, 'setup']);
         if (process.env.YASB_WEB_CUSTOMER) {
             for (const shop of Object.values(shops)) shop.supportKey = token();
+            delete shops.beta.botToken;
+            delete shops.beta.identityApp;
+            shops.beta.webOnly = true;
             env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
             env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'mail.sock');
             runPhp(env, [routeFile, 'web-admin']);
@@ -193,6 +196,12 @@ function miniAppUrl(origin, channel, proof) {
             };
 
             await customerTest.newCustomer({ browser, origin, shops, key, settle, messages: inbox.messages,
+                setUsage: (name, invoice) => {
+                    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+                    state[name].accounts[invoice].used_traffic = 3221225472;
+                    fs.writeFileSync(statePath, JSON.stringify(state));
+                },
+                addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
             await bank.close();
             console.log('Customer UI passed: two isolated shops, email login, re-entry, invoice recovery, simulated Forapp and single delivery.');
@@ -638,6 +647,11 @@ function miniAppUrl(origin, channel, proof) {
             assert.equal(oldWebOrder.status(), 200);
             assert.equal((await oldWebOrder.json()).obj.renewalOffer, undefined);
             assert.equal((await api(name, `invoiceId=${tgOrder[other]}`)).status(), 404);
+            for (const fetchPage of [api, tgApi]) {
+                const services = (await (await fetchPage(name, 'view=subscriptions')).json()).obj.items;
+                const ids = services.map(item => item.invoice_id);
+                assert.ok(ids.includes(sales[index]) && ids.includes(tgOrder[name]) && !ids.includes(tgOrder[other]));
+            }
             const visible = (await (await api(name, 'export=invoices')).json()).obj.invoices.map(order => order.invoiceId);
             assert.ok(visible.includes(sales[index]) && visible.includes(tgOrder[name]) && !visible.includes(tgOrder[other]));
             await miniTabs[name].getByRole('button', { name: 'سفارش‌های من' }).click();

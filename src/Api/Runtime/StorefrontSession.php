@@ -108,6 +108,13 @@ final class StorefrontSession
             session_write_close();
             Response::unauthorized('A storefront browser session is required');
         }
+        // A tab rendering an earlier account must not act on a newly rotated cookie.
+        $view = hash('sha256', 'storefront-view:' . session_id());
+        if (isset($_SERVER['HTTP_X_STORE_VIEW']) && !hash_equals($view, $_SERVER['HTTP_X_STORE_VIEW'])) {
+            session_write_close();
+            Response::unauthorized('Storefront session changed');
+        }
+        header('X-Store-View: ' . $view);
         return $session['customer'];
     }
 

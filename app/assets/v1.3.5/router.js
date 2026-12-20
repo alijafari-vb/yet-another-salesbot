@@ -1,5 +1,5 @@
 import { home } from './pages/home.js?v=0.0.104';
-import { services as servicesPage } from './pages/services.js?v=0.0.58';
+import { services as servicesPage } from './pages/services.js?v=0.0.59';
 
 import { buy as buyPage } from './pages/buy.js?v=0.0.79';
 import { account as accountPage } from './pages/account.js?v=0.0.60';

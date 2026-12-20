@@ -8,9 +8,11 @@ use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
+use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
+use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerCredit;
@@ -59,6 +61,9 @@ final class CheckoutDraft
                 self::sendSellerExport($method, $connect, $channel);
                 return;
             }
+            if ($webCustomer === null && !isset($channel['botToken']) && ($_GET['tickets'] ?? null) !== 'seller') {
+                Response::notFound();
+            }
             header('X-YASB-Checkout-Version: 1');
             if (($_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] ?? '1') !== '1') {
                 Response::badRequest('Unsupported checkout contract version');
@@ -99,6 +104,17 @@ final class CheckoutDraft
             }
 
             if ($method === 'GET') {
+                if (($_GET['view'] ?? null) === 'subscriptions') {
+                    $after = $_GET['after'] ?? null;
+                    if (count($_GET) !== ($after === null ? 2 : 3)
+                        || ($after !== null && (!is_string($after) || !preg_match('/\A[1-9][0-9]{0,18}-[ip][a-f0-9]{32}\z/', $after)))) {
+                        Response::badRequest('Invalid subscription cursor');
+                    }
+                    $pdo = $connect();
+                    $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
+                    Response::ok(CheckoutSubscriptions::page($pdo, $sellerId, $customerId, $linked, $after));
+                    return;
+                }
                 if (($_GET['view'] ?? null) === 'loyalty-history') {
                     $before = $_GET['before'] ?? null;
                     if (count($_GET) !== ($before === null ? 2 : 3)
@@ -167,6 +183,18 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('refreshSubscription', $payload)) {
+                    $invoice = $payload['refreshSubscription'];
+                    if (count($payload) !== 1 || !is_string($invoice) || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) {
+                        Response::badRequest('A subscription reference is required');
+                    }
+                    $router = new CheckoutDeliveryRouter($connect(), getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true) ?: '');
+                    if (!$router->refresh($sellerId, $customerId, $invoice)) {
+                        Response::notFound();
+                    }
+                    Response::ok(['refreshed' => true]);
+                    return;
+                }
                 if (array_key_exists('draftId', $payload)) {
                     $draftId = $payload['draftId'];
                     if (count($payload) !== 1 || (!is_string($draftId) && !is_int($draftId))

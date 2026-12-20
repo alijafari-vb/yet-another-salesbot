@@ -27,7 +27,7 @@ async function mailbox(socket) {
     return { server, messages };
 }
 
-async function newCustomer({ browser, origin, messages, shops, key, snapshot, settle }) {
+async function newCustomer({ browser, origin, messages, shops, key, snapshot, settle, addImport, setUsage }) {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     await admin.route('**/*', route => {
         if (new URL(route.request().url()).origin !== origin) return route.abort();
@@ -189,6 +189,26 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         }
         await page.getByRole('link', { name: /اشتراک‌های من/ }).click();
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
+        const bought = page.locator('.service-preview[data-invoice]');
+        await expect(bought).toContainText('ربکا');
+        await expect(bought).toContainText('2 GB');
+        await expect(bought).toContainText('8 GB');
+        await expect(bought).not.toContainText('زمان نامشخص');
+        addImport(shop.sellerId, renewed.invoices[count].customer_id);
+        await page.getByRole('button', { name: 'سرویس‌ها' }).click();
+        const imported = page.locator('article.service-preview');
+        await expect(imported).toHaveCount(1);
+        await expect(imported).toContainText('اشتراک وارداتی');
+        await expect(imported).toContainText('وضعیت نامشخص');
+        await expect(imported).toContainText('زمان نامشخص');
+        await expect(imported).not.toContainText(/0 B|فعال/);
+        await expect(page.locator('[data-invoice]')).toHaveCount(1);
+        setUsage(name, invoice);
+        await bought.click();
+        await page.getByRole('button', { name: 'به‌روزرسانی مصرف و وضعیت' }).click();
+        await expect(bought).toContainText('3 GB');
+        await expect(bought).toContainText('7 GB');
+        await capture('services-' + width);
         await page.locator('[data-invoice]').click();
         await page.getByRole('button', { name: 'پشتیبانی این سفارش' }).click();
         await page.getByLabel('موضوع').fill('اتصال به سرویس ' + name);
@@ -243,6 +263,39 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         await expect(page.locator('[data-invoice="' + invoice + '"]')).toBeVisible();
         await expect(page.locator('[data-invoice="' + renewal + '"]')).toBeVisible();
         await capture('points-' + width);
+        assert.deepEqual(snapshot(), renewed);
+        const api = origin + '/api/storefront.php?channel=' + name;
+        const previous = await context.request.get(api + '&view=subscriptions');
+        assert.equal((await previous.json()).obj.items.length, 2);
+        const oldView = previous.headers()['x-store-view'];
+        assert.ok(oldView);
+        if (shop.webOnly) {
+            assert.equal((await context.request.get(origin + '/app/seller.php?channel=' + name)).status(), 404);
+            assert.equal((await context.request.get(origin + '/api/checkout-draft.php?channel=' + name + '&view=subscriptions')).status(), 404);
+            assert.equal(await page.evaluate(() => typeof window.Telegram), 'undefined');
+        }
+        const sibling = await context.newPage();
+        await sibling.goto(origin + '/' + name + '/');
+        await expect(sibling.locator('.service-preview')).toHaveCount(2);
+        await page.getByRole('button', { name: 'حساب', exact: true }).click();
+        await page.getByRole('button', { name: 'خروج' }).click();
+        await expect(sibling.getByLabel('ایمیل')).toBeVisible();
+        await expect(sibling.locator('.service-preview')).toHaveCount(0);
+        await email.fill('other@example.invalid');
+        await page.getByRole('button', { name: 'دریافت کد' }).click();
+        await expect(code).toBeVisible();
+        await code.fill([...messages.values()][0].code);
+        await verify.click();
+        await expect(page.locator('.empty')).toBeVisible();
+        await expect(sibling.locator('.empty')).toBeVisible();
+        await sibling.close();
+        await capture('switched-' + width);
+        assert.equal((await context.request.get(api + '&view=subscriptions', { headers: { 'X-Store-View': oldView } })).status(), 401);
+        assert.equal((await context.request.get(api + '&invoiceId=' + invoice)).status(), 404);
+        assert.equal((await context.request.post(api, { headers: { Origin: origin }, data: { refreshSubscription: invoice } })).status(), 404);
+        url.searchParams.set('channel', name);
+        assert.equal((await context.request.get(url.href)).status(), 404);
+        assert.deepEqual((await (await context.request.get(api + '&view=subscriptions')).json()).obj.items, []);
         assert.deepEqual(snapshot(), renewed);
 
 

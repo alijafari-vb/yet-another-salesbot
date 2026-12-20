@@ -164,6 +164,7 @@ async function setHostTheme(page, light) {
             const checkoutRoute = '**/api/checkout-draft.php?*';
             await page.route(checkoutRoute, failCatalog);
             await page.goto(launchUrl(origin + ordersLink.pathname + ordersLink.search, initData(config.botToken)));
+            await page.locator('#seller-content[aria-busy="false"]').waitFor();
             await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
             await expect(page.getByRole('button', { name: 'سفارش‌های من' })).toHaveAttribute('aria-pressed', 'true');
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
@@ -321,6 +322,11 @@ async function setHostTheme(page, light) {
             await expect(page.getByText('اتصال ' + name)).toBeVisible();
             await expect(page.locator('[data-thread]')).toHaveCount(1);
             await page.getByRole('button', { name: 'سرویس‌ها' }).click();
+            const subscription = page.locator('.service-preview[data-invoice]');
+            await expect(subscription).toContainText('ربکا');
+            await expect(subscription).toContainText('2 GB');
+            await expect(subscription).toContainText(index === 0 ? '8 GB' : '18 GB');
+            await capture(name + '-subscriptions');
             await page.locator('[data-invoice]').click();
             await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toBeVisible();
             if (index === 1) {

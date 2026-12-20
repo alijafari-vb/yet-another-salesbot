@@ -36,7 +36,7 @@ if ($path === '/api/v2/users' && $method === 'POST') {
         file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
         $respond(409, ['detail' => 'User username already exists']);
     }
-    $state[$seller]['accounts'][$name] = $service + ['id' => 1000 * $adminId + $state[$seller]['creates'], 'admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
+    $state[$seller]['accounts'][$name] = $service + ['used_traffic' => 2147483648, 'id' => 1000 * $adminId + $state[$seller]['creates'], 'admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
     $state[$seller]['readUnavailable'] = $seller === 'alpha';
     file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
     if ($seller === 'alpha') {

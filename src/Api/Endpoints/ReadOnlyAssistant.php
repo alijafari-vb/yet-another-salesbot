@@ -41,6 +41,9 @@ final class ReadOnlyAssistant
                     Response::unauthorized('Invalid seller report credential');
                 }
             } else {
+                if (!isset($channel['botToken'])) {
+                    Response::notFound();
+                }
                 $customer = self::customer($channel['botToken']);
             }
 

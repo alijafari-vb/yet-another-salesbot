@@ -119,6 +119,8 @@ final class InvoicesHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'name_product' => $row['name_product'],
                 'plan_label' => \Faoxima\Services\Subscriptions\PlanLabel::display($row),
                 'Status' => $row['Status'],
+                'source' => isset($row['panel_usage']) ? 'panel' : 'cache',
+                'observed_at' => $row['panel_observed_at'] ?? null,
                 'status' => ServiceSearch::listStatus($row, $now),
                 'panel_user_id' => $row['panel_user_id'] ?? ServiceSearch::cachedPanelUserId($row),
                 'has_queued_renewal' => isset($queuedOrders[(string) $row['id_invoice']]),

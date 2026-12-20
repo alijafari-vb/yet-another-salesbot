@@ -7,6 +7,19 @@ if (PHP_SAPI === 'cli') {
     require $root . '/src/bootstrap.php';
     $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable fixture database'),
         getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));
+    if ($argv[1] === 'import-service') {
+        $class = \Faoxima\Orders\Checkout\CheckoutSubscriptions::class;
+        $id = str_repeat('a', 32);
+        $class::import($db, (int) $argv[2], $argv[3], $id, [], null);
+        $class::import($db, (int) $argv[2], $argv[3], $id, [], null);
+        try {
+            $class::import($db, (int) $argv[2], 'another-customer', $id, ['status' => 'active'], time());
+        } catch (RuntimeException $error) {
+            if ($error->getMessage() === 'Subscription owner conflict') exit;
+            throw $error;
+        }
+        throw new RuntimeException('Imported subscription owner changed');
+    }
     if ($argv[1] === 'issued-at') {
         $query = $db->prepare('SELECT issued_at FROM checkout_seller_invoice WHERE id = UNHEX(?)');
         $query->execute([$argv[2]]);

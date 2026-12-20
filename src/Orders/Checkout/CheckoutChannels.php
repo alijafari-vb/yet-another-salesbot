@@ -20,16 +20,26 @@ final class CheckoutChannels
         $registeredKeys = [];
         $forappAccounts = [];
         foreach ($channels as $name => $channel) {
+            if (!is_array($channel)) {
+                throw new InvalidArgumentException('Invalid checkout channel registration');
+            }
             $sellerId = $channel['sellerId'] ?? null;
             $token = $channel['botToken'] ?? null;
             $offers = $channel['offers'] ?? null;
+            $webOnly = ($channel['webOnly'] ?? false) === true;
+            if ((array_key_exists('webOnly', $channel) && !is_bool($channel['webOnly']))
+                || ($webOnly && array_intersect(['botToken', 'identityApp', 'webhookSecret'], array_keys($channel)))) {
+                throw new InvalidArgumentException('A web-only storefront cannot register Telegram credentials');
+            }
             if (!is_string($name) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $name)
-                || !is_int($sellerId) || $sellerId <= 0 || !is_string($token)
+                || !is_int($sellerId) || $sellerId <= 0 || (!$webOnly && (!is_string($token)
                 || !preg_match('/\A([1-9][0-9]*):[A-Za-z0-9_-]+\z/', $token, $bot)
-                || isset($botIds[$bot[1]]) || !is_array($offers) || $offers === []) {
+                || isset($botIds[$bot[1]]))) || !is_array($offers) || $offers === []) {
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
-            $botIds[$bot[1]] = true;
+            if (!$webOnly) {
+                $botIds[$bot[1]] = true;
+            }
             if (array_key_exists('identityApp', $channel)
                 && (!is_string($channel['identityApp']) || !preg_match('/\A[A-Za-z][A-Za-z0-9_]{4,31}(?:\/[A-Za-z][A-Za-z0-9_]{2,31})?\z/', $channel['identityApp']))) {
                 throw new InvalidArgumentException('Invalid storefront identity app');

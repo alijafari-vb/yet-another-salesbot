@@ -53,6 +53,7 @@ final class CheckoutInvoices
             ) ENGINE=InnoDB',
             CheckoutDelivery::leaseDdl(),
             CheckoutDeliveryIntent::schema(),
+            CheckoutSubscriptions::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
                 invoice_id BINARY(16) PRIMARY KEY,
                 subscription_url VARBINARY(2048) NOT NULL,

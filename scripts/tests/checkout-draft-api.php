@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Support\StorefrontTickets;
+use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 
 $root = dirname(__DIR__, 2);
 $rebecca = defined('YASB_TEST_REBECCA_CHECKOUT');
@@ -32,6 +33,38 @@ $pdo->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
+(function (PDO $pdo): void {
+    $now = time();
+    $pdo->beginTransaction();
+    try {
+        $info = ['status' => 'active', 'used_traffic' => 3, 'data_limit' => 10, 'expire' => $now + 3600];
+        for ($i = 1; $i <= 27; ++$i) {
+            $id = sprintf('%032x', $i);
+            CheckoutSubscriptions::import($pdo, 901, 'buyer', $id, $info, $now);
+            CheckoutSubscriptions::import($pdo, 901, 'buyer', $id, ['status' => 'disabled'], $now - 1);
+            CheckoutSubscriptions::import($pdo, 902, 'buyer', $id, [], null);
+        }
+        $first = CheckoutSubscriptions::page($pdo, 901, 'buyer', null, null);
+        $next = CheckoutSubscriptions::page($pdo, 901, 'linked', 'buyer', $first['next']);
+        $items = array_merge($first['items'], $next['items']);
+        verifyDraftApi(count($first['items']) === 25 && $next['next'] === null
+            && count(array_unique(array_column($items, 'service_id'))) === 27, 'Stable service cursor');
+        foreach ($items as $item) {
+            verifyDraftApi($item['invoice_id'] === null && $item['status'] === 'active'
+                && $item['used_bytes'] === 3 && $item['remaining_bytes'] === 7 && $item['observed_at'] === $now,
+                'Older observation replaced current data or wrong seller');
+        }
+        $unknown = CheckoutSubscriptions::page($pdo, 902, 'buyer', null, null)['items'][0];
+        verifyDraftApi($unknown['observed_at'] === null && $unknown['used_bytes'] === null
+            && $unknown['status'] === '' && $unknown['remaining_bytes'] === null, 'Unknown service reported as active or zero');
+        verifyDraftApi(CheckoutSubscriptions::page($pdo, 901, 'other', null, $first['next'])['items'] === [],
+            'Foreign service cursor granted access');
+        verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 0,
+            'Import created a financial invoice');
+    } finally {
+        $pdo->rollBack();
+    }
+})($pdo);
 foreach (StorefrontTickets::schema() as $statement) {
     $pdo->exec($statement);
 }

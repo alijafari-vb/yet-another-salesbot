@@ -47,10 +47,44 @@ final class RebeccaCheckoutDelivery
         if (($plan['renewalEnabled'] ?? false) === true) {
             CheckoutDeliveryIntent::bindProvider($this->pdo, $username, self::providerUserId($config, $username, $adminId));
         }
+        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $username, $remote);
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
     }
 
     public function renew(int $sellerId, string $customerId, string $invoice, string $username, array $source, array $plan): string
+    {
+        [$config, $remote] = $this->readBound($sellerId, $customerId, $username, $source, $plan, true);
+        $panel = $config['panel'];
+        $expectedId = (int) $source['provider_user_id'];
+        $binding = $source['binding'];
+        $intent = CheckoutRenewals::intent($this->pdo, $invoice, $username, $remote['expire'], $plan['durationDays']);
+        $target = (int) $intent['target_expire'];
+        if ($remote['expire'] !== $target) {
+            if ($remote['expire'] !== (int) $intent['before_expire'] || $intent['write_started_at'] !== null) {
+                throw new CheckoutRenewalReview('The earlier renewal write requires reconciliation');
+            }
+            if (!CheckoutRenewals::claimWrite($this->pdo, $invoice)) {
+                throw new RuntimeException('Another worker owns the renewal write');
+            }
+            // Persist the attempt first. Never send another mutation if the first outcome is unknown.
+            self::request($config, 'PUT', '/api/v2/users/' . rawurlencode($username), ['expire' => $target]);
+            $remote = self::boundAccount($config, $username, $expectedId, $plan, $binding);
+            if ($remote['expire'] !== $target) {
+                throw new CheckoutRenewalReview('The renewal result does not match the recorded target');
+            }
+        }
+        $endpoint = $panel['url_panel'];
+        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $username, $remote);
+        return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
+    }
+
+    public function refresh(int $sellerId, string $customerId, string $username, array $source, array $plan): void
+    {
+        [, $remote] = $this->readBound($sellerId, $customerId, $username, $source, $plan, false);
+        CheckoutSubscriptions::observe($this->pdo, $sellerId, $customerId, $username, $remote);
+    }
+
+    private function readBound(int $sellerId, string $customerId, string $username, array $source, array $plan, bool $renewing): array
     {
         $adminId = $plan['rebeccaAdminId'];
         $panel = $this->panel($plan['panelCode'], $sellerId, $adminId);
@@ -63,28 +97,11 @@ final class RebeccaCheckoutDelivery
 
         self::assertAdmin($config, $adminId);
         $expectedId = (int) $source['provider_user_id'];
-        $remote = self::renewableAccount($config, $username, $expectedId, $plan, $binding);
-        $intent = CheckoutRenewals::intent($this->pdo, $invoice, $username, $remote['expire'], $plan['durationDays']);
-        $target = (int) $intent['target_expire'];
-        if ($remote['expire'] !== $target) {
-            if ($remote['expire'] !== (int) $intent['before_expire'] || $intent['write_started_at'] !== null) {
-                throw new CheckoutRenewalReview('The earlier renewal write requires reconciliation');
-            }
-            if (!CheckoutRenewals::claimWrite($this->pdo, $invoice)) {
-                throw new RuntimeException('Another worker owns the renewal write');
-            }
-            // Persist the attempt first. Never send another mutation if the first outcome is unknown.
-            self::request($config, 'PUT', '/api/v2/users/' . rawurlencode($username), ['expire' => $target]);
-            $remote = self::renewableAccount($config, $username, $expectedId, $plan, $binding);
-            if ($remote['expire'] !== $target) {
-                throw new CheckoutRenewalReview('The renewal result does not match the recorded target');
-            }
-        }
-        $endpoint = $panel['url_panel'];
-        return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
+        $remote = self::boundAccount($config, $username, $expectedId, $plan, $binding, $renewing);
+        return [$config, $remote];
     }
 
-    private static function renewableAccount(array $config, string $username, int $expectedId, array $plan, string $binding): array
+    private static function boundAccount(array $config, string $username, int $expectedId, array $plan, string $binding, bool $renewing = true): array
     {
         $read = self::request($config, 'GET', '/api/user/' . rawurlencode($username));
         if ($read['status'] === 404) {
@@ -97,7 +114,8 @@ final class RebeccaCheckoutDelivery
         $adminId = $plan['rebeccaAdminId'];
         if (($remote['username'] ?? null) !== $username || ($remote['admin_id'] ?? null) !== $adminId
             || ($remote['service_id'] ?? null) !== $plan['serviceId'] || ($remote['note'] ?? null) !== 'yasb-checkout:' . $binding
-            || !in_array($remote['status'] ?? null, ['active', 'expired'], true)
+            || !in_array($remote['status'] ?? null, $renewing ? ['active', 'expired']
+                : ['active', 'expired', 'limited', 'disabled', 'on_hold'], true)
             || !is_int($remote['expire'] ?? null) || $remote['expire'] <= 0
             || self::providerUserId($config, $username, $adminId) !== $expectedId) {
             throw new CheckoutRenewalReview('The purchased provider account could not be verified');

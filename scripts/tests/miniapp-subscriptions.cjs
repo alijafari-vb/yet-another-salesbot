@@ -11,11 +11,13 @@ const secret = 'https://panel.example.test/sub/test-key';
 const paymentFailureReason = '<strong>توضیح آزمایشی درگاه</strong>';
 const name = 'customer-with-a-long-username-1234567890';
 const subscription = { username: name, id_invoice: 'my-order', panel_user_id: '11', name_product: 'Stored plan', plan_label: 'دلخواه (10گ - 30ر)', Service_location: 'پنل اصلی',
+    source: 'panel', observed_at: 1780000000, used_bytes: 2147483648,
     Status: 'active', days_remaining: 4, remaining_bytes: 524288000, expires_at: 2000000000, has_queued_renewal: true };
 const expired = { ...subscription, username: 'expired-fixture', id_invoice: 'expired-order', Status: 'end_of_time', days_remaining: 0 };
 const foreign = { ...subscription, username: 'somebody-else', id_invoice: 'other-order' };
 const transferUser = 73421;
 const calls = [];
+let releaseHistory;
 const accessibility = accessibilitySuite('miniapp');
 const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -44,7 +46,7 @@ const server = createServer(async (request, response) => {
                 : data.status_filter === 'expired' ? [expired] : [subscription];
             payload = { items, page: 1, total: items.length, total_pages: 1, can_search_all: admin };
         } else if (action === 'transactions') {
-            await new Promise(resolve => setTimeout(resolve, 450));
+            await new Promise(resolve => { releaseHistory = resolve; });
             payload = { items: [], total: 0, page: 1 };
         } else if (action === 'wallet_transfer_quote') {
             payload = { min_amount: 1000, recipient_username: '@fixture-recipient' };
@@ -144,6 +146,14 @@ const server = createServer(async (request, response) => {
         assert.equal(await tabbar.locator('[aria-current="page"]').getAttribute('data-route'), '/services');
         const card = page.locator('.service-preview').first();
         await card.getByText(name).waitFor();
+        if (process.env.YASB_PRIMARY_PROOF) {
+            for (const width of [390, 1440]) {
+                await page.setViewportSize({ width, height: 1000 });
+                await page.screenshot({ animations: 'disabled', path: join(process.env.YASB_PRIMARY_PROOF, 'primary-' + width + '.png') });
+            }
+        }
+        assert.match(await card.innerText(), /2 GB/);
+        assert.match(await card.innerText(), /پنل سرویس/);
         assert.equal(await page.locator('#subscriptions-scope').isVisible(), false);
         assert.match(await card.innerText(), /شناسهٔ اشتراک\s*11/);
         await card.getByText('رزرو اشتراک').waitFor();
@@ -298,11 +308,14 @@ const server = createServer(async (request, response) => {
         assert.equal(await failure.locator('strong').count(), 0);
 
         const request = page.waitForRequest(req => req.url().includes('actions=transactions'));
+        const response = page.waitForResponse(res => res.url().includes('actions=transactions'));
         await page.evaluate(() => { location.hash = '#/history'; });
         await request;
         await page.evaluate(() => { location.hash = '#/tracking'; });
         await page.getByRole('heading', {name: 'صفحه پیدا نشد'}).waitFor();
-        await page.waitForResponse(res => res.url().includes('actions=transactions'));
+        assert.ok(releaseHistory);
+        releaseHistory();
+        await response;
         await page.getByRole('heading', {name: 'صفحه پیدا نشد'}).waitFor();
         assert.equal(await page.getByRole('heading', {name: 'خطا در بارگذاری صفحه'}).count(), 0);
         if (accessibility) {

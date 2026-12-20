@@ -22,6 +22,10 @@ $identityEnabled = $supportEnabled = $pointsEnabled = false;
 $publicBrand = null;
 try {
     $store = CheckoutChannels::parse($registration)[$channel] ?? [];
+    if (!$web && ($store['webOnly'] ?? false)) {
+        http_response_code(404);
+        exit;
+    }
     $identityEnabled = isset($store['identityApp']);
     $supportEnabled = isset($store['supportKey']);
     foreach ($store['offers'] ?? [] as $offer) {
@@ -48,7 +52,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/css/seller-store.css') ?>">
     <?php if (!$web): ?>
-    <script src="<?= $asset('js/telegram-web-app.js') ?>"></script>
+    <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
     <?php endif; ?>
     <script type="module" src="<?= $asset('assets/v1.3.5/seller-store.js') ?>"></script>
 </head>

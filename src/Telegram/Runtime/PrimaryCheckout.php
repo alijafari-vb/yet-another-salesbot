@@ -47,7 +47,7 @@ final class PrimaryCheckout
             return false;
         }
         $channel = CheckoutChannels::parse($config)[$name] ?? null;
-        if ($channel === null || !hash_equals($mainToken, $channel['botToken'])) {
+        if (!isset($channel['botToken']) || !hash_equals($mainToken, $channel['botToken'])) {
             return false;
         }
 

@@ -29,7 +29,7 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 try {
     [, $action, $name, $reference] = $argv;
     $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '');
-    if (!isset($channels[$name]) || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\z/', $reference)) {
+    if (!isset($channels[$name]['botToken']) || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\z/', $reference)) {
         throw new InvalidArgumentException('invalid_campaign_channel_or_reference');
     }
     $channel = $channels[$name];

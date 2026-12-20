@@ -81,6 +81,23 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         $this->deliverWithLink($sellerId, $customerId, $target, $idempotencyKey);
     }
 
+    public function refresh(int $seller, string $customer, string $invoice): bool
+    {
+        $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $invoice);
+        if ($source === null) {
+            return false;
+        }
+        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        $route = $this->routes[$seller][$target] ?? [];
+        $sold = json_decode($source['delivery_terms'] ?? 'null', true, 6, JSON_THROW_ON_ERROR);
+        if (($sold['driver'] ?? null) !== 'rebecca' || ($route['driver'] ?? null) !== 'rebecca'
+            || $route['panelCode'] !== $sold['panelCode'] || $route['rebeccaAdminId'] !== $sold['rebeccaAdminId']) {
+            return false;
+        }
+        $this->rebecca->refresh($seller, $customer, $invoice, $source, $sold);
+        return true;
+    }
+
     public function deliverWithLink(int $sellerId, string $customerId, string $target, string $idempotencyKey): string
     {
         if (!preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
