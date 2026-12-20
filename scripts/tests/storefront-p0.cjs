@@ -167,6 +167,11 @@ function miniAppUrl(origin, channel, proof) {
         fs.mkdirSync(path.dirname(worker), { recursive: true });
         fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
         fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
+        const setUsage = (name, invoice) => {
+            const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+            state[name].accounts[invoice].used_traffic = 3221225472;
+            fs.writeFileSync(statePath, JSON.stringify(state));
+        };
         if (process.env.YASB_WEB_CUSTOMER) {
             const bank = await browser.newContext({ ignoreHTTPSErrors: true });
             // Simulate only the bank/Forapp boundary. No payment API credentials enter the storefront.
@@ -202,11 +207,7 @@ function miniAppUrl(origin, channel, proof) {
             };
 
             await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
-                setUsage: (name, invoice) => {
-                    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
-                    state[name].accounts[invoice].used_traffic = 3221225472;
-                    fs.writeFileSync(statePath, JSON.stringify(state));
-                },
+                setUsage,
                 addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
             await bank.close();
@@ -779,6 +780,8 @@ function miniAppUrl(origin, channel, proof) {
             browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
             setAssetUnavailable: value => { unavailableAsset = value; },
         });
+        // Renewal must refresh the Telegram service to 3 GiB while web services stay at 2 GiB.
+        setUsage('alpha', tgOrder.alpha);
         await require('./fixtures/storefront-migration.cjs')({
             browser, origin, key, shop: shops.alpha, customer, tgApi, invoice: sales[0], telegramInvoice: tgOrder.alpha,
             provider: () => JSON.parse(fs.readFileSync(statePath, 'utf8')).alpha,

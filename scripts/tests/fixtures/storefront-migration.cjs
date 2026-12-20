@@ -146,6 +146,11 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal(funds.customers, 2);
         assert.equal(funds.payingCustomers, 2);
         assert.equal(separate.cohortSize, 2);
+        const { owner, expected, checkLedger } = require('./storefront-linked-orders.cjs');
+        const webOwner = () => owner(get);
+        const botOwner = () => owner(query => tgApi('alpha', query));
+        const originalWeb = await webOwner();
+        const originalBot = await botOwner();
         const afterUsage = fixture('financial-snapshot');
         assert.equal((await get(ticket)).status(), 404);
         assert.equal((await approve(await preview())).status(), 200);
@@ -184,6 +189,12 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal((await get(ticket)).status(), 404);
         assert.equal((await tgApi('alpha', ticket)).status(), 200);
         assert.equal(fixture('financial-snapshot'), ledger);
+        checkLedger(JSON.parse(afterUsage), JSON.parse(ledger), [webRenewal, botRenewal], 45000, 28000);
+        const accounts = provider().accounts;
+        const renewedWeb = expected(originalWeb, accounts, arriving, botRenewal, 7);
+        const renewedBot = expected(originalBot, accounts, telegramInvoice, webRenewal, 7);
+        assert.deepEqual(await webOwner(), renewedWeb);
+        assert.deepEqual(await botOwner(), renewedBot);
         const draft = (await (await web({ requestReference: randomUUID(), offer: 'standard' })).json()).obj;
         const withheld = fixture('financial-snapshot');
         assert.equal((await web({ draftId: draft.draftId })).status(), 503);
@@ -194,6 +205,9 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         await settle(fresh, 89000);
         assert.equal((await tgApi('alpha', 'invoiceId=' + fresh)).status(), 404);
         const final = fixture('financial-snapshot');
+        checkLedger(JSON.parse(withheld), JSON.parse(final), [fresh], 89000, 54000);
+        assert.deepEqual(await webOwner(), expected(renewedWeb, provider().accounts, fresh, fresh, 11));
+        assert.deepEqual(await botOwner(), renewedBot);
         await require('./storefront-recovery-pwa.cjs')({ browser, origin, credentials, invoice: fresh, device });
         assert.equal(fixture('financial-snapshot'), final);
         const rate = { username: 'limit_' + randomUUID().slice(0, 8), password: randomUUID() };
