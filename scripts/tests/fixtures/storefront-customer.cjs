@@ -14,6 +14,36 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await admin.setViewportSize({ width, height: 900 });
         if (process.env.YASB_WEB_PROOF) await admin.screenshot({ fullPage: true, path: path.join(process.env.YASB_WEB_PROOF, 'settings-' + width + '.png') });
     }
+    const registry = admin.locator('#seller-bots');
+    const bot = shops.alpha;
+    const botOwner = bot.registrationOwner;
+    const proof = async (text, sender, update, type = 'private') => {
+        const response = await admin.request.post(origin + '/api/seller-bot.php?channel=alpha', {
+            headers: { 'X-Telegram-Bot-Api-Secret-Token': bot.webhookSecret },
+            data: { update_id: update, message: { from: { id: sender }, chat: { id: sender, type }, text } },
+        });
+        assert.equal(response.status(), 200);
+    };
+    await expect(registry.locator('form')).toHaveCount(1);
+    assert(!(await admin.content()).includes(bot.botToken));
+    await registry.getByRole('button', { name: 'درخواست ثبت ربات' }).click();
+    const command = registry.getByLabel('دستور تأیید');
+    const first = await command.inputValue();
+    await registry.getByRole('button', { name: 'جایگزینی دستور' }).click();
+    await expect(command).not.toHaveValue(first);
+    const second = await command.inputValue();
+    assert.match(second, /^\/start bind_[a-f0-9]{32}$/);
+    await proof(first, botOwner, 7001);
+    await proof(second, botOwner + 1, 7002);
+    await proof(second, botOwner, 7003, 'group');
+    await admin.reload();
+    await expect(registry.getByRole('button', { name: 'درخواست ثبت ربات' })).toBeVisible();
+    await proof(second, botOwner, 7004);
+    await proof(second, botOwner, 7004);
+    await admin.reload();
+    await expect(registry.getByRole('status')).toHaveText('ثبت و تأیید شد');
+    await expect(command).toHaveCount(0);
+    console.log('Seller bot registry: owner confirmed, old challenge, wrong sender, group and replay handled.');
     const disabled = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=register',
         { headers: { Origin: origin }, data: { username: 'disabled', password: randomUUID() } });
     assert.equal(disabled.status(), 404);

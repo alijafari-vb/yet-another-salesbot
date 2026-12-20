@@ -40,6 +40,14 @@ final class CheckoutChannels
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
             // Orders, tickets and account mappings share the seller namespace.
+            if (array_key_exists('registrationOwner', $channel)
+                && ($webOnly || !isset($channel['webhookSecret'], $channel['brand'])
+                    || !is_int($channel['registrationOwner']) || $channel['registrationOwner'] < 1
+                    || $channel['registrationOwner'] > 9007199254740991
+                    || strlen($bot[1]) > 16 || (int) $bot[1] > 9007199254740991
+                    || $name === 'primary' || $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true))) {
+                throw new InvalidArgumentException('Invalid seller bot owner');
+            }
             $sellerIds[$sellerId] = true;
             if (!$webOnly) {
                 $botIds[$bot[1]] = true;

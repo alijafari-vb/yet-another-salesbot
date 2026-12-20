@@ -8,6 +8,7 @@ use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Api\Runtime\StorefrontLogin;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
+use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Orders\Checkout\SellerMembership;
 
 /**
@@ -66,7 +67,8 @@ final class ShopsettingsRequest
         &$showSaved,
         &$tableMissing,
         &$sellerReviews = null,
-        &$sellerMemberships = null
+        &$sellerMemberships = null,
+        &$botRegistrations = null
     ) {
         $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
         $query->bindValue(":username", $_SESSION["user"] ?? '', PDO::PARAM_STR);
@@ -109,6 +111,37 @@ final class ShopsettingsRequest
         $sellerMemberships = [];
         $memberSource = $reviewSource = null;
         $admin = (string) $adminRow['username'];
+        $botRegistrations = [];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['register_bot'])) {
+            $name = $_POST['register_bot'];
+            try {
+                if (!is_string($name) || !isset($channels[$name]) || count($_POST) !== 2) throw new \DomainException();
+                $command = SellerBotRegistry::issue($pdo, $name, $channels[$name], $admin);
+                $_SESSION['bot_command'] = [$name, $command, time() + 300];
+            } catch (\DomainException | \PDOException) {
+                $_SESSION['shop_save_error'] = 'ثبت انجام نشد. شناسهٔ ربات، فروشگاه و وضعیت ثبت را بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-bots', true, 303);
+            exit;
+        }
+        $pending = $_SESSION['bot_command'] ?? null;
+        unset($_SESSION['bot_command']);
+        foreach ($channels as $name => $config) {
+            if (!isset($config['registrationOwner'])) continue;
+            header('Cache-Control: private, no-store');
+            try {
+                $active = SellerBotRegistry::active($pdo, $name, $config);
+                $botRegistrations[$name] = [
+                    'name' => $config['brand']['name'], 'id' => strstr($config['botToken'], ':', true),
+                    'active' => $active, 'command' => !$active && $pending && $pending[0] === $name
+                        && $pending[2] > time() ? $pending[1] : null,
+                ];
+            } catch (\PDOException) {
+                $botRegistrations = [];
+                $_SESSION['shop_save_error'] = 'جدول ثبت ربات‌ها در دسترس نیست.';
+                break;
+            }
+        }
         if (SellerReview::authorized($admin)) {
             foreach ($channels as $channel => $config) {
                 $policy = SellerEnrollment::policy(getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '', $channel, $config['sellerId']);

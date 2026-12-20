@@ -30,6 +30,7 @@ if (\Faoxima\Admin\Web\Pages\ShopsettingsRequest::handle(
         showSaved: $showSaved,
         tableMissing: $tableMissing,
         sellerReviews: $sellerReviews,
+        botRegistrations: $botRegistrations,
         sellerMemberships: $sellerMemberships
     ) !== true) {
     unset($adminWebPage);
@@ -88,6 +89,30 @@ unset($adminWebPage);
                 </div>
             <?php endif; ?>
 
+            <?php if ($botRegistrations): ?>
+                <section id="seller-bots" class="card" aria-labelledby="seller-bot-title">
+                    <div class="card__head"><h2 class="card__title" id="seller-bot-title">ثبت ربات نماینده</h2></div>
+                    <?php foreach ($botRegistrations as $channel => $bot): ?>
+                        <form class="card__body" method="post" action="shopsettings.php" autocomplete="off">
+                            <input type="hidden" name="_csrf" value="<?= htmlspecialchars($_csrf, ENT_QUOTES) ?>">
+                            <h3><?= htmlspecialchars($bot['name'], ENT_QUOTES) ?> · <bdi><?= htmlspecialchars($channel) ?></bdi></h3>
+                            <p>شناسهٔ ربات <bdi><?= htmlspecialchars($bot['id']) ?></bdi></p>
+                            <?php if ($bot['active']): ?>
+                                <p role="status">ثبت و تأیید شد</p>
+                            <?php else: ?>
+                                <?php if ($bot['command']): ?>
+                                    <p>صاحب مجاز فروشگاه تا پنج دقیقه فرصت دارد این دستور را در گفت‌وگوی خصوصی همین ربات بفرستد. سپس وضعیت را بررسی کنید.</p>
+                                    <input dir="ltr" aria-label="دستور تأیید" readonly value="<?= htmlspecialchars($bot['command']) ?>" style="width:100%">
+                                    <a class="btn btn-outline" href="shopsettings.php#seller-bots">بررسی وضعیت</a>
+                                <?php endif; ?>
+                                <button type="submit" class="btn btn-primary" name="register_bot" value="<?= htmlspecialchars($channel) ?>">
+                                    <?= $bot['command'] ? 'جایگزینی دستور' : 'درخواست ثبت ربات' ?>
+                                </button>
+                            <?php endif; ?>
+                        </form>
+                    <?php endforeach; ?>
+                </section>
+            <?php endif; ?>
             <?php if (!$tableMissing): ?>
                 <form method="POST" action="shopsettings.php" autocomplete="off">
                 <input type="hidden" name="_csrf" value="<?php echo htmlspecialchars($_csrf, ENT_QUOTES, 'UTF-8'); ?>">

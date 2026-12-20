@@ -79,6 +79,13 @@ final class SellerBot
             $botId = strstr($channel['botToken'], ':', true);
             $updateId = $update['update_id'];
             $pdo = $connect();
+            if (isset($channel['registrationOwner'])) {
+                if ($callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $binding)) {
+                    SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $binding[1]);
+                    Response::ok();
+                }
+                if (!SellerBotRegistry::active($pdo, $name, $channel)) Response::ok();
+            }
             $claim = $pdo->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id, update_id, received_at) VALUES (?, ?, ?)');
             $claim->execute([$botId, $updateId, time()]);
             if ($claim->rowCount() !== 1) {

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\StorefrontDomain;
+use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Api\Runtime\SellerPublication;
@@ -73,6 +74,10 @@ final class CheckoutDraft
                 return;
             }
             if ($webCustomer === null && !isset($channel['botToken']) && ($_GET['tickets'] ?? null) !== 'seller') {
+                Response::notFound();
+            }
+            if ($webCustomer === null && isset($channel['registrationOwner']) && ($_GET['tickets'] ?? null) !== 'seller'
+                && !SellerBotRegistry::active($connect(), $name, $channel)) {
                 Response::notFound();
             }
             header('X-YASB-Checkout-Version: 1');

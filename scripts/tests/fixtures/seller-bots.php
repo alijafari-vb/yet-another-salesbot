@@ -58,6 +58,7 @@ if (PHP_SAPI === 'cli') {
         $db->exec('CREATE TABLE PaySetting (NamePay VARCHAR(100) PRIMARY KEY, ValuePay TEXT NOT NULL)');
         \Faoxima\Payments\Receipts\Settings::settingSet($db, 'sbv_api_key', getenv('YASB_LEGACY_FORAPP_KEY'));
         $db->exec(\Faoxima\Telegram\Runtime\SellerBot::schema());
+        $db->exec(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
         exit;
     }
     if ($argv[1] === 'identity-fixture') {

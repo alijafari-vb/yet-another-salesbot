@@ -131,6 +131,8 @@ function miniAppUrl(origin, channel, proof) {
         runPhp(env, [routeFile, 'setup']);
         if (process.env.YASB_WEB_CUSTOMER) {
             for (const shop of Object.values(shops)) shop.supportKey = token();
+            shops.alpha.registrationOwner = 710000010002;
+            shops.alpha.webhookSecret = token();
             shops.beta.platformSupportKey = token();
             delete shops.beta.botToken;
             delete shops.beta.identityApp;
