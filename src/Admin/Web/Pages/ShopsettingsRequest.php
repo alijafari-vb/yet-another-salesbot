@@ -17,6 +17,43 @@ use Faoxima\Orders\Checkout\SellerMembership;
  */
 final class ShopsettingsRequest
 {
+    public static function groups(array $channels): array
+    {
+        $SHOP_GROUPS = [
+            'capabilities' => [
+                'title' => 'قابلیت‌های فروشگاه',
+                'icon'  => 'package',
+                'fields' => [
+                    ['type' => 'toggle', 'name' => 'statusextra',        'label' => 'فعال‌سازی خرید حجم اضافه',          'on' => 'onextra',         'off' => 'offextra'],
+                    ['type' => 'toggle', 'name' => 'statustimeextra',    'label' => 'فعال‌سازی خرید زمان اضافه',         'on' => 'ontimeextraa',    'off' => 'offtimeextraa'],
+                    ['type' => 'toggle', 'name' => 'statusdirectpabuy',  'label' => 'پرداخت مستقیم (بدون شارژ کیف پول)','on' => 'ondirectbuy',     'off' => 'offdirectbuy'],
+                    ['type' => 'toggle', 'name' => 'statusdisorder',     'label' => 'حالت غیرفعال‌سازی فروش (Disorder)', 'on' => 'ondisorder',      'off' => 'offdisorder'],
+                    ['type' => 'toggle', 'name' => 'statuschangeservice','label' => 'اجازه‌ی تغییر سرویس',                'on' => 'onstatus',        'off' => 'offstatus'],
+                    ['type' => 'toggle', 'name' => 'statusshowprice',    'label' => 'نمایش قیمت روی محصولات',            'on' => 'onshowprice',     'off' => 'offshowprice'],
+                    ['type' => 'toggle', 'name' => 'configshow',         'label' => 'نمایش کانفیگ به کاربر',              'on' => 'onconfig',        'off' => 'offconfig'],
+                    ['type' => 'toggle', 'name' => 'backserviecstatus',  'label' => 'دکمه بازگشت در منوی سرویس',          'on' => 'on',              'off' => 'off'],
+                ],
+            ],
+
+        ];
+        foreach ($channels as $channel => $config) {
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontAccounts::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با نام کاربری و رمز برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
+            if (!getenv('YASB_WEB_LOGIN_SOCKET', true)) {
+                continue;
+            }
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontLogin::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با کد ایمیلی برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
+        }
+        return $SHOP_GROUPS;
+    }
+
     public static function handle(
         &$SHOP_GROUPS,
         &$_csrf,
@@ -60,25 +97,6 @@ final class ShopsettingsRequest
         } catch (\Throwable $e) {
             $tableMissing = true;
         }
-
-
-        $SHOP_GROUPS = [
-            'capabilities' => [
-                'title' => 'قابلیت‌های فروشگاه',
-                'icon'  => 'package',
-                'fields' => [
-                    ['type' => 'toggle', 'name' => 'statusextra',        'label' => 'فعال‌سازی خرید حجم اضافه',          'on' => 'onextra',         'off' => 'offextra'],
-                    ['type' => 'toggle', 'name' => 'statustimeextra',    'label' => 'فعال‌سازی خرید زمان اضافه',         'on' => 'ontimeextraa',    'off' => 'offtimeextraa'],
-                    ['type' => 'toggle', 'name' => 'statusdirectpabuy',  'label' => 'پرداخت مستقیم (بدون شارژ کیف پول)','on' => 'ondirectbuy',     'off' => 'offdirectbuy'],
-                    ['type' => 'toggle', 'name' => 'statusdisorder',     'label' => 'حالت غیرفعال‌سازی فروش (Disorder)', 'on' => 'ondisorder',      'off' => 'offdisorder'],
-                    ['type' => 'toggle', 'name' => 'statuschangeservice','label' => 'اجازه‌ی تغییر سرویس',                'on' => 'onstatus',        'off' => 'offstatus'],
-                    ['type' => 'toggle', 'name' => 'statusshowprice',    'label' => 'نمایش قیمت روی محصولات',            'on' => 'onshowprice',     'off' => 'offshowprice'],
-                    ['type' => 'toggle', 'name' => 'configshow',         'label' => 'نمایش کانفیگ به کاربر',              'on' => 'onconfig',        'off' => 'offconfig'],
-                    ['type' => 'toggle', 'name' => 'backserviecstatus',  'label' => 'دکمه بازگشت در منوی سرویس',          'on' => 'on',              'off' => 'off'],
-                ],
-            ],
-
-        ];
 
 
         try {
@@ -148,21 +166,7 @@ final class ShopsettingsRequest
         if ($reviewSource) {
             $sellerReviews = SellerReview::queue($pdo, $reviewSource);
         }
-        foreach ($channels as $channel => $config) {
-            $SHOP_GROUPS['capabilities']['fields'][] = [
-                'type' => 'toggle', 'name' => StorefrontAccounts::setting($channel, $config['sellerId']),
-                'label' => 'ورود وب با نام کاربری و رمز برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
-                'on' => 'on', 'off' => 'off',
-            ];
-            if (!getenv('YASB_WEB_LOGIN_SOCKET', true)) {
-                continue;
-            }
-            $SHOP_GROUPS['capabilities']['fields'][] = [
-                'type' => 'toggle', 'name' => StorefrontLogin::setting($channel, $config['sellerId']),
-                'label' => 'ورود وب با کد ایمیلی برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
-                'on' => 'on', 'off' => 'off',
-            ];
-        }
+        $SHOP_GROUPS = self::groups($channels);
         $shopRows = [];
         if (!$tableMissing) {
             try {

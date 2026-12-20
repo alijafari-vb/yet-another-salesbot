@@ -107,7 +107,7 @@ unset($adminWebPage);
                                     $cur = $shopRows[$key] ?? '';
                                     $idAttr = 'f_' . htmlspecialchars($key, ENT_QUOTES);
                                 ?>
-                                    <div class="setting-row">
+                                    <div class="setting-row" id="setting-<?= htmlspecialchars($key, ENT_QUOTES) ?>">
                                         <label for="<?php echo $idAttr; ?>" class="setting-row__label">
                                             <?php echo htmlspecialchars($f['label'], ENT_QUOTES, 'UTF-8'); ?>
                                         </label>

@@ -102,7 +102,7 @@ final class DashboardCharts
                 echo json_encode(['ok' => true, 'groups' => $groups], JSON_UNESCAPED_UNICODE);
                 exit;
             }
-            $navigation = PanelNavigation::search($admin, $installationOwner, $q);
+            $navigation = PanelNavigation::search($admin, $installationOwner, $q, $pdo);
             if ($navigation !== []) {
                 $groups[] = ['type' => 'navigation', 'label' => 'صفحه‌های پنل', 'icon' => Icons::icon('list'), 'items' => $navigation];
             }

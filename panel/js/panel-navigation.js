@@ -1,6 +1,20 @@
 (function () {
     'use strict';
 
+    function revealSetting() {
+        if (!location.hash.startsWith('#setting-')) return;
+        const row = document.getElementById(location.hash.slice(1));
+        if (!row) return;
+        for (let parent = row.parentElement; parent; parent = parent.parentElement) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+        }
+        row.tabIndex = -1;
+        row.focus({preventScroll: true});
+        row.scrollIntoView({block: 'center'});
+    }
+    window.addEventListener('hashchange', revealSetting);
+    window.addEventListener('load', revealSetting);
+
     const drawer = document.getElementById('panel-sidebar');
     const toggle = document.getElementById('panel-menu-toggle');
     if (!drawer || !toggle) return;
