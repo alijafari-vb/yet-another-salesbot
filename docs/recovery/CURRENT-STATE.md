@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 32.28% / 67.72% | 74/217`
+`YASB v1.1 | 32.71% / 67.29% | 75/217`
+
+**STG-04 · A01.02 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/a653513d4efe5fec2fefa305e1b7e238e5b4d26a) · [آزمون، تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/742c6b3d79e34d9b8a9084e67b269607df99f988/docs/recovery/evidence/seller-bot-registration/README.md). ثبت مرکزی کانال آماده از پنل و تأیید خصوصی حساب مجاز در Chromium با پیام مصنوعی و MariaDB ایزوله گذشت. پیش از نصب جدول seller_bot_registry و تنظیم registrationOwner را بررسی کنید. کانال قدیمی بدون این گزینه رفتار پیشین را دارد. کل +۰٫۴۳ واحد، مرحله ۱۵٫۹۱٪ و بستهٔ دوم ۶۲٫۰۲٪. نصب تازه صفر. بعد A01.03 ساخت از مسیر Managed Bots با تأیید مالک یا لغو. آزمون بیرونی تلگرام، A05.02 و پذیرش بسته بازند.
 
 **STG-03 · B07.03 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/af240bc0965b630df2d69f99e24b29c8fcbf9e8d) · [آزمون، تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/8d4e1925102f41c709b5951e8ba38a7ca88bbf88/docs/recovery/evidence/settings-search/README.md). جست‌وجوی عنوان و مترادف‌های ۱۶۱ مقصد، فیلتر نصب روی MariaDB و بازشدن مقصدهای موبایل و دسکتاپ در فرم ایزوله گذشت. افزایش فنی ۰٫۲۶ واحد، مرحله ۹۴٫۱۲٪ و بستهٔ دوم ۶۰٫۱۴٪. نصب تازه صفر. تنها مورد باز مرحله A05.02 با DNS و TLS واقعی روی دو دامنهٔ آزمایشی است. کار مستقل بعدی STG-04 / A01.02 ثبت مرکزی بات با اثبات اختیار و شناسهٔ یکتا است. آزمون بیرونی STG-02 و پذیرش بسته بازند.
 
