@@ -144,10 +144,12 @@ try {
         $channels['beta']['offers']['standard']['wholesalePrice'] = 1800;
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     }
-    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
+    if (in_array($fixtureMode, ['duplicate-seller', 'duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
         'report-as-payment', 'no-report-key', 'unbranded-channel', 'invalid-brand'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
-        if ($fixtureMode === 'duplicate-bot') {
+        if ($fixtureMode === 'duplicate-seller') {
+            $channels['beta']['sellerId'] = $channels['alpha']['sellerId'];
+        } elseif ($fixtureMode === 'duplicate-bot') {
             $channels['beta']['botToken'] = $channels['alpha']['botToken'];
         } elseif ($fixtureMode === 'shared-payment-key') {
             $channels['beta']['paymentSigningKey'] = $channels['alpha']['paymentSigningKey'];
@@ -221,6 +223,7 @@ try {
     $request('alpha', $alphaProof, 404, $quote, 'disabled');
     $request('alpha', $alphaProof, 403, $quote, 'plaintext');
     $request('alpha', $alphaProof, 503, $quote, 'duplicate-bot');
+    $request('alpha', $alphaProof, 503, $quote, 'duplicate-seller');
     verifyDraftApi($request('alpha&view=brand', $alphaProof, 200) === $alphaBrand
         && $request('beta&view=brand', $betaProof, 200) === $betaBrand,
         'Each bot should receive exactly its configured seller brand');

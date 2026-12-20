@@ -22,6 +22,9 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     }
     await admin.getByRole('button', { name: 'ذخیره' }).click();
     await expect(admin.locator('[name^="f_web_password_"]:checked')).toHaveCount(2);
+    const shared = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=start',
+        { headers: { Origin: origin, 'X-Fixture-Web-Login': 'alpha:' + key } });
+    assert.equal(shared.status(), 401);
     // Two independent PHP servers race for one platform name, without sharing a session lock.
     const register = (host, username) => admin.request.post(host + '/api/storefront.php?channel=alpha&session=register',
         { headers: { Origin: host }, data: { username, password: randomUUID() } });
@@ -281,6 +284,16 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         assert.equal((await post('login', { username, password: replacement }, other, device.request)).status(), 200);
         const otherApi = origin + '/api/storefront.php?channel=' + other;
         assert.equal((await device.request.get(otherApi + '&invoiceId=' + invoice)).status(), 404);
+        const before = snapshot();
+        const headers = { Origin: origin };
+        for (const data of [{ refreshSubscription: invoice },
+            { requestReference: 'foreign-renewal', offer: 'standard', renewalOf: invoice }]) {
+            assert.equal((await device.request.post(otherApi, { headers, data })).status(), 404);
+        }
+        assert.equal((await device.request.get(otherApi + '&invoiceId=' + renewal)).status(), 404);
+        assert.equal((await device.request.get(url.href)).status(), 404);
+        assert.deepEqual((await (await device.request.get(otherApi + '&view=subscriptions')).json()).obj.items, []);
+        assert.deepEqual(snapshot(), before);
         assert.equal((await remote('end-all', {})).status(), 200);
         assert.equal((await device.request.get(otherApi + '&view=subscriptions')).status(), 401);
         await device.close();

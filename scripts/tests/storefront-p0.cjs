@@ -135,6 +135,7 @@ function miniAppUrl(origin, channel, proof) {
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
             env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
+            env.YASB_INDIVIDUAL_GATEWAY = '0';
             delete env.YASB_WEB_LOGIN_SOCKET;
             runPhp(env, [routeFile, 'web-admin']);
             // Only the disposable panel copy uses a simulated administrator and a minimal shell.

@@ -106,7 +106,12 @@ final class StorefrontAccounts
             || !preg_match('/\A.{10,128}\z/us', $password)) {
             Response::badRequest('Invalid username or password format');
         }
-        self::limit($db, 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? ''), 60);
+        // Only a trusted proxy adapter may set this non-HTTP server parameter.
+        $client = $_SERVER['FAOXIMA_STOREFRONT_CLIENT_IP'] ?? '';
+        if (!is_string($client) || !filter_var($client, FILTER_VALIDATE_IP)) {
+            $client = $_SERVER['REMOTE_ADDR'] ?? '';
+        }
+        self::limit($db, 'ip:' . (filter_var($client, FILTER_VALIDATE_IP) ? inet_ntop(inet_pton($client)) : ''), 60);
         self::limit($db, $action . ':' . $login, 10);
         if ($action === 'register' || $action === 'migrate') {
             $id = bin2hex(random_bytes(16));

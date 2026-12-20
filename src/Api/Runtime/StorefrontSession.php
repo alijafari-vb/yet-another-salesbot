@@ -31,6 +31,10 @@ final class StorefrontSession
         if ($local && !StorefrontAccounts::enabled($connect(), $channel, $seller)) {
             Response::notFound();
         }
+        if ($action === 'start' && getenv('YASB_INDIVIDUAL_GATEWAY', true) !== '1'
+            && StorefrontAccounts::enabled($connect(), $channel, $seller)) {
+            Response::unauthorized('An individual login is required');
+        }
         if ($email || $action === 'method') {
             $enabled = StorefrontLogin::enabled($connect, $channel, $seller);
             if ($action === 'method') {
@@ -147,6 +151,9 @@ final class StorefrontSession
                 Response::unauthorized('Expired account session');
             }
             header('X-Store-Account: local');
+        } elseif (!isset($session['legacyUntil']) && StorefrontAccounts::enabled($connect(), $scope[2], $scope[3])) {
+            session_write_close();
+            Response::unauthorized('An individual login is required');
         } elseif (StorefrontAccounts::claimed($connect(), $scope[3], $session['customer'])) {
             session_write_close();
             Response::unauthorized('Account migrated');

@@ -16,6 +16,7 @@ final class CheckoutChannels
         if (!is_array($channels) || $channels === []) {
             throw new InvalidArgumentException('Checkout channels must be registered');
         }
+        $sellerIds = [];
         $botIds = [];
         $registeredKeys = [];
         $forappAccounts = [];
@@ -32,11 +33,14 @@ final class CheckoutChannels
                 throw new InvalidArgumentException('A web-only storefront cannot register Telegram credentials');
             }
             if (!is_string($name) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $name)
-                || !is_int($sellerId) || $sellerId <= 0 || (!$webOnly && (!is_string($token)
+                || !is_int($sellerId) || $sellerId <= 0 || isset($sellerIds[$sellerId])
+                || (!$webOnly && (!is_string($token)
                 || !preg_match('/\A([1-9][0-9]*):[A-Za-z0-9_-]+\z/', $token, $bot)
                 || isset($botIds[$bot[1]]))) || !is_array($offers) || $offers === []) {
                 throw new InvalidArgumentException('Invalid checkout channel registration');
             }
+            // Orders, tickets and account mappings share the seller namespace.
+            $sellerIds[$sellerId] = true;
             if (!$webOnly) {
                 $botIds[$bot[1]] = true;
             }
