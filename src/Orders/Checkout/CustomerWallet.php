@@ -71,20 +71,25 @@ final class CustomerWallet
         if (!preg_match('/\A[a-f0-9]{32}\z/', $invoice)) return 'not_found';
         return Store::tx($db, static function () use ($db, $seller, $customer, $invoice): string {
             // Lock in invoice -> wallet order, shared with refunds. The client never supplies the amount.
-            $lock = $db->prepare('SELECT d.final_price, p.payment_id FROM checkout_seller_invoice i
+            $lock = $db->prepare('SELECT d.final_price FROM checkout_seller_invoice i
                 JOIN checkout_draft d ON d.id=i.draft_id
-                LEFT JOIN checkout_seller_payment p ON p.invoice_id=i.id
                 WHERE i.id=UNHEX(?) AND d.tenant_id=? AND d.customer_id=? FOR UPDATE');
             $lock->execute([$invoice, $seller, $customer]);
             $row = $lock->fetch(PDO::FETCH_ASSOC);
             if (!$row) return 'not_found';
             $reference = 'wallet/' . $invoice;
-            if ($row['payment_id'] !== null) return $row['payment_id'] === $reference ? 'replayed' : 'conflict';
             $amount = (int) $row['final_price'];
             $funds = $db->prepare('SELECT balance_toman FROM checkout_customer_wallet
                 WHERE tenant_id=? AND customer_id=? FOR UPDATE');
             $funds->execute([$seller, $customer]);
-            if ($amount <= 0 || (int) $funds->fetchColumn() < $amount) return 'insufficient';
+            $balance = (int) $funds->fetchColumn();
+            // The invoice lock serializes payment writers. Locking a missing payment
+            // would also lock its index gap while another invoice waits on this wallet.
+            $existing = $db->prepare('SELECT payment_id FROM checkout_seller_payment WHERE invoice_id=UNHEX(?)');
+            $existing->execute([$invoice]);
+            $payment = $existing->fetchColumn();
+            if ($payment !== false) return $payment === $reference ? 'replayed' : 'conflict';
+            if ($amount <= 0 || $balance < $amount) return 'insufficient';
             $result = CheckoutInvoices::recordVerifiedPayment($db, $seller, $invoice, $reference, $amount);
             if ($result !== 'ready_for_delivery') return $result;
             self::post($db, $seller, $customer, 'purchase', $invoice, $invoice, -$amount);
