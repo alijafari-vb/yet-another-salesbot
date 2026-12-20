@@ -587,7 +587,7 @@ function miniAppUrl(origin, channel, proof) {
             });
         const webTabs = {};
         const miniTabs = {};
-        const linkedAt = {};
+        const redeemed = {};
         for (const [index, [name, shop]] of Object.entries(shops).entries()) {
             const other = name === 'alpha' ? 'beta' : 'alpha';
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 404);
@@ -634,7 +634,7 @@ function miniAppUrl(origin, channel, proof) {
                     }
                     await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
                     await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
-                    assert.equal((await linkApi(wrongBrowser.request, name, 'redeem', expected)).status(), 409);
+                    assert.equal((await linkApi(wrongBrowser.request, name, 'preview', expected)).status(), 409);
                 } finally {
                     await wrongBrowser.close();
                 }
@@ -650,10 +650,14 @@ function miniAppUrl(origin, channel, proof) {
             await expect(webTab.getByText('بررسی سوابق همین فروشگاه')).toBeVisible();
             if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
                 mask: [webTab.locator('#seller-content bdi')], path: path.join(process.env.YASB_LINK_PROOF, 'review-' + name + '.png') });
+            const submitted = webTab.waitForRequest(req => req.method() === 'POST'
+                && req.url().includes('/api/storefront-identity.php') && req.postDataJSON().action === 'redeem');
             await webTab.getByRole('button', { name: 'تأیید و تکمیل پیوند' }).click();
             await expect(webTab.getByText('به همین فروشگاه پیوند خورده است.')).toBeVisible();
-            linkedAt[name] = requested.challenge;
-            assert.equal((await linkApi(context.request, name, 'redeem', { challenge: requested.challenge })).status(), 409);
+            redeemed[name] = (await submitted).postDataJSON();
+            assert.equal(redeemed[name].challenge, requested.challenge);
+            assert.ok(redeemed[name].approved && redeemed[name].digest);
+            assert.equal((await linkApi(context.request, name, 'redeem', redeemed[name])).status(), 409);
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 200);
             const oldWebOrder = await tgApi(name, `invoiceId=${sales[index]}`);
             assert.equal(oldWebOrder.status(), 200);
@@ -671,6 +675,7 @@ function miniAppUrl(origin, channel, proof) {
         }
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);
         const competitor = await browser.newContext({ ignoreHTTPSErrors: true });
+        let pendingProof;
         try {
             const start = () => competitor.request.post(`${origin}/api/storefront.php?channel=alpha&session=start`, {
                 headers: { Origin: origin, 'X-Fixture-Web-Login': `alpha-other:${key}` }, data: {},
@@ -678,10 +683,11 @@ function miniAppUrl(origin, channel, proof) {
             assert.equal((await start()).status(), 200);
             const challenge = (await (await linkApi(competitor.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
             const startParam = new URL(challenge.telegramUrl).searchParams.get('start');
+            pendingProof = initData(shops.alpha.botToken, startParam);
             assert.equal((await linkApi(context.request, 'alpha', 'confirm', {
-                initData: initData(shops.alpha.botToken, startParam), approved: true,
-            })).status(), 200);
-            assert.equal((await linkApi(competitor.request, 'alpha', 'redeem', { challenge: challenge.challenge })).status(), 409);
+                initData: pendingProof, approved: true,
+            })).status(), 409);
+            assert.equal((await linkApi(competitor.request, 'alpha', 'preview', { challenge: challenge.challenge })).status(), 409);
             assert.equal((await api('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 200);
         } finally {
             await competitor.close();
@@ -699,11 +705,15 @@ function miniAppUrl(origin, channel, proof) {
             initData: initData(shops.alpha.botToken), approved: true,
         });
         assert.equal(tgDisconnect.status(), 200);
+        // The outstanding request in the other web session must not become eligible after unlink.
+        assert.equal((await linkApi(context.request, 'alpha', 'confirm', {
+            initData: pendingProof, approved: true,
+        })).status(), 409);
         assert.equal((await api('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 404);
         assert.equal((await api('alpha', `invoiceId=${sales[0]}`)).status(), 200);
         assert.equal((await tgApi('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 200);
         assert.equal((await api('beta', `invoiceId=${tgOrder.beta}`)).status(), 200);
-        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: linkedAt.alpha })).status(), 409);
+        assert.equal((await linkApi(context.request, 'alpha', 'redeem', redeemed.alpha)).status(), 409);
         const pending = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         runPhp(env, [routeFile, 'expire-identity']);
         const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('start'));
@@ -715,11 +725,15 @@ function miniAppUrl(origin, channel, proof) {
         const sessionLink = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         const sessionProof = initData(shops.alpha.botToken, new URL(sessionLink.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'confirm', { initData: sessionProof, approved: true })).status(), 200);
+        const approvedPreview = await linkApi(context.request, 'alpha', 'preview', { challenge: sessionLink.challenge });
+        assert.equal(approvedPreview.status(), 200);
+        const { digest } = (await approvedPreview.json()).obj;
+        assert.ok(digest);
         assert.equal((await api('alpha', 'session=end', { method: 'POST', headers: { Origin: origin }, data: {} })).status(), 200);
         assert.equal((await api('alpha', 'session=start', {
             method: 'POST', headers: { Origin: origin, 'X-Fixture-Web-Login': `alpha:${key}` }, data: {},
         })).status(), 200);
-        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: sessionLink.challenge })).status(), 409);
+        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: sessionLink.challenge, approved: true, digest })).status(), 409);
         assert.equal((await api('alpha', `invoiceId=${sales[0]}`)).status(), 200);
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);
         await Promise.all([...Object.values(webTabs), ...Object.values(miniTabs)].map(tab => tab.close()));

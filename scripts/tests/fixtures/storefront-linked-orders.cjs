@@ -22,8 +22,7 @@ module.exports = function linkedOrders({ device, endpoint, origin, shop, tgApi, 
         deliver(invoiceId);
         assert.equal((await (await pay()).json()).obj.status, 'delivered');
     };
-    const crm = async (report = 'funnel') => {
-        const until = Math.floor(Date.now() / 1000);
+    const crm = async (report = 'funnel', until = Math.floor(Date.now() / 1000)) => {
         const result = await device.request.get(origin + '/api/checkout-draft.php?channel=alpha&export=seller-' + report + '&from=1&until='
             + until + '&asOf=' + until, { headers: { Authorization: 'Bearer ' + shop.reportKey } });
         assert.equal(result.status(), 200);

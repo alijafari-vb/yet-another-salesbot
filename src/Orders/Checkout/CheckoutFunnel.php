@@ -14,12 +14,24 @@ final class CheckoutFunnel
     public const SOURCES = ['web', 'miniapp', 'telegram'];
 
     private const OBSERVATION = "WITH observation AS (SELECT CAST(? AS UNSIGNED) AS end_at),
-        identities AS (
+        identity_events AS (
+            SELECT a.telegram_customer, a.web_customer, a.recorded_at, a.id, a.operation
+            FROM checkout_identity_audit a CROSS JOIN observation o
+            WHERE a.tenant_id=? AND a.channel=? AND a.bot_id=? AND a.recorded_at < o.end_at
+            UNION ALL
+            SELECT l.telegram_customer, l.web_customer, l.linked_at, 0, 'link'
+            FROM checkout_identity_link l CROSS JOIN observation o
+            WHERE l.tenant_id=? AND l.channel=? AND l.bot_id=? AND l.linked_at < o.end_at
+        ), ranked_links AS (
+            SELECT telegram_customer, web_customer, operation,
+                ROW_NUMBER() OVER (PARTITION BY telegram_customer ORDER BY recorded_at DESC, id DESC) AS position_at_cutoff
+            FROM identity_events
+        ), identities AS (
             SELECT e.tenant_id, e.customer_id AS original_id, COALESCE(l.web_customer,e.customer_id) AS customer_id,
                 e.entered_at, e.source, CASE WHEN e.viewed_at < o.end_at THEN e.viewed_at END AS viewed_at
             FROM checkout_funnel_entry e CROSS JOIN observation o
-            LEFT JOIN checkout_identity_link l ON l.tenant_id=e.tenant_id AND l.telegram_customer=e.customer_id
-                AND l.channel=? AND l.bot_id=? AND l.linked_at<=o.end_at
+            LEFT JOIN ranked_links l ON l.telegram_customer=e.customer_id
+                AND l.position_at_cutoff=1 AND l.operation='link'
             WHERE e.tenant_id=? AND e.entered_at<o.end_at
         ), touches AS (
             SELECT customer_id, entered_at, source, MIN(viewed_at) OVER (PARTITION BY customer_id) AS viewed_at,
@@ -157,8 +169,10 @@ final class CheckoutFunnel
     {
         // Each report reads eligibility, verified checkout records and its aggregates in one snapshot.
         $statement = $pdo->prepare(self::OBSERVATION . "\n" . $sql);
-        // A current link affects attribution only. Raw customer keys still join each order exactly once.
-        $statement->execute([$asOf, $linkScope['channel'] ?? null, $linkScope['bot'] ?? null, $seller, $from, $until, $source, $source]);
+        // Resolve attribution at the exclusive cutoff, even after disconnect or relink.
+        // Active links also cover legacy pairs created before the audit log existed.
+        $scope = [$seller, $linkScope['channel'] ?? null, $linkScope['bot'] ?? null];
+        $statement->execute([$asOf, ...$scope, ...$scope, $seller, $from, $until, $source, $source]);
         return $statement;
     }
 }

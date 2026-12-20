@@ -126,7 +126,7 @@ final class StorefrontIdentityLink
             AND challenge_hash = UNHEX(?) AND telegram_customer IN (?, 0x30) AND expires_at > ?');
         $statement->execute([...$this->scope, hash('sha256', $challenge), $telegram, time()]);
         $confirmed = $statement->fetchColumn();
-        if ($confirmed === false) {
+        if ($confirmed === false || $this->linkedCustomer($telegram) !== null) {
             throw new DomainException('No valid link request');
         }
         return ['matchCode' => CustomerIdentityLink::matchCode($challenge), 'state' => (int) $confirmed === 1 ? 'approved' : 'pending'];
@@ -135,8 +135,10 @@ final class StorefrontIdentityLink
     public function confirm(string $telegram, string $challenge): void
     {
         $statement = $this->pdo->prepare('UPDATE checkout_identity_request SET confirmed = 1, telegram_customer = ? WHERE ' . self::SCOPE . '
-            AND challenge_hash = UNHEX(?) AND telegram_customer IN (?, 0x30) AND expires_at > ? AND confirmed = 0');
-        $statement->execute([$telegram, ...$this->scope, hash('sha256', $challenge), $telegram, time()]);
+            AND challenge_hash = UNHEX(?) AND telegram_customer IN (?, 0x30) AND expires_at > ? AND confirmed = 0
+            AND NOT EXISTS (SELECT 1 FROM checkout_identity_link WHERE ' . self::SCOPE . ' AND telegram_customer = ?)');
+        $statement->execute([$telegram, ...$this->scope, hash('sha256', $challenge), $telegram, time(),
+            ...$this->scope, $telegram]);
         if ($statement->rowCount() !== 1) {
             throw new DomainException('No valid link request');
         }
@@ -202,8 +204,26 @@ final class StorefrontIdentityLink
             $condition .= ' AND telegram_customer = ?';
             $scope[] = $telegram;
         }
-        Store::tx($this->pdo, static function (PDO $pdo) use ($condition, $scope): void {
-            $pdo->prepare('DELETE FROM checkout_identity_request' . $condition)->execute($scope);
+        Store::tx($this->pdo, function (PDO $pdo) use ($condition, $scope, $web): void {
+            $pair = $pdo->prepare('SELECT telegram_customer FROM checkout_identity_link' . $condition . ' FOR UPDATE');
+            $pair->execute($scope);
+            $linked = $pair->fetchColumn();
+            if ($linked === false) {
+                $pdo->prepare('DELETE FROM checkout_identity_request' . $condition)->execute($scope);
+                return;
+            }
+            // Retain the known start of a legacy link before removing its only active row.
+            $pdo->prepare('INSERT INTO checkout_identity_audit
+                (tenant_id,channel,bot_id,web_customer,telegram_customer,operation,recorded_at)
+                SELECT l.tenant_id,l.channel,l.bot_id,l.web_customer,l.telegram_customer,?,l.linked_at
+                FROM checkout_identity_link l LEFT JOIN checkout_identity_audit a
+                    ON a.tenant_id=l.tenant_id AND a.channel=l.channel AND a.bot_id=l.bot_id
+                    AND a.web_customer=l.web_customer AND a.telegram_customer=l.telegram_customer AND a.operation=?
+                WHERE l.tenant_id=? AND l.channel=? AND l.bot_id=? AND l.web_customer=? AND l.telegram_customer=?
+                    AND a.id IS NULL')->execute(['link', 'link', ...$this->scope, $web, $linked]);
+            // Invalidate consent for both sides, including a request in another browser.
+            $pdo->prepare('DELETE FROM checkout_identity_request WHERE ' . self::SCOPE . '
+                AND (web_customer=? OR telegram_customer=?)')->execute([...$this->scope, $web, $linked]);
             $pdo->prepare('INSERT INTO checkout_identity_audit
                 (tenant_id,channel,bot_id,web_customer,telegram_customer,operation,recorded_at)
                 SELECT tenant_id,channel,bot_id,web_customer,telegram_customer,?,? FROM checkout_identity_link'
