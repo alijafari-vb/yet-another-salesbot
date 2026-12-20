@@ -122,6 +122,8 @@ PHP);
         'offers' => $channels['primary']['offers']];
     $routes = [21 => ['standard' => ['driver' => 'rebecca', 'panelCode' => 'alpha', 'rebeccaAdminId' => 51,
         'serviceId' => 71, 'durationDays' => 30, 'dataLimitBytes' => 10737418240]]];
+    $routes[22] = ['standard' => ['driver' => 'rebecca', 'panelCode' => 'beta', 'rebeccaAdminId' => 52,
+        'serviceId' => 72, 'durationDays' => 30, 'dataLimitBytes' => 10737418240]];
     putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode($routes, JSON_THROW_ON_ERROR));
@@ -456,6 +458,32 @@ PHP);
                 'checkout_events' => $funnel['events'],
             ],
         ], JSON_THROW_ON_ERROR));
+    }
+    if ($upgrade === null) {
+        \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
+        $lastSeller = static function () use ($lab): array {
+            $calls = array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
+                file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES));
+            $calls = array_values(array_filter($calls, static fn ($row) => $row[0] === 'seller:sendmessage'));
+            return $calls[array_key_last($calls)][1];
+        };
+        $nativeSeller = static function (string $command) use ($id, $makeUpdate, $edgeUpdate): void {
+            $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
+        };
+        $nativeSeller('/shop');
+        $sellerCatalog = $lastSeller();
+        $nativeSeller($button(['reply_markup' => json_encode($sellerCatalog['reply_markup'], JSON_THROW_ON_ERROR)], 'q'));
+        $sellerQuote = $lastSeller();
+        $nativeSeller($button(['reply_markup' => json_encode($sellerQuote['reply_markup'], JSON_THROW_ON_ERROR)], 'p'));
+        $sellerInvoice = $invoice($lastSeller());
+        $notice = $pdo->prepare("SELECT channel, tenant_id, state, kind FROM checkout_gateway_notice WHERE invoice_id=UNHEX(?)");
+        $notice->execute([$sellerInvoice]);
+        $queued = $notice->fetchAll(PDO::FETCH_ASSOC);
+        check(count($queued) === 1 && $queued[0]['channel'] === 'seller' && (int) $queued[0]['tenant_id'] === 22
+            && $queued[0]['state'] === 'pending' && $queued[0]['kind'] === 'purchase',
+            'Seller native order through Worker must reserve a notice in its own channel');
+        check(\Faoxima\Telegram\Gateway\Notices::pending($pdo, 'seller', 22) === [],
+            'The notice must wait for actual fulfillment');
     }
     echo "Primary checkout parity passed: native Telegram webhook, Mini App, independent web, two buys, two renewals, four Forapp receipts, 164000 toman reconciled.\n";
 } catch (Throwable $error) {

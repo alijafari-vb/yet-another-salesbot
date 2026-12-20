@@ -83,7 +83,8 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action, $help ? $callbackId : null);
+                [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
+                    $help ? $callbackId : null, $gatewayUpdate !== null ? $name : null);
             } catch (Throwable $error) {
                 // No call to Telegram has started. Checkout retries reuse the same draft or invoice.
                 self::release($pdo, $botId, $updateId);
@@ -108,14 +109,15 @@ final class SellerBot
     }
 
     private static function reply(
-        PDO $pdo, array $channel, string $brand, string $link, int $chatId, int $updateId, ?array $action, ?string $helpId
+        PDO $pdo, array $channel, string $brand, string $link, int $chatId, int $updateId, ?array $action, ?string $helpId,
+        ?string $notificationChannel
     ): array {
         if ($helpId !== null) {
             return ['answerCallbackQuery', ['callback_query_id' => $helpId,
                 'text' => 'پلن‌ها و سفارش‌ها در همین گفت‌وگو و مینی‌اپ در دسترس‌اند.']];
         }
         if ($action !== null) {
-            [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId);
+            [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId, $notificationChannel);
         } else {
             $text = 'به ' . $brand . ' خوش آمدید.';
             $buttons = [

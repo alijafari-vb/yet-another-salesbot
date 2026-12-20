@@ -23,16 +23,16 @@ final class CheckoutConversation
             ? [$match[1], $match[2]] : null;
     }
 
-    public static function respond(PDO $pdo, array $channel, string $customer, array $action, int $updateId): array
+    public static function respond(PDO $pdo, array $channel, string $customer, array $action, int $updateId, ?string $notificationChannel = null): array
     {
         try {
-            return self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId);
+            return self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId, $notificationChannel);
         } catch (DomainException | SellerCreditConflict) {
             return ['در حال حاضر صدور این فاکتور ممکن نیست. از بخش سفارش‌ها وضعیت را بررسی کنید.', [self::orderListButton()]];
         }
     }
 
-    private static function reply(PDO $pdo, array $channel, string $customer, string $action, string $value, int $updateId): array
+    private static function reply(PDO $pdo, array $channel, string $customer, string $action, string $value, int $updateId, ?string $notificationChannel): array
     {
         $shop = $channel['sellerId'];
         $now = time();
@@ -66,7 +66,7 @@ final class CheckoutConversation
             case 'p':
                 $draft = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 if ($draft !== false) {
-                    $order = CheckoutInvoices::issue($pdo, $shop, $customer, $draft, $now);
+                    $order = CheckoutInvoices::issue($pdo, $shop, $customer, $draft, $now, $notificationChannel);
                 }
                 break;
             case 'o':
