@@ -2,6 +2,8 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Api\Runtime\SellerEnrollment;
+use Faoxima\Api\Runtime\SellerReview;
 use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Api\Runtime\StorefrontLogin;
 use Faoxima\Orders\Checkout\CheckoutChannels;
@@ -24,7 +26,8 @@ final class ShopsettingsRequest
         &$savedNum,
         &$shopRows,
         &$showSaved,
-        &$tableMissing
+        &$tableMissing,
+        &$sellerReviews = null
     ) {
         $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
         $query->bindValue(":username", $_SESSION["user"] ?? '', PDO::PARAM_STR);
@@ -41,7 +44,7 @@ final class ShopsettingsRequest
         $_csrf = $_SESSION['csrf_token'];
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $incoming = $_POST['_csrf'] ?? '';
-            if (!hash_equals($_SESSION['csrf_token'], $incoming)) {
+            if (!is_string($incoming) || !hash_equals($_SESSION['csrf_token'], $incoming)) {
                 http_response_code(403);
                 exit('درخواست نامعتبر — توکن CSRF اشتباه است');
             }
@@ -81,6 +84,41 @@ final class ShopsettingsRequest
         } catch (\InvalidArgumentException | \JsonException) {
             error_log('[shopsettings] Web login requires valid checkout channels');
             $channels = [];
+        }
+        $sellerReviews = [];
+        $reviewSource = null;
+        $admin = (string) $adminRow['username'];
+        if (SellerReview::authorized($admin)) {
+            foreach ($channels as $channel => $config) {
+                $policy = SellerEnrollment::policy(getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '', $channel, $config['sellerId']);
+                if (!empty($policy['manual'])) {
+                    $reviewSource = $policy['source'];
+                    break;
+                }
+            }
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['seller_review'])) {
+            if (!$reviewSource) {
+                http_response_code(403);
+                exit;
+            }
+            foreach (['seller_review', 'decision', 'reason'] as $field) {
+                if (!is_string($_POST[$field] ?? null)) {
+                    http_response_code(400);
+                    exit;
+                }
+            }
+            try {
+                SellerReview::decide($pdo, $reviewSource, $_POST['seller_review'], $_POST['decision'], $_POST['reason'], $admin);
+            } catch (\DomainException) {
+                $_SESSION['shop_save_error'] = 'درخواست تغییر کرده یا دلیل تصمیم معتبر نیست. صف را دوباره بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-reviews', true, 303);
+            exit;
+        }
+        if ($reviewSource) {
+            header('Cache-Control: private, no-store');
+            $sellerReviews = SellerReview::queue($pdo, $reviewSource);
         }
         foreach ($channels as $channel => $config) {
             $SHOP_GROUPS['capabilities']['fields'][] = [

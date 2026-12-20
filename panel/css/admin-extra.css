@@ -898,3 +898,21 @@
     white-space: nowrap;
     vertical-align: middle;
 }
+
+.seller-reviews { margin-block: var(--gap-section); }
+.seller-review-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: var(--space-4);
+}
+.seller-review-grid > form.card {
+    display: grid;
+    gap: var(--space-3);
+    margin: 0;
+    padding: var(--space-4);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.seller-review-grid textarea { width: 100%; margin-top: var(--space-2); resize: vertical; }
+.seller-review-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.seller-review-actions .btn { flex: 1 1 auto; min-height: 44px; }

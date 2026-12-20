@@ -8,7 +8,7 @@ use DomainException;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
-/** Free, automatically approved applications. A draft grants no live checkout or admin permissions. */
+/** A draft grants no live checkout or admin permissions. */
 final class SellerEnrollment
 {
     public static function schema(): array
@@ -31,16 +31,24 @@ final class SellerEnrollment
                 FOREIGN KEY (application_id) REFERENCES seller_shop_draft(application_id),
                 FOREIGN KEY (account_id) REFERENCES storefront_account(id)
             ) ENGINE=InnoDB",
+            ...SellerReview::schema(),
         ];
     }
 
     public static function policy(string $origin, string $channel, int $seller): ?array
     {
-        $config = json_decode(getenv('YASB_FREE_SELLER_AUTO', true) ?: '{}', true);
+        $manual = getenv('YASB_MANUAL_SELLER', true);
+        $config = json_decode($manual ?: (getenv('YASB_FREE_SELLER_AUTO', true) ?: '{}'), true);
         if (($config['origin'] ?? null) !== $origin || ($config['channel'] ?? null) !== $channel
             || ($config['seller'] ?? null) !== $seller || !is_int($config['wholesaleToman'] ?? null)
             || $config['wholesaleToman'] < 1 || $config['wholesaleToman'] > 1000000000) {
             return null;
+        }
+        if ($manual) {
+            $fee = $config['feeToman'] ?? null;
+            if (!is_int($fee) || $fee < 0 || $fee > 1000000000) return null;
+            return ['source' => $seller, 'terms' => 'manual-v1', 'sample' => $config['wholesaleToman'],
+                'manual' => true, 'fee' => $fee];
         }
         return ['source' => $seller, 'terms' => 'free-prepaid-v1', 'sample' => $config['wholesaleToman']];
     }
@@ -48,12 +56,14 @@ final class SellerEnrollment
     public static function handle(PDO $db, array $account, array $policy, string $action): void
     {
         $data = StorefrontAccounts::input(match ($action) {
-            'seller-apply' => ['password', 'terms', 'sample'],
+            'seller-apply' => empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee'],
+            'seller-withdraw' => ['reference'],
             'seller-save' => ['brand', 'revision'],
             default => [],
         });
         if ($action === 'seller-apply') {
-            if ($data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample']) {
+            if ((!empty($policy['manual']) && $data['fee'] !== (string) $policy['fee'])
+                || $data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample']) {
                 Response::fail(409, 'Review current terms');
             }
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
@@ -86,15 +96,13 @@ final class SellerEnrollment
                 WHERE a.account_id=UNHEX(?) FOR UPDATE');
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $review = SellerReview::customer($db, $owner, $policy, $action, $data);
+                if ($review !== null) return $review;
+            }
+            if ($action === 'seller-withdraw') throw new DomainException();
             if (!$row && $action === 'seller-apply') {
-                $id = bin2hex(random_bytes(16));
-                $db->prepare('INSERT INTO seller_application
-                    (id,account_id,source_id,terms_version,sample_toman,accepted_at)
-                    VALUES (UNHEX(?),UNHEX(?),?,?,?,UTC_TIMESTAMP(6))')
-                    ->execute([$id, $owner, $policy['source'], $policy['terms'], $policy['sample']]);
-                $db->prepare('INSERT INTO seller_shop_draft (application_id) VALUES (UNHEX(?))')->execute([$id]);
-                $db->prepare('INSERT INTO seller_draft_member (application_id,account_id) VALUES (UNHEX(?),UNHEX(?))')
-                    ->execute([$id, $owner]);
+                self::grant($db, bin2hex(random_bytes(16)), $owner, $policy['source'], $policy['terms'], $policy['sample']);
                 $query->execute([$owner]);
                 $row = $query->fetch(PDO::FETCH_ASSOC);
             }
@@ -119,5 +127,18 @@ final class SellerEnrollment
             return ['state' => 'draft', 'reference' => $row['reference'], 'acceptedAt' => $row['accepted_at'],
                 'brand' => $row['brand'], 'revision' => (string) $row['revision']];
         });
+    }
+
+    /** Called under the account lock in the same transaction as the decision. */
+    public static function grant(PDO $db, string $id, string $owner, int $source, string $terms, int $sample): void
+    {
+        if (!$db->inTransaction()) throw new DomainException();
+        $db->prepare('INSERT INTO seller_application
+            (id,account_id,source_id,terms_version,sample_toman,accepted_at)
+            VALUES (UNHEX(?),UNHEX(?),?,?,?,UTC_TIMESTAMP(6))')
+            ->execute([$id, $owner, $source, $terms, $sample]);
+        $db->prepare('INSERT INTO seller_shop_draft (application_id) VALUES (UNHEX(?))')->execute([$id]);
+        $db->prepare('INSERT INTO seller_draft_member (application_id,account_id) VALUES (UNHEX(?),UNHEX(?))')
+            ->execute([$id, $owner]);
     }
 }

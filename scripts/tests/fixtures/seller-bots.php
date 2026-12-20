@@ -26,6 +26,11 @@ if (PHP_SAPI === 'cli') {
         echo $query->fetchColumn();
         exit;
     }
+    if ($argv[1] === 'application-credit') {
+        $db->prepare('INSERT INTO seller_application_credit (account_id,source_id,balance_toman)
+            SELECT id,21,2500 FROM storefront_account WHERE login_key=?')->execute([$argv[2]]);
+        exit;
+    }
     if ($argv[1] === 'web-admin') {
         $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
         $db->exec("INSERT INTO admin VALUES ('fixture-admin')");

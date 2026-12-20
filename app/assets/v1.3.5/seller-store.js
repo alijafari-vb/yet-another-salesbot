@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=1';
+import { sellerEnrollment } from './seller-enrollment.js?v=2';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -506,7 +506,8 @@ async function account() {
             : shell.hasAttribute('data-points') ? '<p>امتیازها در دسترس نیست.</p>' : ''}
         ${reminder?.state === 'due' ? '<p role="status">یادآوری اتصال به تلگرام</p>' : ''}
         <div class="card profile-group">
-            ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من' : 'شروع فروشندگی') : ''}
+            ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من'
+                : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
             ${connectionRow}
             ${web && localAccount && connection?.state === 'unlinked'
                 ? '<p class="connection-note">با اتصال، سوابق مشترک می‌شوند و اجازهٔ ورود و بازیابی رمز همین فروشگاه را به تلگرام می‌دهید.</p>' : ''}

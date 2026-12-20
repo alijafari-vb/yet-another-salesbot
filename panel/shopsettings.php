@@ -28,7 +28,8 @@ if (\Faoxima\Admin\Web\Pages\ShopsettingsRequest::handle(
         savedNum: $savedNum,
         shopRows: $shopRows,
         showSaved: $showSaved,
-        tableMissing: $tableMissing
+        tableMissing: $tableMissing,
+        sellerReviews: $sellerReviews
     ) !== true) {
     unset($adminWebPage);
     return;
@@ -43,7 +44,7 @@ unset($adminWebPage);
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>قابلیت‌های فروشگاه | پنل فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
-    <link rel="stylesheet" href="css/admin-extra.css?v=flat41">
+    <link rel="stylesheet" href="css/admin-extra.css?v=flat42">
     <script src="js/theme.js?v=contrast1" defer>
 
 </script>
@@ -142,6 +143,33 @@ unset($adminWebPage);
                 </form>
             <?php endif; ?>
 
+            <?php if (!empty($sellerReviews)):
+                $reviewText = static fn ($value) => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            ?>
+                <section id="seller-reviews" class="seller-reviews" aria-labelledby="seller-review-title">
+                    <h2 class="card__title" id="seller-review-title">درخواست‌های فروشندگی</h2>
+                    <p>دلیل تصمیم برای متقاضی نمایش داده می‌شود. در صورت رد درخواست، کل هزینه به اعتبار درخواست او برمی‌گردد.</p>
+                    <div class="seller-review-grid">
+                        <?php foreach ($sellerReviews as $review): ?>
+                            <form method="post" class="card" action="shopsettings.php" autocomplete="off">
+                                <input type="hidden" name="_csrf" value="<?= $reviewText($_csrf) ?>">
+                                <input type="hidden" name="seller_review" value="<?= $reviewText($review['reference']) ?>">
+                                <strong><bdi><?= $reviewText($review['username']) ?></bdi></strong>
+                                <span>زمان ثبت به وقت جهانی · <bdi dir="ltr"><?= $reviewText($review['submittedAt']) ?></bdi></span>
+                                <span>کد پیگیری · <bdi dir="ltr"><?= $reviewText($review['reference']) ?></bdi></span>
+                                <span>هزینهٔ درخواست · <?= number_format((int) $review['fee']) ?> تومان</span>
+                                <label>دلیل تصمیم
+                                    <textarea name="reason" required rows="2" maxlength="180"></textarea>
+                                </label>
+                                <div class="seller-review-actions">
+                                    <button class="btn btn-primary" type="submit" name="decision" value="approve">تأیید درخواست</button>
+                                    <button class="btn btn-outline" type="submit" name="decision" value="reject">رد درخواست</button>
+                                </div>
+                            </form>
+                        <?php endforeach; ?>
+                    </div>
+                </section>
+            <?php endif; ?>
         </div>
     </section>
 </section>

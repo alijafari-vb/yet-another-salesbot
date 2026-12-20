@@ -148,6 +148,7 @@ function miniAppUrl(origin, channel, proof) {
             assert.match(applications[0].stdout, /^[A-F0-9]{32}$/);
             assert.equal(applications[0].stdout, applications[1].stdout);
             runPhp(env, [enrollment, 'verify', owner]);
+            await require('./fixtures/seller-review.cjs')(php, root, env);
             console.log('Seller application: same reference, one membership, one draft, stale writes and revoked access rejected.');
             // Only the disposable panel copy uses a simulated administrator and a minimal shell.
             fs.writeFileSync(path.join(root, 'config.php'), `<?php
@@ -164,6 +165,10 @@ function miniAppUrl(origin, channel, proof) {
         upstreams.set(new URL(origin).host, app.url);
         const alternateEnv = { ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin };
         if (process.env.YASB_WEB_CUSTOMER) {
+            delete alternateEnv.YASB_FREE_SELLER_AUTO;
+            alternateEnv.YASB_MANUAL_SELLER = JSON.stringify({ origin: alternateOrigin, channel: 'alpha', seller: 21,
+                wholesaleToman: 54000, feeToman: 1200 });
+            alternateEnv.YASB_SELLER_REVIEWERS = JSON.stringify(['fixture-admin']);
             // The router writes config.php and copies the endpoint on every request.
             // Race the same unique key in SQL, never truncate another PHP worker's files.
             alternateEnv.YASB_SELLER_FIXTURE_PATH = fs.mkdtempSync(path.join(lab, 'alternate-'));
@@ -223,6 +228,8 @@ function miniAppUrl(origin, channel, proof) {
                 if (renewal) assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].renewals, 1);
             };
 
+            await require('./fixtures/seller-review-ui.cjs')({ browser, origin: alternateOrigin, key,
+                fund: username => runPhp(env, [routeFile, 'application-credit', username]) });
             await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
                 setUsage,
                 addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
