@@ -353,8 +353,7 @@ final class CheckoutDraft
 
     private static function sendSellerExport(string $method, callable $connect, array $channel, string $name): void
     {
-        $key = $channel['reportKey'] ?? null;
-        if ($key === null) {
+        if (!isset($channel['reportKey']) && empty($channel['collaboratorReportKeys'])) {
             Response::notFound();
         }
         if ($method !== 'GET') {
@@ -362,7 +361,7 @@ final class CheckoutDraft
             Response::methodNotAllowed('GET');
         }
         $proof = Auth::extractBearerToken();
-        if ($proof === null || !hash_equals($key, $proof)) {
+        if (!CheckoutChannels::acceptsReportKey($channel, $proof)) {
             Response::unauthorized('Invalid seller report credential');
         }
         if (in_array($_GET['export'], ['seller-funnel', 'seller-cohorts'], true)) {

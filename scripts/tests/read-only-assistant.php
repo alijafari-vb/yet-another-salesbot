@@ -82,6 +82,8 @@ foreach (['alpha' => [21, 1000], 'beta' => [22, 3000]] as $name => [$seller, $am
         'reportKey' => bin2hex(random_bytes(32)), 'offers' => ['standard' => ['target' => 'fixture', 'finalPrice' => $amount]]];
     $invoices[$name] = assistantFixtureInvoice($pdo, $seller, $customer, $amount, 'same-reference', $now);
 }
+$collaboratorKey = bin2hex(random_bytes(32));
+$channels['alpha']['collaboratorReportKeys'] = ['analyst' => $collaboratorKey];
 $expired = assistantFixtureInvoice($pdo, 21, $customer, 750, 'expired-fixture', $now - 700);
 $otherCustomerInvoice = assistantFixtureInvoice($pdo, 21, $other, 2250, 'other-customer-fixture', $now);
 SellerCredit::configure($pdo, 21, 11000, false);
@@ -126,6 +128,10 @@ GATEWAY);
     assistantCheck(isset($address[1]), 'Assistant fixture did not start');
     $ask = static fn ($channel, $actor, $headers, $invoice) => assistantRequest($address[1], $channel, $actor, $headers,
         ['question' => 'وضعیت و مبلغ فاکتور ' . $invoice . '؟']);
+    [$collaboratorStatus, $collaboratorAnswer] = $ask('alpha', 'seller',
+        ['Authorization: Bearer ' . $collaboratorKey], $invoices['alpha']);
+    assistantCheck($collaboratorStatus === 200 && $collaboratorAnswer['status'] === 'answered',
+        'Registered report collaborator could not read the assigned store invoice');
     $evidence = [];
     foreach (['customer' => $customerHeaders, 'seller' => $sellerHeaders] as $actor => $headers) {
         foreach (['alpha' => ['beta', '۱٬۰۰۰'], 'beta' => ['alpha', '۳٬۰۰۰']] as $name => [$otherSeller, $amount]) {

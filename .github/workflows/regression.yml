@@ -277,6 +277,7 @@ jobs:
           FAOXIMA_TEST_DB_PASSWORD: ci-local-password
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_read_only_assistant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/collaborator-report-keys.php
           php scripts/tests/read-only-assistant.php > "$RUNNER_TEMP/yasb-read-only-assistant.json"
       - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
         env:

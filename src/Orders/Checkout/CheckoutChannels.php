@@ -56,10 +56,18 @@ final class CheckoutChannels
             foreach (['paymentSigningKey', 'reportKey', 'supportKey', 'platformSupportKey', 'webhookSecret', 'forappKey'] as $keyName) {
                 if (array_key_exists($keyName, $channel)) {
                     $key = $channel[$keyName];
-                    if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
-                        throw new InvalidArgumentException('Invalid or shared checkout credential');
+                    self::registerKey($registeredKeys, $key);
+                }
+            }
+            if (array_key_exists('collaboratorReportKeys', $channel)) {
+                if (!is_array($channel['collaboratorReportKeys'])) {
+                    throw new InvalidArgumentException('Invalid report collaborators');
+                }
+                foreach ($channel['collaboratorReportKeys'] as $collaborator => $key) {
+                    if (!is_string($collaborator) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $collaborator)) {
+                        throw new InvalidArgumentException('Invalid report collaborator');
                     }
-                    $registeredKeys[$key] = true;
+                    self::registerKey($registeredKeys, $key);
                 }
             }
             if (array_key_exists('forappAccount', $channel) || array_key_exists('forappKey', $channel)) {
@@ -104,6 +112,30 @@ final class CheckoutChannels
             }
         }
         return $channels;
+    }
+
+    private static function registerKey(array &$registeredKeys, mixed $key): void
+    {
+        if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {
+            throw new InvalidArgumentException('Invalid or shared checkout credential');
+        }
+        $registeredKeys[$key] = true;
+    }
+
+    public static function acceptsReportKey(array $channel, ?string $proof): bool
+    {
+        if ($proof === null) {
+            return false;
+        }
+        if (isset($channel['reportKey']) && hash_equals($channel['reportKey'], $proof)) {
+            return true;
+        }
+        foreach ($channel['collaboratorReportKeys'] ?? [] as $key) {
+            if (hash_equals($key, $proof)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static function brand(array $channel): ?array
