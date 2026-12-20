@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/bootstrap.php';
 
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\StorefrontAssets;
 use Faoxima\Api\Runtime\SellerPublication;
 use Faoxima\Orders\Checkout\CheckoutChannels;
@@ -43,6 +44,10 @@ try {
             exit;
         }
     }
+    if ($web && !StorefrontDomain::allows($channel, $store['sellerId'] ?? 0)) {
+        http_response_code(404);
+        exit;
+    }
     if (!$web && ($store['webOnly'] ?? false)) {
         http_response_code(404);
         exit;
@@ -54,7 +59,7 @@ try {
     }
     if ($web) $publicBrand = CheckoutChannels::brand($store);
 } catch (InvalidArgumentException | JsonException) {
-    if ($short) {
+    if ($short || ($web && getenv('YASB_DOMAIN_REGISTRY', true) !== false)) {
         http_response_code(404);
         exit;
     }

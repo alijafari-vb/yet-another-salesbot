@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Endpoints;
 
 use DomainException;
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\CustomerIdentityLink;
 use Faoxima\Api\Runtime\Response;
@@ -45,6 +46,9 @@ final class StorefrontIdentity
             $input = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
             $action = $input['action'] ?? null;
             $telegram = in_array($action, ['review', 'confirm', 'telegram-status', 'telegram-disconnect'], true);
+            if (!$telegram && !StorefrontDomain::allows($name, $channel['sellerId'])) {
+                Response::notFound();
+            }
             $issuer = getenv('FAOXIMA_STOREFRONT_WEB_ISSUER', true);
             $origin = $telegram ? self::miniAppOrigin() : getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true);
             if (!$origin || !preg_match('~\Ahttps://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\z~', $origin)

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/bootstrap.php';
 
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\StorefrontAssets;
 use Faoxima\Api\Runtime\SellerPublication;
 use Faoxima\Orders\Checkout\CheckoutChannels;
@@ -25,7 +26,7 @@ try {
 } catch (InvalidArgumentException | JsonException) {
     $seller = null;
 }
-if ($seller === null) {
+if ($seller === null || !StorefrontDomain::allows($channel, $seller['sellerId'] ?? 0)) {
     http_response_code(404);
     exit;
 }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Api\Endpoints;
 
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Api\Runtime\SellerPublication;
@@ -56,6 +57,9 @@ final class CheckoutDraft
                 Response::notFound();
             }
             $channel = $channels[$name];
+            if ($webCustomer !== null && !StorefrontDomain::allows($name, $channel['sellerId'])) {
+                Response::notFound();
+            }
             if (isset($channel['publicationSource'])) {
                 $channel = SellerPublication::storefront($connect(), $name, $channels);
                 if (!$channel) Response::notFound();
