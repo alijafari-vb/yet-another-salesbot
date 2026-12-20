@@ -25,6 +25,38 @@ final class SellerPublication
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
     }
 
+    /** While the application is locked, swap only previously published brand references. */
+    public static function history(PDO $db, array $draft, string $action, array $data): ?array
+    {
+        $ref = $draft['reference'];
+        $query = $db->prepare('SELECT HEX(h.generation) AS generation, h.visible_revision, h.previous_revision,
+                v.snapshot AS visible, b.snapshot AS previous FROM seller_brand_history h
+            JOIN seller_trial v ON v.application_id=h.application_id AND v.revision=h.visible_revision
+            JOIN seller_trial b ON b.application_id=h.application_id AND b.revision=h.previous_revision
+            WHERE h.application_id=UNHEX(?)');
+        $query->execute([$ref]);
+        $row = $query->fetch(PDO::FETCH_ASSOC);
+        if ($action === 'seller-restore') {
+            if (!$row || $data['revision'] !== (string) $draft['revision'] || $data['generation'] !== $row['generation']) {
+                throw new DomainException();
+            }
+            $swap = $db->prepare('UPDATE seller_brand_history SET visible_revision=?,previous_revision=?,generation=?
+                WHERE application_id=UNHEX(?) AND generation=UNHEX(?)');
+            $swap->execute([$row['previous_revision'], $row['visible_revision'], random_bytes(16), $ref, $row['generation']]);
+            if ($swap->rowCount() !== 1) throw new DomainException();
+            $query->execute([$ref]);
+            $row = $query->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$row) return null;
+        $result = ['generation' => $row['generation']];
+        foreach (['visible', 'previous'] as $side) {
+            $snapshot = json_decode($row[$side], true, 8, JSON_THROW_ON_ERROR);
+            $result[$side] = ['name' => $snapshot['brand'], 'appearance' => $snapshot['appearance'] ?? null,
+                'revision' => (string) $row[$side . '_revision']];
+        }
+        return $result;
+    }
+
     private static function supply(string $routes, int $tenant, string $target): ?string
     {
         if ($routes === '') return null;
@@ -84,6 +116,10 @@ final class SellerPublication
             if (!$credit || !$credit['reconciled'] || $credit['suspended'] || $credit['availableToman'] < $receipt['cost']) continue;
             SellerMembership::bindLocked($db, $ref, $tenant);
             if ($current) {
+                $db->prepare('INSERT INTO seller_brand_history (application_id,visible_revision,previous_revision,generation)
+                    VALUES (UNHEX(?),?,?,?) ON DUPLICATE KEY UPDATE previous_revision=visible_revision,
+                    visible_revision=?,generation=?')->execute([$ref, $data['revision'], $revision, random_bytes(16),
+                        $data['revision'], random_bytes(16)]);
                 $db->prepare('UPDATE seller_publication SET revision=?, target_hash=?, published_at=UTC_TIMESTAMP(6)
                     WHERE application_id=UNHEX(?)')->execute([$data['revision'], $hash, $ref]);
             } else {
@@ -122,7 +158,9 @@ final class SellerPublication
     public static function storefront(PDO $db, string $name, array $channels): ?array
     {
         $slot = $channels[$name];
-        $q = $db->prepare('SELECT t.snapshot, p.target_hash, s.slug FROM seller_publication p
+        $q = $db->prepare('SELECT t.snapshot, b.snapshot AS branding, p.target_hash, s.slug FROM seller_publication p
+            LEFT JOIN seller_brand_history h ON h.application_id=p.application_id
+            LEFT JOIN seller_trial b ON b.application_id=h.application_id AND b.revision=h.visible_revision
             JOIN seller_trial t ON t.application_id=p.application_id AND t.revision=p.revision
             JOIN seller_setup s ON s.application_id=p.application_id
             JOIN seller_application a ON a.id=p.application_id
@@ -132,9 +170,10 @@ final class SellerPublication
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!$row) return null;
         $sale = json_decode($row['snapshot'], true, 8, JSON_THROW_ON_ERROR);
-        $appearance = $sale['appearance'] ?? null;
+        $brand = $row['branding'] === null ? $sale : json_decode($row['branding'], true, 8, JSON_THROW_ON_ERROR);
+        $appearance = $brand['appearance'] ?? null;
         $themes = ['sea' => ['◈', '#15539c'], 'forest' => ['✳', '#12604b'], 'plum' => ['✦', '#68398d']];
-        $slot['brand'] = ['name' => $sale['brand'], 'mark' => '✦', 'accent' => $slot['brand']['accent'] ?? '#64a8e8'];
+        $slot['brand'] = ['name' => $brand['brand'], 'mark' => '✦', 'accent' => $slot['brand']['accent'] ?? '#64a8e8'];
         $slot['publicSlug'] = $row['slug'];
         if ($appearance) {
             if (isset($themes[$appearance['theme']])) {

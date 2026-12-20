@@ -36,6 +36,13 @@ final class SellerEnrollment
             ...SellerReview::schema(),
             ...SellerSetup::schema(),
             SellerPublication::schema(),
+            "CREATE TABLE IF NOT EXISTS seller_brand_history (
+                application_id BINARY(16) PRIMARY KEY,
+                visible_revision BIGINT UNSIGNED NOT NULL, previous_revision BIGINT UNSIGNED NOT NULL,
+                generation BINARY(16) NOT NULL,
+                FOREIGN KEY (application_id, visible_revision) REFERENCES seller_trial(application_id, revision),
+                FOREIGN KEY (application_id, previous_revision) REFERENCES seller_trial(application_id, revision)
+            ) ENGINE=InnoDB",
         ];
     }
 
@@ -65,6 +72,7 @@ final class SellerEnrollment
             'seller-save' => ['brand', 'revision'],
             'seller-setup' => ['brand', 'revision', 'step', 'offer', 'price', 'renewal'],
             'seller-trial' => ['revision', 'slug'],
+            'seller-restore' => ['revision', 'generation'],
             'seller-publish' => ['revision', 'slug', 'receipt'],
             default => [],
         }, $action === 'seller-setup' ? ['theme', 'headline', 'guide'] : []);
@@ -120,7 +128,7 @@ final class SellerEnrollment
             $offers = $policy['offers'] ?? [];
             unset($policy['offers']);
             if (!$row) {
-                if (in_array($action, ['seller-setup', 'seller-trial', 'seller-publish'], true)) throw new DomainException();
+                if (in_array($action, ['seller-setup', 'seller-trial', 'seller-publish', 'seller-restore'], true)) throw new DomainException();
                 $review = SellerReview::customer($db, $owner, $policy, $action, $data);
                 if ($review !== null) return $review;
             }
@@ -137,11 +145,16 @@ final class SellerEnrollment
                 throw new DomainException();
             }
             $membership = SellerMembership::read($db, $row['reference'], true);
-            if ($membership['status'] !== 'active' && in_array($action, ['seller-trial', 'seller-publish'], true)) {
+            if ($membership['status'] !== 'active' && in_array($action, ['seller-trial', 'seller-publish', 'seller-restore'], true)) {
                 throw new DomainException();
             }
             $setup = SellerSetup::process($db, $row, $offers, $action, $data);
             $setup['publishedRevision'] = SellerPublication::update($db, $row, $setup, $action, $data);
+            if ($setup['publishedRevision'] !== null) {
+                $setup['history'] = SellerPublication::history($db, $row, $action, $data);
+            } elseif ($action === 'seller-restore') {
+                throw new DomainException();
+            }
             return ['state' => 'draft', 'reference' => $row['reference'], 'acceptedAt' => $row['accepted_at'],
                 'membership' => $membership, 'setup' => $setup,
                 'brand' => $row['brand'], 'revision' => (string) $row['revision']];

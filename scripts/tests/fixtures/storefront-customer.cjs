@@ -550,6 +550,56 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await expect.poll(() => buyer.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toBe(origin + '/s/worker.js');
     const scope = await buyer.evaluate(async () => (await navigator.serviceWorker.ready).scope);
     assert.equal(scope, origin + '/s/');
+    // Publish a second price and brand while the first invoice is still open.
+    const owner = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
+    const ownerApi = origin + '/api/storefront.php?channel=alpha';
+    const buyerApi = origin + '/api/storefront.php?channel=slot';
+    const otherManifest = origin + '/app/storefront-manifest.php?channel=beta';
+    const otherBefore = await (await buyer.request.get(otherManifest)).json();
+    const ownerClick = title => owner.getByRole('button', { name: title, exact: true }).click({ timeout: 8000 });
+    assert.equal((await owner.request.post(ownerApi + '&session=login', {
+        headers: { Origin: origin }, data: { username: 'Customer_alpha', password: '831095' },
+    })).status(), 200);
+    await owner.goto(origin + '/shop/alpha');
+    await ownerClick('حساب');
+    await ownerClick('فروشگاه من');
+    await expect(owner.locator('[name=price]')).toHaveValue('99000');
+    await ownerClick('ویرایش نام فروشگاه');
+    await owner.getByLabel('نام فروشگاه').fill('فروشگاه باران');
+    await owner.getByLabel('قالب فروشگاه').selectOption('plum');
+    await owner.getByLabel('پیام خوشامد').fill('به باران خوش آمدید');
+    await ownerClick('انتخاب محصول');
+    await ownerClick('پیش‌نمایش فروشگاه');
+    await ownerClick('خرید آزمایشی');
+    await ownerClick('تأیید خرید آزمایشی');
+    await ownerClick('انتشار تغییرات');
+    await ownerClick('تأیید انتشار');
+    await expect(owner.locator('[data-published]')).toBeVisible();
+    await buyer.reload();
+    await expect(buyer.getByRole('heading', { name: 'فروشگاه باران' })).toBeVisible();
+    await expect(buyer.locator('.shop-intro[data-theme-name="plum"]')).toContainText('به باران خوش آمدید');
+    const view = (await owner.request.get(ownerApi + '&view=brand')).headers()['x-store-view'];
+    const headers = { Origin: origin, 'X-Store-View': view };
+    const state = (await (await owner.request.post(ownerApi + '&session=seller', { headers, data: {} })).json()).obj;
+    const restore = { revision: state.revision, generation: state.setup.history.generation };
+    await owner.locator('[data-brand-history] summary').click();
+    await expect(owner.locator('[data-brand-history]')).toContainText('فروشگاه دریا');
+    await ownerClick('تأیید بازگردانی ظاهر');
+    await expect(owner.locator('[data-save-status]')).toHaveText('ظاهر فروشگاه بازگردانده شد');
+    assert.equal((await owner.request.post(ownerApi + '&session=seller-restore', { headers, data: restore })).status(), 409);
+    await buyer.reload();
+    await expect(buyer.getByRole('heading', { name: 'فروشگاه دریا' })).toBeVisible();
+    await expect(buyer.locator('.shop-intro[data-theme-name="forest"]')).toContainText('به دریا خوش آمدید');
+    const offers = await (await buyer.request.get(buyerApi + '&view=offers')).json();
+    assert.equal(offers.obj[0].finalPrice, 99000);
+    assert.equal((await buyer.request.get(buyerApi + '&invoiceId=' + id)).status(), 200);
+    assert.deepEqual(snapshot().invoices.find(row => row.invoiceId === id), order);
+    assert.deepEqual(await (await buyer.request.get(otherManifest)).json(), otherBefore);
+    const cached = await buyer.evaluate(async () => (await Promise.all((await caches.keys()).map(async key =>
+        (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat());
+    assert(!cached.some(path => path.startsWith('/api/') || path === new URL(publishedLink).pathname || path.endsWith('manifest.php')));
+    await owner.close();
+    console.log('Brand restored, stale retry rejected, 91000 invoice and 99000 live offer retained, separate manifest and cache verified.');
     await buyer.context().setOffline(true);
     const offline = await buyer.reload();
     assert.equal(offline.status(), 503);

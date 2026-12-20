@@ -28,11 +28,24 @@ function publication(state, confirming) {
         : submit('confirm', state.setup.publishedRevision ? 'انتشار تغییرات' : 'انتشار فروشگاه');
 }
 
+function historyPanel(state) {
+    const history = state.setup.history;
+    if (!history || state.membership.status !== 'active') return '';
+    const { visible, previous } = history;
+    return `<details class="setup-preview" data-brand-history>
+        <summary>بازگردانی ظاهر فروشگاه</summary>
+        <p>در حال نمایش · ${escapeHtml(visible.name)} · نسخهٔ ${escapeHtml(visible.revision)}</p>
+        <h3>ظاهر قبلی · ${escapeHtml(previous.name)} · نسخهٔ ${escapeHtml(previous.revision)}</h3>
+        ${shopIntro(previous.appearance)}
+        <p>فقط نام، قالب و پیام‌ها عوض می‌شوند. قیمت، سفارش‌ها و پیش‌نویس شما تغییر نمی‌کنند.</p>
+        ${submit('restore', 'تأیید بازگردانی ظاهر')}</details>`;
+}
+
 function preview(state, confirming) {
     const { offers, offer, price, renewal, receipt } = state.setup;
     if (state.setup.publishedRevision === state.revision) {
         return `<div class="setup-preview">${publication(state, false)}
-            <strong>${escapeHtml(state.brand)}</strong>
+            <strong>${escapeHtml(state.setup.history?.visible.name ?? state.brand)}</strong>
             <p>${escapeHtml(receipt.label)} · ${money(receipt.price)}</p></div>
             ${submit('product', 'ویرایش محصول و قیمت', 'ghost')}`;
     }
@@ -74,6 +87,7 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
     const { setup } = state;
     const { step, slug } = setup;
     const style = setup.appearance || { theme: 'classic', headline: '', guide: '' };
+    const displayed = setup.publishedRevision === state.revision && setup.history ? setup.history.visible.appearance : style;
     const titles = { brand: '۱ از ۳ · نام و ظاهر', product: '۲ از ۳ · محصول و قیمت', preview: '۳ از ۳ · پیش‌نمایش فروشگاه' };
     const address = new URL('../s/' + slug.slice(2), location.href);
     const live = setup.publishedRevision;
@@ -92,7 +106,8 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
                 <input class="seller-link" name="guide" maxlength="160" dir="auto" value="${escapeHtml(style.guide)}"></label>
             <div data-intro-preview>${shopIntro(style)}</div>
             ${submit('product', 'انتخاب محصول')}`
-            : step === 'product' ? productFields(setup) : shopIntro(style) + preview(state, confirming)}
+            : step === 'product' ? productFields(setup) : shopIntro(displayed) + preview(state, confirming)}
+        ${step === 'preview' && !confirming ? historyPanel(state) : ''}
         <p role="status" data-save-status></p>
         <button type="button" class="btn btn-ghost" data-seller-space hidden>دریافت نسخهٔ تازه</button>
         ${step !== 'preview' ? submit('save', 'ذخیره پیش‌نویس', 'ghost') : ''}
@@ -168,14 +183,19 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
             if (stale || !form.isConnected) return;
             status.textContent = 'در حال ذخیره…';
             try {
-                const result = action === 'publish'
+                const result = action === 'restore'
+                    ? await request({ session: 'seller-restore' }, { revision, generation: setup.history.generation })
+                    : action === 'publish'
                     ? await request({ session: 'seller-publish' }, { revision, slug, receipt: setup.receipt.id })
                     : action === 'trial'
                     ? await request({ session: 'seller-trial' }, { revision, slug })
                     : await request({ session: 'seller-setup' }, { revision, ...data });
                 revision = String(result.revision);
                 if (!form.isConnected) return;
-                if (action !== 'save') sellerSetup({ content, request, lock, focusHeading, membership, back }, result);
+                if (action === 'restore') {
+                    sellerSetup({ content, request, lock, focusHeading, membership, back }, result);
+                    content.querySelector('[data-save-status]').textContent = 'ظاهر فروشگاه بازگردانده شد';
+                } else if (action !== 'save') sellerSetup({ content, request, lock, focusHeading, membership, back }, result);
                 else {
                     saved = version;
                     if (version === edits) status.textContent = 'پیش‌نویس ذخیره شد';

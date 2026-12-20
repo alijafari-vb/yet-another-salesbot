@@ -20,7 +20,7 @@ final class StorefrontSession
             Response::forbidden();
         }
         $action = $_GET['session'] ?? null;
-        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'migrate', 'tg-start', 'tg-poll', 'tg-reset', 'tg-cancel', 'change', 'end-all', 'seller', 'seller-apply', 'seller-save', 'seller-setup', 'seller-trial', 'seller-credit', 'seller-publish', 'seller-withdraw', 'send', 'verify'], true))) {
+        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'migrate', 'tg-start', 'tg-poll', 'tg-reset', 'tg-cancel', 'change', 'end-all', 'seller', 'seller-apply', 'seller-save', 'seller-setup', 'seller-trial', 'seller-credit', 'seller-publish', 'seller-restore', 'seller-withdraw', 'send', 'verify'], true))) {
             Response::badRequest('A valid web session action is required');
         }
 
@@ -130,7 +130,7 @@ final class StorefrontSession
         if (isset($_SESSION['account']) && $policy !== null) {
             header('X-Store-Seller: enabled');
         }
-        if (in_array($action, ['seller', 'seller-apply', 'seller-save', 'seller-setup', 'seller-trial', 'seller-credit', 'seller-publish', 'seller-withdraw'], true)) {
+        if (in_array($action, ['seller', 'seller-apply', 'seller-save', 'seller-setup', 'seller-trial', 'seller-credit', 'seller-publish', 'seller-restore', 'seller-withdraw'], true)) {
             if (!isset($_SESSION['account']) || !$policy) {
                 Response::notFound();
             }

@@ -1,5 +1,5 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=7';
-import { shopIntro } from './seller-setup.js?v=4';
+import { sellerEnrollment } from './seller-enrollment.js?v=8';
+import { shopIntro } from './seller-setup.js?v=5';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
