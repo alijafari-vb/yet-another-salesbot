@@ -87,7 +87,6 @@ module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
                 });
                 expect((await request('seller-inbox-card')).status()).toBe(409);
                 await click('حساب شخصی');
-                await click('فروشگاه من');
                 await expect(page.locator('[data-section="transfer"]')).toHaveCount(0);
                 await click('صورتحساب عمده');
                 await expect(page.getByText('ماندهٔ اعتبار عمده')).toBeVisible();

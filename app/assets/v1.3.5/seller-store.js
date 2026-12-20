@@ -615,6 +615,7 @@ async function account() {
         <div class="card profile-group">
             ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
+            ${seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
             ${ownerReceipts !== null || seller?.setup?.pendingReceipts
                 ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((ownerReceipts || seller?.setup?.pendingReceipts)
                     ? ' (' + (ownerReceipts || seller.setup.pendingReceipts) + ')' : '')) : ''}
