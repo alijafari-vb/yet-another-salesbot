@@ -15,7 +15,7 @@ final class SellerSetup
     {
         return [
             "CREATE TABLE IF NOT EXISTS seller_setup (
-                application_id BINARY(16) PRIMARY KEY, slug CHAR(18) CHARACTER SET ascii NOT NULL UNIQUE,
+                application_id BINARY(16) PRIMARY KEY, slug CHAR(18) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
                 step ENUM('brand','product','preview') NOT NULL DEFAULT 'brand',
                 offer VARCHAR(128) NOT NULL DEFAULT '', terms CHAR(64) NOT NULL DEFAULT '',
                 price INT UNSIGNED NULL, renewal INT UNSIGNED NULL,
