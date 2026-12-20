@@ -119,7 +119,7 @@ function miniAppUrl(origin, channel, proof) {
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
-    let browser, app, alternateApp, provider, inbox;
+    let browser, app, alternateApp, provider;
     const customerTest = require('./fixtures/storefront-customer.cjs');
     try {
         runPhp(env, [routeFile, 'setup']);
@@ -129,7 +129,7 @@ function miniAppUrl(origin, channel, proof) {
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
             env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
-            env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'mail.sock');
+            delete env.YASB_WEB_LOGIN_SOCKET;
             runPhp(env, [routeFile, 'web-admin']);
             // Only the disposable panel copy uses a simulated administrator and a minimal shell.
             fs.writeFileSync(path.join(root, 'config.php'), `<?php
@@ -141,7 +141,6 @@ function miniAppUrl(origin, channel, proof) {
                     exit;
                 }
                 $_SESSION['user'] = 'fixture-admin';`);
-            inbox = await customerTest.mailbox(env.YASB_WEB_LOGIN_SOCKET);
         }
         app = await startPhp(env, routeFile);
         upstreams.set(new URL(origin).host, app.url);
@@ -161,7 +160,7 @@ function miniAppUrl(origin, channel, proof) {
         fs.mkdirSync(path.dirname(worker), { recursive: true });
         fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
         fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
-        if (inbox) {
+        if (process.env.YASB_WEB_CUSTOMER) {
             const bank = await browser.newContext({ ignoreHTTPSErrors: true });
             // Simulate only the bank/Forapp boundary. No payment API credentials enter the storefront.
             const settle = async (name, invoiceId, renewal = false) => {
@@ -195,7 +194,7 @@ function miniAppUrl(origin, channel, proof) {
                 if (renewal) assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].renewals, 1);
             };
 
-            await customerTest.newCustomer({ browser, origin, shops, key, settle, messages: inbox.messages,
+            await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
                 setUsage: (name, invoice) => {
                     const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
                     state[name].accounts[invoice].used_traffic = 3221225472;
@@ -204,7 +203,7 @@ function miniAppUrl(origin, channel, proof) {
                 addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
             await bank.close();
-            console.log('Customer UI passed: two isolated shops, email login, re-entry, invoice recovery, simulated Forapp and single delivery.');
+            console.log('Customer UI passed: two isolated shops, password signup and recovery, re-entry, invoice recovery, simulated Forapp and single delivery.');
             return;
         }
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
@@ -759,7 +758,6 @@ function miniAppUrl(origin, channel, proof) {
     } finally {
         await browser?.close();
         for (const process of [app?.child, alternateApp?.child, provider?.child]) process?.kill();
-        inbox?.server.close();
         gateway.close();
         fs.rmSync(lab, { recursive: true, force: true });
     }

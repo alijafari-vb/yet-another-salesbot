@@ -20,26 +20,30 @@ final class StorefrontSession
             Response::forbidden();
         }
         $action = $_GET['session'] ?? null;
-        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'send', 'verify'], true))) {
+        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'recover', 'codes', 'change', 'end-all', 'send', 'verify'], true))) {
             Response::badRequest('A valid web session action is required');
         }
 
         $scope = [$origin, $issuer, $channel, $seller];
         $cookie = self::cookie($scope);
         $email = in_array($action, ['send', 'verify'], true);
+        $local = in_array($action, ['login', 'register', 'recover'], true);
+        if ($local && !StorefrontAccounts::enabled($connect(), $channel, $seller)) {
+            Response::notFound();
+        }
         if ($email || $action === 'method') {
             $enabled = StorefrontLogin::enabled($connect, $channel, $seller);
             if ($action === 'method') {
-                Response::ok(['email' => $enabled]);
+                Response::ok(['password' => StorefrontAccounts::enabled($connect(), $channel, $seller), 'email' => $enabled]);
             }
             if (!$enabled) {
                 Response::notFound();
             }
         }
-        if ($action === 'start' || $email) {
+        if ($action === 'start' || $local || $email) {
             // An authenticated gateway supplies FastCGI parameters. HTTP headers do not participate.
             $subject = $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] ?? null;
-            if (!$email && (!is_string($subject) || $subject === '' || strlen($subject) > 255
+            if (!$local && !$email && (!is_string($subject) || $subject === '' || strlen($subject) > 255
                 || ($_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] ?? null) !== (string) $seller)) {
                 Response::unauthorized('A verified web login is required for this seller');
             }
@@ -53,22 +57,35 @@ final class StorefrontSession
                 unset($_COOKIE[$cookie]);
                 self::open($cookie);
             }
-            if ($email) {
+            $account = null;
+            if ($local) {
+                $account = StorefrontAccounts::authenticate($connect(), $action);
+                $identity = ['account', $seller, $account['id']];
+            } elseif ($email) {
                 $subject = StorefrontLogin::authenticate($action, $scope);
+                $identity = [$issuer, $seller, 'email', $subject];
+            } else {
+                $identity = [$issuer, $seller, $subject];
             }
             if (!session_regenerate_id(true)) {
                 throw new RuntimeException('Storefront session rotation failed');
             }
-            $_SESSION = ['scope' => $scope, 'expires' => time() + self::LIFETIME,
-                'customer' => 'web:' . hash('sha256', json_encode($email ? [$issuer, $seller, 'email', $subject] : [$issuer, $seller, $subject], JSON_THROW_ON_ERROR))];
+            $_SESSION = ['account' => $account, 'scope' => $scope, 'expires' => time() + self::LIFETIME,
+                'customer' => 'web:' . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR))];
             if (!session_write_close()) {
                 throw new RuntimeException('Storefront session could not be saved');
             }
             Response::ok(['authenticated' => true]);
         }
 
-        $customer = self::openVerified($scope, $cookie);
-        if ($action === 'end') {
+        $customer = self::openVerified($connect, $scope, $cookie);
+        if (in_array($action, ['codes', 'change', 'end-all'], true)) {
+            if (!isset($_SESSION['account'])) {
+                Response::forbidden();
+            }
+            StorefrontAccounts::manage($connect(), $_SESSION['account'], $action);
+        }
+        if (in_array($action, ['end', 'change', 'end-all'], true)) {
             $_SESSION = [];
             if (!session_destroy()) {
                 throw new RuntimeException('Storefront session revocation failed');
@@ -80,10 +97,10 @@ final class StorefrontSession
         return $customer;
     }
 
-    public static function withLinkSession(string $origin, string $issuer, string $channel, int $seller, callable $visit): array
+    public static function withLinkSession(callable $connect, string $origin, string $issuer, string $channel, int $seller, callable $visit): array
     {
         $scope = [$origin, $issuer, $channel, $seller];
-        $customer = self::openVerified($scope, self::cookie($scope));
+        $customer = self::openVerified($connect, $scope, self::cookie($scope));
         try {
             return $visit($customer, hash('sha256', session_id()));
         } finally {
@@ -96,7 +113,7 @@ final class StorefrontSession
         return self::COOKIE_PREFIX . substr(hash('sha256', json_encode($scope, JSON_THROW_ON_ERROR)), 0, 32);
     }
 
-    private static function openVerified(array $scope, string $cookie): string
+    private static function openVerified(callable $connect, array $scope, string $cookie): string
     {
         if (!isset($_COOKIE[$cookie])) {
             Response::unauthorized('A storefront browser session is required');
@@ -107,6 +124,14 @@ final class StorefrontSession
             || !is_string($session['customer'] ?? null)) {
             session_write_close();
             Response::unauthorized('A storefront browser session is required');
+        }
+        if (isset($session['account'])) {
+            if (!StorefrontAccounts::current($connect(), $session['account'])
+                || !StorefrontAccounts::enabled($connect(), $scope[2], $scope[3])) {
+                session_write_close();
+                Response::unauthorized('Expired account session');
+            }
+            header('X-Store-Account: local');
         }
         // A tab rendering an earlier account must not act on a newly rotated cookie.
         $view = hash('sha256', 'storefront-view:' . session_id());

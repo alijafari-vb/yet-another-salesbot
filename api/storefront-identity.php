@@ -13,10 +13,14 @@ if (!$registration) {
     Response::notFound();
 }
 StorefrontIdentity::run($registration, static function (): PDO {
+    static $database;
+    if ($database instanceof PDO) {
+        return $database;
+    }
     define('FAOXIMA_LAZY_MYSQLI', true);
     require __DIR__ . '/../config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('Identity database unavailable');
     }
-    return $pdo;
+    return $database = $pdo;
 });

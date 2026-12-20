@@ -2,6 +2,7 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Api\Runtime\StorefrontLogin;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
@@ -75,20 +76,26 @@ final class ShopsettingsRequest
         ];
 
 
-        if (getenv('YASB_WEB_LOGIN_SOCKET', true)) {
-            try {
-                $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
-            } catch (\InvalidArgumentException | \JsonException) {
-                error_log('[shopsettings] Web login requires valid checkout channels');
-                $channels = [];
+        try {
+            $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+        } catch (\InvalidArgumentException | \JsonException) {
+            error_log('[shopsettings] Web login requires valid checkout channels');
+            $channels = [];
+        }
+        foreach ($channels as $channel => $config) {
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontAccounts::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با نام کاربری و رمز برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
+            if (!getenv('YASB_WEB_LOGIN_SOCKET', true)) {
+                continue;
             }
-            foreach ($channels as $channel => $config) {
-                $SHOP_GROUPS['capabilities']['fields'][] = [
-                    'type' => 'toggle', 'name' => StorefrontLogin::setting($channel, $config['sellerId']),
-                    'label' => 'ورود وب با کد ایمیلی برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
-                    'on' => 'on', 'off' => 'off',
-                ];
-            }
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontLogin::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با کد ایمیلی برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
         }
         $shopRows = [];
         if (!$tableMissing) {

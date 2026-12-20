@@ -1,33 +1,9 @@
 const assert = require('node:assert/strict');
 const { expect } = require('playwright/test');
-const { randomInt, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const path = require('node:path');
-const http = require('node:http');
-const { once } = require('node:events');
 
-async function mailbox(socket) {
-    const messages = new Map();
-    const server = http.createServer(async (req, res) => {
-        let body = '';
-        for await (const chunk of req) body += chunk;
-        const { action, scope, email, challenge, code } = JSON.parse(body);
-        const reply = data => res.end(JSON.stringify(data));
-        if (action === 'send') {
-            const id = randomUUID();
-            messages.set(id, { scope, email, code: String(randomInt(100000, 999999)) });
-            return reply({ challenge: id });
-        }
-        const item = messages.get(challenge);
-        if (!item || scope !== item.scope || code !== item.code) return res.writeHead(401).end();
-        messages.delete(challenge);
-        reply({ subject: item.email });
-    });
-    server.listen(socket);
-    await once(server, 'listening');
-    return { server, messages };
-}
-
-async function newCustomer({ browser, origin, messages, shops, key, snapshot, settle, addImport, setUsage }) {
+async function newCustomer({ browser, origin, alternateOrigin, shops, key, snapshot, settle, addImport, setUsage }) {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     await admin.route('**/*', route => {
         if (new URL(route.request().url()).origin !== origin) return route.abort();
@@ -38,15 +14,22 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         await admin.setViewportSize({ width, height: 900 });
         if (process.env.YASB_WEB_PROOF) await admin.screenshot({ fullPage: true, path: path.join(process.env.YASB_WEB_PROOF, 'settings-' + width + '.png') });
     }
-    const disabled = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=send',
-        { headers: { Origin: origin }, data: { email: 'test@example.invalid' } });
+    const disabled = await admin.request.post(origin + '/api/storefront.php?channel=alpha&session=register',
+        { headers: { Origin: origin }, data: { username: 'disabled', password: randomUUID() } });
     assert.equal(disabled.status(), 404);
-    assert.equal(messages.size, 0);
     for (const name of Object.keys(shops)) {
         await admin.getByText(new RegExp('ورود وب.*' + name)).click();
     }
     await admin.getByRole('button', { name: 'ذخیره' }).click();
-    await expect(admin.locator('[name^="f_web_email_"]:checked')).toHaveCount(2);
+    await expect(admin.locator('[name^="f_web_password_"]:checked')).toHaveCount(2);
+    // Two independent PHP servers race for one platform name, without sharing a session lock.
+    const register = (host, username) => admin.request.post(host + '/api/storefront.php?channel=alpha&session=register',
+        { headers: { Origin: host }, data: { username, password: randomUUID() } });
+    const raced = await Promise.all([register(origin, 'Parallel'), register(alternateOrigin, 'PARALLEL')]);
+    assert.deepEqual(raced.map(response => response.status()).sort(), [200, 409]);
+    for (const invalid of ['ab', 'white space', 'نام', 'a'.repeat(33)]) {
+        assert.equal((await register(origin, invalid)).status(), 400);
+    }
     await admin.close();
     const context = await browser.newContext({ ignoreHTTPSErrors: true });
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -64,30 +47,34 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         const width = name === 'alpha' ? 390 : 1440;
         await page.setViewportSize({ width, height: 900 });
         await page.goto(origin + '/' + name + '/');
-        const email = page.getByLabel('ایمیل');
-        await expect(email).toBeVisible();
-        await capture('login-' + width);
-        await email.fill('test@example.invalid');
-        await page.getByRole('button', { name: 'دریافت کد' }).click();
-        const code = page.getByLabel('کد تأیید');
-        await expect(code).toBeVisible();
-        const repeat = await context.request.post(origin + '/api/storefront.php?channel=' + name + '&session=send',
-            { headers: { Origin: origin }, data: { email: 'test@example.invalid' } });
-        assert.equal(repeat.status(), 429);
-        await code.fill('000000');
-        const verify = page.getByRole('button', { name: 'تأیید و ورود' });
-        await verify.click();
-        await expect(page.getByText(/کد معتبر نیست/)).toBeVisible();
-        assert.equal(messages.size, 1);
-        const valid = [...messages.values()][0].code;
-        const replay = seller => context.request.post(origin + '/api/storefront.php?channel=' + seller + '&session=verify',
-            { headers: { Origin: origin }, data: { code: valid } });
-        assert.equal((await replay(name === 'alpha' ? 'beta' : 'alpha')).status(), 401);
-        await code.fill(valid);
-        await verify.click();
+        await expect(page.locator('input:visible')).toHaveCount(2);
+        const user = page.getByLabel('نام کاربری');
+        const pass = page.getByLabel('رمز عبور');
+        const click = title => page.getByRole('button', { name: title, exact: true }).click();
+        const username = 'Customer_' + name;
+        const password = randomUUID();
+        const post = (session, data, seller = name, client = context.request) =>
+            client.post(origin + '/api/storefront.php?channel=' + seller + '&session=' + session,
+                { headers: { Origin: origin }, data });
+        await click('ساخت حساب');
+        await expect(page.locator('input:visible')).toHaveCount(2);
+        await expect(pass).toHaveAttribute('type', 'password');
+        await capture('signup-' + width);
+        await user.fill(username);
+        await pass.fill(password);
+        await click('ساخت حساب');
+        await click('ساخت کدهای بازیابی');
+        await pass.fill(password);
+        await click('ساخت کدهای بازیابی');
+        await expect(page.locator('code')).toHaveCount(5);
+        const code = await page.locator('code').first().textContent();
+        await click('ذخیره کردم');
+        const other = name === 'alpha' ? 'beta' : 'alpha';
+        assert.equal((await post('register', { username: username.toLowerCase(), password }, other)).status(), 409);
+        assert.equal((await post('register', { username, password, email: '' })).status(), 400);
+        assert.equal((await post('login', { username, password: randomUUID() })).status(), 401);
         await expect(page.getByRole('heading', { name: shop.brand.name })).toBeVisible();
         await expect(page.locator('.seller-nav')).toBeVisible();
-        assert.equal((await replay(name)).status(), 401);
         await expect(page.locator('.home-action-grid a')).toHaveCount(4);
         await capture('home-' + width);
         await page.getByRole('link', { name: /خرید اشتراک/ }).click();
@@ -125,15 +112,12 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         assert.equal(state.payments, count);
         assert.equal(state.invoices[count].invoiceId, invoice);
         await page.getByRole('button', { name: 'حساب', exact: true }).click();
-        await page.getByRole('button', { name: 'خروج' }).click();
-        await expect(email).toBeVisible();
+        await page.getByRole('button', { name: 'خروج', exact: true }).click();
+        await expect(user).toBeVisible();
         await page.reload();
-        await email.fill('test@example.invalid');
-        await page.getByRole('button', { name: 'دریافت کد' }).click();
-        await expect(code).toBeVisible();
-        assert.equal(messages.size, 1);
-        await code.fill([...messages.values()][0].code);
-        await verify.click();
+        await user.fill(username.toUpperCase());
+        await pass.fill(password);
+        await click('ورود');
         await page.getByRole('button', { name: 'سفارش‌های من' }).click();
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
         await page.locator('[data-invoice]').click();
@@ -234,7 +218,6 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         assert.equal(require('node:fs').readFileSync(await download.path(), 'utf8'), '%PDF-1.4\nSynthetic attachment\n');
         const id = await attachment.getAttribute('data-for');
         const url = new URL(origin + '/api/storefront.php?tickets=customer&ticketId=' + id + '&attachmentId=' + await attachment.getAttribute('data-file'));
-        const other = name === 'alpha' ? 'beta' : 'alpha';
         url.searchParams.set('channel', other);
         assert.equal((await context.request.get(url.href)).status(), name === 'alpha' ? 401 : 404);
         const staff = origin + '/api/checkout-draft.php?channel=' + name + '&tickets=seller';
@@ -278,14 +261,34 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         await sibling.goto(origin + '/' + name + '/');
         await expect(sibling.locator('.service-preview')).toHaveCount(2);
         await page.getByRole('button', { name: 'حساب', exact: true }).click();
-        await page.getByRole('button', { name: 'خروج' }).click();
-        await expect(sibling.getByLabel('ایمیل')).toBeVisible();
+        await page.getByRole('button', { name: 'خروج', exact: true }).click();
+        await expect(sibling.getByLabel('نام کاربری')).toBeVisible();
         await expect(sibling.locator('.service-preview')).toHaveCount(0);
-        await email.fill('other@example.invalid');
-        await page.getByRole('button', { name: 'دریافت کد' }).click();
-        await expect(code).toBeVisible();
-        await code.fill([...messages.values()][0].code);
-        await verify.click();
+        const device = await browser.newContext({ ignoreHTTPSErrors: true });
+        assert.equal((await post('login', { username, password }, name, device.request)).status(), 200);
+        const reset = { username, password: randomUUID(), code };
+        assert.equal((await post('recover', reset)).status(), 200);
+        assert.equal((await post('recover', reset)).status(), 401);
+        assert.equal((await post('login', { username, password })).status(), 401);
+        assert.equal((await device.request.get(api + '&view=subscriptions')).status(), 401);
+        const remote = (action, data) => post(action, data, name, device.request);
+        assert.equal((await remote('login', { username, password: reset.password })).status(), 200);
+        assert.equal((await device.request.get(api + '&invoiceId=' + invoice)).status(), 200);
+        const replacement = randomUUID();
+        assert.equal((await remote('change', { password: reset.password, replacement })).status(), 200);
+        assert.equal((await remote('login', { username, password: reset.password })).status(), 401);
+        assert.equal((await remote('login', { username, password: replacement })).status(), 200);
+        assert.equal((await post('login', { username, password: replacement }, other, device.request)).status(), 200);
+        const otherApi = origin + '/api/storefront.php?channel=' + other;
+        assert.equal((await device.request.get(otherApi + '&invoiceId=' + invoice)).status(), 404);
+        assert.equal((await remote('end-all', {})).status(), 200);
+        assert.equal((await device.request.get(otherApi + '&view=subscriptions')).status(), 401);
+        await device.close();
+        await click('ساخت حساب');
+        await user.fill('other_' + name);
+        await pass.fill(randomUUID());
+        await click('ساخت حساب');
+        await click('بعداً');
         await expect(page.locator('.empty')).toBeVisible();
         await expect(sibling.locator('.empty')).toBeVisible();
         await sibling.close();
@@ -297,10 +300,8 @@ async function newCustomer({ browser, origin, messages, shops, key, snapshot, se
         assert.equal((await context.request.get(url.href)).status(), 404);
         assert.deepEqual((await (await context.request.get(api + '&view=subscriptions')).json()).obj.items, []);
         assert.deepEqual(snapshot(), renewed);
-
-
     }
 
     await context.close();
 }
-module.exports = { mailbox, newCustomer };
+module.exports = { newCustomer };

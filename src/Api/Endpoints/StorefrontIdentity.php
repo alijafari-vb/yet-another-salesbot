@@ -56,7 +56,7 @@ final class StorefrontIdentity
             if (!$issuer) {
                 Response::notFound();
             }
-            $result = StorefrontSession::withLinkSession($origin, $issuer, $name, $channel['sellerId'],
+            $result = StorefrontSession::withLinkSession($connect, $origin, $issuer, $name, $channel['sellerId'],
                 static function (string $web, string $browser) use ($connect, $channel, $name, $action, $input): array {
                     $link = new StorefrontIdentityLink($connect(), $channel['sellerId'], $name, $channel['botToken']);
                     return self::browserAction($link, $web, $browser, $action, $input, $channel['identityApp']);

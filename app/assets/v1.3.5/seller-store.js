@@ -90,7 +90,10 @@ async function request(fields = {}, body) {
         body: body && JSON.stringify(body),
     });
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
-    if (web && fields.view === 'brand') sessionView = response.headers.get('X-Store-View');
+    if (web && fields.view === 'brand') {
+        sessionView = response.headers.get('X-Store-View');
+        localAccount = response.headers.get('X-Store-Account') === 'local';
+    }
     if (fields.attachmentId) {
         const name = response.headers.get('Content-Disposition')?.match(/ticket-attachment\.(png|jpg|webp|pdf)/)?.[0];
         if (!name) throw new Error('Invalid attachment response');
@@ -285,6 +288,9 @@ async function account() {
         </div></article>` : shell.hasAttribute('data-points') ? '<p>دریافت امتیازها ممکن نشد.</p>' : ''}
         ${supportEnabled ? '<button type="button" class="btn btn-ghost" data-section="tickets">پشتیبانی</button>' : ''}
         ${identityEnabled ? '<button type="button" class="btn btn-ghost" data-section="identity">پیوند حساب</button>' : ''}
+        ${localAccount ? `<button type="button" class="btn btn-ghost" data-auth="codes">کدهای بازیابی</button>
+            <button type="button" class="btn btn-ghost" data-auth="change">تغییر رمز</button>
+            <button type="button" class="btn btn-ghost" data-session="end-all">خروج از همهٔ دستگاه‌ها</button>` : ''}
         ${web ? '<button type="button" class="btn btn-ghost" data-session="end">خروج</button>'
             : '<button type="button" class="btn btn-ghost" data-section="campaigns">پیام‌های فروشگاه</button>'}
     </div>`;
@@ -360,6 +366,31 @@ async function orders(after) {
         ${result.next ? `<button type="button" class="btn btn-ghost mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
 }
 
+let localAccount = false;
+let legacyAvailable = false;
+function credentials(action = 'login') {
+    const labels = { login: 'ورود', register: 'ساخت حساب', recover: 'بازیابی رمز', codes: 'ساخت کدهای بازیابی', change: 'تغییر رمز' };
+    const manage = ['codes', 'change'].includes(action);
+    const fresh = ['register', 'recover'].includes(action);
+    content.innerHTML = `<article class="card seller-order"><form class="card-body" data-login="${action}">
+        <h2>${labels[action]}</h2>
+        ${manage ? '' : `<label>نام کاربری<input class="seller-link" dir="ltr" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
+        <p class="muted">۳ تا ۳۲ حرف انگلیسی، رقم انگلیسی یا زیرخط، بدون فاصله. بزرگی حروف تفاوتی ندارد.</p>`}
+        ${action === 'recover' ? '<label>کد بازیابی<input class="seller-link" dir="ltr" name="code" autocomplete="off" required></label>' : ''}
+        ${action === 'codes' ? '<p>کدهای قبلی باطل می‌شوند. بدون رمز یا کد، بازیابی خودکار ممکن نیست.</p>' : ''}
+        <label>${action === 'recover' ? 'رمز جدید' : 'رمز عبور'}<input class="seller-link" name="password" type="password" autocomplete="${fresh ? 'new' : 'current'}-password" required></label>
+        ${action === 'change' ? '<label>رمز جدید<input class="seller-link" name="replacement" type="password" autocomplete="new-password" required></label>' : ''}
+        ${fresh || action === 'change' ? '<p class="muted">رمز جدید باید ۱۰ تا ۱۲۸ نویسه باشد.</p>' : ''}
+        <button type="button" class="btn btn-ghost" data-reveal>نمایش رمز</button>
+        <button type="submit" class="btn btn-primary">${labels[action]}</button>
+        ${action === 'login' ? `<div class="seller-link-actions">
+            <button type="button" class="btn btn-ghost" data-auth="register">ساخت حساب</button>
+            <button type="button" class="btn btn-ghost" data-auth="recover">بازیابی رمز</button></div>
+            ${legacyAvailable ? '<button type="button" class="btn btn-ghost" data-auth="legacy">ورود حساب قبلی</button>' : ''}`
+            : '<button type="button" class="btn btn-ghost" data-retry>بازگشت</button>'}
+    </form></article>`;
+}
+
 function loginForm(verify = false) {
     content.innerHTML = `<article class="card seller-order"><form class="card-body" data-login="${verify ? 'verify' : 'send'}">
         <h2>${verify ? 'بررسی ایمیل' : 'ورود یا ایجاد حساب'}</h2>
@@ -380,20 +411,38 @@ shell.addEventListener('submit', async event => {
     if (busy) return;
     const session = event.target.dataset.login;
     const values = Object.fromEntries(new FormData(event.target));
-    if (values.code) values.code = values.code.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
+    if (session === 'verify' && values.code) values.code = values.code.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
     lock(true);
     signal();
     try {
-        await request({ session }, values);
+        const result = await request({ session }, values);
+        if (session === 'codes') {
+            content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>کدهای یک‌بارمصرف</h2>
+                <p>کدها فقط همین بار نمایش داده می‌شوند. آن‌ها را در جای امن نگه دارید.</p>
+                ${result.codes.map(code => `<code dir="ltr" class="seller-order-id">${escapeHtml(code)}</code>`).join('')}
+                <button type="button" class="btn btn-primary" data-retry>ذخیره کردم</button></div></article>`;
+            return;
+        }
+        if (session === 'register') {
+            resetSession(true);
+            content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>حساب شما ساخته شد</h2>
+                <p>در صورت فراموشی رمز، برای ورود دوباره به کد بازیابی نیاز دارید. در بخش حساب هم می‌توانید کد بسازید.</p>
+                <button type="button" class="btn btn-primary" data-auth="codes">ساخت کدهای بازیابی</button>
+                <button type="button" class="btn btn-ghost" data-retry>بعداً</button></div></article>`;
+            return;
+        }
         if (session === 'send') loginForm(true);
         else {
             resetSession(true);
             await boot();
+            if (session === 'recover' || session === 'change') signal('رمز تغییر کرد. دوباره وارد شوید.');
         }
     } catch (error) {
-        signal(error.status === 401 ? 'کد معتبر نیست یا مهلت آن تمام شده است.'
+        signal(error.status === 401 ? 'اطلاعات ورود یا کد معتبر نیست.'
+            : error.status === 409 ? 'این نام کاربری در دسترس نیست. نام دیگری انتخاب کنید.'
+            : error.status === 400 ? 'قواعد نام کاربری و طول رمز را بررسی کنید.'
             : error.status === 429 ? 'کمی صبر کنید و دوباره تلاش کنید.'
-                : 'ورود ممکن نشد. ایمیل و اتصال خود را بررسی کنید.');
+                : 'درخواست انجام نشد. اتصال خود را بررسی کنید.');
     } finally {
         lock(false);
     }
@@ -466,6 +515,16 @@ shell.addEventListener('click', async event => {
     const { offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
         campaignChoice, campaignRevision } = button.dataset;
     const ticketAction = supportEnabled && (section === 'tickets' || file || button.matches('[data-thread],[data-new-ticket],[data-close-ticket],[data-ticket-page]'));
+    if (button.dataset.auth) {
+        signal();
+        return button.dataset.auth === 'legacy' ? loginForm() : credentials(button.dataset.auth);
+    }
+    if (button.hasAttribute('data-reveal')) {
+        const show = button.form.elements.password.type === 'password';
+        for (const field of button.form.querySelectorAll('[name=password],[name=replacement]')) field.type = show ? 'text' : 'password';
+        button.textContent = show ? 'پنهان کردن رمز' : 'نمایش رمز';
+        return;
+    }
     if (retry !== undefined) return boot();
     signal();
     lock(true);
@@ -624,6 +683,8 @@ async function boot() {
                 brandHeader.querySelector('.header-actions').hidden = true;
                 brandHeader.hidden = false;
             }
+            legacyAvailable = method.email;
+            if (method.password) return credentials();
             if (method.email) return loginForm();
             content.innerHTML = `<article class="card seller-order"><div class="card-body">
                 <h2>فروشگاه اشتراک</h2>

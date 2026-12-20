@@ -27,12 +27,15 @@ if (PHP_SAPI === 'cli') {
         exit;
     }
     if ($argv[1] === 'web-admin') {
-        $db->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(500) PRIMARY KEY, value TEXT NOT NULL)');
         $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
         $db->exec("INSERT INTO admin VALUES ('fixture-admin')");
         exit;
     }
     if ($argv[1] === 'setup') {
+        $db->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(500) PRIMARY KEY, value TEXT NOT NULL)');
+        foreach (\Faoxima\Api\Runtime\StorefrontAccounts::schema() as $statement) {
+            $db->exec($statement);
+        }
         foreach (\Faoxima\Support\StorefrontTickets::schema() as $statement) {
             $db->exec($statement);
         }

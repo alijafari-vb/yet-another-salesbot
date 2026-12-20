@@ -24,11 +24,15 @@ if (array_key_exists('event', $_GET)
 }
 
 $connect = static function (): PDO {
+    static $database;
+    if ($database instanceof PDO) {
+        return $database;
+    }
     define('FAOXIMA_LAZY_MYSQLI', true);
     require __DIR__ . '/../config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('Storefront database unavailable');
     }
-    return $pdo;
+    return $database = $pdo;
 };
 CheckoutDraft::run($channels, $connect, static fn (string $channel, array $config): string => StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $connect));

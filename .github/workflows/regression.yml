@@ -322,6 +322,9 @@ jobs:
           export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_storefront CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           node scripts/tests/storefront-p0.cjs
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_password CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_password;charset=utf8mb4'
+          YASB_WEB_CUSTOMER=1 node scripts/tests/storefront-p0.cjs
       - name: Exercise Worker and bidirectional VPS checkout and notifications
         env:
           MYSQL_PWD: ci-local-password

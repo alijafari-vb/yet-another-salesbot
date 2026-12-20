@@ -3918,6 +3918,14 @@ try {
     }
 
     try {
+        foreach (\Faoxima\Api\Runtime\StorefrontAccounts::schema() as $statement) {
+            $connect->query($statement);
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] storefront accounts create: ' . $e->getMessage());
+    }
+
+    try {
         foreach (\Faoxima\Support\StorefrontTickets::schema() as $storefrontTicketStatement) {
             $connect->query($storefrontTicketStatement);
         }
