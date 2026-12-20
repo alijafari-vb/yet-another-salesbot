@@ -161,7 +161,9 @@ async function identity() {
                 <p class="muted" id="seller-telegram-help">با واردکردن شناسه، فقط همان حساب می‌تواند درخواست را تأیید کند. لینک را برای دیگری نفرستید.</p>
                 ${localAccount ? '<label>رمز عبور<input class="seller-link" name="password" type="password" autocomplete="current-password" required></label>' : ''}
                 <button class="btn btn-primary" type="submit">ساخت درخواست پیوند</button>
-                <button class="btn btn-ghost" type="button" data-section="account">بعداً</button>
+                <p class="muted">با انتخاب «بعداً»، از فردا یک بار در بخش حساب یادآوری می‌کنیم. می‌توانید آن را لغو کنید.</p>
+                ${identityButton('later', 'بعداً', 'ghost')}
+                <button class="btn btn-ghost" type="button" data-section="account">بازگشت</button>
             </form>`);
         }
         return;
@@ -283,6 +285,10 @@ async function account() {
         if (error.status === 401) throw error;
         return null;
     }) : null;
+    const reminder = web && identityEnabled ? await identityRequest('reminder').catch(error => {
+        if (error.status === 401) throw error;
+        return null;
+    }) : null;
     select('account');
     content.innerHTML = `<h2>حساب کاربری</h2><div class="seller-list">
         ${points ? `<article class="card seller-order"><div class="card-body">
@@ -291,6 +297,8 @@ async function account() {
             <button type="button" class="btn btn-ghost" data-points-before="">تاریخچهٔ امتیازها</button>
         </div></article>` : shell.hasAttribute('data-points') ? '<p>دریافت امتیازها ممکن نشد.</p>' : ''}
         ${supportEnabled ? '<button type="button" class="btn btn-ghost" data-section="tickets">پشتیبانی</button>' : ''}
+        ${reminder?.state === 'due' ? '<p role="status">یادآوری پیوند با تلگرام</p>' : ''}
+        ${reminder?.state === 'scheduled' ? identityButton('dismiss', 'لغو یادآوری پیوند', 'ghost') : ''}
         ${identityEnabled ? '<button type="button" class="btn btn-ghost" data-section="identity">پیوند حساب</button>' : ''}
         ${canMigrate ? '<button type="button" class="btn btn-primary" data-auth="migrate">تعیین نام و رمز برای همین حساب</button>' : ''}
         ${localAccount ? `<button type="button" class="btn btn-ghost" data-auth="codes">کدهای بازیابی</button>
@@ -547,7 +555,10 @@ shell.addEventListener('click', async event => {
                 ...(linkAction === 'redeem' ? { digest: linkRequest?.digest, approved: true } : {}),
                 ...(['confirm', 'telegram-disconnect'].includes(linkAction) ? { approved: true } : {}),
             });
-            if (linkAction === 'preview') {
+            if (linkAction === 'later' || linkAction === 'dismiss') {
+                await account();
+                signal(result.state === 'scheduled' ? 'یادآوری ثبت شد.' : 'یادآوری لغو شد.');
+            } else if (linkAction === 'preview') {
                 linkRequest.digest = result.digest;
                 const line = row => `${row.invoices} فاکتور، ${row.services} اشتراک، ${row.tickets} تیکت، پرداخت ${fmtPrice(row.paid)}، بازپرداخت ${fmtPrice(row.refunded)}`;
                 identityCard(`<h3>بررسی سوابق همین فروشگاه</h3>

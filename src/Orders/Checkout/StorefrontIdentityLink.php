@@ -26,6 +26,11 @@ final class StorefrontIdentityLink
     public static function schema(): array
     {
         return [
+            'CREATE TABLE IF NOT EXISTS checkout_identity_reminder (
+                tenant_id BIGINT UNSIGNED NOT NULL, channel VARBINARY(64) NOT NULL,
+                bot_id VARBINARY(32) NOT NULL, web_customer VARBINARY(68) NOT NULL,
+                due_at BIGINT UNSIGNED NOT NULL, PRIMARY KEY (tenant_id,channel,bot_id,web_customer)
+            ) ENGINE=InnoDB',
             'CREATE TABLE IF NOT EXISTS checkout_identity_audit (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
                 channel VARBINARY(64) NOT NULL, bot_id VARBINARY(32) NOT NULL,
@@ -69,6 +74,32 @@ final class StorefrontIdentityLink
         $statement->execute([...$this->scope, $customer]);
         $linked = $statement->fetchColumn();
         return is_string($linked) ? $linked : null;
+    }
+
+    /** Explicit opt-in, one in-app notice only. Visiting another shop must not consume it. */
+    public function reminder(string $web, string $action): string
+    {
+        $scope = [...$this->scope, $web];
+        $where = self::SCOPE . ' AND web_customer=?';
+        if ($action === 'dismiss' || $this->linkedCustomer($web) !== null) {
+            $this->pdo->prepare('DELETE FROM checkout_identity_reminder WHERE ' . $where)->execute($scope);
+            return 'off';
+        }
+        if ($action === 'later') {
+            $this->pdo->prepare('INSERT INTO checkout_identity_reminder
+                (tenant_id,channel,bot_id,web_customer,due_at) VALUES (?,?,?,?,UNIX_TIMESTAMP()+86400)
+                ON DUPLICATE KEY UPDATE due_at=due_at')->execute($scope);
+            return 'scheduled';
+        }
+        // Only the tab that deleted the due row can display it.
+        $consume = $this->pdo->prepare('DELETE FROM checkout_identity_reminder WHERE ' . $where . ' AND due_at<=UNIX_TIMESTAMP()');
+        $consume->execute($scope);
+        if ($consume->rowCount() === 1) {
+            return 'due';
+        }
+        $pending = $this->pdo->prepare('SELECT 1 FROM checkout_identity_reminder WHERE ' . $where);
+        $pending->execute($scope);
+        return $pending->fetchColumn() ? 'scheduled' : 'off';
     }
 
     public function begin(string $web, string $browser, string $telegram): string
@@ -147,6 +178,7 @@ final class StorefrontIdentityLink
             if ($this->linkedCustomer($web) !== $telegram) {
                 throw new DomainException('Account already linked');
             }
+            $this->reminder($web, 'dismiss');
             $pdo->prepare('INSERT INTO checkout_identity_audit
                 (tenant_id,channel,bot_id,web_customer,telegram_customer,operation,history_digest,recorded_at)
                 VALUES (?,?,?,?,?,?,UNHEX(?),?)')->execute([...$this->scope, $web, $telegram, 'link', $digest, time()]);

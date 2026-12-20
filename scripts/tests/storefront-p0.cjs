@@ -767,6 +767,11 @@ function miniAppUrl(origin, channel, proof) {
         });
         await require('./fixtures/storefront-migration.cjs')({
             browser, origin, key, shop: shops.alpha, customer, tgApi, invoice: sales[0], telegramInvoice: tgOrder.alpha,
+            provider: () => JSON.parse(fs.readFileSync(statePath, 'utf8')).alpha,
+            deliver: id => {
+                const args = [worker, '21', id];
+                if (JSON.parse(runPhp(env, args, 3)).status === 'retry') runPhp(env, args);
+            },
             linkApi, fixture: action => runPhp(env, [routeFile, action]), botPort,
         });
         runPhp(env, [routeFile, 'enable-email']);

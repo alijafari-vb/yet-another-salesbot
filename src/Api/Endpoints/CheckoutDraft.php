@@ -59,7 +59,7 @@ final class CheckoutDraft
                 return;
             }
             if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel', 'seller-cohorts', 'seller-loyalty'], true)) {
-                self::sendSellerExport($method, $connect, $channel);
+                self::sendSellerExport($method, $connect, $channel, $name);
                 return;
             }
             if ($webCustomer === null && !isset($channel['botToken']) && ($_GET['tickets'] ?? null) !== 'seller') {
@@ -342,7 +342,7 @@ final class CheckoutDraft
             ? (new StorefrontIdentityLink($pdo, $channel['sellerId'], $name, $channel['botToken']))->linkedCustomer($customerId) : null;
     }
 
-    private static function sendSellerExport(string $method, callable $connect, array $channel): void
+    private static function sendSellerExport(string $method, callable $connect, array $channel, string $name): void
     {
         $key = $channel['reportKey'] ?? null;
         if ($key === null) {
@@ -357,7 +357,8 @@ final class CheckoutDraft
             Response::unauthorized('Invalid seller report credential');
         }
         if (in_array($_GET['export'], ['seller-funnel', 'seller-cohorts'], true)) {
-            self::sendSellerAnalytics($connect, $channel['sellerId'], $_GET['export']);
+            $scope = isset($channel['identityApp']) ? ['channel' => $name, 'bot' => explode(':', $channel['botToken'])[0]] : null;
+            self::sendSellerAnalytics($connect, $channel['sellerId'], $_GET['export'], $scope);
             return;
         }
         if ($_GET['export'] === 'seller-loyalty') {
@@ -419,7 +420,7 @@ final class CheckoutDraft
         self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
     }
 
-    private static function sendSellerAnalytics(callable $connect, int $seller, string $export): void
+    private static function sendSellerAnalytics(callable $connect, int $seller, string $export, ?array $scope): void
     {
         $source = $_GET['source'] ?? null;
         $int = ['options' => ['min_range' => 1]];
@@ -433,8 +434,8 @@ final class CheckoutDraft
         }
         $pdo = $connect();
         Response::ok($export === 'seller-cohorts'
-            ? CheckoutFunnel::cohorts($pdo, $seller, $from, $until, $asOf, $source)
-            : CheckoutFunnel::report($pdo, $seller, $from, $until, $asOf, $source));
+            ? CheckoutFunnel::cohorts($pdo, $seller, $from, $until, $asOf, $source, $scope)
+            : CheckoutFunnel::report($pdo, $seller, $from, $until, $asOf, $source, $scope));
     }
 
     private static function exportCursor(string $type): ?string

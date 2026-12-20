@@ -101,6 +101,14 @@ if (PHP_SAPI === 'cli') {
         $db->exec("INSERT INTO shopSetting VALUES ('web_password_21_alpha','on')");
         exit;
     }
+    if ($argv[1] === 'extend-credit') {
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 21, 300000, false);
+        exit;
+    }
+    if ($argv[1] === 'due-reminder') {
+        $db->exec('UPDATE checkout_identity_reminder SET due_at=1 WHERE tenant_id=21');
+        exit;
+    }
     if ($argv[1] === 'change-observation') {
         if (!$db->exec("UPDATE checkout_subscription_snapshot SET observed_at=COALESCE(observed_at,0)+1 WHERE tenant_id=21")) {
             throw new RuntimeException('Expected a usage snapshot');

@@ -14,20 +14,30 @@ final class CheckoutFunnel
     public const SOURCES = ['web', 'miniapp', 'telegram'];
 
     private const OBSERVATION = "WITH observation AS (SELECT CAST(? AS UNSIGNED) AS end_at),
-        cohort AS (
-            SELECT e.tenant_id, e.customer_id, e.entered_at,
-                CASE WHEN e.viewed_at < o.end_at THEN e.viewed_at END AS viewed_at
+        identities AS (
+            SELECT e.tenant_id, e.customer_id AS original_id, COALESCE(l.web_customer,e.customer_id) AS customer_id,
+                e.entered_at, e.source, CASE WHEN e.viewed_at < o.end_at THEN e.viewed_at END AS viewed_at
             FROM checkout_funnel_entry e CROSS JOIN observation o
-            WHERE e.tenant_id = ? AND e.entered_at >= ? AND e.entered_at < ? AND (? IS NULL OR e.source = ?)
+            LEFT JOIN checkout_identity_link l ON l.tenant_id=e.tenant_id AND l.telegram_customer=e.customer_id
+                AND l.channel=? AND l.bot_id=? AND l.linked_at<=o.end_at
+            WHERE e.tenant_id=? AND e.entered_at<o.end_at
+        ), touches AS (
+            SELECT customer_id, entered_at, source, MIN(viewed_at) OVER (PARTITION BY customer_id) AS viewed_at,
+                ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY entered_at, original_id) AS first_touch
+            FROM identities
+        ), cohort AS (
+            SELECT customer_id, entered_at, viewed_at FROM touches
+            WHERE first_touch=1 AND entered_at >= ? AND entered_at < ? AND (? IS NULL OR source = ?)
         ), attempts AS (
-            SELECT c.tenant_id, c.customer_id, d.id, d.created_at, i.id AS invoice,
+            SELECT e.tenant_id, c.customer_id, d.id, d.created_at, i.id AS invoice,
                 p.invoice_id AS paid, p.payment_id, p.amount_toman, p.received_at, delivery.delivered_at
             FROM cohort c CROSS JOIN observation o
-            JOIN checkout_draft d ON d.tenant_id = c.tenant_id AND d.customer_id = c.customer_id
-                AND d.created_at >= c.viewed_at AND d.created_at < o.end_at
+            JOIN identities e ON e.customer_id=c.customer_id
+            JOIN checkout_draft d ON d.tenant_id=e.tenant_id AND d.customer_id=e.original_id
+                AND d.created_at >= e.viewed_at AND d.created_at < o.end_at
             LEFT JOIN checkout_seller_invoice i ON i.draft_id = d.id
                 AND i.issued_at >= d.created_at AND i.issued_at < o.end_at
-            LEFT JOIN checkout_seller_payment p ON p.tenant_id = c.tenant_id AND p.invoice_id = i.id
+            LEFT JOIN checkout_seller_payment p ON p.tenant_id = e.tenant_id AND p.invoice_id = i.id
                 AND p.amount_toman = d.final_price AND p.received_at >= i.issued_at AND p.received_at < o.end_at
             LEFT JOIN checkout_seller_delivery delivery ON delivery.invoice_id = p.invoice_id
                 AND delivery.delivered_at >= p.received_at AND delivery.delivered_at < o.end_at
@@ -71,7 +81,7 @@ final class CheckoutFunnel
         }
     }
 
-    public static function report(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source): array
+    public static function report(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source, ?array $linkScope = null): array
     {
         $sql = 'SELECT (SELECT COUNT(*) FROM cohort) AS entered,
                 (SELECT COUNT(viewed_at) FROM cohort) AS viewed,
@@ -81,7 +91,7 @@ final class CheckoutFunnel
                 (SELECT COUNT(*) FROM repeated_orders) AS repeated,
                 COUNT(*) AS quotes, COUNT(invoice) AS invoices, COUNT(paid) AS payments,
                 COUNT(delivered_at) AS deliveries FROM attempts';
-        $counts = self::query($pdo, $seller, $from, $until, $asOf, $source, $sql)->fetch(PDO::FETCH_ASSOC);
+        $counts = self::query($pdo, $seller, $from, $until, $asOf, $source, $sql, $linkScope)->fetch(PDO::FETCH_ASSOC);
         $cohortSize = (int) $counts['entered'];
         $previous = $cohortSize;
         $stages = [];
@@ -97,7 +107,7 @@ final class CheckoutFunnel
                 'verifiedPayments' => (int) $counts['payments'], 'deliveries' => (int) $counts['deliveries']]];
     }
 
-    public static function cohorts(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source): array
+    public static function cohorts(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source, ?array $linkScope = null): array
     {
         // Reduce refunds to one row per payment before joining them to customer counts.
         $sql = ", paid_invoices AS (
@@ -124,7 +134,7 @@ final class CheckoutFunnel
             LEFT JOIN customer_funds f ON f.customer_id = c.customer_id
             LEFT JOIN repeated_orders repeat_order ON repeat_order.customer_id = c.customer_id
             GROUP BY cohort_month ORDER BY cohort_month";
-        $statement = self::query($pdo, $seller, $from, $until, $asOf, $source, $sql);
+        $statement = self::query($pdo, $seller, $from, $until, $asOf, $source, $sql, $linkScope);
         $cohorts = [];
         while ($row = $statement->fetch(PDO::FETCH_ASSOC)) {
             $cohorts[] = ['month' => $row['cohort_month'], 'customers' => (int) $row['customers'],
@@ -143,11 +153,12 @@ final class CheckoutFunnel
             'rateBps' => $eligible > 0 ? (int) round($returned / $eligible * 10000) : null];
     }
 
-    private static function query(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source, string $sql): PDOStatement
+    private static function query(PDO $pdo, int $seller, int $from, int $until, int $asOf, ?string $source, string $sql, ?array $linkScope): PDOStatement
     {
         // Each report reads eligibility, verified checkout records and its aggregates in one snapshot.
         $statement = $pdo->prepare(self::OBSERVATION . "\n" . $sql);
-        $statement->execute([$asOf, $seller, $from, $until, $source, $source]);
+        // A current link affects attribution only. Raw customer keys still join each order exactly once.
+        $statement->execute([$asOf, $linkScope['channel'] ?? null, $linkScope['bot'] ?? null, $seller, $from, $until, $source, $source]);
         return $statement;
     }
 }

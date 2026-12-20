@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const http = require('node:http');
 const { once } = require('node:events');
 
-module.exports = async function migration({ browser, origin, key, shop, customer, tgApi, invoice, telegramInvoice, linkApi, fixture, botPort }) {
+module.exports = async function migration({ browser, origin, key, shop, customer, tgApi, invoice, telegramInvoice, linkApi, fixture, botPort, deliver, provider }) {
     const device = await browser.newContext({ ignoreHTTPSErrors: true });
     const old = await browser.newContext({ ignoreHTTPSErrors: true });
     const endpoint = origin + '/api/storefront.php?channel=alpha&';
@@ -57,6 +57,27 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.equal((await get('invoiceId=' + invoice)).status(), 200);
         assert.equal((await link('begin', { password: randomUUID() })).status(), 401);
         assert.equal((await link('begin', { initData: 'unverified', password: credentials.password })).status(), 403);
+        const ui = await device.newPage();
+        await ui.goto(origin + '/app/storefront.php?channel=alpha');
+        const click = name => ui.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
+        const account = () => click('حساب');
+        await account();
+        await click('پیوند حساب');
+        await click('بعداً');
+        await click('لغو یادآوری پیوند');
+        await ui.getByText('یادآوری لغو شد.').waitFor({ timeout: 5000 });
+        fixture('due-reminder');
+        assert.equal((await (await link('reminder')).json()).obj.state, 'off');
+        await click('پیوند حساب');
+        await click('بعداً');
+        await ui.getByText('لغو یادآوری پیوند').waitFor();
+        fixture('due-reminder');
+        await account();
+        await ui.getByText('یادآوری پیوند با تلگرام').waitFor({ timeout: 5000 });
+        if (process.env.YASB_LINK_PROOF) await ui.locator('#seller-content').screenshot({
+            path: process.env.YASB_LINK_PROOF + '/reminder.png' });
+        assert.equal((await (await link('reminder')).json()).obj.state, 'off');
+        await ui.close();
         const request = (await (await link('begin', { password: credentials.password })).json()).obj;
         const url = new URL(request.telegramUrl);
         assert.equal(url.pathname, '/alpha_fixture_bot');
@@ -65,7 +86,7 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         bot.listen(botPort, '127.0.0.1');
         await once(bot, 'listening');
         const hook = async update => {
-            const response = await device.request.post(origin + '/api/seller-bot.php?channel=alpha', {
+            const response = await old.request.post(origin + '/api/seller-bot.php?channel=alpha', {
                 headers: { 'X-Telegram-Bot-Api-Secret-Token': shop.webhookSecret }, data: { update_id: ++updateId, ...update },
             });
             assert.equal(response.status(), 200);
@@ -82,12 +103,28 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         await hook({ callback_query: { from: chat, message: { chat }, data, id: '731' } });
         const preview = async () => (await (await link('preview', challenge)).json()).obj;
         const approve = summary => link('redeem', { ...challenge, approved: true, digest: summary.digest });
+        assert.equal((await action('login', credentials, {}, old.request)).status(), 200);
+        assert.equal((await linkApi(old.request, 'alpha', 'preview', challenge)).status(), 409);
+        const { web, bot: telegram, issue, settle, crm, renew } = require('./storefront-linked-orders.cjs')({
+            device, endpoint, origin, shop, tgApi, deliver, provider,
+        });
+        assert.equal(fixture('financial-snapshot'), prior);
+        const arriving = await issue(web);
         const first = await preview();
         assert.ok(first.web.paid > 0 && first.telegram.paid > 0);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 404);
-        assert.equal(fixture('financial-snapshot'), prior);
-        fixture('change-observation');
+        await settle(arriving, 89000);
         assert.equal((await approve(first)).status(), 409);
+        const refreshed = await preview();
+        assert.equal(refreshed.web.paid, first.web.paid + 89000);
+        fixture('change-observation');
+        assert.equal((await approve(refreshed)).status(), 409);
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        const separate = await crm();
+        const [funds] = (await crm('cohorts')).cohorts;
+        assert.equal(funds.customers, 2);
+        assert.equal(funds.payingCustomers, 2);
+        assert.equal(separate.cohortSize, 2);
         const afterUsage = fixture('financial-snapshot');
         assert.equal((await get(ticket)).status(), 404);
         assert.equal((await approve(await preview())).status(), 200);
@@ -95,14 +132,41 @@ module.exports = async function migration({ browser, origin, key, shop, customer
         assert.deepEqual((await (await get('view=loyalty')).json()).obj,
             (await (await tgApi('alpha', 'view=loyalty')).json()).obj);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 200);
+        assert.equal(fixture('financial-snapshot'), afterUsage);
+        const combined = await crm();
+        assert.equal(combined.cohortSize, 1);
+        assert.deepEqual(combined.events, separate.events);
+        assert.deepEqual((await crm('cohorts')).cohorts, [{ ...funds, customers: 1, payingCustomers: 1 }]);
+        const webRenewal = await renew(web, telegramInvoice);
+        const botRenewal = await renew(telegram, arriving);
+        const reply = () => ({ id: randomUUID().replaceAll('-', ''), body: 'پیگیری دوباره' });
+        assert.equal((await web(reply(), ticket)).status(), 200);
+        assert.equal((await telegram(reply(), ticket)).status(), 200);
+        const ledger = fixture('financial-snapshot');
         assert.equal((await link('disconnect')).status(), 200);
+        assert.equal((await crm()).cohortSize, 2);
+        assert.equal((await get('invoiceId=' + webRenewal)).status(), 404);
+        assert.equal((await get('invoiceId=' + botRenewal)).status(), 200);
+        assert.equal((await tgApi('alpha', 'invoiceId=' + webRenewal)).status(), 200);
+        assert.equal((await tgApi('alpha', 'invoiceId=' + botRenewal)).status(), 404);
+        assert.equal((await web(reply(), ticket)).status(), 404);
         assert.equal((await get('invoiceId=' + telegramInvoice)).status(), 404);
         assert.equal((await get('invoiceId=' + invoice)).status(), 200);
         assert.equal((await get(ticket)).status(), 404);
         assert.equal((await tgApi('alpha', ticket)).status(), 200);
-        assert.equal(fixture('financial-snapshot'), afterUsage);
-        await require('./storefront-recovery-pwa.cjs')({ browser, origin, credentials, invoice, device });
-        assert.equal(fixture('financial-snapshot'), afterUsage);
+        assert.equal(fixture('financial-snapshot'), ledger);
+        const draft = (await (await web({ requestReference: randomUUID(), offer: 'standard' })).json()).obj;
+        const withheld = fixture('financial-snapshot');
+        assert.equal((await web({ draftId: draft.draftId })).status(), 503);
+        assert.equal(fixture('financial-snapshot'), withheld);
+        fixture('extend-credit');
+        const fresh = (await (await web({ draftId: draft.draftId })).json()).obj.invoiceId;
+        assert.ok(fresh);
+        await settle(fresh, 89000);
+        assert.equal((await tgApi('alpha', 'invoiceId=' + fresh)).status(), 404);
+        const final = fixture('financial-snapshot');
+        await require('./storefront-recovery-pwa.cjs')({ browser, origin, credentials, invoice: fresh, device });
+        assert.equal(fixture('financial-snapshot'), final);
         const rate = { username: 'limit_' + randomUUID().slice(0, 8), password: randomUUID() };
         for (let i = 0; i < 10; ++i) assert.equal((await action('login', rate)).status(), 401);
         assert.equal((await action('login', { ...rate, username: rate.username.toUpperCase() })).status(), 429);

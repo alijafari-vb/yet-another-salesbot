@@ -138,6 +138,10 @@ final class StorefrontIdentity
     private static function browserAction(StorefrontIdentityLink $link, string $web, string $browser, mixed $action, array $input, string $app): array
     {
         switch ($action) {
+            case 'later':
+            case 'dismiss':
+            case 'reminder':
+                return ['state' => $link->reminder($web, $action)];
             case 'status':
                 $telegram = $link->linkedCustomer($web);
                 return $telegram === null ? ['state' => 'unlinked'] : ['state' => 'linked', 'telegramId' => $telegram];
