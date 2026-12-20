@@ -7,6 +7,12 @@ if (PHP_SAPI === 'cli') {
     require $root . '/src/bootstrap.php';
     $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable fixture database'),
         getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));
+    if ($argv[1] === 'web-admin') {
+        $db->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(500) PRIMARY KEY, value TEXT NOT NULL)');
+        $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
+        $db->exec("INSERT INTO admin VALUES ('fixture-admin')");
+        exit;
+    }
     if ($argv[1] === 'setup') {
         $db->exec(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {

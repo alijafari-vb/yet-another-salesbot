@@ -102,6 +102,9 @@ function miniAppUrl(origin, channel, proof) {
             return res.writeHead(303, { Location: '/fixture-gate-login' }).end();
         }
         if (unavailableAsset && req.url.startsWith('/app/assets/css/seller-store.css?')) return res.writeHead(503).end();
+        if (req.url === '/alpha/' || req.url === '/beta/') {
+            return res.writeHead(302, { Location: '/app/storefront.php?channel=' + req.url.split('/')[1] }).end();
+        }
         const upstreamRequest = http.request(upstream + req.url, { method: req.method, headers: req.headers }, response => {
             res.writeHead(response.statusCode, response.headers);
             response.pipe(res);
@@ -116,9 +119,25 @@ function miniAppUrl(origin, channel, proof) {
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
-    let browser, app, alternateApp, provider;
+    let browser, app, alternateApp, provider, inbox;
+    const customerTest = require('./fixtures/storefront-customer.cjs');
     try {
         runPhp(env, [routeFile, 'setup']);
+        if (process.env.YASB_WEB_CUSTOMER) {
+            env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'mail.sock');
+            runPhp(env, [routeFile, 'web-admin']);
+            // Only the disposable panel copy uses a simulated administrator and a minimal shell.
+            fs.writeFileSync(path.join(root, 'config.php'), `<?php
+                $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));`);
+            fs.writeFileSync(path.join(root, 'panel/header.php'), '');
+            fs.writeFileSync(path.join(root, 'panel/lib/ad_boot.php'), `<?php
+                if (!hash_equals(getenv('YASB_STOREFRONT_FIXTURE_KEY'), $_SERVER['HTTP_X_FIXTURE_ADMIN'] ?? '')) {
+                    http_response_code(403);
+                    exit;
+                }
+                $_SESSION['user'] = 'fixture-admin';`);
+            inbox = await customerTest.mailbox(env.YASB_WEB_LOGIN_SOCKET);
+        }
         app = await startPhp(env, routeFile);
         upstreams.set(new URL(origin).host, app.url);
         alternateApp = await startPhp({ ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin }, routeFile);
@@ -132,6 +151,12 @@ function miniAppUrl(origin, channel, proof) {
         const bin = process.env.CHROMIUM_BIN;
         browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
             args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
+        if (inbox) {
+            await customerTest.newCustomer({ browser, origin, shops, key, messages: inbox.messages,
+                snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
+            console.log('Customer UI passed');
+            return;
+        }
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
         const foreignRequests = [];
         await context.route('**/*', route => {
@@ -238,6 +263,7 @@ function miniAppUrl(origin, channel, proof) {
             assert.deepEqual(offers.obj, botOffers.obj);
 
             await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await page.getByRole('button', { name: 'تأیید و صدور فاکتور' }).click();
             const invoice = page.locator('[data-invoice-id]');
             await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
             const purchased = await invoice.getAttribute('data-invoice-id');
@@ -671,6 +697,7 @@ function miniAppUrl(origin, channel, proof) {
     } finally {
         await browser?.close();
         for (const process of [app?.child, alternateApp?.child, provider?.child]) process?.kill();
+        inbox?.server.close();
         gateway.close();
         fs.rmSync(lab, { recursive: true, force: true });
     }

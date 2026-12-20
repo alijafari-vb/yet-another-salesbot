@@ -13,24 +13,34 @@ final class StorefrontSession
     private const COOKIE_ATTRIBUTES = ['path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict'];
     private const LIFETIME = 3600;
 
-    public static function authorize(string $origin, string $issuer, string $channel, int $seller): string
+    public static function authorize(string $origin, string $issuer, string $channel, int $seller, callable $connect): string
     {
         $method = $_SERVER['REQUEST_METHOD'] ?? '';
         if ($method === 'POST' && ($_SERVER['HTTP_ORIGIN'] ?? '') !== $origin) {
             Response::forbidden();
         }
         $action = $_GET['session'] ?? null;
-        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end'], true))) {
+        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'send', 'verify'], true))) {
             Response::badRequest('A valid web session action is required');
         }
 
         $scope = [$origin, $issuer, $channel, $seller];
         $cookie = self::cookie($scope);
-        if ($action === 'start') {
+        $email = in_array($action, ['send', 'verify'], true);
+        if ($email || $action === 'method') {
+            $enabled = StorefrontLogin::enabled($connect, $channel, $seller);
+            if ($action === 'method') {
+                Response::ok(['email' => $enabled]);
+            }
+            if (!$enabled) {
+                Response::notFound();
+            }
+        }
+        if ($action === 'start' || $email) {
             // An authenticated gateway supplies FastCGI parameters. HTTP headers do not participate.
             $subject = $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] ?? null;
-            if (!is_string($subject) || $subject === '' || strlen($subject) > 255
-                || ($_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] ?? null) !== (string) $seller) {
+            if (!$email && (!is_string($subject) || $subject === '' || strlen($subject) > 255
+                || ($_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] ?? null) !== (string) $seller)) {
                 Response::unauthorized('A verified web login is required for this seller');
             }
             self::open($cookie);
@@ -43,11 +53,14 @@ final class StorefrontSession
                 unset($_COOKIE[$cookie]);
                 self::open($cookie);
             }
+            if ($email) {
+                $subject = StorefrontLogin::authenticate($action, $scope);
+            }
             if (!session_regenerate_id(true)) {
                 throw new RuntimeException('Storefront session rotation failed');
             }
             $_SESSION = ['scope' => $scope, 'expires' => time() + self::LIFETIME,
-                'customer' => 'web:' . hash('sha256', json_encode([$issuer, $seller, $subject], JSON_THROW_ON_ERROR))];
+                'customer' => 'web:' . hash('sha256', json_encode($email ? [$issuer, $seller, 'email', $subject] : [$issuer, $seller, $subject], JSON_THROW_ON_ERROR))];
             if (!session_write_close()) {
                 throw new RuntimeException('Storefront session could not be saved');
             }

@@ -224,6 +224,53 @@ async function orders(after) {
         ${result.next ? `<button type="button" class="btn btn-secondary mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
 }
 
+function loginForm(verify = false) {
+    content.innerHTML = `<article class="card seller-order"><form class="card-body" data-login="${verify ? 'verify' : 'send'}">
+        <h2>${verify ? 'بررسی ایمیل' : 'ورود یا ایجاد حساب'}</h2>
+        ${verify ? `<p>کد شش‌رقمی فرستاده‌شده به ایمیلتان را تا پنج دقیقه وارد کنید.</p>
+            <label>کد تأیید<input class="seller-link" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+            <button type="submit" class="btn btn-primary">تأیید و ورود</button>
+            <button type="button" class="btn btn-secondary" data-retry>تغییر ایمیل یا دریافت دوباره</button>`
+            : `<p>برای خرید و پیگیری سفارش‌ها، کد ورود را با ایمیل دریافت کنید.</p>
+            <label>ایمیل<input class="seller-link" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+            <button type="submit" class="btn btn-primary">دریافت کد</button>`}
+    </form></article>`;
+    if (verify) content.querySelector('input').focus();
+}
+
+shell.addEventListener('submit', async event => {
+    if (!event.target.matches('[data-login]')) return;
+    event.preventDefault();
+    if (busy) return;
+    const session = event.target.dataset.login;
+    const values = Object.fromEntries(new FormData(event.target));
+    if (values.code) values.code = values.code.replace(/[۰-۹٠-٩]/g, digit => String(digit.charCodeAt(0) & 15));
+    lock(true);
+    signal();
+    try {
+        await request({ session }, values);
+        if (session === 'send') loginForm(true);
+        else await boot();
+    } catch (error) {
+        signal(error.status === 401 ? 'کد معتبر نیست یا مهلت آن تمام شده است.'
+            : error.status === 429 ? 'کمی صبر کنید و دوباره تلاش کنید.'
+                : 'ورود ممکن نشد. ایمیل و اتصال خود را بررسی کنید.');
+    } finally {
+        lock(false);
+    }
+});
+
+function review(index) {
+    const plan = offers[index];
+    content.innerHTML = `<article class="card seller-order"><div class="card-body">
+        <h2>مرور سفارش</h2><strong>${escapeHtml(plan.label)}</strong>
+        <p>مبلغ قابل پرداخت ${fmtPrice(plan.finalPrice)}</p>
+        <p class="muted">با تأیید شما فاکتور صادر می‌شود.</p>
+        <button type="button" class="btn btn-primary" data-confirm-offer="${index}">تأیید و صدور فاکتور</button>
+        <button type="button" class="btn btn-secondary" data-section="shop">بازگشت به پلن‌ها</button>
+    </div></article>`;
+}
+
 const pendingReferences = new Map();
 function remember(offer, renewalOf) {
     const user = telegram?.initDataUnsafe?.user?.id ?? 'web';
@@ -295,6 +342,8 @@ shell.addEventListener('click', async event => {
         else if (section === 'identity') await identity();
         else if (section === 'campaigns') await campaignPreferences();
         else if (campaignChoice !== undefined) await campaignPreferences({ subscribed: campaignChoice === 'true', revision: Number(campaignRevision) });
+        else if (offer !== undefined && web) review(Number(offer));
+        else if (button.dataset.confirmOffer !== undefined) await checkout(offers[Number(button.dataset.confirmOffer)]);
         else if (offer !== undefined) await checkout(offers[Number(offer)]);
         else if (renew) await checkout({ offer: renewOffer, finalPrice: Number(renewPrice) }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
@@ -389,6 +438,13 @@ async function boot() {
         }
     } catch (error) {
         if (web && error.status === 401) {
+            const method = await request({ session: 'method' }, {}).catch(() => null);
+            if (!method) {
+                content.innerHTML = '<h2>دریافت روش ورود ممکن نشد</h2>'
+                    + '<button type="button" class="btn btn-secondary" data-retry>تلاش دوباره</button>';
+                return;
+            }
+            if (method.email) return loginForm();
             content.innerHTML = `<article class="card seller-order"><div class="card-body">
                 <h2>فروشگاه اشتراک</h2>
                 <p class="muted">برای خرید یا دیدن سفارش‌ها وارد حساب خود شوید.</p>
