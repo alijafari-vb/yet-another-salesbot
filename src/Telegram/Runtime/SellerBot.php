@@ -58,6 +58,8 @@ final class SellerBot
             $text = $message['text'] ?? null;
             $callbackId = $callback['id'] ?? null;
             $validCallback = is_string($callbackId) && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $challenge = isset($channel['identityApp']) && ($callback === null || $validCallback)
+                ? StorefrontLinkPrompt::challenge($callback === null ? $text : null, $callback['data'] ?? null) : null;
             $help = $validCallback && ($callback['data'] ?? null) === 'seller:help';
             $command = $callback === null && is_string($text)
                 && preg_match('/\A(?:\/(start)(?: [A-Za-z0-9_-]{1,64})?|\/(menu|shop|orders))\z/', $text, $match)
@@ -68,7 +70,7 @@ final class SellerBot
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
-                || (!$help && $command === null && $action === null)) {
+                || ($challenge === null && !$help && $command === null && $action === null)) {
                 Response::ok();
             }
             if ($action !== null && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
@@ -83,8 +85,17 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
-                    $help ? $callbackId : null, $gatewayUpdate !== null ? $name : null);
+                if ($challenge !== null) {
+                    [$text, $buttons] = StorefrontLinkPrompt::respond($pdo, $name, $channel, $chatId, $challenge, $validCallback);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text];
+                    if ($buttons) {
+                        $payload['reply_markup'] = ['inline_keyboard' => $buttons];
+                    }
+                } else {
+                    [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
+                        $help ? $callbackId : null, $gatewayUpdate !== null ? $name : null);
+                }
             } catch (Throwable $error) {
                 // No call to Telegram has started. Checkout retries reuse the same draft or invoice.
                 self::release($pdo, $botId, $updateId);

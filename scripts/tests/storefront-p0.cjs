@@ -115,10 +115,16 @@ function miniAppUrl(origin, channel, proof) {
     const port = await listen(gateway);
     const origin = `https://127.0.0.1:${port}`;
     const alternateOrigin = `https://localhost:${port}`;
-    const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
+    const env = { ...process.env, YASB_INDIVIDUAL_GATEWAY: '1', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
+    if (!process.env.YASB_WEB_CUSTOMER) {
+        env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'legacy.sock');
+        shops.alpha.webhookSecret = token();
+        shops.alpha.supportKey = token();
+        env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
+    }
     let browser, app, alternateApp, provider;
     const customerTest = require('./fixtures/storefront-customer.cjs');
     try {
@@ -592,11 +598,13 @@ function miniAppUrl(origin, channel, proof) {
             await webTab.goto(`${origin}/app/storefront.php?channel=${name}`);
             await webTab.getByRole('button', { name: 'حساب', exact: true }).click();
             await webTab.getByRole('button', { name: 'پیوند حساب', exact: true }).click();
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                path: path.join(process.env.YASB_LINK_PROOF, 'link-' + name + '.png') });
             await webTab.getByLabel('شناسهٔ حساب تلگرام').fill(index === 0 ? '۷۱۰۰۰۰۰۱۰۰۰۲' : String(customer));
             const startResponse = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php') && response.status() === 201);
             await webTab.getByRole('button', { name: 'ساخت درخواست پیوند' }).click();
             const { obj: requested } = await (await startResponse).json();
-            const param = new URL(requested.telegramUrl).searchParams.get('startapp');
+            const param = new URL(requested.telegramUrl).searchParams.get('start');
             assert.equal(await webTab.getByRole('link', { name: 'باز کردن تلگرام' }).getAttribute('href'), requested.telegramUrl);
             await expect(webTab.locator('.seller-match')).toHaveText(requested.matchCode);
             if (index === 0) {
@@ -637,14 +645,18 @@ function miniAppUrl(origin, channel, proof) {
                 await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
                 await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
             }
-            await webTab.getByRole('button', { name: 'تکمیل پیوند' }).click();
+            await webTab.getByRole('button', { name: 'بررسی سوابق' }).click();
+            await expect(webTab.getByText('بررسی سوابق همین فروشگاه')).toBeVisible();
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                mask: [webTab.locator('#seller-content bdi')], path: path.join(process.env.YASB_LINK_PROOF, 'review-' + name + '.png') });
+            await webTab.getByRole('button', { name: 'تأیید و تکمیل پیوند' }).click();
             await expect(webTab.getByText('به همین فروشگاه پیوند خورده است.')).toBeVisible();
             linkedAt[name] = requested.challenge;
             assert.equal((await linkApi(context.request, name, 'redeem', { challenge: requested.challenge })).status(), 409);
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 200);
             const oldWebOrder = await tgApi(name, `invoiceId=${sales[index]}`);
             assert.equal(oldWebOrder.status(), 200);
-            assert.equal((await oldWebOrder.json()).obj.renewalOffer, undefined);
+            assert.equal((await oldWebOrder.json()).obj.renewalOffer.finalPrice, 45000);
             assert.equal((await api(name, `invoiceId=${tgOrder[other]}`)).status(), 404);
             for (const fetchPage of [api, tgApi]) {
                 const services = (await (await fetchPage(name, 'view=subscriptions')).json()).obj.items;
@@ -664,7 +676,7 @@ function miniAppUrl(origin, channel, proof) {
             });
             assert.equal((await start()).status(), 200);
             const challenge = (await (await linkApi(competitor.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
-            const startParam = new URL(challenge.telegramUrl).searchParams.get('startapp');
+            const startParam = new URL(challenge.telegramUrl).searchParams.get('start');
             assert.equal((await linkApi(context.request, 'alpha', 'confirm', {
                 initData: initData(shops.alpha.botToken, startParam), approved: true,
             })).status(), 200);
@@ -693,14 +705,14 @@ function miniAppUrl(origin, channel, proof) {
         assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: linkedAt.alpha })).status(), 409);
         const pending = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         runPhp(env, [routeFile, 'expire-identity']);
-        const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('startapp'));
+        const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'review', { initData: expiredProof })).status(), 409);
         const cancel = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         assert.equal((await linkApi(context.request, 'alpha', 'cancel')).status(), 200);
-        const canceledProof = initData(shops.alpha.botToken, new URL(cancel.telegramUrl).searchParams.get('startapp'));
+        const canceledProof = initData(shops.alpha.botToken, new URL(cancel.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'confirm', { initData: canceledProof, approved: true })).status(), 409);
         const sessionLink = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
-        const sessionProof = initData(shops.alpha.botToken, new URL(sessionLink.telegramUrl).searchParams.get('startapp'));
+        const sessionProof = initData(shops.alpha.botToken, new URL(sessionLink.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'confirm', { initData: sessionProof, approved: true })).status(), 200);
         assert.equal((await api('alpha', 'session=end', { method: 'POST', headers: { Origin: origin }, data: {} })).status(), 200);
         assert.equal((await api('alpha', 'session=start', {
@@ -752,6 +764,12 @@ function miniAppUrl(origin, channel, proof) {
             browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
             setAssetUnavailable: value => { unavailableAsset = value; },
         });
+        await require('./fixtures/storefront-migration.cjs')({
+            browser, origin, key, shop: shops.alpha, customer, tgApi, invoice: sales[0], telegramInvoice: tgOrder.alpha,
+            linkApi, fixture: action => runPhp(env, [routeFile, action]), botPort,
+        });
+        runPhp(env, [routeFile, 'enable-email']);
+        await require('./fixtures/storefront-legacy-email.cjs')({ browser, origin, socket: env.YASB_WEB_LOGIN_SOCKET });
         accessibility?.finish();
         console.log('Storefront browser sessions: two sellers on one hostname and one seller on two HTTPS hostnames, scoped cookies, origin binding, independent logout, and no-store passed.');
         console.log('Storefront P0: 2 independent web shops, 2 purchases and 2 single-effect renewals, 4 verified payments, 0 foreign browser requests with Bot API offline; provider account replacement held for review without a mutation.');

@@ -50,9 +50,9 @@ final class SellerLoyalty
         }
     }
 
-    public static function history(PDO $pdo, int $seller, string $customer, ?string $before): array
+    public static function history(PDO $pdo, int $seller, string $customer, ?string $before, ?string $linked = null): array
     {
-        $params = [$seller, $customer];
+        $params = [$seller, $customer, $linked ?? $customer];
         $cursor = '';
         if ($before !== null) {
             $cursor = ' AND i.draft_id < ?';
@@ -63,7 +63,7 @@ final class SellerLoyalty
                 SUM(CASE WHEN e.kind = 'refund' THEN e.points ELSE 0 END) AS reversed,
                 MAX(e.recorded_at) AS updated
             FROM checkout_loyalty_entry e JOIN checkout_seller_invoice i ON i.id = e.invoice_id
-            WHERE e.tenant_id = ? AND e.customer_id = ? $cursor
+            WHERE e.tenant_id = ? AND e.customer_id IN (?, ?) $cursor
             GROUP BY i.draft_id, e.invoice_id ORDER BY i.draft_id DESC LIMIT 26");
         $query->execute($params);
         $rows = $query->fetchAll(PDO::FETCH_ASSOC);
@@ -74,13 +74,14 @@ final class SellerLoyalty
         ], array_slice($rows, 0, 25)), 'next' => $next];
     }
 
-    public static function summary(PDO $pdo, int $seller, ?string $customer = null, ?string $invoice = null): array
+    public static function summary(PDO $pdo, int $seller, ?string $customer = null, ?string $invoice = null, ?string $linked = null): array
     {
         $where = ' WHERE tenant_id=?';
         $params = [$seller];
         if ($customer !== null) {
-            $where .= ' AND customer_id=?';
+            $where .= ' AND customer_id IN (?,?)';
             $params[] = $customer;
+            $params[] = $linked ?? $customer;
         }
         if ($invoice !== null) {
             $where .= ' AND invoice_id=UNHEX(?)';

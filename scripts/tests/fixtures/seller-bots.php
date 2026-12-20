@@ -63,6 +63,50 @@ if (PHP_SAPI === 'cli') {
         $db->exec('UPDATE checkout_identity_request SET expires_at = 1');
         exit;
     }
+    if ($argv[1] === 'primary-link') {
+        function telegram($method, $payload) {
+            if ($method === 'sendMessage') {
+                $GLOBALS['proof'] = $payload;
+            }
+            return ['ok' => true];
+        }
+        putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=alpha');
+        $shop = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true)['alpha'];
+        $link = new \Faoxima\Orders\Checkout\StorefrontIdentityLink($db, 21, 'alpha', $shop['botToken']);
+        $browser = hash('sha256', random_bytes(20));
+        $web = 'web:' . hash('sha256', random_bytes(20));
+        $challenge = $link->begin($web, $browser, '0');
+        $chat = ['id' => 710000010007, 'type' => 'private'];
+        $message = ['chat' => $chat, 'from' => $chat, 'text' => '/start seller_' . $challenge];
+        $main = \Faoxima\Telegram\Runtime\PrimaryCheckout::class;
+        $update = ['message' => $message, 'update_id' => 901];
+        if (!$main::ownsUpdate($update) || !$main::handle($db, $update, $shop['botToken'])
+            || $link->linkedCustomer($web) !== null) throw new RuntimeException('Unexpected Start effect');
+        $button = json_decode($GLOBALS['proof']['reply_markup'], true)['inline_keyboard'][0][0];
+        $update = ['callback_query' => ['id' => '11', 'from' => $chat, 'message' => ['chat' => $chat],
+            'data' => $button['callback_data']], 'update_id' => 902];
+        if (!$main::handle($db, $update, $shop['botToken'])) throw new RuntimeException('Primary callback');
+        $preview = $link->preview($web, $browser, $challenge);
+        if ($preview['telegram']['invoices'] !== 0 || $link->linkedCustomer($web) !== null) throw new RuntimeException('Unexpected preview');
+        $link->redeem($web, $browser, $challenge, $preview['digest']);
+        if ($link->linkedCustomer($web) !== (string) $chat['id']) throw new RuntimeException('Primary link');
+        $link->disconnect($web);
+        exit;
+    }
+    if ($argv[1] === 'enable-email') {
+        $db->exec("INSERT INTO shopSetting VALUES ('web_email_21_alpha','on')");
+        exit;
+    }
+    if ($argv[1] === 'enable-migration') {
+        $db->exec("INSERT INTO shopSetting VALUES ('web_password_21_alpha','on')");
+        exit;
+    }
+    if ($argv[1] === 'change-observation') {
+        if (!$db->exec("UPDATE checkout_subscription_snapshot SET observed_at=COALESCE(observed_at,0)+1 WHERE tenant_id=21")) {
+            throw new RuntimeException('Expected a usage snapshot');
+        }
+        exit;
+    }
     if ($argv[1] === 'financial-snapshot') {
         $queries = [
             'wallet' => 'SELECT id, Balance FROM user ORDER BY id',
@@ -73,7 +117,12 @@ if (PHP_SAPI === 'cli') {
             'credit' => 'SELECT * FROM checkout_seller_credit ORDER BY tenant_id',
             'hold' => 'SELECT tenant_id, HEX(invoice_id), amount_toman, state FROM checkout_seller_credit_hold ORDER BY tenant_id, invoice_id',
         ];
-        $snapshot = [];
+        foreach (['checkout_subscription_snapshot', 'checkout_seller_refund', 'checkout_seller_renewal',
+            'checkout_loyalty_entry', 'checkout_seller_delivery_result', 'storefront_ticket', 'storefront_ticket_message'] as $table) {
+            $rows = $db->query("SELECT * FROM $table")->fetchAll(PDO::FETCH_ASSOC);
+            sort($rows);
+            $snapshot[$table] = hash('sha256', serialize($rows));
+        }
         foreach ($queries as $name => $query) {
             $snapshot[$name] = $db->query($query)->fetchAll(PDO::FETCH_ASSOC);
         }

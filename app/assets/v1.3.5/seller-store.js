@@ -92,6 +92,7 @@ async function request(fields = {}, body) {
     if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
     if (web && fields.view === 'brand') {
         sessionView = response.headers.get('X-Store-View');
+        canMigrate = response.headers.get('X-Store-Account') === 'legacy';
         localAccount = response.headers.get('X-Store-Account') === 'local';
     }
     if (fields.attachmentId) {
@@ -136,10 +137,10 @@ function identityButton(action, label, style = 'secondary') {
 }
 
 function showLinkRequest() {
-    identityCard(`<p>کد زیر را در تلگرام با همین کد مقایسه کنید. بعد از تأیید، به این صفحه برگردید.</p>
+    identityCard(`<p>در بات روی شروع بزنید و کدها را مقایسه کنید. پس از تأیید، تا پنج دقیقه به همین صفحه برگردید.</p>
         <bdi dir="ltr" class="seller-match">${escapeHtml(linkRequest.matchCode)}</bdi>
         <a class="btn btn-primary" href="${escapeHtml(linkRequest.telegramUrl)}" rel="noopener noreferrer" target="_blank">باز کردن تلگرام</a>
-        <div class="seller-link-actions">${identityButton('redeem', 'تکمیل پیوند')}${identityButton('cancel', 'لغو درخواست')}</div>`);
+        <div class="seller-link-actions">${identityButton('preview', 'بررسی سوابق')}${identityButton('cancel', 'لغو درخواست')}</div>`);
 }
 
 async function identity() {
@@ -154,11 +155,13 @@ async function identity() {
             showLinkRequest();
         } else {
             identityCard(`<form data-identity-form>
-                <label for="seller-telegram-id">شناسهٔ حساب تلگرام</label>
+                <label for="seller-telegram-id">شناسهٔ حساب تلگرام (اختیاری)</label>
                 <input class="seller-link" id="seller-telegram-id" name="telegramId" dir="ltr" inputmode="numeric"
-                    autocomplete="off" maxlength="16" required aria-describedby="seller-telegram-help">
-                <p class="muted" id="seller-telegram-help">شناسه را از بخش «پیوند حساب» در مینی‌اپ همین فروشگاه بردارید.</p>
+                    autocomplete="off" maxlength="16" aria-describedby="seller-telegram-help">
+                <p class="muted" id="seller-telegram-help">با واردکردن شناسه، فقط همان حساب می‌تواند درخواست را تأیید کند. لینک را برای دیگری نفرستید.</p>
+                ${localAccount ? '<label>رمز عبور<input class="seller-link" name="password" type="password" autocomplete="current-password" required></label>' : ''}
                 <button class="btn btn-primary" type="submit">ساخت درخواست پیوند</button>
+                <button class="btn btn-ghost" type="button" data-section="account">بعداً</button>
             </form>`);
         }
         return;
@@ -189,11 +192,12 @@ shell.addEventListener('submit', async event => {
     signal();
     lock(true);
     try {
-        linkRequest = await identityRequest('begin', { telegramId: id });
+        linkRequest = await identityRequest('begin', { telegramId: id,
+            ...(localAccount ? { password: new FormData(event.target).get('password') } : {}) });
         showLinkRequest();
         focusHeading();
     } catch (error) {
-        signal(error.status === 400 ? 'شناسهٔ عددی حساب را از مینی‌اپ وارد کنید.' : 'ساخت درخواست ممکن نشد. دوباره تلاش کنید.');
+        signal(error.status === 403 ? 'برای پیوند، دوباره وارد حساب شخصی خود شوید.' : error.status === 401 ? 'رمز را بررسی کنید یا دوباره وارد شوید.' : error.status === 400 ? 'شناسهٔ عددی حساب را از مینی‌اپ وارد کنید.' : 'ساخت درخواست ممکن نشد. دوباره تلاش کنید.');
     } finally {
         lock(false);
     }
@@ -288,6 +292,7 @@ async function account() {
         </div></article>` : shell.hasAttribute('data-points') ? '<p>دریافت امتیازها ممکن نشد.</p>' : ''}
         ${supportEnabled ? '<button type="button" class="btn btn-ghost" data-section="tickets">پشتیبانی</button>' : ''}
         ${identityEnabled ? '<button type="button" class="btn btn-ghost" data-section="identity">پیوند حساب</button>' : ''}
+        ${canMigrate ? '<button type="button" class="btn btn-primary" data-auth="migrate">تعیین نام و رمز برای همین حساب</button>' : ''}
         ${localAccount ? `<button type="button" class="btn btn-ghost" data-auth="codes">کدهای بازیابی</button>
             <button type="button" class="btn btn-ghost" data-auth="change">تغییر رمز</button>
             <button type="button" class="btn btn-ghost" data-session="end-all">خروج از همهٔ دستگاه‌ها</button>` : ''}
@@ -367,13 +372,16 @@ async function orders(after) {
 }
 
 let localAccount = false;
+let canMigrate = false;
+let gatewayAvailable = false;
 let legacyAvailable = false;
 function credentials(action = 'login') {
-    const labels = { login: 'ورود', register: 'ساخت حساب', recover: 'بازیابی رمز', codes: 'ساخت کدهای بازیابی', change: 'تغییر رمز' };
+    const labels = { migrate: 'حفظ سوابق و تعیین رمز', login: 'ورود', register: 'ساخت حساب', recover: 'بازیابی رمز', codes: 'ساخت کدهای بازیابی', change: 'تغییر رمز' };
     const manage = ['codes', 'change'].includes(action);
-    const fresh = ['register', 'recover'].includes(action);
+    const fresh = ['register', 'migrate', 'recover'].includes(action);
     content.innerHTML = `<article class="card seller-order"><form class="card-body" data-login="${action}">
         <h2>${labels[action]}</h2>
+        ${action === 'migrate' ? '<p>سوابق همین فروشگاه حفظ می‌شود. از این پس فقط با نام و رمز جدید وارد شوید. این کار تا پنج دقیقه بعد از احراز هویت ممکن است.</p>' : ''}
         ${manage ? '' : `<label>نام کاربری<input class="seller-link" dir="ltr" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required></label>
         <p class="muted">۳ تا ۳۲ حرف انگلیسی، رقم انگلیسی یا زیرخط، بدون فاصله. بزرگی حروف تفاوتی ندارد.</p>`}
         ${action === 'recover' ? '<label>کد بازیابی<input class="seller-link" dir="ltr" name="code" autocomplete="off" required></label>' : ''}
@@ -386,6 +394,7 @@ function credentials(action = 'login') {
         ${action === 'login' ? `<div class="seller-link-actions">
             <button type="button" class="btn btn-ghost" data-auth="register">ساخت حساب</button>
             <button type="button" class="btn btn-ghost" data-auth="recover">بازیابی رمز</button></div>
+            ${gatewayAvailable ? '<button type="button" class="btn btn-ghost" data-session="start">ورود از درگاه حساب قبلی</button>' : ''}
             ${legacyAvailable ? '<button type="button" class="btn btn-ghost" data-auth="legacy">ورود حساب قبلی</button>' : ''}`
             : '<button type="button" class="btn btn-ghost" data-retry>بازگشت</button>'}
     </form></article>`;
@@ -423,7 +432,7 @@ shell.addEventListener('submit', async event => {
                 <button type="button" class="btn btn-primary" data-retry>ذخیره کردم</button></div></article>`;
             return;
         }
-        if (session === 'register') {
+        if (session === 'register' || session === 'migrate') {
             resetSession(true);
             content.innerHTML = `<article class="card seller-order"><div class="card-body"><h2>حساب شما ساخته شد</h2>
                 <p>در صورت فراموشی رمز، برای ورود دوباره به کد بازیابی نیاز دارید. در بخش حساب هم می‌توانید کد بسازید.</p>
@@ -534,10 +543,19 @@ shell.addEventListener('click', async event => {
             await support.open(button.dataset);
         } else if (linkAction) {
             const result = await identityRequest(linkAction, {
-                ...(linkAction === 'redeem' ? { challenge: linkRequest?.challenge } : {}),
+                ...(['preview', 'redeem'].includes(linkAction) ? { challenge: linkRequest?.challenge } : {}),
+                ...(linkAction === 'redeem' ? { digest: linkRequest?.digest, approved: true } : {}),
                 ...(['confirm', 'telegram-disconnect'].includes(linkAction) ? { approved: true } : {}),
             });
-            if (linkAction === 'confirm' && result.state === 'approved') {
+            if (linkAction === 'preview') {
+                linkRequest.digest = result.digest;
+                const line = row => `${row.invoices} فاکتور، ${row.services} اشتراک، ${row.tickets} تیکت، پرداخت ${fmtPrice(row.paid)}، بازپرداخت ${fmtPrice(row.refunded)}`;
+                identityCard(`<h3>بررسی سوابق همین فروشگاه</h3>
+                    <p>وب · ${line(result.web)}</p>
+                    <p>تلگرام <bdi>${escapeHtml(result.telegramId)}</bdi> · ${line(result.telegram)}</p>
+                    <p>فقط اگر این حساب تلگرام متعلق به شماست تأیید کنید. سفارش‌ها، امتیازها، اشتراک‌ها و تیکت‌ها از هر دو حساب در دسترس خواهند بود. پول، مالکیت و نقش‌ها جابه‌جا نمی‌شوند.</p>
+                    ${identityButton('redeem', 'تأیید و تکمیل پیوند', 'primary')}${identityButton('cancel', 'لغو درخواست')}`);
+            } else if (linkAction === 'confirm' && result.state === 'approved') {
                 identityCard('<p>تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.</p>');
             } else {
                 linkRequest = null;
@@ -581,8 +599,9 @@ shell.addEventListener('click', async event => {
         if (campaignChoice !== undefined || section === 'campaigns') {
             signal('تنظیم پیام‌ها ذخیره نشد. دوباره بخش پیام‌های فروشگاه را باز کنید.');
         } else if (linkAction || section === 'identity') {
+            if (linkAction === 'redeem' && linkRequest) showLinkRequest();
             signal(linkAction === 'redeem'
-                ? 'پیوند کامل نشد. تأیید تلگرام را بررسی کنید یا یک درخواست تازه بسازید.'
+                ? 'پیوند کامل نشد. سوابق را دوباره بررسی کنید یا درخواست تازه بسازید.'
                 : 'پیوند حساب در دسترس نیست یا مهلت درخواست تمام شده است.');
         } else if (web && error.status === 401 && !session) {
             await boot();
@@ -683,6 +702,7 @@ async function boot() {
                 brandHeader.querySelector('.header-actions').hidden = true;
                 brandHeader.hidden = false;
             }
+            gatewayAvailable = method.gateway;
             legacyAvailable = method.email;
             if (method.password) return credentials();
             if (method.email) return loginForm();

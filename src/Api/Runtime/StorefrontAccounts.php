@@ -19,6 +19,12 @@ final class StorefrontAccounts
                 id BINARY(16) PRIMARY KEY, login_key VARBINARY(32) NOT NULL UNIQUE,
                 password_hash VARCHAR(255) NOT NULL, revision BIGINT UNSIGNED NOT NULL DEFAULT 1
             ) ENGINE=InnoDB",
+            "CREATE TABLE IF NOT EXISTS storefront_legacy_owner (
+                tenant_id BIGINT UNSIGNED NOT NULL, customer VARBINARY(68) NOT NULL,
+                account_id BINARY(16) NOT NULL, claimed_at BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (tenant_id, customer), UNIQUE KEY account_scope (account_id, tenant_id),
+                FOREIGN KEY (account_id) REFERENCES storefront_account(id)
+            ) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS storefront_login_limit (
                 bucket BINARY(32) PRIMARY KEY, expires BIGINT NOT NULL, attempts INT UNSIGNED NOT NULL,
                 INDEX (expires)
@@ -77,7 +83,21 @@ final class StorefrontAccounts
         return $data;
     }
 
-    public static function authenticate(PDO $db, string $action): array
+    public static function claimed(PDO $db, int $seller, string $customer): bool
+    {
+        $query = $db->prepare('SELECT 1 FROM storefront_legacy_owner WHERE tenant_id=? AND customer=?');
+        $query->execute([$seller, $customer]);
+        return (bool) $query->fetchColumn();
+    }
+
+    public static function customer(PDO $db, int $seller, string $id): string
+    {
+        $query = $db->prepare('SELECT customer FROM storefront_legacy_owner WHERE tenant_id=? AND account_id=UNHEX(?)');
+        $query->execute([$seller, $id]);
+        return $query->fetchColumn() ?: 'web:' . hash('sha256', json_encode(['account', $seller, $id], JSON_THROW_ON_ERROR));
+    }
+
+    public static function authenticate(PDO $db, string $action, int $seller, ?string $legacy): array
     {
         $input = self::input($action === 'recover' ? ['username', 'password', 'code'] : ['username', 'password']);
         $login = strtolower($input['username']);
@@ -88,12 +108,20 @@ final class StorefrontAccounts
         }
         self::limit($db, 'ip:' . ($_SERVER['REMOTE_ADDR'] ?? ''), 60);
         self::limit($db, $action . ':' . $login, 10);
-        if ($action === 'register') {
+        if ($action === 'register' || $action === 'migrate') {
             $id = bin2hex(random_bytes(16));
+            $hash = password_hash($password, PASSWORD_ARGON2ID);
+            $db->beginTransaction();
             try {
                 $db->prepare('INSERT INTO storefront_account (id, login_key, password_hash) VALUES (UNHEX(?), ?, ?)')
-                    ->execute([$id, $login, password_hash($password, PASSWORD_ARGON2ID)]);
+                    ->execute([$id, $login, $hash]);
+                if ($action === 'migrate') {
+                    $db->prepare('INSERT INTO storefront_legacy_owner (tenant_id,customer,account_id,claimed_at)
+                        VALUES (?,?,UNHEX(?),UNIX_TIMESTAMP())')->execute([$seller, $legacy, $id]);
+                }
+                $db->commit();
             } catch (PDOException $error) {
+                $db->rollBack();
                 if (($error->errorInfo[1] ?? null) === 1062) {
                     Response::fail(409, 'Username unavailable');
                 }
@@ -131,6 +159,17 @@ final class StorefrontAccounts
         return (int) $query->fetchColumn() === $account['revision'];
     }
 
+    public static function reauthenticate(PDO $db, array $account, mixed $password): void
+    {
+        self::limit($db, 'manage:' . $account['id'], 10);
+        $query = $db->prepare('SELECT password_hash FROM storefront_account WHERE id=UNHEX(?) AND revision=?');
+        $query->execute([$account['id'], $account['revision']]);
+        $hash = $query->fetchColumn();
+        if (!is_string($password) || !is_string($hash) || !password_verify($password, $hash)) {
+            Response::unauthorized('Invalid credentials');
+        }
+    }
+
     public static function manage(PDO $db, array $account, string $action): void
     {
         $id = $account['id'];
@@ -139,12 +178,7 @@ final class StorefrontAccounts
             return;
         }
         $input = self::input($action === 'change' ? ['password', 'replacement'] : ['password']);
-        self::limit($db, 'manage:' . $id, 10);
-        $query = $db->prepare('SELECT password_hash FROM storefront_account WHERE id=UNHEX(?)');
-        $query->execute([$id]);
-        if (!password_verify($input['password'], $query->fetchColumn())) {
-            Response::unauthorized('Invalid credentials');
-        }
+        self::reauthenticate($db, $account, $input['password']);
         if ($action === 'change' && !preg_match('/\A.{10,128}\z/us', $input['replacement'])) {
             Response::badRequest();
         }

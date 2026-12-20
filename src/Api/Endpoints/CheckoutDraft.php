@@ -8,6 +8,7 @@ use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDraftCache;
+use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
@@ -88,7 +89,9 @@ final class CheckoutDraft
                     $customer = $webCustomer === null
                         ? self::authenticateCustomer($channel['botToken']) : $webCustomer($name, $channel);
                 }
-                StorefrontTicketRequest::serve(new StorefrontTickets($connect(), $sellerId, $customer), $method, $role === 'seller');
+                $db = $connect();
+                $linked = $customer === null ? null : self::linkedCustomer($db, $name, $channel, $customer);
+                StorefrontTicketRequest::serve(new StorefrontTickets($db, $sellerId, $customer, $linked), $method, $role === 'seller');
                 return;
             }
             $customerId = $webCustomer === null
@@ -121,14 +124,18 @@ final class CheckoutDraft
                         || ($before !== null && (!is_string($before) || !preg_match('/\A[1-9][0-9]{0,18}\z/', $before)))) {
                         Response::badRequest('Invalid loyalty history query');
                     }
-                    Response::ok(SellerLoyalty::history($connect(), $sellerId, $customerId, $before));
+                    $db = $connect();
+                    Response::ok(SellerLoyalty::history($db, $sellerId, $customerId, $before,
+                        self::linkedCustomer($db, $name, $channel, $customerId)));
                     return;
                 }
                 if (($_GET['view'] ?? null) === 'loyalty') {
                     if (count($_GET) !== 2) {
                         Response::badRequest('Unexpected query fields');
                     }
-                    Response::ok(SellerLoyalty::summary($connect(), $sellerId, $customerId));
+                    $db = $connect();
+                    Response::ok(SellerLoyalty::summary($db, $sellerId, $customerId, null,
+                        self::linkedCustomer($db, $name, $channel, $customerId)));
                     return;
                 }
                 if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
@@ -165,8 +172,8 @@ final class CheckoutDraft
                     $owner = $invoice['customer_id'] ?? null;
                     $link = ($invoice['state'] ?? null) === 'delivered'
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
-                    $renewal = $invoice !== null && $invoice['state'] === 'delivered' && $owner === $customerId
-                        ? CheckoutOffers::renewal($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
+                    $renewal = $invoice !== null && $invoice['state'] === 'delivered'
+                        ? CheckoutOffers::renewal($pdo, $sellerId, $owner, $invoiceId, $channel) : null;
                     self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
                     return;
                 }
@@ -174,7 +181,11 @@ final class CheckoutDraft
                 if (count($_GET) !== 2 || $id === false) {
                     Response::badRequest('A draft ID is required');
                 }
-                $draft = CheckoutDraftCache::find($connect(), $sellerId, $customerId, $id);
+                $db = $connect();
+                $draft = CheckoutDraftCache::find($db, $sellerId, $customerId, $id);
+                if ($draft === null && ($linked = self::linkedCustomer($db, $name, $channel, $customerId)) !== null) {
+                    $draft = CheckoutDraftCache::find($db, $sellerId, $linked, $id);
+                }
                 if ($draft === null) {
                     Response::notFound();
                 }
@@ -188,8 +199,11 @@ final class CheckoutDraft
                     if (count($payload) !== 1 || !is_string($invoice) || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) {
                         Response::badRequest('A subscription reference is required');
                     }
-                    $router = new CheckoutDeliveryRouter($connect(), getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true) ?: '');
-                    if (!$router->refresh($sellerId, $customerId, $invoice)) {
+                    $db = $connect();
+                    $owner = CheckoutInvoices::find($db, $sellerId, $customerId, $invoice,
+                        self::linkedCustomer($db, $name, $channel, $customerId))['customer_id'] ?? $customerId;
+                    $router = new CheckoutDeliveryRouter($db, getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true) ?: '');
+                    if (!$router->refresh($sellerId, $owner, $invoice)) {
                         Response::notFound();
                     }
                     Response::ok(['refreshed' => true]);
@@ -201,7 +215,12 @@ final class CheckoutDraft
                         || ($id = filter_var($draftId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
                         Response::badRequest('Only a draft ID is accepted');
                     }
-                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time(), $gatewayChannel),
+                    $db = $connect();
+                    $linked = self::linkedCustomer($db, $name, $channel, $customerId);
+                    if ($linked !== null && CheckoutDrafts::find($db, $sellerId, $linked, $id) !== null) {
+                        $customerId = $linked;
+                    }
+                    self::sendInvoice(CheckoutInvoices::issue($db, $sellerId, $customerId, $id, time(), $gatewayChannel),
                         $channel['paymentInstructions'] ?? null);
                     return;
                 }
@@ -209,7 +228,12 @@ final class CheckoutDraft
                 if (!isset($channel['offers'][$offerName])) {
                     Response::notFound();
                 }
-                $quote = CheckoutOffers::quote($connect(), $channel, $customerId, $reference, $offerName, $source, time());
+                $db = $connect();
+                if ($source !== null) {
+                    $customerId = CheckoutInvoices::find($db, $sellerId, $customerId, $source,
+                        self::linkedCustomer($db, $name, $channel, $customerId))['customer_id'] ?? $customerId;
+                }
+                $quote = CheckoutOffers::quote($db, $channel, $customerId, $reference, $offerName, $source, time());
                 if ($quote['status'] === 'not_found') {
                     Response::notFound();
                 }

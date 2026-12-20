@@ -10,7 +10,7 @@ use PDO;
 final class StorefrontTickets
 {
     /** A null customer denotes a support operator authenticated for this seller. */
-    public function __construct(private PDO $pdo, private int $seller, private ?string $customer)
+    public function __construct(private PDO $pdo, private int $seller, private ?string $customer, private ?string $linked = null)
     {
     }
 
@@ -148,7 +148,7 @@ final class StorefrontTickets
     private function scope(string $prefix = ''): array
     {
         return $this->customer === null ? ["{$prefix}tenant_id = ?", [$this->seller]]
-            : ["{$prefix}tenant_id = ? AND {$prefix}customer_id = ?", [$this->seller, $this->customer]];
+            : ["{$prefix}tenant_id = ? AND {$prefix}customer_id IN (?, ?)", [$this->seller, $this->customer, $this->linked ?? $this->customer]];
     }
 
     private function query(string $sql, array $params): \PDOStatement

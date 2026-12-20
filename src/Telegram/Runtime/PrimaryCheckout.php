@@ -16,6 +16,7 @@ final class PrimaryCheckout
         }
         $data = $update['callback_query']['data'] ?? null;
         return ($update['message']['text'] ?? null) === '/shop'
+            || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
     }
 
@@ -39,7 +40,8 @@ final class PrimaryCheckout
             $data = 'ys:c:0';
         }
         $action = CheckoutConversation::action($data);
-        if ($action === null) {
+        $challenge = StorefrontLinkPrompt::challenge($callback === null ? ($message['text'] ?? null) : null, $data);
+        if ($action === null && $challenge === null) {
             return false;
         }
         $updateId = $update['update_id'] ?? null;
@@ -51,7 +53,12 @@ final class PrimaryCheckout
             return false;
         }
 
-        [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId);
+        if ($challenge !== null && !isset($channel['identityApp'])) {
+            return false;
+        }
+        [$text, $buttons] = $challenge !== null
+            ? StorefrontLinkPrompt::respond($pdo, $name, $channel, $customer, $challenge, $callback !== null)
+            : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId);
         $sent = \telegram('sendMessage', [
             'chat_id' => $customer,
             'text' => $text,

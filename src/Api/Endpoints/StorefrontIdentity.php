@@ -9,6 +9,7 @@ use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\CustomerIdentityLink;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Api\Runtime\StorefrontSession;
+use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use InvalidArgumentException;
@@ -53,11 +54,20 @@ final class StorefrontIdentity
             if ($telegram) {
                 Response::ok(self::telegramAction(new StorefrontIdentityLink($connect(), $channel['sellerId'], $name, $channel['botToken']), $input, $channel['botToken']));
             }
+            if (is_array($input) && array_key_exists('initData', $input)) {
+                Response::forbidden();
+            }
             if (!$issuer) {
                 Response::notFound();
             }
             $result = StorefrontSession::withLinkSession($connect, $origin, $issuer, $name, $channel['sellerId'],
                 static function (string $web, string $browser) use ($connect, $channel, $name, $action, $input): array {
+                    if ($action === 'begin' && !isset($_SESSION['account']) && ($_SESSION['legacyUntil'] ?? 0) <= time()) {
+                        Response::forbidden();
+                    }
+                    if ($action === 'begin' && isset($_SESSION['account'])) {
+                        StorefrontAccounts::reauthenticate($connect(), $_SESSION['account'], $input['password'] ?? null);
+                    }
                     $link = new StorefrontIdentityLink($connect(), $channel['sellerId'], $name, $channel['botToken']);
                     return self::browserAction($link, $web, $browser, $action, $input, $channel['identityApp']);
                 });
@@ -132,15 +142,27 @@ final class StorefrontIdentity
                 $telegram = $link->linkedCustomer($web);
                 return $telegram === null ? ['state' => 'unlinked'] : ['state' => 'linked', 'telegramId' => $telegram];
             case 'begin':
-                $id = $input['telegramId'] ?? null;
-                if (!is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id) || (int) $id > 9007199254740991) {
+                unset($_SESSION['linkPreview']);
+                $id = $input['telegramId'] ?? '';
+                if ($id !== '' && (!is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id) || (int) $id > 9007199254740991)) {
                     throw new InvalidArgumentException('A Telegram account ID is required');
                 }
-                $challenge = $link->begin($web, $browser, $id);
+                $challenge = $link->begin($web, $browser, $id ?: '0');
                 return ['challenge' => $challenge, 'matchCode' => CustomerIdentityLink::matchCode($challenge),
-                    'telegramUrl' => 'https://t.me/' . $app . '?startapp=' . StorefrontIdentityLink::PREFIX . $challenge];
+                    'telegramUrl' => 'https://t.me/' . explode('/', $app)[0] . '?start=' . StorefrontIdentityLink::PREFIX . $challenge];
+            case 'preview':
+                $preview = $link->preview($web, $browser, self::challenge($input['challenge'] ?? null));
+                $_SESSION['linkPreview'] = ['digest' => $preview['digest'], 'nonce' => bin2hex(random_bytes(16))];
+                $preview['digest'] = $_SESSION['linkPreview']['nonce'];
+                return $preview;
             case 'redeem':
-                return ['state' => 'linked', 'telegramId' => $link->redeem($web, $browser, self::challenge($input['challenge'] ?? null))];
+                $saved = $_SESSION['linkPreview'] ?? null;
+                unset($_SESSION['linkPreview']);
+                if (!is_array($saved) || ($input['digest'] ?? null) !== $saved['nonce'] || ($input['approved'] ?? null) !== true) {
+                    throw new DomainException('Review both histories first');
+                }
+                return ['state' => 'linked', 'telegramId' => $link->redeem($web, $browser,
+                    self::challenge($input['challenge'] ?? null), $saved['digest'])];
             case 'cancel':
                 $link->cancel($web, $browser);
                 return ['state' => 'unlinked'];

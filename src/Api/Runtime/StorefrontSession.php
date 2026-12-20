@@ -20,21 +20,21 @@ final class StorefrontSession
             Response::forbidden();
         }
         $action = $_GET['session'] ?? null;
-        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'recover', 'codes', 'change', 'end-all', 'send', 'verify'], true))) {
+        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'migrate', 'recover', 'codes', 'change', 'end-all', 'send', 'verify'], true))) {
             Response::badRequest('A valid web session action is required');
         }
 
         $scope = [$origin, $issuer, $channel, $seller];
         $cookie = self::cookie($scope);
         $email = in_array($action, ['send', 'verify'], true);
-        $local = in_array($action, ['login', 'register', 'recover'], true);
+        $local = in_array($action, ['login', 'register', 'migrate', 'recover'], true);
         if ($local && !StorefrontAccounts::enabled($connect(), $channel, $seller)) {
             Response::notFound();
         }
         if ($email || $action === 'method') {
             $enabled = StorefrontLogin::enabled($connect, $channel, $seller);
             if ($action === 'method') {
-                Response::ok(['password' => StorefrontAccounts::enabled($connect(), $channel, $seller), 'email' => $enabled]);
+                Response::ok(['gateway' => getenv('YASB_INDIVIDUAL_GATEWAY', true) === '1', 'password' => StorefrontAccounts::enabled($connect(), $channel, $seller), 'email' => $enabled]);
             }
             if (!$enabled) {
                 Response::notFound();
@@ -59,19 +59,34 @@ final class StorefrontSession
             }
             $account = null;
             if ($local) {
-                $account = StorefrontAccounts::authenticate($connect(), $action);
-                $identity = ['account', $seller, $account['id']];
+                if ($action === 'migrate' && (($_SESSION['legacyUntil'] ?? 0) <= time()
+                    || ($_SESSION['scope'] ?? null) !== $scope || !isset($_SESSION['customer'])
+                    || !hash_equals(hash('sha256', 'storefront-view:' . session_id()), $_SERVER['HTTP_X_STORE_VIEW'] ?? ''))) {
+                    Response::forbidden();
+                }
+                $account = StorefrontAccounts::authenticate($connect(), $action, $seller, $_SESSION['customer'] ?? null);
+                $customer = StorefrontAccounts::customer($connect(), $seller, $account['id']);
             } elseif ($email) {
                 $subject = StorefrontLogin::authenticate($action, $scope);
                 $identity = [$issuer, $seller, 'email', $subject];
             } else {
                 $identity = [$issuer, $seller, $subject];
             }
+            if (!$local) {
+                $customer = 'web:' . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+                if (StorefrontAccounts::claimed($connect(), $seller, $customer)) {
+                    Response::fail(409, 'Use the migrated login');
+                }
+            }
             if (!session_regenerate_id(true)) {
                 throw new RuntimeException('Storefront session rotation failed');
             }
             $_SESSION = ['account' => $account, 'scope' => $scope, 'expires' => time() + self::LIFETIME,
-                'customer' => 'web:' . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR))];
+                'customer' => $customer];
+            // Shared staging gateways do not attest individual ownership.
+            if (!$local && ($email || getenv('YASB_INDIVIDUAL_GATEWAY', true) === '1')) {
+                $_SESSION['legacyUntil'] = time() + 300;
+            }
             if (!session_write_close()) {
                 throw new RuntimeException('Storefront session could not be saved');
             }
@@ -132,6 +147,11 @@ final class StorefrontSession
                 Response::unauthorized('Expired account session');
             }
             header('X-Store-Account: local');
+        } elseif (StorefrontAccounts::claimed($connect(), $scope[3], $session['customer'])) {
+            session_write_close();
+            Response::unauthorized('Account migrated');
+        } elseif (($session['legacyUntil'] ?? 0) > time() && StorefrontAccounts::enabled($connect(), $scope[2], $scope[3])) {
+            header('X-Store-Account: legacy');
         }
         // A tab rendering an earlier account must not act on a newly rotated cookie.
         $view = hash('sha256', 'storefront-view:' . session_id());
