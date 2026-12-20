@@ -151,7 +151,13 @@ function miniAppUrl(origin, channel, proof) {
         }
         app = await startPhp(env, routeFile);
         upstreams.set(new URL(origin).host, app.url);
-        alternateApp = await startPhp({ ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin }, routeFile);
+        const alternateEnv = { ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin };
+        if (process.env.YASB_WEB_CUSTOMER) {
+            // The router writes config.php and copies the endpoint on every request.
+            // Race the same unique key in SQL, never truncate another PHP worker's files.
+            alternateEnv.YASB_SELLER_FIXTURE_PATH = fs.mkdtempSync(path.join(lab, 'alternate-'));
+        }
+        alternateApp = await startPhp(alternateEnv, routeFile);
         upstreams.set(new URL(alternateOrigin).host, alternateApp.url);
         const statePath = path.join(lab, 'rebecca.json');
         fs.writeFileSync(statePath, JSON.stringify(Object.fromEntries(['alpha', 'beta'].map(name =>
