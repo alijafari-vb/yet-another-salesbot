@@ -136,8 +136,19 @@ function miniAppUrl(origin, channel, proof) {
             shops.beta.webOnly = true;
             env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
             env.YASB_INDIVIDUAL_GATEWAY = '0';
+            env.YASB_FREE_SELLER_AUTO = JSON.stringify({ origin, channel: 'alpha', seller: 21, wholesaleToman: 54000 });
             delete env.YASB_WEB_LOGIN_SOCKET;
             runPhp(env, [routeFile, 'web-admin']);
+            const enrollment = 'scripts/tests/fixtures/seller-enrollment.php';
+            const owner = token().slice(0, 32);
+            runPhp(env, [enrollment, 'setup', owner]);
+            const apply = () => require('node:util').promisify(require('node:child_process').execFile)(
+                php, [enrollment, 'apply', owner], { cwd: root, env });
+            const applications = await Promise.all([apply(), apply()]);
+            assert.match(applications[0].stdout, /^[A-F0-9]{32}$/);
+            assert.equal(applications[0].stdout, applications[1].stdout);
+            runPhp(env, [enrollment, 'verify', owner]);
+            console.log('Seller application: same reference, one membership, one draft, stale writes and revoked access rejected.');
             // Only the disposable panel copy uses a simulated administrator and a minimal shell.
             fs.writeFileSync(path.join(root, 'config.php'), `<?php
                 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));`);

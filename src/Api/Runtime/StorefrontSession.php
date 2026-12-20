@@ -20,7 +20,7 @@ final class StorefrontSession
             Response::forbidden();
         }
         $action = $_GET['session'] ?? null;
-        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'migrate', 'tg-start', 'tg-poll', 'tg-reset', 'tg-cancel', 'change', 'end-all', 'send', 'verify'], true))) {
+        if ($action !== null && ($method !== 'POST' || count($_GET) !== 2 || !in_array($action, ['start', 'end', 'method', 'login', 'register', 'migrate', 'tg-start', 'tg-poll', 'tg-reset', 'tg-cancel', 'change', 'end-all', 'seller', 'seller-apply', 'seller-save', 'send', 'verify'], true))) {
             Response::badRequest('A valid web session action is required');
         }
 
@@ -126,6 +126,19 @@ final class StorefrontSession
         }
 
         $customer = self::openVerified($connect, $scope, $cookie);
+        $policy = SellerEnrollment::policy($origin, $channel, $seller);
+        if (isset($_SESSION['account']) && $policy !== null) {
+            header('X-Store-Seller: enabled');
+        }
+        if (in_array($action, ['seller', 'seller-apply', 'seller-save'], true)) {
+            if (!isset($_SESSION['account']) || !$policy) {
+                Response::notFound();
+            }
+            if (!isset($_SERVER['HTTP_X_STORE_VIEW'])) {
+                Response::forbidden();
+            }
+            SellerEnrollment::handle($connect(), $_SESSION['account'], $policy, $action);
+        }
         if (in_array($action, ['change', 'end-all'], true)) {
             if (!isset($_SESSION['account'])) {
                 Response::forbidden();

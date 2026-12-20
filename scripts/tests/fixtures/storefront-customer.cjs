@@ -108,6 +108,37 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         } else {
             await click('حساب');
         }
+        await expect(page.locator('.profile-panel')).toBeVisible();
+        if (name === 'alpha') {
+            await expect(page.getByRole('button', { name: 'شروع فروشندگی' })).toBeVisible();
+            await click('شروع فروشندگی');
+            await expect(page.getByText(/۵۴٬۰۰۰/)).toBeVisible();
+            await capture('seller-terms');
+            const view = (await context.request.get(origin + '/api/storefront.php?channel=alpha&view=brand')).headers()['x-store-view'];
+            const apply = (data, token = view) => context.request.post(origin + '/api/storefront.php?channel=alpha&session=seller-apply',
+                { headers: { Origin: origin, 'X-Store-View': token }, data });
+            const terms = { terms: 'free-prepaid-v1', sample: '54000', password };
+            assert.equal((await post('seller-apply', terms)).status(), 403);
+            assert.equal((await apply(terms, 'old-view')).status(), 401);
+            assert.equal((await apply({ ...terms, seller: 22 })).status(), 400);
+            assert.equal((await apply({ ...terms, sample: '1' })).status(), 409);
+            assert.equal((await apply({ ...terms, password: randomUUID() })).status(), 401);
+            await page.getByLabel('رمز عبور').fill(password);
+            await click('ثبت درخواست');
+            await expect(page.getByText('درخواست تأیید شد')).toBeVisible();
+            await click('راه‌اندازی فروشگاه');
+            await page.getByLabel('نام فروشگاه').fill('فروشگاه آزمایشی');
+            await click('ذخیره پیش‌نویس');
+            await expect(page.getByText('پیش‌نویس ذخیره شد')).toBeVisible();
+            await click('حساب شخصی');
+            await click('فروشگاه من');
+            await expect(page.getByLabel('نام فروشگاه')).toHaveValue('فروشگاه آزمایشی');
+            await capture('seller-draft');
+            await click('حساب شخصی');
+        } else {
+            await expect(page.locator('[data-seller-space]')).toHaveCount(0);
+            assert.equal((await post('seller', {})).status(), 404);
+        }
         await expect(page.locator('[data-auth=codes]')).toHaveCount(0);
         await click('تغییر رمز');
         await eyes(page);

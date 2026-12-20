@@ -185,3 +185,8 @@
     .profile-row:hover .profile-icon, .secret-eye:hover { background: var(--accent-soft); }
     .account-text:hover { text-decoration: underline; }
 }
+
+.seller-setup .card-body { display: grid; min-width: 0; }
+.seller-setup p { margin: 0; font-size: 14px; line-height: 1.85; overflow-wrap: anywhere; }
+.seller-setup dl { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin: 0; padding: 14px; background: var(--surface-2); border-radius: 14px; font-size: 14px; }
+.seller-setup dd { margin: 0; font-weight: 700; text-align: end; }

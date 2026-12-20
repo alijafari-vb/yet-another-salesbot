@@ -16,6 +16,7 @@ final class StorefrontAssets
         'assets/css/app.css' => true,
         'assets/css/seller-store.css' => true,
         'assets/v1.3.5/seller-store.js' => true,
+        'assets/v1.3.5/seller-enrollment.js' => '1',
         'assets/v1.3.5/storefront-support.js' => '1',
         'assets/v1.3.5/service-card.js' => '1',
         'assets/v1.3.5/home-shortcuts.js' => '1',

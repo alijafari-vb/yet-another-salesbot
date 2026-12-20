@@ -35,6 +35,7 @@ final class StorefrontAccounts
                 PRIMARY KEY (account_id, tenant_id),
                 FOREIGN KEY (account_id) REFERENCES storefront_account(id)
             ) ENGINE=InnoDB",
+            ...SellerEnrollment::schema(),
         ];
     }
 

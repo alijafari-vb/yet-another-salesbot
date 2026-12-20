@@ -1,3 +1,4 @@
+import { sellerEnrollment } from './seller-enrollment.js?v=1';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -16,6 +17,7 @@ const web = shell.dataset.client === 'web';
 const identityEnabled = shell.hasAttribute('data-identity-enabled');
 let linkRequest = null;
 let sessionView = null;
+let sellerEnabled = false;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
@@ -98,6 +100,7 @@ async function request(fields = {}, body) {
         sessionView = response.headers.get('X-Store-View');
         sessionUsername = response.headers.get('X-Store-Username');
         canMigrate = response.headers.get('X-Store-Account') === 'legacy';
+        sellerEnabled = response.headers.get('X-Store-Seller') === 'enabled';
         localAccount = response.headers.get('X-Store-Account') === 'local';
     }
     if (fields.attachmentId) {
@@ -468,10 +471,11 @@ async function account() {
         if (error.status === 401) throw error;
         return null;
     });
-    const [points, connection, reminder] = await Promise.all([
+    const [points, connection, reminder, seller] = await Promise.all([
         shell.hasAttribute('data-points') ? optional(request({ view: 'loyalty' })) : null,
         identityEnabled ? optional(identityRequest(web ? 'resume' : 'telegram-status')) : null,
         web && identityEnabled ? optional(identityRequest('reminder')) : null,
+        web && localAccount && sellerEnabled ? optional(request({ session: 'seller' }, {})) : null,
     ]);
     select('account');
     if (connection?.state === 'pending') return waitForTelegram(connection);
@@ -502,6 +506,7 @@ async function account() {
             : shell.hasAttribute('data-points') ? '<p>امتیازها در دسترس نیست.</p>' : ''}
         ${reminder?.state === 'due' ? '<p role="status">یادآوری اتصال به تلگرام</p>' : ''}
         <div class="card profile-group">
+            ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من' : 'شروع فروشندگی') : ''}
             ${connectionRow}
             ${web && localAccount && connection?.state === 'unlinked'
                 ? '<p class="connection-note">با اتصال، سوابق مشترک می‌شوند و اجازهٔ ورود و بازیابی رمز همین فروشگاه را به تلگرام می‌دهید.</p>' : ''}
@@ -828,7 +833,9 @@ shell.addEventListener('click', async event => {
     lock(true);
     let focus = false;
     try {
-        if (ticketAction) {
+        if (button.hasAttribute('data-seller-space')) {
+            await sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }).open();
+        } else if (ticketAction) {
             await support.open(button.dataset);
         } else if (linkAction) {
             const result = await identityRequest(linkAction, {
