@@ -69,6 +69,8 @@ function telegramUserId(proof) {
 }
 
 const primaryMiniAppActions = new Map([
+    ['agent_status', 'GET'],
+    ['agent_apply', 'POST'],
     ['countries', 'GET'],
     ['categories', 'GET'],
     ['time_ranges', 'GET'],

@@ -7,6 +7,7 @@ namespace Faoxima\Api\Runtime;
 use DomainException;
 use Faoxima\Admin\Agents\AgentRequests;
 use Faoxima\Wallet\Balance\ResellerCredit;
+use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
 /** Read the live main-bot role. Never turn a detachable Telegram link into permanent shop ownership. */
@@ -29,7 +30,18 @@ final class MainAgentEnrollment
             if ($apply) throw new DomainException();
             return ['state' => 'agent-link'];
         }
-        $id = $pair['telegram_customer'];
+        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data);
+    }
+
+    /** The Mini App handler supplies only the authenticated main account. */
+    public static function miniApp(PDO $db, string $id, bool $apply, array $data): array
+    {
+        if ($apply) AgentRequests::ensureSchema($db);
+        return Store::tx($db, static fn () => self::forUser($db, $id, 'miniapp/' . $id, $apply, $data));
+    }
+
+    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data): array
+    {
         if (!preg_match('/^[1-9][0-9]{0,15}$/D', $id)) throw new DomainException();
         $read = $db->prepare('SELECT agent, expire, User_Status, Balance, username FROM user WHERE id=? FOR UPDATE');
         $read->execute([$id]);
@@ -53,7 +65,7 @@ final class MainAgentEnrollment
         }
         $fee = AgentRequests::fee($db);
         // Bind confirmation to this grant and request generation, including after a refund.
-        $terms = hash('sha256', json_encode([$pair['approval'], $last['time'] ?? null, $fee], JSON_THROW_ON_ERROR));
+        $terms = hash('sha256', json_encode([$approval, $last['time'] ?? null, $fee], JSON_THROW_ON_ERROR));
         if (!$apply) {
             return ['state' => 'agent-eligible', 'terms' => $terms, 'fee' => $fee,
                 'sufficient' => (int) $user['Balance'] >= $fee, 'rejected' => ($last['status'] ?? '') === 'reject'];

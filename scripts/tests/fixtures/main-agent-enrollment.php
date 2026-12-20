@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Admin\Agents\AgentRequests;
+use Faoxima\Api\Runtime\MainAgentEnrollment;
 use Faoxima\Api\Runtime\SellerEnrollment;
 use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
@@ -52,13 +53,27 @@ AgentRequests::decide($pdo, '44001', $token, 'reject', 'telegram:2');
 check($balance() === 300000 && $read()['rejected'], 'Bot rejection restores main balance');
 denied(fn () => $apply($offer));
 $offer = $read();
+$mini = static fn () => MainAgentEnrollment::miniApp($pdo, '44001', false, []);
+$submitMini = static fn ($quote) => MainAgentEnrollment::miniApp($pdo, '44001', true,
+    ['description' => 'آزمایش مینی‌اپ', 'terms' => $quote['terms'], 'fee' => (string) $quote['fee']]);
+$quote = $mini();
+check($offer['fee'] === $quote['fee'] && $offer['terms'] !== $quote['terms'], 'Shared fee with channel-specific confirmation');
+denied(fn () => $submitMini($offer));
+check($submitMini($quote)['state'] === 'agent-pending' && $submitMini($quote) === $read(), 'Mini App retry visible on web');
+check($apply($offer)['state'] === 'agent-pending' && $balance() === 240000, 'Mini App then web charges once');
+check(AgentRequests::submit($pdo, '44001', 'sample', 'duplicate', 'tg-mini') === null, 'Bot observes Mini App request');
+$miniToken = $pdo->query("SELECT token FROM agent_request_finance WHERE user_id='44001' AND outcome='waiting'")->fetchColumn();
+AgentRequests::decide($pdo, '44001', $miniToken, 'reject', 'web:owner');
+denied(fn () => $submitMini($quote));
+check($mini()['rejected'] && $balance() === 300000, 'Web rejection invalidates old Mini App quote and refunds');
+$offer = $read();
 $token = AgentRequests::submit($pdo, '44001', 'sample', 'from bot', 'tg2');
 check($apply($offer)['state'] === 'agent-pending' && $balance() === 240000, 'Telegram then web charges once');
 AgentRequests::decide($pdo, '44001', $token, 'accept', 'web:owner');
-check($read()['level'] === 'n', 'Existing main role');
+check($mini() === $read() && $read()['level'] === 'n', 'Existing main role');
 denied(fn () => $apply($offer));
 $pdo->exec("UPDATE user SET agent='n2',expire=1 WHERE id='44001'");
-check($read()['level'] === 'n2' && $read()['expired'], 'Expiry before cron');
+check($mini() === $read() && $read()['level'] === 'n2' && $read()['expired'], 'Expiry before cron');
 $pdo->exec("UPDATE user SET expire=NULL WHERE id='44001'");
 check(!$read()['expired'], 'Renewal reflects immediately');
 $pdo->exec("UPDATE user SET User_Status='block' WHERE id='44001'");

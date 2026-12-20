@@ -321,6 +321,18 @@ PHP);
     $gatewayRequest('POST', ['actions' => 'purchase'], $buyerSession, 400);
     $gatewayRequest('GET', $countries, $legacySession($id + 1), 403);
 
+    if ($upgrade === null) {
+        $agentStatus = ['actions' => 'agent_status'];
+        $agent = $gatewayRequest('GET', $agentStatus, $buyerSession, 200);
+        check(isset($agent['obj']['state']) && $agent['obj'] ===
+            $request('/api/miniapp.php?actions=agent_status', 200, null, ['Authorization: Bearer ' . $buyerSession])['obj'],
+            'Primary agent state must match on both authenticated routes');
+        $gatewayRequest('GET', $agentStatus, $buyerSession, 404, 'checkout-peer');
+        $gatewayRequest('GET', $agentStatus, $legacySession($id + 1), 403);
+        $gatewayRequest('POST', $agentStatus, $buyerSession, 404);
+        $gatewayRequest('POST', ['actions' => 'agent_apply', 'user_id' => (string) $id], $buyerSession, 400);
+    }
+
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
     check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
     $sources = $pdo->query('SELECT source FROM checkout_funnel_entry WHERE tenant_id = 21 AND viewed_at IS NOT NULL ORDER BY source')

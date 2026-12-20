@@ -100,6 +100,20 @@ test('the staging Worker forwards only approved primary Mini App operations', as
     assert.equal((await normalWorker.fetch(request(buy, purchase), env)).status, 404);
     assert.equal(calls.length, 0);
 
+    const statusPath = '/api/miniapp.php?actions=agent_status';
+    const applyPath = '/api/miniapp.php?actions=agent_apply';
+    const application = { actions: 'agent_apply', description: 'fixture', terms: 'b'.repeat(64), fee: '50000' };
+    assert.equal((await worker.fetch(request(applyPath), env)).status, 404);
+    assert.equal((await worker.fetch(request(statusPath, application), env)).status, 404);
+    assert.equal((await normalWorker.fetch(request(applyPath, application), env)).status, 404);
+    assert.equal(calls.length, 0);
+    assert.equal((await worker.fetch(request(statusPath), env)).status, 200);
+    assert.equal((await worker.fetch(request(applyPath, application), env)).status, 200);
+    assert.deepEqual(calls.splice(0).map(({ packet }) => packet.data), [
+        { method: 'GET', payload: { actions: 'agent_status' }, token },
+        { method: 'POST', payload: application, token },
+    ]);
+
     const result = await worker.fetch(request(buy, purchase), env);
     assert.equal(result.status, 200);
     assert.equal(result.headers.get('cache-control'), 'no-store');
