@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 31.29% / 68.71% | 71/217`
+`YASB v1.1 | 31.66% / 68.34% | 72/217`
+
+**STG-03 · A05.03 · شاهد فنی** · [کد و تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/4f100cee02f6aeb43e576fab46eb8f8e6a9310fd/docs/recovery/evidence/seller-brand/README.md) · [آزمون مرورگر #329](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50642825020). پیش‌نمایش پیام و راهنمای نماینده، ادامه از دستگاه دوم و نمایش نسخهٔ منتشرشده برای خریدار دوم در محیط ایزوله گذشت. ۴ قالب در ۳ عرض، حداقل کنتراست معرفی ۷٫۵ به یک. هنگام نصب جدول seller_brand_draft را کنترل کنید. افزایش فنی ۰٫۳۷ واحد، مرحله ۸۴٫۲۶٪ و بستهٔ دوم ۵۷٫۴۲٪. نصب تازه صفر. بعد A05.04 برگشت برند با حفظ سفارش باز و جداسازی کش. A05.02 و تأیید بیرونی STG-02 بازند.
 
 **STG-03 · A05.02 · باز، بدون تغییر امتیاز** · [ابزار اپراتور](https://github.com/alijafari-vb/yet-another-salesbot/blob/07fbd66218ffd0aa3468723df9edc010d447d24a/scripts/storefront-domain.py) و [آزمون](https://github.com/alijafari-vb/yet-another-salesbot/blob/07fbd66218ffd0aa3468723df9edc010d447d24a/scripts/tests/storefront-domain.py) در #329. اجرای `python3 scripts/tests/storefront-domain.py` با PHP 8.4.28 و OpenSSL محلی، DNS مصنوعی و بدون خرید گذشت. انتقال فروشگاه، ابطال مسیر قدیم، لغو صریح، قطع TXT و رد گواهی نامعتبر بررسی شد. نصب تازه صفر. بعد، تأیید روی دو دامنهٔ آزمایشی با DNS واقعی، بررسی ورود و سفارش باز پس از انتقال و آزمون مسیر قبلی از لبه. تا آماده شدن دامنه‌ها A05.03 مستقل است.
 
