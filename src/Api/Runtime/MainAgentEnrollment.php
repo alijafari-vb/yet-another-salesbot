@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Faoxima\Api\Runtime;
+
+use DomainException;
+use Faoxima\Admin\Agents\AgentRequests;
+use Faoxima\Wallet\Balance\ResellerCredit;
+use PDO;
+
+/** Read the live main-bot role. Never turn a detachable Telegram link into permanent shop ownership. */
+final class MainAgentEnrollment
+{
+    public static function process(PDO $db, string $owner, array $policy, string $action, array $data): array
+    {
+        if (!$db->inTransaction() || !in_array($action, ['seller', 'seller-apply'], true)) throw new DomainException();
+        $apply = $action === 'seller-apply';
+        $scope = $policy['agentScope'];
+        if ($scope[0] !== $policy['source']) throw new DomainException();
+        $grant = $db->prepare('SELECT g.telegram_customer, HEX(g.grant_id) AS approval
+            FROM storefront_auth_grant g JOIN checkout_identity_link l
+            USING (tenant_id,channel,bot_id,web_customer,telegram_customer)
+            WHERE g.tenant_id=? AND g.channel=? AND g.bot_id=? AND g.account_id=UNHEX(?)
+            AND g.web_customer=? FOR UPDATE');
+        $grant->execute([...$scope, $owner, StorefrontAccounts::customer($db, $scope[0], $owner)]);
+        $pair = $grant->fetch(PDO::FETCH_ASSOC);
+        if (!$pair) {
+            if ($apply) throw new DomainException();
+            return ['state' => 'agent-link'];
+        }
+        $id = $pair['telegram_customer'];
+        if (!preg_match('/^[1-9][0-9]{0,15}$/D', $id)) throw new DomainException();
+        $read = $db->prepare('SELECT agent, expire, User_Status, Balance, username FROM user WHERE id=? FOR UPDATE');
+        $read->execute([$id]);
+        $user = $read->fetch(PDO::FETCH_ASSOC);
+        if (!$user || strtolower((string) $user['User_Status']) === 'block') throw new DomainException();
+        if (isset(ResellerCredit::LEVELS[$user['agent']])) {
+            if ($apply) throw new DomainException();
+            $until = isset($user['expire']) ? (int) $user['expire'] : null;
+            return ['state' => 'agent-member', 'level' => $user['agent'],
+                'expired' => $until !== null && $until <= time()];
+        }
+        if ($user['agent'] !== 'f') throw new DomainException();
+        $previous = $db->prepare('SELECT status, time FROM Requestagent WHERE id=? FOR UPDATE');
+        $previous->execute([$id]);
+        $last = $previous->fetch(PDO::FETCH_ASSOC);
+        if (($last['status'] ?? '') === 'waiting') return ['state' => 'agent-pending'];
+
+        if ($db->query('SELECT statusagentrequest FROM setting LIMIT 1 LOCK IN SHARE MODE')->fetchColumn() !== 'onrequestagent') {
+            if ($apply) throw new DomainException();
+            return ['state' => 'agent-closed'];
+        }
+        $fee = AgentRequests::fee($db);
+        // Bind confirmation to this grant and request generation, including after a refund.
+        $terms = hash('sha256', json_encode([$pair['approval'], $last['time'] ?? null, $fee], JSON_THROW_ON_ERROR));
+        if (!$apply) {
+            return ['state' => 'agent-eligible', 'terms' => $terms, 'fee' => $fee,
+                'sufficient' => (int) $user['Balance'] >= $fee, 'rejected' => ($last['status'] ?? '') === 'reject'];
+        }
+        if (($data['terms'] ?? null) !== $terms || ($data['fee'] ?? null) !== (string) $fee) throw new DomainException();
+        $token = AgentRequests::submitInTransaction($db, $id, (string) $user['username'],
+            trim($data['description'] ?? ''), 'storefront/' . $terms, $fee);
+        if ($token === null) throw new DomainException();
+        return ['state' => 'agent-pending'];
+    }
+}

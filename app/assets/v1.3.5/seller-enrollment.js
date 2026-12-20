@@ -41,6 +41,44 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
         if (state.state === 'draft' && state.setup && !accepted) {
             return sellerSetup({ content, request, lock, focusHeading, membership, back }, state);
         }
+        if (state.state.startsWith('agent-')) {
+            const eligible = state.state === 'agent-eligible';
+            const title = state.state === 'agent-member' ? 'نمایندگی من' : 'درخواست نمایندگی';
+            const details = state.state === 'agent-link'
+                ? '<p>در حساب شخصی، تلگرام را با اجازهٔ ورود متصل کنید تا وضعیت نمایندگی همان حساب بررسی شود.</p>'
+                : state.state === 'agent-closed' ? '<p>در حال حاضر ثبت درخواست جدید بسته است.</p>'
+                : state.state === 'agent-member'
+                    ? `<p>${state.level === 'n2' ? 'نمایندهٔ پیشرفته' : 'نمایندهٔ عادی'} · ${state.expired ? 'منقضی' : 'فعال'}</p>`
+                    : state.state === 'agent-pending' ? '<p>درخواست شما در انتظار بررسی است. نتیجه در همین صفحه نمایش داده می‌شود.</p>'
+                    : `${state.rejected ? '<p>درخواست قبلی رد شد.</p>' : ''}
+                        <p>برای نمایندگی به ساخت فروشگاه اختصاصی نیاز ندارید.</p>
+                        <p>${state.fee ? 'هزینهٔ درخواست از کیف پول اصلی کسر می‌شود و در صورت رد برمی‌گردد.' : 'درخواست رایگان است.'}</p>
+                        <strong>${money(state.fee)}</strong>
+                        ${state.sufficient ? '<label>توضیحات درخواست<textarea name="description" maxlength="500" required></textarea></label>' +
+                            passwordField('password', 'رمز عبور', false) +
+                            '<button type="submit" class="btn btn-primary">ثبت درخواست</button>'
+                            : '<p role="alert">موجودی کیف پول اصلی کافی نیست.</p>'}`;
+            content.innerHTML = `<article class="card auth-card seller-setup"><form class="card-body">
+                <h2>${title}</h2>${details}${back}</form></article>`;
+            focusHeading();
+            const form = content.querySelector('form');
+            form.onsubmit = async event => {
+                event.preventDefault();
+                if (!eligible || !state.sufficient || content.getAttribute('aria-busy') === 'true') return;
+                const password = form.elements.password.value;
+                form.elements.password.value = '';
+                lock(true);
+                signal();
+                try {
+                    render(await request({ session: 'seller-apply' }, { terms: state.terms, fee: String(state.fee), description: form.elements.description.value.trim(), password }));
+                } catch (error) {
+                    signal(error.status === 401 ? 'رمز یا نشست معتبر نیست.' : 'وضعیت درخواست و هزینه را دوباره از حساب بررسی کنید.');
+                } finally {
+                    lock(false);
+                }
+            };
+            return;
+        }
         const eligible = state.state === 'eligible';
         const reviewing = ['pending', 'withdrawn', 'rejected'].includes(state.state);
         const paid = eligible && state.manual && state.fee > 0;

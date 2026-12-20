@@ -43,6 +43,9 @@ final class SellerReview
             FROM seller_review WHERE account_id=UNHEX(?) FOR UPDATE');
         $read->execute([$owner]);
         $row = $read->fetch(PDO::FETCH_ASSOC);
+        if (isset($policy['agentScope']) && (!$row || ($row['state'] !== 'pending' && $action !== 'seller-withdraw'))) {
+            return MainAgentEnrollment::process($db, $owner, $policy, $action, $data);
+        }
         if (!$row) {
             if (empty($policy['manual'])) {
                 return null;

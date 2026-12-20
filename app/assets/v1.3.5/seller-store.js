@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=8';
+import { sellerEnrollment } from './seller-enrollment.js?v=9';
 import { shopIntro } from './seller-setup.js?v=5';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
@@ -613,7 +613,9 @@ async function account() {
             : shell.hasAttribute('data-points') ? '<p>امتیازها در دسترس نیست.</p>' : ''}
         ${reminder?.state === 'due' ? '<p role="status">یادآوری اتصال به تلگرام</p>' : ''}
         <div class="card profile-group">
-            ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'draft' ? 'فروشگاه من'
+            ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'agent-member' ? 'نمایندگی من'
+                : seller.state === 'agent-eligible' || seller.state === 'agent-link' ? 'درخواست نمایندگی'
+                : seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
             ${seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
             ${ownerReceipts !== null || seller?.setup?.pendingReceipts

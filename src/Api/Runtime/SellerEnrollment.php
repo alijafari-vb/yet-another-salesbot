@@ -58,7 +58,12 @@ final class SellerEnrollment
         if ($manual) {
             $fee = $config['feeToman'] ?? null;
             if (!is_int($fee) || $fee < 0 || $fee > 1000000000) return null;
-            return ['source' => $seller, 'terms' => 'manual-v1', 'sample' => $config['wholesaleToman'],
+            $bridge = [];
+            if (array_key_exists('faoximaBotId', $config)) {
+                if (!is_string($config['faoximaBotId']) || !preg_match('/^[1-9][0-9]{0,15}$/D', $config['faoximaBotId'])) return null;
+                $bridge = ['agentScope' => [$seller, $channel, $config['faoximaBotId']]];
+            }
+            return $bridge + ['source' => $seller, 'terms' => 'manual-v1', 'sample' => $config['wholesaleToman'],
                 'manual' => true, 'fee' => $fee];
         }
         return ['source' => $seller, 'terms' => 'free-prepaid-v1', 'sample' => $config['wholesaleToman']];
@@ -67,7 +72,8 @@ final class SellerEnrollment
     public static function handle(PDO $db, array $account, array $policy, string $action, array $offers): void
     {
         $data = StorefrontAccounts::input(match ($action) {
-            'seller-apply' => empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee'],
+            'seller-apply' => isset($policy['agentScope']) ? ['password', 'terms', 'fee', 'description']
+                : (empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee']),
             'seller-register-card' => ['card', 'password'],
             'seller-photo-card', 'seller-reject-card' => ['receipt'],
             'seller-approve-card' => ['receipt', 'amount', 'tracking'],
@@ -83,8 +89,8 @@ final class SellerEnrollment
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
         }
         if ($action === 'seller-apply') {
-            if ((!empty($policy['manual']) && $data['fee'] !== (string) $policy['fee'])
-                || $data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample']) {
+            if (!isset($policy['agentScope']) && ((!empty($policy['manual']) && $data['fee'] !== (string) $policy['fee'])
+                || $data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample'])) {
                 Response::fail(409, 'Review current terms');
             }
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
@@ -103,6 +109,9 @@ final class SellerEnrollment
 
     public static function transact(PDO $db, array $account, array $policy, string $action, array $data): array
     {
+        if (isset($policy['agentScope']) && $action === 'seller-apply') {
+            \Faoxima\Admin\Agents\AgentRequests::ensureSchema($db);
+        }
         return Store::tx($db, static function () use ($db, $account, $policy, $action, $data): array {
             $owner = $account['id'];
             $lock = $db->prepare('SELECT revision FROM storefront_account WHERE id=UNHEX(?) FOR UPDATE');

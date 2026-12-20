@@ -129,6 +129,9 @@ final class StorefrontSession
 
         $customer = self::openVerified($connect, $scope, $cookie);
         $policy = SellerEnrollment::policy($origin, $channel, $seller);
+        if (isset($policy['agentScope']) && $policy['agentScope'][2] !== explode(':', $config['botToken'] ?? '', 2)[0]) {
+            $policy = null;
+        }
         if (isset($_SESSION['account']) && $policy !== null) {
             header('X-Store-Seller: enabled');
         }

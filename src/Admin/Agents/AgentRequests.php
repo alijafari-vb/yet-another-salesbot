@@ -46,45 +46,59 @@ final class AgentRequests
 
     public static function submit(PDO $pdo, string $id, string $username, string $description, string $event): ?string
     {
-        if ($event === '' || $description === '' || mb_strlen($description) > 500) {
-            throw new DomainException('توضیح درخواست را در یک پیام، حداکثر در ۵۰۰ نویسه بنویسید.');
-        }
         self::ensureSchema($pdo);
-        $token = substr(hash('sha256', "agent-request/$id/$event"), 0, 20);
         $pdo->beginTransaction();
         try {
-            $user = self::lockUser($pdo, $id);
-            $previous = $pdo->prepare('SELECT status, time FROM Requestagent WHERE id = ? FOR UPDATE');
-            $previous->execute([$id]);
-            $old = $previous->fetch(PDO::FETCH_ASSOC);
-            $replay = $pdo->prepare('SELECT token FROM agent_request_finance WHERE token = ?');
-            $replay->execute([$token]);
-            if (($old['status'] ?? '') === 'waiting' || $replay->fetchColumn() !== false) {
-                $pdo->rollBack();
-                return null;
-            }
-            if ($user['agent'] !== 'f') throw new DomainException('این حساب در حال حاضر نماینده است.');
-            $raw = $pdo->query('SELECT agentreqprice FROM setting LIMIT 1')->fetchColumn();
-            $raw = $raw === null || $raw === '' ? '0' : trim((string)$raw);
-            if (!ctype_digit($raw) || (float)$raw > 2147483647) throw new DomainException('تعرفهٔ درخواست نمایندگی معتبر نیست.');
-            $fee = (int)$raw;
-            if ((int)$user['Balance'] < $fee) throw new DomainException('موجودی برای هزینهٔ درخواست نمایندگی کافی نیست.');
-            $stamp = max(time(), 1 + (int)($old['time'] ?? 0));
-            $pdo->prepare("INSERT INTO agent_request_finance (token,user_id,requested_at,paid_amount,outcome) VALUES (?,?,?,?,'waiting')")
-                ->execute([$token, $id, $stamp, $fee]);
-            $pdo->prepare("INSERT INTO Requestagent (id,username,time,Description,status,type) VALUES (?,?,?,?,'waiting','None')
-                ON DUPLICATE KEY UPDATE username=VALUES(username), time=VALUES(time), Description=VALUES(Description), status='waiting', type='None'")
-                ->execute([$id, $username, $stamp, $description]);
-            if ($fee > 0) {
-                $pdo->prepare('UPDATE user SET Balance = Balance - ? WHERE id = ?')->execute([$fee, $id]);
-                if (!Ledger::record($pdo, $id, 'debit', $fee, 'agent_request', 'هزینهٔ درخواست نمایندگی', null, 'Requestagent', $token)) {
-                    throw new RuntimeException('Agent fee ledger failed');
-                }
-            }
+            $token = self::submitInTransaction($pdo, $id, $username, $description, $event);
             $pdo->commit();
         } catch (Throwable $error) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             throw $error;
+        }
+        return $token;
+    }
+
+    public static function fee(PDO $pdo): int
+    {
+        $raw = $pdo->query('SELECT agentreqprice FROM setting LIMIT 1 LOCK IN SHARE MODE')->fetchColumn();
+        $raw = $raw === null || $raw === '' ? '0' : trim((string)$raw);
+        if (!ctype_digit($raw) || (float)$raw > 2147483647) throw new DomainException('تعرفهٔ درخواست نمایندگی معتبر نیست.');
+        return (int)$raw;
+    }
+
+    /** Caller owns the transaction and must prepare the schema before acquiring locks. */
+    public static function submitInTransaction(PDO $pdo, string $id, string $username, string $description,
+        string $event, ?int $expectedFee = null): ?string
+    {
+        if (!$pdo->inTransaction()) throw new RuntimeException('Missing application transaction');
+        if ($event === '' || $description === '' || mb_strlen($description) > 500) {
+            throw new DomainException('توضیح درخواست را در یک پیام، حداکثر در ۵۰۰ نویسه بنویسید.');
+        }
+        $token = substr(hash('sha256', "agent-request/$id/$event"), 0, 20);
+        $user = self::lockUser($pdo, $id);
+        $previous = $pdo->prepare('SELECT status, time FROM Requestagent WHERE id = ? FOR UPDATE');
+        $previous->execute([$id]);
+        $old = $previous->fetch(PDO::FETCH_ASSOC);
+        $replay = $pdo->prepare('SELECT token FROM agent_request_finance WHERE token = ?');
+        $replay->execute([$token]);
+        if (($old['status'] ?? '') === 'waiting' || $replay->fetchColumn() !== false) {
+            return null;
+        }
+        if ($user['agent'] !== 'f') throw new DomainException('این حساب در حال حاضر نماینده است.');
+        $fee = self::fee($pdo);
+        if ($expectedFee !== null && $fee !== $expectedFee) throw new DomainException('تعرفه تغییر کرده است.');
+        if ((int)$user['Balance'] < $fee) throw new DomainException('موجودی برای هزینهٔ درخواست نمایندگی کافی نیست.');
+        $stamp = max(time(), 1 + (int)($old['time'] ?? 0));
+        $pdo->prepare("INSERT INTO agent_request_finance (token,user_id,requested_at,paid_amount,outcome) VALUES (?,?,?,?,'waiting')")
+            ->execute([$token, $id, $stamp, $fee]);
+        $pdo->prepare("INSERT INTO Requestagent (id,username,time,Description,status,type) VALUES (?,?,?,?,'waiting','None')
+            ON DUPLICATE KEY UPDATE username=VALUES(username), time=VALUES(time), Description=VALUES(Description), status='waiting', type='None'")
+            ->execute([$id, $username, $stamp, $description]);
+        if ($fee > 0) {
+            $pdo->prepare('UPDATE user SET Balance = Balance - ? WHERE id = ?')->execute([$fee, $id]);
+            if (!Ledger::record($pdo, $id, 'debit', $fee, 'agent_request', 'هزینهٔ درخواست نمایندگی', null, 'Requestagent', $token)) {
+                throw new RuntimeException('Agent fee ledger failed');
+            }
         }
         SelectCache::clearSelectCacheRow('user', 'id', $id);
         return $token;
