@@ -44,7 +44,9 @@ final class StorefrontSession
             if ($action === 'method') {
                 $password = StorefrontAccounts::enabled($connect(), $channel, $seller);
                 $methods = ['gateway' => getenv('YASB_INDIVIDUAL_GATEWAY', true) === '1', 'password' => $password, 'email' => $enabled];
-                if ($password && isset($config['identityApp'])) {
+                if ($password && isset($config['identityApp'])
+                    && (!isset($config['registrationOwner'])
+                        || \Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $channel, $config))) {
                     $methods['telegram'] = true;
                     if (isset($_COOKIE[$cookie])) {
                         self::open($cookie);

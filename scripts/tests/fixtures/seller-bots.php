@@ -59,6 +59,7 @@ if (PHP_SAPI === 'cli') {
         \Faoxima\Payments\Receipts\Settings::settingSet($db, 'sbv_api_key', getenv('YASB_LEGACY_FORAPP_KEY'));
         $db->exec(\Faoxima\Telegram\Runtime\SellerBot::schema());
         $db->exec(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
+        $db->exec(\Faoxima\Telegram\Runtime\SellerBotRegistry::credentialSchema());
         exit;
     }
     if ($argv[1] === 'identity-fixture') {
