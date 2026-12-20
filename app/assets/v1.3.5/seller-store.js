@@ -145,17 +145,18 @@ function showLinkRequest() {
 
 function showLinkPreview(result, refreshed = false) {
     linkRequest.digest = result.digest;
-    const history = (title, row) => `<div class="seller-bubble">
+    const history = (title, row) => `<div class="seller-link-summary">
         <strong>${title}</strong>
         <p>${Number(row.invoices)} فاکتور، ${Number(row.services)} اشتراک، ${Number(row.tickets)} تیکت</p>
-        <p>پرداخت ${fmtPrice(row.paid)} · بازپرداخت ${fmtPrice(row.refunded)}</p>
+        <p class="seller-link-money"><span>پرداخت</span><span>${fmtPrice(row.paid)}</span></p>
+        <p class="seller-link-money"><span>بازپرداخت</span><span>${fmtPrice(row.refunded)}</span></p>
     </div>`;
     identityCard(`<h3>بررسی سوابق همین فروشگاه</h3>
-        ${refreshed ? '<p role="status">تأیید قبلی معتبر نبود. سوابق به‌روز شد. پیش از تأیید دوباره، هر دو حساب را بررسی کنید.</p>' : ''}
+        ${refreshed ? '<p role="status">سوابق به‌روز شد. هنوز پیوندی ثبت نشده. مبلغ‌ها را دوباره بررسی کنید.</p>' : ''}
         ${history('حساب وب', result.web)}
         ${history('تلگرام <bdi dir="ltr">' + escapeHtml(result.telegramId) + '</bdi>', result.telegram)}
-        <p>فقط اگر این حساب تلگرام متعلق به شماست تأیید کنید. سفارش‌ها، امتیازها، اشتراک‌ها و تیکت‌ها از هر دو حساب در دسترس خواهند بود. پول، مالکیت و نقش‌ها جابه‌جا نمی‌شوند.</p>
-        ${identityButton('redeem', 'تأیید و تکمیل پیوند', 'primary')}${identityButton('cancel', 'لغو درخواست')}`);
+        <p>فقط تلگرام خودتان را تأیید کنید. هر دو حساب به سفارش‌ها، اشتراک‌ها، تیکت‌ها و امتیازها دسترسی می‌گیرند. پول، مالکیت و نقش‌ها منتقل نمی‌شوند.</p>
+        <div class="seller-link-actions">${identityButton('redeem', 'تأیید و تکمیل پیوند', 'primary')}${identityButton('cancel', 'لغو درخواست')}</div>`);
 }
 
 async function identity() {

@@ -106,3 +106,15 @@
 .seller-store .plan[data-offer] { gap: 12px; padding: 18px 14px; }
 .seller-store .plan[data-offer] .plan-price { flex-shrink: 0; }
 .seller-store .plan[data-offer] .plan-meta { display: flex; align-items: center; gap: 4px; }
+
+.seller-identity .card-body { gap: 10px; }
+.seller-identity h3 { margin: 0; font-size: 16px; }
+.seller-link-summary { border-radius: 14px; padding: 10px 12px; background: var(--surface-3); line-height: 1.65; }
+.seller-link-summary > p { font-size: 14px; }
+.seller-link-money { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.seller-link-money > span:last-child { font-variant-numeric: tabular-nums; }
+.seller-identity [role=status] { padding-inline-start: 10px; border-inline-start: 3px solid var(--accent-bright); }
+.seller-identity [data-link-action=redeem] { white-space: normal; }
+@media (max-width: 360px) {
+    .seller-identity .seller-link-actions { grid-template-columns: minmax(0, 1fr); }
+}
