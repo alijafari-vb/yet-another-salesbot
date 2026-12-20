@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 32.71% / 67.29% | 75/217`
+`YASB v1.1 | 32.99% / 67.01% | 76/217`
+
+**STG-04 · A01.03 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/314cdc1ece021c2afdc404b0b761b2db1aadbf14) · [آزمون و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/ac18cf265eaffc38d864a92db67da22adb5782ff/docs/recovery/evidence/managed-bots/README.md) · [رگرسیون](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50655003311). درخواست ساخت از ربات اصلی و ثبت با تأیید خصوصی مالک در ده دقیقه، لغو و بازپخش با پیام مصنوعی و پایگاه واقعی گذشت. پیش از نصب، جدول seller_bot_request، مجوز مدیریت ربات اصلی و managedOwner کانال webOnly را بررسی کنید. کل از ۳۲٫۷۱ به ۳۲٫۹۹٪، مرحله از ۱۵٫۹۱ به ۱۸٫۷۴٪ و PKG-02 از ۶۲٫۰۲ به ۶۳٫۲۵٪ رسید. نصب تازه صفر. بعد A01.04 اتصال ربات موجود و چرخش و لغو توکن. آزمون واقعی تلگرام، A05.02 و پذیرش بسته بازند.
 
 **STG-04 · A01.02 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/a653513d4efe5fec2fefa305e1b7e238e5b4d26a) · [آزمون، تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/742c6b3d79e34d9b8a9084e67b269607df99f988/docs/recovery/evidence/seller-bot-registration/README.md). ثبت مرکزی کانال آماده از پنل و تأیید خصوصی حساب مجاز در Chromium با پیام مصنوعی و MariaDB ایزوله گذشت. پیش از نصب جدول seller_bot_registry و تنظیم registrationOwner را بررسی کنید. کانال قدیمی بدون این گزینه رفتار پیشین را دارد. کل +۰٫۴۳ واحد، مرحله ۱۵٫۹۱٪ و بستهٔ دوم ۶۲٫۰۲٪. نصب تازه صفر. بعد A01.03 ساخت از مسیر Managed Bots با تأیید مالک یا لغو. آزمون بیرونی تلگرام، A05.02 و پذیرش بسته بازند.
 
