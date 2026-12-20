@@ -73,6 +73,21 @@ final class CheckoutInvoices
 
     public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null): ?array
     {
+        // MariaDB may invalidate the invoice snapshot while waiting for the seller's
+        // last credit. Retry only this rolled-back, database-only operation.
+        for ($attempt = 1; ; ++$attempt) {
+            try {
+                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel);
+            } catch (PDOException $error) {
+                if (($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $pdo->inTransaction()) {
+                    throw $error;
+                }
+            }
+        }
+    }
+
+    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel): ?array
+    {
         return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel): ?array {
             // Serialize issuance on the draft before starting the invoice read snapshot.
             $draft = CheckoutDrafts::lockActive($pdo, $tenantId, $customerId, $draftId, $now);

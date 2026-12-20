@@ -8,6 +8,7 @@ use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Api\Runtime\StorefrontLogin;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
+use Faoxima\Orders\Checkout\SellerMembership;
 
 /**
  * Handler stage. Inherited by value: $pdo.
@@ -27,7 +28,8 @@ final class ShopsettingsRequest
         &$shopRows,
         &$showSaved,
         &$tableMissing,
-        &$sellerReviews = null
+        &$sellerReviews = null,
+        &$sellerMemberships = null
     ) {
         $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
         $query->bindValue(":username", $_SESSION["user"] ?? '', PDO::PARAM_STR);
@@ -86,16 +88,39 @@ final class ShopsettingsRequest
             $channels = [];
         }
         $sellerReviews = [];
-        $reviewSource = null;
+        $sellerMemberships = [];
+        $memberSource = $reviewSource = null;
         $admin = (string) $adminRow['username'];
         if (SellerReview::authorized($admin)) {
             foreach ($channels as $channel => $config) {
                 $policy = SellerEnrollment::policy(getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '', $channel, $config['sellerId']);
-                if (!empty($policy['manual'])) {
-                    $reviewSource = $policy['source'];
+                if ($policy !== null) {
+                    $memberSource = $policy['source'];
+                    if (!empty($policy['manual'])) $reviewSource = $memberSource;
                     break;
                 }
             }
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['seller_membership'])) {
+            if (!$memberSource) {
+                http_response_code(403);
+                exit;
+            }
+            foreach (['seller_membership', 'revision', 'operation', 'reason'] as $field) {
+                if (!is_string($_POST[$field] ?? null)) {
+                    http_response_code(400);
+                    exit;
+                }
+            }
+            try {
+                if (!preg_match('/^[1-9][0-9]{0,17}$/D', $_POST['revision'])) throw new \DomainException();
+                SellerMembership::change($pdo, $memberSource, $_POST['seller_membership'], (int) $_POST['revision'],
+                    $_POST['operation'], $_POST['reason'], $admin);
+            } catch (\DomainException) {
+                $_SESSION['shop_save_error'] = 'عضویت تغییر نکرد. وضعیت فعلی و دلیل تغییر را بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-memberships', true, 303);
+            exit;
         }
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['seller_review'])) {
             if (!$reviewSource) {
@@ -116,8 +141,11 @@ final class ShopsettingsRequest
             header('Location: shopsettings.php#seller-reviews', true, 303);
             exit;
         }
-        if ($reviewSource) {
+        if ($memberSource) {
             header('Cache-Control: private, no-store');
+            $sellerMemberships = SellerMembership::listing($pdo, $memberSource);
+        }
+        if ($reviewSource) {
             $sellerReviews = SellerReview::queue($pdo, $reviewSource);
         }
         foreach ($channels as $channel => $config) {

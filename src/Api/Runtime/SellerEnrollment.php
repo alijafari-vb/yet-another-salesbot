@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Runtime;
 
 use DomainException;
+use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
@@ -125,6 +126,7 @@ final class SellerEnrollment
                 }
             }
             return ['state' => 'draft', 'reference' => $row['reference'], 'acceptedAt' => $row['accepted_at'],
+                'membership' => SellerMembership::read($db, $row['reference']),
                 'brand' => $row['brand'], 'revision' => (string) $row['revision']];
         });
     }

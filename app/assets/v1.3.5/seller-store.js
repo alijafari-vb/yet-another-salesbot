@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=2';
+import { sellerEnrollment } from './seller-enrollment.js?v=3';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';

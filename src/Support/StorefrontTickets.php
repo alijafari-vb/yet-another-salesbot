@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Faoxima\Support;
 
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Orders\Checkout\SellerMembership;
 use PDO;
 
 final class StorefrontTickets
 {
     /** A null customer denotes a support operator authenticated for this seller. */
-    public function __construct(private PDO $pdo, private int $seller, private ?string $customer, private ?string $linked = null)
+    public function __construct(private PDO $pdo, private int $seller, private ?string $customer, private ?string $linked = null,
+        private ?string $operator = null)
     {
     }
 
@@ -94,12 +96,21 @@ final class StorefrontTickets
         });
     }
 
+    // A handoff can commit between authenticating the request and writing a reply.
+    private function canWrite(): bool
+    {
+        if ($this->customer !== null) return true;
+        $role = SellerMembership::tenant($this->pdo, $this->seller, true)['support'] ?? 'seller';
+        return $role === ($this->operator ?? 'seller');
+    }
+
     public function reply(string $id, string $messageId, string $body, ?array $attachment): string
     {
         if ($id === $messageId) {
             return 'conflict';
         }
         return Store::tx($this->pdo, function () use ($id, $messageId, $body, $attachment): string {
+            if (!$this->canWrite()) return 'missing';
             $ticket = $this->ticket($id, true);
             return $ticket === null ? 'missing' : $this->record($id, $messageId, $body, $attachment, (bool) $ticket['closed']);
         });
@@ -109,7 +120,7 @@ final class StorefrontTickets
     {
         [$scope, $params] = $this->scope();
         return Store::tx($this->pdo, function () use ($id, $scope, $params): string {
-            if ($this->ticket($id, true) === null) {
+            if (!$this->canWrite() || $this->ticket($id, true) === null) {
                 return 'missing';
             }
             $this->query("UPDATE storefront_ticket SET closed = 1 WHERE $scope AND id = ?", [...$params, $id]);

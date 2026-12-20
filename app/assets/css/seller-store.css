@@ -190,3 +190,6 @@
 .seller-setup p { margin: 0; font-size: 14px; line-height: 1.85; overflow-wrap: anywhere; }
 .seller-setup dl { display: grid; grid-template-columns: 1fr auto; gap: 12px; margin: 0; padding: 14px; background: var(--surface-2); border-radius: 14px; font-size: 14px; }
 .seller-setup dd { margin: 0; font-weight: 700; text-align: end; }
+.seller-membership { display: grid; gap: 10px; min-width: 0; }
+.seller-membership dl { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: baseline; overflow-wrap: anywhere; }
+.seller-membership p { border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; }

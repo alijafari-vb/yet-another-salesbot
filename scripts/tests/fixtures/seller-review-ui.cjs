@@ -2,7 +2,7 @@ const { expect } = require('playwright/test');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 
-module.exports = async ({ browser, origin, key, fund }) => {
+module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     const settings = origin + '/panel/shopsettings.php';
     await admin.route('**/*', route => new URL(route.request().url()).origin === origin
@@ -74,7 +74,41 @@ module.exports = async ({ browser, origin, key, fund }) => {
             } else {
                 await click('فروشگاه من');
                 await expect(page.getByLabel('نام فروشگاه')).toBeVisible();
-                expect((await status()).state).toBe('draft');
+                const draft = await status();
+                expect(draft.state).toBe('draft');
+                expect(draft.membership).toMatchObject({ status: 'active', level: 'standard', support: 'platform', revision: 1 });
+                expect(bind(draft.reference).status).toBe('bound');
+                const member = admin.locator('.seller-membership-form').filter({ hasText: username });
+                const change = async (operation, revision) => {
+                    await member.locator('[name=operation]').selectOption(operation);
+                    await member.getByLabel('دلیل تغییر').fill('بازبینی عضویت آزمایشی');
+                    await member.getByRole('button', { name: 'ثبت تغییر عضویت' }).click();
+                    await expect(member.locator('[name=revision]')).toHaveValue(String(revision));
+                    return (await status()).membership;
+                };
+                const inbox = origin + '/api/checkout-draft.php?channel=beta&tickets=seller';
+                const support = async seller => {
+                    for (const [credential, allowed] of [[shop.supportKey, seller], [shop.platformSupportKey, !seller]]) {
+                        const reply = await page.request.get(inbox, { headers: { Authorization: 'Bearer ' + credential } });
+                        expect(reply.status()).toBe(allowed ? 200 : 401);
+                    }
+                };
+                await support(false);
+                expect((await change('plus', 2)).level).toBe('plus');
+                await support(true);
+                const renewed = await change('renew', 3);
+                expect(renewed.expiresAt).toBeGreaterThan(Date.now() / 1000);
+                expect((await change('suspend', 4)).status).toBe('suspended');
+                await support(false);
+                await click('حساب شخصی');
+                await click('فروشگاه من');
+                await expect(page.locator('.seller-membership')).toContainText('تعلیق‌شده');
+                await expect(page.locator('.seller-membership')).toContainText('پشتیبانی پلتفرم');
+                await capture(page, 'membership');
+                await capture(admin, 'membership-panel');
+                expect((await change('resume', 5)).expiresAt).toBe(renewed.expiresAt);
+                await support(true);
+                console.log('Seller membership UI and exclusive support operator handoff passed.');
             }
         }
         await page.close();

@@ -15,6 +15,7 @@ final class SellerCredit
     public static function schema(): array
     {
         return [
+            ...SellerMembership::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_credit (
                 tenant_id BIGINT UNSIGNED PRIMARY KEY,
                 limit_toman BIGINT UNSIGNED NOT NULL,
@@ -221,6 +222,10 @@ final class SellerCredit
     /** Called with an exclusive lock on the quote while issuing its invoice. */
     public static function reserve(PDO $pdo, int $seller, string $invoiceId, ?int $cost, int $now): void
     {
+        $membership = SellerMembership::tenant($pdo, $seller, true);
+        if ($membership !== null && $membership['status'] !== 'active') {
+            throw new SellerCreditConflict('seller_suspended');
+        }
         $account = self::lockAccount($pdo, $seller);
         if ($account === null && $cost === null) {
             return;

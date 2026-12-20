@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutRefunds;
 use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\SellerPeriodClose;
 use Faoxima\Orders\Checkout\SellerPeriodJournal;
@@ -28,6 +29,7 @@ if (!match ($action) {
     'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
     'refund' => $argc === 7 && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
+    'bind-membership' => $argc === 4 && preg_match('/^[0-9a-fA-F]{32}$/D', $argv[3]),
     'statement' => $argc === 3,
     'reconcile', 'close-period' => $argc === 4,
     'closed-period' => $argc === 4 && filter_var($argv[3], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false,
@@ -41,6 +43,7 @@ if (!match ($action) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
+        . "       php scripts/checkout-seller-credit.php bind-membership <channel> <accepted-reference>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n"
         . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n"
         . "       php scripts/checkout-seller-credit.php reconcile <channel> <statement.json>\n"
@@ -63,6 +66,16 @@ try {
     require dirname(__DIR__) . '/config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+
+    if ($action === 'bind-membership') {
+        $config = CheckoutChannels::parse($channels)[$channel];
+        if (!isset($config['platformSupportKey'], $config['supportKey'])) {
+            throw new InvalidArgumentException('Both support roles must be configured');
+        }
+        SellerMembership::bind($pdo, $argv[3], $seller);
+        echo json_encode(['status' => 'bound'], JSON_THROW_ON_ERROR) . PHP_EOL;
+        exit;
     }
 
     if ($action === 'reconcile' || $action === 'close-period') {

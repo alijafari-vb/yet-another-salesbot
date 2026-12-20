@@ -916,3 +916,7 @@
 .seller-review-grid textarea { width: 100%; margin-top: var(--space-2); resize: vertical; }
 .seller-review-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .seller-review-actions .btn { flex: 1 1 auto; min-height: 44px; }
+.seller-review-grid > form.seller-membership-form { align-content: start; }
+.seller-membership-form label { display: grid; min-width: 0; }
+.seller-membership-form select { min-width: 0; width: 100%; margin-top: var(--space-2); }
+.seller-membership-form :is(select, .btn) { min-height: 44px; }

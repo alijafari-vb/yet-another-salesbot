@@ -375,3 +375,6 @@ exerciseSellerPeriodJournal($pdo, $driver);
 
 require __DIR__ . '/fixtures/seller-refund-reservation.php';
 exerciseSellerRefundReservation($pdo, $driver);
+
+require __DIR__ . '/fixtures/seller-membership.php';
+exerciseSellerMembership($pdo);

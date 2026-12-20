@@ -4,6 +4,22 @@ const money = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' توم
 const date = value => new Date(value.replace(' ', 'T') + 'Z').toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
 const back = '<button type="button" class="btn btn-ghost" data-section="account">حساب شخصی</button>';
 
+function membership(info) {
+    if (!info) return '';
+    const status = { active: 'فعال', suspended: 'تعلیق‌شده', expired: 'منقضی' };
+    const support = info.support === 'seller' ? 'پشتیبانی فروشگاه' : 'پشتیبانی پلتفرم';
+    const expires = info.expiresAt === null ? 'بدون انقضا'
+        : new Date(info.expiresAt * 1000).toLocaleString('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
+    return `<section class="seller-membership" aria-label="عضویت فروشندگی">
+        <dl><dt>سطح عضویت</dt><dd>${info.level === 'plus' ? 'پلاس' : 'استاندارد'}</dd>
+            <dt>وضعیت</dt><dd>${status[info.status] ?? 'نامشخص'}</dd>
+            <dt>پایان اعتبار</dt><dd>${expires}</dd>
+            <dt>سفارش‌های قبلی</dt><dd>${support}</dd></dl>
+        ${info.reason ? `<p>دلیل تغییر · ${escapeHtml(info.reason)}</p>` : ''}
+        ${info.status === 'active' ? '' : '<p>فروش جدید متوقف است. سفارش‌های قبلی محفوظ‌اند و می‌توانید پیش‌نویس خصوصی را ویرایش کنید.</p>'}
+    </section>`;
+}
+
 function review(state, confirming) {
     const title = { pending: 'در انتظار بررسی', rejected: 'درخواست رد شد', withdrawn: 'درخواست لغو شد' };
     const pending = state.state === 'pending';
@@ -41,6 +57,7 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
                 <button class="btn btn-primary" type="submit">ثبت درخواست</button>`}`
             : `<h2>${accepted ? 'درخواست تأیید شد' : 'فروشگاه من'}</h2>
                 <p>مالک فروشگاه · پیش‌نویس خصوصی</p>
+                ${membership(state.membership)}
                 <p>تأیید در ${date(state.acceptedAt)} · کد پیگیری <bdi dir="ltr">${escapeHtml(state.reference)}</bdi></p>
                 ${accepted ? '<button type="button" class="btn btn-primary" data-seller-space>راه‌اندازی فروشگاه</button>'
                 : `<div class="auth-field"><label for="draft-brand">نام فروشگاه</label>

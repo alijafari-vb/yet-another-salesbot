@@ -53,7 +53,7 @@ final class CheckoutChannels
                     || strlen($channel['paymentInstructions']) > 1200 || !isset($channel['forappKey']))) {
                 throw new InvalidArgumentException('Invalid storefront payment instructions');
             }
-            foreach (['paymentSigningKey', 'reportKey', 'supportKey', 'webhookSecret', 'forappKey'] as $keyName) {
+            foreach (['paymentSigningKey', 'reportKey', 'supportKey', 'platformSupportKey', 'webhookSecret', 'forappKey'] as $keyName) {
                 if (array_key_exists($keyName, $channel)) {
                     $key = $channel[$keyName];
                     if (!is_string($key) || !preg_match('/\A[0-9a-f]{64}\z/', $key) || isset($registeredKeys[$key])) {

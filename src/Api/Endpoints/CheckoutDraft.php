@@ -19,6 +19,7 @@ use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
 use Faoxima\Orders\Checkout\SellerLoyalty;
+use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use Faoxima\Support\StorefrontTickets;
 use DomainException;
@@ -76,12 +77,15 @@ final class CheckoutDraft
                     || !in_array($role, ['customer', 'seller'], true)) {
                     Response::notFound();
                 }
+                $operator = null;
                 if ($role === 'seller') {
                     if ($webCustomer !== null) {
                         Response::notFound();
                     }
                     $proof = Auth::extractBearerToken();
-                    if ($proof === null || !hash_equals($channel['supportKey'], $proof)) {
+                    $operator = SellerMembership::tenant($connect(), $sellerId)['support'] ?? 'seller';
+                    $key = $operator === 'platform' ? ($channel['platformSupportKey'] ?? null) : $channel['supportKey'];
+                    if ($proof === null || !is_string($key) || !hash_equals($key, $proof)) {
                         Response::unauthorized('Invalid seller support credential');
                     }
                     $customer = null;
@@ -91,7 +95,7 @@ final class CheckoutDraft
                 }
                 $db = $connect();
                 $linked = $customer === null ? null : self::linkedCustomer($db, $name, $channel, $customer);
-                StorefrontTicketRequest::serve(new StorefrontTickets($db, $sellerId, $customer, $linked), $method, $role === 'seller');
+                StorefrontTicketRequest::serve(new StorefrontTickets($db, $sellerId, $customer, $linked, $operator), $method, $role === 'seller');
                 return;
             }
             $customerId = $webCustomer === null

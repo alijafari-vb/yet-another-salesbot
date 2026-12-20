@@ -131,6 +131,7 @@ function miniAppUrl(origin, channel, proof) {
         runPhp(env, [routeFile, 'setup']);
         if (process.env.YASB_WEB_CUSTOMER) {
             for (const shop of Object.values(shops)) shop.supportKey = token();
+            shops.beta.platformSupportKey = token();
             delete shops.beta.botToken;
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
@@ -229,6 +230,8 @@ function miniAppUrl(origin, channel, proof) {
             };
 
             await require('./fixtures/seller-review-ui.cjs')({ browser, origin: alternateOrigin, key,
+                shop: shops.beta,
+                bind: ref => JSON.parse(runPhp(alternateEnv, ['scripts/checkout-seller-credit.php', 'bind-membership', 'beta', ref])),
                 fund: username => runPhp(env, [routeFile, 'application-credit', username]) });
             await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
                 setUsage,
