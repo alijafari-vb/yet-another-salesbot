@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 32.02% / 67.98% | 73/217`
+`YASB v1.1 | 32.28% / 67.72% | 74/217`
+
+**STG-03 · B07.03 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/af240bc0965b630df2d69f99e24b29c8fcbf9e8d) · [آزمون، تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/8d4e1925102f41c709b5951e8ba38a7ca88bbf88/docs/recovery/evidence/settings-search/README.md). جست‌وجوی عنوان و مترادف‌های ۱۶۱ مقصد، فیلتر نصب روی MariaDB و بازشدن مقصدهای موبایل و دسکتاپ در فرم ایزوله گذشت. افزایش فنی ۰٫۲۶ واحد، مرحله ۹۴٫۱۲٪ و بستهٔ دوم ۶۰٫۱۴٪. نصب تازه صفر. تنها مورد باز مرحله A05.02 با DNS و TLS واقعی روی دو دامنهٔ آزمایشی است. کار مستقل بعدی STG-04 / A01.02 ثبت مرکزی بات با اثبات اختیار و شناسهٔ یکتا است. آزمون بیرونی STG-02 و پذیرش بسته بازند.
 
 **STG-03 · A05.04 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/3b740a4f75f519cd9f1ff2a4c42f58b9a8508508) · [آزمون موفق](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50645871205) · [تصویر، شِما و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/439c7c4e9bf2dca4851d68997faba0f5c9abdcd9/docs/recovery/evidence/seller-brand/restore.md). در Chromium ایزوله ظاهر قبلی برگشت، فاکتور ۹۱ هزار و قیمت جدید ۹۹ هزار تومانی حفظ شدند. تکرار تأیید ۴۰۹، مانیفست فروشگاه دیگر ثابت و کش مرورگر فاقد دادهٔ سفارش بود. نصب تازه صفر. پیش از نصب جدول seller_brand_history را کنترل کنید. افزایش فنی ۰٫۳۶ واحد، مرحله ۸۹٫۹۸٪ و بستهٔ دوم ۵۹٪. بعد B07.03 جست‌وجوی تنظیمات فارسی و انگلیسی. تأیید واقعی دامنه در A05.02 و آزمون بیرونی STG-02 بازند.
 
