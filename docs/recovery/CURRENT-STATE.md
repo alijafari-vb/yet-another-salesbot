@@ -4,7 +4,9 @@
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.1 | 33.27% / 66.73% | 77/217`
+`YASB v1.1 | 33.55% / 66.45% | 78/217`
+
+**STG-04 · A01.05 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/9fa6afa83d1e89faa3141115f0da1d5c285304b3) · [آزمون و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/aa978786438f7609e854295036aad74bddb32af0/docs/recovery/evidence/seller-bot-reconnect/README.md) · [رگرسیون](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50658832260). منو، سفارش تحویل‌شده و یک مجوز اعلان پس از اتصال دوباره روی MySQL و MariaDB گذشت. قطع ربات دیگر مانع ثبت نتیجهٔ مجاز قبلی نیست. کل از ۳۳٫۲۷ به ۳۳٫۵۵٪، مرحله از ۲۱٫۵۸ به ۲۴٫۴۲٪ و PKG-02 از ۶۴٫۴۸ به ۶۵٫۷۰٪ رسید. نصب تازه صفر. بعد A01.06 هم‌سطحی خدمات مشتری و جلوگیری از جذب زیرنماینده در پیام و دکمه. آزمون واقعی تلگرام، A05.02 و پذیرش بسته بازند.
 
 **STG-04 · A01.04 · شاهد فنی** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/3cc78c10f73cfa58fe87514104962abea5b5b7f1) · [آزمون، تصویر و برگشت](https://github.com/alijafari-vb/yet-another-salesbot/blob/071723c67fe3cdccbbf2d0504fbf4a5dcdca194e/docs/recovery/evidence/seller-bot-rotation/README.md) · [رگرسیون](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50657678452). قطع محلی و تعویض توکن و کلید وب‌هوک پس از تأیید مالک با دادهٔ مصنوعی و دو فروشگاه گذشت. پیش از نصب جدول seller_bot_credential را بسازید و برای ثبت‌های قبلی دارای registrationOwner تأیید تازه بگیرید. کل از ۳۲٫۹۹ به ۳۳٫۲۷٪، مرحله از ۱۸٫۷۴ به ۲۱٫۵۸٪ و PKG-02 از ۶۳٫۲۵ به ۶۴٫۴۸٪ رسید. نصب تازه صفر. بعد A01.05 منو، سفارش و اعلان پس از اتصال دوباره. ابطال واقعی در تلگرام، A05.02 و پذیرش بسته بازند.
 
