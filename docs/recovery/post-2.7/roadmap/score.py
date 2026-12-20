@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.1"
+VERSION = "1.2"
 BASE = "https://github.com/alijafari-vb/yet-another-salesbot/"
 AREAS = [
     ("معماری و داده", 16), ("فروش و چرخهٔ اشتراک", 15),
@@ -134,7 +134,7 @@ def releases(checks, proof, versions):
         ref = v["proof"]
         if ref != "-" or v["status"] in ("RETEST","ACCEPTED"):
             require(ref in proof and proof[ref]["environment"]=="staging", "missing staging evidence")
-        if v["status"]=="ACCEPTED":
+        if v["status"] in ("READY", "ACCEPTED"):
             require(all(c["state"]=="PASS" for c in cs), "incomplete version")
         yield v, cs
     require(used == ids, "unassigned checks")
@@ -185,7 +185,9 @@ def render(rows, checks, evidence, weights):
             return "کامل"
         return "بخشی" if "PASS" in labels else "باز"
     score = earned(checks)
-    digest = hashlib.sha256(("\n".join(str(sorted(x.items())) for x in rows) + "\n" + str(sorted(baseline.items())) + "\n" +
+    batches = read("batches", "id title stages gate status proof")
+    digest = hashlib.sha256((VERSION + "\n" +
+            str([(b["id"],b["title"],b["stages"],b["gate"]) for b in batches]) + "\n" + "\n".join(str(sorted(x.items())) for x in rows) + "\n" + str(sorted(baseline.items())) + "\n" +
             str([(v["id"],v["title"],v["includes"],v["gate"]) for v in versions]) + "\n" +
             "\n".join(sorted(f"{c['id']}:{c['units']}:{weights[c['id']]}:{c['acceptance']}" for c in checks))).encode()).hexdigest()
     stats = Counter(c["state"] for c in checks)
@@ -202,7 +204,6 @@ def render(rows, checks, evidence, weights):
     gain = earned([c for c in checks if not baseline[c["id"]]])
     lost = base + gain - score
     groups = list(releases(checks, proof, versions))
-    batches = read("batches", "id title stages gate status proof")
     overview = ["", "## پنج بستهٔ ارتقای staging", "",
                 "هر معیار یک‌بار شمرده می‌شود. وزن و کسب برحسب واحد از ۱۰۰ است. وضعیت نصب با گزارش همان نامزد ثبت می‌شود. [سیاست اجرا](README.md)",
                 "", "| بسته | مرحله‌ها | وزن | کسب | پیشرفت فنی | نصب بسته | آزمون عبور |",
