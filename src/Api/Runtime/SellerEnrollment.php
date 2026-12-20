@@ -67,7 +67,7 @@ final class SellerEnrollment
             'seller-trial' => ['revision', 'slug'],
             'seller-publish' => ['revision', 'slug', 'receipt'],
             default => [],
-        });
+        }, $action === 'seller-setup' ? ['theme', 'headline', 'guide'] : []);
         if ($action === 'seller-apply') {
             if ((!empty($policy['manual']) && $data['fee'] !== (string) $policy['fee'])
                 || $data['terms'] !== $policy['terms'] || $data['sample'] !== (string) $policy['sample']) {

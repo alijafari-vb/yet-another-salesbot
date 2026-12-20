@@ -7,6 +7,17 @@ const submit = (value, label, style = 'primary') =>
 const priceField = (field, label, value) => `<label class="setup-input">${label}
     <input class="seller-link" dir="ltr" name="${field}" inputmode="numeric" maxlength="10" value="${escapeHtml(value)}"></label>`;
 
+const themes = { classic: 'ساده', sea: 'آبی دریا', forest: 'سبز جنگل', plum: 'بنفش آلو' };
+
+export function shopIntro(style) {
+    if (!style || (!style.headline && !style.guide)) return '';
+    const theme = Object.hasOwn(themes, style.theme) ? style.theme : 'classic';
+    return `<aside class="shop-intro" data-theme-name="${theme}">
+        ${style.headline ? `<strong dir="auto">${escapeHtml(style.headline)}</strong>` : ''}
+        ${style.guide ? `<p dir="auto">${escapeHtml(style.guide)}</p>` : ''}
+        </aside>`;
+}
+
 function publication(state, confirming) {
     if (state.setup.publishedRevision === state.revision) return '<h3 data-published>فروشگاه منتشر شد</h3>';
     if (state.membership.status !== 'active') return '<p>انتشار به عضویت فعال نیاز دارد.</p>';
@@ -62,7 +73,8 @@ function productFields(setup) {
 export function sellerSetup({ content, request, lock, focusHeading, membership, back }, state, confirming = false) {
     const { setup } = state;
     const { step, slug } = setup;
-    const titles = { brand: '۱ از ۳ · نام فروشگاه', product: '۲ از ۳ · محصول و قیمت', preview: '۳ از ۳ · پیش‌نمایش فروشگاه' };
+    const style = setup.appearance || { theme: 'classic', headline: '', guide: '' };
+    const titles = { brand: '۱ از ۳ · نام و ظاهر', product: '۲ از ۳ · محصول و قیمت', preview: '۳ از ۳ · پیش‌نمایش فروشگاه' };
     const address = new URL('../s/' + slug.slice(2), location.href);
     const live = setup.publishedRevision;
     content.innerHTML = `<article class="card auth-card seller-setup"><form class="card-body" data-setup-step="${escapeHtml(step)}">
@@ -71,9 +83,16 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
         <strong class="setup-step">${titles[step]}</strong>
         ${step === 'brand' ? `<label class="setup-input">نام فروشگاه
             <input class="seller-link" name="brand" maxlength="48" value="${escapeHtml(state.brand)}" dir="auto"></label>
-            <p>پس از انتخاب نام، محصول و قیمت را تعیین کنید و یک خرید آزمایشی انجام دهید.</p>
+            <label class="setup-input">قالب فروشگاه
+                <select class="seller-link" name="theme">${Object.entries(themes).map(([id, title]) =>
+                    `<option value="${id}" ${style.theme === id ? 'selected' : ''}>${title}</option>`).join('')}</select></label>
+            <label class="setup-input">پیام خوشامد
+                <input class="seller-link" name="headline" maxlength="64" dir="auto" value="${escapeHtml(style.headline)}"></label>
+            <label class="setup-input">راهنمای خرید
+                <input class="seller-link" name="guide" maxlength="160" dir="auto" value="${escapeHtml(style.guide)}"></label>
+            <div data-intro-preview>${shopIntro(style)}</div>
             ${submit('product', 'انتخاب محصول')}`
-            : step === 'product' ? productFields(setup) : preview(state, confirming)}
+            : step === 'product' ? productFields(setup) : shopIntro(style) + preview(state, confirming)}
         <p role="status" data-save-status></p>
         <button type="button" class="btn btn-ghost" data-seller-space hidden>دریافت نسخهٔ تازه</button>
         ${step !== 'preview' ? submit('save', 'ذخیره پیش‌نویس', 'ghost') : ''}
@@ -89,6 +108,7 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
     const form = content.querySelector('form');
     const status = form.querySelector('[data-save-status]');
     const fields = form.elements;
+    const appearance = () => ({ theme: fields.theme.value, headline: fields.headline.value.trim(), guide: fields.guide.value.trim() });
     focusHeading();
     form.querySelector('[data-copy-setup]').onclick = async event => {
         event.stopPropagation();
@@ -130,6 +150,7 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
         const version = edits;
         clearTimeout(timer);
         const data = {
+            ...(step === 'brand' ? appearance() : {}),
             brand: fields.brand?.value.trim() ?? state.brand, step: action === 'save' ? step : action,
             offer: fields.offer?.value ?? setup.offer, price: digits(fields.price?.value ?? setup.price),
             renewal: digits(fields.renewal?.value ?? setup.renewal),
@@ -173,6 +194,7 @@ export function sellerSetup({ content, request, lock, focusHeading, membership, 
     form.oninput = event => {
         if (stale) return;
         edits++;
+        if (step === 'brand') form.querySelector('[data-intro-preview]').innerHTML = shopIntro(appearance());
         if (step === 'product') {
             if (event.target === fields.offer) fields.price.value = fields.renewal.value = '';
             totals();

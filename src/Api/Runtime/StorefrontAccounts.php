@@ -67,13 +67,14 @@ final class StorefrontAccounts
         }
     }
 
-    public static function input(array $keys): array
+    public static function input(array $keys, array $optional = []): array
     {
         if (trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]) !== 'application/json') {
             Response::fail(415, 'JSON required');
         }
         $body = file_get_contents('php://input', false, null, 0, 2049);
         $data = strlen($body) <= 2048 ? json_decode($body, true, 3) : null;
+        if (is_array($data)) $keys = array_merge($keys, array_intersect($optional, array_keys($data)));
         if (!is_array($data) || count($data) !== count($keys)) {
             Response::badRequest();
         }

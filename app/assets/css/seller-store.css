@@ -206,3 +206,19 @@
 .seller-setup :is(.setup-preview, .setup-receipt) h3 { margin: 0; font-size: 17px; }
 .seller-setup [data-setup-step] dl { grid-template-columns: 1fr minmax(0, 1.4fr); overflow-wrap: anywhere; }
 .seller-setup .setup-input [data-setup-url] { font-size: 14px; font-weight: 500; resize: none; overflow-wrap: anywhere; }
+
+.seller-store .shop-intro {
+    background: #28394c;
+    color: #fff;
+    border-radius: 16px;
+    padding: 14px 18px;
+    margin-block-end: 12px;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+}
+.seller-store .shop-intro:empty { display: none; }
+.seller-store .shop-intro[data-theme-name="forest"] { background: #12604b; }
+.seller-store .shop-intro[data-theme-name="sea"] { background: #15539c; }
+.seller-store .shop-intro[data-theme-name="plum"] { background: #68398d; }
+.seller-store .shop-intro p { margin: 0; color: inherit; font-size: 14px; }
+.seller-store .shop-intro strong { font-size: 17px; }

@@ -69,7 +69,8 @@ if ($partial['setup']['step'] !== 'product' || $partial['setup']['price'] !== ''
     throw new RuntimeException('Incomplete product did not resume idempotently');
 }
 $preview = ['revision' => $partial['revision'], 'step' => 'preview', 'price' => '91000', 'renewal' => '47000'] + $product;
-foreach ([['revision' => '2'], ['offer' => 'missing'], ['price' => ''], ['price' => '53999'],
+$preview += ['theme' => 'forest', 'guide' => 'راهنمای خرید', 'headline' => 'خوش آمدید'];
+foreach ([['theme' => 'unknown'], ['headline' => str_repeat('آ', 65)], ['guide' => '<em>'], ['revision' => '2'], ['offer' => 'missing'], ['price' => ''], ['price' => '53999'],
     ['renewal' => '27999'], ['price' => '1000000001'], ['renewal' => '1000000001']] as $invalid) {
     $reject(fn () => $run('seller-setup', $invalid + $preview));
 }
@@ -84,7 +85,7 @@ $changed['offers']['standard']['wholesalePrice']++;
 $reject(fn () => SellerEnrollment::transact($db, $account, $changed, 'seller-trial', $trial));
 $tested = $run('seller-trial', $trial);
 $receipt = $tested['setup']['receipt'];
-if (!$receipt || (int) $receipt['price'] !== 91000 || (int) $receipt['renewal'] !== 47000
+if (!$receipt || $receipt['appearance']['theme'] !== 'forest' || (int) $receipt['price'] !== 91000 || (int) $receipt['renewal'] !== 47000
     || $receipt['cost'] !== 54000 || $receipt['renewalCost'] !== 28000 || $tested['setup']['slug'] !== $slug
     || $tested !== $run('seller-trial', $trial) || (int) $reader->query('SELECT COUNT(*) FROM seller_trial')->fetchColumn() !== 1) {
     throw new RuntimeException('Repeated trial changed its receipt or charges');

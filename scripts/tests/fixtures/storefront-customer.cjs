@@ -143,6 +143,10 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await click('حساب شخصی');
             await click('فروشگاه من');
             await expect(page.getByLabel('نام فروشگاه')).toHaveValue('فروشگاه دریا');
+            await page.getByLabel('قالب فروشگاه').selectOption('forest');
+            await page.getByLabel('پیام خوشامد').fill('به دریا خوش آمدید');
+            await page.getByLabel('راهنمای خرید').fill('پلن را انتخاب کنید و مبلغ را بررسی کنید.');
+            await expect(page.locator('[data-intro-preview]')).toContainText('به دریا خوش آمدید');
             await capture('seller-draft');
             await expect(page.locator('[data-setup-url]')).toBeVisible();
             const link = await page.locator('[data-setup-url]').inputValue();
@@ -168,6 +172,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await expect(desktop.locator('[name=renewal]')).toHaveValue('47000');
             await expect(desktop.locator('[data-setup-url]')).toHaveValue(link);
             await press('پیش‌نمایش فروشگاه');
+            await expect(desktop.locator('.seller-setup .shop-intro')).toContainText('به دریا خوش آمدید');
             await press('خرید آزمایشی');
             await expect(desktop.locator('[data-trial-receipt]')).toHaveCount(0);
             await press('تأیید خرید آزمایشی');
@@ -521,6 +526,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await buyer.getByLabel('رمز عبور').fill(randomUUID());
     await clickBuyer('ساخت حساب');
     await expect(buyer.getByRole('heading', { name: 'فروشگاه دریا' })).toBeVisible();
+    await expect(buyer.locator('.shop-intro[data-theme-name="forest"]')).toContainText('پلن را انتخاب کنید');
     await expect(buyer.locator('[data-setup-step]')).toHaveCount(0);
     await buyer.getByRole('link', { name: /خرید اشتراک/ }).click();
     await buyer.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();

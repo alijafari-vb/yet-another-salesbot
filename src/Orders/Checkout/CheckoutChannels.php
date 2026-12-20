@@ -152,7 +152,9 @@ final class CheckoutChannels
             || !is_string($accent) || !preg_match('/\A#[0-9a-f]{6}\z/i', $accent)) {
             throw new InvalidArgumentException('Invalid checkout channel brand');
         }
-        return ['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)];
+        $result = ['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)];
+        if (isset($channel['publicSlug'], $brand['appearance'])) $result['appearance'] = $brand['appearance'];
+        return $result;
     }
 
     public static function catalog(array $channel): array

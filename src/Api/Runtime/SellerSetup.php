@@ -21,6 +21,11 @@ final class SellerSetup
                 price INT UNSIGNED NULL, renewal INT UNSIGNED NULL,
                 FOREIGN KEY (application_id) REFERENCES seller_shop_draft(application_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            "CREATE TABLE IF NOT EXISTS seller_brand_draft (
+                application_id BINARY(16) PRIMARY KEY,
+                theme VARCHAR(12) NOT NULL, headline VARCHAR(64) NOT NULL, guide VARCHAR(160) NOT NULL,
+                FOREIGN KEY (application_id) REFERENCES seller_setup(application_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS seller_trial (
                 application_id BINARY(16) NOT NULL, revision BIGINT UNSIGNED NOT NULL,
                 receipt BINARY(16) NOT NULL UNIQUE, snapshot TEXT NOT NULL, confirmed_at DATETIME(6) NOT NULL,
@@ -81,6 +86,9 @@ final class SellerSetup
             $query->execute([$ref]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
         }
+        $style = $db->prepare('SELECT theme,headline,guide FROM seller_brand_draft WHERE application_id=UNHEX(?)');
+        $style->execute([$ref]);
+        $appearance = $style->fetch(PDO::FETCH_ASSOC) ?: ['theme' => 'classic', 'headline' => '', 'guide' => ''];
         $items = self::catalog($offers);
         $values = ['step' => $row['step'], 'offer' => $row['offer'], 'price' => (string) $row['price'],
             'renewal' => (string) $row['renewal']];
@@ -89,21 +97,40 @@ final class SellerSetup
             $values = ['step' => 'product', 'offer' => '', 'price' => '', 'renewal' => ''];
         }
         if ($action === 'seller-setup' || $action === 'seller-save') {
+            $updated = $appearance;
+            if ($action === 'seller-setup') {
+                foreach ($appearance as $key => $value) {
+                    if (isset($data[$key])) $updated[$key] = trim($data[$key]);
+                }
+                if (!in_array($updated['theme'], ['classic', 'sea', 'forest', 'plum'], true)) throw new DomainException();
+                foreach (['headline' => 64, 'guide' => 160] as $key => $limit) {
+                    if (!preg_match('/\A[^<>\p{Cc}\x{202A}-\x{202E}\x{2066}-\x{2069}]{0,' . $limit . '}\z/u', $updated[$key])) {
+                        throw new DomainException();
+                    }
+                }
+            }
             $brand = trim($data['brand']);
             $next = $action === 'seller-save' ? $values : array_replace($values, array_intersect_key($data, $values));
             self::validate($next, $items);
-            if ($changed || $brand !== $draft['brand'] || $next !== $values) {
+            if ($changed || $brand !== $draft['brand'] || $next !== $values || $updated !== $appearance) {
                 if ($data['revision'] !== (string) $draft['revision']) throw new DomainException();
                 $db->prepare('UPDATE seller_shop_draft SET brand=?, revision=revision+1 WHERE application_id=UNHEX(?)')
                     ->execute([$brand, $ref]);
                 $db->prepare('UPDATE seller_setup SET step=?,offer=?,price=?,renewal=?,terms=? WHERE application_id=UNHEX(?)')
                     ->execute([$next['step'], $next['offer'], $next['price'] ?: null, $next['renewal'] ?: null,
                         self::terms($offers, $next['offer']), $ref]);
+                if ($updated !== $appearance) {
+                    $db->prepare('INSERT INTO seller_brand_draft (application_id,theme,headline,guide)
+                        VALUES (UNHEX(?),?,?,?) ON DUPLICATE KEY UPDATE theme=?,headline=?,guide=?')
+                        ->execute([$ref, ...array_values($updated), ...array_values($updated)]);
+                    $appearance = $updated;
+                }
                 $draft['brand'] = $brand;
                 ++$draft['revision'];
                 $values = $next;
             }
         }
+        $values['appearance'] = $appearance;
         $receipt = null;
         if ($action === 'seller-trial' && ($values['step'] !== 'preview' || $data['slug'] !== $row['slug']
             || $data['revision'] !== (string) $draft['revision'])) {
@@ -123,7 +150,7 @@ final class SellerSetup
         $saved = $query->fetchColumn();
         if ($saved !== false) return json_decode($saved, true, 8, JSON_THROW_ON_ERROR);
         if (!$confirm) return null;
-        $receipt = ['id' => bin2hex(random_bytes(16)), 'brand' => $draft['brand'], 'offer' => $item['id'],
+        $receipt = ['appearance' => $values['appearance'], 'id' => bin2hex(random_bytes(16)), 'brand' => $draft['brand'], 'offer' => $item['id'],
             'label' => $item['label'], 'price' => (int) $values['price'], 'renewal' => (int) $values['renewal'],
             'cost' => $item['cost'], 'renewalCost' => $item['renewalCost']];
         $db->prepare('INSERT INTO seller_trial (application_id,revision,receipt,snapshot,confirmed_at)

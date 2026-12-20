@@ -1,4 +1,5 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=6';
+import { sellerEnrollment } from './seller-enrollment.js?v=7';
+import { shopIntro } from './seller-setup.js?v=4';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
@@ -52,6 +53,11 @@ let busy = false;
 
 function renderTheme() {
     applyMode(web ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : telegram.colorScheme);
+}
+
+function showIntro(brand) {
+    if (brandHeader.nextElementSibling?.matches('.shop-intro')) brandHeader.nextElementSibling.remove();
+    brandHeader.insertAdjacentHTML('afterend', shopIntro(brand.appearance));
 }
 
 function applySellerAccent(accent) {
@@ -971,6 +977,7 @@ async function boot() {
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;
         applySellerAccent(brand.accent);
+        showIntro(brand);
         document.title = brand.name;
         brandHeader.hidden = false;
         brandHeader.querySelector('.header-actions').hidden = false;
@@ -1030,6 +1037,7 @@ async function boot() {
                 brandHeader.querySelector('.brand-mark').textContent = brand.mark;
                 brandHeader.querySelector('.brand-title').textContent = brand.name;
                 applySellerAccent(brand.accent);
+                showIntro(brand);
                 brandHeader.querySelector('.header-actions').hidden = true;
                 brandHeader.hidden = false;
             }

@@ -132,8 +132,16 @@ final class SellerPublication
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!$row) return null;
         $sale = json_decode($row['snapshot'], true, 8, JSON_THROW_ON_ERROR);
+        $appearance = $sale['appearance'] ?? null;
+        $themes = ['sea' => ['◈', '#15539c'], 'forest' => ['✳', '#12604b'], 'plum' => ['✦', '#68398d']];
         $slot['brand'] = ['name' => $sale['brand'], 'mark' => '✦', 'accent' => $slot['brand']['accent'] ?? '#64a8e8'];
         $slot['publicSlug'] = $row['slug'];
+        if ($appearance) {
+            if (isset($themes[$appearance['theme']])) {
+                [$slot['brand']['mark'], $slot['brand']['accent']] = $themes[$appearance['theme']];
+            }
+            $slot['brand']['appearance'] = $appearance;
+        }
         $offer = $slot['offers'][$sale['offer']] ?? null;
         $slot['offers'] = [];
         // Keep order history available if the product is withdrawn or its supply terms change.
