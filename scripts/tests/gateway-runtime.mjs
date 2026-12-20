@@ -26,7 +26,7 @@ const peer = { name: 'fixture', key: nonce() };
 const tunnelKey = nonce();
 const names = ['alpha', 'beta'];
 const shops = Object.fromEntries(names.map((name, index) => [name, {
-    sellerId: 21 + index, botToken: `${101 + index}:${nonce()}`, webhookSecret: nonce(), paymentSigningKey: nonce(), reportKey: nonce(),
+    independentStore: true, sellerId: 21 + index, botToken: `${101 + index}:${nonce()}`, webhookSecret: nonce(), paymentSigningKey: nonce(), reportKey: nonce(),
     brand: { name, mark: name[0], accent: '#64a8e8' },
     offers: { standard: { target: 'standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000,
         loyaltyPoints: 11, renewalPrice: 45000, renewalWholesalePrice: 28000, renewalLoyaltyPoints: 7 } },

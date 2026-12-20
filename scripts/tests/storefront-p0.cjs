@@ -19,7 +19,7 @@ const screenshotDir = process.env.YASB_STOREFRONT_SCREENSHOTS;
 const accessibility = accessibilitySuite('storefront');
 const token = () => randomBytes(32).toString('hex');
 const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
-    sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
+    independentStore: true, sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
     identityApp: `${name}_fixture_bot/shop`, paymentSigningKey: token(),
     forappKey: token(), forappAccount: `${name}-web-collection`,
     paymentInstructions: `مبلغ فاکتور را به مقصد آزمایشی TEST-${name} واریز کنید.`,
@@ -137,7 +137,7 @@ function miniAppUrl(origin, channel, proof) {
             delete shops.beta.botToken;
             delete shops.beta.identityApp;
             shops.beta.webOnly = true;
-            const slot = { ...shops.beta, sellerId: 23, publicationSource: 'alpha',
+            const slot = { ...shops.beta, sellerId: 23, transferCard: '0000000000001234', publicationSource: 'alpha',
                 forappKey: token(), forappAccount: 'slot-collection', paymentSigningKey: token(),
                 supportKey: token(), platformSupportKey: token(), reportKey: token(),
                 brand: { ...shops.beta.brand, name: 'جایگاه وب' } };

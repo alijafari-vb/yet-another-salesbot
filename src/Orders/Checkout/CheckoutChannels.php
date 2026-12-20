@@ -122,10 +122,12 @@ final class CheckoutChannels
             if (!array_key_exists('publicationSource', $channel)) continue;
             $source = $channel['publicationSource'];
             if (!is_string($source) || !isset($channels[$source]) || isset($channels[$source]['publicationSource'])
-                || empty($channel['webOnly']) || !isset($channel['forappKey'], $channel['paymentInstructions'],
-                    $channel['platformSupportKey'], $channel['supportKey'])) {
+                || empty($channel['webOnly']) || !isset($channel['platformSupportKey'], $channel['supportKey'])) {
                 throw new InvalidArgumentException('Invalid storefront publication destination');
             }
+        }
+        foreach ($channels as $name => $channel) {
+            $channels[$name] = SellerTransfer::policy($name, $channel);
         }
         return $channels;
     }

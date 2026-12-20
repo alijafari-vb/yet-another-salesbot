@@ -15,13 +15,13 @@ const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-seller-'));
 const customer = 710000000001;
 const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
 const freshSecret = () => randomBytes(32).toString('hex');
-const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const alpha = { independentStore: true, sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'alpha-collection', forappKey: freshSecret(),
     brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
         standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000 },
         plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000, wholesalePrice: 95000 },
     } };
-const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const beta = { independentStore: true, sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'beta-collection', forappKey: freshSecret(),
     brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
         standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 60000 },

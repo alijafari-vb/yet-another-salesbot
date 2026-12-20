@@ -192,7 +192,7 @@ final class CheckoutDraft
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
                     $renewal = $invoice !== null && $invoice['state'] === 'delivered'
                         ? CheckoutOffers::renewal($pdo, $sellerId, $owner, $invoiceId, $channel) : null;
-                    self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
+                    self::sendInvoice($invoice, $channel, $link, $renewal['summary'] ?? null);
                     return;
                 }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -239,7 +239,7 @@ final class CheckoutDraft
                         $customerId = $linked;
                     }
                     self::sendInvoice(CheckoutInvoices::issue($db, $sellerId, $customerId, $id, time(), $gatewayChannel),
-                        $channel['paymentInstructions'] ?? null);
+                        $channel);
                     return;
                 }
                 [$reference, $offerName, $source] = self::quoteRequest($payload);
@@ -336,13 +336,15 @@ final class CheckoutDraft
         Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
     }
 
-    private static function sendInvoice(?array $invoice, ?string $payment, ?string $link = null, ?array $renewal = null): void
+    private static function sendInvoice(?array $invoice, array $channel, ?string $link = null, ?array $renewal = null): void
     {
         if ($invoice === null) {
             Response::notFound();
         }
         $body = self::invoiceSummary($invoice, time());
+        $payment = $channel['paymentInstructions'] ?? null;
         if ($body['status'] === 'awaiting_payment' && $payment !== null) {
+            if (!empty($channel['manualCardOnly'])) $body['paymentMethod'] = 'manual_card';
             $body['paymentInstructions'] = $payment;
         }
         if ($renewal !== null) {

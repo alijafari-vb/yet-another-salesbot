@@ -564,6 +564,9 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     if (process.env.YASB_WEB_PROOF) await buyer.screenshot({ path: path.join(process.env.YASB_WEB_PROOF, 'public-review.png') });
     await clickBuyer('تأیید و صدور فاکتور');
     await expect(buyer.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
+    await expect(buyer.locator('.seller-payment')).toContainText('کارت‌به‌کارت');
+    await expect(buyer.locator('.seller-payment')).toContainText('1234');
+    await expect(buyer.locator('.seller-transfer')).toHaveCount(0);
     const id = await buyer.locator('[data-invoice-id]').getAttribute('data-invoice-id');
     const after = snapshot();
     assert.equal(after.invoices.length, before.invoices.length + 1);
@@ -628,6 +631,19 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     const cached = await buyer.evaluate(async () => (await Promise.all((await caches.keys()).map(async key =>
         (await (await caches.open(key)).keys()).map(request => new URL(request.url).pathname)))).flat());
     assert(!cached.some(path => path.startsWith('/api/') || path === new URL(publishedLink).pathname || path.endsWith('manifest.php')));
+    const approve = data => owner.request.post(ownerApi + '&session=seller-approve-card', { headers, data });
+    const data = { invoice: id, amount: '91000', tracking: '31000412' };
+    assert.equal((await approve({ ...data, amount: '99000' })).status(), 409);
+    assert.equal(snapshot().payments, before.payments);
+    await ownerClick('تأیید واریز');
+    await owner.locator('[name=invoice]').fill(id);
+    await owner.locator('[name=amount]').fill('۹۱٬۰۰۰');
+    await owner.locator('[name=tracking]').fill(data.tracking);
+    await ownerClick('واریز را بررسی و تأیید کردم');
+    await expect(owner.getByText('واریز این سفارش تأیید شد.')).toBeVisible();
+    assert.equal((await approve(data)).status(), 200);
+    assert.equal(snapshot().payments, before.payments + 1);
+    console.log('Published store owner manually confirmed one transfer at the original price.');
     await owner.close();
     console.log('Brand restored, stale retry rejected, 91000 invoice and 99000 live offer retained, separate manifest and cache verified.');
     await buyer.context().setOffline(true);

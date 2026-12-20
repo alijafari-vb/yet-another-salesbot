@@ -109,12 +109,12 @@ $betaSupportKey = bin2hex(random_bytes(32));
 $alphaBrand = ['name' => 'آلفا نت', 'mark' => 'آ', 'accent' => '#4263eb'];
 $betaBrand = ['name' => 'بتا ارتباط', 'mark' => 'ب', 'accent' => '#19805e'];
 $channels = [
-    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
+    'alpha' => ['independentStore' => true, 'sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
         'supportKey' => $alphaSupportKey, 'brand' => $alphaBrand, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
-    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
+    'beta' => ['independentStore' => true, 'sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
         'supportKey' => $betaSupportKey, 'brand' => $betaBrand, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],

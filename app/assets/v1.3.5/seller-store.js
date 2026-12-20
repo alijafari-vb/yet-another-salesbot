@@ -355,6 +355,29 @@ shell.addEventListener('submit', event => {
     if (!busy && validForm(event.target)) connectTelegram(event.target.elements.password.value);
 });
 
+shell.addEventListener('submit', async event => {
+    const form = event.target;
+    if (!form.matches('[data-card-approval]')) return;
+    event.preventDefault();
+    if (busy || !web) return;
+    const digits = text => text.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
+    const data = Object.fromEntries(new FormData(form));
+    data.invoice = data.invoice.trim().toLowerCase();
+    data.amount = digits(data.amount).replace(/[,٬]/g, '');
+    data.tracking = digits(data.tracking);
+    lock(true);
+    try {
+        await request({ session: 'seller-approve-card' }, data);
+        form.reset();
+        signal('واریز این سفارش تأیید شد.');
+    } catch (error) {
+        signal(error.status === 409 ? 'تأیید نشد. شناسه، مهلت سفارش، مبلغ و کد پیگیری را بررسی کنید.'
+            : 'وضعیت تأیید مشخص نیست. فقط با همان کد پیگیری دوباره بررسی کنید.');
+    } finally {
+        lock(false);
+    }
+});
+
 const supportEnabled = shell.hasAttribute('data-support');
 const support = supportView(content, request, select);
 shell.addEventListener('submit', async event => {
@@ -546,6 +569,10 @@ function refundLabel(refund) {
 
 function paymentDetails(invoice) {
     if (!invoice.paymentInstructions) return '';
+    if (invoice.paymentMethod === 'manual_card') {
+        return `<section class="seller-payment"><strong>کارت‌به‌کارت با تأیید نماینده</strong>
+            <p>${escapeHtml(invoice.paymentInstructions.split('\n').slice(1).join('\n')).replaceAll('\n', '<br>')}</p></section>`;
+    }
     const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
     return `<details class="seller-transfer">
         <summary class="btn btn-primary">واریز بانکی</summary>
@@ -855,6 +882,18 @@ shell.addEventListener('click', async event => {
     try {
         if (button.hasAttribute('data-seller-space')) {
             await sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }).open();
+        } else if (section === 'transfer' && web) {
+            content.innerHTML = `<article class="card auth-card"><div class="card-body">
+                <h2>تأیید واریز کارت‌به‌کارت</h2>
+                <p>مبلغ و کد پیگیری را از گردش حساب خودتان بررسی کنید. تأیید، سفارش را برای تحویل می‌فرستد.</p>
+                <form data-card-approval autocomplete="off">
+                    <label>شناسه سفارش<input class="seller-link" dir="ltr" name="invoice" maxlength="32" required></label>
+                    <label>مبلغ واریز به تومان<input class="seller-link" dir="ltr" name="amount" inputmode="numeric" maxlength="24" required></label>
+                    <label>کد پیگیری بانکی<input class="seller-link" dir="ltr" name="tracking" inputmode="numeric" maxlength="32" required></label>
+                    <button class="btn btn-primary" type="submit">واریز را بررسی و تأیید کردم</button>
+                </form>
+                <button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>
+            </div></article>`;
         } else if (section === 'wholesale') {
             const credit = await request({ session: 'seller-credit' }, {});
             const toman = amount => new Intl.NumberFormat('fa-IR').format(amount) + ' تومان';

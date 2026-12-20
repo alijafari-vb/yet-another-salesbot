@@ -69,6 +69,10 @@ final class SellerBot
             if ($command === 'start' && preg_match('/\A\/start (?:requestagent|agentpanel|reseller|agent|seller-apply)(?:[_-]|\z)/i', $text)) {
                 Response::ok();
             }
+            $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+            $approval = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
+                && preg_match('/\A\/card ([a-f0-9]{32}) ([0-9]+) ([0-9]+)\z/', $text, $fields);
+            if ($approval) $command = 'card';
             $ticket = TicketConversation::action($update);
             if ($command === 'support' && isset($channel['supportKey'])) $ticket = ['list', '0', null];
             $action = match ($command) {
@@ -101,7 +105,17 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                if ($ticket !== null) {
+                if ($approval) {
+                    try {
+                        \Faoxima\Orders\Checkout\SellerTransfer::approve($pdo, $channel['sellerId'], 'tg/' . $sender,
+                            $fields[1], $fields[2], $fields[3]);
+                        $text = "واریز کارت‌به‌کارت تأیید شد.\n" . $fields[1];
+                    } catch (\DomainException) {
+                        $text = 'واریز تأیید نشد. فروشگاه، مهلت، مبلغ و کد پیگیری را بررسی کنید.';
+                    }
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text];
+                } elseif ($ticket !== null) {
                     [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text, 'link_preview_options' => ['is_disabled' => true]];
