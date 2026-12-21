@@ -239,6 +239,8 @@ function applyStartParam() {
             ? String(w.initDataUnsafe.start_param)
             : '';
         if (!sp) return;
+        if (sp === 'agent_recharge') window.location.hash = '#/recharge';
+        if (sp === 'agent_services') window.location.hash = '#/account';
 
         if (sp.startsWith('plisiopaid_') || sp.startsWith('plisiofail_') || sp.startsWith('abangatewaypaid_')) {
             const order = sp.replace(/^(plisio(paid|fail)|abangatewaypaid)_/, '');

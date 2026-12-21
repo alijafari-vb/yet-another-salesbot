@@ -17,7 +17,7 @@ final class MainAgentEnrollment
 {
     public static function process(PDO $db, string $owner, array $policy, string $action, array $data, bool $localDraft): array
     {
-        if (!$db->inTransaction() || !in_array($action, ['seller', 'seller-apply'], true)) throw new DomainException();
+        if (!$db->inTransaction() || !in_array($action, ['seller', 'seller-apply', 'seller-agent'], true)) throw new DomainException();
         $apply = $action === 'seller-apply';
         $scope = $policy['agentScope'];
         if ($scope[0] !== $policy['source']) throw new DomainException();
@@ -31,8 +31,11 @@ final class MainAgentEnrollment
         $grant->execute([...$scope, $owner, StorefrontAccounts::customer($db, $scope[0], $owner)]);
         $pair = $grant->fetch(PDO::FETCH_ASSOC);
         if (!$pair) {
-            if ($apply) throw new DomainException();
+            if ($action !== 'seller') throw new DomainException();
             return ['state' => 'agent-link'] + $extra;
+        }
+        if ($action === 'seller-agent') {
+            return \Faoxima\Orders\Checkout\AgentServices::run($db, $pair['telegram_customer'], $data, $scope);
         }
         return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope, $review !== null, $localDraft) + $extra;
     }

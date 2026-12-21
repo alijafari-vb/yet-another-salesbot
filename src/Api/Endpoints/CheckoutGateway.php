@@ -161,7 +161,7 @@ final class CheckoutGateway
         $action = $payload['actions'] ?? null;
         $expected = match ($action) {
             'agent_status' => 'GET',
-            'agent_apply' => 'POST',
+            'agent_apply', 'agent_services' => 'POST',
             'countries', 'categories', 'time_ranges', 'services', 'custom_price', 'service_renew_options' => 'GET',
             'service_renew_preview', 'purchase', 'service_renew_confirm' => 'POST',
             default => null,

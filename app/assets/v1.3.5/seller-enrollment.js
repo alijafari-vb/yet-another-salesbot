@@ -1,3 +1,4 @@
+import { agentServices } from './agent-services.js?v=1';
 import { sellerSetup } from './seller-setup.js?v=5';
 import { escapeHtml } from './utils.js?v=0.0.52';
 
@@ -70,6 +71,11 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
                 ${back}</form></article>`;
             focusHeading();
             const form = content.querySelector('form');
+            if (state.state === 'agent-member' && !state.expired) {
+                const host = document.createElement('div');
+                form.insertBefore(host, form.querySelector('button'));
+                agentServices(host, data => request({ session: 'seller-agent' }, data));
+            }
             const previous = form.querySelector('[data-old-review]');
             if (previous) previous.onclick = () => render(state.legacyReview);
             form.onsubmit = async event => {

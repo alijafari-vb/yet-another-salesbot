@@ -74,6 +74,7 @@ final class SellerEnrollment
         $data = StorefrontAccounts::input(match ($action) {
             'seller-apply' => isset($policy['agentScope']) ? ['password', 'terms', 'fee', 'description']
                 : (empty($policy['manual']) ? ['password', 'terms', 'sample'] : ['password', 'terms', 'sample', 'fee']),
+            'seller-agent' => ['operation'],
             'seller-register-card' => ['card', 'password'],
             'seller-photo-card', 'seller-reject-card' => ['receipt'],
             'seller-approve-card' => ['receipt', 'amount', 'tracking'],
@@ -84,7 +85,12 @@ final class SellerEnrollment
             'seller-restore' => ['revision', 'generation'],
             'seller-publish' => ['revision', 'slug', 'receipt'],
             default => [],
-        }, $action === 'seller-setup' ? ['theme', 'headline', 'guide'] : []);
+        }, match ($action) {
+            'seller-setup' => ['theme', 'headline', 'guide'],
+            'seller-agent' => ['reference', 'source', 'offer', 'quantity'],
+            default => [],
+        });
+        if ($action === 'seller-agent' && !isset($policy['agentScope'])) Response::forbidden();
         if ($action === 'seller-register-card') {
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
         }
@@ -100,7 +106,9 @@ final class SellerEnrollment
             Response::badRequest();
         }
         try {
-            $result = self::transact($db, $account, $policy + ['offers' => $offers], $action, $data);
+            $authorized = static fn ($params) => self::transact($db, $account, $policy + ['offers' => $offers], $action, $params);
+            $result = $action === 'seller-agent' ? \Faoxima\Orders\Checkout\AgentServices::dispatch($db, $data, $authorized)
+                : $authorized($data);
         } catch (DomainException) {
             Response::fail(409, 'Reload account');
         }
@@ -118,7 +126,7 @@ final class SellerEnrollment
             } catch (\PDOException $error) {
                 // A concurrent Telegram decision can invalidate the MariaDB read snapshot.
                 // Recheck identity, role and quote only after the entire transaction rolled back.
-                if (!isset($policy['agentScope']) || !in_array($action, ['seller', 'seller-apply'], true)
+                if (!isset($policy['agentScope']) || !in_array($action, ['seller', 'seller-apply', 'seller-agent'], true)
                     || ($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $db->inTransaction()) {
                     throw $error;
                 }
@@ -143,7 +151,7 @@ final class SellerEnrollment
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
             if (isset($policy['agentScope'])) {
-                if (in_array($action, ['seller', 'seller-apply'], true)) {
+                if (in_array($action, ['seller', 'seller-apply', 'seller-agent'], true)) {
                     $localDraft = $row && $row['active'] && (int) $row['source_id'] === $policy['source'];
                     $main = MainAgentEnrollment::process($db, $owner, $policy, $action, $data, $localDraft);
                     if ($action === 'seller' && $localDraft) {

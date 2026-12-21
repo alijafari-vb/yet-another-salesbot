@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Faoxima\Api\Handlers;
 
 use DomainException;
+use Faoxima\Orders\Checkout\AgentServices;
+use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Api\Runtime\Db;
 use Faoxima\Api\Runtime\MainAgentEnrollment;
 use Faoxima\Api\Runtime\Response;
@@ -13,6 +15,21 @@ final class AgentEnrollmentHandler extends BaseHandler
 {
     public function handle(): void
     {
+        if ($this->data['actions'] === 'agent_services') {
+            $this->requireMethod('POST');
+            header('Cache-Control: private, no-store');
+            $input = $this->data;
+            unset($input['actions']);
+            try {
+                $db = Db::pdo();
+                $result = AgentServices::dispatch($db, $input, fn ($params) =>
+                    Store::tx($db, fn () => AgentServices::run($db, (string) $this->user['id'], $params)));
+            } catch (DomainException) {
+                Response::fail(409, 'سطح، اعتبار یا وضعیت سفارش را بررسی کنید.');
+            }
+            Response::ok($result);
+            return;
+        }
         $apply = $this->data['actions'] === 'agent_apply';
         $this->requireMethod($apply ? 'POST' : 'GET');
         header('Cache-Control: private, no-store');

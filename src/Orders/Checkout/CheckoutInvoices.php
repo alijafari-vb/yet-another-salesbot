@@ -76,6 +76,7 @@ final class CheckoutInvoices
             ...OwnerQuote::schema(),
             OwnerOrder::schema(),
             SubscriptionTransfer::schema(),
+            AgentServices::schema(),
             CheckoutSubscriptions::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
                 invoice_id BINARY(16) PRIMARY KEY,

@@ -63,6 +63,7 @@ final class MiniApp
     {
         return [
             'agent_status'           => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
+            'agent_services'         => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
             'agent_apply'            => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
             'user_info'              => \Faoxima\Api\Handlers\UserInfoHandler::class,
             'invoices'               => \Faoxima\Api\Handlers\InvoicesHandler::class,

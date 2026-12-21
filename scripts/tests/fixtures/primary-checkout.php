@@ -120,6 +120,7 @@ PHP);
         'brand' => ['name' => 'فروشگاه آزمایشی', 'mark' => 'آ', 'accent' => '#155e75'],
         'offers' => ['standard' => ['target' => 'standard', 'label' => 'اشتراک ۳۰ روزه', 'finalPrice' => 89000,
             'wholesalePrice' => 54000, 'renewalPrice' => 45000, 'renewalWholesalePrice' => 28000]]]];
+    $channels['primary']['offers']['standard']['agentPrices'] = ['n2' => ['wholesalePrice' => 49000, 'renewalWholesalePrice' => 26000]];
     $channels['seller'] = ['sellerId' => 22, 'botToken' => $sellerBotKey, 'webhookSecret' => $sellerWebhookSecret,
         'brand' => ['name' => 'فروشندهٔ آزمایشی', 'mark' => 'ف', 'accent' => '#155e75'],
         'offers' => $channels['primary']['offers']];
@@ -263,55 +264,57 @@ PHP);
     $postUpdate($makeUpdate($id, 'acceptrule'));
     $edgeUpdate($makeUpdate($id, '/shop'), 404, 'primary', 'checkout-peer');
     $edgeUpdate($makeUpdate($id + 1, '/shop'), 403);
-    $created = static function () use ($makeUpdate, $id): array {
-        $event = $makeUpdate($id, '');
-        unset($event['message']['text']);
-        $event['message']['managed_bot_created'] = ['bot' => ['id' => 803001, 'is_bot' => true, 'first_name' => 'Coast']];
-        return $event;
-    };
-    $edgeUpdate($makeUpdate($id, '/createbot coast'));
-    $keyboard = json_decode($last()['reply_markup'] ?? '{}', true);
-    check(isset($keyboard['keyboard'][0][0]['request_managed_bot']['request_id']), 'Missing managed bot keyboard');
-    $edgeUpdate($created());
-    $stale = $button($last(), 'bind');
-    $edgeUpdate($makeUpdate($id, $button($last(), 'abort')));
-    $edgeUpdate($makeUpdate($id, '/createbot coast'));
-    $edgeUpdate($created());
-    $accept = $button($last(), 'bind');
-    $edgeUpdate($makeUpdate($id, $stale));
-    $registered = static fn () => (int) $pdo->query("SELECT COUNT(*) FROM seller_bot_registry WHERE channel='coast'
-        AND tenant_id=23 AND bot_id=803001 AND owner_id=420001 AND confirmed_at IS NOT NULL")->fetchColumn();
-    check($registered() === 0, 'Canceled confirmation registered a bot');
-    $edgeUpdate($makeUpdate($id, $accept));
-    check($registered() === 1, 'Managed bot owner confirmation missing');
-    $edgeUpdate($makeUpdate($id, $accept));
-    check($registered() === 1, 'Duplicate managed bot');
-    echo "Managed bot keyboard, cancellation, stale approval and confirmed owner passed.\n";
-    $primaryShop = $makeUpdate($id, '/shop');
-    $edgeUpdate($primaryShop);
-    check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
+    if (!$fourEntry) {
+        $created = static function () use ($makeUpdate, $id): array {
+            $event = $makeUpdate($id, '');
+            unset($event['message']['text']);
+            $event['message']['managed_bot_created'] = ['bot' => ['id' => 803001, 'is_bot' => true, 'first_name' => 'Coast']];
+            return $event;
+        };
+        $edgeUpdate($makeUpdate($id, '/createbot coast'));
+        $keyboard = json_decode($last()['reply_markup'] ?? '{}', true);
+        check(isset($keyboard['keyboard'][0][0]['request_managed_bot']['request_id']), 'Missing managed bot keyboard');
+        $edgeUpdate($created());
+        $stale = $button($last(), 'bind');
+        $edgeUpdate($makeUpdate($id, $button($last(), 'abort')));
+        $edgeUpdate($makeUpdate($id, '/createbot coast'));
+        $edgeUpdate($created());
+        $accept = $button($last(), 'bind');
+        $edgeUpdate($makeUpdate($id, $stale));
+        $registered = static fn () => (int) $pdo->query("SELECT COUNT(*) FROM seller_bot_registry WHERE channel='coast'
+            AND tenant_id=23 AND bot_id=803001 AND owner_id=420001 AND confirmed_at IS NOT NULL")->fetchColumn();
+        check($registered() === 0, 'Canceled confirmation registered a bot');
+        $edgeUpdate($makeUpdate($id, $accept));
+        check($registered() === 1, 'Managed bot owner confirmation missing');
+        $edgeUpdate($makeUpdate($id, $accept));
+        check($registered() === 1, 'Duplicate managed bot');
+        echo "Managed bot keyboard, cancellation, stale approval and confirmed owner passed.\n";
+        $primaryShop = $makeUpdate($id, '/shop');
+        $edgeUpdate($primaryShop);
+        check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
 
-    $catalog = $last();
-    $bindSeller = static function (array $seller) use ($pdo, $edgeUpdate, $makeUpdate, $id): void {
-        $command = SellerBotRegistry::issue($pdo, 'seller', $seller, 'fixture');
-        $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
-        check(SellerBotRegistry::active($pdo, 'seller', $seller), 'Owner could not enable seller');
-    };
-    if ($upgrade === null) $bindSeller($channels['seller']);
-    $sellerMenu = $makeUpdate($id, '/menu');
-    $sellerMenu['update_id'] = $primaryShop['update_id'];
-    $edgeUpdate($sellerMenu, 200, 'seller');
-    $edgeUpdate($sellerMenu, 200, 'seller');
-    $sellerHelp = $makeUpdate($id, 'ys:fixture');
-    $sellerHelp['callback_query']['data'] = 'seller:help';
-    $edgeUpdate($sellerHelp, 200, 'seller');
-    $edgeUpdate($sellerHelp, 200, 'seller');
-    $sellerCalls = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
-        file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => str_starts_with($row[0], 'seller:')));
-    check(array_column($sellerCalls, 0) === ['seller:sendmessage', 'seller:answercallbackquery'],
-        'Seller menu and callback must each send exactly once for their bot');
-    check(($sellerCalls[0][1]['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
-        === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Seller menu must target its own storefront');
+        $catalog = $last();
+        $bindSeller = static function (array $seller) use ($pdo, $edgeUpdate, $makeUpdate, $id): void {
+            $command = SellerBotRegistry::issue($pdo, 'seller', $seller, 'fixture');
+            $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
+            check(SellerBotRegistry::active($pdo, 'seller', $seller), 'Owner could not enable seller');
+        };
+        if ($upgrade === null) $bindSeller($channels['seller']);
+        $sellerMenu = $makeUpdate($id, '/menu');
+        $sellerMenu['update_id'] = $primaryShop['update_id'];
+        $edgeUpdate($sellerMenu, 200, 'seller');
+        $edgeUpdate($sellerMenu, 200, 'seller');
+        $sellerHelp = $makeUpdate($id, 'ys:fixture');
+        $sellerHelp['callback_query']['data'] = 'seller:help';
+        $edgeUpdate($sellerHelp, 200, 'seller');
+        $edgeUpdate($sellerHelp, 200, 'seller');
+        $sellerCalls = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
+            file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => str_starts_with($row[0], 'seller:')));
+        check(array_column($sellerCalls, 0) === ['seller:sendmessage', 'seller:answercallbackquery'],
+            'Seller menu and callback must each send exactly once for their bot');
+        check(($sellerCalls[0][1]['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
+            === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Seller menu must target its own storefront');
+    }
     $legacySession = static fn (int $buyer): string => $request('/api/verify.php', 200, [], [$proof($buyer)])['token'];
     $gatewayRequest = static function (string $method, array $payload, string $token, int $status, string $peer = 'stage-peer')
         use ($request, $gatewayKey): array {
@@ -345,6 +348,7 @@ PHP);
 
     if ($fourEntry) {
         require __DIR__ . '/four-entry.php';
+        require __DIR__ . '/agent-services.php';
         return;
     }
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];

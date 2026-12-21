@@ -42,6 +42,12 @@ function attachAgentPanel(body) {
             if (obj.state === 'agent-member') {
                 content.textContent = (obj.level === 'n2' ? 'نمایندهٔ پیشرفته' : 'نمایندهٔ عادی')
                     + (obj.expired ? ' · منقضی' : ' · فعال');
+                if (!obj.expired) {
+                    const host = document.createElement('div');
+                    content.append(host);
+                    const { agentServices } = await import('../agent-services.js?v=1');
+                    await agentServices(host, async body => (await call('agent_services', { method: 'POST', body, retry: false })).obj, true);
+                }
             } else if (obj.state === 'agent-pending') {
                 content.textContent = 'درخواست شما در انتظار بررسی است.';
                 if (application && body.querySelector('.wallet-hero-amount')) {
@@ -94,6 +100,7 @@ function attachAgentPanel(body) {
     panel.ontoggle = () => { if (panel.open && !content.hasChildNodes()) refresh(); };
     const shortcuts = body.querySelector('.account-shortcuts');
     body.insertBefore(panel, shortcuts);
+    if (getInitDataUnsafe()?.start_param === 'agent_services') panel.open = true;
 }
 
 export async function account(view) {

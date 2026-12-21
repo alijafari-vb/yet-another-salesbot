@@ -75,6 +75,13 @@ async function run() {
             await waitFor(() => document.querySelector('[data-seller-space]:enabled')?.innerText.includes('نمایندگی من'));
             await both(() => document.querySelector('[data-seller-space]').click());
             await waitFor(() => document.body.innerText.includes('نمایندهٔ عادی · فعال'));
+            await waitFor(() => !!document.querySelector('[data-agent-op=preview]'));
+            await both(() => {
+                const button = document.querySelector('[data-agent-op=preview]');
+                button.parentElement.querySelector('input').value = '2';
+                button.click();
+            });
+            await waitFor(() => document.body.innerText.includes('108,000') && document.body.innerText.includes('اعتبار کافی نیست'));
             if (process.env.YASB_AGENT_SCREEN) await page.screenshot({ path: process.env.YASB_AGENT_SCREEN });
         }, true);
     } finally {
