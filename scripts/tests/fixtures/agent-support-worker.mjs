@@ -78,11 +78,42 @@ if (invoice === null) {
     await card(owner, 'register', { ...initial, card: '1111111111111111' }, 409);
     await card(owner, 'register', initial);
     await card(owner, 'register', initial);
+    const workspace = async (proof, body, expected=200, config=cards) => {
+        const response = await worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&workspace=1', {
+            method:'POST', headers:{'X-Telegram-Init-Data':proof,'Content-Type':'application/json'},
+            body:JSON.stringify(body),
+        }),config);
+        assert.equal(response.status,expected,'workspace ' + body.phase);
+        assert.equal(response.headers.get('cache-control'),'no-store');
+        return (await response.json()).obj;
+    };
+    assert.equal(brand.workspace,undefined);
+    assert.deepEqual((await call(owner,undefined,200,cards)).workspace,['owner/bank']);
+    assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
+    const read = {route:'owner/bank',context:{},phase:'read'};
+    await workspace(customer,read,403);
+    await workspace(wrongBot,read,401);
+    await workspace(owner,read,404,env);
+    await workspace(owner,{...read,context:{tenant:23}},400);
+    const model = await workspace(owner,read);
+    assert.equal(model.layout,'v32');
+    assert.equal(model.inputs.holder.value,initial.holder);
+    assert(!JSON.stringify(model).includes(initial.card));
+    const review = {...read,phase:'review',reference:crypto.randomUUID(),intent:'verify',slot:'n16',
+        values:{cardNo:'5555555555554444',holder:initial.holder}};
+    await workspace(owner,{...review,values:{...review.values,mins:90}},400);
+    await workspace(owner,{...review,values:{...review.values,cardNo:'invalid'}},409);
+    const commit = {...read,phase:'commit',reference:review.reference,token:(await workspace(owner,review)).token};
+    await workspace(owner,{...commit,reference:crypto.randomUUID()},409);
+    await workspace(customer,commit,403);
+    const command = (await workspace(owner,commit)).verificationCommand;
+    assert(command && (await workspace(owner,commit)).verificationCommand===command);
     const replacement = { ...initial, card: '5555555555554444' };
     await card(owner, 'register', replacement, 409);
     await card(owner, 'rotate', replacement, 404, env);
     await card(customer, 'rotate', replacement, 403);
     assert.match((await card(owner, 'rotate', replacement)).command, /^\/verifycard [0-9a-f]{32}$/);
+    await workspace(owner,commit,409);
     await card(owner, 'register', { ...initial, holder: 'نام دیگر' }, 409);
     assert.equal((await card(owner, 'inbox', {})).holder, initial.holder);
     assert.equal((await card(owner, 'inbox', {})).last4, '1111');

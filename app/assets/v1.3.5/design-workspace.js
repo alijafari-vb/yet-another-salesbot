@@ -216,6 +216,14 @@ const YASBWorkspace = (() => {
                     root.innerHTML = '<p role="alert">دسترسی ندارید.</p><button class="btn out" data-exit>بازگشت</button>';
                     return;
                 }
+                if (route==='owner/bank' && error.status===409 && payload.phase!=='read') {
+                    const review=payload.phase==='review';
+                    target.insertAdjacentHTML('afterbegin','<div role="alert">'+(review?
+                        'شماره کارت و نام صاحب کارت را بررسی کنید. مشخصات جدید باید با کارت فعلی تفاوت داشته باشد.':
+                        'این درخواست دیگر معتبر نیست. وضعیت کارت را دوباره بررسی کنید.<button class="link" data-reload>بازخوانی</button>')+'</div>');
+                    if(!review)target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
+                    return;
+                }
                 if (!current) {
                     root.querySelector('p[role=status]')?.remove();
                     if (!root.querySelector('[data-exit]')) root.insertAdjacentHTML('beforeend','<button class="btn out" data-exit>بازگشت</button>');
@@ -331,6 +339,7 @@ function mountWorkspace() {
     YASBWorkspace.mount(root,{
         ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
         request:payload=>designRequest({workspace:'1'},payload),
-        exit:()=>designShow(trail.pop()||'account',false)
+        exit:()=>workspace3.route==='owner/bank' && !designBrand.workspace.includes('owner/manage')
+            ? designLegacy('transfer') : designShow(trail.pop()||'account',false)
     });
 }

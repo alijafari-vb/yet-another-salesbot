@@ -29,6 +29,7 @@ use Faoxima\Orders\Checkout\SellerCheckoutReadiness;
 use Faoxima\Orders\Checkout\SellerPaymentUnavailable;
 use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\SellerMembership;
+use Faoxima\Orders\Checkout\TransferDestination;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use Faoxima\Support\StorefrontTickets;
 use DomainException;
@@ -66,6 +67,8 @@ final class CheckoutDraft
             if (!is_string($name) || !isset($channels[$name])) {
                 Response::notFound();
             }
+            if (array_key_exists('workspace', $_GET)
+                && ($method !== 'POST' || count($_GET) !== 2 || $_GET['workspace'] !== '1')) Response::badRequest();
             $channel = $channels[$name];
             if ($webCustomer !== null && !StorefrontDomain::allows($name, $channel['sellerId'])) {
                 Response::notFound();
@@ -150,6 +153,22 @@ final class CheckoutDraft
             }
 
             $gatewayCards = $gatewayChannel !== null && in_array($customerId, $gatewayCardTesters, true);
+            $bankOwner = $webCustomer === null && ($gatewayChannel === null || $gatewayCards)
+                && !empty($channel['manualCardOnly']) && CheckoutChannels::directSupport($channel)
+                && (string) ($channel['registrationOwner'] ?? '') === $customerId;
+            if (array_key_exists('workspace', $_GET)) {
+                header('Cache-Control: private, no-store');
+                if (!$bankOwner || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
+                $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (($payload['route'] ?? null) !== 'owner/bank') Response::forbidden();
+                self::validateBankRequest($payload);
+                try {
+                    Response::ok(TransferDestination::bank($connect(), $name, $channel, (int) $customerId, $payload));
+                } catch (DomainException) {
+                    Response::fail(409, 'Review transfer details');
+                }
+                return;
+            }
             if (array_key_exists('card', $_GET)) {
                 if ($gatewayChannel !== null && (!$gatewayCards || $gatewayBody === null)) Response::forbidden();
                 if (empty($channel['manualCardOnly']) || $method !== 'POST'
@@ -277,6 +296,14 @@ final class CheckoutDraft
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
                         if ($_GET['view'] === 'brand') {
                             $result['ownerPurchase'] = true;
+                            if ($bankOwner) {
+                                try {
+                                    TransferDestination::bank($connect(), $name, $channel, (int) $customerId, ['phase' => 'read']);
+                                    $result['workspace'] = ['owner/bank'];
+                                } catch (DomainException) {
+                                    // Initial registration and suspended shops cannot rotate a destination.
+                                }
+                            }
                             if (CheckoutChannels::directSupport($channel) && ($gatewayChannel === null || $gatewayPlans)) {
                                 $result['managePlans'] = true;
                             }
@@ -752,6 +779,21 @@ final class CheckoutDraft
             Response::unauthorized('Invalid Telegram customer');
         }
         return (string) $id;
+    }
+
+    private static function validateBankRequest(array $data): void
+    {
+        $phase = $data['phase'] ?? null;
+        if (($data['context'] ?? null) !== []) Response::badRequest();
+        if ($phase === 'read' && count($data) === 3) return;
+        if (!is_string($data['reference'] ?? null)
+            || !preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/', $data['reference'])) Response::badRequest();
+        if ($phase === 'commit' && count($data) === 5 && is_string($data['token'] ?? null)
+            && preg_match('/\A[a-f0-9]{32}\z/', $data['token'])) return;
+        if ($phase === 'review' && count($data) === 7 && ($data['intent'] ?? null) === 'verify'
+            && ($data['slot'] ?? null) === 'n16' && is_array($data['values'] ?? null) && count($data['values']) === 2
+            && is_string($data['values']['cardNo'] ?? null) && is_string($data['values']['holder'] ?? null)) return;
+        Response::badRequest();
     }
 
     private static function readPostBody(int $limit = 2048): string

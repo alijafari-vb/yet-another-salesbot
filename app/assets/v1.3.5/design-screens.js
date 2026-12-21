@@ -94,7 +94,13 @@ const YASBScreens = (() => {
                 fields.set(key,el);
                 el.disabled=!f || f.disabled===true;
                 el.required=f?.required===true;
-                if (a.readonly || f?.readonly) el.readOnly=true;
+                const bankNumber=model.route==='owner/bank' && a.field==='cardNo' && f?.editable===true && !preview;
+                if (bankNumber) {
+                    el.inputMode='numeric';
+                    el.autocomplete='off';
+                    el.dir='ltr';
+                }
+                if ((a.readonly && !bankNumber) || f?.readonly) el.readOnly=true;
                 if (f?.maxLength && ['text','password','textarea','search'].includes(el.type)) el.maxLength=Math.min(4000,Math.max(1,Number(f.maxLength)||1));
                 if (f?.label) el.setAttribute('aria-label',scalar(f.label));
                 if (tag==='select') {
@@ -252,6 +258,21 @@ const YASBScreens = (() => {
         notices.hidden=!model.message;
         notices.className='notice';
         notices.textContent=scalar(model.message);
+        if (model.route==='owner/bank' && /^\/verifycard [a-f0-9]{32}$/.test(model.verificationCommand)) {
+            const command=document.createElement('input');
+            command.value=model.verificationCommand;
+            command.dir='ltr';
+            command.readOnly=true;
+            command.setAttribute('aria-label','فرمان تأیید کارت');
+            command.onclick=()=>command.select();
+            const copy=document.createElement('button');
+            copy.type='button';
+            copy.className='btn out';
+            copy.textContent='کپی فرمان';
+            copy.onclick=()=>copyDesign(command.value);
+            notices.append(command,copy);
+            form.querySelector('section')?.remove();
+        }
         root.replaceChildren(nav,notices,form);
         nav.hidden=!nav.childElementCount;
         const fail=msg=>{notices.hidden=false;notices.textContent=msg;notices.scrollIntoView({block:'nearest'});};

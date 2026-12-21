@@ -26,6 +26,11 @@ async function checkout(request, url, sellerSupport, sellerCards) {
     if (Object.keys(selector).length !== fields.length) return null;
     if (request.method === 'POST') {
         if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
+        if (sellerCards && fields.length === 1 && selector.workspace === '1') {
+            const body = await readJson(request, 2048);
+            if (body.route !== 'owner/bank') return null;
+            return { method: 'POST', selector, proof, body };
+        }
         if (sellerCards && fields.length === 1 && Object.hasOwn(selector, 'card')) {
             if (!Object.hasOwn(cardFields, selector.card)) return null;
             const keys = cardFields[selector.card];

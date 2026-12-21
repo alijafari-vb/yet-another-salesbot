@@ -85,6 +85,7 @@ function forget(key) {
 
 function designLegacy(section) {
     const url = new URL(location.href);
+    url.searchParams.delete('workspace');
     url.searchParams.set('legacy','1');
     url.searchParams.set('section',section);
     if (designWeb) url.hash = '/'+section;
@@ -206,6 +207,11 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
+    if (query.get('workspace') === 'owner/bank' && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank')) {
+        workspace3 = {route:'owner/bank',context:{}};
+        ready = true;
+        return designShow('workspace',false);
+    }
     if (((brand.ownerPurchase || brand.pendingReceipts) && !brand.workspace?.includes('owner/manage')) || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(),refreshHistory(),catalog()]);

@@ -27,6 +27,12 @@ final class TransferDestination
                 FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id),
                 FOREIGN KEY (tenant_id,revision) REFERENCES checkout_card_policy(tenant_id,revision)
             ) ENGINE=InnoDB',
+            'CREATE TABLE IF NOT EXISTS checkout_card_review (
+                tenant_id BIGINT UNSIGNED PRIMARY KEY, review_hash BINARY(32) NOT NULL,
+                expires_at BIGINT UNSIGNED NOT NULL, revision BIGINT UNSIGNED NOT NULL,
+                destination VARBINARY(16), holder VARCHAR(80) CHARACTER SET utf8mb4,
+                KEY expiry (expires_at)
+            ) ENGINE=InnoDB',
             'CREATE TABLE IF NOT EXISTS checkout_card_change (
                 tenant_id BIGINT UNSIGNED PRIMARY KEY, owner_id BIGINT UNSIGNED NOT NULL,
                 scope_hash BINARY(32) NOT NULL, revision BIGINT UNSIGNED NOT NULL,
@@ -42,13 +48,15 @@ final class TransferDestination
         try {
             $db->prepare('DELETE FROM checkout_card_change WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
                 ->execute([time()]);
+            $db->prepare('DELETE FROM checkout_card_review WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
+                ->execute([time()]);
         } catch (\PDOException $error) {
             if ($error->getCode() !== '42S02') throw $error;
         }
     }
 
     /** Serialize first use, rotation and issuance on the existing destination. */
-    private static function current(PDO $db, int $shop): array
+    private static function current(PDO $db, int $shop, bool $initialize = true): array
     {
         $read = $db->prepare('SELECT c.destination,c.registered_by,c.registered_at,h.holder
             FROM checkout_transfer_card c JOIN checkout_transfer_holder h ON h.tenant_id=c.tenant_id
@@ -59,6 +67,7 @@ final class TransferDestination
         $read = $db->prepare('SELECT * FROM checkout_card_policy WHERE tenant_id=? ORDER BY revision DESC LIMIT 1 FOR UPDATE');
         $read->execute([$shop]);
         $current = $read->fetch(PDO::FETCH_ASSOC);
+        if (!$current && !$initialize) return $row + ['revision' => 0];
         if (!$current) {
             $db->prepare('INSERT INTO checkout_card_policy (tenant_id,revision,destination,holder,actor,changed_at)
                 VALUES (?,0,?,?,?,?)')->execute([$shop,$row['destination'],$row['holder'],$row['registered_by'],$row['registered_at']]);
@@ -112,11 +121,81 @@ final class TransferDestination
             $current = self::current($db, $shop);
             if ($current['destination'] === $card && $current['holder'] === $holder) throw new DomainException();
             $token = bin2hex(random_bytes(16));
-            $db->prepare('DELETE FROM checkout_card_change WHERE tenant_id=?')->execute([$shop]);
-            $db->prepare('INSERT INTO checkout_card_change
-                (tenant_id,owner_id,scope_hash,revision,token_hash,expires_at,destination,holder) VALUES (?,?,?,?,?,?,?,?)')
-                ->execute([$shop,$actor,$scope,$current['revision'],hash('sha256',$token,true),time()+300,$card,$holder]);
+            $db->prepare('DELETE FROM checkout_card_review WHERE tenant_id=?')->execute([$shop]);
+            self::queue($db, $shop, $actor, $scope, (int) $current['revision'], $token, $card, $holder);
             return ['command' => '/verifycard ' . $token];
+        });
+    }
+
+    private static function queue(PDO $db, int $shop, int $actor, string $scope, int $revision,
+        string $token, string $card, string $holder): void
+    {
+        $db->prepare('DELETE FROM checkout_card_change WHERE tenant_id=?')->execute([$shop]);
+        $db->prepare('INSERT INTO checkout_card_change
+            (tenant_id,owner_id,scope_hash,revision,token_hash,expires_at,destination,holder) VALUES (?,?,?,?,?,?,?,?)')
+            ->execute([$shop,$actor,$scope,$revision,hash('sha256',$token,true),time()+300,$card,$holder]);
+    }
+
+    /** Recheck seller authority under the same locks as issuance and bot confirmation. */
+    public static function bank(PDO $db, string $name, array $channel, int $actor, array $data): array
+    {
+        return Store::tx($db, static function () use ($db, $name, $channel, $actor, $data): array {
+            $scope = self::authorize($db, $name, $channel, $actor);
+            $shop = $channel['sellerId'];
+            $current = self::current($db, $shop, $data['phase'] !== 'read');
+            $revision = (int) $current['revision'];
+            $last = substr($current['destination'], -4);
+            $model = ['layout' => 'v32', 'route' => 'owner/bank', 'states' => (object) [],
+                'values' => ['t1' => 'شماره کارت جدید (فعلی با پایان ' . $last . ')',
+                    't2' => 'کارت جدید پس از تأیید مالک برای فاکتورهای جدید استفاده می‌شود. سفارش‌های قبلی با کارت قبلی پیگیری می‌شوند.']];
+            if ($data['phase'] === 'read') {
+                $support = \Faoxima\Telegram\Runtime\AgentShop::brand($db, $channel, [])['directSupport'] ?? '';
+                return $model + ['inputs' => [
+                    'cardNo' => ['required' => true, 'editable' => true, 'maxLength' => 19],
+                    'holder' => ['required' => true, 'value' => $current['holder'], 'maxLength' => 80],
+                    'mins' => ['disabled' => true, 'value' => intdiv(RX_CK_CHOICE_TTL, 60)],
+                    'support' => ['disabled' => true, 'value' => $support ? '@' . $support : '']],
+                    'actions' => ['n16' => ['kind' => 'review']]];
+            }
+
+            // Only the latest review can be committed. Reviewing never invalidates a live bot challenge.
+            $reference = $data['reference'];
+            if ($data['phase'] === 'review') {
+                $card = str_replace([' ', '-'], '', strtr($data['values']['cardNo'],
+                    array_combine(preg_split('//u', '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789'))));
+                $holder = SellerTransfer::validate($card, $data['values']['holder']);
+                if ($current['destination'] === $card && $current['holder'] === $holder) throw new DomainException();
+                $token = bin2hex(random_bytes(16));
+                $digest = hash_hmac('sha256', $reference . $token, $scope, true);
+                $db->prepare('DELETE FROM checkout_card_review WHERE tenant_id=?')->execute([$shop]);
+                $db->prepare('INSERT INTO checkout_card_review (tenant_id,review_hash,revision,expires_at,destination,holder)
+                    VALUES (?,?,?,?,?,?)')->execute([$shop,$digest,$revision,time()+300,$card,$holder]);
+                return ['route' => 'owner/bank', 'token' => $token, 'summary' => [
+                    ['label' => 'کارت فعلی', 'value' => '•••• ' . $last],
+                    ['label' => 'کارت جدید', 'value' => '•••• ' . substr($card,-4)],
+                    ['label' => 'صاحب کارت', 'value' => $holder],
+                    ['label' => 'اثر تغییر', 'value' => $model['values']['t2']]]];
+            }
+            $digest = hash_hmac('sha256', $reference . $data['token'], $scope, true);
+            $read = $db->prepare('SELECT * FROM checkout_card_review WHERE tenant_id=? AND review_hash=?
+                AND revision=? AND expires_at>? FOR UPDATE');
+            $read->execute([$shop,$digest,$revision,time()]);
+            $review = $read->fetch(PDO::FETCH_ASSOC);
+            if (!$review) throw new DomainException();
+            $command = substr(hash_hmac('sha256', 'verifycard:' . $digest, $scope), 0, 32);
+            if ($review['destination'] !== null) {
+                self::queue($db,$shop,$actor,$scope,$revision,$command,$review['destination'],$review['holder']);
+                $db->prepare('UPDATE checkout_card_review SET destination=NULL,holder=NULL WHERE tenant_id=?')->execute([$shop]);
+            } else {
+                // A lost response can be replayed until the challenge is used, cancelled or superseded.
+                $pending = $db->prepare('SELECT 1 FROM checkout_card_change WHERE tenant_id=? AND token_hash=?
+                    AND previewed=0 AND expires_at>? FOR UPDATE');
+                $pending->execute([$shop,hash('sha256',$command,true),time()]);
+                if (!$pending->fetchColumn()) throw new DomainException();
+            }
+            return $model + ['inputs' => (object) [], 'actions' => (object) [],
+                'message' => 'کارت هنوز تغییر نکرده است. تا پنج دقیقه این فرمان را در گفت‌وگوی خصوصی بات اصلی بفرستید و مشخصات را تأیید کنید.',
+                'verificationCommand' => '/verifycard ' . $command];
         });
     }
 

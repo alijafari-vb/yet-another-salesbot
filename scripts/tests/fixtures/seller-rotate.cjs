@@ -10,22 +10,39 @@ async function run() {
             ? route.continue() : route.abort());
         const params = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
         await page.goto(base + '/app/seller.php?channel=seller&section=transfer#' + params);
-        const cardChange = page.locator('.card-change');
-        await cardChange.locator('summary').click();
-        const form = cardChange.locator('[data-transfer="rotate"]');
+        await page.locator('[data-bank]').click({timeout:5000});
+        const cardChange = page.locator('#workspace3');
+        const form = cardChange.locator('form');
         await expect(form).toContainText('سفارش‌های قبلی');
+        await expect(form.locator('[name=mins]')).toBeDisabled();
+        await expect(form.locator('[name=support]')).toBeDisabled();
         if (process.env.YASB_ROTATE_SCREEN) {
             await cardChange.evaluate(el => el.scrollIntoView({block: 'center'}));
             await cardChange.screenshot({path: process.env.YASB_ROTATE_SCREEN});
         }
-        await form.locator('[name=card]').fill('۵۵۵۵ ۵۵۵۵ ۵۵۵۵ ۴۴۴۴');
+        await form.locator('[name=cardNo]').fill('۵۵۵۵ ۵۵۵۵ ۵۵۵۵ ۴۴۴۴');
         await form.locator('[name=holder]').fill('نام دوم');
-        await form.locator('button[type=submit]').click();
+        await form.locator('[data-intent=verify]').click();
+        await expect(cardChange.locator('[data-confirm]')).toBeVisible();
+        let first;
+        await page.route('**/*workspace=1*', async route=>{
+            if(route.request().postDataJSON().phase!=='commit')return route.continue();
+            const response=await route.fetch();
+            expect(response.status()).toBe(200);
+            const command=(await response.json()).obj.verificationCommand;
+            if(!first){ first=command; return route.abort(); }
+            expect(command===first).toBe(true);
+            return route.fulfill({response});
+        });
+        await cardChange.locator('[data-confirm]').click();
+        await cardChange.locator('[data-retry]').click({timeout:5000});
         await expect(cardChange).toContainText('کارت هنوز تغییر نکرده است');
-        await expect(form).toHaveCount(0);
-        const command = await cardChange.locator('#verify-card').inputValue();
+        await expect(form.locator('[name=cardNo]')).toHaveCount(0);
+        const command = await cardChange.locator('input[readonly]').inputValue();
         expect(/^\/verifycard [0-9a-f]{32}$/.test(command)).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await form.locator('[data-intent=back]').click();
+        await expect(page.locator('[data-bank]')).toBeVisible();
         process.stdout.write(command);
     } finally {
         await browser.close();

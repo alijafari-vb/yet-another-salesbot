@@ -22,6 +22,7 @@ let sellerEnabled = false;
 let ownerReceipts = null;
 let gatewaySupport = null;
 let gatewayCards = null;
+let bankWorkspace = false;
 let ownerPurchase = false;
 let directSupport = null;
 const contactButton = () => directSupport
@@ -462,6 +463,10 @@ async function transferInbox() {
     const { items, last4, holder } = supportOnly ? {} : await transferRequest('inbox');
     const named = !web && holder !== undefined;
     const rotate = named && last4 && holder;
+    const bank = new URL(location.href);
+    bank.searchParams.delete('legacy');
+    bank.searchParams.set('ui','design');
+    bank.searchParams.set('workspace','owner/bank');
     const registration = `<form data-transfer="${rotate ? 'rotate' : 'register'}">
                 ${rotate ? '<p>تغییر کارت فقط پس از تأیید شما در بات اصلی انجام می‌شود. سفارش‌های قبلی با همان کارت قبلی پیگیری می‌شوند.</p>' : `<p>کارت دریافت وجه را یک بار ثبت کنید. ${named ? 'شماره و نام روی فاکتور نمایش داده می‌شوند. پیش از ثبت، هر دو را بررسی کنید.' : 'شماره کارت روی فاکتور مشتری نمایش داده می‌شود.'}</p>`}
                 <label>${rotate ? 'شماره کارت جدید' : last4 ? 'همان شماره کارت ثبت‌شده' : 'شماره کارت'}<input class="seller-link" dir="ltr" autocomplete="off" name="card" inputmode="numeric" maxlength="19" required></label>
@@ -485,7 +490,7 @@ async function transferInbox() {
         ${supportOnly ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
             : last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${holder ? `<p>به نام <bdi>${escapeHtml(holder)}</bdi></p>` : named ? `<details><summary>تکمیل نام صاحب کارت</summary>${registration}</details>` : ''}
-            ${rotate ? `<details class="card-change"><summary>تغییر کارت دریافت وجه</summary>${registration}</details>` : ''}
+            ${rotate && bankWorkspace ? `<button type="button" class="btn btn-primary" data-bank>تغییر کارت دریافت وجه</button>` : rotate ? `<details class="card-change"><summary>تغییر کارت دریافت وجه</summary>${registration}</details>` : ''}
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
                 data-price="${item.amount}" data-order="${item.invoice}">${Number(item.is_expired) ? 'منقضی · ' : ''}${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
                 : '<p>رسیدی در انتظار بررسی نیست.</p>'}
@@ -493,6 +498,7 @@ async function transferInbox() {
             : registration}
         ${web ? '<button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>' : ''}
     </div></article>`;
+    content.querySelector('[data-bank]')?.addEventListener('click',()=>location.assign(bank.href));
 }
 
 async function reviewPhoto({ receipt, price, order }) {
@@ -1509,6 +1515,7 @@ async function boot() {
         gatewaySupport = !web && directSupport !== null && typeof brand.gatewaySupport === 'boolean' ? brand.gatewaySupport : null;
         gatewayCards = !web && typeof brand.gatewayCards === 'boolean' ? brand.gatewayCards : null;
         ownerReceipts = brand.pendingReceipts ?? null;
+        bankWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank');
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;

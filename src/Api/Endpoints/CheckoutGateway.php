@@ -235,6 +235,8 @@ final class CheckoutGateway
         $body = null;
         $support = $selector === ['support' => 'direct'];
         if ($support && !$sellerSupport) Response::notFound();
+        $workspace = $selector === ['workspace' => '1'];
+        if ($workspace && !$cardTesters) Response::notFound();
         $card = count($selector) === 1 && isset($selector['card']);
         if ($upload !== ($selector === ['card' => 'upload'])) Response::badRequest('Invalid receipt route');
         if ($card) {
@@ -250,7 +252,7 @@ final class CheckoutGateway
                 Response::badRequest('Invalid receipt fields');
             }
         }
-        if ($method === 'POST' && ($selector === [] || $support || $card) && count($data) === 4 && is_array($data['body'] ?? null)) {
+        if ($method === 'POST' && ($selector === [] || $support || $card || $workspace) && count($data) === 4 && is_array($data['body'] ?? null)) {
             $body = json_encode($data['body'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
             if (strlen($body) > ($upload ? 1450000 : 2048)) {
                 Response::fail(413, 'Checkout body is too large');

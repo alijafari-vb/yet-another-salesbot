@@ -18,6 +18,14 @@ $browserAction = static function (string $file, array $params): string {
     return $value;
 };
 $rotate = ['card' => '5555555555554444','holder' => 'نام دوم'];
+$bankUrl = $sellerApi . '&workspace=1';
+$bankRead = ['phase'=>'read', 'route'=>'owner/bank', 'context'=>(object) []];
+$request($bankUrl,403,$bankRead,$buyerProof);
+$request($bankUrl,403,['route'=>'admin/dash'] + $bankRead,$ownerProof);
+$request($bankUrl . '&card=inbox',400,$bankRead,$ownerProof);
+$request($bankUrl,400,['id'=>22] + $bankRead,$ownerProof);
+$bankReadback = static fn () => $request($bankUrl,200,$bankRead,$ownerProof)['obj'];
+check(str_contains($bankReadback()['values']['t1'],'1111'), 'Expected original card');
 $request($sellerApi . '&card=rotate', 403, $rotate, $buyerProof);
 $request($sellerApi . '&card=rotate', 409, ['card' => '5555555555554445'] + $rotate, $ownerProof);
 $old = $request($sellerApi . '&card=rotate', 200, $rotate, $ownerProof)['obj']['command'];
@@ -86,6 +94,10 @@ try {
 }
 $newOrder = $request($sellerApi,200,['draftId'=>$afterChange['draftId']],$buyerProof)['obj'];
 check($newOrder['transferCard'] === $rotate['card'] && $newOrder['transferHolder'] === $rotate['holder'], 'New payment destination');
+check(str_contains($bankReadback()['values']['t1'],'4444') && $bankReadback()['inputs']['holder']['value']===$rotate['holder'],
+    'Workspace failed to read back confirmed destination');
+$request($bankUrl,409,['phase'=>'review','intent'=>'verify','slot'=>'n16',
+    'reference'=>'00112233-4455-4677-8899-aabbccddeeff','values'=>['cardNo'=>$rotate['card'],'holder'=>$rotate['holder']]] + $bankRead,$ownerProof);
 $pdo->prepare('DELETE FROM checkout_card_binding WHERE invoice_id=UNHEX(?)')->execute([$renewInvoice]);
 $legacy = $request($sellerApi . '&invoiceId=' . $renewInvoice,200,null,$buyerProof)['obj'];
 check($legacy['transferCard'] === '4111111111111111', 'Legacy unbound invoice was redirected');
