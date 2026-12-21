@@ -1,0 +1,276 @@
+// Shared by the storefront and independently mounted operator shells.
+let tickets3, workspace3;
+function walletPage() {
+    return split(card(pair(box('Wallet'),pill(store()))+'<h2>موجودی کیف پول</h2><strong class="money">'+
+        designBalance(true)+'</strong>'+(workspaceEnabled('charge') ? b('شارژ کیف پول','charge','Plus') : ''),'wallet3'),
+        list(row('ReceiptText','سفارش‌ها و پرداخت‌ها','','history'),
+            workspaceEnabled('ledger') ? row('History','گردش کیف پول','','ledger') : '',
+            row('Headphones','پشتیبانی','','support')));
+}
+function exportSelection() {
+    const rows = me().subs.filter(item => fl().selected.has(item.id) && !item.moved);
+    if (!rows.length) return flash('ابتدا اشتراک‌ها را انتخاب کنید.');
+    // Data only. No delivery URLs, personal notes or spreadsheet formulas.
+    const data = rows.map(s => ({id:s.id,name:s.name,status:status3(s),
+        days:s.stale ? null : s.days,remainingGB:s.stale ? null : s.gb}));
+    const download = document.createElement('a');
+    download.href = URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+    download.download = 'subscriptions.json';
+    download.click();
+    setTimeout(()=>URL.revokeObjectURL(download.href),30000);
+}
+
+function mountTickets() {
+    const root = $('#tickets3');
+    root.innerHTML = '<p role="status">دریافت گفتگوها…</p>';
+    tickets3 = import('./storefront-support.js?v=1').then(module =>
+        module.supportView(root,designRequest,()=>{}));
+}
+function openTickets(data) {
+    designShow('ticket');
+    return ticketTask(api => api.open(data));
+}
+async function ticketTask(task) {
+    const root = $('#tickets3');
+    if (!root || root.hasAttribute('aria-busy')) return;
+    root.setAttribute('aria-busy','true');
+    try {
+        const api = await tickets3;
+        if (!root.isConnected) return;
+        await task(api);
+        root.querySelectorAll('.btn-primary,.btn-ghost').forEach(button=>{
+            button.classList.toggle('alt',button.classList.contains('btn-ghost'));
+        });
+        root.querySelector('h2')?.setAttribute('tabindex','-1');
+        root.querySelector('h2')?.focus();
+    } catch (error) {
+        if (!root.isConnected) return;
+        if (error.status === 401) return location.reload();
+        if (!root.querySelector('article')) root.innerHTML = card(note('گفتگوها دریافت نشد.')+b('تلاش دوباره','ticket','RefreshCw'));
+        else flash(error.status === 413 ? 'حداکثر حجم پیوست یک مگابایت است.' :
+            error.status === 400 ? 'موضوع و پیام را بررسی کنید.' : 'درخواست تکمیل نشد. گفتگو را بررسی کنید.');
+    } finally { root.removeAttribute('aria-busy'); }
+}
+
+// The server advertises route keys, never markup, handlers, selectors or API URLs.
+const YASBWorkspace = (() => {
+    const registry = new Map(groups.flatMap(([,actor,views])=>views.map(([key,title])=>[actor+'/'+key,title])));
+    const variants = {rename3:'نام اشتراک',toggle3:'وضعیت اشتراک',labelMulti:'برچسب گروهی',
+        relocate:'تغییر موقعیت',askRefund:'درخواست بازپرداخت',beginMulti:'تمدید گروهی',ledger:'گردش کیف پول'};
+    const title = route => (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
+        Object.hasOwn(variants,route.split('/')[1]) ? variants[route.split('/')[1]] : '');
+    const inputs = {
+        charge:['amount'],agencyFund:['amount'],adjust:['amount','reason'],expense:['amount','reason'],
+        rename3:['name'],labelMulti:['tag'],askRefund:['reason'],reject:['reason'],refund:['reason'],
+        newPerson:['person','contact'],editor:['volume','days','price'],broadcast:['message'],response:['message'],
+        cleanup:['retention'],coupon:['code','percent'],meterRules:['unit','rate','ceiling'],wholesaleDesk:['unit','rate'],
+        bank:['cardNumber','holder'],collect:['amount','reason'],manual:['person','price','days','volume'],
+        extra:['volume'],extraTime:['days'],wholesale:['count'],bulk:['count'],redeem:['code']
+    };
+    const labels = {amount:'مبلغ (تومان)',reason:'توضیح',name:'نام اشتراک',tag:'برچسب',person:'نام شخص',
+        contact:'راه ارتباطی',volume:'حجم (گیگابایت)',days:'مدت (روز)',price:'قیمت فروش (تومان)',
+        message:'متن پیام',retention:'مهلت حذف (روز)',code:'کد',percent:'درصد',unit:'مبنای محاسبه',
+        rate:'نرخ واحد (تومان)',ceiling:'سقف هزینه (تومان)',cardNumber:'شماره کارت',holder:'نام صاحب کارت',count:'تعداد'};
+    const numeric = new Set(['amount','volume','days','price','retention','percent','rate','ceiling','count']);
+    function control(spec) {
+        const {key,options,value,required=true} = spec;
+        if (!/^[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(key)) throw Error('Invalid field');
+        const attrs = ' name="'+key+'"'+(required?' required':'');
+        const caption = safe(spec.label || labels[key] || key);
+        const initial = safe(value);
+        let widget;
+        if (options) widget = '<select'+attrs+'><option value="">انتخاب کنید</option>'+options.map(o=>
+            '<option value="'+safe(o.id)+'"'+(o.id===value?' selected':'')+'>'+safe(o.label)+'</option>').join('')+'</select>';
+        else if (spec.type==='toggle') widget = '<input type="checkbox" name="'+key+'"'+(value===true?' checked':'')+'>';
+        else if (key==='message'||key==='reason'||spec.type==='textArea')
+            widget = '<textarea maxlength="4000" rows="4"'+attrs+'>'+initial+'</textarea>';
+        else widget = '<input maxlength="160"'+attrs+' value="'+initial+'"'+(numeric.has(key)||spec.type==='integer'?
+            ' dir="ltr" inputmode="numeric" pattern="[0-9۰-۹٠-٩٬, ]+" data-integer':'')+'>';
+        return '<label>'+caption+widget+'</label>';
+    }
+    function fields(route,model) {
+        const key = route.split('/')[1];
+        const specs = model.fields ?? (inputs[key]||[]).map(key=>({key,required:key!=='contact'}));
+        const funding = ['agencyFund','charge'].includes(key);
+        if (!funding) return specs.map(spec=>control(spec.key==='unit'&&!spec.options ?
+            {...spec,options:[{id:'gb',label:'به‌ازای گیگابایت'},{id:'hour',label:'به‌ازای ساعت'}]} : spec)).join('');
+        const amounts = (model.presets||[]).filter(n=>Number.isSafeInteger(n)&&n>0);
+        const methods = (model.methods||[]).filter(m=>['manual','instant','crypto','gateway','stars'].includes(m)
+            && (route!=='dealer/charge'||m==='manual'));
+        if (!methods.length) return '';
+        const methodsFa = {manual:'کارت‌به‌کارت (تأیید دستی)',instant:'کارت‌به‌کارت (تأیید فوری)',
+            crypto:'رمزارز',gateway:'درگاه بانکی',stars:'استارز'};
+        return control({key:'amount'})+'<div class="group">'+amounts.map(n=>
+            '<button type="button" class="btn alt slim" data-amount="'+n+'">'+fa(n)+'</button>').join('')+
+            '</div><fieldset><legend>روش پرداخت</legend>'+methods.map(m=>
+                '<label class="row"><input type="radio" name="method" required value="'+m+'">'+methodsFa[m]+'</label>').join('')+'</fieldset>';
+    }
+    function report(model) {
+        const metrics=(model.metrics||[]).map(m=>card('<small>'+safe(m.label)+'</small><strong dir="auto">'+
+            safe(m.value)+'</strong><small>'+safe(m.period)+'</small>')).join('');
+        const series=model.series||[];
+        const max=series.reduce((n,x)=>Math.max(n,Math.abs(Number(x.value)||0)),1);
+        return (metrics?'<div class="workspace-kpi">'+metrics+'</div>':'')+(series.length?
+            card(section(safe(model.seriesTitle||'روند دوره'))+series.map(x=>line(safe(x.label),safe(x.display??x.value))+
+                '<meter aria-label="'+safe(x.label)+'" min="0" max="'+max+'" value="'+
+                Math.abs(Number(x.value)||0)+'"></meter>').join('')):'');
+    }
+    function mount(root,{route,allowed,request,context={},exit}) {
+        if (!title(route) || !allowed.includes(route)) throw Error('Unavailable route');
+        const actor = route.split('/')[0];
+        allowed=allowed.filter(key=>key.startsWith(actor+'/') && title(key));
+        const trail=[];
+        function transition(next, record, remember=true) {
+            if (!allowed.includes(next)) return;
+            if (remember) trail.push({route,context});
+            route=next;
+            context=record;
+            root.innerHTML='<p role="status">در حال دریافت…</p>';
+            root.scrollIntoView({block:'start'});
+            return send({phase:'read'});
+        }
+        let serial = 0, pending = false, current, action, original, draft, ref, queryText = '';
+        const normal = text => String(text).toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک')
+            .replace(/[۰-۹٠-٩]/g,d=>String(d.charCodeAt(0)%16)).trim();
+        function draw(model) {
+            const rows = model.rows||[], links = (model.links||[]).filter(x=>title(x.route)&&allowed.includes(x.route));
+            const summary = (model.summary||[]).map(x=>line(safe(x.label),'<bdi>'+safe(x.value)+'</bdi>')).join('');
+            const items = rows.map((x,i)=>'<button type="button" class="row" data-index="'+i+'"'+
+                (x.route&&title(x.route)&&allowed.includes(x.route)?'':' disabled')+'><span class="grow"><b>'+
+                safe(x.label)+'</b><small>'+safe(x.detail)+'</small></span><bdi>'+safe(x.value)+'</bdi></button>').join('');
+            const navigation = actor==='admin'?admNav:actor==='owner'?ownerNav:[];
+            const menu=navigation.filter(([key])=>allowed.includes(actor+'/'+key)).map(([key,label,icon])=>
+                '<button type="button" class="btn slim '+(route===actor+'/'+key?'':'alt')+
+                '" data-nav="'+key+'">'+ic(icon)+safe(label)+'</button>').join('');
+            const editor = model.submit ? fields(route,model) : '';
+            const canSubmit = model.submit && (editor || !['agencyFund','charge'].includes(route.split('/')[1]));
+            root.innerHTML = pair('<h2 tabindex="-1">'+safe(title(route))+'</h2>','<button class="link" data-exit>بازگشت</button>')+
+                (menu?'<nav class="workspace-nav" aria-label="مدیریت">'+menu+'</nav>':'')+
+                (model.message ? note(safe(model.message)) : '')+report(model)+(summary ? card(summary) : '')+
+                (links.length ? list(...links.map((x,i)=>'<button class="row" data-link="'+i+'">'+safe(x.label||title(x.route))+ic('ChevronLeft')+'</button>')) : '')+
+                (canSubmit ? '<form class="card stack">'+editor+'<button class="btn">بررسی و ادامه</button></form>':'')+
+                (rows.length?'<input type="search" aria-label="جست‌وجو در این صفحه" placeholder="جست‌وجو در این صفحه">'+list(items)+
+                    '<p hidden role="status">نتیجه‌ای پیدا نشد.</p>':'')+
+                (model.next?'<button class="btn alt" data-next>صفحهٔ بعد</button>':'')+
+                (!rows.length&&!summary&&!model.metrics?.length&&!model.series?.length&&!links.length&&!model.message&&!canSubmit?'<p role="status">موردی برای نمایش وجود ندارد.</p>':'');
+            root.querySelector('h2').focus({preventScroll:true});
+            current = {model,rows,links};
+            original = action = null;
+        }
+        async function send(payload) {
+            if (pending || !root.isConnected) return;
+            pending = true;
+            const id = ++serial;
+            root.setAttribute('aria-busy','true');
+            root.querySelector('[role=alert]')?.remove();
+            try {
+                const model = await request({route,context,...payload});
+                if (id!==serial||!root.isConnected) return;
+                if (model?.route!==route) throw Error('Route mismatch');
+                if (payload.phase==='commit' && !model.message && !model.summary?.length) throw Error('Missing outcome');
+                if (payload.phase==='review') {
+                    if (!model.token || !model.summary?.length) throw Error('Missing review');
+                    original = root.querySelector('form');
+                    original.hidden = true;
+                    action = model.token;
+                    original.insertAdjacentHTML('afterend',card(section('تأیید نهایی')+model.summary.map(x=>
+                        line(safe(x.label),safe(x.value))).join('')+grp('<button class="btn" data-confirm>تأیید</button>',
+                        '<button class="btn out" data-edit>ویرایش</button>')));
+                } else draw(model);
+            } catch (error) {
+                if (id!==serial||!root.isConnected) return;
+                if ([401,403].includes(error.status)) {
+                    root.innerHTML = '<p role="alert">دسترسی ندارید.</p><button class="btn out" data-exit>بازگشت</button>';
+                    return;
+                }
+                if (!current) root.querySelector('p[role=status]')?.remove();
+                root.insertAdjacentHTML('afterbegin','<div role="alert">'+(payload.phase==='commit'?
+                    'نتیجه نامشخص است. با همان شناسه پیگیری کنید.':'اطلاعات دریافت نشد.')+
+                    '<button class="link" data-retry>تلاش دوباره</button></div>');
+                root.querySelector('[data-retry]').onclick = ()=>send(payload);
+            } finally { pending = false; root.removeAttribute('aria-busy'); }
+        }
+        root.oninput = event=>{
+            if (event.target.closest('form')&&!pending) root.querySelector('[role=alert]')?.remove();
+            if (event.target.type!=='search') return;
+            queryText = normal(event.target.value);
+            root.querySelectorAll('[data-index]').forEach(el=>{el.hidden=!normal(el.textContent).includes(queryText);});
+            root.querySelector('[role=status]').hidden = !!root.querySelector('[data-index]:not([hidden])');
+        };
+        root.onsubmit = event=>{
+            event.preventDefault();
+            if (pending||event.target.hidden) return;
+            draft = Object.fromEntries(new FormData(event.target));
+            for (const el of event.target.elements) {
+                if (el.type==='checkbox') draft[el.name]=el.checked;
+                if (el.hasAttribute('data-integer')) {
+                    const value=normal(el.value).replace(/[٬, ]/g,'');
+                    if (!value&&!el.required) continue;
+                    if (!/^[0-9]+$/.test(value)||!Number.isSafeInteger(+value)||+value<1||
+                        (el.name==='percent'&&+value>100)) return flash('مقدار '+(labels[el.name]||'عددی')+' معتبر نیست.');
+                    draft[el.name]=+value;
+                }
+            }
+            ref = crypto.randomUUID();
+            send({phase:'review',values:draft,reference:ref});
+        };
+        root.onclick = event=>{
+            const button=event.target.closest('button');
+            if (!button||pending) return;
+            const data=button.dataset;
+            if ('exit' in data) {
+                const previous=trail.pop();
+                return previous?transition(previous.route,previous.context,false):exit();
+            }
+            if (data.nav) return transition(actor+'/'+data.nav,{});
+            if ('amount' in data) root.querySelector('[name=amount]').value=fa(data.amount);
+            if ('edit' in data) { root.querySelector('[role=alert]')?.remove(); original.hidden=false; original.nextElementSibling.remove(); action=null; }
+            if ('confirm' in data && action) {
+                root.querySelector('[data-edit]').disabled = true;
+                return send({phase:'commit',token:action,reference:ref});
+            }
+            if ('next' in data) return send({phase:'read',after:current.model.next});
+            const link = current?.rows[data.index] || current?.links[data.link];
+            if (link?.route&&allowed.includes(link.route)&&title(link.route)) {
+                return transition(link.route,{id:link.id});
+            }
+        };
+        root.innerHTML='<p role="status">در حال دریافت…</p>';
+        return send({phase:'read'});
+    }
+    return {mount,registry};
+})();
+
+function workspaceEnabled(key) {
+    return Array.isArray(designBrand.workspace) && designBrand.workspace.includes(surface(role)+'/'+key);
+}
+function workspaceAction(key) {
+    const management = {'@admin':'admin/dash',manage:'owner/manage',creditHub:'owner/creditHub'}[key];
+    if (typeof management==='string' && Array.isArray(designBrand.workspace) && designBrand.workspace.includes(management)) {
+        workspace3={route:management,context:{}};
+        designShow('workspace');
+        return true;
+    }
+    if (!['rename3','toggle3','labelMulti','relocate','askRefund','beginMulti','ledger','charge',
+        'meterBill','payg','extra','extraTime','reserve','redeem','agencyFund','fundStatus','prefs','referral','sendWallet','agency','loyalty','apply','wholesale','trial'].includes(key)
+        || !workspaceEnabled(key)) return false;
+    const context = {};
+    if (['labelMulti','beginMulti'].includes(key)) {
+        context.ids = me().subs.filter(s=>!s.moved && fl().selected.has(s.id)).map(s=>s.id);
+        if (!context.ids.length) { flash('ابتدا اشتراک‌ها را انتخاب کنید.'); return true; }
+    } else if (['rename3','toggle3','relocate','askRefund','extra','extraTime','reserve'].includes(key)) {
+        if (!picked()?.id) return false;
+        context.id = picked().id;
+    }
+    workspace3 = {route:surface(role)+'/'+key,context};
+    designShow('workspace');
+    return true;
+}
+function mountWorkspace() {
+    const actor = workspace3.route.split('/')[0];
+    YASBWorkspace.mount($('#workspace3'),{
+        ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
+        request:payload=>designRequest({workspace:'1'},payload),
+        exit:()=>designShow(trail.pop()||'account',false)
+    });
+}

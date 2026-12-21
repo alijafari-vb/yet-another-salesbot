@@ -17,6 +17,8 @@ final class StorefrontAssets
         'assets/v1.3.5/design-views.js' => true,
         'assets/v1.3.5/design-store.js' => true,
         'assets/v1.3.5/design-auth.js' => true,
+        'assets/v1.3.5/design-workspace.js' => true,
+        'assets/v1.3.5/design-workspace.css' => true,
         'assets/css/app.css' => true,
         'assets/css/seller-store.css' => true,
         'assets/v1.3.5/seller-store.js' => true,

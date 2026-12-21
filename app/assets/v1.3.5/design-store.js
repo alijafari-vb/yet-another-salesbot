@@ -41,6 +41,11 @@ async function designRequest(fields = {}, body, display = '3') {
             designSession[key.toLowerCase()] = response.headers.get('X-Store-' + key);
         }
     }
+    if (fields.attachmentId) {
+        const name = response.headers.get('Content-Disposition')?.match(/ticket-attachment\.(png|jpg|webp|pdf)/)?.[0];
+        if (!name) throw new Error('Invalid ticket attachment');
+        return { name, blob: await response.blob() };
+    }
     return (await response.json()).obj;
 }
 async function prepareReceipt(file) {
@@ -93,11 +98,34 @@ function designShow(view, push = true) {
     $('#dialog').close();
     render();
     designPersonalize();
+    if (page === 'quote' && $('#code')) {
+        if (designBrand.promoDraft !== true) $('#code').closest('details').remove();
+        else {
+            $('#code').value = designDraft.code || '';
+            $('#code').placeholder = 'کد تخفیف';
+        }
+    }
+    if (ready && !workspaceEnabled('meterBill')) $('main [data-go="meterBill"]')?.remove();
+    if (page === 'account' && ready) {
+        const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
+        if (!scopes.includes('admin/dash')) $('main [data-go="@admin:dash"]')?.remove();
+        const actions = (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
+            (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار و شارژ نمایندگی','','creditHub') : '');
+        if (actions) $('main').insertAdjacentHTML('beforeend',list(actions));
+        for (const key of ['meterBill','redeem','prefs','referral','sendWallet']) {
+            if (!workspaceEnabled(key)) $('main [data-go="'+key+'"]')?.remove();
+        }
+    }
+    if (page === 'ticket') mountTickets();
+    if (page === 'workspace') mountWorkspace();
     window.scrollTo(0,0);
 }
 
 function designContent() {
     switch (page) {
+        case 'ticket': return '<div class="workspace stack" id="tickets3"></div>';
+        case 'wallet': return walletPage();
+        case 'workspace': return '<div class="workspace stack" id="workspace3"></div>';
         case 'home': return home3();
         case 'account': return stack(account3(),list(row('ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره','meterBill')));
         case 'services': return subsPage();
@@ -150,8 +178,8 @@ async function refreshServices() {
     const items = await collect({view:'subscriptions'},'items');
     const selected = picked()?.id;
     me().subs = items.map(s => ({
-        id:s.service_id, order:s.invoice_id || '', name:'اشتراک ' + s.service_id.slice(-8),
-        kind:'شخصی', tag:'', memo:'', days:s.days_remaining,
+        id:s.service_id, order:s.invoice_id || '', name:s.subscriptionName || 'اشتراک ' + s.service_id.slice(-8),
+        kind:s.wholesale === true ? 'عمده' : 'شخصی', tag:s.tag || '', memo:s.memo || '', days:s.days_remaining,
         observed:s.observed_at ? new Date(s.observed_at*1000).toLocaleString('fa-IR') : 'نامشخص',
         stale:s.used_bytes == null || s.remaining_bytes == null || s.days_remaining == null || s.status === 'unknown',
         pause:s.status === 'disabled', gb:s.remaining_bytes/1073741824,
@@ -174,12 +202,14 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
-    if (brand.ownerPurchase || brand.pendingReceipts || section === 'campaigns' ||
+    if (((brand.ownerPurchase || brand.pendingReceipts) && !brand.workspace?.includes('owner/manage')) || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(),refreshHistory(),catalog()]);
     ready = true;
     if (initial) return designShow(initial);
     if (section === 'orders' && query.get('invoice')) return openInvoice(query.get('invoice'));
+    if (section === 'tickets' && document.body.hasAttribute('data-support')) return openTickets({});
+    if (section === 'wallet') return designShow('wallet');
     if (section && !['home','services','buy','account','orders'].includes(section)) return designLegacy(section);
     designShow(section === 'orders' ? 'history' : section || 'home');
 }
@@ -187,7 +217,9 @@ async function designReady(brand, initial) {
 async function quote() {
     const item = offers[plan];
     const [key, requestReference] = remember(item.offer,renewal);
-    const draft = await designRequest({}, {requestReference, offer:item.offer,...(renewal ? {renewalOf:renewal} : {})});
+    const label = name3.trim();
+    const draft = await designRequest({}, {requestReference, offer:item.offer,
+        ...(renewal ? {renewalOf:renewal} : designBrand.subscriptionNames === true && label ? {subscriptionName:label} : {})});
     if (draft.finalPrice !== item.finalPrice) {
         forget(key);
         await catalog();
@@ -197,7 +229,7 @@ async function quote() {
     designInvoice = null;
     designDraft = {...draft,key};
     memo3().cart = makeQuote(renewal ? 'renew' : 'purchase',draft.finalPrice,
-        {name:renewal ? picked().name : name3, g:plans()[plan][0],days:item.durationDays});
+        {name:renewal ? picked().name : draft.subscriptionName || label, g:plans()[plan][0],days:item.durationDays});
     designShow('quote');
 }
 
@@ -256,6 +288,7 @@ async function act(button) {
     if (await designAuth(action,button)) return;
     if (!ready) return location.reload();
     const [key,arg] = action.split(':');
+    if (workspaceAction(key)) return;
     const n = Number(arg), d = memo3(), l = fl();
     if (['renewFirst','copyFirst','qrFirst'].includes(key)) d.selected = 0;
     if (['detailSelf','primarySub','copyItem','mark3'].includes(key)) {
@@ -290,7 +323,30 @@ async function act(button) {
             else l.selected.add(picked().id);
             return drawSubs();
         case 'markAll': l.selected = new Set(matching().map(([s])=>s.id)); return drawSubs();
-        case 'applyPromo': return flash('اعمال کد در دسترس نیست.');
+        case 'wallet': {
+            const previous = designSession.view;
+            const latest = await designRequest({view:'brand'});
+            if (designWeb && previous !== designSession.view) return location.reload();
+            designBrand = latest;
+            me().balance = latest.walletToman;
+            return designShow('wallet');
+        }
+        case 'exportMulti': return exportSelection();
+        case 'applyPromo': {
+            if (page !== 'quote' || designBrand.promoDraft !== true) return;
+            const code = val3('code');
+            if (!code && !designDraft.code) return flash('کد تخفیف را وارد کنید.');
+            const previous = designDraft;
+            const next = await designRequest({promo:'1'},{draftId:previous.draftId,code});
+            if (previous !== designDraft || !next.draftId || !Number.isSafeInteger(next.finalPrice) ||
+                next.finalPrice<0 || !Number.isSafeInteger(next.discount) || next.discount<0 ||
+                next.finalPrice+next.discount!==offers[plan].finalPrice || !(next.expiresAt>Date.now()/1000)) {
+                return flash('پیش‌فاکتور معتبر دریافت نشد.');
+            }
+            designDraft = {...next,key:previous.key,code};
+            Object.assign(d.cart,{cut:next.discount,total:next.finalPrice});
+            return designShow('quote');
+        }
         case 'buy': await catalog(); name3 = ''; plan = 1; return designShow('buy');
         case 'renew': case 'renewFirst': case 'primarySub': {
             const item = await serviceInfo();
@@ -324,9 +380,12 @@ async function act(button) {
         case 'alerts': await refreshHistory(); return designShow('alerts');
         case 'ticket': case 'support': case 'late3':
             if (/^[A-Za-z0-9_]{5,32}$/.test(designBrand.directSupport || '')) {
-                return designTelegram.openTelegramLink('https://t.me/'+designBrand.directSupport);
+                const destination = 'https://t.me/'+designBrand.directSupport;
+                if (designTelegram?.openTelegramLink) return designTelegram.openTelegramLink(destination);
+                return location.assign(destination);
             }
-            return designLegacy('tickets');
+            if (!document.body.hasAttribute('data-support')) return flash('پشتیبانی فعال نیست.');
+            return openTickets(key === 'late3' && designInvoice ? {newTicket:designInvoice.invoiceId} : {});
         case 'config':
             if (!(await serviceInfo())?.subscriptionUrl) return flash('اطلاعات دریافت نشد');
             return designShow('config');
@@ -350,18 +409,7 @@ async function act(button) {
             row('ArrowLeftRight','انتقال مالکیت','','userMove'),row('MapPin','تغییر موقعیت','','relocate'),
             row('Undo2','درخواست بازپرداخت','','askRefund'),row('Headphones','پشتیبانی','','support')));
         case 'userMove': return designLegacy('services');
-        default: {
-            const target = {rename3:'service',toggle3:'service',labelMulti:'services',exportMulti:'services',
-                relocate:'service',askRefund:'service',beginMulti:'groupRenew'}[key] || key;
-            const path = key === '@admin' ? 'admin/dash' : surface(role)+'/'+target;
-            const url = '../app/design-preview.html?show='+encodeURIComponent(key)+'#'+path;
-            modal('پیش‌نمایش', '<iframe title="پیش‌نمایش" sandbox="allow-scripts" style="border:0;width:100%;height:100%" src="'+safe(url)+'"></iframe>');
-            const dialog = $('#dialog');
-            dialog.style.cssText = 'width:100%;height:100%;max-width:100%;max-height:100%;padding:0;overflow:hidden';
-            dialog.querySelector('iframe').style.height = 'calc(100% - 60px)';
-            dialog.addEventListener('close',()=>{ dialog.removeAttribute('style'); dialog.replaceChildren(); },{once:true});
-            return;
-        }
+        default: return flash('این امکان برای حساب شما فعال نیست.');
     }
     l.size = 8;
     designShow('services');
@@ -373,6 +421,11 @@ document.addEventListener('input',event=>{
     if (event.target.id === 'photo3') $('#photoLabel').textContent = event.target.files[0]?.name || 'انتخاب تصویر از دستگاه';
 });
 document.addEventListener('click',async event=>{
+    const ticketButton = event.target.closest('#tickets3 [data-section],#tickets3 [data-thread],#tickets3 [data-file],#tickets3 [data-close-ticket],#tickets3 [data-new-ticket],#tickets3 [data-ticket-page]');
+    if (ticketButton) {
+        event.preventDefault();
+        return ticketTask(api => api.open(ticketButton.dataset));
+    }
     const button = event.target.closest('[data-go]');
     if (!button) return;
     event.preventDefault();
@@ -388,7 +441,8 @@ document.addEventListener('click',async event=>{
 });
 document.addEventListener('submit',event=>{
     event.preventDefault();
-    designAuth('submit',event.target);
+    if (event.target.matches('[data-ticket-form]')) return ticketTask(api => api.submit(event.target));
+    if (event.target.id === 'auth') designAuth('submit',event.target);
 });
 document.addEventListener('DOMContentLoaded',()=>{
     document.body.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);

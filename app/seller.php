@@ -81,15 +81,17 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <?php endif; ?>
     <?php if (!$privateSlug && (getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design') && !isset($_GET['legacy'])): ?>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
+    <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
     <?php if (!$web): ?>
     <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
     <?php endif; ?>
-    <?php foreach (['views', 'store', 'auth'] as $entry): ?>
+    <?php foreach (['views', 'store', 'auth', 'workspace'] as $entry): ?>
     <script defer src="<?= $asset("assets/v1.3.5/design-$entry.js") ?>"></script>
     <?php endforeach; ?>
 </head>
 <body data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"
     data-primary="<?= $channel === (getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary') ? '1' : '0' ?>"
+    <?= $supportEnabled ? 'data-support' : '' ?>
     data-brand="<?= htmlspecialchars($publicBrand['name'] ?? '', ENT_QUOTES) ?>">
 <div id="app"></div><dialog id="dialog" aria-label="گزینه‌ها و جزئیات"></dialog><div id="toast" role="status" hidden></div>
 </body>
