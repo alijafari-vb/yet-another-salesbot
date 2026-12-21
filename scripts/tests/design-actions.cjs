@@ -8,6 +8,7 @@ async function run(){
     const registry=[];
     for(const role of ['admin','owner','web','dealer']){
         for(const route of Object.keys(require(join(base,'design-'+role+'.json'))))registry.push([route,null]);
+        for(const route of Object.keys(require(join(base,'design-states.json'))[role]))registry.push([route,null]);
         for(const dialog of Object.keys(require(join(base,'design-dialogs.json'))[role]))registry.push([role+'/detail',dialog]);
     }
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN});
@@ -15,7 +16,7 @@ async function run(){
         const page=await browser.newPage({viewport:{width:390,height:844}});
         const errors=[];
         page.on('pageerror',e=>errors.push(e.message));
-        const actors=['admin','owner','dealer','web','dialogs'];
+        const actors=['admin','owner','dealer','web','dialogs','states'];
         const html='<!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8">'+
             actors.map(a=>'<link rel="alternate" data-layout="'+a+'" href="design-'+a+'.json">').join('')+
             ['design','design-workspace'].map(n=>'<link rel="stylesheet" href="'+n+'.css">').join('')+
@@ -41,7 +42,7 @@ async function run(){
             };
             for(const [route,dialog] of registry){
                 const tree=await YASBScreens.layout(dialog||route,!!dialog);
-                const model={route,dialog,actions:{},inputs:{}};
+                const model={route:route.split('#')[0],variant:route.split('#')[1],dialog,actions:{},inputs:{}};
                 walk(tree,model);
                 let last,returned=false;
                 await YASBScreens.render(root,model,{allowed:[route],back:()=>returned=true,send:p=>{last=p}});
@@ -70,8 +71,8 @@ async function run(){
             return {sent,local,hidden,inputs};
         },registry);
         console.log('Read-only dispatch probes, local and suppressed buttons',count);
-        assert.equal(count.sent+count.local+count.hidden,2007);
-        assert.equal(count.inputs,375);
+        assert.equal(count.sent+count.local+count.hidden,2231);
+        assert.equal(count.inputs,396);
         const interactions=await page.evaluate(async()=>{
             const root=document.querySelector('#workspace3');
             const fixture={route:'admin/admName',dialog:'admin/admName',inputs:{opVal:{integer:true,value:5,min:1,max:6},opWhy:{value:'یادداشت'}},actions:{}};

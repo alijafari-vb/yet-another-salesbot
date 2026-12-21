@@ -213,7 +213,7 @@ async function designReady(brand, initial) {
     if (initial) return designShow(initial);
     const requested=query.get('workspace');
     if (requested && Array.isArray(brand.workspace) && brand.workspace.includes(requested) &&
-        ['admin','owner',surface(role)].includes(requested.split('/')[0]) && YASBWorkspace.registry.has(requested)) {
+        ['admin','owner',surface(role)].includes(requested.split('/')[0]) && (YASBWorkspace.registry.has(requested)||YASBWorkspace.secondary.has(requested))) {
         workspace3={route:requested,context:{}};
         return designShow('workspace');
     }

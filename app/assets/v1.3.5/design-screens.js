@@ -9,7 +9,8 @@ const YASBScreens = (() => {
     async function layout(route,dialog=false) {
         const actor = route.split('/')[0];
         if (!actors.has(actor)) throw Error('Unknown surface');
-        const resource=dialog?'dialogs':actor;
+        const extra=route.includes('#')||YASBWorkspace.secondary.has(route);
+        const resource=dialog?'dialogs':extra?'states':actor;
         if (!cache.has(resource)) {
             const link = document.querySelector('link[data-layout="'+resource+'"]');
             if (!link || new URL(link.href).origin !== location.origin) throw Error('Missing layout asset');
@@ -19,7 +20,7 @@ const YASBScreens = (() => {
             }).catch(error=>{cache.delete(resource);throw error;}));
         }
         const source=await cache.get(resource);
-        const tree=own(dialog?own(source,actor):source,route);
+        const tree=own(dialog||extra?own(source,actor):source,route);
         if (!tree) throw Error('Unknown layout');
         return tree;
     }
@@ -105,7 +106,7 @@ const YASBScreens = (() => {
             }
             if (tag==='button') {
                 const binding=own(scope.actions,a.key);
-                const route=actor+'/'+a.action;
+                const route=actor==='owner'&&a.action==='rules'?'owner/localPolicy':actor+'/'+a.action;
                 const local=a.action==='back'?{kind:'back'}:!a.parameter&&allowed.includes(route)?{kind:'open',route}:null;
                 const command=a.action==='eye'&&binding!==null?{kind:'eye'}:model.dialog&&a.action==='close'&&a.label==='بستن'?{kind:'back'}:
                     binding===undefined?local:binding;
@@ -188,7 +189,8 @@ const YASBScreens = (() => {
 
     async function render(root,model,{allowed,back,open,send,source}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
-        const tree=await layout(model.dialog||model.route,!!model.dialog);
+        const variant=model.variant?model.route+'#'+model.variant:model.route;
+        const tree=await layout(model.dialog||variant,!!model.dialog);
         if (!root.isConnected) return;
         const {form,actions,fields}=build(tree,model,allowed);
         const actor=model.route.split('/')[0];

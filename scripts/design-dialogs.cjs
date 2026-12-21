@@ -3,6 +3,9 @@ const fs=require('node:fs');
 const {join}=require('node:path');
 const {extract,compile}=require('./design-layouts.cjs');
 const cases={
+    'admin/preview':'schedule',
+    'dealer/tglogin':'tgcheck',
+    'dealer/passkeys':'passkey',
     'web/tglogin':'tgcheck',
     'web/payg':'mtCustom mtExplain',
     'owner/transfer':'askTransfer',

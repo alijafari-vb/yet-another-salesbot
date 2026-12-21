@@ -55,9 +55,16 @@ async function ticketTask(task) {
 // The server advertises route keys, never markup, handlers, selectors or API URLs.
 const YASBWorkspace = (() => {
     const registry = new Map(groups.flatMap(([,actor,views])=>views.map(([key,title])=>[actor+'/'+key,title])));
+    // Contextual destinations reached from a role's own controls.
+    const secondary = new Set([
+        'admin/adjust','admin/preview','owner/prefs','owner/receiptDesk','owner/tenantPreview',
+        'dealer/config','dealer/gateStop','dealer/guide','dealer/prefs','dealer/qr',
+        'dealer/reset','dealer/security','dealer/tglogin','dealer/trial',
+        'dealer/newpass','dealer/change','dealer/passkeys','dealer/connect','dealer/groupRenew'
+    ]);
     const variants = {rename3:'نام اشتراک',toggle3:'وضعیت اشتراک',labelMulti:'برچسب گروهی',
         relocate:'تغییر موقعیت',askRefund:'درخواست بازپرداخت',beginMulti:'تمدید گروهی',ledger:'گردش کیف پول'};
-    const title = route => route === 'owner/manage' ? 'مدیریت فروشگاه' : (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
+    const title = route => secondary.has(route) ? names[route.split('/')[1]]||'جزئیات' : route === 'owner/manage' ? 'مدیریت فروشگاه' : (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
         Object.hasOwn(variants,route.split('/')[1]) ? variants[route.split('/')[1]] : '');
     const inputs = {
         charge:['amount'],agencyFund:['amount'],adjust:['amount','reason'],expense:['amount','reason'],
@@ -277,7 +284,7 @@ const YASBWorkspace = (() => {
         root.innerHTML='<p role="status">در حال دریافت…</p>';
         return send({phase:'read'});
     }
-    return {mount,registry};
+    return {mount,registry,secondary};
 })();
 
 function workspaceEnabled(key) {

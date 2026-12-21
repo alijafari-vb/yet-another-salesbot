@@ -2,7 +2,7 @@ const {chromium}=require('playwright/test');
 const {join}=require('node:path');
 const fs=require('node:fs');
 const root=join(__dirname,'..');
-async function extract(cases=null){
+async function extract(cases=null,extras=null){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN});
  try{
  const doc=await browser.newPage({viewport:{width:1280,height:840}});
@@ -11,13 +11,55 @@ async function extract(cases=null){
  await doc.route('**/*',r=>r.request().url()==='http://localhost/design.html'?r.fulfill({path:design}):r.abort());
  await doc.goto('http://localhost/design.html#web/home');
  doc.on('console',msg=>{if(msg.type()==='warning')console.error(msg.text())});
- const data=await doc.evaluate(({routes,cases})=>{
+ const data=await doc.evaluate(({routes,cases,extras})=>{
     const iconsByMarkup=new Map(Object.keys(icons).map(k=>{const el=document.createElement('div');el.innerHTML=icons[k];return [el.innerHTML,k]}));
     function encode(n){
         if(n.nodeType===3)return n.textContent;
         if(n.nodeType!==1)return null;
         if(n.localName==='svg')return ['icon',iconsByMarkup.get(n.outerHTML)||'unknown'];
         return [n.localName,Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),...Array.from(n.childNodes,encode).filter(Boolean)];
+    }
+    if(extras){
+        const result={};
+        const save=(path,variant='')=>{
+            const main=document.querySelector('main');
+            if(!main?.textContent.trim())throw Error('Missing '+path);
+            result[path+(variant?'#'+variant:'')]=encode(main);
+        };
+        for(const path of extras){
+            newRole(...path.split('/'));
+            save(path);
+        }
+        for(const roleName of ['web','dealer']){
+            newRole(roleName,'services');
+            action('select3');
+            save(roleName+'/services','selection');
+            action('select3');
+        }
+        for(const roleName of ['admin','owner']){
+            for(const view of ['caseSubs','caseMoney','subOps']){
+                newRole(roleName,view);
+                save(roleName+'/'+view,'record');
+            }
+        }
+        oi=orders.findIndex(o=>o.state==='ناقص');
+        newRole('admin','orderView');
+        save('admin/orderView','reconcile');
+        newRole('admin','mainReceipt');
+        save('admin/mainReceipt','resolved');
+        newRole('web','home');
+        const base=stores[0];
+        base.active=receipt3(base,makeQuote('purchase'),'fresh');
+        newRole('web','pending');
+        save('web/pending','unpaid');
+        const fund=receipt3(base,makeQuote('agency',250000,{store:0,contract:wc.id,name:''}),'wait');
+        Object.assign(fund,{method:'card',origin:'web'});
+        wc.active=fund;
+        for(const path of ['web/history','admin/wholesaleDesk','owner/creditHub','web/agency','web/fundStatus','owner/fundStatus']){
+            newRole(...path.split('/'));
+            save(path,'fund');
+        }
+        return result;
     }
     if(cases){
         const result={};
@@ -60,7 +102,7 @@ async function extract(cases=null){
         newRole(...r.split('/'));
         return [r,encode(document.querySelector('main'))];
     }));
- },{routes,cases});
+ },{routes,cases,extras});
  return data;
  } finally {await browser.close()}
 }
