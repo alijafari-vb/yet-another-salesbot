@@ -610,9 +610,11 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     const otherManifest = origin + '/app/storefront-manifest.php?channel=beta';
     const otherBefore = await (await buyer.request.get(otherManifest)).json();
     const ownerClick = title => owner.getByRole('button', { name: title, exact: true }).click({ timeout: 8000 });
+    const login = { username: 'Customer_alpha', password: '831095' };
     assert.equal((await owner.request.post(ownerApi + '&session=login', {
-        headers: { Origin: origin }, data: { username: 'Customer_alpha', password: '831095' },
+        headers: { Origin: origin }, data: login,
     })).status(), 200);
+    await require('./owner-policy.cjs')({ browser, owner, buyer, origin, alternateOrigin, key, snapshot, id, login });
     await owner.goto(origin + '/shop/alpha');
     await ownerClick('حساب');
     await ownerClick('فروشگاه من');
