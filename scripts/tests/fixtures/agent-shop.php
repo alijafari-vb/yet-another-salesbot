@@ -111,9 +111,17 @@ check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not r
 \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
 $edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111'), 200, 'seller');
 $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
+    $log = "$lab/telegram/calls.jsonl";
+    $before = count(file($log, FILE_IGNORE_NEW_LINES));
     $edgeUpdate($makeUpdate(420002, $command), 200, 'seller');
-    $messages = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
-    return json_decode(end($messages), true, 16, JSON_THROW_ON_ERROR)[1];
+    // Button taps also produce a trailing answerCallbackQuery, which contains no menu.
+    $messages = [];
+    foreach (array_slice(file($log, FILE_IGNORE_NEW_LINES), $before) as $line) {
+        [$method, $payload] = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
+        if ($method === 'seller:sendmessage' && $payload['chat_id'] === 420002) $messages[] = $payload;
+    }
+    check(count($messages) === 1, 'Expected exactly one new customer message');
+    return $messages[0];
 };
 $go = static fn ($reply, $key) => $button(['reply_markup' => json_encode($reply['reply_markup'], JSON_THROW_ON_ERROR)], $key);
 $quoteReply = $shopReply($go($shopReply('/shop'), 'q'));
