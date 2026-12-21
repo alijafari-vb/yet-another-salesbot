@@ -194,7 +194,7 @@
 |---|---:|---|---|---|
 | A02.01 | 0.19 | PASS | گزارش پایهٔ اعتبار در نقش فروشنده | [rc-A02](https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L19) |
 | A02.02 | 0.55 | OPEN | ساخت، ویرایش، تکثیر، ترتیب و توقف پلن بدون حذف سوابق از هر دو محیط نماینده | — |
-| A02.03 | 0.37 | OPEN | جست‌وجوی مشتری و مصرف، گردش، یادداشت خصوصی، پیام، مسدودی، ارسال دوباره، انتقال و عملیات گروهی با حسابرسی | — |
+| A02.03 | 0.37 | OPEN | جست‌وجوی مشتری و مصرف، گردش، یادداشت خصوصی، پیام، مسدودی، ارسال دوباره، انتقال و عملیات گروهی با حسابرسی | [subscriptionTransfer](https://github.com/alijafari-vb/yet-another-salesbot/blob/7499034b0a302652b2d2f3ed4eecfb4cbaa307c0/docs/recovery/evidence/subscription-transfer/README.md) |
 | A02.04 | 0.37 | OPEN | تطبیق گزارش بازه‌ای فروش، سود، مانده و رزرو، سرویس فعال، رسید و سفارش مشکل‌دار با فیلتر وضعیت در همان فروشگاه | — |
 | A02.05 | 0.37 | OPEN | هشت مقصد مالک بات و پنج تب مدیریت مینی‌اپ، سلامت بات و تسویه، برگشت به دید مشتری و منع مشتری از گزارش و نرخ عمده | — |
 | A02.06 | 0.55 | OPEN | در مدیریت اصلی موجود قرارداد، سلامت زیرساخت و دامنه، تعلیق و بازیابی اتصال با احراز دوباره، بدون مدیریت روزمرهٔ نماینده | — |
@@ -250,7 +250,7 @@
 | A06.01 | 0.62 | PASS | رد دسترسی متقاطع فایل و تیکت و خروجی و صف و کش در آزمون دو فروشنده | [iso](https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/A06-ISOLATION-FA.md) |
 | A06.02 | 0.62 | PASS | خروج در دو تب و رد دسترسی حساب دوم به فاکتور و فایل قبلی | [new](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878942433) |
 | A06.03 | 0.93 | PASS | تعیین فروشگاه در سرور و منع دسترسی متقاطع در تمام خواندن و نوشتن‌ها | [stg01r2](https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md) |
-| A06.04 | 0.62 | RECHECK | لغو اختیار همکار و کنترل لینک قدیمی، جست‌وجو و دستیار، احراز دوبارهٔ مالک برای کارت، توکن و انتقال مالکیت | — |
+| A06.04 | 0.62 | RECHECK | لغو اختیار همکار و کنترل لینک قدیمی، جست‌وجو و دستیار، احراز دوبارهٔ مالک برای کارت، توکن و انتقال مالکیت | [subscriptionTransfer](https://github.com/alijafari-vb/yet-another-salesbot/blob/7499034b0a302652b2d2f3ed4eecfb4cbaa307c0/docs/recovery/evidence/subscription-transfer/README.md) |
 | A06.05 | 0.62 | PASS | تفکیک دفتر شخصی و اعتبار عمده در تعویض فضای کاری مشتری و نماینده و مدیر | [seller-statement](https://github.com/alijafari-vb/yet-another-salesbot/blob/88b04c6bd71efafa40e02ec011e338673eff9e44/scripts/tests/fixtures/storefront-customer.cjs) |
 
 ### A07
