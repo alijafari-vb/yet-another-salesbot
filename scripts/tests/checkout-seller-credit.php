@@ -46,6 +46,7 @@ if (($argv[1] ?? null) === '--worker') {
     $pdo = creditDb();
     touch($barrier);
     echo json_encode(creditAttempt(static fn () => match ($operation) {
+        'owner-quote' => \Faoxima\Orders\Checkout\OwnerQuote::open($pdo, 'erfshop', 77101, $input, 'office', 'ali'),
         'buy' => issueCredit($pdo, (int) $seller, (int) $input),
         'pay' => CheckoutInvoices::acceptVerifiedPayment($pdo, (int) $seller, $input, 'verified-receipt', 95000),
         'expire' => CheckoutDrafts::expire($pdo, (int) $seller, (int) $input, time()),
@@ -378,3 +379,4 @@ exerciseSellerRefundReservation($pdo, $driver);
 
 require __DIR__ . '/fixtures/seller-membership.php';
 exerciseSellerMembership($pdo);
+require __DIR__ . '/fixtures/owner-quote.php';

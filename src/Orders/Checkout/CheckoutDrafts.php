@@ -89,9 +89,13 @@ final class CheckoutDrafts
             if ($update->rowCount() !== 1) {
                 return false;
             }
-            $read = $pdo->prepare('SELECT wholesale_toman FROM checkout_draft WHERE id = ?');
+            $read = $pdo->prepare('SELECT wholesale_toman,customer_id FROM checkout_draft WHERE id = ?');
             $read->execute([$draftId]);
-            if ($read->fetchColumn() !== null) {
+            $draft = $read->fetch(PDO::FETCH_ASSOC);
+            if (str_starts_with($draft['customer_id'], 'owner:')) {
+                OwnerQuote::releaseUnused($pdo, $tenantId, $draftId);
+            }
+            if ($draft['wholesale_toman'] !== null) {
                 SellerCredit::releaseUnpaid($pdo, $tenantId, $draftId, $now);
             }
             return true;

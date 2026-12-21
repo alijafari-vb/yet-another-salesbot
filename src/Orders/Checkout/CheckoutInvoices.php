@@ -67,6 +67,7 @@ final class CheckoutInvoices
             ) ENGINE=InnoDB",
             CheckoutDelivery::leaseDdl(),
             CheckoutDeliveryIntent::schema(),
+            ...OwnerQuote::schema(),
             CheckoutSubscriptions::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
                 invoice_id BINARY(16) PRIMARY KEY,
@@ -88,6 +89,8 @@ final class CheckoutInvoices
 
     public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null): ?array
     {
+        // An owner preview cannot enter the retail payment flow.
+        if (str_starts_with($customerId, 'owner:')) return null;
         // MariaDB may invalidate the invoice snapshot while waiting for the seller's
         // last credit. Retry only this rolled-back, database-only operation.
         for ($attempt = 1; ; ++$attempt) {

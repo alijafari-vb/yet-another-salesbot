@@ -117,11 +117,11 @@ final class SellerBotRegistry
         });
     }
 
-    public static function status(PDO $db, string $name, array $channel): string
+    public static function status(PDO $db, string $name, array $channel, bool $lock = false): string
     {
         $query = $db->prepare('SELECT c.token_hash,c.webhook_hash FROM seller_bot_registry r
             JOIN seller_bot_credential c ON c.bot_id=r.bot_id AND c.revoked_at IS NULL
-            WHERE r.bot_id=? AND r.tenant_id=? AND r.channel=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL');
+            WHERE r.bot_id=? AND r.tenant_id=? AND r.channel=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL' . ($lock ? ' FOR UPDATE' : ''));
         $query->execute(self::binding($name, $channel));
         $row = $query->fetch(PDO::FETCH_NUM);
         if (!$row) return 'inactive';
