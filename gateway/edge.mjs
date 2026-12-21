@@ -11,7 +11,7 @@ const noticeCopy = Object.freeze({
     renewal: 'تمدید اشتراک شما انجام شد.',
 });
 
-async function checkout(request, url) {
+async function checkout(request, url, sellerSupport) {
     const proof = request.headers.get('X-Telegram-Init-Data');
     if (!proof || proof.length > 8192) return null;
     const version = request.headers.get('X-YASB-Checkout-Version');
@@ -19,9 +19,12 @@ async function checkout(request, url) {
     const fields = [...url.searchParams].filter(([key]) => key !== 'channel');
     const selector = Object.fromEntries(fields);
     if (Object.keys(selector).length !== fields.length) return null;
-    if (request.method === 'POST' && fields.length === 0) {
+    if (request.method === 'POST') {
         if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
-        return { method: 'POST', selector, proof, body: await readJson(request, 2048) };
+        if (fields.length && (!sellerSupport || fields.length !== 1 || selector.support !== 'direct')) return null;
+        const body = await readJson(request, 2048);
+        if (fields.length && (Object.keys(body).length !== 1 || typeof body.username !== 'string')) return null;
+        return { method: 'POST', selector, proof, body };
     }
     if (request.method !== 'GET' || fields.length !== 1
         || !('invoiceId' in selector || ['brand', 'offers', 'loyalty'].includes(selector.view))) return null;
@@ -118,7 +121,7 @@ function coreResponse(result) {
     return new Response(result.body, { status: result.status, headers });
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false }) {
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
@@ -163,7 +166,7 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
         try {
             if (url.pathname === '/api/checkout-draft.php') {
                 kind = 'checkout';
-                payload = await checkout(request, url);
+                payload = await checkout(request, url, enableSellerSupport && channel === 'seller' && !!allowTester);
                 if (!payload) return reply(400);
                 // The core still authenticates the complete signed Telegram payload.
                 if (allowTester && !allowTester(channel, telegramUserId(payload.proof))) return reply(403);

@@ -133,3 +133,16 @@ $contactApi('');
 check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['supportKey'])
     && !\Faoxima\Orders\Checkout\CheckoutChannels::directSupport($bothShops['primary']), 'Removal or primary support policy');
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";
+
+$worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
+check(is_resource($worker), 'Cannot start staging Worker fixture');
+$init = static fn ($actor, $key) => substr($proof($actor, $key), strlen('X-Telegram-Init-Data: '));
+fwrite($workerPipes[0], json_encode([
+    'port' => parse_url($base, PHP_URL_PORT),
+    'key' => $gatewayPeers['stage-peer']['key'], 'limitedKey' => $gatewayPeers['limited-peer']['key'],
+    'owner' => $init(420001, $sellerBotKey), 'customer' => $init(420002, $sellerBotKey),
+    'wrongBot' => $init(420001, $botKey),
+], JSON_THROW_ON_ERROR));
+fclose($workerPipes[0]);
+check(proc_close($worker) === 0 && $customerBrand()['directSupport'] === '', 'Staging Worker support contract');
+echo "Staging Worker and PHP support settings passed.\n";

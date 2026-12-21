@@ -29,6 +29,7 @@ export default {
                     signal: AbortSignal.timeout(['primary-miniapp', 'telegram-update'].includes(kind) ? 25000 : 6000),
                 }),
                 enablePrimaryMiniApp: true,
+                enableSellerSupport: true,
                 enableTelegramUpdates: env.ENABLE_TELEGRAM_UPDATES === '1',
                 allowTester,
                 sendBot: stagingRecipientPolicy(allowTester, botSender(channels)),

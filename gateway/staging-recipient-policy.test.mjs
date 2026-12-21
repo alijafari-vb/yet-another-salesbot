@@ -171,3 +171,37 @@ test('primary agent alerts carry fixed copy and an uncertain send is held for re
     assert.equal(sent.length, 2);
     assert.deepEqual(sent[0], { chat_id: 101, text: 'درخواست نمایندگی جدید دارید. در پنل اصلی، بخش «درخواست‌های نمایندگی» را بررسی کنید.' });
 });
+
+test('only staging seller support forwards a single username from an approved tester', async t => {
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (_, options) => {
+        calls.push(await open({ name: env.GATEWAY_PEER, key: env.GATEWAY_KEY }, 'core', JSON.parse(options.body)));
+        return Response.json({ status: true });
+    });
+    const path = 'seller&support=direct';
+    const proof = id => new URLSearchParams({ user: JSON.stringify({ id }) }).toString();
+    const update = (query = path, body = { username: '@ShopHelp' }, id = 101) =>
+        new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=' + query, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': proof(id) },
+            body: JSON.stringify(body),
+        });
+    for (const query of ['primary&support=direct', path + '&support=direct', path + '&card=inbox',
+        'seller&card=approve', 'seller&card=inbox', 'seller&support=other']) {
+        assert.equal((await worker.fetch(update(query), env)).status, 400);
+    }
+    for (const body of [{}, { username: 1 }, { username: 'name', owner: 'other' }, { username: 'x'.repeat(2048) }]) {
+        assert.equal((await worker.fetch(update(path, body), env)).status, 400);
+    }
+    assert.equal((await worker.fetch(update(path, undefined, 303), env)).status, 403);
+    assert.equal((await normalWorker.fetch(update(), env)).status, 400);
+    assert.equal(calls.length, 0);
+    for (const username of ['@ShopHelp', '']) {
+        const response = await worker.fetch(update(path, { username }), env);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        const packet = calls.pop();
+        assert.equal(packet.channel, 'seller');
+        assert.equal(packet.kind, 'checkout');
+        assert.deepEqual(packet.data, { method: 'POST', selector: { support: 'direct' }, proof: proof(101), body: { username } });
+    }
+});

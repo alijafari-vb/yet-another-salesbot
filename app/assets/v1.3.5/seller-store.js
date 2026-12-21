@@ -20,6 +20,7 @@ let linkRequest = null;
 let sessionView = null;
 let sellerEnabled = false;
 let ownerReceipts = null;
+let gatewaySupport = null;
 let ownerPurchase = false;
 let directSupport = null;
 const contactButton = () => directSupport
@@ -365,11 +366,16 @@ const transferRequest = (action, data = {}) => request(web ? { session: 'seller-
 const latinDigits = value => value.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
 
 async function transferInbox() {
-    const { items, last4 } = await transferRequest('inbox');
-    if (!web) ownerReceipts = items.length;
+    // The staging settings route has no authority to read receipts or register a card.
+    if (gatewaySupport === false) {
+        content.innerHTML = '<p role="status">تنظیمات این مسیر فعال نیست. از دستور /support در بات فروشگاه استفاده کنید.</p>';
+        return;
+    }
+    const { items, last4 } = gatewaySupport ? {} : await transferRequest('inbox');
+    if (!web && !gatewaySupport) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
-        <h2>رسیدهای کارت‌به‌کارت</h2>
-        ${directSupport !== null && ownerReceipts !== null ? `<details>
+        <h2>${gatewaySupport ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
+        ${directSupport !== null && (ownerReceipts !== null || gatewaySupport) ? `<details ${gatewaySupport ? 'open' : ''}>
             <summary>پشتیبانی تلگرام · ${directSupport ? '<bdi>@' + escapeHtml(directSupport) + '</bdi>' : 'تنظیم نشده'}</summary>
             <form data-transfer="support">
                 <label class="form-row">آیدی عمومی پشتیبانی<input dir="ltr" name="username" maxlength="33" placeholder="@username"
@@ -377,7 +383,8 @@ async function transferInbox() {
                 <p>مشتری با این آیدی به شما پیام می‌دهد. برای حذف، فیلد را خالی و ذخیره کنید.</p>
                 <button type="submit" class="btn btn-primary">ذخیره آیدی</button>
             </form></details>` : ''}
-        ${last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
+        ${gatewaySupport ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
+            : last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
                 data-price="${item.amount}" data-order="${item.invoice}">${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
                 : '<p>رسیدی در انتظار بررسی نیست.</p>'}
@@ -693,6 +700,7 @@ async function account() {
                 : seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
             ${seller?.wholesaleBound || seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
+            ${gatewaySupport ? accountRow('data-section="transfer"', 'phone', 'تنظیم پشتیبانی تلگرام') : ''}
             ${ownerReceipts !== null || receiptCount
                 ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((receiptCount)
                     ? ' (' + receiptCount + ')' : '')) : ''}
@@ -1296,6 +1304,7 @@ async function boot() {
         const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
         directSupport = !web && typeof brand.directSupport === 'string' ? brand.directSupport : null;
+        gatewaySupport = !web && directSupport !== null && typeof brand.gatewaySupport === 'boolean' ? brand.gatewaySupport : null;
         ownerReceipts = brand.pendingReceipts ?? null;
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;

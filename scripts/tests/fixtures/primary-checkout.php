@@ -163,6 +163,9 @@ PHP);
     putenv('FAOXIMA_STOREFRONT_WEB_ORIGIN=https://store-fixture.invalid');
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
+        $gatewayPeers['stage-peer']['sellerSupport'] = true;
+        $gatewayPeers['limited-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller']];
+        putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
         $channels['seller'] += ['agentSetup' => true, 'identityApp' => 'FixtureAgentBot'];
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
         putenv('YASB_MANUAL_SELLER=' . json_encode(['origin' => 'https://store-fixture.invalid',

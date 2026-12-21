@@ -53,7 +53,10 @@ final class CheckoutGateway
                 return self::primaryMiniApp($data);
             }
             if ($packet['kind'] === 'checkout') {
-                self::checkout($channels, $connect, $channel, $data);
+                $sellerSupport = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                    && ($peers[$envelope['peer']]['sellerSupport'] ?? false) === true
+                    && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
+                self::checkout($channels, $connect, $channel, $data, $sellerSupport);
                 return null;
             }
 
@@ -119,14 +122,21 @@ final class CheckoutGateway
         return null;
     }
 
-    private static function telegramUpdate(array $data, string $channel, string $secret): array
+    private static function testers(string $channel): array
     {
         $testers = json_decode(getenv('FAOXIMA_STAGING_TELEGRAM_TESTERS', true) ?: 'null', true);
         $allowed = $testers[$channel] ?? null;
         if (!is_array($allowed) || !array_is_list($allowed) || $allowed === []
             || array_filter($allowed, static fn ($id) => !is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id)) !== []) {
-            Response::notFound();
+            return [];
         }
+        return $allowed;
+    }
+
+    private static function telegramUpdate(array $data, string $channel, string $secret): array
+    {
+        $allowed = self::testers($channel);
+        if (!$allowed) Response::notFound();
         $raw = $data['update'] ?? null;
         if (count($data) !== 1 || !is_string($raw) || strlen($raw) > 65536) {
             Response::badRequest('Invalid Telegram update');
@@ -180,7 +190,7 @@ final class CheckoutGateway
         return ['method' => $method, 'payload' => $payload, 'token' => $token, 'allowed' => $allowed];
     }
 
-    private static function checkout(string $channels, callable $connect, string $channel, array $data): void
+    private static function checkout(string $channels, callable $connect, string $channel, array $data, bool $sellerSupport): void
     {
         $method = $data['method'] ?? null;
         $selector = $data['selector'] ?? null;
@@ -189,7 +199,9 @@ final class CheckoutGateway
             Response::badRequest('Invalid checkout envelope');
         }
         $body = null;
-        if ($method === 'POST' && $selector === [] && count($data) === 4 && is_array($data['body'] ?? null)) {
+        $support = $selector === ['support' => 'direct'];
+        if ($support && !$sellerSupport) Response::notFound();
+        if ($method === 'POST' && ($selector === [] || $support) && count($data) === 4 && is_array($data['body'] ?? null)) {
             $body = json_encode($data['body'], JSON_THROW_ON_ERROR);
             if (strlen($body) > 2048) {
                 Response::fail(413, 'Checkout body is too large');
@@ -203,6 +215,6 @@ final class CheckoutGateway
         $_SERVER['REQUEST_METHOD'] = $method;
         $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] = $proof;
         $_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] = '1';
-        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel);
+        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel, gatewaySupport: $sellerSupport);
     }
 }

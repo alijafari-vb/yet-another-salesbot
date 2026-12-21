@@ -44,6 +44,7 @@ final class CheckoutDraft
         ?callable $webCustomer = null,
         ?string $gatewayBody = null,
         ?string $gatewayChannel = null,
+        bool $gatewaySupport = false,
     ): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
@@ -124,10 +125,11 @@ final class CheckoutDraft
                 : $webCustomer($name, $channel);
 
             if (array_key_exists('support', $_GET)) {
-                if ($webCustomer !== null || $gatewayChannel !== null || $method !== 'POST' || count($_GET) !== 2
-                    || $_GET['support'] !== 'direct' || !\Faoxima\Telegram\Runtime\AgentShop::enabled($channel)) Response::notFound();
+                if ($webCustomer !== null || ($gatewayChannel !== null && (!$gatewaySupport || $gatewayBody === null))
+                    || $method !== 'POST' || count($_GET) !== 2 || $_GET['support'] !== 'direct'
+                    || !CheckoutChannels::directSupport($channel)) Response::notFound();
                 if ($customerId !== (string) $channel['registrationOwner']) Response::forbidden();
-                $data = self::decodePayload(self::readPostBody());
+                $data = self::decodePayload($gatewayBody ?? self::readPostBody());
                 if (count($data) !== 1 || !is_string($data['username'] ?? null)) Response::badRequest();
                 header('Cache-Control: private, no-store');
                 try {
@@ -221,11 +223,15 @@ final class CheckoutDraft
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
-                        $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
+                        if ($gatewayChannel !== null && CheckoutChannels::directSupport($channel)) {
+                            $result['gatewaySupport'] = $gatewaySupport;
+                        } else {
+                            $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
+                        }
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null && !empty($channel['registrationOwner'])) {
                         $result = \Faoxima\Telegram\Runtime\AgentShop::brand($connect(), $channel, $result);
-                        $result['handoff'] = true;
+                        $result['handoff'] = $gatewayChannel === null;
                     }
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
                         if ($_GET['view'] === 'brand') {
