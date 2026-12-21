@@ -81,6 +81,20 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         $this->deliverWithLink($sellerId, $customerId, $target, $idempotencyKey);
     }
 
+    public function transfer(int $seller, string $customer, string $id, string $old, ?callable $claim): string
+    {
+        $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $id);
+        if (empty($source['panel_name'])) throw new RuntimeException('Missing owner subscription');
+        $plan = json_decode($source['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        $route = $this->routes[$seller][$target] ?? [];
+        if (($plan['driver'] ?? null) !== 'rebecca' || ($route['driver'] ?? null) !== 'rebecca'
+            || $route['panelCode'] !== $plan['panelCode'] || $route['rebeccaAdminId'] !== $plan['rebeccaAdminId']) {
+            throw new RuntimeException('Seller connection changed');
+        }
+        return $this->rebecca->transfer($seller, $customer, $id, $source, $plan, $old, $claim);
+    }
+
     public function refresh(int $seller, string $customer, string $invoice): bool
     {
         $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $invoice);

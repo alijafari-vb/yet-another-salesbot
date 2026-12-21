@@ -82,6 +82,43 @@ final class RebeccaCheckoutDelivery
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
     }
 
+    public function transfer(int $seller, string $customer, string $id, array $source, array $plan,
+        string $old, ?callable $claim): string
+    {
+        [$config, $remote] = $this->readBound($seller, $customer, $id, $source, $plan, true);
+        $endpoint = $config['panel']['url_panel'];
+        $link = static fn ($account) => CheckoutDelivery::subscriptionUrl($endpoint,
+            Rebecca::rebeccaSubscriptionUrl($account, $endpoint));
+        if ($claim !== null) {
+            if ($link($remote) !== $old || self::linkStatus($endpoint, $old) !== 200 || !$claim()) {
+                throw new RuntimeException('Transfer requires reconciliation');
+            }
+            self::request($config, 'POST', '/api/user/' . rawurlencode($source['panel_name']) . '/revoke_sub');
+            [, $remote] = $this->readBound($seller, $customer, $id, $source, $plan, true);
+        }
+        $new = $link($remote);
+        if ($new === $old || !in_array(self::linkStatus($endpoint, $old), [401,403,404,410], true)
+            || self::linkStatus($endpoint, $new) !== 200) {
+            throw new RuntimeException('Subscription rotation not verified');
+        }
+        return $new;
+    }
+
+    /** Never send panel credentials to subscription URLs or follow redirects. */
+    private static function linkStatus(string $endpoint, string $url): int
+    {
+        if (!str_starts_with($url, $endpoint . '/')
+            || !preg_match('~\A/(?:[A-Za-z0-9_-]+/)*sub/[A-Za-z0-9._=-]+/?\z~', substr($url, strlen($endpoint)))
+            || str_contains($url, '/.')) {
+            throw new RuntimeException('Unsupported subscription host or path');
+        }
+        $curl = curl_init($url);
+        curl_setopt_array($curl, [CURLOPT_TIMEOUT => 6, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_WRITEFUNCTION => static fn ($handle, $chunk) => strlen($chunk)]);
+        return curl_exec($curl) ? (int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE) : 0;
+    }
+
     public function refresh(int $sellerId, string $customerId, string $sourceId, array $source, array $plan): void
     {
         [, $remote] = $this->readBound($sellerId, $customerId, $sourceId, $source, $plan, false);

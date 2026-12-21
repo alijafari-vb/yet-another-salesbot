@@ -1,6 +1,6 @@
 import { sellerEnrollment } from './seller-enrollment.js?v=10';
 import { shopIntro } from './seller-setup.js?v=5';
-import { serviceCard } from './service-card.js?v=1';
+import { serviceCard } from './service-card.js?v=2';
 import { supportView } from './storefront-support.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
 import { homeShortcuts } from './home-shortcuts.js?v=1';
@@ -21,6 +21,7 @@ let sessionView = null;
 let sellerEnabled = false;
 let ownerReceipts = null;
 let ownerPurchase = false;
+let receiveTransfers = false;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
@@ -530,6 +531,54 @@ function telegramOffer() {
         </div></aside>`;
 }
 
+function subscriptionInbox(items) {
+    const hasCode = items.some(item => item.state === 'requested');
+    return `<section class="seller-list" aria-label="انتقال اشتراک">
+        <h2 class="section-title">دریافت اشتراک از فروشگاه</h2>
+        ${items.map((item, index) => {
+            const code = escapeHtml(item.code);
+            const deadline = new Date(Number(item.expiresAt) * 1000).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' });
+            const action = (op, label, style = 'ghost') => `<button type="button" class="btn btn-${style}" data-handoff="${op}" data-code="${code}">${label}</button>`;
+            const expiry = item.serviceExpiry && new Date(item.serviceExpiry * 1000).toLocaleDateString('fa-IR');
+            const name = `<bdi dir="ltr" class="seller-order-id">${escapeHtml(item.name)}</bdi>
+                ${expiry && item.limitBytes ? `<span>آخرین اطلاعات ثبت‌شده · سقف ${Number((item.limitBytes / 1073741824).toFixed(2))} گیگابایت · انقضا ${expiry}</span>` : ''}`;
+            let body;
+            if (item.state === 'requested') {
+                body = `<strong>کد دریافت تا ساعت ${deadline}</strong>
+                    <span>این کد را فقط به مالک همین فروشگاه بدهید. سپس پیشنهاد را بررسی کنید.</span>
+                    <input class="seller-link" dir="ltr" aria-label="کد دریافت" readonly value="${code}" id="invite-${index}">
+                    <button class="btn btn-ghost" type="button" data-copy-link="invite-${index}">کپی کد</button>
+                    ${action('decline', 'لغو کد')}`;
+            } else if (item.state === 'offered') {
+                body = `<strong>پیشنهاد انتقال تا ساعت ${deadline}</strong>${name}
+                    <span>با پذیرش شما لینک قبلی باطل می‌شود و لینک تازه فقط به شما می‌رسد. مبلغی از شما کسر نمی‌شود.</span>
+                    ${action('accept', 'انتقال این اشتراک را می‌پذیرم', 'primary')}${action('decline', 'رد پیشنهاد')}`;
+            } else if (item.state === 'rotating') {
+                body = `${name}<span>پذیرش ثبت شد. تا بررسی لغو لینک قبلی منتظر بمانید.</span>${action('accept', 'بررسی دوبارهٔ تحویل')}`;
+            } else {
+                body = `<strong>اشتراک دریافتی</strong>${name}
+                    <input class="seller-link" dir="ltr" aria-label="لینک دریافتی" readonly value="${escapeHtml(item.link)}" id="received-${index}">
+                    <button class="btn btn-primary" type="button" data-copy-link="received-${index}">کپی لینک</button>`;
+            }
+            return `<article class="card seller-order"><div class="card-body">${body}</div></article>`;
+        }).join('')}
+        ${hasCode ? '' : '<button type="button" class="btn btn-ghost" data-handoff="request">ساخت کد دریافت ۱۵ دقیقه‌ای</button>'}
+        <button type="button" class="btn btn-ghost" data-handoff="inbox">به‌روزرسانی پیشنهادها</button>
+    </section>`;
+}
+
+async function handoffAction(button) {
+    const { handoff, code, source, reference } = button.dataset;
+    if (handoff === 'offer' || handoff === 'cancel') {
+        const value = code || button.parentElement.querySelector('input').value.trim().toLowerCase();
+        if (!/^[a-f0-9]{32}$/.test(value)) return signal('کد دریافت مشتری را کامل وارد کنید.');
+        await request({}, { handoff, code: value, source });
+        return ownerSummary(await request({}, { ownerAction: 'status', reference }));
+    }
+    const result = await request({}, { handoff, code });
+    content.querySelector('[data-inbox]').innerHTML = subscriptionInbox(result.items);
+}
+
 async function services(home = false, after = '') {
     select(home ? 'home' : 'services');
     const connection = home && web && localAccount && identityEnabled
@@ -538,7 +587,9 @@ async function services(home = false, after = '') {
         if (error.status === 401) throw error;
         return null;
     });
-    const rows = page && (home ? page.items.slice(0, 3) : page.items);
+    const inbox = !home && !after && receiveTransfers
+        ? await request({}, { handoff: 'inbox' }).catch(() => null) : null;
+    const rows = page && (home ? page.items.slice(0, 3) : page.items.filter(item => !item.transferred || !inbox));
     const status = await connection;
     if (status?.state === 'linked') markLater(false);
     content.innerHTML = `${status?.state === 'unlinked' ? telegramOffer() : ''}${home ? homeShortcuts(supportEnabled) : ''}
@@ -546,8 +597,10 @@ async function services(home = false, after = '') {
             <h2 class="section-title">${icon('box')} ${home ? 'اشتراک‌های اخیر' : 'اشتراک‌های من'}</h2>
             ${home ? '<button type="button" class="section-link" data-section="services">مشاهده همه</button>' : ''}
         </div>
+        ${!home && !after && receiveTransfers ? `<div data-inbox>${inbox ? subscriptionInbox(inbox.items)
+            : '<button class="btn btn-ghost" data-handoff="inbox">تلاش دوباره برای دریافت پیشنهادها</button>'}</div>` : ''}
         <div class="seller-list services-list mt-sm">${!page ? '<button type="button" class="btn btn-ghost" data-section="services">تلاش دوباره برای دریافت اشتراک‌ها</button>'
-            : rows.length ? rows.map(item => serviceCard(item, { storefront: true })).join('') : '<div class="empty">' + icon('globe', 'class="ico ico-xl ico-muted"') + '<p>هنوز اشتراکی تحویل نگرفته‌اید.</p></div>'}
+            : rows.length ? rows.map(item => serviceCard(item, { storefront: true })).join('') : inbox?.items.length ? '' : '<div class="empty">' + icon('globe', 'class="ico ico-xl ico-muted"') + '<p>هنوز اشتراکی تحویل نگرفته‌اید.</p></div>'}
         ${!home && page?.next ? `<button type="button" class="btn btn-ghost" data-services-after="${page.next}">اشتراک‌های قدیمی‌تر</button>` : ''}</div>`;
 }
 
@@ -895,8 +948,16 @@ function ownerSummary(order) {
         <div class="seller-list">${order.items.map((item, index) => `<div class="card-body">
             <bdi dir="ltr" class="seller-order-id">${escapeHtml(item.name)}</bdi>
             ${order.confirmed ? `<span>${states[item.state]}</span>` : ''}
-            ${item.link ? `<span>فروش ${fmtPrice(item.sale)} · هزینه ${fmtPrice(item.cost)} · سود ${fmtPrice(item.profit)}</span>
-                <input readonly class="seller-link" dir="ltr" id="link-${index}" aria-label="لینک ${escapeHtml(item.name)}" value="${escapeHtml(item.link)}">
+            ${item.state === 'delivered' ? `<span>فروش ${fmtPrice(item.sale)} · هزینه ${fmtPrice(item.cost)} · سود ${fmtPrice(item.profit)}</span>` : ''}
+            ${item.transferable ? `<details><summary>انتقال به مشتری</summary>
+                <p>کد موقت را از بخش اشتراک‌های مشتری بگیرید. پس از پذیرش او، لینک و دسترسی قبلی شما قطع می‌شود.</p>
+                <input class="seller-link" dir="ltr" aria-label="کد دریافت مشتری" placeholder="کد دریافت مشتری" maxlength="32" autocomplete="off">
+                <button type="button" class="btn btn-ghost" data-handoff="offer" data-source="${escapeHtml(item.source)}" data-reference="${escapeHtml(order.reference)}">پیشنهاد انتقال</button>
+            </details>` : ''}
+            ${item.cancelCode ? `<span>منتظر پاسخ مشتری</span><button type="button" class="btn btn-ghost" data-handoff="cancel" data-code="${escapeHtml(item.cancelCode)}" data-reference="${escapeHtml(order.reference)}">لغو پیشنهاد</button>` : ''}
+            ${item.transfer === 'rotating' ? '<span>در حال بررسی لغو لینک قبلی</span>' : ''}
+            ${item.transfer === 'received' ? '<span>به مشتری منتقل شد</span>' : ''}
+            ${item.link ? `<input readonly class="seller-link" dir="ltr" id="link-${index}" aria-label="لینک ${escapeHtml(item.name)}" value="${escapeHtml(item.link)}">
                 <button type="button" class="btn btn-ghost" data-copy-link="link-${index}">کپی لینک</button>
                 <button type="button" class="btn btn-ghost" data-owner-action="qr" data-index="${index}" data-reference="${escapeHtml(order.reference)}">نمایش QR</button>
                 <canvas hidden aria-label="QR ${escapeHtml(item.name)}"></canvas>
@@ -1073,7 +1134,9 @@ shell.addEventListener('click', async event => {
     lock(true);
     let focus = false;
     try {
-        if (button.hasAttribute('data-seller-space')) {
+        if (button.dataset.handoff) {
+            await handoffAction(button);
+        } else if (button.hasAttribute('data-seller-space')) {
             await sellerEnrollment({ content, request, passwordField, signal, lock, focusHeading }).open();
         } else if (button.dataset.receipt) {
             await reviewPhoto(button.dataset);
@@ -1143,7 +1206,7 @@ shell.addEventListener('click', async event => {
             input.select();
             try {
                 await navigator.clipboard.writeText(input.value);
-                signal('لینک اشتراک کپی شد.');
+                signal(copyLink.startsWith('invite-') ? 'کد دریافت کپی شد.' : 'لینک اشتراک کپی شد.');
             } catch (_) {
                 input.focus();
                 signal('لینک انتخاب شد. آن را کپی کنید.');
@@ -1151,7 +1214,10 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined && !file;
     } catch (error) {
-        if (button.dataset.ownerAction && error.status !== 401) {
+        if (button.dataset.handoff && error.status !== 401) {
+            signal(error.status === 409 ? 'کد یا پیشنهاد معتبر نیست. وضعیت اشتراک را به‌روز کنید.'
+                : 'تحویل تأیید نشد. پیشنهادها را به‌روز کنید و وضعیت را دوباره بررسی کنید.');
+        } else if (button.dataset.ownerAction && error.status !== 401) {
             signal(error.status === 409 ? 'اعتبار عمده و اعتبار زمانی پیش‌فاکتور را بررسی کنید.'
                 : 'پاسخ سفارش دریافت نشد. دوباره همین درخواست را بفرستید یا سفارش‌های من را بررسی کنید.');
         } else if (campaignChoice !== undefined || section === 'campaigns') {
@@ -1208,6 +1274,7 @@ async function boot() {
         const brand = await request({ view: 'brand' });
         ownerReceipts = brand.pendingReceipts ?? null;
         ownerPurchase = !web && brand.ownerPurchase === true;
+        receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;

@@ -109,6 +109,10 @@ final class OwnerConversation
             $status = match ($item['state'] ?? null) {
                 'delivered' => 'تحویل شد', 'queued' => 'در صف', default => 'در حال پیگیری',
             };
+            $status = match ($item['transfer'] ?? null) {
+                'offered' => 'منتظر پذیرش مشتری', 'rotating' => 'در حال انتقال', 'received' => 'به مشتری منتقل شد',
+                default => $status,
+            };
             $lines[] = $item['name'] . ($confirmed ? ' · ' . $status : '');
             if (!empty($item['link'])) $buttons[] = self::button('لینک ' . mb_substr($item['name'], 0, 48), 'al', "$id:$i");
         }

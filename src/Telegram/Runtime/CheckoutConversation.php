@@ -31,7 +31,7 @@ final class CheckoutConversation
 
     public static function action(mixed $data): ?array
     {
-        if (is_string($data) && preg_match('/\Ays:v:(0|[1-9][0-9]{0,18}-[ip][a-f0-9]{32})\z/', $data, $match)) {
+        if (is_string($data) && preg_match('/\Ays:v:(0|[1-9][0-9]{0,18}-[ipt][a-f0-9]{32})\z/', $data, $match)) {
             return ['v', $match[1]];
         }
         if (is_string($data) && preg_match('/\Ays:y:([a-f0-9]{32}:[A-Za-z0-9_-]{26})\z/', $data, $match)) {
@@ -95,7 +95,7 @@ final class CheckoutConversation
                 $order = CheckoutInvoices::find($pdo, $shop, $customer, $value);
                 break;
             case 'v':
-                return self::services($pdo, $shop, $customer, $value);
+                return self::services($pdo, $shop, $customer, $value, $channel['registrationOwner'] ?? null);
             case 'c':
                 CheckoutFunnel::observe(static fn (): PDO => $pdo, $shop, $customer, 'telegram', true);
                 return self::catalog($channel, ctype_digit($value) ? (int) $value : 0);
@@ -147,13 +147,14 @@ final class CheckoutConversation
         return rtrim(strtr(base64_encode(pack('N', $issued) . $tag), '+/', '-_'), '=');
     }
 
-    private static function services(PDO $pdo, int $shop, string $customer, string $cursor): array
+    private static function services(PDO $pdo, int $shop, string $customer, string $cursor, ?int $registeredOwner): array
     {
-        $page = CheckoutSubscriptions::page($pdo, $shop, $customer, null, $cursor === '0' ? null : $cursor, self::PAGE_SIZE);
+        $page = CheckoutSubscriptions::page($pdo, $shop, $customer, null, $cursor === '0' ? null : $cursor, self::PAGE_SIZE, $registeredOwner);
         $lines = ['سرویس‌های من · آخرین وضعیت ثبت‌شده'];
         $buttons = [];
         foreach ($page['items'] as $item) {
             $label = substr($item['service_id'], -8);
+            if (!empty($item['transferred'])) $lines[] = 'اشتراک دریافتی · لینک در بخش اشتراک‌های مینی‌اپ';
             $state = match ($item['status']) {
                 'active' => 'فعال', 'expired' => 'منقضی', 'limited' => 'پایان حجم',
                 'on_hold' => 'در انتظار شروع', 'disabled' => 'غیرفعال', default => 'وضعیت نامشخص',

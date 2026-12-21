@@ -78,7 +78,7 @@ final class CheckoutSubscriptions
         if ($check->fetchColumn() !== $customer) throw new RuntimeException('Subscription owner conflict');
     }
 
-    public static function page(PDO $db, int $seller, string $customer, ?string $linked, ?string $after, int $size = 25): array
+    public static function page(PDO $db, int $seller, string $customer, ?string $linked, ?string $after, int $size = 25, ?int $registeredOwner = null): array
     {
         if ($size < 1 || $size > 25) throw new InvalidArgumentException('Invalid service page size');
         $scope = [$seller, $customer, $linked ?? $customer];
@@ -92,8 +92,19 @@ final class CheckoutSubscriptions
             UNION ALL
             SELECT CONCAT('i', LOWER(HEX(service_id))), first_seen, source, observed_at, observation
             FROM checkout_subscription_snapshot WHERE tenant_id = ? AND customer_id IN (?, ?) AND source = 'import'
-        ) services";
+        ";
         $params = [...$scope, CheckoutChannels::PURCHASE_KEY . '%', ...$scope];
+        // Show custody without granting access to the prior owner's invoices or pricing.
+        if ($registeredOwner !== null && preg_match('/\A[1-9][0-9]{0,18}\z/', $customer)) {
+            $sql .= " UNION ALL
+                SELECT CONCAT('t', LOWER(HEX(t.id))), t.closed_at, 'rebecca', s.observed_at, s.observation
+                FROM checkout_subscription_transfer t
+                LEFT JOIN checkout_subscription_snapshot s ON s.tenant_id=t.tenant_id AND s.service_id=t.source_id
+                    AND s.source='rebecca' AND s.customer_id=CONCAT('owner:',t.owner_id)
+                WHERE t.tenant_id=? AND t.owner_id=? AND t.recipient_id=? AND t.state='received'";
+            array_push($params, $seller, $registeredOwner, $customer);
+        }
+        $sql .= ') services';
         if ($after !== null) {
             $sql .= ' WHERE started < ? OR (started = ? AND cursor_id < ?)';
             [$stamp, $cursor] = explode('-', $after);
@@ -110,6 +121,7 @@ final class CheckoutSubscriptions
             $status = SubscriptionStatus::providerState($info, $now);
             $items[] = [
                 'service_id' => $id,
+                ...($row['cursor_id'][0] === 't' ? ['transferred' => true] : []),
                 'invoice_id' => $row['cursor_id'][0] === 'p' ? $id : null,
                 'source' => $row['source'], 'status' => $status,
                 'observed_at' => $row['observed_at'] === null ? null : (int) $row['observed_at'],

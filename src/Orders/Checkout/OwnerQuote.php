@@ -166,8 +166,12 @@ final class OwnerQuote
         $read = $db->prepare("SELECT COUNT(*) AS issued, SUM(j.state <> 'delivered') AS pending
             FROM checkout_seller_renewal r JOIN checkout_seller_delivery j ON j.invoice_id=r.invoice_id
             WHERE r.source_invoice_id=UNHEX(?)");
+        $custody = $db->prepare("SELECT 1 FROM checkout_subscription_transfer WHERE live_source=UNHEX(?)
+            AND (state IN ('rotating','received') OR expires_at>?)");
         $versions = [];
         foreach ($sources as $source) {
+            $custody->execute([$source, time()]);
+            if ($custody->fetchColumn()) throw new DomainException('Subscription transfer in progress');
             $read->execute([$source]);
             $row = $read->fetch(PDO::FETCH_ASSOC);
             if ($row['pending']) throw new DomainException('Unresolved renewal');

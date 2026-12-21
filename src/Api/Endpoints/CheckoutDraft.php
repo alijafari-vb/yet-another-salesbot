@@ -18,6 +18,7 @@ use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\OwnerOrder;
 use Faoxima\Orders\Checkout\OwnerQuote;
+use Faoxima\Orders\Checkout\SubscriptionTransfer;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCampaigns;
@@ -162,12 +163,13 @@ final class CheckoutDraft
                 if (($_GET['view'] ?? null) === 'subscriptions') {
                     $after = $_GET['after'] ?? null;
                     if (count($_GET) !== ($after === null ? 2 : 3)
-                        || ($after !== null && (!is_string($after) || !preg_match('/\A[1-9][0-9]{0,18}-[ip][a-f0-9]{32}\z/', $after)))) {
+                        || ($after !== null && (!is_string($after) || !preg_match('/\A[1-9][0-9]{0,18}-[ipt][a-f0-9]{32}\z/', $after)))) {
                         Response::badRequest('Invalid subscription cursor');
                     }
                     $pdo = $connect();
                     $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
-                    Response::ok(CheckoutSubscriptions::page($pdo, $sellerId, $customerId, $linked, $after));
+                    Response::ok(CheckoutSubscriptions::page($pdo, $sellerId, $customerId, $linked, $after,
+                        registeredOwner: $webCustomer === null ? ($channel['registrationOwner'] ?? null) : null));
                     return;
                 }
                 if (($_GET['view'] ?? null) === 'loyalty-history') {
@@ -201,6 +203,9 @@ final class CheckoutDraft
                     if ($_GET['view'] === 'brand' && $webCustomer === null
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
                         $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
+                    }
+                    if ($_GET['view'] === 'brand' && $webCustomer === null && !empty($channel['registrationOwner'])) {
+                        $result['handoff'] = true;
                     }
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
                         if ($_GET['view'] === 'brand') {
@@ -259,6 +264,18 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('handoff', $payload)) {
+                    header('Cache-Control: private, no-store');
+                    if ($webCustomer !== null || $gatewayChannel !== null || empty($channel['registrationOwner'])) {
+                        Response::forbidden();
+                    }
+                    try {
+                        Response::ok(SubscriptionTransfer::handle($connect(), $name, (int) $customerId, $payload));
+                    } catch (DomainException) {
+                        Response::fail(409, 'Transfer unavailable');
+                    }
+                    return;
+                }
                 if (array_key_exists('ownerAction', $payload)) {
                     header('Cache-Control: private, no-store');
                     if ($webCustomer !== null || (string) ($channel['registrationOwner'] ?? '') !== $customerId) {

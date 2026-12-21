@@ -5,7 +5,7 @@ export function serviceCard(it, { searchAll = false, storefront = false } = {}) 
     const imported = storefront && !it.invoice_id;
     const source = { rebecca: 'ربکا', import: 'سابقهٔ وارداتی', panel: 'پنل سرویس', cache: 'آخرین اطلاعات ذخیره‌شده' }[it.source] || 'منبع نامشخص';
     const stamp = it.observed_at ? new Date(it.observed_at * 1000).toLocaleString('fa-IR', { timeZone: 'Asia/Tehran', dateStyle: 'short', timeStyle: 'short' }) : 'زمان نامشخص';
-    const title = storefront ? (imported ? 'اشتراک وارداتی' : 'اشتراک') : null;
+    const title = storefront ? (it.transferred ? 'اشتراک دریافتی' : imported ? 'اشتراک وارداتی' : 'اشتراک') : null;
     const st = serviceStatusBadge(it.status || it.Status || '');
     const badge = st.badge;
     const badgeText = st.text;

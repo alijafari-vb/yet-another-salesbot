@@ -7,6 +7,7 @@ use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\OwnerOrder;
 use Faoxima\Orders\Checkout\OwnerQuote;
+use Faoxima\Orders\Checkout\SubscriptionTransfer;
 use Faoxima\Orders\Checkout\SellerCredit;
 
 function exerciseOwnerOrder(PDO $db, array $batch, array $ten, array $expired, callable $denied): void
@@ -188,6 +189,70 @@ function exerciseOwnerOrder(PDO $db, array $batch, array $ten, array $expired, c
             && $status($next['reference'])['items'][0]['source'] === $ref, 'Single renewal lost original purchase');
         assertStatement($db, 871, 0, 2160000, 0, 840000);
         echo "Owner renewal passed: 5+1, concurrent confirmation, overlapping stale quote and lost reply.\n";
+        $handoff = static fn ($actor, $op, $code = '', $source = '', $shop = 'erfshop') =>
+            SubscriptionTransfer::handle($db, $shop, $actor, ['handoff' => $op, 'code' => $code, 'source' => $source]);
+        $ask = static fn () => $handoff(99301, 'request')['items'][0]['code'];
+        $balances = static function () use ($db): array {
+            $result = [SellerCredit::statement($db, 871)];
+            foreach (['checkout_owner_sale','checkout_owner_item','checkout_seller_credit_hold','checkout_seller_invoice',
+                'checkout_seller_payment','checkout_card_receipt','checkout_seller_renewal','checkout_draft'] as $table) {
+                $result[$table] = $db->query("SELECT * FROM $table ORDER BY 1")->fetchAll(PDO::FETCH_ASSOC);
+            }
+            return $result;
+        };
+        $staleQuote = $renew(0);
+        $ledger = $balances();
+        $code = $ask();
+        $denied(fn () => $handoff(99301, 'accept', $code));
+        $denied(fn () => $handoff(77102, 'offer', $code, $ref, 'erf-shop'));
+        $denied(fn () => $handoff(99302, 'offer', $code, $ref));
+        $db->prepare('UPDATE checkout_subscription_transfer SET expires_at=0 WHERE id=UNHEX(?)')->execute([$code]);
+        $denied(fn () => $handoff(77101, 'offer', $code, $ref));
+        foreach (['decline','cancel'] as $action) {
+            $code = $ask();
+            $handoff(77101, 'offer', $code, $ref);
+            $handoff($action === 'cancel' ? 77101 : 99301, $action, $code);
+            $denied(fn () => $handoff(99301, 'accept', $code));
+            checkCredit($status($ref)['items'][0]['renewable'], 'Rejected offer retained control');
+        }
+        $code = $ask();
+        $handoff(77101, 'offer', $code, $ref);
+        $denied(fn () => $handoff(99302, 'accept', $code));
+        $denied(fn () => $handoff(99301, 'accept', $code, '', 'erf-shop'));
+        $denied(fn () => $confirm($staleQuote['reference']));
+        checkCredit(!$handoff(99301, 'inbox')['items'][0]['link'] && !isset($panel()['rotations']), 'Premature transfer');
+        $original = $status($ref)['items'][0]['link'];
+        file_put_contents($state, json_encode(['alpha' => ['loseRotation' => true] + $panel()], JSON_THROW_ON_ERROR));
+        try {
+            $handoff(99301, 'accept', $code);
+            throw new RuntimeException('Unexpected transfer success');
+        } catch (RuntimeException $error) {
+            checkCredit(str_contains($error->getMessage(), 'read-back'), 'Expected lost rotation response ' . $error->getMessage());
+        }
+        foreach ([$ref, $key, $next['reference']] as $order) {
+            $item = $status($order)['items'][0];
+            checkCredit(!$item['link'] && !$item['renewable'] && $item['transfer'] === 'rotating', 'Previous access leaked');
+        }
+        $denied(fn () => $handoff(77101, 'cancel', $code));
+        file_put_contents($state, json_encode(['alpha' => ['oldStillActive' => true] + $panel()], JSON_THROW_ON_ERROR));
+        try {
+            $handoff(99301, 'accept', $code);
+            throw new RuntimeException('Unexpected acceptance while previous URL still worked');
+        } catch (RuntimeException $error) {
+            checkCredit($error->getMessage() === 'Subscription rotation not verified'
+                && !$handoff(99301, 'inbox')['items'][0]['link'], 'Second live URL exposed');
+        }
+        file_put_contents($state, json_encode(['alpha' => ['oldStillActive' => false] + $panel()], JSON_THROW_ON_ERROR));
+        $received = $handoff(99301, 'accept', $code)['items'][0];
+        checkCredit($received['state'] === 'received' && $received['link'] && $received['link'] !== $original
+            && $handoff(99301, 'accept', $code)['items'][0] === $received && $panel()['rotations'] === 1,
+            'Transfer replay duplicated link rotation');
+        $denied(fn () => $renew(0));
+        $denied(fn () => $confirm($staleQuote['reference']));
+        $denied(fn () => $handoff(77101, 'offer', $ask(), $ref));
+        checkCredit($handoff(99302, 'inbox')['items'] === [] && $status($ref)['items'][1]['link']
+            && !$status($ref)['items'][0]['link'] && $balances() === $ledger, 'Custody changed finances or exposed links');
+        echo "Transfer passed: expired, cancelled, declined, wrong shop and recipient, lost response, replay, unchanged ledger.\n";
     } finally {
         proc_terminate($server);
         proc_close($server);

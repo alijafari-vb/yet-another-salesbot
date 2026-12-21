@@ -84,8 +84,11 @@ final class OwnerOrder
             $scope = [$seller, $actor, $group];
             $read = $db->prepare('SELECT LOWER(HEX(o.item_id)) AS id,o.panel_name,o.offer_key,o.draft_id,
                 d.operation_key,d.final_price,d.wholesale_toman,d.delivery_terms,d.expires_at,d.expired_at,d.customer_id,
+                t.state AS transfer_state,LOWER(HEX(t.id)) AS transfer_code,t.expires_at AS transfer_expiry,
                 j.state,l.expires_at AS retry_at,r.subscription_url,s.sale_toman,s.cost_toman,s.profit_toman
                 FROM checkout_owner_item o JOIN checkout_draft d ON o.draft_id=d.id AND d.tenant_id=o.tenant_id
+                LEFT JOIN checkout_seller_renewal x ON x.invoice_id=o.item_id
+                LEFT JOIN checkout_subscription_transfer t ON t.live_source=COALESCE(x.source_invoice_id,o.item_id)
                 LEFT JOIN checkout_seller_delivery j ON j.invoice_id=o.item_id
                 LEFT JOIN checkout_seller_delivery_lease l ON l.invoice_id=o.item_id
                 LEFT JOIN checkout_seller_delivery_result r ON r.invoice_id=o.item_id
@@ -123,12 +126,17 @@ final class OwnerOrder
                     $cost += (int) $row['cost_toman'];
                     $profit += (int) $row['profit_toman'];
                 }
+                $transfer = $row['transfer_state'];
+                if ($transfer === 'offered' && $row['transfer_expiry'] <= time()) $transfer = null;
+                $available = $done && $transfer === null && !empty($plan['renewalEnabled']);
                 $items[] = ['id' => $row['id'], 'name' => $row['panel_name'],
                     'source' => $sources[$i],
-                    'renewable' => $done && !empty($plan['renewalEnabled'])
+                    'transfer' => $transfer, 'transferable' => $available,
+                    'cancelCode' => $transfer === 'offered' ? $row['transfer_code'] : null,
+                    'renewable' => $available
                         && isset($terms['renewalPrice'], $terms['renewalWholesalePrice']),
                     'state' => $done ? 'delivered' : ($row['retry_at'] === null && $row['state'] === 'ready_for_delivery' ? 'queued' : 'pending'),
-                    'link' => $done ? $row['subscription_url'] : null,
+                    'link' => $done && !in_array($transfer, ['rotating','received'], true) ? $row['subscription_url'] : null,
                     'sale' => (int) $row['sale_toman'], 'cost' => (int) $row['cost_toman'], 'profit' => (int) $row['profit_toman']];
             }
             $first = $rows[0];

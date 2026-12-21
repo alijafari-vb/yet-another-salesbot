@@ -98,3 +98,29 @@ try {
     $changeCost->execute([28000, $renewId]);
 }
 echo "Owner renewal report passed reservation, capture and one-toman discrepancy.\n";
+$inbox = static fn ($data, $status = 200) => $request($ownerApi, $status, $data, $visitorAuth)['obj'] ?? [];
+$invite = $inbox(['handoff' => 'request'])['items'][0];
+$offerTransfer = ['handoff' => 'offer', 'source' => $reference, 'code' => $invite['code']];
+$inbox($offerTransfer, 409);
+$request($ownerApi, 200, $offerTransfer, $ownerAuth);
+$offered = $inbox(['handoff' => 'inbox'])['items'][0];
+check($offered['state'] === 'offered' && !$offered['link'] && !isset($offered['cost']), 'Premature transfer link');
+$receive = ['handoff' => 'accept', 'code' => $invite['code']];
+$request($ownerApi, 409, $receive, $ownerAuth);
+$request($ownerApi, 409, $receive, [$proof($id + 2, $channels['seller']['botToken'])]);
+$received = $inbox($receive)['items'][0];
+check($received['state'] === 'received' && $received['link'] && $received['link'] !== $done['items'][0]['link']
+    && $inbox($receive)['items'][0] === $received, 'Receiver did not get a unique link');
+$request($ownerApi, 409, $qr, $ownerAuth);
+$request($ownerApi, 409, $ownerRenew, $ownerAuth);
+$old = $request($ownerApi, 200, $status, $ownerAuth)['obj'];
+check(!$old['items'][0]['link'] && $old['items'][1]['link'] === $done['items'][1]['link']
+    && $renewReport() === $report, 'Old access retained or report changed');
+$nativeSeller("ys:al:$reference:0");
+check(!str_contains($lastSeller()['text'], $done['items'][0]['link']), 'Old bot callback exposed transferred link');
+echo "Signed transfer passed recipient consent, changed link, QR and bot cutoff, report preservation.\n";
+$receiverServices = $request($ownerApi . '&view=subscriptions', 200, null, $visitorAuth)['obj']['items'];
+$transferred = array_values(array_filter($receiverServices, static fn ($item) => !empty($item['transferred'])));
+check(count($transferred) === 1 && $transferred[0]['invoice_id'] === null && $transferred[0]['service_id'] === $invite['code']
+    && $transferred[0]['source'] === 'rebecca', 'Transferred service missing or invoice access granted');
+$request($ownerApi . '&invoiceId=' . $reference, 404, null, $visitorAuth);

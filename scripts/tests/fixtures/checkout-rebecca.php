@@ -12,6 +12,12 @@ $respond = static function (int $status, array $data): never {
     exit;
 };
 $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+if ($method === 'GET' && preg_match('~\A/(alpha|beta)/sub/([a-z0-9-]+)\z~', $path, $parts)) {
+    $fixture = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
+    $links = array_column($fixture[$parts[1]]['accounts'], 'subscription_url');
+    if (!empty($fixture[$parts[1]]['oldStillActive'])) $respond(200, []);
+    $respond($auth === '' && in_array($path, $links, true) ? 200 : 410, []);
+}
 if (!preg_match('/\ABearer fixture-(alpha|beta|global)\z/', $auth, $identity)) {
     $respond(401, ['detail' => 'Invalid API key']);
 }
@@ -25,6 +31,15 @@ if ($seller === 'global') {
 }
 
 $state = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
+if ($method === 'POST' && preg_match('~\A/api/user/([a-z0-9-]+)/revoke_sub\z~', $path, $match)) {
+    $name = $match[1];
+    if (!isset($state[$seller]['accounts'][$name])) $respond(404, []);
+    $state[$seller]['rotations'] = ($state[$seller]['rotations'] ?? 0) + 1;
+    $state[$seller]['accounts'][$name]['subscription_url'] = "/$seller/sub/" . bin2hex(random_bytes(16));
+    $state[$seller]['readUnavailable'] = $state[$seller]['loseRotation'] ?? false;
+    file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
+    $respond($state[$seller]['readUnavailable'] ? 503 : 200, []);
+}
 if ($path === '/api/v2/users' && $method === 'POST') {
     $service = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
     $name = $service['username'];
