@@ -30,6 +30,7 @@ use Faoxima\Orders\Checkout\SellerPaymentUnavailable;
 use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Orders\Checkout\SellerLocalPolicy;
+use Faoxima\Orders\Checkout\ResellerCardPolicy;
 use Faoxima\Orders\Checkout\TransferDestination;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use Faoxima\Support\StorefrontTickets;
@@ -158,10 +159,26 @@ final class CheckoutDraft
             $bankOwner = $webCustomer === null && ($gatewayChannel === null || $gatewayCards)
                 && !empty($channel['manualCardOnly']) && CheckoutChannels::directSupport($channel)
                 && (string) ($channel['registrationOwner'] ?? '') === $customerId;
+            $centralActor = empty($channel['manualCardOnly']) && $webCustomer === null && $gatewayChannel === null
+                && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true);
             if (array_key_exists('workspace', $_GET)) {
                 header('Cache-Control: private, no-store');
-                if ((!$bankOwner && !$webOwner) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
+                if ((!$bankOwner && !$webOwner && !$centralActor) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (($payload['route'] ?? null) === ResellerCardPolicy::ROUTE) {
+                    if (!$centralActor) Response::forbidden();
+                    self::validatePolicyRequest($payload, true);
+                    try {
+                        $result = ResellerCardPolicy::handle($connect(), $customerId, $name, $payload, $channels);
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current reseller rules');
+                        return;
+                    }
+                    if (!$result) Response::forbidden();
+                    Response::ok($result);
+                    return;
+                }
+                if (!$bankOwner && !$webOwner) Response::forbidden();
                 if (($payload['route'] ?? null) === SellerLocalPolicy::ROUTE) {
                     self::validatePolicyRequest($payload);
                     try {
@@ -332,6 +349,10 @@ final class CheckoutDraft
                         $policy = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,
                             $bankOwner ? (int)$customerId : null,['phase'=>'read']);
                         if ($policy) $result['workspace'][] = SellerLocalPolicy::ROUTE;
+                    }
+                    if ($_GET['view'] === 'brand' && $centralActor
+                        && ResellerCardPolicy::handle($connect(), $customerId, $name, ['phase'=>'read'])) {
+                        $result['workspace'][] = ResellerCardPolicy::ROUTE;
                     }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
@@ -801,7 +822,7 @@ final class CheckoutDraft
         return (string) $id;
     }
 
-    private static function validatePolicyRequest(array $data): void
+    private static function validatePolicyRequest(array $data, bool $central = false): void
     {
         $phase = $data['phase'] ?? null;
         if (($data['context'] ?? null) !== []) Response::badRequest();
@@ -811,9 +832,9 @@ final class CheckoutDraft
         if ($phase === 'commit' && count($data) === 5 && is_string($data['token'] ?? null)
             && preg_match('/\A[a-f0-9]{48}\z/', $data['token'])) return;
         if ($phase === 'review' && count($data) === 8 && ($data['intent'] ?? null) === 'preview3'
-            && ($data['slot'] ?? null) === 'n59' && is_string($data['id'] ?? null)
+            && ($data['slot'] ?? null) === ($central ? 'n116' : 'n59') && is_string($data['id'] ?? null)
             && is_array($data['values'] ?? null) && count($data['values']) === 1
-            && in_array($data['values']['set3_card'] ?? null,['inherit','off'],true)) return;
+            && in_array($data['values']['set3_card'] ?? null,$central ? ['on','off'] : ['inherit','off'],true)) return;
         Response::badRequest();
     }
 

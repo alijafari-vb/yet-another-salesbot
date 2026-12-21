@@ -78,6 +78,7 @@ final class CheckoutInvoices
             ) ENGINE=InnoDB",
             ...TransferDestination::schema(),
             ...SellerLocalPolicy::schema(),
+            ...ResellerCardPolicy::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_receipt_review (
                 receipt_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
                 invoice_id BINARY(16) NOT NULL, photo_hash BINARY(32) NOT NULL,
@@ -110,7 +111,7 @@ final class CheckoutInvoices
         ];
     }
 
-    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null, bool $bindCard = false): ?array
+    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null, bool $bindCard = false, bool $manualCard = false): ?array
     {
         // An owner preview cannot enter the retail payment flow.
         if (str_starts_with($customerId, 'owner:')) return null;
@@ -118,7 +119,7 @@ final class CheckoutInvoices
         // last credit. Retry only this rolled-back, database-only operation.
         for ($attempt = 1; ; ++$attempt) {
             try {
-                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard);
+                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard);
             } catch (PDOException $error) {
                 if (($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $pdo->inTransaction()) {
                     throw $error;
@@ -127,9 +128,9 @@ final class CheckoutInvoices
         }
     }
 
-    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel, bool $bindCard): ?array
+    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel, bool $bindCard, bool $manualCard): ?array
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard): ?array {
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard): ?array {
             // Serialize issuance on the draft before starting the invoice read snapshot.
             $draft = CheckoutDrafts::lockActive($pdo, $tenantId, $customerId, $draftId, $now);
             $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND d.id = ?');
@@ -163,6 +164,9 @@ final class CheckoutInvoices
             // Match the policy writer's membership -> card -> revision lock order.
             // A refusal rolls back the provisional invoice, renewal attachment and credit hold.
             SellerLocalPolicy::permitNewInvoice($pdo, $tenantId);
+            if (($bindCard || $manualCard) && ResellerCardPolicy::current($pdo)['card_mode'] === 'off') {
+                throw new SellerPaymentUnavailable();
+            }
             if ($bindCard) TransferDestination::bind($pdo, $tenantId, $id);
             if ($gatewayChannel !== null) {
                 Notices::invoice($pdo, $gatewayChannel, $tenantId, $customerId, $id, $operation === 'getextenduser', $now);

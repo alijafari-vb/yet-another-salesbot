@@ -79,7 +79,10 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <link rel="manifest" crossorigin="use-credentials" href="../app/storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
     <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
     <?php endif; ?>
-    <?php if (!$privateSlug && (getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design') && !isset($_GET['legacy'])): ?>
+    <?php
+    $migratedWorkspace = in_array($_GET['workspace'] ?? '', ['owner/bank','owner/localPolicy','admin/rules'], true);
+    if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy'])
+        && (getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
     <?php if (!$web): ?>

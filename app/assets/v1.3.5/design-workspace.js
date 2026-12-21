@@ -201,8 +201,11 @@ const YASBWorkspace = (() => {
                     original = target.querySelector('form');
                     original.hidden = true;
                     action = model.token;
-                    original.insertAdjacentHTML('afterend',card(section('تأیید نهایی')+model.summary.map(x=>
-                        line(safe(x.label),safe(x.value))).join('')+grp('<button class="btn" data-confirm>تأیید</button>',
+                    const policy=['owner/localPolicy','admin/rules'].includes(route);
+                    original.insertAdjacentHTML('afterend',card(section(policy?'بازبینی تغییرات':'تأیید نهایی')+model.summary.map(x=>
+                        line(safe(x.label),typeof x.value==='number'?fa(x.value):safe(x.value))).join('')+
+                        (policy?note('دسترسی به سوابق و حق ماندهٔ قبلی محفوظ است.','sky'):'')+
+                        grp('<button class="btn" data-confirm>'+(policy?ic('Check')+'ثبت نسخه':'تأیید')+'</button>',
                         '<button class="btn out" data-edit>ویرایش</button>')));
                     original.nextElementSibling.querySelector('[data-edit]').focus();
                 } else if (model.layout==='v32') {
@@ -216,7 +219,7 @@ const YASBWorkspace = (() => {
                     root.innerHTML = '<p role="alert">دسترسی ندارید.</p><button class="btn out" data-exit>بازگشت</button>';
                     return;
                 }
-                if (route==='owner/localPolicy' && error.status===409 && payload.phase!=='read') {
+                if (['owner/localPolicy','admin/rules'].includes(route) && error.status===409 && payload.phase!=='read') {
                     target.insertAdjacentHTML('afterbegin','<div role="alert">درخواست معتبر نیست. تنظیمات فعلی را دوباره بررسی کنید.'+
                         '<button class="link" data-reload>بازخوانی</button></div>');
                     target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
@@ -305,7 +308,7 @@ function workspaceEnabled(key) {
     return Array.isArray(designBrand.workspace) && designBrand.workspace.includes(surface(role)+'/'+key);
 }
 function workspaceAction(key) {
-    const management = {'@admin':'admin/dash',manage:'owner/manage',localPolicy:'owner/localPolicy',creditHub:'owner/creditHub'}[key];
+    const management = {'@admin':'admin/dash',manage:'owner/manage',rules:'admin/rules',localPolicy:'owner/localPolicy',creditHub:'owner/creditHub'}[key];
     if (typeof management==='string' && Array.isArray(designBrand.workspace) && designBrand.workspace.includes(management)) {
         workspace3={route:management,context:{}};
         designShow('workspace');

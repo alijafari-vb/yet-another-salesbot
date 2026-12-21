@@ -84,13 +84,20 @@ const YASBScreens = (() => {
             if (a.label) el.setAttribute('aria-label',a.label);
             if (a.bar) el.style.width=Math.max(0,Math.min(100,Number(state.percent)||0))+'%';
             if (state.hidden ?? a.hidden) el.hidden=true;
-            if (model.route==='owner/localPolicy' && a.key==='n84' && state.tone==='gold') {
+            if (state.tone==='gold' && ((model.route==='owner/localPolicy' && a.key==='n84') ||
+                (model.route==='admin/rules' && a.key==='n141'))) {
                 el.classList.replace('green','gold');
             }
             for (const c of ['sel','on','active','marked']) if (state.active?.includes(c)) el.classList.add(c);
             if (a.field) {
                 const key=a.field+instance;
                 const f=own(scope.inputs,a.field);
+                if (model.route==='owner/localPolicy' && a.field==='set3_card' && f?.disabled) {
+                    const locked=document.createElement('span');
+                    locked.className='pill gold';
+                    locked.textContent='محدود در مرکز';
+                    return locked;
+                }
                 el.name=key;
                 if(a.type==='password')el.dataset.private='1';
                 el.id=prefix+key;
@@ -143,6 +150,7 @@ const YASBScreens = (() => {
                 }
             }
             for (const child of children) el.append(node(child,scope,instance,a));
+            if (model.route==='admin/rules' && a.key==='n26') el.textContent='پیش‌فرض نمایندگان';
             return el;
         }
         for(const spec of tree.slice(2))form.append(node(spec,model));

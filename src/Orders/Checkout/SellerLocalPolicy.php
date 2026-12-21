@@ -104,12 +104,16 @@ final class SellerLocalPolicy
 
             $current = self::latest($db,$shop);
             $revision = (string)$current['revision'];
-            $model = self::model($current,$brand,$telegram !== null);
+            $central = ResellerCardPolicy::current($db);
+            $locked = $central['card_mode'] === 'off';
+            $model = self::model($current,$brand,$telegram !== null,$locked);
             if ($data['phase'] === 'read') return $model;
             $request = str_replace('-','',$data['reference']);
             $token = $data['phase'] === 'review' ? bin2hex(random_bytes(24)) : $data['token'];
             $proof = hash('sha256',json_encode([$shop,$actor,$binding,$request,$token], JSON_THROW_ON_ERROR),true);
+            $pendingProof = hash('sha256', $proof . $central['revision'], true);
             if ($data['phase'] === 'review') {
+                if ($locked) throw new DomainException();
                 $mode = $data['values']['set3_card'];
                 if ($revision !== $data['id'] || $mode === $current['card_mode']) throw new DomainException();
                 $seen = $db->prepare('SELECT 1 FROM checkout_local_policy WHERE tenant_id=? AND request_id=UNHEX(?)');
@@ -117,12 +121,11 @@ final class SellerLocalPolicy
                 if ($seen->fetchColumn()) throw new DomainException();
                 $db->prepare('DELETE FROM checkout_local_review WHERE tenant_id=?')->execute([$shop]);
                 $db->prepare('INSERT INTO checkout_local_review (tenant_id,revision,card_mode,proof,expires_at)
-                    VALUES (?,?,?,?,?)')->execute([$shop,$revision,$mode,$proof,time()+300]);
+                    VALUES (?,?,?,?,?)')->execute([$shop,$revision,$mode,$pendingProof,time()+300]);
                 return ['route'=>self::ROUTE,'token'=>$token,'summary'=>[
-                    ['label'=>'فروشگاه','value'=>$brand],
-                    ['label'=>'تأیید دستی','value'=>$mode === 'off' ? 'خاموش' : 'ارث‌بری از مرکز'],
-                    ['label'=>'فاکتور جدید','value'=>$mode === 'off' ? 'پرداخت دستی متوقف می‌شود' : 'طبق مجوز مرکز و شرایط فروش'],
-                    ['label'=>'فاکتورهای قبلی','value'=>'پرداخت و پیگیری رسید ادامه دارد'],
+                    ['label'=>'محدوده','value'=>$brand.' · اختیار محلی'],
+                    ['label'=>'کارت‌به‌کارت (تأیید دستی)','value'=>$mode === 'off' ? 'خاموش' : 'ارث‌بری'],
+                    ['label'=>'واریزهای باز','value'=>SellerTransfer::pending($db,$shop)],
                 ]];
             }
 
@@ -131,7 +134,7 @@ final class SellerLocalPolicy
             }
             $review = $db->prepare('SELECT card_mode FROM checkout_local_review
                 WHERE tenant_id=? AND revision=? AND proof=? AND expires_at>? FOR UPDATE');
-            $review->execute([$shop,$revision,$proof,time()]);
+            $review->execute([$shop,$revision,$pendingProof,time()]);
             $mode = $review->fetchColumn();
             if (!$mode) throw new DomainException();
             $db->prepare('INSERT INTO checkout_local_policy
@@ -139,13 +142,13 @@ final class SellerLocalPolicy
                 VALUES (?,?,?,?,UNHEX(?),?,UTC_TIMESTAMP(6))')
                 ->execute([$shop,(int)$revision+1,$mode,$actor,$request,$proof]);
             $db->prepare('DELETE FROM checkout_local_review WHERE tenant_id=?')->execute([$shop]);
-            return self::model(self::latest($db,$shop),$brand,$telegram !== null) + ['message'=>'تغییرات ثبت شد.'];
+            return self::model(self::latest($db,$shop),$brand,$telegram !== null,$locked) + ['message'=>'تغییرات ثبت شد.'];
         });
     }
 
-    private static function model(array $row, string $brand, bool $telegram): array
+    private static function model(array $row, string $brand, bool $telegram, bool $locked): array
     {
-        $off = $row['card_mode'] === 'off';
+        $off = $locked || $row['card_mode'] === 'off';
         $states = [];
         foreach ([12,22,27,32,37,42,47,52,57,65,69,73,77,85,88,91,94] as $slot) {
             $states['n'.$slot] = ['hidden'=>true];
@@ -153,12 +156,16 @@ final class SellerLocalPolicy
         if (!$telegram) $states['n98'] = ['hidden'=>true];
         if ($off) $states['n84'] = ['tone'=>'gold'];
         $actions = ['n59'=>['kind'=>'review','id'=>(string)$row['revision']]];
+        if ($locked) {
+            $states['n59'] = ['hidden'=>true];
+            $actions = [];
+        }
         if ($telegram) $actions['n99'] = ['kind'=>'open','route'=>'owner/bank'];
         return ['route'=>self::ROUTE,'layout'=>'v32','states'=>$states,'actions'=>$actions,
             'values'=>['t1'=>'تنظیمات مرکز، سقف اختیار این فروشگاه است.',
                 't2'=>'اختیارهای '.$brand,'t5'=>'کارت‌به‌کارت (تأیید دستی)','t6'=>'واریز و ارسال رسید',
                 't21'=>'وضعیت مؤثر '.$brand,'t26'=>$off ? 'بسته' : 'فعال','t31'=>'کارت و پشتیبانی'],
-            'inputs'=>['set3_card'=>['value'=>$row['card_mode'],'options'=>[
+            'inputs'=>['set3_card'=>['disabled'=>$locked,'value'=>$row['card_mode'],'options'=>[
                 ['id'=>'inherit','label'=>'ارث‌بری'],['id'=>'off','label'=>'خاموش']]]]];
     }
 }

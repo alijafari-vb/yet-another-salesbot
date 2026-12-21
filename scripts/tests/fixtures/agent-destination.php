@@ -92,6 +92,7 @@ try {
     throw new RuntimeException('An unbound invoice was issued during policy drift');
 } catch (\Faoxima\Orders\Checkout\SellerPaymentUnavailable) {
 }
+require __DIR__ . '/central-policy.php';
 $newOrder = $request($sellerApi,200,['draftId'=>$afterChange['draftId']],$buyerProof)['obj'];
 check($newOrder['transferCard'] === $rotate['card'] && $newOrder['transferHolder'] === $rotate['holder'], 'New payment destination');
 check(str_contains($bankReadback()['values']['t1'],'4444') && $bankReadback()['inputs']['holder']['value']===$rotate['holder'],

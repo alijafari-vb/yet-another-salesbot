@@ -28,7 +28,8 @@ final class SellerCheckoutReadiness
                 $now = time();
             }
         }
-        $invoice = CheckoutInvoices::issue($db, $seller, $customer, $draftId, $now, $gateway, CheckoutChannels::directSupport($channel));
+        $invoice = CheckoutInvoices::issue($db, $seller, $customer, $draftId, $now, $gateway,
+            CheckoutChannels::directSupport($channel), !empty($channel['manualCardOnly']));
         // Request-local only. A replay or a later GET must probe the panel again.
         if ($invoice && isset($checked)) $invoice['delivery_checked'] = true;
         return $invoice;

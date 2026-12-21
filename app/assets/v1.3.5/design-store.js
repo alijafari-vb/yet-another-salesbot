@@ -111,7 +111,8 @@ function designShow(view, push = true) {
     if (page === 'account' && ready) {
         const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
         if (!scopes.includes('admin/dash')) $('main [data-go="@admin:dash"]')?.remove();
-        const actions = (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
+        const actions = (scopes.includes('admin/rules') ? row('SlidersHorizontal','سیاست فروشگاه‌ها','شارژ، کیف پول، عضویت و مجوزها','rules') : '')+
+            (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
             (scopes.includes('owner/localPolicy') ? row('Settings','اختیارهای فروشگاه','','localPolicy') : '')+
             (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار و شارژ نمایندگی','','creditHub') : '');
         if (actions) $('main').insertAdjacentHTML('beforeend',list(actions));
@@ -209,8 +210,10 @@ async function designReady(brand, initial) {
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
     const requested=query.get('workspace');
-    if (!designWeb && ['owner/bank','owner/localPolicy'].includes(requested) &&
-        Array.isArray(brand.workspace) && brand.workspace.includes(requested)) {
+    if (['owner/bank','owner/localPolicy','admin/rules'].includes(requested)) {
+        if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
+            throw new Error('Unavailable workspace');
+        }
         workspace3 = {route:requested,context:{}};
         ready = true;
         return designShow('workspace',false);
