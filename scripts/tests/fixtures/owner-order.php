@@ -6,6 +6,7 @@ use Faoxima\Orders\Checkout\CheckoutDelivery;
 use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\OwnerOrder;
+use Faoxima\Orders\Checkout\OwnerQuote;
 use Faoxima\Orders\Checkout\SellerCredit;
 
 function exerciseOwnerOrder(PDO $db, array $batch, array $ten, array $expired, callable $denied): void
@@ -146,6 +147,47 @@ function exerciseOwnerOrder(PDO $db, array $batch, array $ten, array $expired, c
             && CheckoutInvoices::findSellerSale($db, 872, $ref) === null
             && array_sum(array_column($export, 'owner_profit')) === 900000, 'Owner report or tenant isolation');
         echo "Owner delivery passed: concurrent confirmation, partial response loss, sale rollback, 15 accounts and captures, no retail receipts.\n";
+        SellerCredit::configure($db, 871, 3000000, false);
+        $renew = static fn ($index = null) => OwnerQuote::renew($db, 'erfshop', 77101, $ref, $index);
+        $denied(fn () => OwnerQuote::renew($db, 'erf-shop', 77102, $ref));
+        $denied(fn () => $renew(5));
+        $single = $renew(0);
+        $group = $renew();
+        $key = $group['reference'];
+        checkCredit($group === $renew() && $group['renewal'] && !$group['confirmed']
+            && [$group['sale'], $group['cost'], $group['profit']] === [450000, 300000, 150000], 'Unstable renewal quote');
+        assertStatement($db, 871, 0, 1800000, 0, 1200000);
+        $before = $panel();
+        file_put_contents($state, json_encode(['alpha' => ['loseRenewalFor' => $missing['name']] + $before], JSON_THROW_ON_ERROR));
+        $race = compete($db, [[871, 'owner-confirm', $key], [871, 'owner-confirm', $key]]);
+        checkCredit($race[0] === $race[1] && $race[0]['value']['confirmed'], 'Duplicate renewal confirmation');
+        $denied(fn () => $confirm($single['reference']));
+        $pass = $drain();
+        checkCredit($pass['delivered'] === 4 && $pass['retry'] === 1 && $status($key)['profit'] === 120000,
+            'Ambiguous renewal affected sibling sales');
+        assertStatement($db, 871, 60000, 2040000, 0, 900000);
+        $expireLease->execute([$group['items'][2]['id']]);
+        checkCredit($drain()['delivered'] === 1 && $confirm($key)['delivered'] === 5, 'Failed renewal recovery');
+        $denied(fn () => $confirm($single['reference']));
+        $after = $panel();
+        foreach ($status($key)['items'] as $i => $item) {
+            $name = $batch['items'][$i]['name'];
+            $expected = $before['accounts'][$name];
+            $expected['expire'] += 30 * 86400;
+            $sale = CheckoutInvoices::findSellerSale($db, 871, $item['id']);
+            checkCredit($after['accounts'][$name] === $expected && $item['name'] === $name
+                && $item['source'] === $batch['items'][$i]['id'] && $sale['payment_id'] === null
+                && [(int) $sale['owner_sale'], (int) $sale['owner_cost'], (int) $sale['owner_profit']] === [90000, 60000, 30000],
+                'Renewal changed the account or failed per-item reconciliation');
+        }
+        checkCredit($after['creates'] === 15 && $after['renewals'] === 5, 'Extra panel write');
+        assertStatement($db, 871, 0, 2100000, 0, 900000);
+        $next = OwnerQuote::renew($db, 'erfshop', 77101, $key, 0);
+        $confirm($next['reference']);
+        checkCredit($drain()['delivered'] === 1 && $panel()['renewals'] === 6 && $panel()['creates'] === 15
+            && $status($next['reference'])['items'][0]['source'] === $ref, 'Single renewal lost original purchase');
+        assertStatement($db, 871, 0, 2160000, 0, 840000);
+        echo "Owner renewal passed: 5+1, concurrent confirmation, overlapping stale quote and lost reply.\n";
     } finally {
         proc_terminate($server);
         proc_close($server);

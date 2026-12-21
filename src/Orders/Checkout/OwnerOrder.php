@@ -83,7 +83,7 @@ final class OwnerOrder
             if ($group === false) throw new DomainException('Unknown owner order');
             $scope = [$seller, $actor, $group];
             $read = $db->prepare('SELECT LOWER(HEX(o.item_id)) AS id,o.panel_name,o.offer_key,o.draft_id,
-                d.final_price,d.wholesale_toman,d.delivery_terms,d.expires_at,d.expired_at,d.customer_id,
+                d.operation_key,d.final_price,d.wholesale_toman,d.delivery_terms,d.expires_at,d.expired_at,d.customer_id,
                 j.state,l.expires_at AS retry_at,r.subscription_url,s.sale_toman,s.cost_toman,s.profit_toman
                 FROM checkout_owner_item o JOIN checkout_draft d ON o.draft_id=d.id AND d.tenant_id=o.tenant_id
                 LEFT JOIN checkout_seller_delivery j ON j.invoice_id=o.item_id
@@ -94,15 +94,24 @@ final class OwnerOrder
             $read->execute($scope);
             $rows = $read->fetchAll(PDO::FETCH_ASSOC);
             if (!$rows) throw new DomainException('Missing owner items');
+            $renewal = str_starts_with($rows[0]['operation_key'], CheckoutRenewals::KEY);
+            $sources = array_map(static fn ($row) => $renewal
+                ? substr($row['operation_key'], strlen(CheckoutRenewals::KEY)) : $row['id'], $rows);
             $confirmed = $rows[0]['state'] !== null || $confirm;
             if ($rows[0]['state'] === null && $confirm) {
+                if ($renewal && !str_starts_with($group, OwnerQuote::generation($db, $sources))) {
+                    throw new DomainException('Superseded renewal quote');
+                }
                 self::enqueue($db, $seller, $actor, $rows);
                 $read->execute($scope);
                 $rows = $read->fetchAll(PDO::FETCH_ASSOC);
             }
             $sale = $cost = $profit = $delivered = 0;
             $items = [];
-            foreach ($rows as $row) {
+            $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true))[$channel];
+            $terms = $config['offers'][$rows[0]['offer_key']] ?? [];
+            $plan = json_decode($rows[0]['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+            foreach ($rows as $i => $row) {
                 if ($row['customer_id'] !== 'owner:' . $actor || ($row['state'] !== null) !== $confirmed
                     || (!$confirmed && ($row['expires_at'] <= time() || $row['expired_at'] !== null))) {
                     throw new DomainException('Inconsistent owner order');
@@ -115,18 +124,20 @@ final class OwnerOrder
                     $profit += (int) $row['profit_toman'];
                 }
                 $items[] = ['id' => $row['id'], 'name' => $row['panel_name'],
+                    'source' => $sources[$i],
+                    'renewable' => $done && !empty($plan['renewalEnabled'])
+                        && isset($terms['renewalPrice'], $terms['renewalWholesalePrice']),
                     'state' => $done ? 'delivered' : ($row['retry_at'] === null && $row['state'] === 'ready_for_delivery' ? 'queued' : 'pending'),
                     'link' => $done ? $row['subscription_url'] : null,
                     'sale' => (int) $row['sale_toman'], 'cost' => (int) $row['cost_toman'], 'profit' => (int) $row['profit_toman']];
             }
             $first = $rows[0];
-            $plan = json_decode($first['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
             if (!$confirmed) {
                 $sale = count($items) * (int) $first['final_price'];
                 $cost = count($items) * (int) $first['wholesale_toman'];
                 $profit = $sale - $cost;
             }
-            return ['confirmed' => $confirmed, 'reference' => $reference, 'offer' => $first['offer_key'],
+            return ['renewal' => $renewal, 'confirmed' => $confirmed, 'reference' => $reference, 'offer' => $first['offer_key'],
                 'durationDays' => $plan['durationDays'], 'dataLimitBytes' => $plan['dataLimitBytes'],
                 'unitPrice' => (int) $first['final_price'], 'unitCost' => (int) $first['wholesale_toman'],
                 'expiresAt' => (int) $first['expires_at'], 'quantity' => count($items), 'items' => $items,
@@ -148,6 +159,10 @@ final class OwnerOrder
             }
             $issue->execute([$row['id'], $row['draft_id'], $now]);
             $job->execute([$row['id']]);
+            if (str_starts_with($row['operation_key'], CheckoutRenewals::KEY)) {
+                CheckoutRenewals::attach($db, $seller, 'owner:' . $actor, $row['id'],
+                    substr($row['operation_key'], strlen(CheckoutRenewals::KEY)), $now);
+            }
             SellerCredit::reserve($db, $seller, $row['id'], (int) $draft['wholesale_toman'], $now);
         }
     }

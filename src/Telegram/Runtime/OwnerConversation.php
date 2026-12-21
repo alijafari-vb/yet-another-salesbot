@@ -19,7 +19,8 @@ final class OwnerConversation
     public static function action(array $update, array $channel): ?array
     {
         $callback = $update['callback_query']['data'] ?? null;
-        if (is_string($callback) && preg_match('/\Ays:(an|ac|as|al):([a-f0-9]{32})(?::([0-9]{1,16}))?\z/', $callback, $m)) {
+        if (is_string($callback) && preg_match('/\Ays:(an|ac|as|al|ar|ai):([a-f0-9]{32})(?::([0-9]{1,16}))?\z/', $callback, $m)) {
+            if (($m[1] === 'ai' && !isset($m[3])) || ($m[1] === 'ar' && isset($m[3]))) return null;
             return [$m[1], $m[2], (int) ($m[3] ?? 0)];
         }
         $reply = $update['message']['reply_to_message'] ?? [];
@@ -57,6 +58,10 @@ final class OwnerConversation
                 }
                 throw new DomainException();
             }
+            if ($op === 'ar' || $op === 'ai') {
+                $data = OwnerQuote::renew($db, $channel, $actor, $id, $op === 'ai' ? $index : null);
+                return self::summary($data, $config['offers'][$data['offer']]['label'] ?? 'اشتراک', 0);
+            }
             $data = $op === 'ac' ? OwnerOrder::confirm($db, $channel, $actor, $id) : OwnerOrder::status($db, $channel, $actor, $id);
             if ($op === 'al') {
                 $item = $data['items'][$index] ?? null;
@@ -64,6 +69,7 @@ final class OwnerConversation
                 $amounts = 'فروش ' . number_format($item['sale']) . ' · هزینه ' . number_format($item['cost'])
                     . ' · سود ' . number_format($item['profit']) . ' تومان';
                 return [implode("\n", [$item['name'], $amounts, $item['link']]), ['inline_keyboard' => [
+                    ...($item['renewable'] ? [self::button('تمدید همین اشتراک', 'ai', "$id:$index")] : []),
                     self::button('بازگشت به سفارش', 'as', $id . ':' . (intdiv($index, self::PAGE) * self::PAGE)),
                 ]]];
             }
@@ -85,11 +91,14 @@ final class OwnerConversation
         $count = $data['quantity'];
         $confirmed = !empty($data['confirmed']);
         if ($offset >= $count) throw new DomainException();
-        $lines = [($confirmed ? 'دریافت ادمین' : 'پیش‌فاکتور') . ' · ' . $label . ' · ' . $count . ' اشتراک'];
+        $renewal = !empty($data['renewal']);
+        $title = $renewal ? 'تمدید ادمین' : 'دریافت ادمین';
+        $lines = [($confirmed ? $title : ($renewal ? 'پیش‌فاکتور تمدید' : 'پیش‌فاکتور')) . ' · ' . $label . ' · ' . $count . ' اشتراک'];
         if ($confirmed) {
             $lines[] = "تحویل‌شده {$data['delivered']} از $count";
             $lines[] = 'مبالغ ثبت‌شده برای اشتراک‌های تحویل‌شده';
         } else {
+            if ($renewal) $lines[] = 'فقط زمان تمدید می‌شود. مصرف حجم صفر نمی‌شود.';
             $lines[] = $data['durationDays'] . ' روز · ' . round($data['dataLimitBytes'] / 1073741824, 2) . ' گیگابایت';
             $lines[] = 'فروش هر اشتراک ' . number_format($data['unitPrice']) . ' · هزینهٔ شما ' . number_format($data['unitCost']) . ' تومان';
         }
@@ -107,8 +116,11 @@ final class OwnerConversation
         if ($offset + self::PAGE < $count) $buttons[] = self::button('بعدی', 'as', $id . ':' . ($offset + self::PAGE));
         if (!$confirmed) {
             $lines[] = 'با تأیید، هزینه از اعتبار عمده رزرو می‌شود. نیازی به واریز یا رسید نیست.';
-            $buttons[] = self::button('دریافت ادمین', 'ac', $id);
+            $buttons[] = self::button($renewal ? 'تأیید تمدید' : 'دریافت ادمین', 'ac', $id);
         } else {
+            if (!in_array(false, array_column($data['items'], 'renewable'), true)) {
+                $buttons[] = self::button($count > 1 ? 'تمدید همه' : 'تمدید اشتراک', 'ar', $id);
+            }
             $buttons[] = self::button('به‌روزرسانی وضعیت', 'as', "$id:$offset");
         }
         $buttons[] = self::button('سفارش‌های من', 's', '0');

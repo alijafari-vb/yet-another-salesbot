@@ -199,7 +199,8 @@ final class CheckoutDelivery
             JOIN checkout_draft AS d ON d.id = i.draft_id
             LEFT JOIN checkout_seller_payment AS p ON p.invoice_id = i.id AND p.tenant_id = d.tenant_id
                 AND p.amount_toman = d.final_price
-            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.draft_id=d.id AND o.tenant_id=d.tenant_id AND o.reserved=1
+            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.draft_id=d.id AND o.tenant_id=d.tenant_id AND (o.reserved=1
+                OR EXISTS (SELECT 1 FROM checkout_seller_renewal r WHERE r.invoice_id=i.id))
             LEFT JOIN checkout_seller_credit_hold h ON h.invoice_id=o.item_id AND h.tenant_id=o.tenant_id AND h.state=\'reserved\'
             WHERE j.invoice_id = UNHEX(?) AND d.tenant_id = ? FOR UPDATE');
         $statement->execute([$invoiceId, $sellerId]);

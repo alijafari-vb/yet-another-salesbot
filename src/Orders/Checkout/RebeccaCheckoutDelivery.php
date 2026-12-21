@@ -54,13 +54,14 @@ final class RebeccaCheckoutDelivery
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
     }
 
-    public function renew(int $sellerId, string $customerId, string $invoice, string $username, array $source, array $plan): string
+    public function renew(int $sellerId, string $customerId, string $invoice, string $sourceId, array $source, array $plan): string
     {
-        [$config, $remote] = $this->readBound($sellerId, $customerId, $username, $source, $plan, true);
+        [$config, $remote] = $this->readBound($sellerId, $customerId, $sourceId, $source, $plan, true);
         $panel = $config['panel'];
         $expectedId = (int) $source['provider_user_id'];
+        $username = $source['panel_name'] ?? $sourceId;
         $binding = $source['binding'];
-        $intent = CheckoutRenewals::intent($this->pdo, $invoice, $username, $remote['expire'], $plan['durationDays']);
+        $intent = CheckoutRenewals::intent($this->pdo, $invoice, $sourceId, $remote['expire'], $plan['durationDays']);
         $target = (int) $intent['target_expire'];
         if ($remote['expire'] !== $target) {
             if ($remote['expire'] !== (int) $intent['before_expire'] || $intent['write_started_at'] !== null) {
@@ -77,23 +78,25 @@ final class RebeccaCheckoutDelivery
             }
         }
         $endpoint = $panel['url_panel'];
-        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $username, $remote);
+        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $sourceId, $remote);
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
     }
 
-    public function refresh(int $sellerId, string $customerId, string $username, array $source, array $plan): void
+    public function refresh(int $sellerId, string $customerId, string $sourceId, array $source, array $plan): void
     {
-        [, $remote] = $this->readBound($sellerId, $customerId, $username, $source, $plan, false);
-        CheckoutSubscriptions::observe($this->pdo, $sellerId, $customerId, $username, $remote);
+        [, $remote] = $this->readBound($sellerId, $customerId, $sourceId, $source, $plan, false);
+        CheckoutSubscriptions::observe($this->pdo, $sellerId, $customerId, $sourceId, $remote);
     }
 
-    private function readBound(int $sellerId, string $customerId, string $username, array $source, array $plan, bool $renewing): array
+    private function readBound(int $sellerId, string $customerId, string $sourceId, array $source, array $plan, bool $renewing): array
     {
         $adminId = $plan['rebeccaAdminId'];
         $panel = $this->panel($plan['panelCode'], $sellerId, $adminId);
         $config = ['panel' => $panel, 'api_key' => $panel['api_key']];
+        $username = $source['panel_name'] ?? $sourceId;
         $binding = self::binding($sellerId, $customerId, substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY)),
             $username, $panel, $plan);
+        if (isset($source['panel_name'])) $binding = hash('sha256', $sourceId . ':' . $binding);
         if (!hash_equals($source['binding'], $binding)) {
             throw new CheckoutRenewalReview('The purchased provider binding changed');
         }

@@ -61,3 +61,40 @@ $nativeSeller("ys:as:$reference:0");
 $nativeSeller($ownerButton('al'));
 check(str_contains($lastSeller()['text'], '35,000') && str_contains($lastSeller()['text'], $done['items'][0]['link']), 'Owner link not available in chat');
 echo "Registered owner checkout, isolation, batch delivery and Mini App totals passed.\n";
+$ownerRenew = ['ownerAction' => 'renew', 'reference' => $reference];
+$request($ownerApi, 403, $ownerRenew, $visitorAuth);
+$request($ownerApi, 400, $ownerRenew + ['index' => '0'], $ownerAuth);
+$request($ownerApi, 409, $ownerRenew + ['index' => 2], $ownerAuth);
+$nativeSeller($ownerButton('ai'));
+$oneRenewal = $request($ownerApi, 200, $ownerRenew + ['index' => 0], $ownerAuth)['obj'];
+check($oneRenewal['quantity'] === 1 && $oneRenewal['cost'] === 28000
+    && $ownerButton('ac') === 'ys:ac:' . $oneRenewal['reference'], 'Different single renewal in bot and app');
+$nativeSeller("ys:as:$reference:0");
+$nativeSeller($ownerButton('ar'));
+$groupRenewal = $request($ownerApi, 200, $ownerRenew, $ownerAuth)['obj'];
+check($groupRenewal['renewal'] && !$groupRenewal['confirmed'] && $groupRenewal['profit'] === 34000
+    && $ownerButton('ac') === 'ys:ac:' . $groupRenewal['reference'], 'Different group renewal in bot and app');
+echo "Owner single and batch renewal previews agreed across bot and Mini App.\n";
+$nativeSeller($ownerButton('ac'));
+$renewId = $groupRenewal['reference'];
+$renewReport = static fn () => $request($ownerApi . '&export=seller-invoices&invoiceId=' . $renewId, 200, null,
+    ['Authorization: Bearer ' . $channels['seller']['reportKey']])['obj'];
+check($renewReport()['reconciliation']['status'] === 'owner_pending', 'Renewal reservation report');
+foreach ($groupRenewal['items'] as $entry) {
+    [$exit] = cli('scripts/checkout-delivery.php', '22', $entry['id']);
+    if ($exit === 3) [$exit] = cli('scripts/checkout-delivery.php', '22', $entry['id']);
+    check($exit === 0, 'Owner renewal delivery');
+}
+$renewed = $request($ownerApi, 200, ['ownerAction' => 'confirm', 'reference' => $renewId], $ownerAuth)['obj'];
+$report = $renewReport();
+check($renewed['delivered'] === 2 && $report['orderType'] === 'تمدید ادمین' && $report['renewalOf'] === $reference
+    && $report['payment'] === null && $report['saleToman'] === 45000 && $report['costToman'] === 28000
+    && $report['profitToman'] === 17000 && $report['reconciliation']['status'] === 'owner_delivered', 'Owner renewal report');
+$changeCost = $pdo->prepare('UPDATE checkout_seller_credit_hold SET amount_toman=? WHERE tenant_id=22 AND invoice_id=UNHEX(?)');
+try {
+    $changeCost->execute([28001, $renewId]);
+    check($renewReport()['reconciliation']['status'] === 'review', 'Unmatched owner cost accepted');
+} finally {
+    $changeCost->execute([28000, $renewId]);
+}
+echo "Owner renewal report passed reservation, capture and one-toman discrepancy.\n";

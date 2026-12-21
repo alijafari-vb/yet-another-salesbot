@@ -45,18 +45,7 @@ final class OwnerQuote
             if (SellerBotRegistry::status($db, $channel, $config, true) !== 'active') {
                 throw new DomainException('Inactive seller');
             }
-            // Match SellerCredit::reserve lock order before any repeatable-read snapshot is created.
-            $member = $db->prepare('SELECT tenant_id FROM seller_membership WHERE tenant_id=? FOR UPDATE');
-            $member->execute([$seller]);
-            $member->fetchColumn();
-            $lock = $db->prepare('SELECT tenant_id FROM checkout_seller_credit WHERE tenant_id=? FOR UPDATE');
-            $lock->execute([$seller]);
-            if (!$lock->fetchColumn()) throw new DomainException('Missing seller credit');
-            $membership = SellerMembership::tenant($db, $seller, true);
-            if ($membership !== null && $membership['status'] !== 'active') throw new DomainException('Inactive membership');
-            $credit = SellerCredit::statement($db, $seller);
-            if (!$credit || !$credit['reconciled']) throw new SellerCreditConflict('credit_terms_unavailable');
-            if ($credit['suspended']) throw new SellerCreditConflict('seller_suspended');
+            $credit = self::credit($db, $seller);
             $scope = [$seller, $actor, $reference];
             $read = $db->prepare('SELECT LOWER(HEX(i.item_id)) AS id,i.panel_name AS name,i.base_name,i.offer_key,
                 d.final_price,d.wholesale_toman,d.expires_at,d.expired_at,d.delivery_terms
@@ -102,6 +91,89 @@ final class OwnerQuote
                 'sale' => $price * $quantity, 'cost' => $cost * $quantity, 'profit' => ($price - $cost) * $quantity,
                 'expiresAt' => (int) $rows[0]['expires_at']];
         });
+    }
+
+    private static function credit(PDO $db, int $seller): array
+    {
+        // Match SellerCredit::reserve lock order before any repeatable-read snapshot is created.
+        $member = $db->prepare('SELECT tenant_id FROM seller_membership WHERE tenant_id=? FOR UPDATE');
+        $member->execute([$seller]);
+        $member->fetchColumn();
+        $lock = $db->prepare('SELECT tenant_id FROM checkout_seller_credit WHERE tenant_id=? FOR UPDATE');
+        $lock->execute([$seller]);
+        if (!$lock->fetchColumn()) throw new DomainException('Missing seller credit');
+        $membership = SellerMembership::tenant($db, $seller, true);
+        if ($membership !== null && $membership['status'] !== 'active') throw new DomainException('Inactive membership');
+        $credit = SellerCredit::statement($db, $seller);
+        if (!$credit || !$credit['reconciled']) throw new SellerCreditConflict('credit_terms_unavailable');
+        if ($credit['suspended']) throw new SellerCreditConflict('seller_suspended');
+        return $credit;
+    }
+
+    public static function renew(PDO $db, string $channel, int $actor, string $reference, ?int $index = null): array
+    {
+        $order = OwnerOrder::status($db, $channel, $actor, $reference);
+        $items = $index === null ? $order['items'] : [$order['items'][$index] ?? null];
+        foreach ($items as $item) {
+            if (empty($item['renewable'])) throw new DomainException('Unavailable subscription');
+        }
+        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}')[$channel] ?? null;
+        $offer = $order['offer'];
+        $id = Store::tx($db, static function () use ($db, $channel, $actor, $config, $offer, $items): string {
+            if (($config['registrationOwner'] ?? null) !== $actor
+                || SellerBotRegistry::status($db, $channel, $config, true) !== 'active') {
+                throw new DomainException('Inactive seller owner');
+            }
+            $seller = $config['sellerId'];
+            $credit = self::credit($db, $seller);
+            $generation = self::generation($db, array_column($items, 'source'));
+            $now = time();
+            $existing = $db->prepare('SELECT LOWER(HEX(o.item_id)) FROM checkout_owner_item o
+                JOIN checkout_draft d ON d.id=o.draft_id
+                WHERE o.tenant_id=? AND o.owner_id=? AND o.request_reference LIKE ? AND o.position_no=1
+                AND d.expired_at IS NULL AND d.expires_at>? LIMIT 1');
+            $existing->execute([$seller, $actor, $generation . '%', $now]);
+            if ($id = $existing->fetchColumn()) return $id;
+
+            $terms = $config['offers'][$offer] ?? [];
+            $price = $terms['renewalPrice'] ?? 0;
+            $cost = $terms['renewalWholesalePrice'] ?? 0;
+            if ($cost <= 0 || $price <= 0 || count($items) > intdiv(PHP_INT_MAX, max($cost, $price))
+                || count($items) > intdiv($credit['availableToman'], $cost)) throw new DomainException('Unavailable terms');
+            unset($config['forappAccount'], $config['offers'][$offer]['renewalLoyaltyPoints']);
+            $group = $generation . bin2hex(random_bytes(8));
+            // Only the original purchase holds the unique panel name.
+            $insert = $db->prepare('INSERT INTO checkout_owner_item
+                (item_id,tenant_id,owner_id,request_reference,position_no,offer_key,base_name,draft_id,panel_name,reserved)
+                SELECT UNHEX(?),tenant_id,owner_id,?,?,offer_key,base_name,?,panel_name,NULL FROM checkout_owner_item
+                WHERE item_id=UNHEX(?) AND tenant_id=? AND owner_id=? AND offer_key=? AND reserved=1');
+            foreach ($items as $i => $item) {
+                $id = bin2hex(random_bytes(16));
+                $head ??= $id;
+                $quote = CheckoutOffers::quote($db, $config, 'owner:' . $actor, $id, $offer, $item['source'], $now);
+                if ($quote['status'] !== 'ok') throw new DomainException('Unavailable renewal');
+                $insert->execute([$id, $group, $i + 1, $quote['draft']['id'], $item['source'], $seller, $actor, $offer]);
+                if ($insert->rowCount() !== 1) throw new DomainException('Missing owner subscription');
+            }
+            return $head;
+        });
+        return OwnerOrder::status($db, $channel, $actor, $id);
+    }
+
+    /** Invalidate overlapping single and group previews even after another renewal finishes. */
+    public static function generation(PDO $db, array $sources): string
+    {
+        $read = $db->prepare("SELECT COUNT(*) AS issued, SUM(j.state <> 'delivered') AS pending
+            FROM checkout_seller_renewal r JOIN checkout_seller_delivery j ON j.invoice_id=r.invoice_id
+            WHERE r.source_invoice_id=UNHEX(?)");
+        $versions = [];
+        foreach ($sources as $source) {
+            $read->execute([$source]);
+            $row = $read->fetch(PDO::FETCH_ASSOC);
+            if ($row['pending']) throw new DomainException('Unresolved renewal');
+            $versions[$source] = (int) $row['issued'];
+        }
+        return 'renew:' . hash('sha256', json_encode($versions, JSON_THROW_ON_ERROR)) . ':';
     }
 
     /** Keep the name history but release the unique slot only for an unissued draft. */

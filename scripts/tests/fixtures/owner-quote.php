@@ -11,7 +11,8 @@ $pdo->exec(Registry::schema());
 $pdo->exec(Registry::credentialSchema());
 $channel = ['sellerId' => 871, 'registrationOwner' => 77101, 'botToken' => '101:' . bin2hex(random_bytes(32)),
     'webhookSecret' => bin2hex(random_bytes(32)), 'brand' => ['name' => 'Erf', 'mark' => 'E', 'accent' => '#15539c'],
-    'offers' => ['office' => ['target' => 'standard', 'label' => 'Office', 'finalPrice' => 180000, 'wholesalePrice' => 120000]]];
+    'offers' => ['office' => ['target' => 'standard', 'label' => 'Office', 'finalPrice' => 180000, 'wholesalePrice' => 120000,
+        'renewalPrice' => 90000, 'renewalWholesalePrice' => 60000]]];
 $register = static function (array $config) use ($pdo): void {
     $channel = CheckoutChannels::parse(json_encode([$config['name'] => $config['shop']]))[$config['name']];
     $nonce = substr(Registry::issue($pdo, $config['name'], $channel, 'fixture'), strlen('/start bind_'));

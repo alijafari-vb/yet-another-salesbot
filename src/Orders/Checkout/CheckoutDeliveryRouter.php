@@ -112,7 +112,7 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         $purchase = $read->fetch(PDO::FETCH_ASSOC);
         if (($purchase['operation_key'] ?? '') === CheckoutRenewals::KEY . $target) {
             $source = CheckoutRenewals::source($this->pdo, $sellerId, $customerId, $target);
-            if ($source === null) {
+            if ($source === null || $purchase['panel_name'] !== $source['panel_name']) {
                 throw new CheckoutRenewalReview('The owned subscription could not be verified');
             }
             $originalTarget = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));

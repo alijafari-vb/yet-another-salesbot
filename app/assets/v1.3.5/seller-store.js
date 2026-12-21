@@ -884,7 +884,8 @@ function ownerSummary(order) {
     const states = { delivered: 'تحویل شد', queued: 'در صف', pending: 'در حال پیگیری' };
     const links = order.items.filter(item => item.link);
     content.innerHTML = `<article class="card seller-order"><div class="card-body">
-        <h2>${order.confirmed ? 'دریافت ادمین' : 'پیش‌فاکتور'}</h2>
+        <h2>${order.renewal ? (order.confirmed ? 'تمدید ادمین' : 'پیش‌فاکتور تمدید') : (order.confirmed ? 'دریافت ادمین' : 'پیش‌فاکتور')}</h2>
+        ${order.renewal ? '<span>فقط زمان تمدید می‌شود. مصرف حجم صفر نمی‌شود.</span>' : ''}
         <strong>${escapeHtml(plan?.label || order.offer)} · ${order.quantity} اشتراک</strong>
         <span>${order.durationDays} روز · ${Number((order.dataLimitBytes / 1073741824).toFixed(2))} گیگابایت</span>
         <span>فروش هر اشتراک ${fmtPrice(order.unitPrice)} · هزینهٔ شما ${fmtPrice(order.unitCost)}</span>
@@ -898,14 +899,16 @@ function ownerSummary(order) {
                 <input readonly class="seller-link" dir="ltr" id="link-${index}" aria-label="لینک ${escapeHtml(item.name)}" value="${escapeHtml(item.link)}">
                 <button type="button" class="btn btn-ghost" data-copy-link="link-${index}">کپی لینک</button>
                 <button type="button" class="btn btn-ghost" data-owner-action="qr" data-index="${index}" data-reference="${escapeHtml(order.reference)}">نمایش QR</button>
-                <canvas hidden aria-label="QR ${escapeHtml(item.name)}"></canvas>` : ''}
+                <canvas hidden aria-label="QR ${escapeHtml(item.name)}"></canvas>
+                ${item.renewable && order.quantity > 1 ? `<button type="button" class="btn btn-ghost" data-owner-action="renew" data-index="${index}" data-reference="${escapeHtml(order.reference)}">تمدید همین اشتراک</button>` : ''}` : ''}
         </div>`).join('')}</div>
         ${links.length ? `<textarea readonly class="seller-link" id="link-all" dir="ltr" aria-label="لینک‌های تحویل‌شده">${links.map(item => escapeHtml(item.link)).join('\n')}</textarea>
             <button type="button" class="btn btn-ghost" data-copy-link="link-all">کپی همهٔ لینک‌ها</button>
             <button type="button" class="btn btn-ghost" data-owner-action="txt">دریافت فایل TXT</button>` : ''}
+        ${order.confirmed && order.items.every(item => item.renewable) ? `<button type="button" class="btn btn-primary" data-owner-action="renew" data-reference="${escapeHtml(order.reference)}">${order.quantity > 1 ? 'تمدید همه' : 'تمدید اشتراک'}</button>` : ''}
         ${order.confirmed ? '' : '<span>با تأیید، هزینه از اعتبار عمده رزرو می‌شود. نیازی به واریز یا رسید نیست.</span>'}
         <button type="button" class="btn btn-primary" data-owner-action="${order.confirmed ? 'status' : 'confirm'}"
-            data-reference="${escapeHtml(order.reference)}">${order.confirmed ? 'به‌روزرسانی وضعیت' : 'دریافت ادمین'}</button>
+            data-reference="${escapeHtml(order.reference)}">${order.confirmed ? 'به‌روزرسانی وضعیت' : (order.renewal ? 'تأیید تمدید' : 'دریافت ادمین')}</button>
         <button type="button" class="btn btn-ghost" data-section="orders">سفارش‌های من</button>
         <button type="button" class="btn btn-ghost" data-section="shop">بازگشت به پلن‌ها</button>
     </div></article>`;
@@ -942,6 +945,9 @@ async function ownerCheckout(button) {
         canvas.hidden = false;
         button.textContent = 'بستن QR';
         return;
+    }
+    if (ownerAction === 'renew' && index !== undefined) {
+        return ownerSummary(await request({}, { ownerAction, reference, index: Number(index) }));
     }
     if (ownerAction !== 'quote') return ownerSummary(await request({}, { ownerAction, reference }));
     const base = content.querySelector('[name="base"]').value.trim().toLowerCase();

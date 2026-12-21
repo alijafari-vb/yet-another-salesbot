@@ -162,7 +162,10 @@ final class CheckoutInvoices
         $statement = $pdo->prepare('SELECT sale.*, p.payment_id, p.amount_toman, p.received_at,
             CAST(p.amount_toman AS DECIMAL(32,0)) - CAST(sale.final_price AS DECIMAL(32,0)) AS price_difference_toman,
             CAST(COALESCE(sale.owner_sale, p.amount_toman, 0) AS DECIMAL(32,0)) - CAST(sale.refunded_toman AS DECIMAL(32,0)) AS net_toman
-            FROM (SELECT ' . self::INVOICE_COLUMNS . ', d.wholesale_toman' . self::OWNER_FIELDS . self::SELLER_SCOPE . ' AND i.id = UNHEX(?)) AS sale
+            FROM (SELECT ' . self::INVOICE_COLUMNS . ', d.wholesale_toman,
+                (SELECT h.amount_toman FROM checkout_seller_credit_hold h WHERE h.invoice_id=i.id AND h.tenant_id=d.tenant_id) AS hold_amount,
+                (SELECT h.state FROM checkout_seller_credit_hold h WHERE h.invoice_id=i.id AND h.tenant_id=d.tenant_id) AS hold_state'
+                . self::OWNER_FIELDS . self::SELLER_SCOPE . ' AND i.id = UNHEX(?)) AS sale
             LEFT JOIN checkout_seller_payment AS p ON p.tenant_id = ? AND p.invoice_id = UNHEX(?)');
         $statement->execute([$tenantId, $invoiceId, $tenantId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;

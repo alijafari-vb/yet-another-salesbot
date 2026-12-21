@@ -344,6 +344,9 @@ final class CheckoutDraft
                 require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
                 $writer = new \Endroid\QrCode\Writer\BinaryWriter();
                 Response::ok(['matrix' => trim($writer->write(new \Endroid\QrCode\QrCode($link))->getString())]);
+            } elseif ($action === 'renew' && is_string($reference)
+                && (count($data) === 2 || (count($data) === 3 && is_int($data['index'] ?? null) && $data['index'] >= 0))) {
+                Response::ok(OwnerQuote::renew($db, $channel, $actor, $reference, $data['index'] ?? null));
             } elseif ($action === 'recent' && count($data) === 1) {
                 Response::ok(OwnerOrder::recent($db, $channel, $actor));
             } elseif ($action === 'quote' && count($data) === 5 && is_string($data['requestReference'] ?? null)
@@ -510,11 +513,13 @@ final class CheckoutDraft
             $awaiting = $sale['state'] === 'awaiting_payment';
             $reconciliation = 'review';
             if (isset($sale['owner_item'])) {
-                if (!$hasPayment && $sale['state'] === 'delivered'
+                $balanced = !$hasPayment && $sale['hold_amount'] !== null && $sale['hold_amount'] === $sale['wholesale_toman']
+                    && (int) $sale['refunded_toman'] === 0;
+                if ($balanced && $sale['hold_state'] === 'captured' && $sale['state'] === 'delivered'
                     && $sale['owner_sale'] === $sale['final_price'] && $sale['owner_cost'] === $sale['wholesale_toman']
                     && (int) $sale['owner_profit'] === (int) $sale['owner_sale'] - (int) $sale['owner_cost']) {
                     $reconciliation = 'owner_delivered';
-                } elseif (!$hasPayment && $sale['state'] !== 'delivered' && $sale['owner_sale'] === null) {
+                } elseif ($balanced && $sale['hold_state'] === 'reserved' && $sale['state'] !== 'delivered' && $sale['owner_sale'] === null) {
                     $reconciliation = 'owner_pending';
                 }
             } elseif ($hasPayment && !$awaiting && $difference === '0' && !str_starts_with($net, '-')) {
@@ -597,7 +602,7 @@ final class CheckoutDraft
             $summary['renewalOf'] = substr($invoice['operation_key'], strlen(CheckoutRenewals::KEY));
         }
         if (isset($invoice['owner_item'])) {
-            $summary += ['orderType' => 'دریافت ادمین', 'saleToman' => (int) $invoice['owner_sale'],
+            $summary += ['orderType' => isset($summary['renewalOf']) ? 'تمدید ادمین' : 'دریافت ادمین', 'saleToman' => (int) $invoice['owner_sale'],
                 'costToman' => (int) $invoice['owner_cost'], 'profitToman' => (int) $invoice['owner_profit']];
         }
         $refunded = (int) $invoice['refunded_toman'];
