@@ -85,6 +85,9 @@ final class AgentRequests
             return null;
         }
         if ($user['agent'] !== 'f') throw new DomainException('این حساب در حال حاضر نماینده است.');
+        if (LegacyAgentReview::blocks($pdo, $id)) {
+            throw new DomainException('ابتدا وضعیت درخواست قبلی را در حساب وب اصلی یا از طریق پشتیبانی بررسی کنید.');
+        }
         $fee = self::fee($pdo);
         if ($expectedFee !== null && $fee !== $expectedFee) throw new DomainException('تعرفه تغییر کرده است.');
         if ((int)$user['Balance'] < $fee) throw new DomainException('موجودی برای هزینهٔ درخواست نمایندگی کافی نیست.');

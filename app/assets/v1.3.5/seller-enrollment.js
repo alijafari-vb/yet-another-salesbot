@@ -46,6 +46,8 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
             const title = state.state === 'agent-member' ? 'نمایندگی من' : 'درخواست نمایندگی';
             const details = state.state === 'agent-link'
                 ? '<p>در حساب شخصی، تلگرام را با اجازهٔ ورود متصل کنید تا وضعیت نمایندگی همان حساب بررسی شود.</p>'
+                : state.state === 'agent-review'
+                    ? '<p>تا تعیین تکلیف درخواست قبلی، هزینهٔ دیگری از کیف پول اصلی کسر نمی‌شود.</p>'
                 : state.state === 'agent-closed' ? '<p>در حال حاضر ثبت درخواست جدید بسته است.</p>'
                 : state.state === 'agent-member'
                     ? `<p>${state.level === 'n2' ? 'نمایندهٔ پیشرفته' : 'نمایندهٔ عادی'} · ${state.expired ? 'منقضی' : 'فعال'}</p>`
@@ -59,9 +61,17 @@ export function sellerEnrollment({ content, request, passwordField, signal, lock
                             '<button type="submit" class="btn btn-primary">ثبت درخواست</button>'
                             : '<p role="alert">موجودی کیف پول اصلی کافی نیست.</p>'}`;
             content.innerHTML = `<article class="card auth-card seller-setup"><form class="card-body">
-                <h2>${title}</h2>${details}${back}</form></article>`;
+                <h2>${title}</h2>${details}
+                ${state.legacyReview?.state === 'pending'
+                    ? '<button class="btn btn-ghost" type="button" data-old-review>بررسی یا انصراف از درخواست قبلی وب</button>'
+                    : state.legacyReview?.state === 'approved' && state.state === 'agent-review'
+                        ? '<p>درخواست وب قبلاً تأیید شده است. برای تطبیق هزینه و نقش، با پشتیبانی اصلی تماس بگیرید.</p>' : ''}
+                ${state.legacyDraft ? '<p>سوابق فروشگاه قبلی حفظ شده است. وضعیت نمایندگی از حساب اصلی خوانده می‌شود.</p>' : ''}
+                ${back}</form></article>`;
             focusHeading();
             const form = content.querySelector('form');
+            const previous = form.querySelector('[data-old-review]');
+            if (previous) previous.onclick = () => render(state.legacyReview);
             form.onsubmit = async event => {
                 event.preventDefault();
                 if (!eligible || !state.sufficient || content.getAttribute('aria-busy') === 'true') return;

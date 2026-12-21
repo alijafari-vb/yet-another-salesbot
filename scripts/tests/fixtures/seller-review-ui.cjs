@@ -2,7 +2,7 @@ const { expect } = require('playwright/test');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 
-module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
+module.exports = async ({ browser, origin, key, fund, shop, bind, bridge }) => {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     const settings = origin + '/panel/shopsettings.php';
     await admin.route('**/*', route => new URL(route.request().url()).origin === origin
@@ -47,9 +47,14 @@ module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
         const pending = await status();
         expect(pending.state).toBe('pending');
         if (action === 'withdraw') {
+            bridge(action);
+            await click('حساب شخصی');
+            await click('درخواست نمایندگی');
+            await click('بررسی یا انصراف از درخواست قبلی وب');
             await click('انصراف از درخواست');
             await click('تأیید انصراف');
             await expect(page.getByText('درخواست لغو شد')).toBeVisible();
+            bridge(null);
             expect((await status()).state).toBe('withdrawn');
         } else {
             await admin.goto(settings);
@@ -122,6 +127,16 @@ module.exports = async ({ browser, origin, key, fund, shop, bind }) => {
                 await capture(admin, 'membership-panel');
                 expect((await change('resume', 5)).expiresAt).toBe(renewed.expiresAt);
                 await support(true);
+                bridge(action);
+                await click('حساب شخصی');
+                await expect(page.locator('[data-section="wholesale"]')).toBeVisible();
+                await click('نمایندگی من');
+                await expect(page.getByText(/نمایندهٔ پیشرفته/)).toBeVisible();
+                await expect(page.getByLabel('نام فروشگاه')).toHaveCount(0);
+                await capture(page, 'main-role');
+                expect((await request('seller-credit')).status()).toBe(200);
+                expect((await status()).state).toBe('agent-member');
+                bridge(null);
                 console.log('Seller membership UI and exclusive support operator handoff passed.');
             }
         }

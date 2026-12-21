@@ -253,6 +253,12 @@ function miniAppUrl(origin, channel, proof) {
 
             await require('./fixtures/seller-review-ui.cjs')({ browser, origin: alternateOrigin, key,
                 shop: shops.beta,
+                bridge: mode => {
+                    const flag = path.join(alternateEnv.YASB_SELLER_FIXTURE_PATH, 'main-agent');
+                    if (!mode) return fs.unlinkSync(flag);
+                    if (mode === 'approve') runPhp(alternateEnv, [routeFile, 'main-agent-link']);
+                    fs.writeFileSync(flag, '');
+                },
                 bind: ref => JSON.parse(runPhp(alternateEnv, ['scripts/checkout-seller-credit.php', 'bind-membership', 'beta', ref])),
                 fund: username => runPhp(env, [routeFile, 'application-credit', username]) });
             await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,

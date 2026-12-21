@@ -135,3 +135,87 @@ foreach (['seller_review', 'seller_application', 'seller_application_credit'] as
     check(!(int) $pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn(), 'No duplicate ' . $table);
 }
 echo "Shared main-agent role, application, refund, retry and disconnection passed.\n";
+
+// A previous web review must not hide an existing main role or permit a second debit.
+$pdo->exec("UPDATE user SET User_Status='active',agent='f' WHERE id='44001'");
+$pdo->prepare("INSERT INTO checkout_identity_link VALUES (21,'primary','101',?,'44001',?)")->execute([$web, time()]);
+$pdo->prepare("INSERT INTO storefront_auth_grant VALUES (UNHEX(?),21,'primary','101',?,'44001',UNHEX(?),NOW())")
+    ->execute([bin2hex(random_bytes(16)), $web, $owner]);
+putenv('YASB_MANUAL_SELLER={"origin":"https://main.example.test","channel":"primary","seller":21,"wholesaleToman":54000,"feeToman":1200,"faoximaBotId":"101"}');
+$oldPolicy = ['source' => 21, 'terms' => 'manual-v1', 'sample' => 54000, 'manual' => true, 'fee' => 1200];
+$pdo->prepare('INSERT INTO seller_application_credit VALUES (UNHEX(?),21,2500)')->execute([$owner]);
+$priorOffer = $read();
+$priorMini = $mini();
+$priorBalance = $balance();
+$pending = SellerEnrollment::transact($pdo, $account, $oldPolicy, 'seller-apply', []);
+check(($read()['legacyReview']['reference'] ?? '') === $pending['reference']
+    && $read()['state'] === 'agent-review' && $mini()['state'] === 'agent-review', 'Pending web fee must block another application');
+denied(fn () => $apply($priorOffer));
+denied(fn () => $submitMini($priorMini));
+denied(fn () => AgentRequests::submit($pdo, '44001', 'sample', 'duplicate', 'tg-legacy'));
+check($balance() === $priorBalance, 'No additional debit');
+$pdo->exec("UPDATE user SET agent='n2' WHERE id='44001'");
+check($read()['level'] === 'n2' && $read()['legacyReview']['state'] === 'pending', 'Pending local request and live main role coexist');
+$withdraw = static fn ($ref) => SellerEnrollment::transact($pdo, $account, $policy, 'seller-withdraw', ['reference' => $ref]);
+denied(fn () => $withdraw(str_repeat('0', 32)));
+foreach ([1, 2] as $_) check($withdraw($pending['reference'])['state'] === 'withdrawn', 'Legacy withdrawal retry');
+check($read() === $mini() && $balance() === $priorBalance
+    && (int) $pdo->query('SELECT balance_toman FROM seller_application_credit')->fetchColumn() === 2500
+    && (int) $pdo->query("SELECT COUNT(*) FROM seller_review_entry WHERE kind='refund'")->fetchColumn() === 1,
+    'Only the original local credit receives one refund');
+
+// An existing paid approval remains a local record, even when a new main role is granted later.
+foreach (\Faoxima\Orders\Checkout\SellerMembership::schema() as $sql) $pdo->exec($sql);
+$second = bin2hex(random_bytes(16));
+$pdo->prepare("INSERT INTO storefront_account (id,login_key,password_hash) VALUES (UNHEX(?),?,'disabled')")
+    ->execute([$second, $second]);
+$pdo->prepare("INSERT INTO seller_application_credit VALUES (UNHEX(?),21,2500)")->execute([$second]);
+$pdo->exec("INSERT INTO user VALUES ('44002',300000,'active','f',NULL,'older')");
+$oldWeb = StorefrontAccounts::customer($pdo, 21, $second);
+$pdo->prepare("INSERT INTO checkout_identity_link VALUES (21,'primary','101',?,'44002',?)")->execute([$oldWeb, time()]);
+$pdo->prepare("INSERT INTO storefront_auth_grant VALUES (UNHEX(?),21,'primary','101',?,'44002',UNHEX(?),NOW())")
+    ->execute([bin2hex(random_bytes(16)), $oldWeb, $second]);
+$oldAccount = ['id' => $second, 'revision' => 1];
+$legacy = SellerEnrollment::transact($pdo, $oldAccount, $oldPolicy, 'seller-apply', []);
+$pdo->exec("ALTER TABLE admin ADD username VARCHAR(40)");
+$pdo->exec("UPDATE admin SET username='owner' WHERE id_admin='77001'");
+putenv('YASB_SELLER_REVIEWERS=["owner"]');
+\Faoxima\Api\Runtime\SellerReview::decide($pdo, 21, $legacy['reference'], 'approve', 'پذیرش قدیمی', 'owner');
+$old = static fn ($action = 'seller', $data = []) => SellerEnrollment::transact($pdo, $oldAccount, $policy, $action, $data);
+$miniOld = static fn () => MainAgentEnrollment::miniApp($pdo, '44002', false, []);
+check($old()['state'] === 'agent-review' && $old()['legacyDraft'] && !isset($old()['setup'])
+    && $miniOld() === ['state' => 'agent-review'], 'Paid legacy approval needs reconciliation, not a second fee or role');
+check($read() === $mini(), 'Other account remains isolated');
+denied(fn () => AgentRequests::submit($pdo, '44002', 'older', 'repeat', 'legacy-bot'));
+denied(fn () => $old('seller-apply', $priorOffer));
+foreach (['seller-save','seller-setup','seller-publish','seller-restore','seller-trial','seller-register-card'] as $action) {
+    denied(fn () => $old($action));
+}
+$pdo->exec("UPDATE user SET agent='n',expire=1 WHERE id='44002'");
+check($old()['level'] === 'n' && $old()['expired'] && $miniOld()['expired'], 'Live role supersedes the old draft');
+$pdo->exec("UPDATE seller_draft_member SET revoked_at=NOW() WHERE application_id=UNHEX('{$legacy['reference']}')");
+check(!isset($old()['legacyDraft']) && $old()['level'] === 'n', 'Local revocation leaves the primary role alone');
+$pdo->exec("DELETE FROM checkout_identity_link WHERE telegram_customer='44002'");
+check($old()['state'] === 'agent-link' && !isset($old()['level']), 'Disconnected web session loses the main role');
+check((int) $pdo->query("SELECT Balance FROM user WHERE id='44002'")->fetchColumn() === 300000
+    && (int) $pdo->query("SELECT balance_toman FROM seller_application_credit WHERE account_id=UNHEX('$second')")->fetchColumn() === 1300
+    && (int) $pdo->query('SELECT COUNT(*) FROM seller_shop_draft')->fetchColumn() === 1,
+    'Historical approval, separate balances and original draft retained');
+echo "Legacy pending, single local refund, paid approval, expiry, revocation and isolation passed.\n";
+
+// A free draft has no outstanding fee and cannot grant a main role.
+$pdo->exec("UPDATE user SET agent='f' WHERE id='44001'");
+$pdo->beginTransaction();
+SellerEnrollment::grant($pdo, bin2hex(random_bytes(16)), $owner, 21, 'free-prepaid-v1', 54000);
+$pdo->commit();
+$freeOffer = $read();
+check($freeOffer['state'] === 'agent-eligible' && $freeOffer['legacyDraft'] && !isset($freeOffer['setup']),
+    'Free draft keeps main enrollment available');
+$freeMini = $mini();
+check($apply($freeOffer)['state'] === 'agent-pending' && $submitMini($freeMini)['state'] === 'agent-pending'
+    && $balance() === $priorBalance - $freeOffer['fee'], 'Free draft and two channels charge once');
+$freeToken = $pdo->query("SELECT token FROM agent_request_finance WHERE user_id='44001' AND outcome='waiting'")->fetchColumn();
+AgentRequests::decide($pdo, '44001', $freeToken, 'reject', 'web:owner');
+check($balance() === $priorBalance && $read()['legacyDraft']
+    && (int) $pdo->query('SELECT COUNT(*) FROM seller_shop_draft')->fetchColumn() === 2, 'Refund leaves drafts intact');
+echo "Free draft, main enrollment and single refund passed.\n";

@@ -53,6 +53,8 @@ function attachAgentPanel(body) {
                         amount.textContent = fmtPrice(info.obj.balance);
                     }
                 }
+            } else if (obj.state === 'agent-review') {
+                content.textContent = 'درخواست پیشین را در حساب وب اصلی یا با پشتیبانی بررسی کنید. هزینهٔ تازه‌ای کسر نشده است.';
             } else if (obj.state === 'agent-closed') {
                 content.textContent = 'پذیرش درخواست جدید فعلاً بسته است.';
             } else if (obj.state === 'agent-eligible') {

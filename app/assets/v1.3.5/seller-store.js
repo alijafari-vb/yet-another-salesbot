@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=9';
+import { sellerEnrollment } from './seller-enrollment.js?v=10';
 import { shopIntro } from './seller-setup.js?v=5';
 import { serviceCard } from './service-card.js?v=1';
 import { supportView } from './storefront-support.js?v=1';
@@ -592,6 +592,7 @@ async function account() {
         history.replaceState(history.state, '', location.pathname + location.search);
     }
     linkRequest = null;
+    const receiptCount = ownerReceipts ?? seller?.pendingReceipts ?? seller?.setup?.pendingReceipts;
     const linked = connection?.state === 'linked';
     if (linked) markLater(false);
     const name = web ? sessionUsername || connection?.username : telegram?.initDataUnsafe?.user?.first_name;
@@ -617,10 +618,10 @@ async function account() {
                 : seller.state === 'agent-eligible' || seller.state === 'agent-link' ? 'درخواست نمایندگی'
                 : seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
-            ${seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
-            ${ownerReceipts !== null || seller?.setup?.pendingReceipts
-                ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((ownerReceipts || seller?.setup?.pendingReceipts)
-                    ? ' (' + (ownerReceipts || seller.setup.pendingReceipts) + ')' : '')) : ''}
+            ${seller?.wholesaleBound || seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
+            ${ownerReceipts !== null || receiptCount
+                ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((receiptCount)
+                    ? ' (' + receiptCount + ')' : '')) : ''}
             ${connectionRow}
             ${web && localAccount && connection?.state === 'unlinked'
                 ? '<p class="connection-note">با اتصال، سوابق مشترک می‌شوند و اجازهٔ ورود و بازیابی رمز همین فروشگاه را به تلگرام می‌دهید.</p>' : ''}

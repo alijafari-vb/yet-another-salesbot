@@ -6,6 +6,7 @@ namespace Faoxima\Api\Runtime;
 
 use DomainException;
 use Faoxima\Admin\Agents\AgentRequests;
+use Faoxima\Admin\Agents\LegacyAgentReview;
 use Faoxima\Wallet\Balance\ResellerCredit;
 use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Telegram\Gateway\AgentNotices;
@@ -20,6 +21,8 @@ final class MainAgentEnrollment
         $apply = $action === 'seller-apply';
         $scope = $policy['agentScope'];
         if ($scope[0] !== $policy['source']) throw new DomainException();
+        $review = LegacyAgentReview::forOwner($db, $owner, $scope[0]);
+        $extra = $review ? ['legacyReview' => $review] : [];
         $grant = $db->prepare('SELECT g.telegram_customer, HEX(g.grant_id) AS approval
             FROM storefront_auth_grant g JOIN checkout_identity_link l
             USING (tenant_id,channel,bot_id,web_customer,telegram_customer)
@@ -29,9 +32,9 @@ final class MainAgentEnrollment
         $pair = $grant->fetch(PDO::FETCH_ASSOC);
         if (!$pair) {
             if ($apply) throw new DomainException();
-            return ['state' => 'agent-link'];
+            return ['state' => 'agent-link'] + $extra;
         }
-        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope);
+        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope, $review !== null) + $extra;
     }
 
     /** The Mini App handler supplies only the authenticated main account. */
@@ -47,7 +50,7 @@ final class MainAgentEnrollment
         AgentNotices::prepare($db);
     }
 
-    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data, ?array $webScope = null): array
+    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data, ?array $webScope = null, ?bool $legacy = null): array
     {
         if (!preg_match('/^[1-9][0-9]{0,15}$/D', $id)) throw new DomainException();
         $read = $db->prepare('SELECT agent, expire, User_Status, Balance, username FROM user WHERE id=? FOR UPDATE');
@@ -66,6 +69,10 @@ final class MainAgentEnrollment
         $last = $previous->fetch(PDO::FETCH_ASSOC);
         if (($last['status'] ?? '') === 'waiting') return ['state' => 'agent-pending'];
 
+        if ($legacy ?? LegacyAgentReview::blocks($db, $id)) {
+            if ($apply) throw new DomainException();
+            return ['state' => 'agent-review'];
+        }
         if ($db->query('SELECT statusagentrequest FROM setting LIMIT 1 LOCK IN SHARE MODE')->fetchColumn() !== 'onrequestagent') {
             if ($apply) throw new DomainException();
             return ['state' => 'agent-closed'];

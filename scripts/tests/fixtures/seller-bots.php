@@ -31,6 +31,16 @@ if (PHP_SAPI === 'cli') {
             SELECT id,21,2500 FROM storefront_account WHERE login_key=?')->execute([$argv[2]]);
         exit;
     }
+    if ($argv[1] === 'main-agent-link') {
+        $db->exec("CREATE TABLE user (id VARCHAR(40) PRIMARY KEY, Balance BIGINT, User_Status VARCHAR(20), agent VARCHAR(5), expire BIGINT, username VARCHAR(40))");
+        $db->exec("INSERT INTO user VALUES ('44003',300000,'active','n2',NULL,'representative')");
+        $owner = $db->query("SELECT LOWER(HEX(id)) FROM storefront_account WHERE login_key='review_approve'")->fetchColumn();
+        $web = \Faoxima\Api\Runtime\StorefrontAccounts::customer($db, 21, $owner);
+        $db->prepare("INSERT INTO checkout_identity_link VALUES (21,'alpha','101',?,'44003',?)")->execute([$web, time()]);
+        $db->prepare("INSERT INTO storefront_auth_grant VALUES (UNHEX(?),21,'alpha','101',?,'44003',UNHEX(?),NOW())")
+            ->execute([bin2hex(random_bytes(16)), $web, $owner]);
+        exit;
+    }
     if ($argv[1] === 'web-admin') {
         \Faoxima\Orders\Checkout\SellerCredit::configure($db, 23, 250000, false);
         $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
@@ -200,6 +210,10 @@ if ($fixtureKey && hash_equals('alpha:' . $fixtureKey, $login)) {
 } elseif ($fixtureKey && hash_equals('beta:' . $fixtureKey, $login)) {
     $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
     $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '22';
+}
+if (is_file($lab . '/main-agent')) {
+    $manual = json_decode(getenv('YASB_MANUAL_SELLER'), true, flags: JSON_THROW_ON_ERROR);
+    putenv('YASB_MANUAL_SELLER=' . json_encode($manual + ['faoximaBotId' => '101'], JSON_THROW_ON_ERROR));
 }
 if (is_file($lab . '/channels.json')) {
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . file_get_contents($lab . '/channels.json'));

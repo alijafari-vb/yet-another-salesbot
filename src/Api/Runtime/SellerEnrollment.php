@@ -142,6 +142,26 @@ final class SellerEnrollment
                 WHERE a.account_id=UNHEX(?) FOR UPDATE');
             $query->execute([$owner]);
             $row = $query->fetch(PDO::FETCH_ASSOC);
+            if (isset($policy['agentScope'])) {
+                if (in_array($action, ['seller', 'seller-apply'], true)) {
+                    $main = MainAgentEnrollment::process($db, $owner, $policy, $action, $data);
+                    if ($action === 'seller' && $row && $row['active'] && (int) $row['source_id'] === $policy['source']) {
+                        // Only the original local owner can settle existing obligations.
+                        $member = SellerMembership::read($db, $row['reference'], true);
+                        $main['legacyDraft'] = true;
+                        $main['wholesaleBound'] = $member['wholesaleBound'];
+                        if ($member['wholesaleBound'] && $member['status'] === 'active') {
+                            $pending = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt r JOIN seller_publication p
+                                ON p.tenant_id=r.tenant_id WHERE p.application_id=UNHEX(?) AND r.state='pending'");
+                            $pending->execute([$row['reference']]);
+                            $main['pendingReceipts'] = (int) $pending->fetchColumn();
+                        }
+                    }
+                    return $main;
+                }
+                if (!in_array($action, ['seller-withdraw', 'seller-credit', 'seller-inbox-card', 'seller-photo-card',
+                    'seller-reject-card', 'seller-approve-card'], true)) throw new DomainException();
+            }
             if (in_array($action, ['seller-credit', 'seller-inbox-card', 'seller-photo-card', 'seller-reject-card', 'seller-approve-card', 'seller-register-card'], true)) {
                 if (!$row || !$row['active'] || (int) $row['source_id'] !== $policy['source']) {
                     throw new DomainException();
