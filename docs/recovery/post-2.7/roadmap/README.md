@@ -1,10 +1,10 @@
 # رودمپ واحد محصول YASB
 
-[تصمیم نهایی مالک در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7896263426) · [تطبیق ۱٫۱ و ۱٫۲](CHANGE-1.2.md)
+[تصمیم نهایی مالک در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7896263426) · [تطبیق ۱٫۲ و ۱٫۳](CHANGE-1.3.md) · [تطبیق ۱٫۱ و ۱٫۲](CHANGE-1.2.md)
 
-**الزام #۳۰۹ از ۲۱ دسامبر ۲۰۲۶ · مدل ۱٫۲ با وزن‌های ثابت ۱٫۰**
+**الزام #۳۰۹ از ۲۱ دسامبر ۲۰۲۶ · مدل ۱٫۳ با وزن‌های ثابت ۱٫۰**
 
-`YASB v1.2 | 29.51% / 70.49% | 69/217`
+`YASB v1.3 | 28.54% / 71.46% | 68/217`
 
 [داشبورد، آزمون‌ها و اولین کسری هر ردیف](REPORT.md) · [وضعیت مرکزی](../../CURRENT-STATE.md) · [دامنه](scope.tsv) · [نسخه‌های آزمایشی](versions.tsv) · [شواهد](evidence.tsv)
 

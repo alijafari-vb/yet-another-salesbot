@@ -1,12 +1,14 @@
 # وضعیت جاری YASB و نقطهٔ ادامه
 
-[تصمیم نهایی مالک در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7896263426) · [تطبیق ۱٫۱ و ۱٫۲](post-2.7/roadmap/CHANGE-1.2.md)
+[تصمیم نهایی مالک در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7896263426) · [تطبیق ۱٫۲ و ۱٫۳](post-2.7/roadmap/CHANGE-1.3.md) · [تطبیق ۱٫۱ و ۱٫۲](post-2.7/roadmap/CHANGE-1.2.md)
 
 **۲۱ دسامبر ۲۰۲۶ · تثبیت · تولید HOLD · مبنای وزنی فعال از همین تحویل**
 
 **[رودمپ واحد و دستور اجرا](post-2.7/roadmap/README.md) · [درصد کل، ۵ بسته، ۱۲ مرحله و شواهد](post-2.7/roadmap/REPORT.md)**
 
-`YASB v1.2 | 29.51% / 70.49% | 69/217`
+`YASB v1.3 | 28.54% / 71.46% | 68/217`
+
+**STG-02 · M02.02 · پیش‌فاکتور مالک · RECHECK** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/5954a802b13aa032353a3b241c83afb8aaf6ce4f) · [شاهد و برگشت](evidence/owner-quote/README.md) · [مقایسهٔ مدل‌ها](post-2.7/roadmap/CHANGE-1.3.md). نام تکی و گروهی، برخورد هم‌زمان، تکرار، آزادسازی نام منقضی و بازیابی ۲۶ قلم در پایگاه مستقل گذشت. فقط لایهٔ سرور پیش‌فاکتور آماده است. گام بعد اتصال به خرید مالک و اجرای همان شناسه در پنل با قطع پاسخ و شکست جزئی، سپس تطبیق اثر مالی هر قلم در M01.04. A10.02 برای دریافت واقعی مدیر باز است. اصلاح معیار با وزن ثابت، کل را از ۲۹٫۵۱ به ۲۸٫۵۴٪، STG-02 را از ۱۰۰ به ۸۵٫۴۶٪ و PKG-02 را از ۴۹٫۵۰ به ۴۵٫۲۵٪ رساند. STG-03 برابر ۴۲٫۱۳٪ ثابت. نصب جدید صفر، تولید HOLD.
 
 **STG-03 · A10.02 · چهار ورودی روی یک حساب · RECHECK** · [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/7826b92ca1afc9c025da72398dddfeb549f33d3a) · [شاهد، روش اجرا و برگشت](evidence/main-agent/README.md). در آزمایش ایزولهٔ هم‌زمان با وب‌هوک بات، درگاه مینی‌اپ، وب و PWA نصب‌شده، یک درخواست، یک کسر، یک نقش و یک مجوز اعلان ثبت شد. بات با موجودی صفر دیگر وضعیت درخواست یا نقش را پنهان نمی‌کند. دریافت در کلاینت تلگرام و کنترل تنظیم فعال Worker، متقاضی مستقل و مدیر مجاز روی نامزد مشترک PKG-02 باز است. [پیگیری مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7897656073) دربارهٔ نام‌گذاری و خرید گروهی نیز باز است. کل ۲۹٫۵۱٪، مرحله ۴۲٫۱۳٪ و بسته ۴۹٫۵۰٪ ثابت. نصب سرور صفر، تولید HOLD.
 
@@ -91,11 +93,11 @@
 
 **[الزام فوری مالک U9 تا U15](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7879184309)** · ثبت‌نام و ورود مستقل وب و PWA اصلی و نمایندگی فقط با **نام کاربری و رمز عبور**. ایمیل، تلفن، OTP و تلگرام در ثبت‌نام مستقل جایی ندارند. این تصمیم جایگزین مسیر ایمیلی در دستورها و آزمون‌های قبلی است. [U1–U8](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878645038) در سایر موارد پابرجاست.
 
-آخرین بررسی [۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) شامل [تحویل تطبیق سوابق](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7897739553) تا `2026-12-21T00:34:18Z` است.
+آخرین بررسی [۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309) شامل [آزمون چهار ورودی](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7898112799) تا `2026-12-21T00:56:07Z` است.
 
 ## شروع هر نشست
 
-1. نسخهٔ [جاری همین فایل](https://github.com/alijafari-vb/yet-another-salesbot/blob/recovery/next/docs/recovery/CURRENT-STATE.md) در `recovery/next` را بگیرید، حتی اگر روی شاخهٔ دیگری هستید. بالای ۳۰۹، دستور تازهٔ مالک و تحویل‌های جدید یا ویرایش‌شده را تطبیق دهید. در API از `GET /repos/alijafari-vb/yet-another-salesbot/issues/309/comments?since=2026-12-21T00:34:17Z&per_page=100` با صفحه‌بندی تا آخر استفاده کنید. هم‌پوشانی را با شناسه و زمان ویرایش حذف کنید.
+1. نسخهٔ [جاری همین فایل](https://github.com/alijafari-vb/yet-another-salesbot/blob/recovery/next/docs/recovery/CURRENT-STATE.md) در `recovery/next` را بگیرید، حتی اگر روی شاخهٔ دیگری هستید. بالای ۳۰۹، دستور تازهٔ مالک و تحویل‌های جدید یا ویرایش‌شده را تطبیق دهید. در API از `GET /repos/alijafari-vb/yet-another-salesbot/issues/309/comments?since=2026-12-21T00:56:06Z&per_page=100` با صفحه‌بندی تا آخر استفاده کنید. هم‌پوشانی را با شناسه و زمان ویرایش حذف کنید.
 2. HEADهای راه‌دور، تغییرات محلی و diff مرتبط، CI همان SHA و در کار اجرایی شناسهٔ نصب را مقایسه کنید. آخرین تصمیم صریح مالک معیار خواسته است. برای واقعیت اجرا، شاهد قابل تکرار روی همان نسخه ملاک است. اختلاف را ثبت کنید و کار موجود را بازنویسی نکنید.
 3. فقط بخش‌های مرتبط [راهنما](PROJECT-GUIDE-FA.md)، [تثبیت](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877648745)، [برنامه](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877358659) و [ماتریس ۵۱+۸](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877260366) را باز کنید. بازخوانی کامل تاریخچه در هر نشست لغو است. در صورت ابهام، شکاف یا قدیمی بودن این فایل، از آخرین تحویل معتبر عقب بروید و شواهد لازم را بازیابی کنید. معیارها پابرجا هستند.
 4. برای دسترسی اجرایی به staging، [راهنمای دسترسی ایجنت مجاز](STAGING-AGENT-ACCESS-FA.md) را اجرا کنید. لینک‌های جاری و کنترل ورود از میزبان مدیریت‌شده به دست می‌آیند.

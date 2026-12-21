@@ -120,6 +120,22 @@ class RoadmapTests(unittest.TestCase):
         for key in "A01.02 A04.01 A04.02 A04.03 A04.05 A05.02 A05.03 A05.04 A06.04 A10.02".split():
             self.assertEqual(base[key], 0)
 
+    def test_owner_identity_is_scored_once(self):
+        item = next(c for c in self.checks if c["id"] == "M02.02")
+        self.assertEqual(self.weights[item["id"]], 97)
+        item.update(state="RECHECK", proof="stg02r3")
+        _, pending, fingerprint = score.render(*self.data, self.weights)
+        item["state"] = "PASS"
+        _, passed, after = score.render(*self.data, self.weights)
+        self.assertEqual(fingerprint, after)
+        def points(summary):
+            return int(summary.split(" | ")[1].split("%")[0].replace(".", ""))
+        self.assertEqual(points(passed) - points(pending), 97)
+        item["acceptance"] += " modified"
+        _, unchanged, changed = score.render(*self.data, self.weights)
+        self.assertEqual(unchanged, passed)
+        self.assertNotEqual(changed, fingerprint)
+
     def test_package_gate_is_fingerprinted(self):
         from unittest.mock import patch
         original = score.read
