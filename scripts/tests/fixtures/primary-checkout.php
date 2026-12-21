@@ -164,6 +164,7 @@ PHP);
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
         $gatewayPeers['stage-peer']['sellerSupport'] = true;
+        $gatewayPeers['stage-peer']['sellerPlans'] = true;
         $gatewayPeers['cards-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller'], 'sellerCards' => true, 'telegramUpdates' => true];
         $gatewayPeers['limited-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller']];
         putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));

@@ -47,6 +47,7 @@ final class CheckoutDraft
         ?string $gatewayBody = null,
         ?string $gatewayChannel = null,
         bool $gatewaySupport = false,
+        bool $gatewayPlans = false,
         array $gatewayCardTesters = [],
     ): void
     {
@@ -127,6 +128,10 @@ final class CheckoutDraft
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel);
 
+            $templates = $channel;
+            if (CheckoutChannels::directSupport($channel)) {
+                $channel = \Faoxima\Orders\Checkout\SellerPlans::channel($connect(), $channel);
+            }
             if (array_key_exists('support', $_GET)) {
                 if ($webCustomer !== null || ($gatewayChannel !== null && (!$gatewaySupport || $gatewayBody === null))
                     || $method !== 'POST' || count($_GET) !== 2 || $_GET['support'] !== 'direct'
@@ -251,6 +256,9 @@ final class CheckoutDraft
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
                         if ($_GET['view'] === 'brand') {
                             $result['ownerPurchase'] = true;
+                            if (CheckoutChannels::directSupport($channel) && ($gatewayChannel === null || $gatewayPlans)) {
+                                $result['managePlans'] = true;
+                            }
                         } else {
                             foreach ($result as $index => $plan) {
                                 if (isset($channel['offers'][$plan['offer']]['wholesalePrice'])) $result[$index]['ownerPurchase'] = true;
@@ -305,6 +313,18 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('planAction', $payload)) {
+                    header('Cache-Control: private, no-store');
+                    if ($webCustomer !== null || !CheckoutChannels::directSupport($templates)
+                        || ($gatewayChannel !== null && !$gatewayPlans)
+                        || (string) $templates['registrationOwner'] !== $customerId) Response::forbidden();
+                    try {
+                        Response::ok(\Faoxima\Orders\Checkout\SellerPlans::handle($connect(), $name, $templates, $customerId, $payload));
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review plan and current rates');
+                    }
+                    return;
+                }
                 if (array_key_exists('handoff', $payload)) {
                     header('Cache-Control: private, no-store');
                     if ($webCustomer !== null || $gatewayChannel !== null || empty($channel['registrationOwner'])) {

@@ -69,6 +69,9 @@ final class CheckoutGateway
                     Response::notFound();
                 }
                 $request = self::telegramUpdate($data, $channel, $registration['webhookSecret']);
+                $request['sellerPlans'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                    && ($peers[$envelope['peer']]['sellerPlans'] ?? false) === true
+                    && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
                 $request['sellerCards'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
                     && ($peers[$envelope['peer']]['sellerCards'] ?? false) === true
                     && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
@@ -86,7 +89,8 @@ final class CheckoutGateway
                 $assigned = $testers && in_array((string) $registration['registrationOwner'], $testers, true);
                 $sellerSupport = $assigned && ($peer['sellerSupport'] ?? false) === true;
                 $cardTesters = $assigned && ($peer['sellerCards'] ?? false) === true ? $testers : [];
-                self::checkout($channels, $connect, $channel, $data, $sellerSupport, $cardTesters, $upload);
+                self::checkout($channels, $connect, $channel, $data, $sellerSupport, $cardTesters, $upload,
+                    $assigned && ($peer['sellerPlans'] ?? false) === true);
                 return null;
             }
 
@@ -220,7 +224,7 @@ final class CheckoutGateway
         return ['method' => $method, 'payload' => $payload, 'token' => $token, 'allowed' => $allowed];
     }
 
-    private static function checkout(string $channels, callable $connect, string $channel, array $data, bool $sellerSupport, array $cardTesters, bool $upload): void
+    private static function checkout(string $channels, callable $connect, string $channel, array $data, bool $sellerSupport, array $cardTesters, bool $upload, bool $sellerPlans): void
     {
         $method = $data['method'] ?? null;
         $selector = $data['selector'] ?? null;
@@ -260,6 +264,6 @@ final class CheckoutGateway
         $_SERVER['REQUEST_METHOD'] = $method;
         $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] = $proof;
         $_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] = '1';
-        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel, gatewaySupport: $sellerSupport, gatewayCardTesters: $cardTesters);
+        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel, gatewaySupport: $sellerSupport, gatewayPlans: $sellerPlans, gatewayCardTesters: $cardTesters);
     }
 }

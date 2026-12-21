@@ -24,7 +24,7 @@ final class SellerBot
         ) ENGINE=InnoDB';
     }
 
-    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null, bool $gatewayCards = false): void
+    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null, bool $gatewayCards = false, bool $gatewayPlans = false): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -73,6 +73,16 @@ final class SellerBot
                 Response::ok();
             }
             $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+            $templates = $channel;
+            $channel['allowPlans'] = AgentShop::enabled($channel) && ($gatewayUpdate === null || $gatewayPlans);
+            $planAction = $channel['allowPlans'] && $owner === $sender && ($callback === null || $validCallback)
+                ? PlanConversation::action($update, $channel) : null;
+            if ($planAction) $command = 'plans';
+            $pdo = null;
+            if ($owner === $sender && AgentShop::enabled($channel) && isset($message['reply_to_message'])) {
+                $pdo = $connect();
+                $channel = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $channel);
+            }
             $ownerAction = isset($channel['registrationOwner']) && $sender === $channel['registrationOwner']
                 && ($callback === null || $validCallback) ? OwnerConversation::action($update, $channel) : null;
             $activation = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
@@ -102,13 +112,14 @@ final class SellerBot
             }
             $botId = strstr($channel['botToken'], ':', true);
             $updateId = $update['update_id'];
-            $pdo = $connect();
+            $pdo ??= $connect();
             if (isset($channel['registrationOwner'])) {
                 if ($callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $binding)) {
                     $bound = SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $binding[1]);
                     if (!$bound || !AgentShop::enabled($channel)) Response::ok();
                 }
                 if (!SellerBotRegistry::active($pdo, $name, $channel)) Response::ok();
+                $channel['offers'] = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $templates)['offers'];
                 $brand = AgentShop::brand($pdo, $channel, $brand);
                 if (isset($brand['directSupport'])) {
                     $channel['brand'] = $brand;
@@ -121,7 +132,11 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                if ($setSupport) {
+                if ($planAction) {
+                    [$text, $markup] = PlanConversation::reply($pdo, $name, $templates, $chatId, $planAction);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text, 'reply_markup' => $markup];
+                } elseif ($setSupport) {
                     try {
                         $contact = AgentShop::setSupport($pdo, $name, $channel, (string) $sender,
                             $supportMatch[1] === '-' ? '' : $supportMatch[1]);
@@ -235,6 +250,7 @@ final class SellerBot
                 $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
             }
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
+                if ($channel['allowPlans']) $buttons[] = [['text' => 'مدیریت پلن‌ها', 'callback_data' => 'plans:list:0']];
                 $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
                 if (isset($channel['directSupport']) && in_array($command, ['help', 'support'], true)) {
                     if ($channel['allowCardSetup']) $text .= "\nثبت یک‌باره کارت و نام صاحب حساب\n/setcard شماره‌کارت نام صاحب حساب";

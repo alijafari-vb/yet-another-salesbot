@@ -54,6 +54,7 @@ final class OwnerQuote
             $read->execute($scope);
             $rows = $read->fetchAll(PDO::FETCH_ASSOC);
             $now = time();
+            $config = SellerPlans::channel($db, $config);
             $terms = $config['offers'][$offer] ?? null;
             $cost = (int) ($rows[0]['wholesale_toman'] ?? $terms['wholesalePrice'] ?? 0);
             $price = (int) ($rows[0]['final_price'] ?? $terms['finalPrice'] ?? 0);
@@ -135,6 +136,7 @@ final class OwnerQuote
             $existing->execute([$seller, $actor, $generation . '%', $now]);
             if ($id = $existing->fetchColumn()) return $id;
 
+            $config = SellerPlans::channel($db, $config);
             $terms = $config['offers'][$offer] ?? [];
             $price = $terms['renewalPrice'] ?? 0;
             $cost = $terms['renewalWholesalePrice'] ?? 0;

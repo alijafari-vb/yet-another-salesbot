@@ -252,3 +252,4 @@ check($renewDetails['invoiceId'] === $renewInvoice && $renewDetails['renewalOf']
     && (int) $scalar('SELECT reserved_toman FROM checkout_seller_credit WHERE tenant_id=22') === 28000,
     'Renewal must recheck the account and reserve only its own wholesale cost');
 echo "Seller renewal readiness passed: verified account, panel identity, one renewal hold.\n";
+require __DIR__ . '/agent-plans.php';

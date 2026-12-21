@@ -112,6 +112,7 @@ final class OwnerOrder
             $sale = $cost = $profit = $delivered = 0;
             $items = [];
             $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true))[$channel];
+            $config = SellerPlans::channel($db, $config);
             $terms = $config['offers'][$rows[0]['offer_key']] ?? [];
             $plan = json_decode($rows[0]['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
             foreach ($rows as $i => $row) {

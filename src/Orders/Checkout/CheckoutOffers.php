@@ -35,6 +35,7 @@ final class CheckoutOffers
             if ($terms['driver'] === 'rebecca' && isset($offer['renewalPrice'])) {
                 $terms['renewalEnabled'] = true;
             }
+            if (isset($offer['managedPlan'])) $terms['sellerOffer'] = $offerName;
             $operation = CheckoutChannels::PURCHASE_KEY . $offer['target'];
             $price = $offer['finalPrice'];
             $wholesale = $offer['wholesalePrice'] ?? null;
@@ -42,6 +43,10 @@ final class CheckoutOffers
         $pointsKey = $source === null ? 'loyaltyPoints' : 'renewalLoyaltyPoints';
         $draft = CheckoutDrafts::open($pdo, $seller, $customer, $reference, $operation, $price, $now, $terms,
             $channel['forappAccount'] ?? null, $wholesale, $offer[$pointsKey] ?? null);
+        if ($draft && isset($terms['sellerOffer'])) {
+            $saved = json_decode($draft['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+            if (($saved['sellerOffer'] ?? null) !== $terms['sellerOffer']) return ['status' => 'conflict'];
+        }
         return $draft === null ? ['status' => 'conflict'] : ['status' => 'ok', 'draft' => $draft];
     }
 
@@ -54,6 +59,8 @@ final class CheckoutOffers
         $plan = json_decode($source['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
         $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
         foreach ($channel['offers'] as $name => $offer) {
+            if (isset($plan['sellerOffer']) && (string) $name !== $plan['sellerOffer']) continue;
+            if (!isset($plan['sellerOffer']) && isset($offer['managedPlan']) && empty($offer['legacyPlan'])) continue;
             if ($offer['target'] === $target && isset($offer['renewalPrice'])) {
                 return ['plan' => $plan, 'summary' => [
                     'offer' => (string) $name, 'finalPrice' => $offer['renewalPrice'], 'durationDays' => $plan['durationDays'],

@@ -371,10 +371,92 @@ shell.addEventListener('submit', event => {
 const transferRequest = (action, data = {}) => request(web ? { session: 'seller-' + action + '-card' } : { card: action }, data);
 const latinDigits = value => value.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
 
+let managePlans = false;
+let planState;
+const planEntry = '<button type="button" class="btn btn-ghost" data-plan="list">مدیریت پلن‌ها</button>';
+
+function margin(price, cost) {
+    return 'هزینه ' + fmtPrice(cost) + ' · ' + (price < cost ? 'زیان ' : 'سود ') + fmtPrice(Math.abs(price - cost));
+}
+
+function showPlans() {
+    const { items } = planState;
+    const button = (action, label, index) =>
+        `<button type="button" class="btn btn-ghost" data-plan="${action}" data-index="${index}">${label}</button>`;
+    content.innerHTML = `<article class="card auth-card"><div class="card-body">
+        <h2>پلن‌های فروشگاه</h2>
+        <button type="button" class="btn btn-primary" data-plan="new">افزودن پلن</button>
+        ${items.map((item, index) => `<section class="card-body">
+            <h3>${item.cost ? item.gb + ' گیگابایت · ' + item.days + ' روزه' : 'مسیر ناموجود'} · ${item.active ? 'فعال' : 'متوقف'}</h3>
+            <strong>فروش ${fmtPrice(item.price)}</strong>
+            ${item.cost ? `<p>${margin(item.price, item.cost)}</p>` : ''}
+            ${item.renew ? `<p>تمدید ${fmtPrice(item.renewPrice)}<br>${margin(item.renewPrice, item.renew)}</p>` : ''}
+            ${item.enabled && !item.active ? '<p role="alert">فروش تا بررسی نرخ و مسیر متوقف است.</p>' : ''}
+            <details><summary>ویرایش و مدیریت</summary>
+            ${button('edit', 'ویرایش', index)}${button('clone', 'کپی غیرفعال', index)}
+            ${button('toggle', item.enabled ? 'توقف فروش' : 'فعال‌سازی', index)}
+            ${index ? button('up', 'بالاتر', index) : ''}${index + 1 < items.length ? button('down', 'پایین‌تر', index) : ''}
+            <details><summary>بایگانی</summary><p>فروش و تمدید بسته می‌شود. سوابق قبلی حفظ می‌شوند.</p>
+            ${button('archive', 'تأیید بایگانی', index)}</details></details></section>`).join('')}
+        <button type="button" class="btn btn-ghost" data-section="account">حساب من</button></div></article>`;
+    focusHeading();
+}
+
+function planEditor(item = {}) {
+    const field = (name, label) => `<label class="form-row">${label}
+        <input class="seller-link" dir="ltr" name="${name}" inputmode="numeric" maxlength="11" required value="${item[name] ?? ''}"></label>`;
+    content.innerHTML = `<article class="card auth-card"><form class="card-body" data-plan-editor>
+        <h2>${item.id ? 'ویرایش پلن' : 'پلن جدید'}</h2>
+        <p>حجم و مدت مجاز · ${planState.rates.map(r => r.gb + ' گیگ، ' + r.days + ' روز').join(' / ') || 'موردی پیدا نشد'}</p>
+        ${field('gb', 'حجم به گیگابایت')}${field('days', 'مدت به روز')}${field('price', 'قیمت فروش و تمدید به تومان')}
+        <p aria-live="polite"></p>
+        <button class="btn btn-primary" type="submit">ذخیره پلن</button>
+        <button class="btn btn-ghost" type="button" data-plan="list">بازگشت</button>
+        </form></article>`;
+    const form = content.querySelector('[data-plan-editor]');
+    function preview() {
+        const input = Object.fromEntries([...new FormData(form)].map(([key, value]) => {
+            const digits = latinDigits(value);
+            return [key, /^[0-9]+$/.test(digits) ? Number(digits) : 0];
+        }));
+        const rate = planState.rates.find(r => r.gb === input.gb && r.days === input.days);
+        const valid = rate && input.price >= Math.max(rate.cost, rate.renew || 0);
+        form.querySelector('p[aria-live]').textContent = !rate ? 'حجم و مدت مجاز را وارد کنید.'
+            : !input.price ? 'هزینه خرید ' + fmtPrice(rate.cost)
+            : margin(input.price, rate.cost) + (rate.renew ? ' · تمدید با ' + margin(input.price, rate.renew) : '')
+                + (valid ? '' : ' · قیمت کمتر از هزینه است.');
+        form.querySelector('[type=submit]').disabled = !valid;
+        return valid && input;
+    }
+    form.oninput = preview;
+    form.onsubmit = event => {
+        event.preventDefault();
+        const fields = preview();
+        if (fields && !busy) planRequest('save', item.id || '', fields);
+    };
+    focusHeading();
+    preview();
+}
+
+async function planRequest(planAction, id, fields = {}) {
+    lock(true);
+    signal();
+    try {
+        planState = await request({}, planAction === 'list' ? { planAction }
+            : { planAction, id, version: planState.version, ...fields });
+        offers = null;
+        showPlans();
+    } catch {
+        content.innerHTML = '<p role="alert">نتیجه تأیید نشد. پیش از تلاش دوباره، فهرست و نرخ‌های تازه را بررسی کنید.</p>' + planEntry;
+    } finally {
+        lock(false);
+    }
+}
+
 async function transferInbox() {
     const supportOnly = gatewaySupport === true && !gatewayCards;
     if (gatewaySupport === false && !gatewayCards) {
-        content.innerHTML = '<p role="status">تنظیمات این مسیر فعال نیست. از دستور /support در بات فروشگاه استفاده کنید.</p>';
+        content.innerHTML = managePlans ? planEntry : '<p role="status">تنظیمات این مسیر فعال نیست. از دستور /support در بات فروشگاه استفاده کنید.</p>';
         return;
     }
     const { items, last4, holder } = supportOnly ? {} : await transferRequest('inbox');
@@ -389,6 +471,7 @@ async function transferInbox() {
     if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>${supportOnly ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
+        ${managePlans ? planEntry : ''}
         ${directSupport !== null && gatewaySupport !== false && (ownerReceipts !== null || gatewaySupport) ? `<details ${supportOnly ? 'open' : ''}>
             <summary>پشتیبانی تلگرام · ${directSupport ? '<bdi>@' + escapeHtml(directSupport) + '</bdi>' : 'تنظیم نشده'}</summary>
             <form data-transfer="support">
@@ -718,6 +801,7 @@ async function account() {
                 : seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
             ${seller?.wholesaleBound || seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
+            ${managePlans ? planEntry : ''}
             ${gatewaySupport && !gatewayCards ? accountRow('data-section="transfer"', 'phone', 'تنظیم پشتیبانی تلگرام') : ''}
             ${ownerReceipts !== null || receiptCount
                 ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((receiptCount)
@@ -1151,6 +1235,12 @@ shell.addEventListener('click', async event => {
     if (shortcut || file) event.preventDefault();
     const button = shortcut || file || event.target.closest('button');
     if (!button || busy || (button.form && button.type === 'submit')) return;
+    if (managePlans && button.dataset.plan) {
+        const item = planState?.items[button.dataset.index];
+        const action = button.dataset.plan;
+        if (action === 'new' || action === 'edit') return planEditor(item);
+        return planRequest(action, item?.id);
+    }
     const route = shortcut?.getAttribute('href').slice(2);
     const section = route === 'buy' ? 'shop' : route || button.dataset.section;
     const { offer, invoice, after, retry, copyLink, session, renew, renewOffer, renewPrice, linkAction,
@@ -1338,6 +1428,7 @@ async function boot() {
         const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
         directSupport = !web && typeof brand.directSupport === 'string' ? brand.directSupport : null;
+        managePlans = !web && brand.managePlans === true;
         gatewaySupport = !web && directSupport !== null && typeof brand.gatewaySupport === 'boolean' ? brand.gatewaySupport : null;
         gatewayCards = !web && typeof brand.gatewayCards === 'boolean' ? brand.gatewayCards : null;
         ownerReceipts = brand.pendingReceipts ?? null;
