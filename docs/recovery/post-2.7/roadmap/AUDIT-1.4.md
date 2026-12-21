@@ -1,5 +1,7 @@
 # تطبیق پیاده‌سازی با مرجع ۳٫۲ و رودمپ ۱٫۴
 
+**[قرارداد اجرایی فرانت و بک‌اند](../../UI-UX/WORKSPACE.md)** · پوشش شناسنامهٔ مسیر، تطبیق پیش‌نمایش و پذیرش محصول سه نتیجهٔ مستقل‌اند. برای UX-02، UX-07 و FN-02 شاهد آزمایشگاهی ثبت شده و پذیرش واقعی باز است.
+
 **[دستور تکمیلی مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7922432995) · [روال جامع](../../UI-UX/AUDIT.md) · [فهرست زندهٔ بررسی‌ها](../../UI-UX/audit.tsv)** این گزارش، مبنای فنی [تحویل پرداخت](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7922212911) است. در فهرست جدید، مقصد و رسید به AG-03 و FN-01، برند و مدیریت به AG-02 و AG-06، ناوبری و اشتراک‌ها به UX-01 و UX-02، شارژ مشتری به FN-02، گزارش به FN-05، مصرف به WHO-04 و قیف به CRM-04 متصل شده‌اند. وضعیت‌های بعدی در همان فهرست و سند شاهد به‌روز شوند. تعداد گروه‌ها به امتیاز مدل اضافه نمی‌شود.
 
 [تصمیم مقدم مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7921579908) · [جدول امتیاز](REPORT.md) · [آزمون جدید مقصد و رسید](../../evidence/payment-policy/README.md) · [شاهد قبلی پلن](../../evidence/agent-plans/README.md)

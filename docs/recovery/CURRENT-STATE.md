@@ -1,5 +1,7 @@
 # وضعیت جاری YASB و نقطهٔ ادامه
 
+**۲۲ دسامبر ۲۰۲۶ · فرانت #329 · PKG-02 · STG-05 و STG-07 · تولید HOLD** · [کد 3d79dfb](https://github.com/alijafari-vb/yet-another-salesbot/commit/3d79dfbc9131b11c22458df338600f7605788e8e)، [قرارداد تحویل](UI-UX/WORKSPACE.md) و [شواهد و محدودیت‌ها](evidence/workspace-v32.md). نمایش نمونه در اقدام ناشناخته حذف شد. تیکت، مانده، خروجی گروهی و پوستهٔ مجوزمحور در شاخهٔ کارند. #310 فعلاً سند است. UX-02، UX-07 و FN-02 بازند. اولویت تطبیق مالی C07.04 و A04.05، اتصال واقعی و مقایسهٔ تک‌تک نماهای فعال محفوظ است. امتیاز جدیدی ثبت نشد.
+
 **[دستور دائمی ممیزی در ۳۰۹](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7922432995) · [روال و کنترل](UI-UX/AUDIT.md) · [فهرست مسیرها و کارهای باز](UI-UX/audit.tsv)**
 
 **[مرجع جاری طراحی و رفتار محصول](UI-UX/README.md) · [اصلاحات مدل ۱٫۴](post-2.7/roadmap/CHANGE-1.4.md)**
