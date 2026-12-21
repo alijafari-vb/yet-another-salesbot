@@ -199,6 +199,7 @@ final class CheckoutConversation
         $rows[] = self::button('سرویس‌های من و تمدید', 'v', '0');
         $rows[] = self::orderListButton();
         if (($channel['customerWallet'] ?? false) === true) $rows[] = self::button('کیف پول این فروشگاه', 'w', '0');
+        if (!empty($channel['directSupport'])) $rows[] = [['text' => 'پشتیبانی', 'url' => 'https://t.me/' . $channel['directSupport']]];
         if (isset($channel['supportKey'])) $rows[] = [['text' => 'پشتیبانی', 'callback_data' => 'ys:t:list:0']];
         $brand = CheckoutChannels::brand($channel)['name'] ?? 'فروشگاه اشتراک';
         return [$brand . "\n" . ($offers === [] ? 'فعلاً پیشنهادی برای خرید نداریم.' : 'پلن خود را انتخاب کنید.'), $rows];
@@ -264,6 +265,11 @@ final class CheckoutConversation
         }
         if ((int) $order['refunded_toman'] > 0) {
             $text .= "\n" . 'استرداد ثبت‌شده ' . self::money((int) $order['refunded_toman']);
+        }
+        if (isset($channel['directSupport'])) {
+            $contact = [['text' => 'کپی شماره سفارش', 'copy_text' => ['text' => $id]]];
+            if ($channel['directSupport']) $contact[] = ['text' => 'پشتیبانی', 'url' => 'https://t.me/' . $channel['directSupport']];
+            $rows[] = $contact;
         }
         return [$text, $rows, $id];
     }

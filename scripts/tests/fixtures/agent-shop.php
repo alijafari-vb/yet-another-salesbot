@@ -73,3 +73,28 @@ check(str_starts_with($otherLink['url'], 'https://t.me/SecondFixtureBot?start=bi
     && !SellerBotRegistry::confirm($pdo, 'seller', $bothShops['seller'], 420001, substr($otherLink['url'], -32))
     && $agentWeb($list) === $shopList, 'Cross-shop profile or confirmation');
 echo "Optional shop setup passed: profile, role, owner, expiry, replay and assignment isolation.\n";
+
+$contactApi = static fn ($value, $expected = 200, $actor = 420001) =>
+    $request('/api/checkout-draft.php?channel=seller&support=direct', $expected, ['username' => $value],
+        [$proof($actor, $sellerBotKey)])['obj'] ?? [];
+$customerBrand = static fn () =>
+    $request('/api/checkout-draft.php?channel=seller&view=brand', 200, null, [$proof(420002, $sellerBotKey)])['obj'];
+$contactApi('OtherFixture', 403, 420002);
+foreach (['@bad', 'https://t.me/other', '@share', 'a_b?start=test', '@@double'] as $bad) $contactApi($bad, 409);
+check($customerBrand()['directSupport'] === '', 'Invalid or non-owner update');
+check($contactApi('@HelpFixture')['username'] === 'HelpFixture', 'Save direct contact');
+$edgeUpdate($makeUpdate(420002, '/setsupport AnotherFixture'), 200, 'seller');
+$edgeUpdate($makeUpdate(420002, '/support'), 200, 'seller');
+$contactRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+$contactMenu = json_decode(end($contactRows), true, 16, JSON_THROW_ON_ERROR)[1]['reply_markup']['inline_keyboard'];
+$contactButtons = array_merge(...$contactMenu);
+check(in_array('https://t.me/HelpFixture', array_column($contactButtons, 'url'), true)
+    && !str_contains(json_encode($contactMenu), 'ys:t:') && !str_contains(json_encode($contactMenu), 'section=tickets'),
+    'Direct customer support menu');
+$request('/api/checkout-draft.php?channel=seller&tickets=customer', 404, null, [$proof(420002, $sellerBotKey)]);
+$edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
+check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
+$contactApi('');
+check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['supportKey'])
+    && !isset($bothShops['seller']['supportKey']), 'Removal or primary support policy');
+echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";

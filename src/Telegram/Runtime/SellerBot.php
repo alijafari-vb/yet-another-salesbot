@@ -75,7 +75,10 @@ final class SellerBot
             $activation = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
                 && preg_match('/\A\/setcard ([0-9]{16})\z/', $text, $destination);
             if ($activation) $command = 'card';
-            $ticket = TicketConversation::action($update);
+            $setSupport = AgentShop::enabled($channel) && $sender === $owner && $callback === null
+                && is_string($text) && preg_match('/\A\/setsupport (\S{1,33})\z/u', $text, $supportMatch);
+            if ($setSupport) $command = 'setsupport';
+            $ticket = AgentShop::enabled($channel) ? null : TicketConversation::action($update);
             if ($command === 'support' && isset($channel['supportKey'])) $ticket = ['list', '0', null];
             $action = match ($command) {
                 'shop' => ['c', '0'],
@@ -101,6 +104,10 @@ final class SellerBot
                 }
                 if (!SellerBotRegistry::active($pdo, $name, $channel)) Response::ok();
                 $brand = AgentShop::brand($pdo, $channel, $brand);
+                if (isset($brand['directSupport'])) {
+                    $channel['brand'] = $brand;
+                    $channel['directSupport'] = $brand['directSupport'];
+                } else unset($channel['directSupport']);
             }
             $claim = $pdo->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id, update_id, received_at) VALUES (?, ?, ?)');
             $claim->execute([$botId, $updateId, time()]);
@@ -108,7 +115,17 @@ final class SellerBot
                 Response::ok();
             }
             try {
-                if ($activation) {
+                if ($setSupport) {
+                    try {
+                        $contact = AgentShop::setSupport($pdo, $name, $channel, (string) $sender,
+                            $supportMatch[1] === '-' ? '' : $supportMatch[1]);
+                        $text = $contact === '' ? 'آیدی پشتیبانی حذف شد.' : "پشتیبانی فروشگاه ثبت شد @$contact";
+                    } catch (\DomainException) {
+                        $text = 'آیدی پشتیبانی معتبر نیست. فقط نام کاربری تلگرام را وارد کنید.';
+                    }
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text];
+                } elseif ($activation) {
                     try {
                         \Faoxima\Orders\Checkout\SellerTransfer::register($pdo, $channel['sellerId'], 'tg/' . $sender,
                             $destination[1]);
@@ -183,8 +200,10 @@ final class SellerBot
         } else {
             $text = match ($command) {
                 'account' => "$brand\nشناسهٔ مشتری: $chatId\nبرای مشاهدهٔ حساب، «حساب من» را باز کنید.",
-                'support' => isset($channel['supportKey']) ? 'برای ثبت درخواست یا دیدن پاسخ‌ها «پشتیبانی» را باز کنید.'
-                    : 'پشتیبانی تیکتی این فروشگاه فعال نیست. وضعیت پرداخت را در سفارش‌های من بررسی کنید.',
+                'support' => isset($channel['directSupport'])
+                    ? ($channel['directSupport'] ? 'برای گفت‌وگو با نماینده روی پشتیبانی بزنید.' : 'آیدی پشتیبانی هنوز ثبت نشده است.')
+                    : (isset($channel['supportKey']) ? 'برای ثبت درخواست یا دیدن پاسخ‌ها «پشتیبانی» را باز کنید.'
+                    : 'پشتیبانی تیکتی این فروشگاه فعال نیست. وضعیت پرداخت را در سفارش‌های من بررسی کنید.'),
                 'help' => "خرید اشتراک: /shop\nمصرف و تمدید: /services\nوضعیت پرداخت: /orders\nحساب من: /account\nپشتیبانی: /support",
                 default => "به $brand خوش آمدید.\nبرای بررسی مصرف یا تمدید، «سرویس‌های من» را انتخاب کنید.",
             };
@@ -199,6 +218,9 @@ final class SellerBot
                 $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
             }
             $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
+            if (!empty($channel['directSupport'])) {
+                $helpRow[] = ['text' => 'پشتیبانی', 'url' => 'https://t.me/' . $channel['directSupport']];
+            }
             if (isset($channel['supportKey'])) {
                 $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
                     ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
@@ -206,6 +228,9 @@ final class SellerBot
             }
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
                 $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
+                if (isset($channel['directSupport']) && in_array($command, ['help', 'support'], true)) {
+                    $text .= "\nتنظیم آیدی پشتیبانی\n/setsupport @username\nحذف آیدی\n/setsupport -";
+                }
                 $label = AgentShop::enabled($channel) ? 'ورود به مدیریت' : 'کارت و رسیدهای فروشگاه';
                 if ($pending) $label .= " · بررسی رسیدها ($pending)";
                 $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];

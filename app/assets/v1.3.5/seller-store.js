@@ -21,6 +21,9 @@ let sessionView = null;
 let sellerEnabled = false;
 let ownerReceipts = null;
 let ownerPurchase = false;
+let directSupport = null;
+const contactButton = () => directSupport
+    ? `<a class="btn btn-ghost" href="https://t.me/${escapeHtml(directSupport)}" target="_blank" rel="noopener noreferrer">گفت‌وگو با پشتیبانی</a>` : '';
 let receiveTransfers = false;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
@@ -366,6 +369,14 @@ async function transferInbox() {
     if (!web) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>رسیدهای کارت‌به‌کارت</h2>
+        ${directSupport !== null && ownerReceipts !== null ? `<details>
+            <summary>پشتیبانی تلگرام · ${directSupport ? '<bdi>@' + escapeHtml(directSupport) + '</bdi>' : 'تنظیم نشده'}</summary>
+            <form data-transfer="support">
+                <label class="form-row">آیدی عمومی پشتیبانی<input dir="ltr" name="username" maxlength="33" placeholder="@username"
+                    value="${escapeHtml(directSupport)}" autocapitalize="off" autocomplete="off"></label>
+                <p>مشتری با این آیدی به شما پیام می‌دهد. برای حذف، فیلد را خالی و ذخیره کنید.</p>
+                <button type="submit" class="btn btn-primary">ذخیره آیدی</button>
+            </form></details>` : ''}
         ${last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
                 data-price="${item.amount}" data-order="${item.invoice}">${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
@@ -433,7 +444,12 @@ shell.addEventListener('submit', async event => {
     lock(true);
     signal();
     try {
-        if (action === 'upload') {
+        if (action === 'support') {
+            const saved = await request({ support: 'direct' }, data);
+            directSupport = saved.username;
+            await transferInbox();
+            signal(directSupport ? 'آیدی پشتیبانی ذخیره شد.' : 'آیدی پشتیبانی حذف شد.');
+        } else if (action === 'upload') {
             const invoice = form.dataset.id;
             const photo = await prepareReceipt(data.photo);
             await request({ card: 'upload' }, { invoice, photo });
@@ -450,6 +466,10 @@ shell.addEventListener('submit', async event => {
             signal(action === 'register' ? 'کارت ثبت شد.' : 'واریز این سفارش تأیید شد.');
         }
     } catch (error) {
+        if (action === 'support') {
+            signal(error.status === 409 ? 'فقط نام کاربری تلگرام را وارد کنید.' : 'وضعیت ذخیره آیدی را با بارگذاری دوباره بررسی کنید.');
+            return;
+        }
         signal(error.status === 409 ? 'ثبت نشد. اطلاعات، وضعیت رسید و مهلت سفارش را بررسی کنید.'
             : action === 'upload' ? 'ارسال را بررسی کنید. یک عکس واضح تا ۱۲ مگابایت انتخاب کنید و وضعیت سفارش را تازه کنید.'
             : 'وضعیت را دوباره بررسی کنید. برای تکرار از همان اطلاعات استفاده کنید.');
@@ -682,6 +702,7 @@ async function account() {
             ${reminder?.state === 'scheduled' ? accountRow('data-link-action="dismiss"', 'bell', 'لغو یادآوری') : ''}
             ${canMigrate ? accountRow('data-auth="migrate"', 'user', 'انتخاب نام و رمز') : ''}
             ${localAccount ? accountRow('data-auth="change"', 'lock', 'تغییر رمز') : ''}
+            ${contactButton()}
             ${supportEnabled ? accountRow('data-section="tickets"', 'phone', 'پشتیبانی') : ''}
             ${!web ? accountRow('data-section="campaigns"', 'bell', 'پیام‌های فروشگاه') : ''}
         </div>
@@ -741,7 +762,9 @@ function invoiceDetails(invoice, created = false) {
                 <dt>${refundLabel(invoice.refund)}</dt><dd>${fmtPrice(invoice.refund.amountToman)}</dd>
             </dl>` : `<p><strong>${fmtPrice(invoice.finalPrice)}</strong></p>`}
             ${paymentDetails(invoice)}
-            <p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>
+            ${directSupport !== null ? `<label class="form-row">شمارهٔ سفارش<input id="order-number" dir="ltr" readonly value="${escapeHtml(invoice.invoiceId)}"></label>
+                <button type="button" class="btn btn-ghost" data-copy-link="order-number">کپی شماره سفارش</button>${contactButton()}`
+                : `<p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>`}
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
             ${link ? `<details class="seller-guide"><summary>راهنمای اتصال</summary>
@@ -1206,10 +1229,10 @@ shell.addEventListener('click', async event => {
             input.select();
             try {
                 await navigator.clipboard.writeText(input.value);
-                signal(copyLink.startsWith('invite-') ? 'کد دریافت کپی شد.' : 'لینک اشتراک کپی شد.');
+                signal(copyLink === 'order-number' ? 'شماره سفارش کپی شد.' : copyLink.startsWith('invite-') ? 'کد دریافت کپی شد.' : 'لینک اشتراک کپی شد.');
             } catch (_) {
                 input.focus();
-                signal('لینک انتخاب شد. آن را کپی کنید.');
+                signal(copyLink === 'order-number' ? 'شماره سفارش را کپی کنید.' : 'لینک انتخاب شد. آن را کپی کنید.');
             }
         }
         focus = copyLink === undefined && !file;
@@ -1272,6 +1295,7 @@ async function boot() {
         const ordersLink = section === 'orders' && !identityLink;
         const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
+        directSupport = !web && typeof brand.directSupport === 'string' ? brand.directSupport : null;
         ownerReceipts = brand.pendingReceipts ?? null;
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;

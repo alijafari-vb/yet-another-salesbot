@@ -142,6 +142,7 @@ final class CheckoutChannels
     /** Apply after validating the original registration, including obsolete credentials. */
     private static function policy(string $name, array $channel): array
     {
+        unset($channel['directSupport']);
         $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
         $owned = isset($channel['registrationOwner']) || isset($channel['managedOwner'])
             || isset($channel['publicationSource']) || isset($channel['cardOwner']);
@@ -152,6 +153,7 @@ final class CheckoutChannels
         }
         unset($channel['customerWallet'], $channel['forappKey'], $channel['forappAccount'], $channel['paymentSigningKey']);
         $channel['manualCardOnly'] = true;
+        if (self::directSupport($channel)) unset($channel['supportKey']);
         unset($channel['paymentInstructions']);
         return $channel;
     }
@@ -178,6 +180,12 @@ final class CheckoutChannels
             }
         }
         return false;
+    }
+
+    public static function directSupport(array $config): bool
+    {
+        return ($config['agentSetup'] ?? false) === true && isset($config['registrationOwner'], $config['identityApp'])
+            && !empty($config['manualCardOnly']) && !isset($config['publicationSource']);
     }
 
     public static function brand(array $channel): ?array

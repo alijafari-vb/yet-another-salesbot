@@ -120,6 +120,22 @@ final class CheckoutDraft
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel);
 
+            if (array_key_exists('support', $_GET)) {
+                if ($webCustomer !== null || $gatewayChannel !== null || $method !== 'POST' || count($_GET) !== 2
+                    || $_GET['support'] !== 'direct' || !\Faoxima\Telegram\Runtime\AgentShop::enabled($channel)) Response::notFound();
+                if ($customerId !== (string) $channel['registrationOwner']) Response::forbidden();
+                $data = self::decodePayload(self::readPostBody());
+                if (count($data) !== 1 || !is_string($data['username'] ?? null)) Response::badRequest();
+                header('Cache-Control: private, no-store');
+                try {
+                    $username = \Faoxima\Telegram\Runtime\AgentShop::setSupport($connect(), $name, $channel, $customerId, $data['username']);
+                    Response::ok(['username' => $username]);
+                } catch (\DomainException) {
+                    Response::fail(409, 'Invalid support setting');
+                }
+                return;
+            }
+
             if (array_key_exists('card', $_GET)) {
                 if (empty($channel['manualCardOnly']) || $method !== 'POST' || $gatewayChannel !== null
                     || count($_GET) !== 2 || !is_string($_GET['card'])) Response::notFound();

@@ -19,10 +19,43 @@ final class AgentShop
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
     }
 
+    public static function supportSchema(): string
+    {
+        return "CREATE TABLE IF NOT EXISTS seller_bot_support (
+            bot_id BIGINT UNSIGNED PRIMARY KEY, username VARCHAR(32) CHARACTER SET ascii NOT NULL,
+            FOREIGN KEY (bot_id) REFERENCES seller_bot_registry(bot_id) ON DELETE CASCADE
+        ) ENGINE=InnoDB";
+    }
+
+    private static function username(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') return '';
+        if (!preg_match('/\A@?([a-zA-Z][a-zA-Z0-9_]{3,30}[a-zA-Z0-9])\z/', $value, $match)
+            || in_array(strtolower($match[1]), ['share','proxy','socks','login','joinchat','addstickers',
+                'addemoji','setlanguage','addtheme','confirmphone','invoice','boost','giftcode','contact',
+                'addlist','settings','passport','resolve','privatepost','premium','stars'], true)) {
+            throw new DomainException();
+        }
+        return $match[1];
+    }
+
+    public static function setSupport(PDO $db, string $name, array $channel, string $actor, string $value): string
+    {
+        if (!self::enabled($channel) || $actor !== (string) $channel['registrationOwner']) throw new DomainException();
+        $username = self::username($value);
+        return \Faoxima\Payments\Fulfillment\Store::tx($db, static function () use ($db, $name, $channel, $username): string {
+            if (SellerBotRegistry::status($db, $name, $channel, true) !== 'active') throw new DomainException();
+            $db->prepare('INSERT INTO seller_bot_support (bot_id,username) VALUES (?,?)
+                ON DUPLICATE KEY UPDATE username=VALUES(username)')
+                ->execute([explode(':', $channel['botToken'], 2)[0], $username]);
+            return $username;
+        });
+    }
+
     public static function enabled(array $config): bool
     {
-        return ($config['agentSetup'] ?? false) === true && isset($config['registrationOwner'], $config['identityApp'])
-            && !empty($config['manualCardOnly']) && !isset($config['publicationSource']);
+        return \Faoxima\Orders\Checkout\CheckoutChannels::directSupport($config);
     }
 
     public static function setup(PDO $db, string $owner, array $channels, array $data): ?array
@@ -73,11 +106,15 @@ final class AgentShop
     public static function brand(PDO $db, array $channel, array $brand): array
     {
         if (!self::enabled($channel)) return $brand;
-        $q = $db->prepare("SELECT p.title,p.pixels FROM seller_bot_profile p JOIN seller_bot_registry r USING(bot_id)
-            WHERE r.bot_id=? AND r.owner_id=? AND r.tenant_id=? AND r.confirmed_at IS NOT NULL AND r.requested_by='agent-setup'");
+        $q = $db->prepare("SELECT p.title,p.pixels,s.username FROM seller_bot_registry r
+            LEFT JOIN seller_bot_profile p ON p.bot_id=r.bot_id AND r.requested_by='agent-setup'
+            LEFT JOIN seller_bot_support s ON s.bot_id=r.bot_id
+            WHERE r.bot_id=? AND r.owner_id=? AND r.tenant_id=? AND r.confirmed_at IS NOT NULL");
         $q->execute([explode(':', $channel['botToken'], 2)[0], $channel['registrationOwner'], $channel['sellerId']]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!$row) return $brand;
+        $brand['directSupport'] = $row['username'] ?? '';
+        if ($row['title'] === null) return $brand;
         return ['name' => $row['title'], 'logo' => base64_encode($row['pixels'])] + $brand;
     }
 }

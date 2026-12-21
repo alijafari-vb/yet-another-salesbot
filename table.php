@@ -3950,6 +3950,7 @@ try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::credentialSchema());
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\AgentShop::supportSchema());
         $connect->query(\Faoxima\Telegram\Runtime\ManagedBotRequest::schema());
     } catch (Throwable $e) {
         error_log('[table.php] seller bot updates create: ' . $e->getMessage());
