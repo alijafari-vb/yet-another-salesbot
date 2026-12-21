@@ -21,8 +21,8 @@ final class CheckoutGateway
             Response::forbidden();
         }
         // The Telegram payload is a JSON string inside the packet and the envelope.
-        $raw = file_get_contents('php://input', false, null, 0, 270001);
-        if ($raw === false || strlen($raw) > 270000) {
+        $raw = file_get_contents('php://input', false, null, 0, 1500001);
+        if ($raw === false || strlen($raw) > 1500000) {
             Response::fail(413, 'Gateway body is too large');
         }
         try {
@@ -32,6 +32,8 @@ final class CheckoutGateway
             if ($packet === null) {
                 Response::unauthorized('Invalid gateway request');
             }
+            $upload = $packet['kind'] === 'seller-receipt';
+            if (!$upload && strlen($raw) > 270000) Response::fail(413, 'Gateway body is too large');
             $channel = $packet['channel'];
             $registration = CheckoutChannels::parse($channels)[$channel] ?? null;
             if (!isset($registration['botToken'])) {
@@ -52,11 +54,13 @@ final class CheckoutGateway
                 }
                 return self::primaryMiniApp($data);
             }
-            if ($packet['kind'] === 'checkout') {
-                $sellerSupport = $channel === 'seller' && CheckoutChannels::directSupport($registration)
-                    && ($peers[$envelope['peer']]['sellerSupport'] ?? false) === true
-                    && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
-                self::checkout($channels, $connect, $channel, $data, $sellerSupport);
+            if ($packet['kind'] === 'checkout' || $upload) {
+                $peer = $peers[$envelope['peer']];
+                $testers = $channel === 'seller' && CheckoutChannels::directSupport($registration) ? self::testers($channel) : [];
+                $assigned = $testers && in_array((string) $registration['registrationOwner'], $testers, true);
+                $sellerSupport = $assigned && ($peer['sellerSupport'] ?? false) === true;
+                $cardTesters = $assigned && ($peer['sellerCards'] ?? false) === true ? $testers : [];
+                self::checkout($channels, $connect, $channel, $data, $sellerSupport, $cardTesters, $upload);
                 return null;
             }
 
@@ -190,7 +194,7 @@ final class CheckoutGateway
         return ['method' => $method, 'payload' => $payload, 'token' => $token, 'allowed' => $allowed];
     }
 
-    private static function checkout(string $channels, callable $connect, string $channel, array $data, bool $sellerSupport): void
+    private static function checkout(string $channels, callable $connect, string $channel, array $data, bool $sellerSupport, array $cardTesters, bool $upload): void
     {
         $method = $data['method'] ?? null;
         $selector = $data['selector'] ?? null;
@@ -201,9 +205,24 @@ final class CheckoutGateway
         $body = null;
         $support = $selector === ['support' => 'direct'];
         if ($support && !$sellerSupport) Response::notFound();
-        if ($method === 'POST' && ($selector === [] || $support) && count($data) === 4 && is_array($data['body'] ?? null)) {
-            $body = json_encode($data['body'], JSON_THROW_ON_ERROR);
-            if (strlen($body) > 2048) {
+        $card = count($selector) === 1 && isset($selector['card']);
+        if ($upload !== ($selector === ['card' => 'upload'])) Response::badRequest('Invalid receipt route');
+        if ($card) {
+            if (!$cardTesters) Response::notFound();
+            $keys = match ($selector['card']) {
+                'register' => ['card'], 'inbox' => [], 'upload' => ['invoice', 'photo'],
+                'photo', 'reject' => ['receipt'], 'approve' => ['receipt', 'amount', 'tracking'],
+                default => null,
+            };
+            $fields = $data['body'] ?? null;
+            if ($keys === null || !is_array($fields) || count($fields) !== count($keys)
+                || array_diff($keys, array_keys($fields)) || array_filter($fields, static fn ($value) => !is_string($value))) {
+                Response::badRequest('Invalid receipt fields');
+            }
+        }
+        if ($method === 'POST' && ($selector === [] || $support || $card) && count($data) === 4 && is_array($data['body'] ?? null)) {
+            $body = json_encode($data['body'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            if (strlen($body) > ($upload ? 1450000 : 2048)) {
                 Response::fail(413, 'Checkout body is too large');
             }
         } elseif ($method !== 'GET' || count($data) !== 3 || count($selector) !== 1
@@ -215,6 +234,6 @@ final class CheckoutGateway
         $_SERVER['REQUEST_METHOD'] = $method;
         $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] = $proof;
         $_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] = '1';
-        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel, gatewaySupport: $sellerSupport);
+        CheckoutDraft::run($channels, $connect, gatewayBody: $body, gatewayChannel: $channel, gatewaySupport: $sellerSupport, gatewayCardTesters: $cardTesters);
     }
 }

@@ -1,8 +1,9 @@
+import { crc32, deflateSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../../../gateway/worker.staging.mjs';
 
-const { port, key, limitedKey, owner, customer, wrongBot } = JSON.parse(readFileSync(0, 'utf8'));
+const { port, invoice, cardsKey, key, limitedKey, owner, customer, wrongBot } = JSON.parse(readFileSync(0, 'utf8'));
 assert(Number.isInteger(port) && port > 0 && port < 65536);
 const env = {
     GATEWAY_CHANNELS: JSON.stringify({ primary: {}, seller: {} }),
@@ -34,6 +35,79 @@ async function call(proof, username, expected, config = env) {
     assert.equal(result.headers.get('cache-control'), 'no-store');
     return (await result.json()).obj;
 }
+const cards = { ...env, GATEWAY_PEER: 'cards-peer', GATEWAY_KEY: cardsKey };
+async function card(proof, action, body, expected = 200, config = cards) {
+    const response = await worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&card=' + action, {
+        method: 'POST', headers: { 'X-Telegram-Init-Data': proof, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    }), config);
+    assert.equal(response.status, expected, action + ' returned ' + response.status);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return (await response.json()).obj;
+}
+
+if (invoice === null) {
+    const brand = await call(owner, undefined, 200, cards);
+    assert.equal(brand.gatewaySupport, false);
+    assert.equal(brand.gatewayCards, true);
+    assert.equal(brand.pendingReceipts, 0);
+    assert.equal((await call(customer, undefined, 200, cards)).pendingReceipts, undefined);
+    await card(owner, 'inbox', {}, 404, env);
+    await card(customer, 'inbox', {}, 403);
+    await card(wrongBot, 'inbox', {}, 401);
+    const initial = { card: '4111111111111111' };
+    await card(customer, 'register', initial, 403);
+    await card(owner, 'register', { card: '1111111111111111' }, 409);
+    await card(owner, 'register', initial);
+    await card(owner, 'register', initial);
+    await card(owner, 'register', { card: '5555555555554444' }, 409);
+    assert.equal((await card(owner, 'inbox', {})).last4, '1111');
+    console.log('Initial card and independent staging permissions passed.');
+    process.exit(0);
+}
+
+// A complete uncompressed RGB PNG exceeds both the old envelope and webhook limits.
+function sampleImage() {
+    const int = n => { const out = Buffer.alloc(4); out.writeUInt32BE(n); return out; };
+    const chunk = (kind, data) => {
+        const payload = Buffer.concat([Buffer.from(kind), data]);
+        return Buffer.concat([int(data.length), payload, int(crc32(payload))]);
+    };
+    const size = 512;
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'),
+        chunk('IHDR', Buffer.concat([int(size), int(size), Buffer.from([8, 2, 0, 0, 0])])),
+        chunk('IDAT', deflateSync(Buffer.alloc((size * 3 + 1) * size), { level: 0 })),
+        chunk('IEND', Buffer.alloc(0))]).toString('base64');
+}
+const photo = sampleImage();
+assert(photo.length > 1000000);
+await card(customer, 'upload', { invoice, photo: 'invalid' }, 409);
+await card(owner, 'upload', { invoice, photo }, 409);
+await card(customer, 'upload', { invoice, photo }, 404, env);
+await card(customer, 'upload', { invoice, photo });
+await card(customer, 'upload', { invoice, photo });
+const inbox = await card(owner, 'inbox', {});
+assert.equal(inbox.items.length, 1);
+const first = { receipt: inbox.items[0].receipt };
+assert.equal(inbox.items[0].invoice, invoice);
+await card(customer, 'photo', first, 403);
+assert((await card(owner, 'photo', first)).photo === photo);
+await card(customer, 'reject', first, 403);
+await card(owner, 'reject', first);
+await card(owner, 'photo', first, 409);
+await card(customer, 'upload', { invoice, photo });
+const replacement = (await card(owner, 'inbox', {})).items[0];
+assert.notEqual(first.receipt, replacement.receipt);
+const approval = { receipt: replacement.receipt, amount: '89000', tracking: '12345678' };
+await card(customer, 'approve', approval, 403);
+await card(owner, 'approve', { ...approval, ...first }, 409);
+await card(owner, 'approve', { ...approval, amount: '88000' }, 409);
+assert.equal((await card(owner, 'inbox', {})).items.length, 1);
+await card(owner, 'approve', approval);
+await card(owner, 'approve', approval);
+await card(owner, 'photo', { receipt: replacement.receipt }, 409);
+assert.equal((await card(owner, 'inbox', {})).items.length, 0);
+
 const settings = await call(owner, undefined, 200);
 assert.equal(settings.gatewaySupport, true);
 assert.equal(settings.pendingReceipts, undefined);

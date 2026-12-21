@@ -101,19 +101,24 @@ final class SellerTransfer
             if ($member && $member['status'] !== 'active') throw new DomainException();
             if ($action === 'inbox') {
                 $q = $db->prepare("SELECT LOWER(HEX(r.receipt_id)) AS receipt, LOWER(HEX(r.invoice_id)) AS invoice,
-                    d.final_price AS amount, d.expires_at AS expires FROM checkout_card_receipt r
+                    d.final_price AS amount, d.expires_at AS expires,
+                    (d.expired_at IS NOT NULL OR d.expires_at <= ?) AS is_expired FROM checkout_card_receipt r
                     JOIN checkout_seller_invoice i ON i.id=r.invoice_id JOIN checkout_draft d ON d.id=i.draft_id
-                    WHERE r.tenant_id=? AND r.state='pending' ORDER BY r.submitted_at LIMIT 30");
-                $q->execute([$shop]);
+                    WHERE r.tenant_id=? AND r.state='pending' ORDER BY is_expired, d.expires_at, r.submitted_at, r.receipt_id LIMIT 30");
+                $q->execute([time(), $shop]);
                 return ['items' => $q->fetchAll(PDO::FETCH_ASSOC), 'last4' => substr(self::card($db, $shop) ?? '', -4)];
             }
             $id = $data['receipt'] ?? null;
             if (!is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/', $id)) throw new DomainException();
             if ($action === 'photo') {
-                $q = $db->prepare("SELECT photo FROM checkout_card_receipt WHERE tenant_id=? AND receipt_id=UNHEX(?) AND state='pending'");
+                $q = $db->prepare("SELECT r.photo, d.expires_at, d.expired_at FROM checkout_card_receipt r
+                    JOIN checkout_seller_invoice i ON i.id=r.invoice_id JOIN checkout_draft d ON d.id=i.draft_id
+                    WHERE r.tenant_id=? AND r.receipt_id=UNHEX(?) AND r.state='pending'");
                 $q->execute([$shop, $id]);
-                if (!($bytes = $q->fetchColumn())) throw new DomainException();
-                return ['photo' => base64_encode($bytes), 'type' => getimagesizefromstring($bytes)['mime']];
+                $row = $q->fetch(PDO::FETCH_ASSOC);
+                if (empty($row['photo'])) throw new DomainException();
+                return ['photo' => base64_encode($row['photo']), 'type' => getimagesizefromstring($row['photo'])['mime'],
+                    'expired' => $row['expired_at'] !== null || (int) $row['expires_at'] <= time()];
             }
             $q = $db->prepare('SELECT LOWER(HEX(i.id)) AS invoice,r.state FROM checkout_card_receipt r
                 JOIN checkout_seller_invoice i ON i.id=r.invoice_id WHERE r.tenant_id=? AND r.receipt_id=UNHEX(?) FOR UPDATE');

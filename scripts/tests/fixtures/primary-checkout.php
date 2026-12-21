@@ -164,6 +164,7 @@ PHP);
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
         $gatewayPeers['stage-peer']['sellerSupport'] = true;
+        $gatewayPeers['cards-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller'], 'sellerCards' => true];
         $gatewayPeers['limited-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller']];
         putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
         $channels['seller'] += ['agentSetup' => true, 'identityApp' => 'FixtureAgentBot'];
@@ -629,6 +630,16 @@ PHP);
         $gateway('notice-ack', ['id' => $noticeId, 'claim' => $receiptGrant['claim'], 'outcome' => 'sent'], 200);
         check(Notices::pendingReceipts($pdo, 22) === [], 'Receipt notice still queued');
         check($card('photo', ['receipt' => $first])['photo'] === $photo, 'Missing photo');
+        $expiry = $pdo->prepare('SELECT d.id,d.expires_at FROM checkout_draft d JOIN checkout_seller_invoice i
+            ON i.draft_id=d.id WHERE i.id=UNHEX(?)');
+        $expiry->execute([$sellerInvoice]);
+        [$draftId, $originalExpiry] = $expiry->fetch(PDO::FETCH_NUM);
+        $clock = $pdo->prepare('UPDATE checkout_draft SET expires_at=? WHERE id=?');
+        $clock->execute([1, $draftId]);
+        check((int) $card('inbox')['items'][0]['is_expired'] === 1 && $card('photo', ['receipt' => $first])['expired'],
+            'An expired receipt must stay visible for reconciliation');
+        $card('approve', ['receipt' => $first, 'amount' => '89000', 'tracking' => '12345678'], 409);
+        $clock->execute([$originalExpiry, $draftId]);
         $card('reject', ['receipt' => $first]);
         $card('upload', $upload);
         $second = $card('inbox')['items'][0]['receipt'];

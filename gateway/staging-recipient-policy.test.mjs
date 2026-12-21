@@ -186,7 +186,7 @@ test('only staging seller support forwards a single username from an approved te
             body: JSON.stringify(body),
         });
     for (const query of ['primary&support=direct', path + '&support=direct', path + '&card=inbox',
-        'seller&card=approve', 'seller&card=inbox', 'seller&support=other']) {
+        'seller&card=approve', 'seller&card=other', 'seller&support=other']) {
         assert.equal((await worker.fetch(update(query), env)).status, 400);
     }
     for (const body of [{}, { username: 1 }, { username: 'name', owner: 'other' }, { username: 'x'.repeat(2048) }]) {
@@ -204,4 +204,32 @@ test('only staging seller support forwards a single username from an approved te
         assert.equal(packet.kind, 'checkout');
         assert.deepEqual(packet.data, { method: 'POST', selector: { support: 'direct' }, proof: proof(101), body: { username } });
     }
+});
+
+test('seller receipts use a separate size limit, fixed fields and staging tester policy', async t => {
+    const packets = [];
+    t.mock.method(globalThis, 'fetch', async (_, options) => {
+        packets.push(await open({ name: env.GATEWAY_PEER, key: env.GATEWAY_KEY }, 'core', JSON.parse(options.body)));
+        return Response.json({ status: true });
+    });
+    const send = (action, data, channel = 'seller', id = 101) => new Request(
+        `https://edge.fixture.invalid/api/checkout-draft.php?channel=${channel}&card=${action}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json',
+                'X-Telegram-Init-Data': new URLSearchParams({ user: JSON.stringify({ id }) }).toString() },
+            body: JSON.stringify(data),
+        });
+    const upload = { invoice: 'a'.repeat(32), photo: 'A'.repeat(1398104) };
+    assert.equal((await normalWorker.fetch(send('upload', upload), env)).status, 400);
+    assert.equal((await worker.fetch(send('inbox', {}, 'primary'), env)).status, 400);
+    assert.equal((await worker.fetch(send('inbox', {}, 'seller', 303), env)).status, 403);
+    for (const [action, data] of [['register', { card: '0', owner: 'other' }], ['inbox', { owner: 'other' }],
+        ['photo', { receipt: 'a'.repeat(4096) }], ['approve', {}], ['upload', { ...upload, photo: 'x'.repeat(1450001) }],
+        ['upload&card=inbox', upload], ['refund', {}]]) {
+        assert.equal((await worker.fetch(send(action, data), env)).status, 400);
+    }
+    assert.equal(packets.length, 0);
+    assert.equal((await worker.fetch(send('upload', upload), env)).status, 200);
+    assert.equal((await worker.fetch(send('inbox', {}), env)).status, 200);
+    assert.deepEqual(packets.map(p => p.kind), ['seller-receipt', 'checkout']);
+    assert.equal(packets[0].data.body.photo.length, upload.photo.length);
 });

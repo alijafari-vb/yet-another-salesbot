@@ -21,6 +21,7 @@ let sessionView = null;
 let sellerEnabled = false;
 let ownerReceipts = null;
 let gatewaySupport = null;
+let gatewayCards = null;
 let ownerPurchase = false;
 let directSupport = null;
 const contactButton = () => directSupport
@@ -366,16 +367,16 @@ const transferRequest = (action, data = {}) => request(web ? { session: 'seller-
 const latinDigits = value => value.trim().replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
 
 async function transferInbox() {
-    // The staging settings route has no authority to read receipts or register a card.
-    if (gatewaySupport === false) {
+    const supportOnly = gatewaySupport === true && !gatewayCards;
+    if (gatewaySupport === false && !gatewayCards) {
         content.innerHTML = '<p role="status">تنظیمات این مسیر فعال نیست. از دستور /support در بات فروشگاه استفاده کنید.</p>';
         return;
     }
-    const { items, last4 } = gatewaySupport ? {} : await transferRequest('inbox');
-    if (!web && !gatewaySupport) ownerReceipts = items.length;
+    const { items, last4 } = supportOnly ? {} : await transferRequest('inbox');
+    if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
-        <h2>${gatewaySupport ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
-        ${directSupport !== null && (ownerReceipts !== null || gatewaySupport) ? `<details ${gatewaySupport ? 'open' : ''}>
+        <h2>${supportOnly ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
+        ${directSupport !== null && gatewaySupport !== false && (ownerReceipts !== null || gatewaySupport) ? `<details ${supportOnly ? 'open' : ''}>
             <summary>پشتیبانی تلگرام · ${directSupport ? '<bdi>@' + escapeHtml(directSupport) + '</bdi>' : 'تنظیم نشده'}</summary>
             <form data-transfer="support">
                 <label class="form-row">آیدی عمومی پشتیبانی<input dir="ltr" name="username" maxlength="33" placeholder="@username"
@@ -383,10 +384,10 @@ async function transferInbox() {
                 <p>مشتری با این آیدی به شما پیام می‌دهد. برای حذف، فیلد را خالی و ذخیره کنید.</p>
                 <button type="submit" class="btn btn-primary">ذخیره آیدی</button>
             </form></details>` : ''}
-        ${gatewaySupport ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
+        ${supportOnly ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
             : last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
-                data-price="${item.amount}" data-order="${item.invoice}">${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
+                data-price="${item.amount}" data-order="${item.invoice}">${Number(item.is_expired) ? 'منقضی · ' : ''}${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
                 : '<p>رسیدی در انتظار بررسی نیست.</p>'}
             <button type="button" class="btn btn-ghost" data-section="transfer">به‌روزرسانی</button>`
             : `<form data-transfer="register">
@@ -405,13 +406,15 @@ async function reviewPhoto({ receipt, price, order }) {
         <h2>بررسی واریز · ${fmtPrice(price)}</h2>
         <bdi class="seller-payment">${escapeHtml(order)}</bdi>
         <img class="transfer-photo" alt="عکس رسید مشتری">
-        <form data-transfer="approve" data-id="${receipt}">
+        ${file.expired ? `<p role="alert">مهلت سفارش گذشته است. اگر واریز انجام شده، پیش از هر اقدامی با مشتری تسویه کنید. امکان تأیید این سفارش وجود ندارد.</p>
+            <details><summary>رد رسید منقضی</summary><button type="button" class="btn btn-ghost" data-reject="${receipt}" data-expired>بررسی کردم، واریزی ثبت نشده است</button></details>`
+            : `<form data-transfer="approve" data-id="${receipt}">
             <p>وصول مبلغ را در حساب بانکی بررسی کنید. تأیید، سفارش را برای تحویل می‌فرستد.</p>
             <label>مبلغ واریز به تومان<input class="seller-link" dir="ltr" name="amount" inputmode="numeric" maxlength="24" required></label>
             <label>کد پیگیری بانکی<input class="seller-link" dir="ltr" name="tracking" inputmode="numeric" maxlength="32" required></label>
             <button class="btn btn-primary" type="submit">واریز را بررسی و تأیید کردم</button>
             <details><summary>رد رسید</summary><button type="button" class="btn btn-ghost" data-reject="${receipt}">رد و درخواست عکس جدید</button></details>
-        </form>
+        </form>`}
         <button type="button" class="btn btn-ghost" data-section="transfer">بازگشت به رسیدها</button>
     </div></article>`;
     content.querySelector('.transfer-photo').src = 'data:' + file.type + ';base64,' + file.photo;
@@ -436,9 +439,11 @@ async function prepareReceipt(file) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
-    const photo = canvas.toDataURL('image/jpeg', 0.82).split(',')[1];
-    if (!photo || photo.length > 1398104) throw new TypeError();
-    return photo;
+    for (const quality of [0.82, 0.72, 0.62]) {
+        const photo = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+        if (photo && photo.length <= 1398104) return photo;
+    }
+    throw new TypeError();
 }
 
 shell.addEventListener('submit', async event => {
@@ -700,7 +705,7 @@ async function account() {
                 : seller.state === 'draft' ? 'فروشگاه من'
                 : seller.state === 'eligible' ? 'شروع فروشندگی' : 'پیگیری درخواست') : ''}
             ${seller?.wholesaleBound || seller?.membership?.wholesaleBound ? accountRow('data-section="wholesale"', 'wallet', 'صورتحساب عمده') : ''}
-            ${gatewaySupport ? accountRow('data-section="transfer"', 'phone', 'تنظیم پشتیبانی تلگرام') : ''}
+            ${gatewaySupport && !gatewayCards ? accountRow('data-section="transfer"', 'phone', 'تنظیم پشتیبانی تلگرام') : ''}
             ${ownerReceipts !== null || receiptCount
                 ? accountRow('data-section="transfer"', 'bell', 'رسیدهای کارت‌به‌کارت' + ((receiptCount)
                     ? ' (' + receiptCount + ')' : '')) : ''}
@@ -739,6 +744,7 @@ function paymentDetails(invoice) {
     if (!invoice.paymentInstructions) return '';
     if (invoice.paymentMethod === 'manual_card') {
         if (invoice.receiptState === 'pending') return '<p class="seller-payment">رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.</p>';
+        if (gatewayCards === false) return '<p class="seller-payment">ارسال رسید از این مسیر فعال نیست. واریز نکنید و با نماینده تماس بگیرید.</p>';
         if (!invoice.transferCard) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
         return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
             ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
@@ -1174,7 +1180,7 @@ shell.addEventListener('click', async event => {
         } else if (button.dataset.reject) {
             await transferRequest('reject', { receipt: button.dataset.reject });
             await transferInbox();
-            signal('رسید رد شد. مشتری می‌تواند عکس جدید بفرستد.');
+            signal(button.hasAttribute('data-expired') ? 'رسید منقضی رد شد.' : 'رسید رد شد. مشتری می‌تواند عکس جدید بفرستد.');
         } else if (section === 'transfer') {
             await transferInbox();
         } else if (section === 'wholesale') {
@@ -1305,6 +1311,7 @@ async function boot() {
         const brand = await request({ view: 'brand' });
         directSupport = !web && typeof brand.directSupport === 'string' ? brand.directSupport : null;
         gatewaySupport = !web && directSupport !== null && typeof brand.gatewaySupport === 'boolean' ? brand.gatewaySupport : null;
+        gatewayCards = !web && typeof brand.gatewayCards === 'boolean' ? brand.gatewayCards : null;
         ownerReceipts = brand.pendingReceipts ?? null;
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;

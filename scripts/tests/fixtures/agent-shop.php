@@ -109,7 +109,22 @@ $edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
 check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
 // The support link and Telegram copy button carry no card, receipt or subscription data.
 \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
-$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111'), 200, 'seller');
+$runSellerWorker = static function (?string $order) use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
+    $worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
+    check(is_resource($worker), 'Cannot start staging Worker fixture');
+    $init = static fn ($actor, $key) => substr($proof($actor, $key), strlen('X-Telegram-Init-Data: '));
+    fwrite($workerPipes[0], json_encode([
+        'invoice' => $order, 'cardsKey' => $gatewayPeers['cards-peer']['key'],
+        'port' => parse_url($base, PHP_URL_PORT),
+        'key' => $gatewayPeers['stage-peer']['key'], 'limitedKey' => $gatewayPeers['limited-peer']['key'],
+        'owner' => $init(420001, $sellerBotKey), 'customer' => $init(420002, $sellerBotKey),
+        'wrongBot' => $init(420001, $botKey),
+    ], JSON_THROW_ON_ERROR));
+    fclose($workerPipes[0]);
+    check(proc_close($worker) === 0, 'Staging Worker seller contract');
+};
+$runSellerWorker(null);
+
 $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
     $log = "$lab/telegram/calls.jsonl";
     $before = count(file($log, FILE_IGNORE_NEW_LINES));
@@ -134,15 +149,10 @@ check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['s
     && !\Faoxima\Orders\Checkout\CheckoutChannels::directSupport($bothShops['primary']), 'Removal or primary support policy');
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";
 
-$worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
-check(is_resource($worker), 'Cannot start staging Worker fixture');
-$init = static fn ($actor, $key) => substr($proof($actor, $key), strlen('X-Telegram-Init-Data: '));
-fwrite($workerPipes[0], json_encode([
-    'port' => parse_url($base, PHP_URL_PORT),
-    'key' => $gatewayPeers['stage-peer']['key'], 'limitedKey' => $gatewayPeers['limited-peer']['key'],
-    'owner' => $init(420001, $sellerBotKey), 'customer' => $init(420002, $sellerBotKey),
-    'wrongBot' => $init(420001, $botKey),
-], JSON_THROW_ON_ERROR));
-fclose($workerPipes[0]);
-check(proc_close($worker) === 0 && $customerBrand()['directSupport'] === '', 'Staging Worker support contract');
+$workerInvoice = $invoice($orderReply);
+$runSellerWorker($workerInvoice);
+check($customerBrand()['directSupport'] === '', 'Staging Worker support contract');
+check(\Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, '420002', $workerInvoice)['state'] === 'ready_for_delivery',
+    'Only manual receipt approval should queue delivery');
 echo "Staging Worker and PHP support settings passed.\n";
+echo "Staging Worker receipt upload, rejection, replacement and manual approval passed.\n";

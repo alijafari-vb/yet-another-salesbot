@@ -45,6 +45,7 @@ final class CheckoutDraft
         ?string $gatewayBody = null,
         ?string $gatewayChannel = null,
         bool $gatewaySupport = false,
+        array $gatewayCardTesters = [],
     ): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
@@ -141,15 +142,17 @@ final class CheckoutDraft
                 return;
             }
 
+            $gatewayCards = $gatewayChannel !== null && in_array($customerId, $gatewayCardTesters, true);
             if (array_key_exists('card', $_GET)) {
-                if (empty($channel['manualCardOnly']) || $method !== 'POST' || $gatewayChannel !== null
+                if ($gatewayChannel !== null && (!$gatewayCards || $gatewayBody === null)) Response::forbidden();
+                if (empty($channel['manualCardOnly']) || $method !== 'POST'
                     || count($_GET) !== 2 || !is_string($_GET['card'])) Response::notFound();
                 $action = $_GET['card'];
                 $db = $connect();
                 header('Cache-Control: private, no-store');
                 try {
                     if ($action === 'upload') {
-                        $data = self::decodePayload(self::readPostBody(1450000));
+                        $data = self::decodePayload($gatewayBody ?? self::readPostBody(1450000));
                         if (count($data) !== 2 || !is_string($data['invoice'] ?? null)
                             || !is_string($data['photo'] ?? null)) Response::badRequest();
                         SellerTransfer::upload($db, $sellerId, $customerId,
@@ -159,7 +162,7 @@ final class CheckoutDraft
                     }
                     $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
                     if ($webCustomer !== null || !is_int($owner) || (string) $owner !== $customerId) Response::forbidden();
-                    $data = self::decodePayload(self::readPostBody());
+                    $data = self::decodePayload($gatewayBody ?? self::readPostBody());
                     if ($action === 'register') {
                         if (!is_string($data['card'] ?? null)) Response::badRequest();
                         SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card']);
@@ -225,12 +228,16 @@ final class CheckoutDraft
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
                         if ($gatewayChannel !== null && CheckoutChannels::directSupport($channel)) {
                             $result['gatewaySupport'] = $gatewaySupport;
-                        } else {
+                        }
+                        if ($gatewayChannel === null || !CheckoutChannels::directSupport($channel) || $gatewayCards) {
                             $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
                         }
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null && !empty($channel['registrationOwner'])) {
                         $result = \Faoxima\Telegram\Runtime\AgentShop::brand($connect(), $channel, $result);
+                        if ($gatewayChannel !== null && CheckoutChannels::directSupport($channel)) {
+                            $result['gatewayCards'] = $gatewayCards;
+                        }
                         $result['handoff'] = $gatewayChannel === null;
                     }
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
