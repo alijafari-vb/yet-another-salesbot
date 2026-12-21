@@ -240,8 +240,23 @@ final class CheckoutDraft
                         Response::badRequest('Unexpected query fields');
                     }
                     $result = $_GET['view'] === 'brand' ? CheckoutChannels::brand($channel) : CheckoutChannels::catalog($channel);
+                    if ($_GET['view'] === 'offers' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3'
+                        && ($routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true))) {
+                        foreach ($result as $index => $item) {
+                            $target = $channel['offers'][$item['offer']]['target'];
+                            $plan = CheckoutDeliveryRouter::plan($routes, $sellerId, $target);
+                            if ($plan !== null) {
+                                $result[$index]['durationDays'] = $plan['durationDays'];
+                                $result[$index]['dataLimitBytes'] = $plan['dataLimitBytes'];
+                            }
+                        }
+                    }
                     if ($result === null) {
                         Response::notFound();
+                    }
+                    if ($_GET['view'] === 'brand' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3'
+                        && ($channel['customerWallet'] ?? false) === true) {
+                        $result['walletToman'] = \Faoxima\Orders\Checkout\CustomerWallet::balance($connect(), $sellerId, $customerId);
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
@@ -299,6 +314,11 @@ final class CheckoutDraft
                         ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
                     $renewal = $invoice !== null && $invoice['state'] === 'delivered'
                         ? CheckoutOffers::renewal($pdo, $sellerId, $owner, $invoiceId, $channel) : null;
+                    if (($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === 'qr') {
+                        if (!$link) Response::notFound();
+                        self::sendQr($link);
+                        return;
+                    }
                     self::sendInvoice($pdo, $invoice, $channel, $link, $renewal['summary'] ?? null);
                     return;
                 }
@@ -427,9 +447,7 @@ final class CheckoutDraft
                 $order = OwnerOrder::status($db, $channel, $actor, $reference);
                 $link = $order['items'][$data['index']]['link'] ?? null;
                 if (!$link) throw new DomainException();
-                require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
-                $writer = new \Endroid\QrCode\Writer\BinaryWriter();
-                Response::ok(['matrix' => trim($writer->write(new \Endroid\QrCode\QrCode($link))->getString())]);
+                self::sendQr($link);
             } elseif ($action === 'renew' && is_string($reference)
                 && (count($data) === 2 || (count($data) === 3 && is_int($data['index'] ?? null) && $data['index'] >= 0))) {
                 Response::ok(OwnerQuote::renew($db, $channel, $actor, $reference, $data['index'] ?? null));
@@ -510,6 +528,13 @@ final class CheckoutDraft
             Response::fail(409, 'Payment does not match an active invoice or its recorded payment');
         }
         Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
+    }
+
+    private static function sendQr(string $link): void
+    {
+        require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
+        $writer = new \Endroid\QrCode\Writer\BinaryWriter();
+        Response::ok(['matrix' => trim($writer->write(new \Endroid\QrCode\QrCode($link))->getString())]);
     }
 
     private static function sendInvoice(\PDO $db, ?array $invoice, array $channel, ?string $link = null, ?array $renewal = null): void

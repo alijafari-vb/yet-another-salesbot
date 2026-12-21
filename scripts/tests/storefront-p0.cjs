@@ -115,7 +115,7 @@ function miniAppUrl(origin, channel, proof) {
     const port = await listen(gateway);
     const origin = `https://127.0.0.1:${port}`;
     const alternateOrigin = `https://localhost:${port}`;
-    const env = { ...process.env, YASB_INDIVIDUAL_GATEWAY: '1', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
+    const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', YASB_INDIVIDUAL_GATEWAY: '1', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
@@ -129,6 +129,12 @@ function miniAppUrl(origin, channel, proof) {
     const customerTest = require('./fixtures/storefront-customer.cjs');
     try {
         runPhp(env, [routeFile, 'setup']);
+        if (process.env.YASB_TEST_DESIGN === '1') {
+            env.YASB_STOREFRONT_UI = 'design';
+            env.YASB_INDIVIDUAL_GATEWAY = '0';
+            env.FAOXIMA_PRIMARY_CHECKOUT_CHANNEL = 'alpha';
+            runPhp(env, [routeFile, 'enable-migration']);
+        }
         if (process.env.YASB_WEB_CUSTOMER) {
             for (const shop of Object.values(shops)) shop.supportKey = token();
             shops.alpha.registrationOwner = 710000010002;
@@ -193,6 +199,11 @@ function miniAppUrl(origin, channel, proof) {
         const bin = process.env.CHROMIUM_BIN;
         browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
             args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
+        if (process.env.YASB_TEST_DESIGN === '1') {
+            await require('./v3-auth-smoke.cjs')({ browser, origin, root,
+                mini: miniAppUrl(origin, 'alpha', initData(shops.alpha.botToken)) });
+            return;
+        }
         const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
         const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
         fs.mkdirSync(path.dirname(worker), { recursive: true });

@@ -415,6 +415,11 @@ jobs:
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_password CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_password;charset=utf8mb4'
           YASB_WEB_CUSTOMER=1 node scripts/tests/storefront-p0.cjs
+          python3 scripts/design-v3.py --check
+          node scripts/tests/design-v3.cjs
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_design CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_design;charset=utf8mb4'
+          YASB_TEST_DESIGN=1 node scripts/tests/storefront-p0.cjs
       - name: Save masked storefront link screens from the isolated browser
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

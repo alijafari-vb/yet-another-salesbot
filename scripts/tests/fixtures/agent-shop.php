@@ -200,6 +200,14 @@ check($resume(200)['invoiceId'] === $workerInvoice
     && (int) $scalar('SELECT COUNT(*) FROM checkout_gateway_notice WHERE tenant_id=22') === 1,
     'The last available credit must cover exactly one invoice across both channels');
 $details = $refresh();
+$designBrowser = static function (string $mode) use ($base, $buyerProof, $workerInvoice): void {
+    $browser = proc_open(['node', __DIR__ . '/design-store.cjs'], [0 => ['pipe', 'r']], $pipes);
+    check(is_resource($browser), 'Cannot start Design browser');
+    fwrite($pipes[0], json_encode([$base, substr($buyerProof[0], strlen('X-Telegram-Init-Data: ')), $workerInvoice, $mode]));
+    fclose($pipes[0]);
+    check(proc_close($browser) === 0, 'Design browser failed in ' . $mode);
+};
+$designBrowser('payable');
 check($details['transferAmountToman'] === '89000' && $details['transferHolder'] === 'نام آزمایشی' && $details['transferCard'] === '4111111111111111', 'Card and holder mismatch');
 check(str_contains($orderReply['text'], 'در پاسخ به همین پیام'), 'Missing reply instruction');
 $pdo->exec("UPDATE marzban_panel SET status='inactive' WHERE code_panel='beta'");
@@ -215,6 +223,7 @@ check(is_resource($mobile), 'Cannot start checkout browser');
 fwrite($mobilePipes[0], json_encode([$base, substr($buyerProof[0], strlen('X-Telegram-Init-Data: ')), $workerInvoice]));
 fclose($mobilePipes[0]);
 check(proc_close($mobile) === 0, 'Blocked payment display in Mini App');
+$designBrowser('blocked');
 // The buyer may already have paid before the outage. Keep the receipt channel open.
 $photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
 $request($sellerApi . '&card=upload', 200, ['invoice' => $workerInvoice, 'photo' => $photo], $buyerProof);
@@ -254,3 +263,5 @@ check($renewDetails['invoiceId'] === $renewInvoice && $renewDetails['renewalOf']
 echo "Seller renewal readiness passed: verified account, panel identity, one renewal hold.\n";
 require __DIR__ . '/agent-plans.php';
 require __DIR__ . '/agent-destination.php';
+SellerCredit::configure($pdo, 22, 1000000, false);
+$designBrowser('purchase');

@@ -1,0 +1,407 @@
+// The reference functions render the UI. Only authenticated responses can populate it.
+const designWeb = document.body.dataset.client === 'web';
+const designChannel = document.body.dataset.channel;
+const role = document.body.dataset.primary === '1' ? (designWeb ? 'web' : 'mini') : (designWeb ? 'dealer' : 'shop');
+const designSession = {}, trail = [], accounts = [{card:true}], businessOwner = false;
+const stores = [0,1].map(() => ({members:[{subs:[]}], receipts:[], selected:0}));
+let designBrand = {name:document.body.dataset.brand}, designInvoice, designDraft, offers = [], renewal;
+let page = '', user = '', linked = false, to, f = 0, orderType = 'buy', chosen = '';
+let plan = 1, qty3 = 1, name3 = '', delay3 = false, ready = false, processing = false;
+const planName = () => offers[plan]?.label || '';
+const plans = () => offers.map(o => [o.dataLimitBytes / 1073741824, o.durationDays, o.finalPrice]);
+const showPlans = () => offers.map((_,i) => i);
+const price = () => offers[plan]?.finalPrice;
+const flag = key => key === 'web' || (key === 'card' && memo3().bank);
+const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
+const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
+const url3 = s => s.url || '';
+const query = new URLSearchParams(location.search);
+const pendingReferences = new Map();
+const designTelegram = window.Telegram?.WebApp;
+async function designRequest(fields = {}, body, display = '3') {
+    if (!navigator.onLine) throw new Error('Storefront is offline');
+    const url = new URL(designWeb ? '../api/storefront.php' : '../api/checkout-draft.php', location.href);
+    url.search = new URLSearchParams({ channel: designChannel, ...fields });
+    const headers = { 'X-YASB-Checkout-Version': '1', 'X-YASB-Design': display };
+    if (designWeb && designSession.view) headers['X-Store-View'] = designSession.view;
+    if (body) headers['Content-Type'] = 'application/json';
+    if (!designWeb) headers['X-Telegram-Init-Data'] = designTelegram.initData;
+    const response = await fetch(url, {
+        method: body ? 'POST' : 'GET', cache: 'no-store', credentials: 'same-origin', headers,
+        body: body && JSON.stringify(body),
+    });
+    if (!response.ok) {
+        const failure = body?.draftId ? await response.json().catch(() => null) : null;
+        const paymentUnavailable = failure?.obj?.reason === 'payment_unavailable'
+            || (body?.draftId && response.status === 503 && !!failure?.obj?.reason);
+        throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status, paymentUnavailable });
+    }
+    if (designWeb && fields.view === 'brand') {
+        for (const key of ['View','Username','Account','Seller']) {
+            designSession[key.toLowerCase()] = response.headers.get('X-Store-' + key);
+        }
+    }
+    return (await response.json()).obj;
+}
+async function prepareReceipt(file) {
+    if (!file?.size || file.size > 12582912 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw new TypeError();
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1500 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    for (const quality of [0.82, 0.72, 0.62]) {
+        const photo = canvas.toDataURL('image/jpeg', quality).split(',')[1];
+        if (photo && photo.length <= 1398104) return photo;
+    }
+    throw new TypeError();
+}
+function remember(offer, renewalOf) {
+    const user = designWeb ? "web." + designSession.view : designTelegram?.initDataUnsafe?.user?.id;
+    const purchaseKey = `checkout.request.${designChannel}.${user}.${offer}`;
+    const key = renewalOf ? `${purchaseKey}.${renewalOf}` : purchaseKey;
+    let cached = pendingReferences.get(key);
+    try { cached = sessionStorage.getItem(key) || cached; } catch (_) { }
+    const reference = cached || crypto.randomUUID();
+    pendingReferences.set(key, reference);
+    try { sessionStorage.setItem(key, reference); } catch (_) { }
+    return [key, reference];
+}
+
+function forget(key) {
+    pendingReferences.delete(key);
+    try { sessionStorage.removeItem(key); } catch (_) { }
+}
+
+function designLegacy(section) {
+    const url = new URL(location.href);
+    url.searchParams.set('legacy','1');
+    url.searchParams.set('section',section);
+    if (designWeb) url.hash = '/'+section;
+    location.replace(url);
+}
+
+function designShow(view, push = true) {
+    if (page && page !== view && push && ready && !['loading','login','signup','offer','welcome','connect'].includes(page)) trail.push(page);
+    if (page !== view) f = 0;
+    page = view;
+    $('#dialog').close();
+    render();
+    designPersonalize();
+    window.scrollTo(0,0);
+}
+
+function designContent() {
+    switch (page) {
+        case 'home': return home3();
+        case 'account': return stack(account3(),list(row('ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره','meterBill')));
+        case 'services': return subsPage();
+        case 'alerts': return details3(picked());
+        case 'service': case 'qr': case 'config': return picked() ? details3(picked()) : subsPage();
+        case 'review':
+            if (designInvoice.paymentMethod === 'manual_card' && designBrand.gatewayCards !== false &&
+                (designInvoice.paymentBlocked || designInvoice.receiptState === 'rejected') &&
+                (!designInvoice.receiptState || designInvoice.receiptState === 'rejected') &&
+                (designInvoice.status === 'awaiting_payment' || designInvoice.allowLateReceipt)) {
+                return split(orderBox(memo3().cart),correction3());
+            }
+            return flow3();
+        case 'methods':
+            if (designInvoice.paymentMethod !== 'manual_card' && designInvoice.paymentInstructions) {
+                return split(orderBox(memo3().cart),stack(section('روش پرداخت'),list(row('Globe','واریز بانکی','','gateway'))));
+            }
+            return flow3();
+        case 'gateway': return split(orderBox(memo3().cart),card(note(safe(designInvoice.paymentInstructions))
+            + b('استعلام دوباره','openReq:'+designInvoice.invoiceId,'RefreshCw')));
+        default: return customers() || flow3();
+    }
+}
+
+async function collect(fields, key) {
+    const rows = [];
+    let after;
+    do {
+        const result = await designRequest({...fields,...(after ? {after} : {})});
+        rows.push(...result[key]);
+        after = result.next;
+    } while (after);
+    return rows;
+}
+
+function receipt(item, q) {
+    const state = item.status === 'delivered' ? 'done'
+        : ['ready_for_delivery','delivering'].includes(item.status) ? 'hold'
+        : item.receiptState === 'pending' ? 'wait'
+        : item.status === 'expired' ? 'void'
+        : item.status !== 'awaiting_payment' ? 'check'
+        : item.receiptState === 'rejected' ? 'deny' : item.paymentBlocked ? 'check' : 'fresh';
+    return {id:item.invoiceId, uid:0, state, channel:item.paymentMethod === 'manual_card' ? 'کارت‌به‌کارت' : '',
+        q:q || makeQuote(item.renewalOf ? 'renew' : 'purchase',item.finalPrice,{name:'',g:null,days:null}),
+        delivered:me().subs.filter(s => s.order === (item.renewalOf || item.invoiceId)),
+        reason:'دوباره واریز نکنید. عکس واضح‌تری از همان واریز بفرستید.'};
+}
+
+async function refreshServices() {
+    const items = await collect({view:'subscriptions'},'items');
+    const selected = picked()?.id;
+    me().subs = items.map(s => ({
+        id:s.service_id, order:s.invoice_id || '', name:'اشتراک ' + s.service_id.slice(-8),
+        kind:'شخصی', tag:'', memo:'', days:s.days_remaining,
+        observed:s.observed_at ? new Date(s.observed_at*1000).toLocaleString('fa-IR') : 'نامشخص',
+        stale:s.used_bytes == null || s.remaining_bytes == null || s.days_remaining == null || s.status === 'unknown',
+        pause:s.status === 'disabled', gb:s.remaining_bytes/1073741824,
+        cap:(s.remaining_bytes+s.used_bytes)/1073741824
+    }));
+    memo3().selected = Math.max(0,me().subs.findIndex(s=>s.id===selected));
+}
+
+async function refreshHistory() {
+    memo3().receipts = (await collect({export:'invoices'},'invoices')).map(item=>receipt(item));
+    memo3().last = memo3().receipts[0];
+}
+
+async function catalog() {
+    offers = (await designRequest({view:'offers'})).filter(o => o.durationDays && o.dataLimitBytes);
+    renewal = null;
+}
+
+async function designReady(brand, initial) {
+    designBrand = brand;
+    me().balance = brand.walletToman;
+    const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
+    if (brand.ownerPurchase || brand.pendingReceipts || section === 'campaigns' ||
+        new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
+    await Promise.all([refreshServices(),refreshHistory(),catalog()]);
+    ready = true;
+    if (initial) return designShow(initial);
+    if (section === 'orders' && query.get('invoice')) return openInvoice(query.get('invoice'));
+    if (section && !['home','services','buy','account','orders'].includes(section)) return designLegacy(section);
+    designShow(section === 'orders' ? 'history' : section || 'home');
+}
+
+async function quote() {
+    const item = offers[plan];
+    const [key, requestReference] = remember(item.offer,renewal);
+    const draft = await designRequest({}, {requestReference, offer:item.offer,...(renewal ? {renewalOf:renewal} : {})});
+    if (draft.finalPrice !== item.finalPrice) {
+        forget(key);
+        await catalog();
+        designShow('buy');
+        return flash('قیمت تغییر کرد. پلن را دوباره انتخاب کنید.');
+    }
+    designInvoice = null;
+    designDraft = {...draft,key};
+    memo3().cart = makeQuote(renewal ? 'renew' : 'purchase',draft.finalPrice,
+        {name:renewal ? picked().name : name3, g:plans()[plan][0],days:item.durationDays});
+    designShow('quote');
+}
+
+async function openInvoice(id, cart) {
+    const item = await designRequest({invoiceId:id});
+    if (item.status === 'delivered') await refreshServices();
+    const d = memo3();
+    designInvoice = item;
+    d.active = receipt(item,cart);
+    d.last = d.active;
+    d.cart = d.active.q;
+    d.bank = item.paymentMethod === 'manual_card' && !!item.transferCard && !item.paymentBlocked && designBrand.gatewayCards !== false;
+    d.receipts = [d.active,...d.receipts.filter(r=>r.id!==id)];
+    trail.length = 0;
+    designShow(d.active.state === 'hold' ? 'paidWait' : d.active.state === 'fresh' ? 'methods' : 'review',false);
+}
+
+async function issue() {
+    const draft = designDraft;
+    const invoice = await designRequest({}, {draftId:draft.draftId});
+    forget(draft.key);
+    await openInvoice(invoice.invoiceId,memo3().cart);
+}
+
+async function serviceInfo() {
+    const s = picked();
+    if (!s?.order) return null;
+    const item = await designRequest({invoiceId:s.order});
+    s.url = item.subscriptionUrl;
+    return item;
+}
+
+// The server encodes the authenticated delivery link. Never submit it to a third party.
+function qr3(s) {
+    const rows = s.matrix.split('\n');
+    const size = rows.length+8;
+    const dots = rows.map((row,y)=>[...row].map((cell,x)=>cell==='1' ?
+        'M'+(x+4)+' '+(y+4)+'h1v1h-1z' : '').join('')).join('');
+    return '<svg role="img" aria-label="کد QR اشتراک" width="240" style="max-width:100%" viewBox="0 0 '+size+' '+size
+        +'" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="white"/><path fill="black" d="'+dots+'"/></svg>';
+}
+
+async function copyDesign(text) {
+    if (!text) return flash('اطلاعات دریافت نشد');
+    try {
+        await navigator.clipboard.writeText(text);
+        flash('کپی شد');
+    } catch {
+        modal('کپی',mono(text));
+    }
+}
+
+async function act(button) {
+    const action = button.dataset.go;
+    if (action === 'close') return $('#dialog').close();
+    if (await designAuth(action,button)) return;
+    if (!ready) return location.reload();
+    const [key,arg] = action.split(':');
+    const n = Number(arg), d = memo3(), l = fl();
+    if (['renewFirst','copyFirst','qrFirst'].includes(key)) d.selected = 0;
+    if (['detailSelf','primarySub','copyItem','mark3'].includes(key)) {
+        if (!me().subs[n]) return;
+        d.selected = n;
+    }
+    switch (key) {
+        case 'back': return designShow(trail.pop() || 'home',false);
+        case 'account': case 'install': case 'guide': return designShow(key);
+        case 'home': await Promise.all([refreshServices(),refreshHistory()]); return designShow(key);
+        case 'services': await refreshServices(); return designShow(key);
+        case 'history': await refreshHistory(); return designShow(key);
+        case 'detailSelf': return designShow('service');
+        case 'refresh3':
+            if (picked()?.order) await designRequest({}, {refreshSubscription:picked().order});
+            await refreshServices();
+            return designShow(page);
+        case 'copy': case 'copySub': case 'copyItem': case 'copyFirst':
+            return copyDesign((await serviceInfo())?.subscriptionUrl);
+        case 'subFilter': return filterDialog();
+        case 'apply3':
+            Object.assign(l,{state:val3('status3'),by:val3('sort3'),max:val3('max3'),low:val3('low3'),tag:val3('tag3')});
+            break;
+        case 'clear3': Object.assign(l,{state:'همه',by:sorts3[0],max:'',low:'',tag:'',type:0,q:''}); break;
+        case 'density': l.compact = !l.compact; break;
+        case 'state3': l.state = states3[n]; break;
+        case 'kind3': l.type = n; break;
+        case 'more3': l.size += 8; return drawSubs();
+        case 'select3': l.select = !l.select; l.selected.clear(); break;
+        case 'mark3':
+            if (l.selected.has(picked().id)) l.selected.delete(picked().id);
+            else l.selected.add(picked().id);
+            return drawSubs();
+        case 'markAll': l.selected = new Set(matching().map(([s])=>s.id)); return drawSubs();
+        case 'applyPromo': return flash('اعمال کد در دسترس نیست.');
+        case 'buy': await catalog(); name3 = ''; plan = 1; return designShow('buy');
+        case 'renew': case 'renewFirst': case 'primarySub': {
+            const item = await serviceInfo();
+            const offer = item?.renewalOffer;
+            if (!offer) return flash('تمدید در دسترس نیست.');
+            await catalog();
+            const base = offers.find(o=>o.offer===offer.offer);
+            offers = [{...base,...offer,dataLimitBytes:offer.dataLimitBytes || base?.dataLimitBytes}];
+            renewal = item.invoiceId;
+            plan = 0;
+            return designShow('renew');
+        }
+        case 'choosePlan': plan = n; return designShow(page);
+        case 'planGroup': case 'filter': f = n; return designShow(page);
+        case 'toQuote': return quote();
+        case 'methods3': return issue();
+        case 'gateway': return designShow('gateway');
+        case 'card3': case 'card':
+            if (d.bank && d.active.state === 'fresh' && designInvoice.expiresAt > Date.now()/1000) return designShow('card');
+            return openInvoice(designInvoice.invoiceId);
+        case 'bank3': return copyDesign(designInvoice.transferCard);
+        case 'amount3': return copyDesign(String(designInvoice.finalPrice));
+        case 'send3': {
+            if (!$('#photo3').files.length) return flash('انتخاب تصویر از دستگاه');
+            const photo = await prepareReceipt($('#photo3').files[0]);
+            const invoice = designInvoice.invoiceId;
+            await designRequest({card:'upload'}, {invoice,photo});
+            return openInvoice(invoice,d.cart);
+        }
+        case 'openReq': return openInvoice(arg);
+        case 'alerts': await refreshHistory(); return designShow('alerts');
+        case 'ticket': case 'support': case 'late3':
+            if (/^[A-Za-z0-9_]{5,32}$/.test(designBrand.directSupport || '')) {
+                return designTelegram.openTelegramLink('https://t.me/'+designBrand.directSupport);
+            }
+            return designLegacy('tickets');
+        case 'config':
+            if (!(await serviceInfo())?.subscriptionUrl) return flash('اطلاعات دریافت نشد');
+            return designShow('config');
+        case 'file3': {
+            if (!picked()?.url) return;
+            const a = document.createElement('a');
+            a.download = 'subscription.txt';
+            a.href = URL.createObjectURL(new Blob([picked().url],{type:'text/plain'}));
+            a.click();
+            setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+            return;
+        }
+        case 'qrFirst': case 'qr': {
+            if (!picked()?.order) return flash('اطلاعات دریافت نشد');
+            const {matrix} = await designRequest({invoiceId:picked().order},undefined,'qr');
+            picked().matrix = matrix;
+            return designShow('qr');
+        }
+        case 'agency': case 'loyalty': return designLegacy('account');
+        case 'other3': return modal('مدیریت '+safe(picked().name),list(
+            row('ArrowLeftRight','انتقال مالکیت','','userMove'),row('MapPin','تغییر موقعیت','','relocate'),
+            row('Undo2','درخواست بازپرداخت','','askRefund'),row('Headphones','پشتیبانی','','support')));
+        case 'userMove': return designLegacy('services');
+        default: {
+            const target = {rename3:'service',toggle3:'service',labelMulti:'services',exportMulti:'services',
+                relocate:'service',askRefund:'service',beginMulti:'groupRenew'}[key] || key;
+            const path = key === '@admin' ? 'admin/dash' : surface(role)+'/'+target;
+            const url = '../app/design-preview.html?show='+encodeURIComponent(key)+'#'+path;
+            modal('پیش‌نمایش', '<iframe title="پیش‌نمایش" sandbox="allow-scripts" style="border:0;width:100%;height:100%" src="'+safe(url)+'"></iframe>');
+            const dialog = $('#dialog');
+            dialog.style.cssText = 'width:100%;height:100%;max-width:100%;max-height:100%;padding:0;overflow:hidden';
+            dialog.querySelector('iframe').style.height = 'calc(100% - 60px)';
+            dialog.addEventListener('close',()=>{ dialog.removeAttribute('style'); dialog.replaceChildren(); },{once:true});
+            return;
+        }
+    }
+    l.size = 8;
+    designShow('services');
+}
+
+document.addEventListener('input',event=>{
+    if (event.target.id === 'q3') { fl().q = event.target.value; drawSubs(); }
+    if (event.target.id === 'label') name3 = event.target.value;
+    if (event.target.id === 'photo3') $('#photoLabel').textContent = event.target.files[0]?.name || 'انتخاب تصویر از دستگاه';
+});
+document.addEventListener('click',async event=>{
+    const button = event.target.closest('[data-go]');
+    if (!button) return;
+    event.preventDefault();
+    if (processing) return;
+    processing = true;
+    try {
+        await act(button);
+    } catch (error) {
+        if (error.status === 401) return location.reload();
+        console.error(error);
+        flash(error.status === 409 ? 'درخواست معتبر نیست. دوباره تلاش کنید.' : 'اطلاعات دریافت نشد');
+    } finally { processing = false; }
+});
+document.addEventListener('submit',event=>{
+    event.preventDefault();
+    designAuth('submit',event.target);
+});
+document.addEventListener('DOMContentLoaded',()=>{
+    document.body.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
+    const oldShop = designWeb && /^#shop\/s-([a-f0-9]{12}(?:[a-f0-9]{4})?)$/.exec(location.hash);
+    if (oldShop) return location.replace(new URL('../s/'+oldShop[1],location.href));
+    designAuth('boot');
+});
+window.addEventListener('hashchange',()=>{
+    if (designWeb && location.hash.startsWith('#shop/')) return location.reload();
+    const launch = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData');
+    if (!designWeb && launch !== null && launch !== designTelegram?.initData) location.reload();
+});
+if ('serviceWorker' in navigator) {
+    const worker = /\/(s|shop)\/[^/]+$/.test(location.pathname) ? './worker.js' : '../app/storefront-worker.php';
+    navigator.serviceWorker.register(worker, { updateViaCache: 'none' }).catch(() => {});
+}

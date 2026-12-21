@@ -13,6 +13,10 @@ final class StorefrontAssets
     public const THEME_ICONS = 'assets/v1.3.5/edit-theme-icons.js';
 
     private const PUBLIC_FILES = [
+        'assets/v1.3.5/design.css' => true,
+        'assets/v1.3.5/design-views.js' => true,
+        'assets/v1.3.5/design-store.js' => true,
+        'assets/v1.3.5/design-auth.js' => true,
         'assets/css/app.css' => true,
         'assets/css/seller-store.css' => true,
         'assets/v1.3.5/seller-store.js' => true,

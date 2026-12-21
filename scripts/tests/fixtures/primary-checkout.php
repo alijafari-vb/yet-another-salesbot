@@ -98,6 +98,8 @@ PHP;
     $relay = server("$lab/telegram", 'telegram', router: "$lab/telegram/index.php");
     putenv('YASB_PRIMARY_RELAY=' . $relay);
     putenv('FAOXIMA_SELLER_BOT_FIXTURE_API=' . $relay);
+    // Keep regression coverage of the rollback shell. Design scenarios opt in via ui=design.
+    putenv('YASB_STOREFRONT_UI=legacy');
     putenv('FAOXIMA_SELLER_MINIAPP_URL=https://store-fixture.invalid/app/seller.php');
     putenv("YASB_PRIMARY_WEB_LOGIN=$webSubjectKey");
     file_put_contents("$lab/prepend.php", <<<'PHP'

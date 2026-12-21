@@ -111,7 +111,7 @@ async function setHostTheme(page, light) {
     let browser, server, provider;
     try {
         assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
-        const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
+        const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
             FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(boughtRoutes),
             YASB_LEGACY_FORAPP_KEY: legacyCollector,
             FAOXIMA_SELLER_BOT_FIXTURE_API: `http://127.0.0.1:${mockBotApi.address().port}`, YASB_SELLER_FIXTURE_PATH: lab };
