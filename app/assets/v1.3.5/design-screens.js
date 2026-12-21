@@ -25,7 +25,12 @@ const YASBScreens = (() => {
         return tree;
     }
 
-    function build(tree,model,allowed) {
+    const previews=new Map([
+        ['owner/launch|view','dealer/home'],['owner/manage|view','dealer/home'],
+        ['owner/settings|view','dealer/home'],['admin/rules|entry3','web/home']
+    ]);
+
+    function build(tree,model,allowed,preview=false) {
         const form=document.createElement('form');
         form.className='screen-body';
         const actions=new WeakMap();
@@ -110,7 +115,13 @@ const YASBScreens = (() => {
                 const local=a.action==='back'?{kind:'back'}:!a.parameter&&allowed.includes(route)?{kind:'open',route}:null;
                 const command=a.action==='eye'&&binding!==null?{kind:'eye'}:model.dialog&&a.action==='close'&&a.label==='بستن'?{kind:'back'}:
                     binding===undefined?local:binding;
-                if (a.action==='samplePhoto'||!command || command.enabled===false || (command.kind==='open' && !allowed.includes(command.route))) {
+                if(preview){
+                    el.disabled=true;
+                    el.type='button';
+                } else if (command?.kind==='preview' && (model.dialog || !command.model || command.model.fixtureOnly ||
+                    !command.route || previews.get(model.route+'|'+a.action)!==command.route)){
+                    el.hidden=el.disabled=true;
+                } else if (a.action==='samplePhoto'||!command || command.enabled===false || (command.kind==='open' && !allowed.includes(command.route))) {
                     el.hidden=true;
                     el.disabled=true;
                 } else {
@@ -148,8 +159,10 @@ const YASBScreens = (() => {
     async function sheet(parent,button,cmd,model,handlers) {
         if (parent.getAttribute('aria-busy')==='true'||parent.querySelector(':scope > dialog[open]')) return;
         const actor=model.route.split('/')[0];
-        const key=cmd.dialog||actor+'/'+cmd.action;
-        if(!key.startsWith(actor+'/')||!cmd.model||cmd.model.fixtureOnly)throw Error('Invalid dialog');
+        const preview=cmd.kind==='preview';
+        const key=preview?cmd.route:cmd.dialog||actor+'/'+cmd.action;
+        if(preview && (model.dialog || previews.get(model.route+'|'+cmd.action)!==key))throw Error('Invalid preview');
+        if((!preview&&!key.startsWith(actor+'/'))||!cmd.model||cmd.model.fixtureOnly)throw Error('Invalid dialog');
         const dialog=document.createElement('dialog');
         if(parent.closest('#workspace3')?.querySelectorAll('dialog[open]').length>=4)throw Error('Dialog stack full');
         dialog.className='screen-dialog';
@@ -173,7 +186,23 @@ const YASBScreens = (() => {
         parent.append(dialog);
         parent.setAttribute('aria-busy','true');
         try {
-            await render(dialog,{...cmd.model,route:model.route,dialog:key},
+            if(preview){
+                // Detached presentation only. Never mount a customer workspace or carry its commands.
+                const {form}=build(await layout(key),{...cmd.model,route:key,dialog:undefined,save:false},[],true);
+                form.querySelectorAll('input,textarea,select,button').forEach(el=>el.disabled=true);
+                form.addEventListener('submit',e=>e.preventDefault());
+                const header=document.createElement('div'),heading=document.createElement('h2'),close=document.createElement('button');
+                header.className='between';
+                heading.textContent='پیش‌نمایش فروشگاه';
+                close.type='button';
+                close.className='btn alt slim';
+                close.dataset.intent='close';
+                close.textContent='بستن';
+                close.onclick=back;
+                header.append(heading,close);
+                form.prepend(header);
+                dialog.append(form);
+            }else await render(dialog,{...cmd.model,route:model.route,dialog:key},
                 {...handlers,back,source:{intent:cmd.action,slot:cmd.key,id:cmd.id}});
             if(!dialog.isConnected)return;
             const heading=dialog.querySelector('h2');
@@ -317,7 +346,7 @@ const YASBScreens = (() => {
                 }
                 return;
             }
-            if(cmd.kind==='dialog'){
+            if(cmd.kind==='dialog'||cmd.kind==='preview'){
                 try {await sheet(root,button,cmd,model,{allowed,back,open,send});}
                 catch {fail('پنجره بارگذاری نشد. دوباره تلاش کنید.');}
                 return;

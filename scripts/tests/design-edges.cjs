@@ -41,7 +41,7 @@ async function run(){
                 })[source];
                 if(state.target===route && !variant){stat.unchanged++;continue;}
                 if(['web/tokens|menu','web/map|wmOpen'].includes(key)){stat.skippedLab++;continue;}
-                if(state.target!=='modal'&&!state.target.startsWith(actor+'/')){stat.cross++;continue;}
+                const cross=state.target!=='modal'&&!state.target.startsWith(actor+'/');
                 if(state.target!=='modal'&&!pages.includes(state.target)){stat.unmapped.push(key);continue;}
                 let tree=await YASBScreens.layout(route);
                 let useVariant;
@@ -58,14 +58,24 @@ async function run(){
                 scan(tree);
                 if(!slot){stat.unmapped.push(key);continue;}
                 const dialog=actor+'/'+(key==='dealer/home|primarySub'?'addon3':intent);
-                const cmd=state.target==='modal'?{kind:'dialog',dialog,model:fixtures[dialog]}:{kind:'open',route:state.target};
+                const cmd=cross?{kind:'preview',route:state.target,model:{}}:state.target==='modal'?{kind:'dialog',dialog,model:fixtures[dialog]}:{kind:'open',route:state.target};
                 let opened;
                 await YASBScreens.render(root,{route,variant:useVariant,actions:{[slot]:cmd}},{allowed:pages.filter(x=>x.startsWith(actor+'/')),open:target=>opened=target,back:()=>{},send:()=>{}});
                 root.querySelector('[data-slot="'+slot+'"]').click();
-                if(state.target==='modal'){
+                if(state.target==='modal'||cross){
                     for(let i=0;i<50&&!root.querySelector('dialog[open]');i++)await sleep();
                     const d=root.querySelector('dialog[open]');
-                    if(d?.dataset.screen!==dialog)stat.unmapped.push(key);
+                    if(cross){
+                        if(d?.dataset.screen!==state.target||opened||d.querySelectorAll('button:enabled').length!==1||
+                           d.querySelector('input:enabled,textarea:enabled,select:enabled')||!d.querySelector('button:disabled'))stat.unmapped.push(key);
+                        else{
+                            d.querySelector('button:enabled').click();
+                            if(d.open)stat.unmapped.push(key);
+                            else stat.cross++;
+                        }
+                        await YASBScreens.render(root,{route,actions:{[slot]:{...cmd,route:'admin/dash'}}},{allowed:[route]});
+                        if(!root.querySelector('[data-slot="'+slot+'"]').hidden)stat.unmapped.push(key);
+                    }else if(d?.dataset.screen!==dialog)stat.unmapped.push(key);
                     else{stat.opened++;d.close();}
                 }else if(opened===state.target)stat.links++;
                 else stat.unmapped.push(key);
