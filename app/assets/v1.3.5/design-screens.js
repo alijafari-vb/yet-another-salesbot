@@ -84,6 +84,9 @@ const YASBScreens = (() => {
             if (a.label) el.setAttribute('aria-label',a.label);
             if (a.bar) el.style.width=Math.max(0,Math.min(100,Number(state.percent)||0))+'%';
             if (state.hidden ?? a.hidden) el.hidden=true;
+            if (model.route==='owner/localPolicy' && a.key==='n84' && state.tone==='gold') {
+                el.classList.replace('green','gold');
+            }
             for (const c of ['sel','on','active','marked']) if (state.active?.includes(c)) el.classList.add(c);
             if (a.field) {
                 const key=a.field+instance;

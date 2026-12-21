@@ -20,7 +20,8 @@ async function main() {
             const host = 'http://localhost';
             const html = '<!doctype html><html dir="rtl" lang="fa"><head><meta charset="utf-8">'+
                 ['design','design-workspace'].map(name=>'<link rel="stylesheet" href="'+name+'.css">').join('')+
-                ['views','store','auth','workspace'].map(name=>'<script defer src="design-'+name+'.js"></script>').join('')+
+                '<link rel="alternate" data-layout="owner" href="design-owner.json">'+
+                ['views','store','auth','workspace','screens'].map(name=>'<script defer src="design-'+name+'.js"></script>').join('')+
                 '</head><body data-brand="آزمایش" data-support data-primary="'+Number(primary)+'" data-channel="test" data-client="'+
                 (web?'web':'telegram')+'"><div id="app"></div><dialog id="dialog"></dialog><div id="toast" hidden></div></body></html>';
             await doc.addInitScript(()=>{ window.Telegram={WebApp:{initData:'test',ready(){},expand(){}}}; });
@@ -29,7 +30,7 @@ async function main() {
                 if(url.origin!==host) return r.abort();
                 const file=url.pathname.split('/').pop();
                 if (file==='seller.php') return r.fulfill({contentType:'text/html',body:html});
-                if (/^[\w-]+\.(js|css)$/.test(file)) return r.fulfill({path:join(base,file)});
+                if (file==='design-owner.json' || /^[\w-]+\.(js|css)$/.test(file)) return r.fulfill({path:join(base,file)});
                 let obj={};
                 if (q.get('view')==='brand') obj={name:'آزمایش',walletToman:54321,workspace:[actor+'/charge']};
                 if (q.has('export')) obj={invoices:[]};
@@ -108,6 +109,52 @@ async function main() {
             await invoke('unmapped');
             assert.equal(await doc.locator('iframe').count(),0);
             assert.deepEqual(errors,[]);
+            if(web) {
+                await invoke('account');
+                assert.equal(await doc.locator('[data-go=localPolicy]').count(),0);
+                await doc.evaluate(()=>{designBrand.workspace=['owner/localPolicy'];designShow('account');});
+                const policyCalls=[];
+                await doc.route('**/*workspace=1*',async request=>{
+                    const body=request.request().postDataJSON();
+                    policyCalls.push(body);
+                    const route=body.route;
+                    assert.equal(route,'owner/localPolicy');
+                    assert.deepEqual(body.context,{});
+                    if(body.phase==='review')return request.fulfill({json:{obj:{route,token:'review-token',summary:[{label:'کارت',value:'خاموش'}]}}});
+                    if(body.phase==='commit'){
+                        const count=policyCalls.filter(c=>c.phase==='commit').length;
+                        if(count===1)return request.abort();
+                        if(count===2)return request.fulfill({status:409,body:''});
+                    }
+                    const off=body.phase==='commit';
+                    return request.fulfill({json:{obj:{route,layout:'v32',message:off?'تغییر ثبت شد':'',
+                        inputs:{set3_card:{value:off?'off':'inherit',options:[{id:'inherit',label:'ارث‌بری'},{id:'off',label:'خاموش'}]}},
+                        states:{n57:{hidden:true},n84:{tone:off?'gold':'green'}},values:{t26:off?'بسته':'فعال'},
+                        actions:{n59:{kind:'review',id:7}}}}});
+                });
+                await doc.locator('[data-go=localPolicy]').click();
+                const policy=doc.locator('#workspace3');
+                const field=policy.locator('[name=set3_card]');
+                await field.selectOption('off');
+                await fits();
+                assert.equal(await policy.locator('[data-intent=bank]').count(),0);
+                await policy.locator('[data-intent=preview3]').click();
+                await policy.locator('[data-confirm]').click();
+                await policy.locator('[data-retry]').click();
+                await policy.locator('[data-reload]').click();
+                await field.waitFor();
+                assert.equal(await field.inputValue(),'inherit');
+                assert.deepEqual(policyCalls[1].values,{set3_card:'off'});
+                assert.equal(policyCalls[1].id,7);
+                assert.deepEqual(policyCalls[2],policyCalls[3]);
+                await field.selectOption('off');
+                await policy.locator('[data-intent=preview3]').click();
+                await policy.locator('[data-confirm]').click();
+                await policy.locator('[data-slot=n84].gold').waitFor();
+                await policy.locator('[data-intent=back]').click();
+                await doc.locator('[data-go=localPolicy]').waitFor();
+                assert.deepEqual(errors,[]);
+            }
             if(width===320) {
                 const keys = await doc.evaluate(async()=>{
                     const allowed=[...YASBWorkspace.registry.keys()];

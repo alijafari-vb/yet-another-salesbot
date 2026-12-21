@@ -112,6 +112,7 @@ function designShow(view, push = true) {
         const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
         if (!scopes.includes('admin/dash')) $('main [data-go="@admin:dash"]')?.remove();
         const actions = (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
+            (scopes.includes('owner/localPolicy') ? row('Settings','اختیارهای فروشگاه','','localPolicy') : '')+
             (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار و شارژ نمایندگی','','creditHub') : '');
         if (actions) $('main').insertAdjacentHTML('beforeend',list(actions));
         for (const key of ['meterBill','redeem','prefs','referral','sendWallet']) {
@@ -207,8 +208,10 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
-    if (query.get('workspace') === 'owner/bank' && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank')) {
-        workspace3 = {route:'owner/bank',context:{}};
+    const requested=query.get('workspace');
+    if (!designWeb && ['owner/bank','owner/localPolicy'].includes(requested) &&
+        Array.isArray(brand.workspace) && brand.workspace.includes(requested)) {
+        workspace3 = {route:requested,context:{}};
         ready = true;
         return designShow('workspace',false);
     }
@@ -217,7 +220,6 @@ async function designReady(brand, initial) {
     await Promise.all([refreshServices(),refreshHistory(),catalog()]);
     ready = true;
     if (initial) return designShow(initial);
-    const requested=query.get('workspace');
     if (requested && Array.isArray(brand.workspace) && brand.workspace.includes(requested) &&
         ['admin','owner',surface(role)].includes(requested.split('/')[0]) && (YASBWorkspace.registry.has(requested)||YASBWorkspace.secondary.has(requested))) {
         workspace3={route:requested,context:{}};

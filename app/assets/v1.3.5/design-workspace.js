@@ -216,6 +216,12 @@ const YASBWorkspace = (() => {
                     root.innerHTML = '<p role="alert">دسترسی ندارید.</p><button class="btn out" data-exit>بازگشت</button>';
                     return;
                 }
+                if (route==='owner/localPolicy' && error.status===409 && payload.phase!=='read') {
+                    target.insertAdjacentHTML('afterbegin','<div role="alert">درخواست معتبر نیست. تنظیمات فعلی را دوباره بررسی کنید.'+
+                        '<button class="link" data-reload>بازخوانی</button></div>');
+                    target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
+                    return;
+                }
                 if (route==='owner/bank' && error.status===409 && payload.phase!=='read') {
                     const review=payload.phase==='review';
                     target.insertAdjacentHTML('afterbegin','<div role="alert">'+(review?
@@ -299,7 +305,7 @@ function workspaceEnabled(key) {
     return Array.isArray(designBrand.workspace) && designBrand.workspace.includes(surface(role)+'/'+key);
 }
 function workspaceAction(key) {
-    const management = {'@admin':'admin/dash',manage:'owner/manage',creditHub:'owner/creditHub'}[key];
+    const management = {'@admin':'admin/dash',manage:'owner/manage',localPolicy:'owner/localPolicy',creditHub:'owner/creditHub'}[key];
     if (typeof management==='string' && Array.isArray(designBrand.workspace) && designBrand.workspace.includes(management)) {
         workspace3={route:management,context:{}};
         designShow('workspace');
@@ -339,7 +345,7 @@ function mountWorkspace() {
     YASBWorkspace.mount(root,{
         ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
         request:payload=>designRequest({workspace:'1'},payload),
-        exit:()=>workspace3.route==='owner/bank' && !designBrand.workspace.includes('owner/manage')
+        exit:()=>!designWeb && ['owner/bank','owner/localPolicy'].includes(workspace3.route) && !designBrand.workspace.includes('owner/manage')
             ? designLegacy('transfer') : designShow(trail.pop()||'account',false)
     });
 }

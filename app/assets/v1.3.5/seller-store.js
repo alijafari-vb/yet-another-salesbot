@@ -23,6 +23,7 @@ let ownerReceipts = null;
 let gatewaySupport = null;
 let gatewayCards = null;
 let bankWorkspace = false;
+let policyWorkspace = false;
 let ownerPurchase = false;
 let directSupport = null;
 const contactButton = () => directSupport
@@ -463,10 +464,6 @@ async function transferInbox() {
     const { items, last4, holder } = supportOnly ? {} : await transferRequest('inbox');
     const named = !web && holder !== undefined;
     const rotate = named && last4 && holder;
-    const bank = new URL(location.href);
-    bank.searchParams.delete('legacy');
-    bank.searchParams.set('ui','design');
-    bank.searchParams.set('workspace','owner/bank');
     const registration = `<form data-transfer="${rotate ? 'rotate' : 'register'}">
                 ${rotate ? '<p>تغییر کارت فقط پس از تأیید شما در بات اصلی انجام می‌شود. سفارش‌های قبلی با همان کارت قبلی پیگیری می‌شوند.</p>' : `<p>کارت دریافت وجه را یک بار ثبت کنید. ${named ? 'شماره و نام روی فاکتور نمایش داده می‌شوند. پیش از ثبت، هر دو را بررسی کنید.' : 'شماره کارت روی فاکتور مشتری نمایش داده می‌شود.'}</p>`}
                 <label>${rotate ? 'شماره کارت جدید' : last4 ? 'همان شماره کارت ثبت‌شده' : 'شماره کارت'}<input class="seller-link" dir="ltr" autocomplete="off" name="card" inputmode="numeric" maxlength="19" required></label>
@@ -478,6 +475,7 @@ async function transferInbox() {
     if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>${supportOnly ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
+        ${policyWorkspace ? '<button type="button" class="btn btn-ghost" data-policy>اختیارهای فروشگاه</button>' : ''}
         ${managePlans ? planEntry : ''}
         ${directSupport !== null && gatewaySupport !== false && (ownerReceipts !== null || gatewaySupport) ? `<details ${supportOnly ? 'open' : ''}>
             <summary>پشتیبانی تلگرام · ${directSupport ? '<bdi>@' + escapeHtml(directSupport) + '</bdi>' : 'تنظیم نشده'}</summary>
@@ -498,7 +496,6 @@ async function transferInbox() {
             : registration}
         ${web ? '<button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>' : ''}
     </div></article>`;
-    content.querySelector('[data-bank]')?.addEventListener('click',()=>location.assign(bank.href));
 }
 
 async function reviewPhoto({ receipt, price, order }) {
@@ -1318,6 +1315,13 @@ shell.addEventListener('click', async event => {
     if (shortcut || file) event.preventDefault();
     const button = shortcut || file || event.target.closest('button');
     if (!button || busy || (button.form && button.type === 'submit')) return;
+    if ((bankWorkspace && button.hasAttribute('data-bank')) || (policyWorkspace && button.hasAttribute('data-policy'))) {
+        const url = new URL(location.href);
+        url.searchParams.delete('legacy');
+        url.searchParams.set('ui','design');
+        url.searchParams.set('workspace',button.hasAttribute('data-policy') ? 'owner/localPolicy' : 'owner/bank');
+        return location.assign(url.href);
+    }
     if (managePlans && button.dataset.plan) {
         const item = planState?.items[button.dataset.index];
         const action = button.dataset.plan;
@@ -1516,6 +1520,7 @@ async function boot() {
         gatewayCards = !web && typeof brand.gatewayCards === 'boolean' ? brand.gatewayCards : null;
         ownerReceipts = brand.pendingReceipts ?? null;
         bankWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank');
+        policyWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/localPolicy');
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;
