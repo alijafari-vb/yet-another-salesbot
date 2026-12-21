@@ -6,6 +6,7 @@ namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Telegram\Gateway\AgentNotices;
 use Faoxima\Telegram\Gateway\Notices;
 use Faoxima\Telegram\Gateway\Protocol;
 use Faoxima\Telegram\Gateway\TelegramUpdate;
@@ -76,11 +77,15 @@ final class CheckoutGateway
             }
 
             $id = $data['id'] ?? null;
-            if (!is_string($id) || !preg_match('/\A(?:(?:receipt:)?[0-9a-f]{32}|start:[1-9][0-9]{0,18})\z/', $id)) {
+            if (!is_string($id) || !preg_match('/\A(?:(?:(?:receipt|agent):)?[0-9a-f]{32}|start:[1-9][0-9]{0,18})\z/', $id)) {
                 Response::badRequest('Invalid notice reference');
             }
+            $agent = str_starts_with($id, 'agent:');
+            if ($agent && !AgentNotices::enabled($channel, $peers[$envelope['peer']])) Response::notFound();
             if ($packet['kind'] === 'notice-claim' && count($data) === 1) {
-                if (str_starts_with($id, 'receipt:')) {
+                if ($agent) {
+                    $notice = AgentNotices::claim($connect(), $id);
+                } elseif (str_starts_with($id, 'receipt:')) {
                     $owner = $registration['registrationOwner'] ?? $registration['cardOwner'] ?? null;
                     if (!is_int($owner)) Response::notFound();
                     $notice = Notices::claimReceipt($connect(), $seller, $id, $owner);
@@ -99,7 +104,9 @@ final class CheckoutGateway
                 || !preg_match('/\A[0-9a-f]{32}\z/', $grant) || !in_array($outcome, ['sent', 'review'], true)) {
                 Response::badRequest('Invalid gateway operation');
             }
-            if (!Notices::ack($connect(), $channel, $seller, $id, $grant, $outcome)) {
+            $recorded = $agent ? AgentNotices::ack($connect(), $id, $grant, $outcome)
+                : Notices::ack($connect(), $channel, $seller, $id, $grant, $outcome);
+            if (!$recorded) {
                 Response::fail(409, 'Notice outcome cannot be recorded');
             }
             Response::ok();

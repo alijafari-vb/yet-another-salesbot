@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stagingRecipientPolicy, stagingTesterPolicy } from './staging-recipient-policy.mjs';
-import { open } from './protocol.mjs';
+import { open, seal } from './protocol.mjs';
 import normalWorker from './worker.mjs';
 import worker from './worker.staging.mjs';
 
@@ -125,4 +125,42 @@ test('the staging Worker forwards only approved primary Mini App operations', as
     ]), [purchase, renew].map(payload => [
         env.CORE_GATEWAY_URL, 'primary-miniapp', 'primary', { method: 'POST', payload, token }, ['Authorization', 'Content-Type'],
     ]));
+});
+
+test('primary agent alerts carry fixed copy and an uncertain send is held for review', async t => {
+    const peer = { name: env.GATEWAY_PEER, key: env.GATEWAY_KEY };
+    const settings = { ...env, GATEWAY_CHANNELS: JSON.stringify({ primary: { botToken: '101:fixture' }, seller: {} }) };
+    const id = 'agent:' + 'b'.repeat(32);
+    const claim = 'a'.repeat(32);
+    const sent = [], acknowledgements = [];
+    let recipient = 101;
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (typeof url === 'string') {
+            assert.equal(url, 'https://api.telegram.org/bot101:fixture/sendMessage');
+            sent.push(JSON.parse(options.body));
+            if (sent.length === 2) throw new Error('uncertain response');
+            return Response.json({ ok: true });
+        }
+        const packet = await open(peer, 'core', JSON.parse(options.body));
+        assert.equal(packet.channel, 'primary');
+        if (packet.kind === 'notice-claim') {
+            assert.deepEqual(packet.data, { id });
+            return Response.json({ obj: { chatId: recipient, kind: 'agent', claim } });
+        }
+        assert.equal(packet.kind, 'notice-ack');
+        acknowledgements.push(packet.data);
+        return Response.json({ status: true });
+    });
+    const notify = async channel => worker.fetch(new Request('https://edge.fixture.invalid/notify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(await seal(peer, 'edge', 'notice', channel, { id })),
+    }), settings);
+    assert.equal((await notify('seller')).status, 404);
+    assert.equal((await notify('primary')).status, 200);
+    assert.equal((await notify('primary')).status, 200);
+    recipient = 202;
+    assert.equal((await notify('primary')).status, 200);
+    assert.deepEqual(acknowledgements, ['sent', 'review', 'review'].map(outcome => ({ id, claim, outcome })));
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[0], { chat_id: 101, text: 'درخواست نمایندگی جدید دارید. در پنل اصلی، بخش «درخواست‌های نمایندگی» را بررسی کنید.' });
 });

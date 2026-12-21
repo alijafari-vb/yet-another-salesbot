@@ -4,6 +4,7 @@ const reply = (status, obj = {}, headers = {}) => Response.json({ status: status
     status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 const noticeCopy = Object.freeze({
+    agent: 'درخواست نمایندگی جدید دارید. در پنل اصلی، بخش «درخواست‌های نمایندگی» را بررسی کنید.',
     receipt: 'رسید کارت‌به‌کارت جدید برای بررسی دارید. پیش از تأیید، واریز را در حساب بانکی بررسی کنید.',
     welcome: 'به فروشگاه اشتراک خوش آمدید.',
     purchase: 'اشتراک شما آماده شد. لینک را در سفارش‌های من ببینید.',
@@ -128,10 +129,12 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
         }
         const { channel, data } = request;
         if (request.kind !== 'notice' || !Object.hasOwn(channels, channel) || typeof data?.id !== 'string') return reply(400);
+        const agent = data.id.startsWith('agent:');
+        if (agent && (channel !== 'primary' || !enablePrimaryMiniApp)) return reply(404);
         const claim = await call('notice-claim', channel, { id: data.id });
         if (!claim.ok) return reply(claim.status);
         const { obj } = await claim.json();
-        if (!Number.isSafeInteger(obj?.chatId) || !Object.hasOwn(noticeCopy, obj.kind)) return reply(502);
+        if (!Number.isSafeInteger(obj?.chatId) || !Object.hasOwn(noticeCopy, obj.kind) || agent !== (obj.kind === 'agent')) return reply(502);
         let outcome = 'review';
         try {
             if (await sendBot(channel, obj.chatId, noticeCopy[obj.kind], obj.kind)) outcome = 'sent';

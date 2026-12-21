@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Telegram\Gateway\AgentNotices;
 use Faoxima\Telegram\Gateway\Notices;
 use Faoxima\Telegram\Gateway\Protocol;
 
@@ -44,6 +45,9 @@ try {
     $pending = Notices::pending($pdo, $channel, $channels[$channel]['sellerId']);
     if (isset($channels[$channel]['registrationOwner']) || isset($channels[$channel]['cardOwner'])) {
         $pending = array_merge($pending, Notices::pendingReceipts($pdo, $channels[$channel]['sellerId']));
+    }
+    if (AgentNotices::enabled($channel, $peers[$peer])) {
+        $pending = array_merge($pending, AgentNotices::pending($pdo));
     }
     $results = ['pending' => count($pending), 'sent' => 0, 'review' => 0, 'unconfirmed' => 0];
     foreach ($pending as $id) {

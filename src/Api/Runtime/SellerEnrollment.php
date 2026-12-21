@@ -110,7 +110,7 @@ final class SellerEnrollment
     public static function transact(PDO $db, array $account, array $policy, string $action, array $data): array
     {
         if (isset($policy['agentScope']) && $action === 'seller-apply') {
-            \Faoxima\Admin\Agents\AgentRequests::ensureSchema($db);
+            MainAgentEnrollment::prepare($db);
         }
         for ($attempt = 1; ; $attempt++) {
             try {

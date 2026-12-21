@@ -8,6 +8,7 @@ use DomainException;
 use Faoxima\Admin\Agents\AgentRequests;
 use Faoxima\Wallet\Balance\ResellerCredit;
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Telegram\Gateway\AgentNotices;
 use PDO;
 
 /** Read the live main-bot role. Never turn a detachable Telegram link into permanent shop ownership. */
@@ -30,17 +31,23 @@ final class MainAgentEnrollment
             if ($apply) throw new DomainException();
             return ['state' => 'agent-link'];
         }
-        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data);
+        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope);
     }
 
     /** The Mini App handler supplies only the authenticated main account. */
     public static function miniApp(PDO $db, string $id, bool $apply, array $data): array
     {
-        if ($apply) AgentRequests::ensureSchema($db);
+        if ($apply) self::prepare($db);
         return Store::tx($db, static fn () => self::forUser($db, $id, 'miniapp/' . $id, $apply, $data));
     }
 
-    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data): array
+    public static function prepare(PDO $db): void
+    {
+        AgentRequests::ensureSchema($db);
+        AgentNotices::prepare($db);
+    }
+
+    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data, ?array $webScope = null): array
     {
         if (!preg_match('/^[1-9][0-9]{0,15}$/D', $id)) throw new DomainException();
         $read = $db->prepare('SELECT agent, expire, User_Status, Balance, username FROM user WHERE id=? FOR UPDATE');
@@ -74,6 +81,7 @@ final class MainAgentEnrollment
         $token = AgentRequests::submitInTransaction($db, $id, (string) $user['username'],
             trim($data['description'] ?? ''), 'storefront/' . $terms, $fee);
         if ($token === null) throw new DomainException();
+        AgentNotices::enqueue($db, $token, $webScope);
         return ['state' => 'agent-pending'];
     }
 }
