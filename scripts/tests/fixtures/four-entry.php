@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+use Faoxima\Admin\Agents\AgentRequests;
+use Faoxima\Api\Runtime\StorefrontAccounts;
+use Faoxima\Telegram\Gateway\AgentNotices;
+
+// Included only by the disposable primary checkout fixture. The Telegram relay is local.
+$pdo->exec("UPDATE setting SET statusagentrequest='onrequestagent',agentreqprice='50000'");
+$pdo->exec("UPDATE user SET Balance=50000,agent='f',step='home' WHERE id=420001");
+$pdo->exec("INSERT INTO shopSetting (Namevalue,value) VALUES ('web_password_21_primary','on')
+    ON DUPLICATE KEY UPDATE value='on'");
+$owner = bin2hex(random_bytes(16));
+$pass = bin2hex(random_bytes(16));
+$pdo->prepare("INSERT INTO storefront_account (id,login_key,password_hash) VALUES (UNHEX(?),'four_entry',?)")
+    ->execute([$owner, StorefrontAccounts::replacement($pass)]);
+$customer = StorefrontAccounts::customer($pdo, 21, $owner);
+$pdo->prepare("INSERT INTO checkout_identity_link VALUES (21,'primary','123',?,'420001',?)")->execute([$customer, time()]);
+$pdo->prepare("INSERT INTO storefront_auth_grant VALUES (UNHEX(?),21,'primary','123',?,'420001',UNHEX(?),NOW())")
+    ->execute([bin2hex(random_bytes(16)), $customer, $owner]);
+
+$scalar = static fn (string $sql) => $pdo->query($sql)->fetchColumn();
+$bot = static fn (string $text) => $edgeUpdate($makeUpdate($id, $text));
+$miniStatus = static fn () => $gatewayRequest('GET', $agentStatus, $buyerSession, 200)['obj'];
+$balance = static fn () => (int) $scalar('SELECT Balance FROM user WHERE id=420001');
+$openBot = static function () use ($bot, $scalar): void {
+    $bot('requestagent');
+    check($scalar('SELECT step FROM user WHERE id=420001') === 'getagentrequest', 'Bot did not open agent form');
+};
+$openBot();
+$before = count($messages());
+$bot('آزمایش درخواست از بات');
+check($balance() === 0 && $miniStatus()['state'] === 'agent-pending', 'Native debit or Mini App pending missing');
+$alerts = array_filter(array_slice($messages(), $before), static fn ($m) => str_contains($m['reply_markup'] ?? '', 'addagentrequest_'));
+check(array_map('intval', array_column($alerts, 'chat_id')) === [9100] && AgentNotices::pending($pdo) === [], 'Native admin audience');
+$token = static fn () => $scalar("SELECT token FROM agent_request_finance WHERE user_id='420001' AND outcome='waiting'");
+AgentRequests::decide($pdo, (string) $id, $token(), 'reject', 'web:fixture');
+check($balance() === 50000 && $miniStatus()['rejected'], 'Rejection did not restore the wallet');
+echo "Native webhook, independent admin relay and refund passed.\n";
+
+$openBot();
+$quote = $miniStatus();
+check($quote['fee'] === 50000, 'Different Mini App fee');
+$apply = ['actions' => 'agent_apply', 'terms' => $quote['terms'], 'fee' => '50000', 'description' => 'fixture'];
+// Hold the four actual HTTP submissions until all four listeners have arrived.
+file_put_contents("$lab/race.php", <<<'PHP'
+<?php
+require __DIR__ . '/prepend.php';
+if (($_GET['session'] ?? '') === 'seller-apply' || $_SERVER['SCRIPT_NAME'] === '/api/checkout-gateway.php') {
+    touch(__DIR__ . '/ready-' . getmypid());
+    $end = microtime(true) + 10;
+    while (count(glob(__DIR__ . '/ready-*')) < 4) {
+        if (microtime(true) > $end) throw new RuntimeException('Missing concurrent request');
+        usleep(1000);
+    }
+}
+PHP);
+$listeners = [];
+foreach (['web', 'pwa', 'mini', 'native'] as $name) {
+    $listeners[] = server($app, $name, ['-d', "auto_prepend_file=$lab/race.php", '-d', 'display_errors=0']);
+}
+$ports = array_map(static fn ($url) => parse_url($url, PHP_URL_PORT), array_slice($listeners, 0, 2));
+$process = proc_open(['node', __DIR__ . '/four-entry.cjs'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes, $lab);
+stream_set_timeout($pipes[1], 60);
+$exchange = static function (array $data, string $expected) use ($pipes): void {
+    fwrite($pipes[0], json_encode($data, JSON_THROW_ON_ERROR) . PHP_EOL);
+    check(trim((string) fgets($pipes[1])) === $expected, "Web/PWA failed at $expected");
+};
+try {
+    $exchange(['ports' => $ports, 'password' => $pass], 'ready');
+    $clients = [];
+    $multi = curl_multi_init();
+    $parallelGateway = static function (CurlHandle $client, string $path) use (&$clients, $multi, $listeners): void {
+        curl_setopt($client, CURLOPT_URL, $listeners[2 + count($clients)] . $path);
+        curl_multi_add_handle($multi, $client);
+        $clients[] = $client;
+    };
+    $gatewayRequest('POST', $apply, $buyerSession, 200);
+    $bot('آزمایش هم‌زمان');
+    $parallelGateway = null;
+    $before = count($messages());
+    fwrite($pipes[0], "1\n");
+    do {
+        check(curl_multi_exec($multi, $running) === CURLM_OK, 'Gateway transport failed');
+        if ($running) curl_multi_select($multi, 0.1);
+    } while ($running);
+    foreach ($clients as $client) {
+        check(curl_getinfo($client, CURLINFO_RESPONSE_CODE) === 200, 'Concurrent gateway request failed');
+        curl_multi_remove_handle($multi, $client);
+    }
+    check(count(glob("$lab/ready-*")) === 4, 'Expected four independent PHP processes');
+    check((json_decode(curl_multi_getcontent($clients[0]), true)['obj']['state'] ?? '') === 'agent-pending',
+        'Mini App submission did not return pending');
+    check(trim((string) fgets($pipes[1])) === 'pending', 'Pending not visible on both devices');
+    $gatewayRequest('POST', $apply, $buyerSession, 200);
+    check($balance() === 0 && $miniStatus()['state'] === 'agent-pending', 'Mini App retry');
+    $countBefore = count($messages());
+    $bot('requestagent');
+    check(count($messages()) > $countBefore && str_contains($last()['text'], 'درخواست ثبت شده'), 'Bot did not reflect pending status');
+    $decision = $token();
+    check(is_string($decision) && preg_match('/^[0-9a-f]{20}$/D', $decision) === 1, 'Expected one active request');
+    $queue = AgentNotices::pending($pdo);
+    $direct = array_filter(array_slice($messages(), $before), static fn ($m) => str_contains($m['reply_markup'] ?? '', 'addagentrequest_'));
+    $stored = $pdo->query("SELECT chat_id FROM agent_request_notice WHERE request_token='$decision'")->fetchAll(PDO::FETCH_COLUMN);
+    check(array_map('intval', [...array_column($direct, 'chat_id'), ...$stored]) === [9100]
+        && count($queue) === count($stored), 'Expected only one admin notice across both transports');
+    if ($queue) {
+        $claim = AgentNotices::claim($pdo, $queue[0]);
+        check($claim['chatId'] === 9100 && AgentNotices::claim($pdo, $queue[0]) === null, 'Unexpected or duplicate recipient');
+        check(AgentNotices::ack($pdo, $queue[0], $claim['claim'], 'sent'), 'Fixture acknowledgment failed');
+    }
+    echo $queue ? "Shared alert claimed once.\n" : "Native alert only.\n";
+    AgentRequests::decide($pdo, (string) $id, $decision, 'accept', 'web:fixture');
+    try {
+        AgentRequests::decide($pdo, (string) $id, $decision, 'accept', 'web:fixture');
+        throw new RuntimeException('Repeated decision accepted');
+    } catch (DomainException) {}
+    $exchange([], 'approved');
+    $finished = true;
+    $countBefore = count($messages());
+    $bot('requestagent');
+    check(count($messages()) > $countBefore && str_contains($last()['text'], 'نماینده هستید'), 'Bot did not reflect accepted role');
+    check($miniStatus() === ['state' => 'agent-member', 'level' => 'n', 'expired' => false], 'Mini App role');
+    check((int) $scalar("SELECT COUNT(*) FROM agent_request_finance WHERE user_id='420001'") === 2,
+        'Expected only the refunded trial and the accepted request');
+    check($balance() === 0 && (int) $scalar("SELECT COUNT(*) FROM Requestagent WHERE id=420001") === 1
+        && (int) $scalar("SELECT COUNT(*) FROM agent_request_finance WHERE user_id='420001' AND outcome='accept' AND paid_amount=50000") === 1
+        && (int) $scalar("SELECT COUNT(*) FROM wallet_ledger WHERE ref_table='Requestagent' AND ref_id='$decision' AND direction='debit' AND amount=50000") === 1,
+        'Expected one request, accepted role and single debit');
+    echo "Same account across native bot, Mini App gateway, web and installed PWA passed.\n";
+} finally {
+    fclose($pipes[0]);
+    fclose($pipes[1]);
+    if (empty($finished)) proc_terminate($process, 9);
+    $exitCode = proc_close($process);
+    if (!empty($finished)) check($exitCode === 0, 'Chromium process failed');
+}

@@ -160,11 +160,17 @@ PHP);
     putenv('FAOXIMA_STOREFRONT_WEB_ISSUER=primary-fixture');
     // PHP in the fixture sees TLS from the private ingress. The synthetic HTTPS origin is the browser's Origin header.
     putenv('FAOXIMA_STOREFRONT_WEB_ORIGIN=https://store-fixture.invalid');
+    $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
+    if ($fourEntry) {
+        putenv('YASB_MANUAL_SELLER=' . json_encode(['origin' => 'https://store-fixture.invalid',
+            'channel' => 'primary', 'seller' => 21, 'feeToman' => 0, 'wholesaleToman' => 54000, 'faoximaBotId' => '123']));
+    }
     $base = server($app, 'http', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
     $base = str_replace('127.0.0.1', 'localhost', $base);
     $browser = curl_init();
     $sessionCookie = null;
-    $request = static function (string $path, int $status, ?array $body = null, array $headers = [], ?CurlHandle $client = null) use (&$base, $browser, &$sessionCookie): array {
+    $parallelGateway = null;
+    $request = static function (string $path, int $status, ?array $body = null, array $headers = [], ?CurlHandle $client = null) use (&$base, $browser, &$sessionCookie, &$parallelGateway): array {
         if ($client === $browser && $sessionCookie !== null) {
             $headers[] = 'Cookie: ' . $sessionCookie;
         }
@@ -188,6 +194,10 @@ PHP);
         } else {
             curl_setopt($client, CURLOPT_POSTFIELDS, null);
         }
+        if ($parallelGateway !== null && $path === '/api/checkout-gateway.php') {
+            $parallelGateway($client, $path);
+            return [];
+        }
         $raw = curl_exec($client);
         $actual = curl_getinfo($client, CURLINFO_RESPONSE_CODE);
         check($actual === $status, "Expected $status from $path, got $actual " . curl_error($client));
@@ -206,7 +216,7 @@ PHP);
         $update = ++$updates;
         $from = ['id' => $customer, 'is_bot' => false, 'first_name' => 'Fixture', 'language_code' => 'fa'];
         $base = ['message_id' => 999, 'chat' => ['id' => $customer, 'type' => $type], 'date' => time()];
-        return (str_starts_with($input, 'ys:') || $input === 'acceptrule')
+        return (str_starts_with($input, 'ys:') || in_array($input, ['acceptrule', 'requestagent'], true))
             ? ['update_id' => $update, 'callback_query' => ['id' => (string) $update, 'from' => $from,
                 'message' => $base + ['text' => 'Fixture message'], 'chat_instance' => 'fixture', 'data' => $input]]
             : ['update_id' => $update, 'message' => $base + ['from' => $from, 'text' => $input]];
@@ -333,6 +343,10 @@ PHP);
         $gatewayRequest('POST', ['actions' => 'agent_apply', 'user_id' => (string) $id], $buyerSession, 400);
     }
 
+    if ($fourEntry) {
+        require __DIR__ . '/four-entry.php';
+        return;
+    }
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
     check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
     $sources = $pdo->query('SELECT source FROM checkout_funnel_entry WHERE tenant_id = 21 AND viewed_at IS NOT NULL ORDER BY source')

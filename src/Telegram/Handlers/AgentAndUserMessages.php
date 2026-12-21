@@ -100,11 +100,6 @@ final class AgentAndUserMessages
             \Faoxima\Telegram\Navigation\Steps::step("home", $from_id);
             break;
         case 'agent_start':
-            if ($user['Balance'] < $setting['agentreqprice']) {
-                $priceagent = number_format($setting['agentreqprice']);
-                sendmessage($from_id, sprintf($textbotlang['users']['agenttext']['insufficientbalanceagent'], $priceagent), $backuser, 'HTML');
-                return;
-            }
             $existingAgentRequest = \Faoxima\Core\Database\Db::select("Requestagent", "*", "id", $from_id, "select", ['cache' => false]);
             if ($existingAgentRequest) {
                 // فقط درخواستی که هنوز در حال بررسی (waiting) است مانع ثبت درخواست جدید می‌شود.
@@ -115,6 +110,12 @@ final class AgentAndUserMessages
             }
             if ($user['agent'] != "f") {
                 sendmessage($from_id, $textbotlang['users']['agenttext']['isagent'], null, 'html');
+                return;
+            }
+            // Only a new application needs funds. The existing fee may have used the entire balance.
+            if ($user['Balance'] < $setting['agentreqprice']) {
+                $priceagent = number_format($setting['agentreqprice']);
+                sendmessage($from_id, sprintf($textbotlang['users']['agenttext']['insufficientbalanceagent'], $priceagent), $backuser, 'HTML');
                 return;
             }
             if ($datain == "requestagent") {

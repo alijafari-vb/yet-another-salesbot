@@ -371,6 +371,22 @@ jobs:
           coverage: none
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
+      - name: Check one agent account across native bot, Mini App, web and installed PWA
+        env:
+          MYSQL_PWD: ci-local-password
+          YASB_FOUR_ENTRY: '1'
+          YASB_PRIMARY_FIXTURE_DB: yasb_primary_agent
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
+          export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_primary_agent CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          lab=$(mktemp -d "$RUNNER_TEMP/yasb-primary.XXXXXXXX")
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/app"
+          git archive HEAD | tar -xf - -C "$lab/app"
+          php scripts/tests/fixtures/primary-checkout.php "$lab/app"
       - run: node scripts/tests/miniapp-subscriptions.cjs
       - run: node scripts/tests/miniapp-identity.cjs
       - run: node scripts/tests/customer-identity-browser.cjs
