@@ -76,6 +76,14 @@ final class CheckoutInvoices
                 KEY card_inbox (tenant_id,state,submitted_at),
                 FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB",
+            ...TransferDestination::schema(),
+            'CREATE TABLE IF NOT EXISTS checkout_receipt_review (
+                receipt_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+                invoice_id BINARY(16) NOT NULL, photo_hash BINARY(32) NOT NULL,
+                submitted_at BIGINT UNSIGNED NOT NULL, decision VARBINARY(16) NOT NULL,
+                reviewed_by VARBINARY(64) NOT NULL, reviewed_at BIGINT UNSIGNED NOT NULL,
+                FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
+            ) ENGINE=InnoDB',
             CheckoutDelivery::leaseDdl(),
             CheckoutDeliveryIntent::schema(),
             ...OwnerQuote::schema(),
@@ -101,7 +109,7 @@ final class CheckoutInvoices
         ];
     }
 
-    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null): ?array
+    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null, bool $bindCard = false): ?array
     {
         // An owner preview cannot enter the retail payment flow.
         if (str_starts_with($customerId, 'owner:')) return null;
@@ -109,7 +117,7 @@ final class CheckoutInvoices
         // last credit. Retry only this rolled-back, database-only operation.
         for ($attempt = 1; ; ++$attempt) {
             try {
-                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel);
+                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard);
             } catch (PDOException $error) {
                 if (($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $pdo->inTransaction()) {
                     throw $error;
@@ -118,9 +126,9 @@ final class CheckoutInvoices
         }
     }
 
-    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel): ?array
+    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel, bool $bindCard): ?array
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel): ?array {
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard): ?array {
             // Serialize issuance on the draft before starting the invoice read snapshot.
             $draft = CheckoutDrafts::lockActive($pdo, $tenantId, $customerId, $draftId, $now);
             $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND d.id = ?');
@@ -135,6 +143,12 @@ final class CheckoutInvoices
                 return null;
             }
 
+            if (!$bindCard) {
+                // A temporary change of channel settings must never create a new legacy invoice.
+                $managed = $pdo->prepare('SELECT revision FROM checkout_card_policy WHERE tenant_id=? LIMIT 1 LOCK IN SHARE MODE');
+                $managed->execute([$tenantId]);
+                if ($managed->fetchColumn() !== false) throw new SellerPaymentUnavailable();
+            }
             $id = bin2hex(random_bytes(16));
             $pdo->prepare('INSERT INTO checkout_seller_invoice (id, draft_id, issued_at) VALUES (UNHEX(?), ?, ?)')
                 ->execute([$id, $draftId, $now]);
@@ -145,6 +159,7 @@ final class CheckoutInvoices
             $wholesale = $draft['wholesale_toman'];
             SellerCredit::reserve($pdo, $tenantId, $id, $wholesale === null ? null : (int) $wholesale, $now);
 
+            if ($bindCard) TransferDestination::bind($pdo, $tenantId, $id);
             if ($gatewayChannel !== null) {
                 Notices::invoice($pdo, $gatewayChannel, $tenantId, $customerId, $id, $operation === 'getextenduser', $now);
             }

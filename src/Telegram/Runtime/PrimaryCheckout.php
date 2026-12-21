@@ -16,6 +16,7 @@ final class PrimaryCheckout
         }
         $data = $update['callback_query']['data'] ?? null;
         return in_array($update['message']['text'] ?? null, ['/shop', '/services', '/storewallet'], true)
+            || str_starts_with((string) ($update['message']['text'] ?? ''), '/verifycard ')
             || TicketConversation::action($update) !== null
             || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
@@ -45,17 +46,21 @@ final class PrimaryCheckout
                 default => null,
             };
         }
+        $rotation = $callback === null
+            ? preg_match('/\A\/verifycard ([a-f0-9]{32})\z/', (string) ($message['text'] ?? ''), $match)
+            : preg_match('/\Ays:(cardyes|cardno):([a-f0-9]{32})\z/', (string) $data, $match);
         $action = CheckoutConversation::action($data);
         $challenge = StorefrontLinkPrompt::challenge($callback === null ? ($message['text'] ?? null) : null, $data);
         $ticket = TicketConversation::action($update);
-        if ($ticket === null && $action === null && $challenge === null) {
+        if (!$rotation && $ticket === null && $action === null && $challenge === null) {
             return false;
         }
         $updateId = $update['update_id'] ?? null;
         if (!is_int($updateId) || $updateId <= 0) {
             return false;
         }
-        $channel = CheckoutChannels::parse($config)[$name] ?? null;
+        $channels = CheckoutChannels::parse($config);
+        $channel = $channels[$name] ?? null;
         if (!isset($channel['botToken']) || !hash_equals($mainToken, $channel['botToken'])) {
             return false;
         }
@@ -72,7 +77,15 @@ final class PrimaryCheckout
                 // A missing storefront must not interrupt a native purchase.
             }
         }
-        if ($ticket !== null) {
+        if ($rotation) {
+            try {
+                [$text, $markup] = \Faoxima\Orders\Checkout\TransferDestination::respond($pdo, $channels, $customer,
+                    $callback ? $match[1] : 'preview', $callback ? $match[2] : $match[1]);
+            } catch (\DomainException) {
+                $text = 'درخواست معتبر نیست یا پایان یافته است. وضعیت کارت را در فروشگاه بررسی کنید.';
+                $markup = null;
+            }
+        } elseif ($ticket !== null) {
             [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
         } else {
             [$text, $buttons] = $challenge !== null

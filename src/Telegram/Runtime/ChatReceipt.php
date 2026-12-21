@@ -24,14 +24,14 @@ final class ChatReceipt
             $buyer = (string) $data['chatId'];
             $invoice = $data['invoice'];
             $order = CheckoutInvoices::find($db, $shop, $buyer, $invoice);
-            if (!$order || $order['state'] !== 'awaiting_payment' || $order['expired_at'] !== null
-                || (int) $order['expires_at'] <= time() || !SellerTransfer::card($db, $shop)
+            if (!$order || $order['state'] !== 'awaiting_payment'
+                || !\Faoxima\Orders\Checkout\TransferDestination::forInvoice($db, $shop, $invoice)
                 || !in_array(SellerTransfer::status($db, $shop, $invoice), [null, 'rejected'], true)) return false;
             if (!$upload) return true;
             $claim = $db->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id,update_id,received_at) VALUES (?,?,?)');
             $claim->execute([...$key, time()]);
             if ($claim->rowCount() !== 1) return false;
-            SellerTransfer::upload($db, $shop, $buyer, null, $invoice, $data['photo']);
+            SellerTransfer::upload($db, $shop, $buyer, null, $invoice, $data['photo'], true);
             return true;
         });
     }

@@ -476,6 +476,19 @@ PHP);
     };
     $webBuy = $webIssue(['requestReference' => 'web-buy', 'offer' => 'standard'], 89000);
     usleep(1050000);
+    if ($upgrade === null) {
+        $issued = $pdo->prepare('SELECT issued_at FROM checkout_seller_invoice WHERE id=UNHEX(?)');
+        $issued->execute([$webBuy]);
+        $second = (int) $issued->fetchColumn();
+        foreach (['boundary' => [89000,$second,'ambiguous_amount'], 'short' => [88999,$second+1,'no_matching_invoice']] as $key => [$value,$observed,$reason]) {
+            $event = ['id' => $key, 'amount' => $value, 'unit' => 'toman', 'test' => false, 'is_deposit' => true,
+                'sender' => 'Fixture bank', 'body' => "Synthetic hold $key", 'received_at_ms' => $observed * 1000];
+            $hold = static fn () => $request('/payment/forapp.php?account=primary', 200, $event,
+                ['X-API-Key: ' . $forappKey, 'Idempotency-Key: ' . $key])['payment'];
+            check($hold() === ['status'=>'review','reason'=>$reason] && $hold()['status'] === 'review', 'Uncertain deposit credited');
+        }
+        echo "Primary overlap in issue second and short deposit remained in review on replay.\n";
+    }
     $collision = $request('/payment/forapp.php?account=primary', 200, ['id' => 'collision', 'amount' => 89000,
         'unit' => 'toman', 'test' => false, 'is_deposit' => true, 'sender' => 'Fixture bank', 'body' => 'Synthetic ambiguous receipt',
         'received_at_ms' => (int) (microtime(true) * 1000)], ['X-API-Key: ' . $forappKey, 'Idempotency-Key: collision']);

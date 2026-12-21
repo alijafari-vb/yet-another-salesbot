@@ -236,12 +236,23 @@ final class CheckoutConversation
         $rows = [self::button('به‌روزرسانی وضعیت', 'o', $id), self::orderListButton()];
         if ($status === 'awaiting_payment' && ($order['expired_at'] !== null || (int) $order['expires_at'] <= $now)) {
             $text .= "\n" . 'مهلت پرداخت پایان یافته است.';
+            if (CheckoutChannels::directSupport($channel)) {
+                $receipt = \Faoxima\Orders\Checkout\SellerTransfer::status($pdo, $seller, $id);
+                $text .= "\nدوباره واریز نکنید. ";
+                if ($receipt === 'pending') {
+                    $text .= 'در حال بررسی واریز هستیم.';
+                } elseif (!empty($channel['chatReceipts'])) {
+                    $text .= 'اگر قبلاً پرداخت کرده‌اید، عکس رسید را در پاسخ به همین پیام بفرستید.';
+                } else {
+                    $text .= 'واریز قبلی را از همین سفارش در فروشگاه پیگیری کنید.';
+                }
+            }
         } elseif ($status === 'awaiting_payment') {
             $text .= "\n" . 'در انتظار پرداخت';
             if (($channel['customerWallet'] ?? false) === true) {
                 array_unshift($rows, self::button('بررسی پرداخت از کیف پول', 'x', $id));
             }
-            $instructions = \Faoxima\Orders\Checkout\SellerTransfer::instructions($pdo, $channel, $destination);
+            $instructions = \Faoxima\Orders\Checkout\SellerTransfer::instructions($pdo, $channel, $destination, invoice: $id);
             if ($instructions !== null) {
                 $receipt = !empty($channel['manualCardOnly'])
                     ? \Faoxima\Orders\Checkout\SellerTransfer::status($pdo, $seller, $id) : null;

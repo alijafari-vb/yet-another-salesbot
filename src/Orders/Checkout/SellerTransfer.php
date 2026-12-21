@@ -31,8 +31,7 @@ final class SellerTransfer
         return $query->fetchColumn() ?: null;
     }
 
-    /** Initial activation only. Never silently redirect payments on outstanding invoices. */
-    public static function register(PDO $db, int $shop, string $owner, string $card, ?string $holder = null): void
+    public static function validate(string $card, ?string $holder): ?string
     {
         if (!preg_match('/\A[0-9]{16}\z/', $card) || strlen(count_chars($card, 3)) < 2) throw new DomainException();
         if ($holder !== null) {
@@ -47,6 +46,13 @@ final class SellerTransfer
             $sum += $value > 9 ? $value - 9 : $value;
         }
         if ($sum % 10 !== 0) throw new DomainException();
+        return $holder;
+    }
+
+    /** Initial activation only. Changes require primary-bot confirmation. */
+    public static function register(PDO $db, int $shop, string $owner, string $card, ?string $holder = null): void
+    {
+        $holder = self::validate($card, $holder);
         $work = static function () use ($db, $shop, $owner, $card, $holder): void {
             $member = SellerMembership::tenant($db, $shop, true);
             if ($member && $member['status'] !== 'active') throw new DomainException();
@@ -65,12 +71,22 @@ final class SellerTransfer
         else Store::tx($db, $work);
     }
 
-    public static function instructions(PDO $db, array $channel, ?string &$card = null, ?string &$holder = null): ?string
+    public static function instructions(PDO $db, array $channel, ?string &$card = null, ?string &$holder = null, ?string $invoice = null): ?string
     {
         if (empty($channel['manualCardOnly'])) return $channel['paymentInstructions'] ?? null;
-        $card = self::card($db, $channel['sellerId']);
-        $holder = $card && CheckoutChannels::directSupport($channel) ? self::holder($db, $channel['sellerId']) : null;
-        return "فقط کارت‌به‌کارت با تأیید دستی نماینده\n"
+        if (CheckoutChannels::directSupport($channel)) {
+            $pair = $invoice ? TransferDestination::forInvoice($db, $channel['sellerId'], $invoice) : null;
+            $card = $pair['destination'] ?? null;
+            $holder = $pair['holder'] ?? null;
+        } else {
+            // Do not downgrade a versioned store to the unversioned card path on configuration drift.
+            $legacy = $db->prepare('SELECT c.destination FROM checkout_transfer_card c
+                WHERE c.tenant_id=? AND NOT EXISTS (SELECT 1 FROM checkout_card_policy p WHERE p.tenant_id=c.tenant_id)');
+            $legacy->execute([$channel['sellerId']]);
+            $card = $legacy->fetchColumn() ?: null;
+            $holder = null;
+        }
+        return "کارت‌به‌کارت (تأیید دستی)\n"
             . ($card ? "شماره کارت نماینده\n" . $card
                     . ($holder ? "\nبه نام " . $holder . "\nنام را در برنامه بانک تطبیق دهید." : '')
                     . "\nپس از واریز، عکس رسید را در همین سفارش بفرستید. دوباره پرداخت نکنید."
@@ -85,19 +101,21 @@ final class SellerTransfer
     }
 
     /** The original buyer is resolved through the same account linkage as invoice details. */
-    public static function upload(PDO $db, int $shop, string $customer, ?string $linked, string $invoice, string $encoded): void
+    public static function upload(PDO $db, int $shop, string $customer, ?string $linked, string $invoice, string $encoded, bool $reviewLate = false): void
     {
         $bytes = base64_decode($encoded, true);
         $image = $bytes && strlen($bytes) <= 1048576 ? @getimagesizefromstring($bytes) : false;
         if (!$image || !in_array($image[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)
             || $image[0] * $image[1] > 12000000 || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) throw new DomainException();
-        $work = static function () use ($db, $shop, $customer, $linked, $invoice, $bytes): void {
-            $q = $db->prepare("SELECT i.id FROM checkout_seller_invoice i JOIN checkout_draft d ON d.id=i.draft_id
+        $work = static function () use ($db, $shop, $customer, $linked, $invoice, $bytes, $reviewLate): void {
+            $q = $db->prepare("SELECT i.id,d.expired_at,d.expires_at FROM checkout_seller_invoice i JOIN checkout_draft d ON d.id=i.draft_id
                 JOIN checkout_seller_delivery s ON s.invoice_id=i.id
-                WHERE i.id=UNHEX(?) AND d.tenant_id=? AND d.customer_id IN (?,?) AND d.expired_at IS NULL
-                AND d.expires_at>? AND s.state='awaiting_payment' FOR UPDATE");
-            $q->execute([$invoice, $shop, $customer, $linked, time()]);
-            if (!$q->fetchColumn() || !self::card($db, $shop)) throw new DomainException();
+                WHERE i.id=UNHEX(?) AND d.tenant_id=? AND d.customer_id IN (?,?) AND s.state='awaiting_payment' FOR UPDATE");
+            $q->execute([$invoice, $shop, $customer, $linked]);
+            $order = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$order || !self::card($db, $shop)) throw new DomainException();
+            if (($order['expired_at'] !== null || $order['expires_at'] <= time())
+                && (!$reviewLate || !TransferDestination::forInvoice($db, $shop, $invoice))) throw new DomainException();
             $existing = $db->prepare('SELECT state,photo_hash FROM checkout_card_receipt WHERE invoice_id=UNHEX(?) FOR UPDATE');
             $existing->execute([$invoice]);
             $previous = $existing->fetch(PDO::FETCH_ASSOC);
@@ -117,9 +135,9 @@ final class SellerTransfer
         else Store::tx($db, $work);
     }
 
-    public static function owner(PDO $db, int $shop, string $actor, string $action, array $data): array
+    public static function owner(PDO $db, int $shop, string $actor, string $action, array $data, bool $named = false): array
     {
-        $work = static function () use ($db, $shop, $actor, $action, $data): array {
+        $work = static function () use ($db, $shop, $actor, $action, $data, $named): array {
             $member = SellerMembership::tenant($db, $shop, true);
             if ($member && $member['status'] !== 'active') throw new DomainException();
             if ($action === 'inbox') {
@@ -127,20 +145,27 @@ final class SellerTransfer
                     d.final_price AS amount, d.expires_at AS expires,
                     (d.expired_at IS NOT NULL OR d.expires_at <= ?) AS is_expired FROM checkout_card_receipt r
                     JOIN checkout_seller_invoice i ON i.id=r.invoice_id JOIN checkout_draft d ON d.id=i.draft_id
-                    WHERE r.tenant_id=? AND r.state='pending' ORDER BY is_expired, d.expires_at, r.submitted_at, r.receipt_id LIMIT 30");
+                    WHERE r.tenant_id=? AND r.state='pending' ORDER BY r.submitted_at, r.receipt_id LIMIT 30");
                 $q->execute([time(), $shop]);
-                return ['items' => $q->fetchAll(PDO::FETCH_ASSOC), 'last4' => substr(self::card($db, $shop) ?? '', -4)];
+                $items = $q->fetchAll(PDO::FETCH_ASSOC);
+                $pair = $db->prepare('SELECT RIGHT(c.destination,4) AS last4,h.holder FROM checkout_transfer_card c
+                    LEFT JOIN checkout_transfer_holder h ON h.tenant_id=c.tenant_id WHERE c.tenant_id=?');
+                $pair->execute([$shop]);
+                $row = $pair->fetch(PDO::FETCH_ASSOC);
+                return ['items' => $items, 'last4' => $row['last4'] ?? ''] + ($named ? ['holder' => $row['holder'] ?? null] : []);
             }
             $id = $data['receipt'] ?? null;
             if (!is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/', $id)) throw new DomainException();
             if ($action === 'photo') {
-                $q = $db->prepare("SELECT r.photo, d.expires_at, d.expired_at FROM checkout_card_receipt r
+                $q = $db->prepare("SELECT r.photo, d.expires_at, d.expired_at, LOWER(HEX(i.id)) AS invoice FROM checkout_card_receipt r
                     JOIN checkout_seller_invoice i ON i.id=r.invoice_id JOIN checkout_draft d ON d.id=i.draft_id
                     WHERE r.tenant_id=? AND r.receipt_id=UNHEX(?) AND r.state='pending'");
                 $q->execute([$shop, $id]);
                 $row = $q->fetch(PDO::FETCH_ASSOC);
                 if (empty($row['photo'])) throw new DomainException();
-                return ['photo' => base64_encode($row['photo']), 'type' => getimagesizefromstring($row['photo'])['mime'],
+                $destination = $named ? TransferDestination::forInvoice($db, $shop, $row['invoice']) : null;
+                return ($destination ? ['destinationLast4' => substr($destination['destination'], -4)] : [])
+                    + ['photo' => base64_encode($row['photo']), 'type' => getimagesizefromstring($row['photo'])['mime'],
                     'expired' => $row['expired_at'] !== null || (int) $row['expires_at'] <= time()];
             }
             $q = $db->prepare('SELECT LOWER(HEX(i.id)) AS invoice,r.state FROM checkout_card_receipt r
@@ -160,6 +185,13 @@ final class SellerTransfer
                 if (in_array($result, ['not_found', 'conflict'], true)) throw new DomainException();
                 $state = 'approved';
             } else throw new DomainException();
+            if ($row['state'] === 'pending') {
+                $db->prepare('INSERT INTO checkout_receipt_review
+                    (receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,decision,reviewed_by,reviewed_at)
+                    SELECT receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,?,?,?
+                    FROM checkout_card_receipt WHERE tenant_id=? AND receipt_id=UNHEX(?)')
+                    ->execute([$state,$actor,time(),$shop,$id]);
+            }
             $db->prepare("UPDATE checkout_card_receipt SET state=?, reviewed_by=?, reviewed_at=?,photo=NULL
                 WHERE receipt_id=UNHEX(?) AND state='pending'")->execute([$state, $actor, time(), $id]);
             return ['status' => $state];

@@ -231,3 +231,35 @@
 .seller-store .receipt-picker { position: relative; display: grid; place-items: center; min-height: 48px; border: 1px dashed currentColor; border-radius: 12px; }
 .receipt-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .receipt-picker:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
+
+.seller-store .receipt-note, .seller-store .card-change form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+}
+.seller-store .receipt-note, .seller-store .card-change {
+    padding: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.seller-store .receipt-note { text-align: center; }
+.seller-store .receipt-note > .ico {
+    justify-self: center;
+    width: 48px;
+    height: 48px;
+    padding: 12px;
+    border-radius: 16px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+}
+[data-theme=dark] .seller-store .receipt-note > .ico { color: var(--accent-bright); }
+.seller-store .card-change summary { cursor: pointer; font-weight: 700; }
+.seller-store .card-change[open] summary { margin-bottom: 12px; }
+.seller-store :is(.receipt-note, .card-change) .btn { border-radius: 14px; white-space: normal; }
+.seller-store .card-change summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.seller-store .card-change p { margin-block: 0 8px; }
+.seller-store .card-change .btn { width: 100%; }
+.seller-store :is(.card-change, .receipt-note) :is(input, button) { scroll-margin-block-end: 112px; }

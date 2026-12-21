@@ -56,6 +56,11 @@ final class PaymentExpirer
         } catch (Throwable $error) {
             error_log('[payment_expire] checkout draft expiry failed: ' . get_class($error));
         }
+        try {
+            \Faoxima\Orders\Checkout\TransferDestination::purge($this->pdo);
+        } catch (Throwable $error) {
+            error_log('[payment_expire] destination request expiry failed: ' . get_class($error));
+        }
         $rows = $this->selectExpirable();
         if ($rows === null) {
             return;

@@ -163,13 +163,21 @@ final class CheckoutDraft
                         if (count($data) !== 2 || !is_string($data['invoice'] ?? null)
                             || !is_string($data['photo'] ?? null)) Response::badRequest();
                         SellerTransfer::upload($db, $sellerId, $customerId,
-                            self::linkedCustomer($db, $name, $channel, $customerId), $data['invoice'], $data['photo']);
+                            self::linkedCustomer($db, $name, $channel, $customerId), $data['invoice'], $data['photo'], CheckoutChannels::directSupport($channel));
                         Response::ok(['status' => 'pending']);
                         return;
                     }
                     $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
                     if ($webCustomer !== null || !is_int($owner) || (string) $owner !== $customerId) Response::forbidden();
                     $data = self::decodePayload($gatewayBody ?? self::readPostBody());
+                    if ($action === 'rotate') {
+                        if (count($data) !== 2 || !is_string($data['card'] ?? null) || !is_string($data['holder'] ?? null)) {
+                            Response::badRequest();
+                        }
+                        Response::ok(\Faoxima\Orders\Checkout\TransferDestination::request(
+                            $db, $name, $channel, $owner, $data['card'], $data['holder']));
+                        return;
+                    }
                     if ($action === 'register') {
                         if (!is_string($data['card'] ?? null)) Response::badRequest();
                         $named = CheckoutChannels::directSupport($channel);
@@ -178,10 +186,8 @@ final class CheckoutDraft
                         Response::ok(['registered' => true]);
                         return;
                     }
-                    $result = SellerTransfer::owner($db, $sellerId, 'tg/' . $owner, $action, $data);
-                    if ($action === 'inbox' && CheckoutChannels::directSupport($channel)) {
-                        $result['holder'] = SellerTransfer::holder($db, $sellerId);
-                    }
+                    $result = SellerTransfer::owner($db, $sellerId, 'tg/' . $owner, $action, $data,
+                        CheckoutChannels::directSupport($channel));
                     Response::ok($result);
                 } catch (\DomainException) {
                     Response::fail(409, 'Review transfer details');
@@ -512,13 +518,20 @@ final class CheckoutDraft
             Response::notFound();
         }
         $body = self::invoiceSummary($invoice, time());
+        if ($body['status'] === 'expired' && CheckoutChannels::directSupport($channel)
+            && \Faoxima\Orders\Checkout\TransferDestination::forInvoice($db, $channel['sellerId'], $invoice['invoice_id'])) {
+            $receipt = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
+            $body += ['paymentMethod' => 'manual_card', 'receiptState' => $receipt, 'paymentBlocked' => true,
+                'allowLateReceipt' => in_array($receipt, [null, 'rejected'], true),
+                'paymentInstructions' => 'مهلت پرداخت پایان یافته است. فقط واریز قبلی را پیگیری کنید. دوباره واریز نکنید.'];
+        }
         $payment = $body['status'] === 'awaiting_payment'
-            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card, $holder) : null;
+            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card, $holder, $invoice['invoice_id']) : null;
         if ($body['status'] === 'awaiting_payment' && $payment !== null) {
             if (!empty($channel['manualCardOnly'])) {
                 $body['paymentMethod'] = 'manual_card';
                 $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
-                if (CheckoutChannels::directSupport($channel) && ($body['receiptState'] !== null
+                if (CheckoutChannels::directSupport($channel) && (!$card || $body['receiptState'] !== null
                     || !SellerCheckoutReadiness::payable($db, $channel['sellerId'], $invoice))) {
                     $card = null;
                     $body['paymentBlocked'] = true;

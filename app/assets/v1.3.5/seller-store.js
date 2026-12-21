@@ -461,12 +461,14 @@ async function transferInbox() {
     }
     const { items, last4, holder } = supportOnly ? {} : await transferRequest('inbox');
     const named = !web && holder !== undefined;
-    const registration = `<form data-transfer="register">
-                <p>کارت دریافت وجه را یک بار ثبت کنید. ${named ? 'شماره و نام روی فاکتور نمایش داده می‌شوند. پیش از ثبت، هر دو را بررسی کنید.' : 'شماره کارت روی فاکتور مشتری نمایش داده می‌شود.'}</p>
-                <label>${last4 ? "همان شماره کارت ثبت‌شده" : "شماره کارت"}<input class="seller-link" dir="ltr" name="card" inputmode="numeric" maxlength="19" required></label>
+    const rotate = named && last4 && holder;
+    const registration = `<form data-transfer="${rotate ? 'rotate' : 'register'}">
+                ${rotate ? '<p>تغییر کارت فقط پس از تأیید شما در بات اصلی انجام می‌شود. سفارش‌های قبلی با همان کارت قبلی پیگیری می‌شوند.</p>' : `<p>کارت دریافت وجه را یک بار ثبت کنید. ${named ? 'شماره و نام روی فاکتور نمایش داده می‌شوند. پیش از ثبت، هر دو را بررسی کنید.' : 'شماره کارت روی فاکتور مشتری نمایش داده می‌شود.'}</p>`}
+                <label>${rotate ? 'شماره کارت جدید' : last4 ? 'همان شماره کارت ثبت‌شده' : 'شماره کارت'}<input class="seller-link" dir="ltr" autocomplete="off" name="card" inputmode="numeric" maxlength="19" required></label>
                 ${named ? '<label>نام صاحب کارت<input class="seller-link" name="holder" minlength="2" maxlength="80" autocomplete="off" required></label>' : ''}
                 ${web ? '<label>رمز حساب فروشگاه<input class="seller-link" type="password" name="password" autocomplete="current-password" required></label>' : ''}
-                <button class="btn btn-primary" type="submit">${last4 ? 'ثبت نام صاحب کارت' : 'ثبت کارت'}</button>
+                ${rotate ? '<p role="alert" hidden></p>' : ''}
+                <button class="btn btn-primary" type="submit">${rotate ? 'درخواست احراز مجدد' : last4 ? 'ثبت نام صاحب کارت' : 'ثبت کارت'}</button>
             </form>`;
     if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
@@ -483,6 +485,7 @@ async function transferInbox() {
         ${supportOnly ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
             : last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
             ${holder ? `<p>به نام <bdi>${escapeHtml(holder)}</bdi></p>` : named ? `<details><summary>تکمیل نام صاحب کارت</summary>${registration}</details>` : ''}
+            ${rotate ? `<details class="card-change"><summary>تغییر کارت دریافت وجه</summary>${registration}</details>` : ''}
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
                 data-price="${item.amount}" data-order="${item.invoice}">${Number(item.is_expired) ? 'منقضی · ' : ''}${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
                 : '<p>رسیدی در انتظار بررسی نیست.</p>'}
@@ -497,6 +500,7 @@ async function reviewPhoto({ receipt, price, order }) {
     content.innerHTML = `<article class="card auth-card"><div class="card-body">
         <h2>بررسی واریز · ${fmtPrice(price)}</h2>
         <bdi class="seller-payment">${escapeHtml(order)}</bdi>
+        ${file.destinationLast4 ? `<p>کارت همین سفارش با پایان <bdi>${escapeHtml(file.destinationLast4)}</bdi></p>` : ''}
         <img class="transfer-photo" alt="عکس رسید مشتری">
         ${file.expired ? `<p role="alert">مهلت سفارش گذشته است. اگر واریز انجام شده، پیش از هر اقدامی با مشتری تسویه کنید. امکان تأیید این سفارش وجود ندارد.</p>
             <details><summary>رد رسید منقضی</summary><button type="button" class="btn btn-ghost" data-reject="${receipt}" data-expired>بررسی کردم، واریزی ثبت نشده است</button></details>`
@@ -555,9 +559,32 @@ shell.addEventListener('submit', async event => {
             signal(directSupport ? 'آیدی پشتیبانی ذخیره شد.' : 'آیدی پشتیبانی حذف شد.');
         } else if (action === 'upload') {
             const invoice = form.dataset.id;
-            const photo = await prepareReceipt(data.photo);
+            let photo;
+            try {
+                photo = await prepareReceipt(data.photo);
+            } catch {
+                const error = form.querySelector('[role=alert]');
+                error.hidden = false;
+                error.textContent = 'عکس باز نشد. یک تصویر واضح تا ۱۲ مگابایت انتخاب کنید.';
+                form.elements.photo.focus();
+                return;
+            }
+            // Once an upload starts, never leave the old payment controls visible.
+            form.innerHTML = '<p role="status">در حال ارسال رسید…</p>';
             await request({ card: 'upload' }, { invoice, photo });
             invoiceDetails(await request({ invoiceId: invoice }));
+            focusHeading();
+        } else if (action === 'rotate') {
+            const card = latinDigits(data.card).replace(/[ -]/g, '');
+            const { command } = await transferRequest('rotate', { card, holder: data.holder.trim() });
+            if (typeof command !== 'string' || !/^\/verifycard [0-9a-f]{32}$/.test(command)) throw new Error('Invalid command');
+            form.reset();
+            form.parentElement.innerHTML = `<summary>تأیید تغییر کارت</summary>
+                <p>کارت هنوز تغییر نکرده است. تا ۵ دقیقه این دستور را فقط در گفت‌وگوی خصوصی بات اصلی بفرستید و پس از بررسی مشخصات، تغییر را تأیید کنید.</p>
+                <label>دستور یک‌بارمصرف<input class="seller-link" id="verify-card" dir="ltr" readonly autocomplete="off" value="${escapeHtml(command)}"></label>
+                <button class="btn btn-primary" type="button" data-copy-link="verify-card">کپی دستور</button>
+                <p class="muted">پس از تأیید، وضعیت کارت را در همین صفحه به‌روز کنید.</p>`;
+            content.querySelector('#verify-card').focus();
         } else {
             if (action === 'approve') {
                 data.receipt = form.dataset.id;
@@ -574,12 +601,26 @@ shell.addEventListener('submit', async event => {
             signal(error.status === 409 ? 'فقط نام کاربری تلگرام را وارد کنید.' : 'وضعیت ذخیره آیدی را با بارگذاری دوباره بررسی کنید.');
             return;
         }
+        if (action === 'upload') {
+            form.outerHTML = receiptNotice('وضعیت ارسال رسید مشخص نیست', 'دوباره واریز نکنید. ابتدا وضعیت همین سفارش را بررسی کنید.');
+            const status = content.querySelector('[data-invoice-id] [role=status]');
+            status?.focus();
+            return;
+        }
+        if (action === 'rotate') {
+            form.reset();
+            const hint = form.querySelector('[role=alert]');
+            hint.hidden = false;
+            hint.textContent = error.status === 409 ? 'شماره کارت جدید و نام صاحب کارت را بررسی کنید.'
+                : 'پاسخ درخواست دریافت نشد. وضعیت کارت را به‌روز کنید.';
+            form.elements.card.focus();
+            return;
+        }
         if (action === 'register' && error.status === 409) {
             signal('شماره کارت و اطلاعات صاحب حساب را بررسی کنید. تغییر اطلاعات ثبت‌شده امکان‌پذیر نیست.');
             return;
         }
         signal(error.status === 409 ? 'ثبت نشد. اطلاعات، وضعیت رسید و مهلت سفارش را بررسی کنید.'
-            : action === 'upload' ? 'ارسال را بررسی کنید. یک عکس واضح تا ۱۲ مگابایت انتخاب کنید و وضعیت سفارش را تازه کنید.'
             : 'وضعیت را دوباره بررسی کنید. برای تکرار از همان اطلاعات استفاده کنید.');
     } finally {
         lock(false);
@@ -837,23 +878,41 @@ function refundLabel(refund) {
     return refund.status === 'full' ? 'بازپرداخت کامل' : 'بازپرداخت جزئی';
 }
 
+function receiptNotice(title, message) {
+    return `<div class="seller-payment receipt-note" role="status" tabindex="-1">
+        ${icon('clock')}<strong>${title}</strong><p>${message}</p></div>`;
+}
+
 function paymentDetails(invoice) {
-    if (!invoice.paymentInstructions) return '';
     if (invoice.paymentMethod === 'manual_card') {
-        if (invoice.receiptState === 'pending') return '<p class="seller-payment">رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.</p>';
-        if (gatewayCards === false) return '<p class="seller-payment">ارسال رسید از این مسیر فعال نیست. واریز نکنید و با نماینده تماس بگیرید.</p>';
-        if (!invoice.transferCard && !invoice.paymentBlocked) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
-        return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
-            ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
-            : invoice.paymentBlocked ? '<p>واریز نکنید. اگر قبلاً پرداخت کرده‌اید، رسید را در همین سفارش بفرستید.</p>'
-            : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>
+        const late = invoice.status === 'expired';
+        const rejected = invoice.receiptState === 'rejected';
+        if (invoice.receiptState && !rejected) {
+            return receiptNotice('در حال بررسی واریز هستیم', 'رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.');
+        }
+        if (late && invoice.allowLateReceipt !== true) {
+            return receiptNotice('مهلت پرداخت تمام شد', 'دوباره واریز نکنید. اگر پرداخت کرده‌اید با شمارهٔ همین سفارش پیگیری کنید.');
+        }
+        if (!late && invoice.status !== 'awaiting_payment') return '';
+        if (gatewayCards === false) return receiptNotice('ارسال رسید از این مسیر فعال نیست', 'واریز نکنید و با نماینده تماس بگیرید.');
+        const blocked = late || rejected || invoice.paymentBlocked;
+        if (!blocked && !invoice.transferCard) return receiptNotice('کارت ثبت نشده است', 'واریز نکنید و با نماینده تماس بگیرید.');
+        const title = rejected ? 'اصلاح رسید' : late ? 'پیگیری واریز قبلی' : 'کارت‌به‌کارت (تأیید دستی)';
+        const message = rejected ? 'رسید رد شد. دوباره واریز نکنید. عکس واضح‌تری از همان واریز بفرستید.'
+            : late ? 'مهلت پرداخت تمام شد. دوباره واریز نکنید. اگر قبلاً پرداخت کرده‌اید، عکس رسید همان واریز را برای بررسی بفرستید.'
+            : 'واریز نکنید. اگر قبلاً پرداخت کرده‌اید، رسید را در همین سفارش بفرستید.';
+        return `<form class="seller-payment receipt-note" data-transfer="upload" data-id="${escapeHtml(invoice.invoiceId)}">
+            ${blocked ? icon('alert') : ''}<strong>${title}</strong>
+            ${blocked ? `<p>${message}</p>` : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>
             ${invoice.transferHolder ? `<p>به نام <bdi>${escapeHtml(invoice.transferHolder)}</bdi></p>
             <p>نام را پیش از واریز در برنامه بانک تطبیق دهید.</p>` : ''}
             ${invoice.transferAmountToman ? `<button type="button" class="btn btn-ghost" data-transfer-copy="${escapeHtml(invoice.transferCard)}">کپی شماره کارت</button>
             <button type="button" class="btn btn-ghost" data-transfer-copy="${escapeHtml(invoice.transferAmountToman)}">کپی مبلغ به تومان</button>` : ''}`}
             <label class="receipt-picker"><span>انتخاب عکس رسید</span><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" aria-label="عکس رسید" required></label>
+            <p role="alert" hidden></p>
             <button class="btn btn-primary" type="submit">ارسال رسید</button></form>`;
     }
+    if (!invoice.paymentInstructions) return '';
     const instructions = `<p class="seller-payment">${escapeHtml(invoice.paymentInstructions)}</p>`;
     return `<details class="seller-transfer">
         <summary class="btn btn-primary">واریز بانکی</summary>
@@ -868,7 +927,9 @@ function invoiceDetails(invoice, created = false) {
     const url = invoice.subscriptionUrl;
     const link = typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null;
     const renewal = invoice.renewalOffer;
-    const status = invoice.renewalOf && invoice.status === 'delivered' ? 'تمدید انجام شد' : statusLabels[invoice.status];
+    const status = invoice.receiptState === 'pending' ? 'رسید دریافت شد'
+        : invoice.receiptState === 'rejected' ? 'رسید نیاز به بررسی دارد'
+        : invoice.renewalOf && invoice.status === 'delivered' ? 'تمدید انجام شد' : statusLabels[invoice.status];
     content.innerHTML = `<article class="card seller-order" data-invoice-id="${escapeHtml(invoice.invoiceId)}">
         <div class="card-body">
             <h2>${created ? 'سفارش ثبت شد' : 'جزئیات سفارش'}</h2>
@@ -1359,10 +1420,10 @@ shell.addEventListener('click', async event => {
             input.select();
             try {
                 await navigator.clipboard.writeText(input.value);
-                signal(copyLink === 'order-number' ? 'شماره سفارش کپی شد.' : copyLink.startsWith('invite-') ? 'کد دریافت کپی شد.' : 'لینک اشتراک کپی شد.');
+                signal(copyLink === 'verify-card' ? 'دستور کپی شد.' : copyLink === 'order-number' ? 'شماره سفارش کپی شد.' : copyLink.startsWith('invite-') ? 'کد دریافت کپی شد.' : 'لینک اشتراک کپی شد.');
             } catch (_) {
                 input.focus();
-                signal(copyLink === 'order-number' ? 'شماره سفارش را کپی کنید.' : 'لینک انتخاب شد. آن را کپی کنید.');
+                signal(copyLink === 'verify-card' ? 'دستور را دستی کپی کنید.' : copyLink === 'order-number' ? 'شماره سفارش را کپی کنید.' : 'لینک انتخاب شد. آن را کپی کنید.');
             }
         }
         focus = copyLink === undefined && !button.dataset.transferCopy && !file;

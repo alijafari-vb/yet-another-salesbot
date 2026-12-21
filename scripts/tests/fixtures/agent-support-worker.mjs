@@ -78,7 +78,11 @@ if (invoice === null) {
     await card(owner, 'register', { ...initial, card: '1111111111111111' }, 409);
     await card(owner, 'register', initial);
     await card(owner, 'register', initial);
-    await card(owner, 'register', { ...initial, card: '5555555555554444' }, 409);
+    const replacement = { ...initial, card: '5555555555554444' };
+    await card(owner, 'register', replacement, 409);
+    await card(owner, 'rotate', replacement, 404, env);
+    await card(customer, 'rotate', replacement, 403);
+    assert.match((await card(owner, 'rotate', replacement)).command, /^\/verifycard [0-9a-f]{32}$/);
     await card(owner, 'register', { ...initial, holder: 'نام دیگر' }, 409);
     assert.equal((await card(owner, 'inbox', {})).holder, initial.holder);
     assert.equal((await card(owner, 'inbox', {})).last4, '1111');

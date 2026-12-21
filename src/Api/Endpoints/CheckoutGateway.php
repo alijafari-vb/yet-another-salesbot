@@ -240,7 +240,7 @@ final class CheckoutGateway
         if ($card) {
             if (!$cardTesters) Response::notFound();
             $keys = match ($selector['card']) {
-                'register' => ['card', 'holder'], 'inbox' => [], 'upload' => ['invoice', 'photo'],
+                'register', 'rotate' => ['card', 'holder'], 'inbox' => [], 'upload' => ['invoice', 'photo'],
                 'photo', 'reject' => ['receipt'], 'approve' => ['receipt', 'amount', 'tracking'],
                 default => null,
             };

@@ -90,16 +90,19 @@ final class CheckoutForapp
                 return self::review($pdo, $deposit, 'amount_or_time_unverified');
             }
             $toman = intdiv($rial, 10);
-            $find = $pdo->prepare('SELECT LOWER(HEX(i.id)) FROM checkout_draft AS d
+            // A same-second candidate cannot be ordered relative to the deposit. It must
+            // also prevent the older equal-price invoice from winning by elimination.
+            $find = $pdo->prepare('SELECT LOWER(HEX(i.id)),i.issued_at FROM checkout_draft AS d
                 JOIN checkout_seller_invoice AS i ON i.draft_id = d.id
                 WHERE d.tenant_id = ? AND d.forapp_account = ? AND d.final_price = ? AND d.delivery_terms IS NOT NULL
-                  AND i.issued_at < ? AND d.expires_at > ? LIMIT 2 FOR UPDATE');
+                  AND i.issued_at <= ? AND d.expires_at > ? LIMIT 2 FOR UPDATE');
             $find->execute([$seller, $account, $toman, $observed, $observed]);
-            $invoices = $find->fetchAll(PDO::FETCH_COLUMN);
+            $invoices = $find->fetchAll(PDO::FETCH_NUM);
             if (count($invoices) !== 1) {
                 return self::review($pdo, $deposit, $invoices === [] ? 'no_matching_invoice' : 'ambiguous_amount');
             }
-            $invoice = $invoices[0];
+            [$invoice, $issued] = $invoices[0];
+            if ((int) $issued === $observed) return self::review($pdo, $deposit, 'no_matching_invoice');
             $status = CheckoutInvoices::recordVerifiedPayment($pdo, $seller, $invoice, 'forapp:' . $deposit, $toman);
             if ($status !== 'ready_for_delivery') {
                 return self::review($pdo, $deposit, 'invoice_not_payable');

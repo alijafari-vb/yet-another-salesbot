@@ -77,6 +77,10 @@ final class CustomerWallet
             $lock->execute([$invoice, $seller, $customer]);
             $row = $lock->fetch(PDO::FETCH_ASSOC);
             if (!$row) return 'not_found';
+            // Receipt submission locks the same invoice first. Never debit while a transfer is disputed.
+            $proof = $db->prepare('SELECT state FROM checkout_card_receipt WHERE tenant_id=? AND invoice_id=UNHEX(?) FOR UPDATE');
+            $proof->execute([$seller,$invoice]);
+            if ($proof->fetchColumn() !== false) return 'conflict';
             $reference = 'wallet/' . $invoice;
             $amount = (int) $row['final_price'];
             $funds = $db->prepare('SELECT balance_toman FROM checkout_customer_wallet

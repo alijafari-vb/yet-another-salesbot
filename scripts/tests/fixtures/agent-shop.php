@@ -253,3 +253,4 @@ check($renewDetails['invoiceId'] === $renewInvoice && $renewDetails['renewalOf']
     'Renewal must recheck the account and reserve only its own wholesale cost');
 echo "Seller renewal readiness passed: verified account, panel identity, one renewal hold.\n";
 require __DIR__ . '/agent-plans.php';
+require __DIR__ . '/agent-destination.php';
