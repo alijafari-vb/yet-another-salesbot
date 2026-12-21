@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.3"
+VERSION = "1.4"
 BASE = "https://github.com/alijafari-vb/yet-another-salesbot/"
 AREAS = [
     ("معماری و داده", 16), ("فروش و چرخهٔ اشتراک", 15),
@@ -193,7 +193,7 @@ def render(rows, checks, evidence, weights):
     stats = Counter(c["state"] for c in checks)
     summary = f"YASB v{VERSION} | {pct(score)}% / {pct(10000-score)}% | {stats['PASS']}/{len(checks)}"
     out = ["# پیشرفت وزنی کل YASB", "", f"**{pct(score)}٪ احراز شده · {pct(10000-score)}٪ باقی‌مانده تا اثبات کامل**",
-           "", "`"+summary+"`", "", "[راهنمای وزن‌ها و ترتیب اجرا](README.md) · [شواهد](evidence.tsv) · [داده‌ها](checks.tsv)",
+           "", "`"+summary+"`", "", "[راهنمای وزن‌ها و ترتیب اجرا](README.md) · [شواهد](evidence.tsv) · [داده‌ها](checks.tsv) · [مرجع UI و قراردادهای محصول](../../UI-UX/README.md)",
            "", f"نسخهٔ مدل {VERSION} · اثرانگشت دامنه و وزن‌ها `{digest}`",
            "", "این جدول از داده‌ها ساخته می‌شود. نتیجهٔ فنی هر معیار فقط در محدودهٔ شاهدش اعتبار دارد. وضعیت انتشار از این عدد مستقل است.",
            "", "## تفکیک ۱۰۰ واحد محصول", "", "| حوزه | وزن | کسب‌شده | مانده | تحقق حوزه |", "|---|---:|---:|---:|---:|"]
