@@ -90,6 +90,9 @@ final class CheckoutDraft
             }
             $sellerId = $channel['sellerId'];
             if (array_key_exists('tickets', $_GET)) {
+                // Keep authenticated reads of known historical threads, without opening new tickets.
+                if (CheckoutChannels::directSupport($channel)
+                    && ($method !== 'GET' || !isset($_GET['ticketId']))) Response::notFound();
                 $role = $_GET['tickets'];
                 if (!isset($channel['supportKey']) || $gatewayChannel !== null
                     || !in_array($role, ['customer', 'seller'], true)) {

@@ -40,6 +40,7 @@ final class SellerBot
             if (!isset($channel['webhookSecret'])) {
                 Response::notFound();
             }
+            if (AgentShop::enabled($channel)) unset($channel['supportKey']);
             $provided = $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '';
             if (!hash_equals($channel['webhookSecret'], $provided)) {
                 Response::unauthorized('Invalid Telegram webhook credential');
@@ -193,7 +194,9 @@ final class SellerBot
     ): array {
         if ($helpId !== null) {
             return ['answerCallbackQuery', ['callback_query_id' => $helpId,
-                'text' => 'برای تمدید، سرویس‌های من و سپس جزئیات سرویس را انتخاب کنید. برای پیگیری پرداخت به سفارش‌های من بروید.']];
+                'text' => isset($channel['directSupport']) && $channel['registrationOwner'] === $chatId
+                    ? "تنظیم پشتیبانی در مدیریت یا با دستور\n/setsupport @username\nحذف آیدی با /setsupport -"
+                    : 'برای تمدید، سرویس‌های من و سپس جزئیات سرویس را انتخاب کنید. برای پیگیری پرداخت به سفارش‌های من بروید.']];
         }
         if ($action !== null) {
             [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $chatId, $action, $updateId, $notificationChannel, $link);

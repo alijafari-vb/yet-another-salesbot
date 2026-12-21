@@ -92,9 +92,36 @@ check(in_array('https://t.me/HelpFixture', array_column($contactButtons, 'url'),
     && !str_contains(json_encode($contactMenu), 'ys:t:') && !str_contains(json_encode($contactMenu), 'section=tickets'),
     'Direct customer support menu');
 $request('/api/checkout-draft.php?channel=seller&tickets=customer', 404, null, [$proof(420002, $sellerBotKey)]);
+$oldTicket = bin2hex(random_bytes(16));
+$pdo->prepare("INSERT INTO storefront_ticket (tenant_id,id,customer_id,subject,closed) VALUES (22,?,'420002','archive',1)")
+    ->execute([$oldTicket]);
+$oldPath = '/api/checkout-draft.php?channel=seller&tickets=customer&ticketId=' . $oldTicket;
+$request($oldPath, 200, null, [$proof(420002, $sellerBotKey)]);
+$request($oldPath, 404, null, [$proof(420001, $sellerBotKey)]);
+$request($oldPath, 404, ['message' => 'closed'], [$proof(420002, $sellerBotKey)]);
+$request('/api/checkout-draft.php?channel=seller&tickets=customer', 404, ['subject' => 'new'], [$proof(420002, $sellerBotKey)]);
+$helpUpdate = $makeUpdate(420001, 'ys:fixture');
+$helpUpdate['callback_query']['data'] = 'seller:help';
+$edgeUpdate($helpUpdate, 200, 'seller');
+$helpRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+check(str_contains(json_decode(end($helpRows), true)[1]['text'], '/setsupport'), 'Missing support setup help');
 $edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
 check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
+// The support link and Telegram copy button carry no card, receipt or subscription data.
+\Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111'), 200, 'seller');
+$shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
+    $edgeUpdate($makeUpdate(420002, $command), 200, 'seller');
+    $messages = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+    return json_decode(end($messages), true, 16, JSON_THROW_ON_ERROR)[1];
+};
+$go = static fn ($reply, $key) => $button(['reply_markup' => json_encode($reply['reply_markup'], JSON_THROW_ON_ERROR)], $key);
+$quoteReply = $shopReply($go($shopReply('/shop'), 'q'));
+$orderReply = $shopReply($go($quoteReply, 'p'));
+$orderButtons = array_merge(...$orderReply['reply_markup']['inline_keyboard']);
+check(array_column($orderButtons, 'copy_text') === [['text' => $invoice($orderReply)]]
+    && array_column($orderButtons, 'url') === ['https://t.me/UpdatedFixture'], 'Order contact or copy payload');
 $contactApi('');
 check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['supportKey'])
-    && !isset($bothShops['seller']['supportKey']), 'Removal or primary support policy');
+    && !\Faoxima\Orders\Checkout\CheckoutChannels::directSupport($bothShops['primary']), 'Removal or primary support policy');
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";

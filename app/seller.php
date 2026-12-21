@@ -53,7 +53,7 @@ try {
         exit;
     }
     $identityEnabled = isset($store['identityApp']);
-    $supportEnabled = isset($store['supportKey']);
+    $supportEnabled = isset($store['supportKey']) && !CheckoutChannels::directSupport($store);
     foreach ($store['offers'] ?? [] as $offer) {
         if (!empty($offer['loyaltyPoints']) || !empty($offer['renewalLoyaltyPoints'])) $pointsEnabled = true;
     }

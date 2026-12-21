@@ -22,7 +22,7 @@ final class AgentShop
     public static function supportSchema(): string
     {
         return "CREATE TABLE IF NOT EXISTS seller_bot_support (
-            bot_id BIGINT UNSIGNED PRIMARY KEY, username VARCHAR(32) CHARACTER SET ascii NOT NULL,
+            bot_id BIGINT UNSIGNED PRIMARY KEY, username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             FOREIGN KEY (bot_id) REFERENCES seller_bot_registry(bot_id) ON DELETE CASCADE
         ) ENGINE=InnoDB";
     }

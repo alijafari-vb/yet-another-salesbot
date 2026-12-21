@@ -153,7 +153,6 @@ final class CheckoutChannels
         }
         unset($channel['customerWallet'], $channel['forappKey'], $channel['forappAccount'], $channel['paymentSigningKey']);
         $channel['manualCardOnly'] = true;
-        if (self::directSupport($channel)) unset($channel['supportKey']);
         unset($channel['paymentInstructions']);
         return $channel;
     }
