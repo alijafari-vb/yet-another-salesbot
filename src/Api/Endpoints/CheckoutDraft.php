@@ -25,6 +25,8 @@ use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerCheckoutReadiness;
+use Faoxima\Orders\Checkout\SellerPaymentUnavailable;
 use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
@@ -349,7 +351,7 @@ final class CheckoutDraft
                     if ($linked !== null && CheckoutDrafts::find($db, $sellerId, $linked, $id) !== null) {
                         $customerId = $linked;
                     }
-                    self::sendInvoice($db, CheckoutInvoices::issue($db, $sellerId, $customerId, $id, time(), $gatewayChannel),
+                    self::sendInvoice($db, SellerCheckoutReadiness::issue($db, $channel, $customerId, $id, time(), $gatewayChannel),
                         $channel);
                     return;
                 }
@@ -377,6 +379,8 @@ final class CheckoutDraft
 
             Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
                 'expiresAt' => (int) $draft['expires_at']]);
+        } catch (SellerPaymentUnavailable) {
+            Response::fail(409, 'Seller payment unavailable', ['reason' => 'payment_unavailable']);
         } catch (DomainException $error) {
             Response::fail(409, 'Renewal unavailable for this subscription');
         } catch (SellerCreditConflict $error) {
@@ -494,6 +498,12 @@ final class CheckoutDraft
             if (!empty($channel['manualCardOnly'])) {
                 $body['paymentMethod'] = 'manual_card';
                 $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
+                if (CheckoutChannels::directSupport($channel) && ($body['receiptState'] !== null
+                    || !SellerCheckoutReadiness::payable($db, $channel['sellerId'], $invoice))) {
+                    $card = null;
+                    $body['paymentBlocked'] = true;
+                    $payment = 'واریز نکنید. اگر پرداخت کرده‌اید، رسید را در همین سفارش پیگیری کنید.';
+                }
                 $body['transferCard'] = $card;
                 if ($card && CheckoutChannels::directSupport($channel) && $body['receiptState'] === null) {
                     $body['transferAmountToman'] = (string) $invoice['final_price'];

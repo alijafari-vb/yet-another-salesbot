@@ -11,6 +11,8 @@ use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerCheckoutReadiness;
+use Faoxima\Orders\Checkout\SellerPaymentUnavailable;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CustomerWallet;
 use PDO;
@@ -52,6 +54,8 @@ final class CheckoutConversation
                 ]]];
             }
             return [$text, $buttons];
+        } catch (SellerPaymentUnavailable) {
+            return ['پرداخت این سفارش فعلاً ممکن نیست. واریز نکنید و با نماینده تماس بگیرید.', [self::orderListButton()]];
         } catch (DomainException | SellerCreditConflict) {
             return ['در حال حاضر صدور این فاکتور ممکن نیست. از بخش سفارش‌ها وضعیت را بررسی کنید.', [self::orderListButton()]];
         }
@@ -124,7 +128,7 @@ final class CheckoutConversation
             case 'p':
                 $draft = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                 if ($draft !== false) {
-                    $order = CheckoutInvoices::issue($pdo, $shop, $customer, $draft, $now, $notificationChannel);
+                    $order = SellerCheckoutReadiness::issue($pdo, $channel, $customer, $draft, $now, $notificationChannel);
                 }
                 break;
             case 'o':
@@ -241,12 +245,17 @@ final class CheckoutConversation
             if ($instructions !== null) {
                 $receipt = !empty($channel['manualCardOnly'])
                     ? \Faoxima\Orders\Checkout\SellerTransfer::status($pdo, $seller, $id) : null;
+                $blocked = $receipt === null && CheckoutChannels::directSupport($channel)
+                    && !SellerCheckoutReadiness::payable($pdo, $seller, $order);
+                if ($blocked) {
+                    $instructions = 'واریز نکنید. اگر پرداخت کرده‌اید، رسید را در همین سفارش بفرستید.';
+                }
                 $text .= "\n\n" . match ($receipt) {
                     'pending' => 'عکس رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.',
                     'rejected' => 'رسید رد شد. عکس درست را در همین سفارش بفرستید. دوباره واریز نکنید.',
                     default => $instructions,
                 };
-                if ($destination && $receipt === null && isset($channel['directSupport'])) {
+                if (!$blocked && $destination && $receipt === null && isset($channel['directSupport'])) {
                     $rows[] = [
                         ['text' => 'کپی شماره کارت', 'copy_text' => ['text' => $destination]],
                         ['text' => 'کپی مبلغ به تومان', 'copy_text' => ['text' => (string) $order['final_price']]],

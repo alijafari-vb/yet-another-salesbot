@@ -14,6 +14,16 @@ final class RebeccaCheckoutDelivery
     {
     }
 
+    public function checkConnection(int $seller, string $customer, array $plan, ?array $source): void
+    {
+        if ($source !== null) {
+            $this->readBound($seller, $customer, $source['source_id'], $source, $plan, true);
+            return;
+        }
+        $panel = $this->panel($plan['panelCode'], $seller, $plan['rebeccaAdminId']);
+        self::assertAdmin(['panel' => $panel, 'api_key' => $panel['api_key']], $plan['rebeccaAdminId']);
+    }
+
     public function deliver(int $sellerId, string $customerId, string $target, string $invoice, array $plan, ?string $panelName = null): string
     {
         $username = $panelName ?? $invoice;

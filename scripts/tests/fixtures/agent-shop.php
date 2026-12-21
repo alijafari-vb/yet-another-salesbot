@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 
 check($finalAgent['shop']['state'] === 'ready', 'Missing optional setup');
@@ -108,7 +109,7 @@ check(str_contains(json_decode(end($helpRows), true)[1]['text'], '/setsupport'),
 $edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
 check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
 // Card and amount are copied separately on the buyer's private invoice.
-\Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
+SellerCredit::configure($pdo, 22, 1000000, false);
 $runSellerWorker = static function (?string $order, string $invoiceText = '') use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
     $worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
     check(is_resource($worker), 'Cannot start staging Worker fixture');
@@ -123,13 +124,6 @@ $runSellerWorker = static function (?string $order, string $invoiceText = '') us
     fclose($workerPipes[0]);
     check(proc_close($worker) === 0, 'Staging Worker seller contract');
 };
-$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 403, 'seller');
-$runSellerWorker(null);
-$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام آزمایشی'), 200, 'seller', 'cards-peer');
-$cardRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
-check(str_contains(json_decode(end($cardRows), true)[1]['text'], '1111 ثبت شد'), 'Same holder from the bot');
-$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 200, 'seller', 'cards-peer');
-
 $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
     $log = "$lab/telegram/calls.jsonl";
     $before = count(file($log, FILE_IGNORE_NEW_LINES));
@@ -145,7 +139,50 @@ $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpda
 };
 $go = static fn ($reply, $key) => $button(['reply_markup' => json_encode($reply['reply_markup'], JSON_THROW_ON_ERROR)], $key);
 $quoteReply = $shopReply($go($shopReply('/shop'), 'q'));
-$orderReply = $shopReply($go($quoteReply, 'p'));
+$issueButton = $go($quoteReply, 'p');
+$buyerProof = [$proof(420002, $sellerBotKey)];
+$sellerApi = '/api/checkout-draft.php?channel=seller';
+$resume = static fn (int $status) =>
+    $request($sellerApi, $status, ['draftId' => substr($issueButton, strlen('ys:p:'))], $buyerProof)['obj'] ?? [];
+$assertBlocked = static function (string $why, int $status = 409) use ($resume, $shopReply, $issueButton, $scalar): void {
+    $resume($status);
+    $reply = $shopReply($issueButton);
+    check(!str_contains(json_encode($reply), '4111111111111111')
+        && !str_contains($reply['text'], 'در انتظار پرداخت')
+        && !(int) $scalar('SELECT COUNT(*) FROM checkout_seller_invoice i JOIN checkout_draft d ON d.id=i.draft_id WHERE d.tenant_id=22')
+        && !(int) $scalar('SELECT COUNT(*) FROM checkout_seller_credit_hold WHERE tenant_id=22')
+        && !(int) $scalar('SELECT reserved_toman FROM checkout_seller_credit WHERE tenant_id=22')
+        && !(int) $scalar('SELECT COUNT(*) FROM checkout_gateway_notice WHERE tenant_id=22'),
+        "Unsafe seller checkout: $why");
+};
+$pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
+    version_panel,conecton,api_key,on_hold_test) VALUES ('beta','rebecca','active',?,'beta','0','offconecton','fixture-beta','0')")->execute([$provider]);
+$assertBlocked('missing card');
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 403, 'seller');
+$runSellerWorker(null);
+// Simulate a destination registered before the holder table existed, then complete it from chat.
+$pdo->exec('DELETE FROM checkout_transfer_holder WHERE tenant_id=22');
+$assertBlocked('legacy card without holder');
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام آزمایشی'), 200, 'seller', 'cards-peer');
+$cardRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+check(str_contains(json_decode(end($cardRows), true)[1]['text'], '1111 ثبت شد'), 'Same holder from the bot');
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 200, 'seller', 'cards-peer');
+
+$pdo->exec("UPDATE marzban_panel SET code_panel='absent' WHERE code_panel='beta'");
+$assertBlocked('missing panel');
+$pdo->exec("UPDATE marzban_panel SET code_panel='beta',status='inactive' WHERE code_panel='absent'");
+$assertBlocked('inactive panel');
+$pdo->exec("UPDATE marzban_panel SET status='active',api_key='fixture-alpha' WHERE code_panel='beta'");
+$assertBlocked('shared panel credential');
+$pdo->exec("UPDATE marzban_panel SET api_key='fixture-global' WHERE code_panel='beta'");
+$assertBlocked('wrong remote seller identity');
+$pdo->exec("UPDATE marzban_panel SET api_key='fixture-beta' WHERE code_panel='beta'");
+SellerCredit::configure($pdo, 22, 53999, false);
+$assertBlocked('one toman short', 503);
+SellerCredit::configure($pdo, 22, 54000, true);
+$assertBlocked('suspended credit', 503);
+SellerCredit::configure($pdo, 22, 54000, false);
+$orderReply = $shopReply($issueButton);
 $orderButtons = array_merge(...$orderReply['reply_markup']['inline_keyboard']);
 check(array_column($orderButtons, 'copy_text') === [['text' => '4111111111111111'], ['text' => '89000'], ['text' => $invoice($orderReply)]]
     && str_contains($orderReply['text'], 'به نام نام آزمایشی')
@@ -156,12 +193,62 @@ check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['s
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";
 
 $workerInvoice = $invoice($orderReply);
-$details = $request('/api/checkout-draft.php?channel=seller&invoiceId=' . $workerInvoice, 200, null, [$proof(420002, $sellerBotKey)])['obj'];
+$refresh = static fn () => $request($sellerApi . '&invoiceId=' . $workerInvoice, 200, null, $buyerProof)['obj'];
+check($resume(200)['invoiceId'] === $workerInvoice
+    && (int) $scalar("SELECT COUNT(*) FROM checkout_seller_credit_hold WHERE tenant_id=22 AND state='reserved'") === 1
+    && (int) $scalar('SELECT reserved_toman FROM checkout_seller_credit WHERE tenant_id=22') === 54000
+    && (int) $scalar('SELECT COUNT(*) FROM checkout_gateway_notice WHERE tenant_id=22') === 1,
+    'The last available credit must cover exactly one invoice across both channels');
+$details = $refresh();
 check($details['transferAmountToman'] === '89000' && $details['transferHolder'] === 'نام آزمایشی' && $details['transferCard'] === '4111111111111111', 'Card and holder mismatch');
 check(str_contains($orderReply['text'], 'در پاسخ به همین پیام'), 'Missing reply instruction');
+$pdo->exec("UPDATE marzban_panel SET status='inactive' WHERE code_panel='beta'");
+foreach ([$refresh(), $resume(200)] as $hidden) {
+    check(($hidden['paymentBlocked'] ?? false) === true && !isset($hidden['transferCard']) && !isset($hidden['transferAmountToman'])
+        && !str_contains(json_encode($hidden), '4111111111111111'), 'A blocked order exposed payment instructions');
+}
+$paused = $shopReply('ys:o:' . $workerInvoice);
+check(!str_contains(json_encode($paused), '4111111111111111')
+    && !in_array(['text' => '89000'], array_column(array_merge(...$paused['reply_markup']['inline_keyboard']), 'copy_text'), true), 'Payment still offered in chat');
+$mobile = proc_open(['node', __DIR__ . '/seller-readiness.cjs'], [0 => ['pipe', 'r']], $mobilePipes);
+check(is_resource($mobile), 'Cannot start checkout browser');
+fwrite($mobilePipes[0], json_encode([$base, substr($buyerProof[0], strlen('X-Telegram-Init-Data: ')), $workerInvoice]));
+fclose($mobilePipes[0]);
+check(proc_close($mobile) === 0, 'Blocked payment display in Mini App');
+// The buyer may already have paid before the outage. Keep the receipt channel open.
+$photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
+$request($sellerApi . '&card=upload', 200, ['invoice' => $workerInvoice, 'photo' => $photo], $buyerProof);
+check($refresh()['receiptState'] === 'pending', 'Receipt unavailable during panel outage');
+$pdo->exec("UPDATE marzban_panel SET status='active' WHERE code_panel='beta'");
+$ownerProof = [$proof(420001, $sellerBotKey)];
+$receipt = $request($sellerApi . '&card=inbox', 200, [], $ownerProof)['obj']['items'][0];
+check($receipt['invoice'] === $workerInvoice, 'Receipt landed on another order');
+$request($sellerApi . '&card=reject', 200, ['receipt' => $receipt['receipt']], $ownerProof);
+echo "Seller readiness passed: destination, panel, exact credit, chat and Mini App replay, outage receipt.\n";
 $runSellerWorker($workerInvoice, $orderReply['text']);
 check($customerBrand()['directSupport'] === '', 'Staging Worker support contract');
 check(\Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, '420002', $workerInvoice)['state'] === 'ready_for_delivery',
     'Only manual receipt approval should queue delivery');
 echo "Staging Worker and PHP support settings passed.\n";
 echo "Staging Worker receipt upload, rejection, replacement and manual approval passed.\n";
+
+// The same checks must work for renewal of a verified account, without provisioning a second one.
+check((int) $scalar('SELECT COUNT(*) FROM checkout_seller_payment WHERE tenant_id=22') === 1,
+    'Issued invoices or repeated receipt actions recorded extra payments');
+[$delivered] = cli('scripts/checkout-delivery.php', '22', $workerInvoice);
+check($delivered === 0, 'Seller delivery after panel recovery');
+SellerCredit::configure($pdo, 22, 82000, false);
+$renewButton = $go($shopReply($go($shopReply('ys:o:' . $workerInvoice), 'r')), 'p');
+$renewDraft = ['draftId' => substr($renewButton, strlen('ys:p:'))];
+$pdo->exec("UPDATE marzban_panel SET api_key='fixture-global' WHERE code_panel='beta'");
+$request($sellerApi, 409, $renewDraft, $buyerProof);
+check((int) $scalar('SELECT COUNT(*) FROM checkout_seller_credit_hold WHERE tenant_id=22') === 1,
+    'Renewal charged against a different panel principal');
+$pdo->exec("UPDATE marzban_panel SET api_key='fixture-beta' WHERE code_panel='beta'");
+$renewInvoice = $invoice($shopReply($renewButton));
+$renewDetails = $request($sellerApi, 200, $renewDraft, $buyerProof)['obj'];
+check($renewDetails['invoiceId'] === $renewInvoice && $renewDetails['renewalOf'] === $workerInvoice
+    && $renewDetails['transferAmountToman'] === '45000'
+    && (int) $scalar('SELECT reserved_toman FROM checkout_seller_credit WHERE tenant_id=22') === 28000,
+    'Renewal must recheck the account and reserve only its own wholesale cost');
+echo "Seller renewal readiness passed: verified account, panel identity, one renewal hold.\n";

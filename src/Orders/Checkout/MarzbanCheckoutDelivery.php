@@ -28,13 +28,7 @@ final class MarzbanCheckoutDelivery
         $expires = CheckoutDeliveryIntent::bind($this->pdo, $invoice, $binding, $plan['durationDays']);
         $note = 'yasb-checkout:' . $binding;
 
-        $login = $this->request($endpoint . '/api/admin/token')->post([
-            'username' => $panel['username_panel'], 'password' => $panel['password_panel'],
-        ]);
-        $token = json_decode($login['body'] ?? '', true)['access_token'] ?? null;
-        if ((int) ($login['status'] ?? 0) !== 200 || !is_string($token) || $token === '') {
-            throw new RuntimeException('Marzban delivery login failed');
-        }
+        $token = $this->login($panel);
         $read = $this->request($endpoint . '/api/user/' . $username, $token);
         $existing = $read->get();
         $existingDetail = json_decode($existing['body'] ?? '', true)['detail'] ?? null;
@@ -57,6 +51,27 @@ final class MarzbanCheckoutDelivery
             throw new RuntimeException('The Marzban subscription could not be verified');
         }
         return CheckoutDelivery::subscriptionUrl($endpoint, $remote['subscription_url']);
+    }
+
+    public function checkConnection(string $code): void
+    {
+        $panel = $this->panel($code);
+        self::proxySettings($panel['proxies']);
+        json_decode($panel['inbounds'] ?? '{}', false, 16, JSON_THROW_ON_ERROR);
+        $this->login($panel);
+    }
+
+    private function login(array $panel): string
+    {
+        $endpoint = rtrim($panel['url_panel'], '/');
+        $login = $this->request($endpoint . '/api/admin/token')->post([
+            'username' => $panel['username_panel'], 'password' => $panel['password_panel'],
+        ]);
+        $token = json_decode($login['body'] ?? '', true)['access_token'] ?? null;
+        if ((int) ($login['status'] ?? 0) !== 200 || !is_string($token) || $token === '') {
+            throw new RuntimeException('Marzban delivery login failed');
+        }
+        return $token;
     }
 
     private function panel(string $code): array

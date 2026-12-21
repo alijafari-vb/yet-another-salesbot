@@ -109,7 +109,12 @@ async function request(fields = {}, body) {
         method: body ? 'POST' : 'GET', cache: 'no-store', credentials: 'same-origin', headers,
         body: body && JSON.stringify(body),
     });
-    if (!response.ok) throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status });
+    if (!response.ok) {
+        const failure = body?.draftId ? await response.json().catch(() => null) : null;
+        const paymentUnavailable = failure?.obj?.reason === 'payment_unavailable'
+            || (body?.draftId && response.status === 503 && !!failure?.obj?.reason);
+        throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status, paymentUnavailable });
+    }
     if (web && fields.view === 'brand') {
         sessionView = response.headers.get('X-Store-View');
         sessionUsername = response.headers.get('X-Store-Username');
@@ -753,9 +758,10 @@ function paymentDetails(invoice) {
     if (invoice.paymentMethod === 'manual_card') {
         if (invoice.receiptState === 'pending') return '<p class="seller-payment">رسید در انتظار تأیید نماینده است. دوباره واریز نکنید.</p>';
         if (gatewayCards === false) return '<p class="seller-payment">ارسال رسید از این مسیر فعال نیست. واریز نکنید و با نماینده تماس بگیرید.</p>';
-        if (!invoice.transferCard) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
+        if (!invoice.transferCard && !invoice.paymentBlocked) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
         return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
             ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
+            : invoice.paymentBlocked ? '<p>واریز نکنید. اگر قبلاً پرداخت کرده‌اید، رسید را در همین سفارش بفرستید.</p>'
             : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>
             ${invoice.transferHolder ? `<p>به نام <bdi>${escapeHtml(invoice.transferHolder)}</bdi></p>
             <p>نام را پیش از واریز در برنامه بانک تطبیق دهید.</p>` : ''}
@@ -1127,7 +1133,7 @@ async function checkout({ offer, finalPrice }, renewalOf) {
     } catch (error) {
         if ([404, 409].includes(error.status)) {
             forget(key);
-            if (error.status === 409 && !renewalOf) {
+            if (error.status === 409 && !renewalOf && !error.paymentUnavailable) {
                 try {
                     offers = await request({ view: 'offers' });
                     await shop();
@@ -1271,7 +1277,9 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined && !button.dataset.transferCopy && !file;
     } catch (error) {
-        if (button.dataset.handoff && error.status !== 401) {
+        if (error.paymentUnavailable) {
+            signal('پرداخت این سفارش فعلاً ممکن نیست. واریز نکنید و با نماینده تماس بگیرید.');
+        } else if (button.dataset.handoff && error.status !== 401) {
             signal(error.status === 409 ? 'کد یا پیشنهاد معتبر نیست. وضعیت اشتراک را به‌روز کنید.'
                 : 'تحویل تأیید نشد. پیشنهادها را به‌روز کنید و وضعیت را دوباره بررسی کنید.');
         } else if (button.dataset.ownerAction && error.status !== 401) {

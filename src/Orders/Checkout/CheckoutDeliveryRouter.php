@@ -71,6 +71,34 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         return [$routes, $rebeccaOwners];
     }
 
+    /** Check the quoted destination without provisioning or extending an account. */
+    public function ready(array $draft): bool
+    {
+        $seller = (int) $draft['tenant_id'];
+        $customer = $draft['customer_id'];
+        $sold = json_decode($draft['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+        [$operation, $target] = Checkout::keyParts($draft['operation_key']);
+        if ($operation === 'getextenduser') {
+            $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $target);
+            if (!$source || ($sold['driver'] ?? null) !== 'rebecca') return false;
+            $source['source_id'] = $target;
+            $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        } elseif ($operation !== 'getconfigafterpay') {
+            return false;
+        }
+        $plan = $this->routes[$seller][$target] ?? null;
+        if (!$plan || !is_array($sold)) return false;
+        foreach (['driver', 'panelCode', 'rebeccaAdminId', 'serviceId'] as $binding) {
+            if (($sold[$binding] ?? null) !== ($plan[$binding] ?? null)) return false;
+        }
+        if ($sold['driver'] === 'rebecca') {
+            $this->rebecca->checkConnection($seller, $customer, $sold, $source ?? null);
+        } else {
+            $this->marzban->checkConnection($plan['panelCode']);
+        }
+        return true;
+    }
+
     public function hasSeller(int $sellerId): bool
     {
         return isset($this->routes[$sellerId]);
