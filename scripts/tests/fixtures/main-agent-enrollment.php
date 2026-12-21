@@ -156,9 +156,16 @@ denied(fn () => AgentRequests::submit($pdo, '44001', 'sample', 'duplicate', 'tg-
 check($balance() === $priorBalance, 'No additional debit');
 $pdo->exec("UPDATE user SET agent='n2' WHERE id='44001'");
 check($read()['level'] === 'n2' && $read()['legacyReview']['state'] === 'pending', 'Pending local request and live main role coexist');
+$pdo->exec("UPDATE user SET User_Status='block' WHERE id='44001'");
+check($read() === ['state' => 'agent-closed', 'legacyReview' => $read()['legacyReview']]
+    && $read()['legacyReview']['reference'] === $pending['reference'], 'Blocked main user exposes only local review');
+denied($mini);
+denied(fn () => $apply($priorOffer));
 $withdraw = static fn ($ref) => SellerEnrollment::transact($pdo, $account, $policy, 'seller-withdraw', ['reference' => $ref]);
 denied(fn () => $withdraw(str_repeat('0', 32)));
 foreach ([1, 2] as $_) check($withdraw($pending['reference'])['state'] === 'withdrawn', 'Legacy withdrawal retry');
+denied($read);
+$pdo->exec("UPDATE user SET User_Status='active' WHERE id='44001'");
 check($read() === $mini() && $balance() === $priorBalance
     && (int) $pdo->query('SELECT balance_toman FROM seller_application_credit')->fetchColumn() === 2500
     && (int) $pdo->query("SELECT COUNT(*) FROM seller_review_entry WHERE kind='refund'")->fetchColumn() === 1,
@@ -208,6 +215,10 @@ $pdo->exec("UPDATE user SET agent='f' WHERE id='44001'");
 $pdo->beginTransaction();
 SellerEnrollment::grant($pdo, bin2hex(random_bytes(16)), $owner, 21, 'free-prepaid-v1', 54000);
 $pdo->commit();
+$pdo->exec("UPDATE user SET User_Status='block' WHERE id='44001'");
+check($read()['state'] === 'agent-closed' && $read()['legacyDraft'] && !isset($read()['terms']),
+    'Local owner keeps draft history when the main account is blocked');
+$pdo->exec("UPDATE user SET User_Status='active' WHERE id='44001'");
 $freeOffer = $read();
 check($freeOffer['state'] === 'agent-eligible' && $freeOffer['legacyDraft'] && !isset($freeOffer['setup']),
     'Free draft keeps main enrollment available');

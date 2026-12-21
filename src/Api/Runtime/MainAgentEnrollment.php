@@ -15,7 +15,7 @@ use PDO;
 /** Read the live main-bot role. Never turn a detachable Telegram link into permanent shop ownership. */
 final class MainAgentEnrollment
 {
-    public static function process(PDO $db, string $owner, array $policy, string $action, array $data): array
+    public static function process(PDO $db, string $owner, array $policy, string $action, array $data, bool $localDraft): array
     {
         if (!$db->inTransaction() || !in_array($action, ['seller', 'seller-apply'], true)) throw new DomainException();
         $apply = $action === 'seller-apply';
@@ -34,7 +34,7 @@ final class MainAgentEnrollment
             if ($apply) throw new DomainException();
             return ['state' => 'agent-link'] + $extra;
         }
-        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope, $review !== null) + $extra;
+        return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope, $review !== null, $localDraft) + $extra;
     }
 
     /** The Mini App handler supplies only the authenticated main account. */
@@ -50,13 +50,17 @@ final class MainAgentEnrollment
         AgentNotices::prepare($db);
     }
 
-    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data, ?array $webScope = null, ?bool $legacy = null): array
+    private static function forUser(PDO $db, string $id, string $approval, bool $apply, array $data, ?array $webScope = null, ?bool $legacy = null, bool $localDraft = false): array
     {
         if (!preg_match('/^[1-9][0-9]{0,15}$/D', $id)) throw new DomainException();
         $read = $db->prepare('SELECT agent, expire, User_Status, Balance, username FROM user WHERE id=? FOR UPDATE');
         $read->execute([$id]);
         $user = $read->fetch(PDO::FETCH_ASSOC);
-        if (!$user || strtolower((string) $user['User_Status']) === 'block') throw new DomainException();
+        if (!$user || strtolower((string) $user['User_Status']) === 'block') {
+            // Access to local records depends on web ownership, never on a blocked main role.
+            if (!$apply && $webScope && ($legacy || $localDraft)) return ['state' => 'agent-closed'];
+            throw new DomainException();
+        }
         if (isset(ResellerCredit::LEVELS[$user['agent']])) {
             if ($apply) throw new DomainException();
             $until = isset($user['expire']) ? (int) $user['expire'] : null;

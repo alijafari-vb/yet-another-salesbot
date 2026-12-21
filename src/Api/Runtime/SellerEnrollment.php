@@ -144,8 +144,9 @@ final class SellerEnrollment
             $row = $query->fetch(PDO::FETCH_ASSOC);
             if (isset($policy['agentScope'])) {
                 if (in_array($action, ['seller', 'seller-apply'], true)) {
-                    $main = MainAgentEnrollment::process($db, $owner, $policy, $action, $data);
-                    if ($action === 'seller' && $row && $row['active'] && (int) $row['source_id'] === $policy['source']) {
+                    $localDraft = $row && $row['active'] && (int) $row['source_id'] === $policy['source'];
+                    $main = MainAgentEnrollment::process($db, $owner, $policy, $action, $data, $localDraft);
+                    if ($action === 'seller' && $localDraft) {
                         // Only the original local owner can settle existing obligations.
                         $member = SellerMembership::read($db, $row['reference'], true);
                         $main['legacyDraft'] = true;
