@@ -97,7 +97,7 @@ final class OwnerQuote
                 $items[] = ['id' => $row['id'], 'name' => $row['name'], 'panelKey' => 'checkout-' . $row['id']];
             }
             $plan = json_decode($rows[0]['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
-            return ['offer' => $offer, 'durationDays' => $plan['durationDays'], 'dataLimitBytes' => $plan['dataLimitBytes'],
+            return ['reference' => $items[0]['id'], 'offer' => $offer, 'durationDays' => $plan['durationDays'], 'dataLimitBytes' => $plan['dataLimitBytes'],
                 'items' => $items, 'unitPrice' => $price, 'unitCost' => $cost, 'quantity' => $quantity,
                 'sale' => $price * $quantity, 'cost' => $cost * $quantity, 'profit' => ($price - $cost) * $quantity,
                 'expiresAt' => (int) $rows[0]['expires_at']];

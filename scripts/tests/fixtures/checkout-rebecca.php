@@ -37,9 +37,11 @@ if ($path === '/api/v2/users' && $method === 'POST') {
         $respond(409, ['detail' => 'User username already exists']);
     }
     $state[$seller]['accounts'][$name] = $service + ['used_traffic' => 2147483648, 'id' => 1000 * $adminId + $state[$seller]['creates'], 'admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
-    $state[$seller]['readUnavailable'] = $seller === 'alpha';
+    $loseReply = isset($state[$seller]['loseCreateFor'])
+        ? $state[$seller]['loseCreateFor'] === $name : $seller === 'alpha';
+    $state[$seller]['readUnavailable'] = $loseReply;
     file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
-    if ($seller === 'alpha') {
+    if ($loseReply) {
         for ($count = 0; $count < 80 && !file_exists($file . '.release'); $count++) {
             usleep(25000);
         }
@@ -69,7 +71,7 @@ if ($method === 'PUT' && preg_match('~\A/api/v2/users/([0-9a-f]{32})\z~', $path,
     file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
     $respond($loseReply ? 503 : 200, $loseReply ? ['detail' => 'Fixture response lost after renewal'] : $account);
 }
-if ($method === 'GET' && preg_match('~\A/api/user/([0-9a-f]{32})\z~', $path, $userRoute)) {
+if ($method === 'GET' && preg_match('~\A/api/user/([a-z0-9-]{1,100})\z~', $path, $userRoute)) {
     if ($state[$seller]['readUnavailable']) {
         $state[$seller]['readUnavailable'] = false;
         file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);

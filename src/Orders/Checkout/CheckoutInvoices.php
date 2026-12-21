@@ -18,9 +18,15 @@ final class CheckoutInvoices
         i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state,
         COALESCE((SELECT SUM(r.amount_toman) FROM checkout_seller_refund AS r
             WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman';
-    private const INVOICE_SCOPE = ' FROM checkout_seller_invoice AS i
+    private const INVOICE_JOINS = ' FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
-        JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id
+        JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id';
+    private const INVOICE_SCOPE = self::INVOICE_JOINS . ' WHERE d.tenant_id = ?';
+    private const OWNER_FIELDS = ', LOWER(HEX(o.item_id)) AS owner_item, os.sale_toman AS owner_sale,
+        os.cost_toman AS owner_cost, os.profit_toman AS owner_profit';
+    private const SELLER_SCOPE = self::INVOICE_JOINS . '
+        LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.tenant_id=d.tenant_id AND o.draft_id=d.id
+        LEFT JOIN checkout_owner_sale os ON os.invoice_id=o.item_id AND os.tenant_id=o.tenant_id
         WHERE d.tenant_id = ?';
     private const SELECT_TENANT_INVOICE = 'SELECT ' . self::INVOICE_COLUMNS . self::INVOICE_SCOPE;
     private const SELECT_INVOICE = self::SELECT_TENANT_INVOICE . ' AND d.customer_id = ?';
@@ -68,6 +74,7 @@ final class CheckoutInvoices
             CheckoutDelivery::leaseDdl(),
             CheckoutDeliveryIntent::schema(),
             ...OwnerQuote::schema(),
+            OwnerOrder::schema(),
             CheckoutSubscriptions::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_seller_delivery_result (
                 invoice_id BINARY(16) PRIMARY KEY,
@@ -154,8 +161,8 @@ final class CheckoutInvoices
     {
         $statement = $pdo->prepare('SELECT sale.*, p.payment_id, p.amount_toman, p.received_at,
             CAST(p.amount_toman AS DECIMAL(32,0)) - CAST(sale.final_price AS DECIMAL(32,0)) AS price_difference_toman,
-            CAST(COALESCE(p.amount_toman, 0) AS DECIMAL(32,0)) - CAST(sale.refunded_toman AS DECIMAL(32,0)) AS net_toman
-            FROM (SELECT ' . self::INVOICE_COLUMNS . ', d.wholesale_toman' . self::INVOICE_SCOPE . ' AND i.id = UNHEX(?)) AS sale
+            CAST(COALESCE(sale.owner_sale, p.amount_toman, 0) AS DECIMAL(32,0)) - CAST(sale.refunded_toman AS DECIMAL(32,0)) AS net_toman
+            FROM (SELECT ' . self::INVOICE_COLUMNS . ', d.wholesale_toman' . self::OWNER_FIELDS . self::SELLER_SCOPE . ' AND i.id = UNHEX(?)) AS sale
             LEFT JOIN checkout_seller_payment AS p ON p.tenant_id = ? AND p.invoice_id = UNHEX(?)');
         $statement->execute([$tenantId, $invoiceId, $tenantId, $invoiceId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -183,7 +190,7 @@ final class CheckoutInvoices
 
     public static function exportSellerPage(PDO $pdo, int $tenantId, ?string $after): ?array
     {
-        return self::exportByScope($pdo, self::SELECT_TENANT_INVOICE, [$tenantId], $after);
+        return self::exportByScope($pdo, 'SELECT ' . self::INVOICE_COLUMNS . self::OWNER_FIELDS . self::SELLER_SCOPE, [$tenantId], $after);
     }
 
     private static function exportByScope(PDO $pdo, string $sql, array $params, ?string $after, bool $newestFirst = false): ?array

@@ -103,8 +103,9 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         if (!preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
             throw new RuntimeException('Delivery destination is not registered for this seller');
         }
-        $read = $this->pdo->prepare('SELECT d.delivery_terms, d.operation_key, intent.invoice_id AS bound
+        $read = $this->pdo->prepare('SELECT d.delivery_terms, d.operation_key, intent.invoice_id AS bound, o.panel_name
             FROM checkout_seller_invoice AS i JOIN checkout_draft AS d ON d.id = i.draft_id
+            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.draft_id=d.id AND o.tenant_id=d.tenant_id
             LEFT JOIN checkout_seller_delivery_intent AS intent ON intent.invoice_id = i.id
             WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.customer_id = ?');
         $read->execute([$invoice[1], $sellerId, $customerId]);
@@ -138,6 +139,6 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
             $plan = $sold;
         }
         $driver = $plan['driver'] === 'rebecca' ? $this->rebecca : $this->marzban;
-        return $driver->deliver($sellerId, $customerId, $target, $invoice[1], $plan);
+        return $driver->deliver($sellerId, $customerId, $target, $invoice[1], $plan, $purchase['panel_name']);
     }
 }

@@ -14,8 +14,9 @@ final class RebeccaCheckoutDelivery
     {
     }
 
-    public function deliver(int $sellerId, string $customerId, string $target, string $username, array $plan): string
+    public function deliver(int $sellerId, string $customerId, string $target, string $invoice, array $plan, ?string $panelName = null): string
     {
+        $username = $panelName ?? $invoice;
         $panel = $this->panel($plan['panelCode'], $sellerId, $plan['rebeccaAdminId']);
         $config = ['panel' => $panel, 'api_key' => $panel['api_key']];
         $endpoint = $panel['url_panel'];
@@ -23,7 +24,9 @@ final class RebeccaCheckoutDelivery
         $serviceId = $plan['serviceId'];
         $bytes = $plan['dataLimitBytes'];
         $binding = self::binding($sellerId, $customerId, $target, $username, $panel, $plan);
-        $expires = CheckoutDeliveryIntent::bind($this->pdo, $username, $binding, $plan['durationDays']);
+        // The invoice remains the durable key even if a panel name is later reused.
+        if ($panelName !== null) $binding = hash('sha256', $invoice . ':' . $binding);
+        $expires = CheckoutDeliveryIntent::bind($this->pdo, $invoice, $binding, $plan['durationDays']);
         $note = 'yasb-checkout:' . $binding;
         self::assertAdmin($config, $adminId);
 
@@ -45,9 +48,9 @@ final class RebeccaCheckoutDelivery
             throw new RuntimeException('The Rebecca subscription could not be verified');
         }
         if (($plan['renewalEnabled'] ?? false) === true) {
-            CheckoutDeliveryIntent::bindProvider($this->pdo, $username, self::providerUserId($config, $username, $adminId));
+            CheckoutDeliveryIntent::bindProvider($this->pdo, $invoice, self::providerUserId($config, $username, $adminId));
         }
-        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $username, $remote);
+        CheckoutSubscriptions::verified($this->pdo, $sellerId, $customerId, $invoice, $remote);
         return CheckoutDelivery::subscriptionUrl($endpoint, Rebecca::rebeccaSubscriptionUrl($remote, $endpoint));
     }
 

@@ -16,6 +16,8 @@ use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
+use Faoxima\Orders\Checkout\OwnerOrder;
+use Faoxima\Orders\Checkout\OwnerQuote;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\SellerCampaigns;
@@ -200,6 +202,15 @@ final class CheckoutDraft
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
                         $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
                     }
+                    if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
+                        if ($_GET['view'] === 'brand') {
+                            $result['ownerPurchase'] = true;
+                        } else {
+                            foreach ($result as $index => $plan) {
+                                if (isset($channel['offers'][$plan['offer']]['wholesalePrice'])) $result[$index]['ownerPurchase'] = true;
+                            }
+                        }
+                    }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
                     Response::ok($result);
@@ -248,6 +259,14 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('ownerAction', $payload)) {
+                    header('Cache-Control: private, no-store');
+                    if ($webCustomer !== null || (string) ($channel['registrationOwner'] ?? '') !== $customerId) {
+                        Response::forbidden();
+                    }
+                    self::ownerPurchase($connect(), $name, (int) $customerId, $payload);
+                    return;
+                }
                 if (array_key_exists('refreshSubscription', $payload)) {
                     $invoice = $payload['refreshSubscription'];
                     if (count($payload) !== 1 || !is_string($invoice) || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) {
@@ -309,6 +328,38 @@ final class CheckoutDraft
         } catch (Throwable $error) {
             error_log('[checkout-draft] ' . $error::class . ' ' . $error->getCode());
             Response::fail(503, 'Checkout drafts unavailable');
+        }
+    }
+
+    private static function ownerPurchase(PDO $db, string $channel, int $actor, array $data): void
+    {
+        $action = $data['ownerAction'];
+        $reference = $data['reference'] ?? null;
+        try {
+            if ($action === 'qr' && count($data) === 3 && is_string($reference)
+                && is_int($data['index'] ?? null) && $data['index'] >= 0) {
+                $order = OwnerOrder::status($db, $channel, $actor, $reference);
+                $link = $order['items'][$data['index']]['link'] ?? null;
+                if (!$link) throw new DomainException();
+                require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
+                $writer = new \Endroid\QrCode\Writer\BinaryWriter();
+                Response::ok(['matrix' => trim($writer->write(new \Endroid\QrCode\QrCode($link))->getString())]);
+            } elseif ($action === 'recent' && count($data) === 1) {
+                Response::ok(OwnerOrder::recent($db, $channel, $actor));
+            } elseif ($action === 'quote' && count($data) === 5 && is_string($data['requestReference'] ?? null)
+                && preg_match('/\A[a-zA-Z0-9_-]{1,96}\z/', $data['requestReference'])
+                && is_string($data['offer'] ?? null) && is_string($data['base'] ?? null) && is_int($data['quantity'] ?? null)) {
+                Response::ok(OwnerQuote::open($db, $channel, $actor, 'mini:' . $data['requestReference'],
+                    $data['offer'], $data['base'], $data['quantity']));
+            } elseif (count($data) === 2 && is_string($reference) && preg_match('/\A[0-9a-f]{32}\z/', $reference)
+                && in_array($action, ['confirm', 'status'], true)) {
+                Response::ok($action === 'confirm' ? OwnerOrder::confirm($db, $channel, $actor, $reference)
+                    : OwnerOrder::status($db, $channel, $actor, $reference));
+            } else {
+                Response::badRequest('Invalid owner order');
+            }
+        } catch (DomainException | SellerCreditConflict) {
+            Response::fail(409, 'Owner order unavailable');
         }
     }
 
@@ -458,7 +509,15 @@ final class CheckoutDraft
             $net = (string) $sale['net_toman'];
             $awaiting = $sale['state'] === 'awaiting_payment';
             $reconciliation = 'review';
-            if ($hasPayment && !$awaiting && $difference === '0' && !str_starts_with($net, '-')) {
+            if (isset($sale['owner_item'])) {
+                if (!$hasPayment && $sale['state'] === 'delivered'
+                    && $sale['owner_sale'] === $sale['final_price'] && $sale['owner_cost'] === $sale['wholesale_toman']
+                    && (int) $sale['owner_profit'] === (int) $sale['owner_sale'] - (int) $sale['owner_cost']) {
+                    $reconciliation = 'owner_delivered';
+                } elseif (!$hasPayment && $sale['state'] !== 'delivered' && $sale['owner_sale'] === null) {
+                    $reconciliation = 'owner_pending';
+                }
+            } elseif ($hasPayment && !$awaiting && $difference === '0' && !str_starts_with($net, '-')) {
                 $reconciliation = 'matched';
             } elseif (!$hasPayment && $awaiting && $net === '0') {
                 $reconciliation = 'unpaid';
@@ -536,6 +595,10 @@ final class CheckoutDraft
             'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
         if (str_starts_with($invoice['operation_key'], CheckoutRenewals::KEY)) {
             $summary['renewalOf'] = substr($invoice['operation_key'], strlen(CheckoutRenewals::KEY));
+        }
+        if (isset($invoice['owner_item'])) {
+            $summary += ['orderType' => 'دریافت ادمین', 'saleToman' => (int) $invoice['owner_sale'],
+                'costToman' => (int) $invoice['owner_cost'], 'profitToman' => (int) $invoice['owner_profit']];
         }
         $refunded = (int) $invoice['refunded_toman'];
         if ($refunded > 0) {

@@ -70,6 +70,8 @@ final class SellerBot
                 Response::ok();
             }
             $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+            $ownerAction = isset($channel['registrationOwner']) && $sender === $channel['registrationOwner']
+                && ($callback === null || $validCallback) ? OwnerConversation::action($update, $channel) : null;
             $activation = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
                 && preg_match('/\A\/setcard ([0-9]{16})\z/', $text, $destination);
             if ($activation) $command = 'card';
@@ -83,7 +85,7 @@ final class SellerBot
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
-                || ($ticket === null && $challenge === null && !$help && $command === null && $action === null)) {
+                || ($ownerAction === null && $ticket === null && $challenge === null && !$help && $command === null && $action === null)) {
                 Response::ok();
             }
             if (($action !== null || $ticket !== null) && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
@@ -115,6 +117,11 @@ final class SellerBot
                     }
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text];
+                } elseif ($ownerAction !== null) {
+                    [$text, $markup] = OwnerConversation::reply($pdo, $name, $channel, $chatId, $ownerAction, $text);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text, 'reply_markup' => $markup,
+                        'link_preview_options' => ['is_disabled' => true]];
                 } elseif ($ticket !== null) {
                     [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
                     $method = 'sendMessage';
@@ -130,6 +137,14 @@ final class SellerBot
                 } else {
                     [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
                         $help ? $callbackId : null, $command, $gatewayUpdate !== null ? $name : null);
+                    if (($channel['registrationOwner'] ?? null) === $chatId && ($action[0] ?? null) === 's') {
+                        $refs = \Faoxima\Orders\Checkout\OwnerOrder::recent($pdo, $name, $chatId);
+                        if ($refs) $payload['text'] = 'سفارش‌های اخیر شما';
+                        foreach ($refs as $ref) {
+                            $payload['reply_markup']['inline_keyboard'][] = [['text' => 'دریافت ادمین · ' . substr($ref, 0, 8),
+                                'callback_data' => "ys:as:$ref:0"]];
+                        }
+                    }
                 }
             } catch (Throwable $error) {
                 // No call to Telegram has started. Checkout retries reuse the same draft or invoice.

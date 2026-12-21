@@ -23,7 +23,7 @@ $configure = static function (array $channel): void {
 };
 $configure($channel);
 putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode([871 => ['standard' => ['driver' => 'rebecca',
-    'panelCode' => 'office', 'rebeccaAdminId' => 11, 'serviceId' => 19, 'durationDays' => 30, 'dataLimitBytes' => 1073741824]]]));
+    'panelCode' => 'office', 'rebeccaAdminId' => 51, 'serviceId' => 71, 'durationDays' => 30, 'dataLimitBytes' => 1073741824]]]));
 SellerCredit::configure($pdo, 871, 1200000, false);
 $quote = static fn ($reference, $name, $count = 1, $owner = 77101) =>
     OwnerQuote::open($pdo, 'erfshop', $owner, $reference, 'office', $name, $count);
@@ -97,6 +97,10 @@ $denied(fn () => OwnerQuote::open($pdo, 'erf-shop', 77101, 'group', 'office', 'o
 $other = OwnerQuote::open($pdo, 'erf-shop', 77102, 'group', 'office', 'ali');
 checkCredit(preg_match('/^erfshop-[1-9][0-9]{2}-ali$/D', $other['items'][0]['name']) === 1,
     'Two stores with the same normalized prefix were not separated');
+require __DIR__ . '/owner-order.php';
+exerciseOwnerOrder($pdo, $batch, $ten, $expiring, $denied);
 checkCredit(Registry::revoke($pdo, 'erfshop', $channel, 'fixture'), 'Disconnect fixture seller');
 $denied(fn () => $quote('group', 'office', 5));
+$denied(fn () => \Faoxima\Orders\Checkout\OwnerOrder::confirm($pdo, 'erfshop', 77101, $batch['reference']));
+$denied(fn () => \Faoxima\Orders\Checkout\OwnerOrder::status($pdo, 'erfshop', 77101, $batch['reference']));
 echo "Owner quote identity, concurrent suffix, group replay, price snapshot and revoked access passed.\n";

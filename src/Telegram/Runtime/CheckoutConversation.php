@@ -213,10 +213,12 @@ final class CheckoutConversation
         $draft = $quote['draft'];
         $label = $channel['offers'][$offer]['label'] ?? 'اشتراک';
         $title = $invoice === null ? 'خرید' : 'تمدید';
-        return [
-            $title . ' · ' . $label . "\n" . 'مبلغ نهایی ' . self::money((int) $draft['final_price']),
-            [self::button('ساخت فاکتور', 'p', (string) $draft['id']), self::orderListButton()],
-        ];
+        $buttons = [self::button('ساخت فاکتور', 'p', (string) $draft['id']), self::orderListButton()];
+        if ($invoice === null && (string) ($channel['registrationOwner'] ?? '') === $customer
+            && isset($channel['offers'][$offer]['wholesalePrice'])) {
+            array_unshift($buttons, self::button('نام و تعداد اشتراک', 'an', self::offerKey($offer)));
+        }
+        return [$title . ' · ' . $label . "\n" . 'مبلغ نهایی ' . self::money((int) $draft['final_price']), $buttons];
     }
 
     private static function order(PDO $pdo, array $channel, string $customer, array $order, int $now): array

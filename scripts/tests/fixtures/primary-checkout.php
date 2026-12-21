@@ -127,7 +127,7 @@ PHP);
         $channels['primary']['customerWallet'] = $channels['seller']['customerWallet'] = true;
         $channels['primary']['supportKey'] = bin2hex(random_bytes(32));
         $channels['seller']['supportKey'] = bin2hex(random_bytes(32));
-        $channels['seller'] += ['registrationOwner' => 420001, 'forappAccount' => 'seller',
+        $channels['seller'] += ['registrationOwner' => 420001, 'reportKey' => bin2hex(random_bytes(32)), 'forappAccount' => 'seller',
             'forappKey' => bin2hex(random_bytes(32))];
     }
     $channels['coast'] = ['sellerId' => 23, 'webOnly' => true, 'managedOwner' => 420001,
@@ -146,7 +146,7 @@ PHP);
     ];
     putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
     putenv('FAOXIMA_STAGING_PRIMARY_MINIAPP_TESTERS=["420001"]');
-    putenv('FAOXIMA_STAGING_TELEGRAM_TESTERS={"primary":["420001","9100"],"seller":["420001"]}');
+    putenv('FAOXIMA_STAGING_TELEGRAM_TESTERS={"primary":["420001","9100"],"seller":["420001","420002"]}');
     [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
     check($code === 0, 'Install fixture failed');
     \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
@@ -748,6 +748,7 @@ PHP);
         $gateway('notice-claim', $purchase, 409);
         check(Notices::pending($pdo, 'seller', 22) === [], 'Completed notification is still pending');
         echo "Seller reconnect passed: scoped menu, delivered invoice, paused dispatch, in-flight ack and single notice claim.\n";
+        require __DIR__ . "/owner-conversation.php";
 
     }
     echo "Primary checkout parity passed: native Telegram webhook, Mini App, independent web, two buys, two renewals, four Forapp receipts, 164000 toman reconciled.\n";

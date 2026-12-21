@@ -46,6 +46,7 @@ if (($argv[1] ?? null) === '--worker') {
     $pdo = creditDb();
     touch($barrier);
     echo json_encode(creditAttempt(static fn () => match ($operation) {
+        'owner-confirm' => \Faoxima\Orders\Checkout\OwnerOrder::confirm($pdo, 'erfshop', 77101, $input),
         'owner-quote' => \Faoxima\Orders\Checkout\OwnerQuote::open($pdo, 'erfshop', 77101, $input, 'office', 'ali'),
         'buy' => issueCredit($pdo, (int) $seller, (int) $input),
         'pay' => CheckoutInvoices::acceptVerifiedPayment($pdo, (int) $seller, $input, 'verified-receipt', 95000),

@@ -20,6 +20,7 @@ let linkRequest = null;
 let sessionView = null;
 let sellerEnabled = false;
 let ownerReceipts = null;
+let ownerPurchase = false;
 let sessionUsername = null;
 const changes = web && 'BroadcastChannel' in window ? new BroadcastChannel('yasb-session-' + channel) : null;
 function resetSession(notify) {
@@ -704,15 +705,22 @@ function invoiceDetails(invoice, created = false) {
 }
 
 async function orders(after) {
-    const result = await request({ export: 'invoices', ...(after ? { after } : {}) });
+    const recent = ownerPurchase && !after ? await request({}, { ownerAction: 'recent' }) : [];
+    const result = await request({ export: 'invoices', ...(after ? { after } : {}) }).catch(error => {
+        if (!recent.length || error.status !== 400) throw error;
+        return { invoices: [] };
+    });
     select('orders');
-    content.innerHTML = `<h2>سفارش‌های من</h2>${result.invoices.length ? `<div class="seller-list">${result.invoices.map(invoice => `
+    content.innerHTML = `<h2>سفارش‌های من</h2>
+        ${recent.map(id => `<button type="button" class="plan" data-owner-action="status" data-reference="${escapeHtml(id)}">
+            دریافت ادمین <bdi class="seller-order-id">${escapeHtml(id.slice(0, 10))}</bdi></button>`).join('')}
+        ${result.invoices.length ? `<div class="seller-list">${result.invoices.map(invoice => `
         <button type="button" class="plan" data-invoice="${escapeHtml(invoice.invoiceId)}">
             <span class="plan-info"><span class="plan-title">${invoice.refund ? refundLabel(invoice.refund) : (invoice.renewalOf && invoice.status === 'delivered'
                     ? 'تمدید انجام شد' : (statusLabels[invoice.status] ?? 'نیازمند بررسی'))}</span>
                 <bdi class="seller-order-id muted">${escapeHtml(invoice.invoiceId)}</bdi></span>
             <span class="plan-price"><span class="amt">${fmtPrice(invoice.finalPrice)}</span></span>
-        </button>`).join('')}</div>` : '<p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>'}
+        </button>`).join('')}</div>` : recent.length ? '' : '<p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>'}
         ${result.next ? `<button type="button" class="btn btn-ghost mt-md" data-after="${escapeHtml(result.next)}">سفارش‌های قدیمی‌تر</button>` : ''}`;
 }
 
@@ -871,6 +879,89 @@ shell.addEventListener('submit', async event => {
 });
 
 let pendingReview = null;
+function ownerSummary(order) {
+    const plan = offers?.find(item => item.offer === order.offer);
+    const states = { delivered: 'تحویل شد', queued: 'در صف', pending: 'در حال پیگیری' };
+    const links = order.items.filter(item => item.link);
+    content.innerHTML = `<article class="card seller-order"><div class="card-body">
+        <h2>${order.confirmed ? 'دریافت ادمین' : 'پیش‌فاکتور'}</h2>
+        <strong>${escapeHtml(plan?.label || order.offer)} · ${order.quantity} اشتراک</strong>
+        <span>${order.durationDays} روز · ${Number((order.dataLimitBytes / 1073741824).toFixed(2))} گیگابایت</span>
+        <span>فروش هر اشتراک ${fmtPrice(order.unitPrice)} · هزینهٔ شما ${fmtPrice(order.unitCost)}</span>
+        ${order.confirmed ? `<strong>تحویل‌شده ${order.delivered} از ${order.quantity}</strong>
+            <span class="muted">جمع مبالغ فقط برای اشتراک‌های تحویل‌شده است.</span>` : ''}
+        <strong>جمع فروش ${fmtPrice(order.sale)} · هزینه ${fmtPrice(order.cost)} · سود ${fmtPrice(order.profit)}</strong>
+        <div class="seller-list">${order.items.map((item, index) => `<div class="card-body">
+            <bdi dir="ltr" class="seller-order-id">${escapeHtml(item.name)}</bdi>
+            ${order.confirmed ? `<span>${states[item.state]}</span>` : ''}
+            ${item.link ? `<span>فروش ${fmtPrice(item.sale)} · هزینه ${fmtPrice(item.cost)} · سود ${fmtPrice(item.profit)}</span>
+                <input readonly class="seller-link" dir="ltr" id="link-${index}" aria-label="لینک ${escapeHtml(item.name)}" value="${escapeHtml(item.link)}">
+                <button type="button" class="btn btn-ghost" data-copy-link="link-${index}">کپی لینک</button>
+                <button type="button" class="btn btn-ghost" data-owner-action="qr" data-index="${index}" data-reference="${escapeHtml(order.reference)}">نمایش QR</button>
+                <canvas hidden aria-label="QR ${escapeHtml(item.name)}"></canvas>` : ''}
+        </div>`).join('')}</div>
+        ${links.length ? `<textarea readonly class="seller-link" id="link-all" dir="ltr" aria-label="لینک‌های تحویل‌شده">${links.map(item => escapeHtml(item.link)).join('\n')}</textarea>
+            <button type="button" class="btn btn-ghost" data-copy-link="link-all">کپی همهٔ لینک‌ها</button>
+            <button type="button" class="btn btn-ghost" data-owner-action="txt">دریافت فایل TXT</button>` : ''}
+        ${order.confirmed ? '' : '<span>با تأیید، هزینه از اعتبار عمده رزرو می‌شود. نیازی به واریز یا رسید نیست.</span>'}
+        <button type="button" class="btn btn-primary" data-owner-action="${order.confirmed ? 'status' : 'confirm'}"
+            data-reference="${escapeHtml(order.reference)}">${order.confirmed ? 'به‌روزرسانی وضعیت' : 'دریافت ادمین'}</button>
+        <button type="button" class="btn btn-ghost" data-section="orders">سفارش‌های من</button>
+        <button type="button" class="btn btn-ghost" data-section="shop">بازگشت به پلن‌ها</button>
+    </div></article>`;
+}
+
+async function ownerCheckout(button) {
+    const { ownerAction, reference, index } = button.dataset;
+    if (ownerAction === 'txt') {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([document.getElementById('link-all').value], { type: 'text/plain' }));
+        a.download = 'subscriptions.txt';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        return;
+    }
+    if (ownerAction === 'qr') {
+        const canvas = button.nextElementSibling;
+        if (!canvas.hidden) {
+            canvas.hidden = true;
+            button.textContent = 'نمایش QR';
+            return;
+        }
+        const { matrix } = await request({}, { ownerAction, reference, index: Number(index) });
+        const rows = matrix.split('\n');
+        canvas.width = canvas.height = (rows.length + 8) * 6;
+        canvas.style.maxWidth = '100%';
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#000';
+        rows.forEach((row, y) => [...row].forEach((cell, x) => {
+            if (cell === '1') ctx.fillRect((x + 4) * 6, (y + 4) * 6, 6, 6);
+        }));
+        canvas.hidden = false;
+        button.textContent = 'بستن QR';
+        return;
+    }
+    if (ownerAction !== 'quote') return ownerSummary(await request({}, { ownerAction, reference }));
+    const base = content.querySelector('[name="base"]').value.trim().toLowerCase();
+    const quantity = Number(content.querySelector('[name="quantity"]').value || '1');
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(base) || !Number.isSafeInteger(quantity) || quantity < 1) {
+        return signal('نام را با حروف انگلیسی، عدد و خط تیره و تعداد را با عدد صحیح مثبت وارد کنید.');
+    }
+    const offer = pendingReview.plan.offer;
+    const [key, requestReference] = remember('owner:' + JSON.stringify([offer, base, quantity]));
+    try {
+        const order = await request({}, { ownerAction, requestReference, offer, base, quantity });
+        forget(key);
+        ownerSummary(order);
+    } catch (error) {
+        // An expired preview cannot be reused. Keep the key if the response was lost.
+        if (error.status === 409) forget(key);
+        throw error;
+    }
+}
+
 function review(plan, renewalOf = null) {
     pendingReview = { plan, renewalOf };
     content.innerHTML = `<article class="card seller-order"><div class="card-body">
@@ -878,6 +969,12 @@ function review(plan, renewalOf = null) {
         <strong>${escapeHtml(plan.label)}</strong>
         ${renewalOf ? `<bdi class="seller-order-id">${escapeHtml(renewalOf)}</bdi>` : ''}
         <p>مبلغ قابل پرداخت ${fmtPrice(plan.finalPrice)}</p>
+        ${ownerPurchase && plan.ownerPurchase && !renewalOf ? `<div class="seller-list">
+            <label>نام اشتراک<input class="seller-link" name="base" dir="ltr" maxlength="64" placeholder="office" autocomplete="off"></label>
+            <label>تعداد اشتراک<input class="seller-link" name="quantity" dir="ltr" type="number" inputmode="numeric" min="1" value="1"></label>
+            <span class="muted">برای دریافت از اعتبار عمده، ابتدا نام‌های نهایی و هزینه را بررسی کنید.</span>
+            <button type="button" class="btn btn-primary" data-owner-action="quote">پیش‌فاکتور دریافت ادمین</button>
+        </div>` : ''}
         <p class="muted">با تأیید شما فاکتور صادر می‌شود.</p>
         <button type="button" class="btn btn-primary" data-confirm-offer>تأیید و صدور فاکتور</button>
         ${renewalOf ? `<button type="button" class="btn btn-ghost" data-invoice="${escapeHtml(renewalOf)}">بازگشت به سفارش</button>`
@@ -1030,12 +1127,13 @@ shell.addEventListener('click', async event => {
         else if (section === 'identity') await identity();
         else if (section === 'campaigns') await campaignPreferences();
         else if (campaignChoice !== undefined) await campaignPreferences({ subscribed: campaignChoice === 'true', revision: Number(campaignRevision) });
+        else if (ownerPurchase && button.dataset.ownerAction) await ownerCheckout(button);
         else if (offer !== undefined) review(offers[Number(offer)]);
         else if (button.dataset.confirmOffer !== undefined) await checkout(pendingReview.plan, pendingReview.renewalOf);
         else if (renew) review({ offer: renewOffer, finalPrice: Number(renewPrice), label: `تمدید ${Number(button.dataset.renewDays).toLocaleString('fa-IR')} روزه` }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
         else if (copyLink !== undefined) {
-            const input = content.querySelector('.seller-link');
+            const input = copyLink ? document.getElementById(copyLink) : content.querySelector('.seller-link');
             input.select();
             try {
                 await navigator.clipboard.writeText(input.value);
@@ -1047,7 +1145,10 @@ shell.addEventListener('click', async event => {
         }
         focus = copyLink === undefined && !file;
     } catch (error) {
-        if (campaignChoice !== undefined || section === 'campaigns') {
+        if (button.dataset.ownerAction && error.status !== 401) {
+            signal(error.status === 409 ? 'اعتبار عمده و اعتبار زمانی پیش‌فاکتور را بررسی کنید.'
+                : 'پاسخ سفارش دریافت نشد. دوباره همین درخواست را بفرستید یا سفارش‌های من را بررسی کنید.');
+        } else if (campaignChoice !== undefined || section === 'campaigns') {
             signal('تنظیم پیام‌ها ذخیره نشد. دوباره بخش پیام‌های فروشگاه را باز کنید.');
         } else if (linkAction || section === 'identity') {
             signal('اتصال ممکن نشد. دوباره امتحان کنید.');
@@ -1100,6 +1201,7 @@ async function boot() {
         const invoice = !web && ordersLink ? new URLSearchParams(location.search).get('invoice') : null;
         const brand = await request({ view: 'brand' });
         ownerReceipts = brand.pendingReceipts ?? null;
+        ownerPurchase = !web && brand.ownerPurchase === true;
         offers = null;
         brandHeader.querySelector('.brand-mark').textContent = brand.mark;
         brandHeader.querySelector('.brand-title').textContent = brand.name;
