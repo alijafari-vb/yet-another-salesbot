@@ -224,7 +224,7 @@
 | A04.02 | 0.34 | PASS | مزایای سطح و تعرفه، اعتبار آزاد و رزرو، شارژ، خرید عمده و گروهی و مدیریت سرویس بدون ساخت فروشگاه اختصاصی | [agentServices](https://github.com/alijafari-vb/yet-another-salesbot/blob/3e71bcc0ee859a766c7c939c7ccbc59fb507a559/docs/recovery/evidence/agent-services/README.md) |
 | A04.03 | 0.52 | RECHECK | از نقش تأییدشده تا راه‌اندازی سه‌فیلدی با گوشی، لینک بات و فروشگاه روی دامنهٔ اصلی با نام بات، ورود مالک به مدیریت بدون DNS اختصاصی | — |
 | A04.04 | 0.34 | OPEN | تداوم سفارش و لینک اشتراک پس از قطع و تغییر بات، دسترسی مستقیم به اشتراک بدون تلگرام و تعیین تکلیف تعهد قبلی | — |
-| A04.05 | 0.34 | RECHECK | تنظیم کارت، صاحب حساب، پشتیبانی و پلن در محیط خود نماینده و اولین فروش فقط با مقصد معتبر، اعتبار و مسیر تحویل | [agentPlans](https://github.com/alijafari-vb/yet-another-salesbot/blob/b3ac60d4d7816b688f0475770d16141a0eb70362/docs/recovery/evidence/agent-plans/README.md) |
+| A04.05 | 0.34 | RECHECK | تنظیم کارت، صاحب حساب، پشتیبانی و پلن در محیط خود نماینده و اولین فروش فقط با مقصد معتبر، اعتبار و مسیر تحویل | [cardPolicy](https://github.com/alijafari-vb/yet-another-salesbot/blob/b44aa26905c6c27b99444b455a99c00061752a74/docs/recovery/evidence/payment-policy/README.md) |
 
 ### A05
 
@@ -484,7 +484,7 @@
 | C07.01 | 0.46 | PASS | رزرو و انقضای مبلغ کارت | [rc-C07](https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L41) |
 | C07.02 | 0.23 | PASS | نمایش مبلغ و مقصد فوراپ پس از بازگشت به فاکتور | [web](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878148096) |
 | C07.03 | 0.46 | OPEN | سقف کارت و مقصد معتبر، نام تأیید فوری یا دستی برای مشتری و مالک، برابری روش‌ها بر اساس سیاست فروشگاه در تمام ورودی‌ها، منع روش غیرفعال از API، تفکیک وصول عمده از خرده | — |
-| C07.04 | 0.68 | OPEN | وصول هم‌ثانیه و کسری و بازتخصیص اصلی، صف رسید دیررس، بی‌تصمیم یا نامطمئن نماینده، منع پرداخت دوم و کنترل مرجع در رقابت، احراز دوباره هنگام تغییر مقصد و تثبیت مقصد قدیم، پیگیری از محیط آغازکننده و کنترل پرداخت هم‌زمان | — |
+| C07.04 | 0.68 | OPEN | وصول هم‌ثانیه و کسری و بازتخصیص اصلی، صف رسید دیررس، بی‌تصمیم یا نامطمئن نماینده، منع پرداخت دوم و کنترل مرجع در رقابت، احراز دوباره هنگام تغییر مقصد و تثبیت مقصد قدیم، پیگیری از محیط آغازکننده و کنترل پرداخت هم‌زمان | [cardPolicy](https://github.com/alijafari-vb/yet-another-salesbot/blob/b44aa26905c6c27b99444b455a99c00061752a74/docs/recovery/evidence/payment-policy/README.md) |
 
 ### C08
 
