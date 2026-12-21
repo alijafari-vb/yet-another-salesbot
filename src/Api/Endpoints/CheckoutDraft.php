@@ -29,6 +29,7 @@ use Faoxima\Orders\Checkout\SellerCheckoutReadiness;
 use Faoxima\Orders\Checkout\SellerPaymentUnavailable;
 use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\SellerMembership;
+use Faoxima\Orders\Checkout\SellerLocalPolicy;
 use Faoxima\Orders\Checkout\TransferDestination;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use Faoxima\Support\StorefrontTickets;
@@ -127,9 +128,10 @@ final class CheckoutDraft
                 StorefrontTicketRequest::serve(new StorefrontTickets($db, $sellerId, $customer, $linked, $operator), $method, $role === 'seller');
                 return;
             }
+            $webOwner = null;
             $customerId = $webCustomer === null
                 ? self::authenticateCustomer($channel['botToken'])
-                : $webCustomer($name, $channel);
+                : $webCustomer($name, $channel, $webOwner);
 
             $templates = $channel;
             if (CheckoutChannels::directSupport($channel)) {
@@ -158,9 +160,22 @@ final class CheckoutDraft
                 && (string) ($channel['registrationOwner'] ?? '') === $customerId;
             if (array_key_exists('workspace', $_GET)) {
                 header('Cache-Control: private, no-store');
-                if (!$bankOwner || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
+                if ((!$bankOwner && !$webOwner) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
-                if (($payload['route'] ?? null) !== 'owner/bank') Response::forbidden();
+                if (($payload['route'] ?? null) === SellerLocalPolicy::ROUTE) {
+                    self::validatePolicyRequest($payload);
+                    try {
+                        $result = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,
+                            $bankOwner ? (int)$customerId : null,$payload);
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current seller policy');
+                        return;
+                    }
+                    if (!$result) Response::forbidden();
+                    Response::ok($result);
+                    return;
+                }
+                if (!$bankOwner || ($payload['route'] ?? null) !== 'owner/bank') Response::forbidden();
                 self::validateBankRequest($payload);
                 try {
                     Response::ok(TransferDestination::bank($connect(), $name, $channel, (int) $customerId, $payload));
@@ -312,6 +327,11 @@ final class CheckoutDraft
                                 if (isset($channel['offers'][$plan['offer']]['wholesalePrice'])) $result[$index]['ownerPurchase'] = true;
                             }
                         }
+                    }
+                    if ($_GET['view'] === 'brand' && ($webOwner || isset($result['workspace']))) {
+                        $policy = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,
+                            $bankOwner ? (int)$customerId : null,['phase'=>'read']);
+                        if ($policy) $result['workspace'][] = SellerLocalPolicy::ROUTE;
                     }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
@@ -779,6 +799,22 @@ final class CheckoutDraft
             Response::unauthorized('Invalid Telegram customer');
         }
         return (string) $id;
+    }
+
+    private static function validatePolicyRequest(array $data): void
+    {
+        $phase = $data['phase'] ?? null;
+        if (($data['context'] ?? null) !== []) Response::badRequest();
+        if ($phase === 'read' && count($data) === 3) return;
+        if (!is_string($data['reference'] ?? null)
+            || !preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/', $data['reference'])) Response::badRequest();
+        if ($phase === 'commit' && count($data) === 5 && is_string($data['token'] ?? null)
+            && preg_match('/\A[a-f0-9]{48}\z/', $data['token'])) return;
+        if ($phase === 'review' && count($data) === 8 && ($data['intent'] ?? null) === 'preview3'
+            && ($data['slot'] ?? null) === 'n59' && is_string($data['id'] ?? null)
+            && is_array($data['values'] ?? null) && count($data['values']) === 1
+            && in_array($data['values']['set3_card'] ?? null,['inherit','off'],true)) return;
+        Response::badRequest();
     }
 
     private static function validateBankRequest(array $data): void

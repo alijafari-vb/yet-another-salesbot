@@ -35,4 +35,6 @@ $connect = static function (): PDO {
     }
     return $database = $pdo;
 };
-CheckoutDraft::run($channels, $connect, static fn (string $channel, array $config): string => StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $connect, $config));
+CheckoutDraft::run($channels, $connect, static function (string $channel, array $config, ?array &$owner = null) use ($origin, $issuer, $connect): string {
+    return StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $connect, $config, $owner);
+});

@@ -88,13 +88,31 @@ if (invoice === null) {
         return (await response.json()).obj;
     };
     assert.equal(brand.workspace,undefined);
-    assert.deepEqual((await call(owner,undefined,200,cards)).workspace,['owner/bank']);
+    assert.deepEqual((await call(owner,undefined,200,cards)).workspace,['owner/bank','owner/localPolicy']);
     assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
     const read = {route:'owner/bank',context:{},phase:'read'};
     await workspace(customer,read,403);
     await workspace(wrongBot,read,401);
     await workspace(owner,read,404,env);
     await workspace(owner,{...read,context:{tenant:23}},400);
+    const policy = { ...read, route:'owner/localPolicy' };
+    await workspace(customer,policy,403);
+    const local = await workspace(owner,policy);
+    assert.equal(local.inputs.set3_card.value,'inherit');
+    const change = async (version, mode) => {
+        const payload = {...policy,phase:'review',intent:'preview3',slot:'n59',reference:crypto.randomUUID(),
+            id:version,values:{set3_card:mode}};
+        const preview = await workspace(owner,payload);
+        return {...policy,phase:'commit',reference:payload.reference,token:preview.token};
+    };
+    const stop = await change(local.actions.n59.id,'off');
+    await workspace(customer,stop,403);
+    const closed = await workspace(owner,stop);
+    assert.equal(closed.inputs.set3_card.value,'off');
+    assert.equal((await workspace(owner,stop)).actions.n59.id,closed.actions.n59.id);
+    const resume = await change(closed.actions.n59.id,'inherit');
+    assert.equal((await workspace(owner,resume)).inputs.set3_card.value,'inherit');
+    await workspace(owner,stop,409);
     const model = await workspace(owner,read);
     assert.equal(model.layout,'v32');
     assert.equal(model.inputs.holder.value,initial.holder);

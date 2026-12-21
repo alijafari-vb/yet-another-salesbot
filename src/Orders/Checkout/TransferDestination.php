@@ -50,6 +50,8 @@ final class TransferDestination
                 ->execute([time()]);
             $db->prepare('DELETE FROM checkout_card_review WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
                 ->execute([time()]);
+            $db->prepare('DELETE FROM checkout_local_review WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
+                ->execute([time()]);
         } catch (\PDOException $error) {
             if ($error->getCode() !== '42S02') throw $error;
         }
@@ -98,7 +100,7 @@ final class TransferDestination
         return $read->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
-    private static function authorize(PDO $db, string $name, array $channel, int $actor): string
+    public static function ownerScope(PDO $db, string $name, array $channel, int $actor): string
     {
         if (!CheckoutChannels::directSupport($channel) || $channel['registrationOwner'] !== $actor) throw new DomainException();
         $read = $db->prepare('SELECT agent,expire,User_Status FROM user WHERE id=? FOR UPDATE');
@@ -116,7 +118,7 @@ final class TransferDestination
     {
         $holder = SellerTransfer::validate($card, $holder);
         return Store::tx($db, static function () use ($db,$name,$channel,$actor,$card,$holder): array {
-            $scope = self::authorize($db, $name, $channel, $actor);
+            $scope = self::ownerScope($db, $name, $channel, $actor);
             $shop = $channel['sellerId'];
             $current = self::current($db, $shop);
             if ($current['destination'] === $card && $current['holder'] === $holder) throw new DomainException();
@@ -140,7 +142,7 @@ final class TransferDestination
     public static function bank(PDO $db, string $name, array $channel, int $actor, array $data): array
     {
         return Store::tx($db, static function () use ($db, $name, $channel, $actor, $data): array {
-            $scope = self::authorize($db, $name, $channel, $actor);
+            $scope = self::ownerScope($db, $name, $channel, $actor);
             $shop = $channel['sellerId'];
             $current = self::current($db, $shop, $data['phase'] !== 'read');
             $revision = (int) $current['revision'];
@@ -208,7 +210,7 @@ final class TransferDestination
         foreach ($channels as $name => $channel) {
             if ($channel['sellerId'] !== $shop || !CheckoutChannels::directSupport($channel)) continue;
             return Store::tx($db, static function () use ($db,$shop,$name,$channel,$actor,$op,$hash): array {
-                $scope = self::authorize($db, $name, $channel, $actor);
+                $scope = self::ownerScope($db, $name, $channel, $actor);
                 $current = self::current($db, $shop);
                 $read = $db->prepare('SELECT * FROM checkout_card_change WHERE tenant_id=? AND owner_id=? AND token_hash=? FOR UPDATE');
                 $read->execute([$shop,$actor,$hash]);

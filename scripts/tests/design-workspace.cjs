@@ -130,7 +130,7 @@ async function main() {
                     return request.fulfill({json:{obj:{route,layout:'v32',message:off?'تغییر ثبت شد':'',
                         inputs:{set3_card:{value:off?'off':'inherit',options:[{id:'inherit',label:'ارث‌بری'},{id:'off',label:'خاموش'}]}},
                         states:{n57:{hidden:true},n84:{tone:off?'gold':'green'}},values:{t26:off?'بسته':'فعال'},
-                        actions:{n59:{kind:'review',id:7}}}}});
+                        actions:{n59:{kind:'review',id:'7'}}}}});
                 });
                 await doc.locator('[data-go=localPolicy]').click();
                 const policy=doc.locator('#workspace3');
@@ -145,7 +145,7 @@ async function main() {
                 await field.waitFor();
                 assert.equal(await field.inputValue(),'inherit');
                 assert.deepEqual(policyCalls[1].values,{set3_card:'off'});
-                assert.equal(policyCalls[1].id,7);
+                assert.equal(policyCalls[1].id,'7');
                 assert.deepEqual(policyCalls[2],policyCalls[3]);
                 await field.selectOption('off');
                 await policy.locator('[data-intent=preview3]').click();

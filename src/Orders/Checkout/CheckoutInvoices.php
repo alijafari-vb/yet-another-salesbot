@@ -77,6 +77,7 @@ final class CheckoutInvoices
                 FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
             ) ENGINE=InnoDB",
             ...TransferDestination::schema(),
+            ...SellerLocalPolicy::schema(),
             'CREATE TABLE IF NOT EXISTS checkout_receipt_review (
                 receipt_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
                 invoice_id BINARY(16) NOT NULL, photo_hash BINARY(32) NOT NULL,
@@ -159,6 +160,9 @@ final class CheckoutInvoices
             $wholesale = $draft['wholesale_toman'];
             SellerCredit::reserve($pdo, $tenantId, $id, $wholesale === null ? null : (int) $wholesale, $now);
 
+            // Match the policy writer's membership -> card -> revision lock order.
+            // A refusal rolls back the provisional invoice, renewal attachment and credit hold.
+            SellerLocalPolicy::permitNewInvoice($pdo, $tenantId);
             if ($bindCard) TransferDestination::bind($pdo, $tenantId, $id);
             if ($gatewayChannel !== null) {
                 Notices::invoice($pdo, $gatewayChannel, $tenantId, $customerId, $id, $operation === 'getextenduser', $now);

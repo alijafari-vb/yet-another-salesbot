@@ -13,7 +13,7 @@ final class StorefrontSession
     private const COOKIE_ATTRIBUTES = ['path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Strict'];
     private const LIFETIME = 3600;
 
-    public static function authorize(string $origin, string $issuer, string $channel, int $seller, callable $connect, array $config): string
+    public static function authorize(string $origin, string $issuer, string $channel, int $seller, callable $connect, array $config, ?array &$owner = null): string
     {
         $method = $_SERVER['REQUEST_METHOD'] ?? '';
         if ($method === 'POST' && ($_SERVER['HTTP_ORIGIN'] ?? '') !== $origin) {
@@ -134,6 +134,8 @@ final class StorefrontSession
         }
         if (isset($_SESSION['account']) && $policy !== null) {
             header('X-Store-Seller: enabled');
+            if (isset($_GET['workspace']) && !isset($_SERVER['HTTP_X_STORE_VIEW'])) Response::forbidden();
+            $owner = ['account'=>$_SESSION['account'], 'view'=>hash('sha256','storefront-view:' . session_id())];
         }
         if (in_array($action, ['seller', 'seller-agent', 'seller-apply', 'seller-save', 'seller-setup', 'seller-trial', 'seller-credit', 'seller-register-card', 'seller-inbox-card', 'seller-photo-card', 'seller-reject-card', 'seller-approve-card', 'seller-publish', 'seller-restore', 'seller-withdraw'], true)) {
             if (!isset($_SESSION['account']) || !$policy) {
