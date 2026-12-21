@@ -2,7 +2,7 @@ const {chromium}=require('playwright/test');
 const {join}=require('node:path');
 const fs=require('node:fs');
 const root=join(__dirname,'..');
-async function extract(){
+async function extract(cases=null){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_BIN});
  try{
  const doc=await browser.newPage({viewport:{width:1280,height:840}});
@@ -10,7 +10,8 @@ async function extract(){
  const routes=[...new Set(fs.readFileSync(join(root,'docs/recovery/UI-UX/audit.tsv'),'utf8').trim().split('\n').slice(1).flatMap(l=>l.split('\t')[5].split(',')).filter(r=>r.includes('/')&&!r.split('/')[0].endsWith('Bot')))];
  await doc.route('**/*',r=>r.request().url()==='http://localhost/design.html'?r.fulfill({path:design}):r.abort());
  await doc.goto('http://localhost/design.html#web/home');
- const data=await doc.evaluate(routes=>{
+ doc.on('console',msg=>{if(msg.type()==='warning')console.error(msg.text())});
+ const data=await doc.evaluate(({routes,cases})=>{
     const iconsByMarkup=new Map(Object.keys(icons).map(k=>{const el=document.createElement('div');el.innerHTML=icons[k];return [el.innerHTML,k]}));
     function encode(n){
         if(n.nodeType===3)return n.textContent;
@@ -18,11 +19,48 @@ async function extract(){
         if(n.localName==='svg')return ['icon',iconsByMarkup.get(n.outerHTML)||'unknown'];
         return [n.localName,Object.fromEntries([...n.attributes].map(a=>[a.name,a.value])),...Array.from(n.childNodes,encode).filter(Boolean)];
     }
+    if(cases){
+        const result={};
+        for(const [route,actions] of Object.entries(cases)){
+            for(const cmd of actions.split(' ')){
+                const [actor,view]=route.split('/');
+                const key=cmd.split(':')[0];
+                const dialog=document.querySelector('#dialog');
+                dialog.close();
+                newRole(actor,view);
+                if(key==='biUndo')biLocal().expenses[0]={id:'test',n:100,note:'سند ۱'};
+                if(key==='biSale')memo3().sales[0]={id:'test',q:makeQuote(),cost:100,channel:'کارت‌به‌کارت'};
+                if(key==='wcRestore')wc.log[0]={canFund:true,paused:false,perPayment:100};
+                if(key==='pickPay')mBills.push(...[1,2].map(n=>({...mBills[0],who:activePerson,id:'test-'+n,sum:100})));
+                if(key==='sendPreview'){
+                    $('#destUser').value=accounts[1].handle;
+                    $('#transferMoney').value='100';
+                }
+                if(key==='cfgLog')prefHistory[0]={key:'brandDesk',data:{0:'مثال ۱'}};
+                if(key==='stockOpen' && !memo3().internal.length)memo3().internal.push(me().subs[0]);
+                if(key==='reserve3')picked().reserved=true;
+                if(key==='labelMulti'||key==='exportMulti')fl().selected=new Set([me().subs[0].id]);
+                if(key==='preview3'){
+                    const input=document.querySelector('#limit3');
+                    if(input)input.value='10561';else{const opt=document.querySelector('select[id^=set3_]');if(opt)opt.selectedIndex=(opt.selectedIndex+1)%opt.options.length;}
+                }
+                for(const id of ['biRef','biNote','biN','amtDoc','whyDoc','refDoc']){
+                    const input=document.getElementById(id);
+                    if(input)input.value='10561';
+                }
+                action(cmd,[...document.querySelectorAll('main [data-go]')].find(el=>el.dataset.go===cmd));
+                if(!dialog.open)throw Error('Missing reference dialog '+route+' '+key);
+                result[actor+'/'+key]=encode(dialog);
+                dialog.close();
+            }
+        }
+        return result;
+    }
     return Object.fromEntries(routes.map(r=>{
         newRole(...r.split('/'));
         return [r,encode(document.querySelector('main'))];
     }));
- },routes);
+ },{routes,cases});
  return data;
  } finally {await browser.close()}
 }
@@ -111,5 +149,5 @@ async function generate(){
     }else console.log(Object.keys(data).length,'reference layouts');
     return {data,fixtures};
 }
-module.exports={generate,compile};
+module.exports={generate,compile,extract};
 if(require.main===module)generate().catch(error=>{console.error(error);process.exitCode=1;});

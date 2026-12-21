@@ -6,18 +6,20 @@ const YASBScreens = (() => {
     const tags = new Set('div span b bdi small p i strong br hr h1 h2 article section table tr td th thead tbody details summary button input label select textarea'.split(' '));
     const own = (o,k) => Object.hasOwn(o || {},k) ? o[k] : undefined;
     const scalar = value => ['string','number'].includes(typeof value) ? String(value) : '';
-    async function layout(route) {
+    async function layout(route,dialog=false) {
         const actor = route.split('/')[0];
         if (!actors.has(actor)) throw Error('Unknown surface');
-        if (!cache.has(actor)) {
-            const link = document.querySelector('link[data-layout="'+actor+'"]');
+        const resource=dialog?'dialogs':actor;
+        if (!cache.has(resource)) {
+            const link = document.querySelector('link[data-layout="'+resource+'"]');
             if (!link || new URL(link.href).origin !== location.origin) throw Error('Missing layout asset');
-            cache.set(actor,fetch(link.href,{credentials:'same-origin'}).then(response=>{
+            cache.set(resource,fetch(link.href,{credentials:'same-origin'}).then(response=>{
                 if (!response.ok) throw Error('Layout unavailable');
                 return response.json();
-            }).catch(error=>{cache.delete(actor);throw error;}));
+            }).catch(error=>{cache.delete(resource);throw error;}));
         }
-        const tree=own(await cache.get(actor),route);
+        const source=await cache.get(resource);
+        const tree=own(dialog?own(source,actor):source,route);
         if (!tree) throw Error('Unknown layout');
         return tree;
     }
@@ -28,7 +30,7 @@ const YASBScreens = (() => {
         const actions=new WeakMap();
         const actor=model.route.split('/')[0];
         const fields=new Map();
-        const prefix='screen-'+model.route.replace('/','-')+'-';
+        const prefix='screen-'+(model.dialog||model.route).replace('/','-')+'-';
         function visual(parent,scope) {
             const template=document.createElement('template');
             if (parent?.class?.split(' ').includes('qr')) {
@@ -81,11 +83,13 @@ const YASBScreens = (() => {
                 const key=a.field+instance;
                 const f=own(scope.inputs,a.field);
                 el.name=key;
+                if(a.type==='password')el.dataset.private='1';
                 el.id=prefix+key;
                 fields.set(key,el);
                 el.disabled=!f || f.disabled===true;
                 el.required=f?.required===true;
                 if (a.readonly || f?.readonly) el.readOnly=true;
+                if (f?.maxLength && ['text','password','textarea','search'].includes(el.type)) el.maxLength=Math.min(4000,Math.max(1,Number(f.maxLength)||1));
                 if (f?.label) el.setAttribute('aria-label',scalar(f.label));
                 if (tag==='select') {
                     for (const opt of f?.options||[]) el.add(new Option(scalar(opt.label),scalar(opt.id)));
@@ -103,7 +107,8 @@ const YASBScreens = (() => {
                 const binding=own(scope.actions,a.key);
                 const route=actor+'/'+a.action;
                 const local=a.action==='back'?{kind:'back'}:!a.parameter&&allowed.includes(route)?{kind:'open',route}:null;
-                const command=binding===undefined?local:binding;
+                const command=a.action==='eye'&&binding!==null?{kind:'eye'}:model.dialog&&a.action==='close'&&a.label==='بستن'?{kind:'back'}:
+                    binding===undefined?local:binding;
                 if (a.action==='samplePhoto'||!command || command.enabled===false || (command.kind==='open' && !allowed.includes(command.route))) {
                     el.hidden=true;
                     el.disabled=true;
@@ -139,16 +144,58 @@ const YASBScreens = (() => {
         return {form,actions,fields};
     }
 
-    async function render(root,model,{allowed,back,open,send}) {
+    async function sheet(parent,button,cmd,model,handlers) {
+        if (parent.getAttribute('aria-busy')==='true'||parent.querySelector(':scope > dialog[open]')) return;
+        const actor=model.route.split('/')[0];
+        const key=cmd.dialog||actor+'/'+cmd.action;
+        if(!key.startsWith(actor+'/')||!cmd.model||cmd.model.fixtureOnly)throw Error('Invalid dialog');
+        const dialog=document.createElement('dialog');
+        if(parent.closest('#workspace3')?.querySelectorAll('dialog[open]').length>=4)throw Error('Dialog stack full');
+        dialog.className='screen-dialog';
+        dialog.setAttribute('aria-label','جزئیات');
+        dialog.dataset.screen=key;
+        const back=()=>{if (!dialog.hasAttribute('aria-busy'))dialog.close();};
+        dialog.addEventListener('cancel',e=>{
+            e.preventDefault();
+            if(dialog.querySelector('[data-confirm]')) {
+                const edit=dialog.querySelector('[data-edit]');
+                if(edit&&!edit.disabled)edit.click();
+                else if(dialog.querySelector('[data-retry]'))back();
+                return;
+            }
+            back();
+        });
+        dialog.addEventListener('close',()=>{
+            dialog.remove();
+            if(button.isConnected)button.focus({preventScroll:true});
+        },{once:true});
+        parent.append(dialog);
+        parent.setAttribute('aria-busy','true');
+        try {
+            await render(dialog,{...cmd.model,route:model.route,dialog:key},
+                {...handlers,back,source:{intent:cmd.action,slot:cmd.key,id:cmd.id}});
+            if(!dialog.isConnected)return;
+            const heading=dialog.querySelector('h2');
+            if(heading)dialog.setAttribute('aria-label',heading.textContent);
+            dialog.showModal();
+            (dialog.querySelector('input:not(:disabled):not([hidden]),textarea:not(:disabled),select:not(:disabled)')||
+                dialog.querySelector('button:not([hidden])'))?.focus({preventScroll:true});
+        } catch(error) {
+            dialog.remove();
+            throw error;
+        } finally {parent.removeAttribute('aria-busy');}
+    }
+
+    async function render(root,model,{allowed,back,open,send,source}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
-        const tree=await layout(model.route);
+        const tree=await layout(model.dialog||model.route,!!model.dialog);
         if (!root.isConnected) return;
         const {form,actions,fields}=build(tree,model,allowed);
         const actor=model.route.split('/')[0];
         const nav=document.createElement('nav');
         nav.className='workspace-nav';
         nav.setAttribute('aria-label','مسیرهای مجاز');
-        const entries=actor==='admin'?admNav:actor==='owner'?ownerNav:[];
+        const entries=model.dialog?[]:actor==='admin'?admNav:actor==='owner'?ownerNav:[];
         for(const [key,label,icon] of entries) {
             const route=actor+'/'+key;
             if (!allowed.includes(route)) continue;
@@ -161,7 +208,7 @@ const YASBScreens = (() => {
             button.onclick=()=>{if(!root.hasAttribute('aria-busy')&&model.route!==route)open(route,{})};
             nav.append(button);
         }
-        if(!form.querySelector('[data-intent="back"]:not([hidden])')) {
+        if(!model.dialog&&!form.querySelector('[data-intent="back"]:not([hidden])')) {
             const leave=document.createElement('button');
             leave.type='button';
             leave.className='link';
@@ -176,7 +223,7 @@ const YASBScreens = (() => {
         notices.textContent=scalar(model.message);
         root.replaceChildren(nav,notices,form);
         nav.hidden=!nav.childElementCount;
-        const fail=msg=>{notices.hidden=false;notices.textContent=msg;};
+        const fail=msg=>{notices.hidden=false;notices.textContent=msg;notices.scrollIntoView({block:'nearest'});};
         let method=null;
         const select=(intent,chosen)=>{
             for(const b of form.querySelectorAll('button[data-intent]')) {
@@ -200,6 +247,13 @@ const YASBScreens = (() => {
                 }
                 values[key]=value;
             }
+            const selection=Object.create(null);
+            for(const button of form.querySelectorAll('button[aria-pressed=true]:not([hidden])')){
+                const command=actions.get(button);
+                if(command?.kind==='select'&&!command.all&&command.group&&command.id!=null)
+                    (selection[command.group]??=[]).push(command.id);
+            }
+            if(Object.keys(selection).length)values.selection=selection;
             if(method) values.method=method;
             return values;
         }
@@ -226,11 +280,70 @@ const YASBScreens = (() => {
         form.onclick=async event=>{
             const button=event.target.closest('button');
             const cmd=button&&actions.get(button);
-            if(!cmd||form.hidden)return;
+            if(!cmd||form.hidden||!form.isConnected)return;
             event.stopPropagation();
             event.preventDefault();
             if(root.hasAttribute('aria-busy'))return;
             if(cmd.kind==='back')return back();
+            if(cmd.kind==='eye'){
+                const input=button.parentElement.querySelector('input');
+                if(!input||!['text','password'].includes(input.type))return;
+                const visible=input.type==='password';
+                input.type=visible?'text':'password';
+                button.setAttribute('aria-pressed',String(visible));
+                button.setAttribute('aria-label',visible?'پنهان کردن رمز':'نمایش رمز');
+                button.innerHTML=ic(visible?'EyeOff':'Eye');
+                return;
+            }
+            if(cmd.kind==='step'){
+                const field=fields.get(cmd.field);
+                if(!field||field.disabled||field.readOnly||!field.dataset.integer)return;
+                const value=Number(read()[cmd.field]);
+                if(!Number.isSafeInteger(value)||![1,-1].includes(cmd.delta))return;
+                field.value=String(Math.max(+field.dataset.minimum,Math.min(+field.dataset.maximum,value+cmd.delta)));
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return;
+            }
+            if(cmd.kind==='clear'){
+                for(const name of cmd.fields||[]){
+                    const field=fields.get(name);
+                    if(!field||field.disabled||field.readOnly)continue;
+                    if(field.type==='checkbox')field.checked=false;
+                    else if(field.tagName==='SELECT')field.selectedIndex=0;
+                    else field.value='';
+                    field.dispatchEvent(new Event('input',{bubbles:true}));
+                }
+                return;
+            }
+            if(cmd.kind==='dialog'){
+                try {await sheet(root,button,cmd,model,{allowed,back,open,send});}
+                catch {fail('پنجره بارگذاری نشد. دوباره تلاش کنید.');}
+                return;
+            }
+            if(cmd.kind==='download'){
+                if(!Array.isArray(cmd.rows))return fail('داده‌ای برای خروجی وجود ندارد.');
+                const a=document.createElement('a');
+                a.download='records.json';
+                a.href=URL.createObjectURL(new Blob([JSON.stringify(cmd.rows,null,2)],{type:'application/json'}));
+                a.click();
+                setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+                return;
+            }
+            if(cmd.kind==='select'){
+                const group=scalar(cmd.group);
+                if(!group)return;
+                const selected=button.getAttribute('aria-pressed')!=='true';
+                for(const other of form.querySelectorAll('button[data-intent]')){
+                    const entry=actions.get(other);
+                    if(entry?.group!==group||entry.kind!=='select'||other.disabled||other.hidden)continue;
+                    if(cmd.all||other===button||entry.all){
+                        const on=entry.all&&!cmd.all?false:selected;
+                        other.setAttribute('aria-pressed',String(on));
+                        other.classList.toggle('marked',on);
+                    }
+                }
+                return;
+            }
             if(cmd.kind==='open')return open(cmd.route,{id:cmd.id});
             if(cmd.kind==='copy')return copyDesign(scalar(cmd.value));
             if(cmd.kind==='preset'){
@@ -251,10 +364,13 @@ const YASBScreens = (() => {
             }
             if(!['query','review'].includes(cmd.kind))return fail('این عملیات در دسترس نیست.');
             const values=read();
+            if(cmd.requiresSelection&&!values.selection?.[cmd.requiresSelection]?.length)
+                return fail('ابتدا دست‌کم یک مورد را انتخاب کنید.');
             if(cmd.kind==='review'){
                 if(!form.reportValidity())return;
                 if(cmd.action==='wcCreate'&&!method)return fail('روش پرداخت را انتخاب کنید.');
             }
+            if(cmd.kind==='query')for(const [key,field] of fields)if(field.dataset.private)delete values[key];
             const payload={phase:cmd.kind==='query'?'read':'review',intent:cmd.action,slot:cmd.key,id:cmd.id,values};
             if(payload.phase==='review'){
                 payload.reference=crypto.randomUUID();
@@ -266,7 +382,8 @@ const YASBScreens = (() => {
                     finally { form.inert=false; }
                 }
             }
-            return send(payload);
+            if(model.dialog)Object.assign(payload,{dialog:model.dialog,source});
+            return send(payload,root);
         };
         form.querySelector('h1')?.focus({preventScroll:true});
     }

@@ -20,6 +20,7 @@ final class StorefrontAssets
         'assets/v1.3.5/design-workspace.js' => true,
         'assets/v1.3.5/design-screens.js' => true,
         'assets/v1.3.5/design-admin.json' => true,
+        'assets/v1.3.5/design-dialogs.json' => true,
         'assets/v1.3.5/design-owner.json' => true,
         'assets/v1.3.5/design-web.json' => true,
         'assets/v1.3.5/design-dealer.json' => true,

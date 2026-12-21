@@ -121,7 +121,7 @@ const YASBWorkspace = (() => {
         allowed=allowed.filter(key=>key.startsWith(actor+'/') && title(key));
         const trail=[];
         function transition(next, record, remember=true) {
-            if (!allowed.includes(next)) return;
+            if (pending||!allowed.includes(next)) return;
             if (remember) trail.push({route,context});
             route=next;
             current=null;
@@ -159,15 +159,30 @@ const YASBWorkspace = (() => {
             original = action = null;
         }
         function back() {
+            if(pending)return;
             const previous=trail.pop();
             return previous?transition(previous.route,previous.context,false):exit();
         }
-        async function send(payload) {
-            if (pending || !root.isConnected) return;
+        root.onkeydown=event=>{
+            if(event.key!=='Escape'||root.querySelector('dialog[open]')||pending)return;
+            const edit=root.querySelector('[data-edit]:not(:disabled)');
+            if(edit){ event.preventDefault();edit.click(); }
+        };
+        root.onworkspaceback=()=>{
+            if(pending||!root.isConnected)return;
+            const top=Array.from(root.querySelectorAll('dialog[open]')).pop();
+            if(top)return top.dispatchEvent(new Event('cancel',{cancelable:true}));
+            const edit=root.querySelector('[data-edit]:not(:disabled)');
+            if(edit)return edit.click();
+            back();
+        };
+        async function send(payload,target=root) {
+            if (pending || !root.isConnected||!target.isConnected) return;
             pending = true;
             const id = ++serial;
             root.setAttribute('aria-busy','true');
-            root.querySelector('[role=alert]')?.remove();
+            target.setAttribute('aria-busy','true');
+            target.querySelector('[role=alert]')?.remove();
             try {
                 const model = await request({route,context,...payload});
                 if (id!==serial||!root.isConnected) return;
@@ -176,12 +191,13 @@ const YASBWorkspace = (() => {
                 if (payload.phase==='review') {
                     if (!model.token || !model.summary?.length) throw Error('Missing review');
                     ref=payload.reference;
-                    original = root.querySelector('form');
+                    original = target.querySelector('form');
                     original.hidden = true;
                     action = model.token;
                     original.insertAdjacentHTML('afterend',card(section('تأیید نهایی')+model.summary.map(x=>
                         line(safe(x.label),safe(x.value))).join('')+grp('<button class="btn" data-confirm>تأیید</button>',
                         '<button class="btn out" data-edit>ویرایش</button>')));
+                    original.nextElementSibling.querySelector('[data-edit]').focus();
                 } else if (model.layout==='v32') {
                     await YASBScreens.render(root,model,{allowed,back,open:transition,send});
                     original=action=null;
@@ -197,11 +213,16 @@ const YASBWorkspace = (() => {
                     root.querySelector('p[role=status]')?.remove();
                     if (!root.querySelector('[data-exit]')) root.insertAdjacentHTML('beforeend','<button class="btn out" data-exit>بازگشت</button>');
                 }
-                root.insertAdjacentHTML('afterbegin','<div role="alert">'+(payload.phase==='commit'?
+                if(payload.phase==='commit'){
+                    const confirm=target.querySelector('[data-confirm]');
+                    if(confirm)confirm.disabled=true;
+                }
+                target.insertAdjacentHTML('afterbegin','<div role="alert">'+(payload.phase==='commit'?
                     'نتیجه نامشخص است. با همان شناسه پیگیری کنید.':'اطلاعات دریافت نشد.')+
                     '<button class="link" data-retry>تلاش دوباره</button></div>');
-                root.querySelector('[data-retry]').onclick = ()=>send(payload);
-            } finally { pending = false; root.removeAttribute('aria-busy'); }
+                target.querySelector('[data-retry]').onclick = ()=>send(payload,target);
+                target.querySelector('[data-retry]').focus();
+            } finally { pending = false; root.removeAttribute('aria-busy'); target.removeAttribute('aria-busy'); }
         }
         root.oninput = event=>{
             if (event.target.closest('form')&&!pending) root.querySelector('[role=alert]')?.remove();
@@ -234,10 +255,18 @@ const YASBWorkspace = (() => {
             if ('exit' in data) return back();
             if (data.nav) return transition(actor+'/'+data.nav,{});
             if ('amount' in data) root.querySelector('[name=amount]').value=fa(data.amount);
-            if ('edit' in data) { root.querySelector('[role=alert]')?.remove(); original.hidden=false; original.nextElementSibling.remove(); action=null; }
+            if ('edit' in data && original) {
+                root.querySelector('[role=alert]')?.remove();
+                original.hidden=false;
+                original.nextElementSibling.remove();
+                action=null;
+                original.querySelector('input:not(:disabled),textarea:not(:disabled),select:not(:disabled),button:not([hidden])')?.focus();
+                return;
+            }
             if ('confirm' in data && action) {
                 root.querySelector('[data-edit]').disabled = true;
-                return send({phase:'commit',token:action,reference:ref});
+                button.disabled=true;
+                return send({phase:'commit',token:action,reference:ref},button.closest('dialog')||root);
             }
             if ('next' in data) return send({phase:'read',after:current.model.next});
             const link = current?.rows[data.index] || current?.links[data.link];
@@ -278,7 +307,21 @@ function workspaceAction(key) {
 }
 function mountWorkspace() {
     const actor = workspace3.route.split('/')[0];
-    YASBWorkspace.mount($('#workspace3'),{
+    const root=$('#workspace3');
+    const host=!designWeb && designTelegram?.BackButton;
+    if(host?.onClick && host.offClick){
+        const back=()=>root.onworkspaceback?.();
+        host.onClick(back);
+        host.show();
+        const cleanup=new MutationObserver(()=>{
+            if(root.isConnected)return;
+            cleanup.disconnect();
+            host.offClick(back);
+            if(!$('#workspace3'))host.hide();
+        });
+        cleanup.observe(document.getElementById('app'),{childList:true});
+    }
+    YASBWorkspace.mount(root,{
         ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
         request:payload=>designRequest({workspace:'1'},payload),
         exit:()=>designShow(trail.pop()||'account',false)

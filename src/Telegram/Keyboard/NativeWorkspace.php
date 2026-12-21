@@ -339,6 +339,159 @@ final class NativeWorkspace
         'wAmount' => 'مبلغ شارژ نمایندگی (تومان)',
     ];
 
+    // Keys match reference controls. A menu is usable only under its owning route.
+    // The first tuple member defines prompts, the second defines the next buttons.
+    private const PANELS = [
+        'salesOptions' => [['set0' => 'خرید گروهی', 'set2' => 'تست رایگان', 'set3' => 'سقف روزانهٔ تست', 'set4' => 'تمدید رزروی', 'set5' => 'شروع اعتبار', 'set6' => 'هنگام اتمام ظرفیت', 'set7' => 'امکان انتقال اشتراک'], ['preview' => 'بازبینی تغییرات']],
+        'brandDesk' => [['set0' => 'نام فروشگاه', 'set1' => 'تیتر خوشامدگویی', 'set2' => 'نمای منوی بات', 'set3' => 'ترتیب میانبرهای خانه', 'set4' => 'نمایش بنر', 'set5' => 'شکلک اختصاصی', 'set6' => 'نمایش QR'], ['preview' => 'بازبینی تغییرات']],
+        'fileRules' => [['set1' => 'الگوی نام خالی', 'set2' => 'نام فایل تحویل', 'set3' => 'راهنمای دستگاه', 'set4' => 'ارسال لینک', 'set5' => 'فایل متنی در خرید گروهی'], ['preview' => 'بازبینی تغییرات']],
+        'notificationDesk' => [['set0' => 'هشدار حجم · درصد', 'set1' => 'هشدار زمان · روز', 'set3' => 'اعلان ثبت‌نام', 'set4' => 'اعلان رسید جدید', 'set5' => 'پایش پنل و نود', 'set6' => 'بازهٔ بررسی · دقیقه', 'set7' => 'گزارش زمان‌بندی‌شده'], ['preview' => 'بازبینی تغییرات']],
+        'antiSpam' => [['set0' => 'کنترل ارسال مکرر', 'set1' => 'سقف پیام در دقیقه', 'set2' => 'زمان انتظار · ثانیه', 'set3' => 'گزارش تلاش مکرر'], ['preview' => 'بازبینی تغییرات']],
+        'segments' => [['set0' => 'گروه', 'set1' => 'قیمت‌گذاری', 'set2' => 'دسترسی به تست'], ['preview' => 'بازبینی تغییرات']],
+        'discountDesk' => [['set0' => 'دعوت دوستان', 'set1' => 'پاداش پس از تحویل · درصد', 'set2' => 'بازگشت اعتبار خرید', 'set3' => 'دورهٔ انتظار · روز', 'set4' => 'کد هدیه'], ['preview' => 'بازبینی تغییرات']],
+        'stockDesk' => [['set0' => 'پنل', 'set1' => 'موقعیت', 'set2' => 'گروه ورودی', 'set3' => 'سهمیهٔ مشترک · گیگابایت', 'set4' => 'انبار آمادهٔ تحویل', 'set5' => 'حد هشدار ظرفیت · درصد'], ['preview' => 'بازبینی تغییرات']],
+        'ticketDesk' => [['set0' => 'واحد پیش‌فرض', 'set1' => 'پاسخ اولیه · دقیقه', 'set2' => 'پیوست خصوصی', 'set3' => 'ارجاع خودکار در تأخیر', 'set4' => 'نظرسنجی پس از حل'], ['preview' => 'بازبینی تغییرات']],
+        'wcAlert' => [['wcFloor' => 'آستانهٔ هشدار (تومان)'], ['wcSaveAlert' => 'بازبینی هشدار']],
+        'wcEntry' => [[], []],
+        'rates3' => [[], []],
+        'wcMethod' => [[], ['wcMethod' => 'روش پرداخت']],
+        'wcAmount' => [['wAmount' => 'مبلغ شارژ نمایندگی (تومان)'], ['wcAmount' => 'مبلغ پیشنهادی']],
+        'wcCreate' => [[], ['preview' => 'بررسی مقصد و مبلغ']],
+        'bulk' => [['bulkPlan' => 'پلن', 'count3' => 'تعداد', 'root3' => 'پیشوند نام'], ['bulkAccept' => 'بررسی هزینهٔ عمده']],
+        'wholesale' => [['bulkPlan' => 'پلن', 'count3' => 'تعداد', 'root3' => 'پیشوند نام'], ['bulkAccept' => 'بررسی خرید']],
+        'bulkAccept' => [[], ['bulkCommit' => 'بازبینی دریافت']],
+        'stockList' => [[], ['stockOpen' => 'جزئیات دریافت', 'bulk' => 'دریافت ادمین']],
+        'partial' => [[], ['details' => 'جزئیات', 'retryFailed' => 'پیگیری ناموفق‌ها']],
+        'mtExplain' => [[], []],
+        'mtCustom' => [['uByte' => 'تغییر خالص (بایت)', 'uSec' => 'زمان فعال (ثانیه)'], ['mtCompute' => 'محاسبه']],
+        'mtCase' => [[], ['mtCase' => 'انتخاب سناریو', 'mtExplain' => 'مبنای محاسبه']],
+        'ledger3' => [[], []],
+        'caseMoney' => [[], ['adjust' => 'اصلاح موجودی', 'ledger3' => 'ریز گردش']],
+        'walletEdit' => [['kindDoc' => 'نوع سند', 'amtDoc' => 'مبلغ (تومان)', 'whyDoc' => 'دلیل', 'refDoc' => 'مرجع بانکی'], ['docPreview' => 'بازبینی سند']],
+        'pay3' => [[], ['spend3' => 'بازبینی پرداخت']],
+        'gap3' => [[], ['spend3' => 'بازبینی پرداخت', 'charge' => 'شارژ کسری']],
+        'sendWallet' => [['destUser' => 'گیرنده', 'transferMoney' => 'مبلغ انتقال (تومان)'], ['preview' => 'بررسی انتقال']],
+        'redeem' => [['redeemCode' => 'کد هدیه'], ['preview' => 'بررسی کد']],
+        'refund' => [['reason' => 'دلیل استرداد'], ['preview' => 'بررسی استرداد']],
+        'queue' => [[], ['filter' => 'فیلتر', 'details' => 'مشاهدهٔ مغایرت', 'refund' => 'بررسی استرداد']],
+        'deny3' => [['denial3' => 'علت اصلاح رسید'], ['reason3' => 'بازبینی درخواست اصلاح']],
+        'rejectMain' => [['reason' => 'دلیل رد رسید'], ['preview' => 'بازبینی رد رسید']],
+        'approve3' => [['ref' => 'مرجع واریز', 'checked' => 'تطبیق بانکی'], ['preview' => 'بازبینی وصول']],
+        'approveMain' => [['mainRef' => 'مرجع واریز', 'bankSeen' => 'تطبیق بانکی'], ['preview' => 'بازبینی وصول']],
+        'hold3' => [['reason' => 'دلیل بررسی بیشتر'], ['preview' => 'ارجاع برای تطبیق']],
+        'clientOrders3' => [[], ['auditReq' => 'جزئیات واریز']],
+        'direct3' => [['msg3' => 'متن پیام'], ['dm3' => 'پیش‌نمایش پیام']],
+        'userDM' => [['userMsg' => 'متن پیام'], ['dm3' => 'پیش‌نمایش پیام']],
+        'block3' => [['blockWhy' => 'دلیل تغییر دسترسی'], ['doBlock' => 'بازبینی دسترسی']],
+        'realBlock' => [['blockWhy' => 'دلیل تغییر دسترسی'], ['blockOK' => 'بازبینی دسترسی']],
+        'sendSub3' => [[], ['preview' => 'بررسی گیرنده و ارسال']],
+        'admName' => [['opVal' => 'نام اشتراک', 'opWhy' => 'دلیل تغییر'], ['op3' => 'بازبینی نام']],
+        'admDays' => [['opVal' => 'روز اضافه', 'opWhy' => 'دلیل تغییر'], ['op3' => 'بازبینی زمان']],
+        'admGB' => [['opVal' => 'حجم اضافه (گیگابایت)', 'opWhy' => 'دلیل تغییر'], ['op3' => 'بازبینی حجم']],
+        'admLoc' => [['opVal' => 'موقعیت', 'opWhy' => 'دلیل تغییر'], ['op3' => 'بازبینی موقعیت']],
+        'admPause' => [['opWhy' => 'دلیل تغییر وضعیت'], ['op3' => 'بازبینی وضعیت']],
+        'admLink' => [['opWhy' => 'دلیل تعویض لینک'], ['op3' => 'بازبینی تعویض']],
+        'admTransfer' => [['opVal' => 'مشتری همین فروشگاه', 'opWhy' => 'دلیل انتقال'], ['requestConsent' => 'درخواست پذیرش گیرنده', 'op3' => 'بازبینی انتقال']],
+        'admReserve' => [['opWhy' => 'دلیل تغییر رزرو'], ['op3' => 'بازبینی رزرو']],
+        'subFilter' => [['status3' => 'وضعیت', 'sort3' => 'ترتیب', 'max3' => 'حداکثر روز باقی‌مانده', 'low3' => 'حداکثر گیگابایت باقی‌مانده', 'tag3' => 'برچسب خصوصی'], ['apply3' => 'نمایش نتیجه', 'clear3' => 'پاک‌کردن']],
+        'select3' => [[], ['mark3' => 'انتخاب اشتراک', 'markAll' => 'انتخاب همهٔ نتایج', 'beginMulti' => 'تمدید گروهی', 'labelMulti' => 'برچسب گروهی', 'exportMulti' => 'خروجی خصوصی']],
+        'beginMulti' => [[], ['multiQuote' => 'بررسی موارد مجاز']],
+        'labelMulti' => [['multiTag' => 'برچسب خصوصی'], ['tagSave' => 'بازبینی برچسب']],
+        'exportMulti' => [[], ['exportOK3' => 'دریافت خروجی خصوصی']],
+        'detailSelf' => [[], ['copySub' => 'لینک اشتراک', 'qr' => 'کد QR', 'config' => 'تنظیمات اتصال', 'refresh3' => 'استعلام', 'renew' => 'تمدید', 'rename3' => 'نام و یادداشت', 'addon3' => 'افزونه', 'reserve3' => 'رزرو تمدید', 'other3' => 'سایر عملیات', 'meterBill' => 'صورتحساب مصرف']],
+        'rename3' => [['subname3' => 'نام اشتراک', 'subtag3' => 'برچسب خصوصی', 'submemo3' => 'یادداشت'], ['renameSave' => 'بازبینی تغییرات']],
+        'other3' => [[], ['toggle3' => 'تغییر وضعیت', 'rotate3' => 'تعویض لینک', 'userMove' => 'انتقال مالکیت', 'relocate' => 'تغییر موقعیت', 'askRefund' => 'درخواست استرداد', 'support' => 'پشتیبانی']],
+        'toggle3' => [[], ['preview' => 'بازبینی وضعیت']],
+        'rotate3' => [[], ['rotated3' => 'بازبینی تعویض']],
+        'userMove' => [['recipient' => 'گیرندهٔ همین فروشگاه'], ['requestConsent' => 'درخواست پذیرش گیرنده', 'preview' => 'بررسی انتقال']],
+        'relocate' => [['location' => 'موقعیت'], ['preview' => 'بررسی تغییر موقعیت']],
+        'askRefund' => [['reason' => 'دلیل درخواست'], ['preview' => 'بررسی استرداد']],
+        'addon3' => [[], ['add3' => 'انتخاب حجم یا زمان']],
+        'reserve3' => [[], ['preview' => 'بازبینی رزرو']],
+        'editor' => [['vol' => 'حجم (گیگابایت)', 'days' => 'مدت (روز)', 'sale' => 'قیمت فروش (تومان)'], ['savePlan' => 'بازبینی پلن', 'stopPlan' => 'توقف فروش', 'clone' => 'رونوشت']],
+        'newPerson' => [['person' => 'نام شخص', 'contact' => 'راه تماس', 'memo' => 'یادداشت'], ['preview' => 'بازبینی شخص']],
+        'attachOld' => [['mWho' => 'شخص دفتر دستی', 'mTitle' => 'نام اشتراک', 'mSum' => 'مبلغ فروش', 'received' => 'وصول', 'mWay' => 'شیوهٔ تسویه', 'due' => 'سررسید'], ['preview' => 'بازبینی اتصال']],
+        'manualOK' => [[], ['preview' => 'بررسی فروش و وصول']],
+        'collect' => [['amount' => 'مبلغ وصول', 'ref' => 'مرجع بانکی'], ['preview' => 'بازبینی وصول']],
+        'cleanup' => [['en3' => 'حذف پس از انقضا', 'ret3' => 'مهلت انقضا (روز)', 'enG3' => 'حذف پس از اتمام حجم', 'retG3' => 'مهلت اتمام حجم (روز)'], ['cleanSave3' => 'بررسی اثر زمان‌بندی']],
+        'mass' => [['operation' => 'نوع عملیات', 'amount' => 'مقدار', 'reason' => 'دلیل'], ['preview' => 'بررسی موارد مجاز']],
+        'providerFilter' => [['panelPick' => 'پنل', 'typePick' => 'نوع اشتراک'], ['apply' => 'نمایش نتیجه', 'clear' => 'پاک‌کردن']],
+        'campaign' => [['audience' => 'گروه مخاطب', 'msg' => 'متن پیام'], ['preview' => 'پیش‌نمایش ارسال']],
+        'giftBatch' => [['audience' => 'گروه مخاطب', 'amount' => 'مبلغ یا اعتبار', 'reason' => 'دلیل'], ['preview' => 'بررسی دریافت‌کنندگان']],
+        'response' => [['message' => 'پاسخ', 'attachment' => 'پیوست', 'department' => 'بخش'], ['preview' => 'بازبینی پاسخ', 'closeTicket' => 'بستن تیکت']],
+        'support' => [['subject' => 'موضوع', 'message' => 'پیام', 'attachment' => 'پیوست'], ['preview' => 'پیش‌نمایش پیام', 'history' => 'پیگیری']],
+        'preview3' => [[], ['setPolicy3' => 'بررسی اعمال سیاست']],
+        'policyLog' => [[], ['details' => 'تغییرات', 'rollback3' => 'بازبینی بازگردانی']],
+        'manageWeb' => [[], ['effective' => 'سیاست مؤثر', 'webCopy' => 'نشانی فروشگاه', 'registry' => 'فروشگاه‌ها']],
+        'tenantPreview' => [[], ['tenant3' => 'انتخاب فروشگاه', 'effective' => 'سیاست مؤثر']],
+        'payments' => [[], ['rules' => 'سیاست فروشگاه', 'paymentLog' => 'گزارش پرداخت', 'cash' => 'کارت‌ها و سقف', 'gatewayTest' => 'بررسی اتصال']],
+        'mainReport' => [[], ['report' => 'عملکرد', 'paymentLog' => 'پرداخت‌ها', 'health' => 'سلامت', 'funnel' => 'قیف فروش', 'exportOrders' => 'خروجی سفارش‌ها']],
+        'capabilities' => [['capQ' => 'جست‌وجو', 'capGroup' => 'گروه'], ['details' => 'جزئیات قابلیت']],
+        'cash' => [['ceiling' => 'سقف (تومان)'], ['details' => 'جزئیات کارت', 'preview' => 'بازبینی تغییرات']],
+    ];
+
+    private const HELP = [
+        'admTransfer' => 'پذیرش گیرنده باید در سرور تأیید شود. بدهی و سوابق مالی منتقل نمی‌شود.',
+        'admLink' => 'لینک پیشین پس از تأیید باطل می‌شود.',
+        'rotate3' => 'لینک پیشین پس از تأیید باطل می‌شود.',
+        'admPause' => 'زمان باقی‌مانده طبق قرارداد محاسبه می‌شود.',
+        'admReserve' => 'آغاز رزرو پس از پایان دوره است.',
+        'mtCustom' => 'برآورد مصرف، اثری بر موجودی ندارد.',
+        'mtExplain' => 'حجم از اختلاف بایت معتبر و زمان از ثانیه‌های فعال محاسبه می‌شود.',
+        'wcAlert' => 'هشدار هنگام عبور از آستانه ارسال می‌شود.',
+        'cleanup' => 'مرز انقضا و پایان حجم مستقل‌اند. پیش از اجرا، موارد مشمول را بررسی کنید.',
+        'exportMulti' => 'خروجی برای استفادهٔ خصوصی است. لینک اتصال و یادداشت صادر نمی‌شود.',
+    ];
+
+    /** Resolve each subview from the authorized parent. Never accept arbitrary paths from callback_data. */
+    public static function panels(string $route): array
+    {
+        $base = self::definition($route);
+        $next = $base['actions'];
+        if (in_array($route, ['mainBot/delivery', 'sellerBot/delivery', 'mainBot/chatDone', 'sellerBot/chatDone'], true)) {
+            $next['service'] = 'جزئیات اشتراک';
+        }
+        $output = [];
+        if (isset($next['openRow'])) {
+            $entries = match ($route) {
+                'adminBot/persons' => ['manual' => 'فروش دستی', 'collect' => 'دریافت وجه', 'accountBook' => 'گردش دفتر', 'attachOld' => 'اتصال اشتراک قبلی'],
+                'adminBot/manualOrders' => ['collect' => 'دریافت وجه', 'accountBook' => 'گردش دفتر', 'person' => 'پروندهٔ شخص'],
+                'adminBot/mSubs' => ['mRenew' => 'تمدید دستی', 'person' => 'پروندهٔ شخص', 'reassignBook' => 'تغییر شخص دفتر'],
+                'adminBot/users' => ['caseSubs' => 'اشتراک‌ها', 'caseMoney' => 'گردش کیف', 'userDM' => 'پیام', 'realBlock' => 'تغییر دسترسی'],
+                'adminBot/subs' => ['goAdminSub' => 'مدیریت اشتراک', 'scheduleRenew' => 'رزرو تمدید', 'lookup' => 'استعلام', 'audit' => 'رویدادها'],
+                default => ['lookup' => 'استعلام', 'orderSub' => 'اشتراک سفارش', 'audit' => 'رویدادها'],
+            };
+            $output['openRow'] = ['title' => $base['title'] . ' · جزئیات', 'inputs' => [], 'actions' => $entries];
+            $next += $entries;
+        }
+        while ($next) {
+            $key = array_key_first($next);
+            $title = $next[$key];
+            unset($next[$key]);
+            if (isset($output[$key])) {
+                continue;
+            }
+            $source = match ($key) {
+                'adjust' => 'walletEdit',
+                'edit', 'create' => 'editor',
+                'service' => 'detailSelf',
+                'ticket' => 'support',
+                default => $key,
+            };
+            if (!isset(self::PANELS[$source])) {
+                continue;
+            }
+            [$inputs, $actions] = self::PANELS[$source];
+            if ($key === 'create') {
+                unset($actions['stopPlan'], $actions['clone']);
+            }
+
+            $output[$key] = compact('title', 'inputs', 'actions');
+            $next += $actions;
+        }
+        return $output;
+    }
+
     private const HINTS = [
         'agencyFund' => 'مقصد شارژ، اعتبار نمایندگی نزد فروشگاه اصلی است.',
         'charge' => 'مبلغ شارژ کیف پول را انتخاب کنید یا مبلغ دلخواه را بفرستید.',
@@ -411,6 +564,10 @@ final class NativeWorkspace
     {
         $screen = self::definition($route);
         [$actor, $page] = explode('/', $route);
+        $panel = $model['panel'] ?? null;
+        if ($panel !== null) {
+            $screen = self::panels($route)[$panel] ?? throw new InvalidArgumentException('Panel outside parent route');
+        }
         $state = $model['state'] ?? 'ready';
         $notice = self::STATES[$state] ?? throw new InvalidArgumentException('Unknown state');
         $blocked = $actor === 'sellerBot' && in_array($page, ['gateway', 'crypto'], true);
@@ -419,16 +576,52 @@ final class NativeWorkspace
         foreach ($screen['inputs'] as $name => $label) {
             $allowed['input:' . $name] = $label;
         }
+        if ($state === 'ready') {
+            if ($panel !== null || isset($model['prompt'])) {
+                $allowed['cancel'] = 'انصراف';
+            }
+            if (isset($model['prompt'])) {
+                $allowed['choice'] = 'انتخاب';
+                $allowed['clear'] = 'پاک‌کردن';
+                $allowed['skip'] = 'رد شدن';
+            }
+            if (isset($model['pagination'])) {
+                $paging = $model['pagination'];
+                $number = $paging['number'] ?? null;
+                $total = $paging['pages'] ?? null;
+                if (!is_int($number) || !is_int($total) || $number < 1 || $number > $total) {
+                    throw new InvalidArgumentException('Invalid page');
+                }
+                $model['facts']['page'] = strtr($number . ' از ' . $total, [
+                    '0' => '۰', '1' => '۱', '2' => '۲', '3' => '۳', '4' => '۴',
+                    '5' => '۵', '6' => '۶', '7' => '۷', '8' => '۸', '9' => '۹',
+                ]);
+                if ($number > 1) {
+                    $allowed['previous'] = 'صفحهٔ قبل';
+                }
+                if ($number < $total) {
+                    $allowed['next'] = 'صفحهٔ بعد';
+                }
+            }
+        }
         if ($blocked || in_array($state, ['denied', 'busy'], true)) {
             $allowed = [];
             $model = ['actions' => array_intersect_key($model['actions'] ?? [], $navigation)];
+        } elseif ($state === 'partial' && $panel !== null) {
+            $allowed = ['details' => 'جزئیات نتیجه', 'retryFailed' => 'تلاش برای ناموفق‌ها', 'refresh' => 'پیگیری', 'cancel' => 'بازگشت'];
         } elseif ($state === 'confirm') {
             if (empty($model['facts']) || empty($model['actions']['confirm']) || empty($model['actions']['cancel'])) {
                 throw new InvalidArgumentException('Review needs a summary, confirmation and cancellation');
             }
             $allowed = ['confirm' => 'تأیید نهایی', 'cancel' => 'انصراف'];
+            if ($panel !== null) {
+                $allowed['editDraft'] = 'ویرایش';
+            }
         } elseif (in_array($state, ['unknown', 'pending', 'expired', 'offline'], true)) {
             $allowed = ['refresh' => 'پیگیری نتیجه', 'history' => 'سوابق', 'support' => 'پشتیبانی'];
+            if ($panel !== null && $state !== 'unknown') {
+                $allowed['cancel'] = 'بازگشت';
+            }
             if ($state === 'expired' && $page === 'card') {
                 $allowed['late3'] = self::LABELS['late3'];
             }
@@ -443,6 +636,10 @@ final class NativeWorkspace
         }
         if ($notice !== '') {
             $lines[] = $notice;
+        } elseif ($panel !== null) {
+            if (isset(self::HELP[$panel])) {
+                $lines[] = self::HELP[$panel];
+            }
         } elseif (isset(self::HINTS[$page])) {
             $lines[] = self::HINTS[$page];
         }
@@ -473,7 +670,7 @@ final class NativeWorkspace
         if ($prompt !== null) {
             $label = $allowed['input:' . $prompt] ?? throw new InvalidArgumentException('Unknown input');
             $lines[] = '<b>' . self::escape($label) . '</b>';
-            $lines[] = match ($prompt) {
+            $lines[] = isset($model['actions']['choice']) ? 'یکی از گزینه‌ها را انتخاب کنید.' : match ($prompt) {
                 'photo3' => 'تصویر واضح رسید را همین‌جا ارسال کنید.',
                 'q3', 'dirQuery', 'caseQ', 'gfinder', 'search' => 'عبارت جست‌وجو را بفرستید.',
                 'label' => 'نام را بفرستید یا بدون نام ادامه دهید.',
@@ -494,6 +691,7 @@ final class NativeWorkspace
         }
 
         $rows = $current = $seen = [];
+        $inNavigation = false;
         $actions = $model['actions'] ?? [];
         if (array_diff_key($actions, $allowed)) {
             throw new InvalidArgumentException('Action does not belong to this screen or state');
@@ -506,6 +704,9 @@ final class NativeWorkspace
             $items = is_array($items) && array_is_list($items) ? $items : [$items];
             foreach ($items as $item) {
                 $entry = is_string($item) ? ['token' => $item] : $item;
+                if (!is_array($entry)) {
+                    throw new InvalidArgumentException('Invalid button');
+                }
                 $token = $entry['token'] ?? '';
                 if (!is_string($token) || !preg_match('/\A[A-Za-z0-9_-]{1,61}\z/', $token) || isset($seen[$token])) {
                     throw new InvalidArgumentException('Each button needs a unique opaque token');
@@ -513,7 +714,7 @@ final class NativeWorkspace
                 $seen[$token] = true;
                 $caption = $key === 'wcMethod' ? self::method($entry['method'] ?? '', $actor) : $label;
                 if (isset($entry['label'])) {
-                    if (in_array($key, ['confirm', 'cancel', 'wcMethod', 'card3', 'gateway', 'crypto', 'pay3', 'gap3'], true)) {
+                    if (in_array($key, ['confirm', 'cancel', 'previous', 'next', 'editDraft', 'retryFailed', 'wcMethod', 'card3', 'gateway', 'crypto', 'pay3', 'gap3'], true)) {
                         throw new InvalidArgumentException('Fixed action label');
                     }
                     $caption = self::plain($entry['label']);

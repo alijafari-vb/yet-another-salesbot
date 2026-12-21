@@ -87,3 +87,71 @@ rejectNative('ownerBot/customer', ['actions' => ['manual' => 'x']]);
 rejectNative('adminBot/persons', ['actions' => ['walletEdit' => 'x']]);
 rejectNative('unknown/chat', []);
 echo "Native presentation: 76 Telegram routes, scoped controls and failure cases passed.\n";
+
+// Secondary interactions are resolved under the original route, never globally.
+$cases = [
+    'mainBot/agency' => 'wcAlert rates3 wcEntry',
+    'ownerBot/creditHub' => 'wcAlert rates3 wcEntry',
+    'ownerBot/customer' => 'clientOrders3 direct3 block3',
+    'adminBot/realUser' => 'userDM realBlock',
+    'mainBot/services' => 'subFilter',
+    'sellerBot/services' => 'subFilter',
+    'mainBot/chatService' => 'subFilter labelMulti exportMulti',
+    'sellerBot/chatService' => 'subFilter labelMulti exportMulti',
+    'mainBot/methods' => 'pay3',
+    'ownerBot/chatBulk' => 'bulkAccept',
+    'ownerBot/chatReceipt' => 'deny3',
+    'mainBot/wallet' => 'ledger3',
+    'sellerBot/wallet' => 'ledger3',
+    'mainBot/payg' => 'mtCustom mtExplain',
+    'ownerBot/payg' => 'mtCustom mtExplain',
+];
+$cases['ownerBot/subOps'] = $cases['adminBot/subOps'] = 'sendSub3 admName admDays admGB admLoc admPause admLink admTransfer admReserve';
+foreach ($cases as $route => $expected) {
+    $available = NativeWorkspace::panels($route);
+    foreach (explode(' ', $expected) as $key) {
+        checkNative(isset($available[$key]), "$route missing $key");
+    }
+}
+$panelCount = 0;
+foreach ($routes as $route) {
+    foreach (NativeWorkspace::panels($route) as $key => $panel) {
+        $panelCount++;
+        $actions = ['cancel' => 'cancel'];
+        foreach ($panel['actions'] as $name => $label) {
+            $actions[$name] = $name === 'wcMethod' ? ['method' => 'instant', 'token' => 'instant'] : 'opt' . count($actions);
+        }
+        foreach ($panel['inputs'] as $name => $label) {
+            $actions['input:' . $name] = 'prompt' . count($actions);
+            $prompt = NativeWorkspace::message($route, ['panel' => $key, 'prompt' => $name, 'actions' => ['cancel' => 'leave']]);
+            checkNative(str_contains($prompt['text'], $label), "$route $key $name prompt");
+        }
+        $view = NativeWorkspace::message($route, ['panel' => $key, 'actions' => $actions]);
+        checkNative(str_contains($view['text'], $panel['title']), "$route $key title");
+        checkNative(count(array_merge(...$view['reply_markup']['inline_keyboard'])) === count($actions), "$route $key options");
+    }
+}
+$page = NativeWorkspace::message('adminBot/users', [
+    'pagination' => ['number' => 2, 'pages' => 3],
+    'actions' => ['previous' => 'p1', 'next' => 'p3', 'openRow' => [['token' => 'one', 'label' => 'کاربر']]],
+]);
+checkNative(str_contains($page['text'], '۲ از ۳'), 'Persian page position');
+$change = ['panel' => 'admDays'];
+$review = NativeWorkspace::message('adminBot/subOps', $change + [
+    'state' => 'confirm', 'facts' => ['service' => 'A', 'expiry' => 'پایان دوره'],
+    'actions' => ['confirm' => 'write', 'cancel' => 'leave', 'editDraft' => 'revise'],
+]);
+checkNative(count(array_merge(...$review['reply_markup']['inline_keyboard'])) === 3, 'Review, cancel and revise');
+foreach (['offline' => 'retry', 'partial' => 'retryFailed', 'unknown' => 'refresh'] as $state => $key) {
+    $result = NativeWorkspace::message('ownerBot/subOps', $change + ['state' => $state, 'actions' => [$key => 'one']]);
+    checkNative($result['reply_markup']['inline_keyboard'][0][0]['callback_data'] === 'v3:one', "Recovery $state");
+}
+rejectNative('ownerBot/subOps', ['panel' => 'admTransfer', 'actions' => ['input:accepted3' => 'x']]);
+rejectNative('adminBot/users', ['pagination' => ['number' => 1, 'pages' => 2], 'actions' => ['previous' => 'p']]);
+rejectNative('adminBot/users', ['pagination' => ['number' => 3, 'pages' => 3], 'actions' => ['next' => 'p']]);
+rejectNative('sellerBot/services', ['panel' => 'admName']);
+rejectNative('sellerBot/charge', ['panel' => 'wcMethod']);
+rejectNative('adminBot/persons', ['panel' => 'adjust']);
+rejectNative('mainBot/methods', ['panel' => 'pay3', 'state' => 'unknown', 'actions' => ['spend3' => 'x']]);
+rejectNative('mainBot/methods', ['panel' => 'pay3', 'state' => 'partial', 'actions' => ['spend3' => 'x']]);
+echo "Native secondary panels: $panelCount scoped presentations checked.\n";
