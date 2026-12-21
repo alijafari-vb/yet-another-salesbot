@@ -96,10 +96,11 @@ final class SellerBot
             $pdo = $connect();
             if (isset($channel['registrationOwner'])) {
                 if ($callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $binding)) {
-                    SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $binding[1]);
-                    Response::ok();
+                    $bound = SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $binding[1]);
+                    if (!$bound || !AgentShop::enabled($channel)) Response::ok();
                 }
                 if (!SellerBotRegistry::active($pdo, $name, $channel)) Response::ok();
+                $brand = AgentShop::brand($pdo, $channel, $brand);
             }
             $claim = $pdo->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id, update_id, received_at) VALUES (?, ?, ?)');
             $claim->execute([$botId, $updateId, time()]);
@@ -208,6 +209,9 @@ final class SellerBot
                 $buttons[] = [['text' => $pending ? "بررسی رسیدها ($pending)" : 'کارت و رسیدهای فروشگاه', 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
+        }
+        if (AgentShop::enabled($channel) && $channel['registrationOwner'] === $chatId && $command === 'start') {
+            array_unshift($buttons, [['text' => 'ورود به مدیریت', 'web_app' => ['url' => $link . '&section=transfer']]]);
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],

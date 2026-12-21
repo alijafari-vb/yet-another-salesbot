@@ -105,6 +105,8 @@ $deliverAgent($single['items'][0]['id']);
 $finalAgent = $agentApi($list);
 check($balance() === -40000 && $finalAgent['available'] === 0 && $finalAgent['reserved'] === 0
     && count($finalAgent['items']) === 4 && $finalAgent['items'][0]['link'], 'Single purchase at credit boundary');
+require __DIR__ . '/agent-shop.php';
+$finalAgent = $agentApi($list);
 $pdo->exec("UPDATE user SET expire='1' WHERE id=420001");
 $agentApi($list, 409);
 $pdo->exec("UPDATE user SET expire=NULL,agent='f' WHERE id=420001");

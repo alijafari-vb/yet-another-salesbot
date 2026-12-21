@@ -44,7 +44,8 @@ final class AgentServices
         if (!$db->inTransaction() || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id)) throw new DomainException();
         $name = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
         $raw = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
-        $config = $raw ? (CheckoutChannels::parse($raw)[$name] ?? null) : null;
+        $channels = $raw ? CheckoutChannels::parse($raw) : [];
+        $config = $channels[$name] ?? null;
         if (!$config || !isset($config['botToken']) || !empty($config['manualCardOnly'])) throw new DomainException();
         $seller = $config['sellerId'];
         if ($scope && $scope !== [$seller, $name, explode(':', $config['botToken'])[0]]) throw new DomainException();
@@ -53,6 +54,9 @@ final class AgentServices
         $user = $read->fetch(PDO::FETCH_ASSOC);
         if (!$user || !isset(ResellerCredit::LEVELS[$user['agent']]) || strtolower($user['User_Status']) === 'block'
             || ($user['expire'] !== null && (int) $user['expire'] <= time())) throw new DomainException();
+        if (($data['operation'] ?? null) === 'activate') {
+            return ['shop' => \Faoxima\Telegram\Runtime\AgentShop::setup($db, $id, $channels, $data)];
+        }
         $tier = $user['agent'];
         $customer = 'agent:' . $id;
         $catalog = [];
@@ -156,6 +160,10 @@ final class AgentServices
         }
         $bot = ltrim((string) ($GLOBALS['usernamebot'] ?? ''), '@');
         if (preg_match('/\A[a-zA-Z0-9_]{5,32}\z/', $bot)) $result['recharge'] = "https://t.me/$bot?startapp=agent_recharge";
+        if ($op === 'list') {
+            $shop = \Faoxima\Telegram\Runtime\AgentShop::setup($db, $id, $channels, $data);
+            if ($shop) $result['shop'] = $shop;
+        }
         return $result + ['level' => $tier, 'balance' => $balance, 'available' => $available, 'reserved' => (int) $amount->fetchColumn(),
             'offers' => array_values($catalog), 'items' => $list, 'next' => $next];
     }

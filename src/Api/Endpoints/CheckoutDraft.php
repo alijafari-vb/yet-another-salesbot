@@ -205,6 +205,7 @@ final class CheckoutDraft
                         $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null && !empty($channel['registrationOwner'])) {
+                        $result = \Faoxima\Telegram\Runtime\AgentShop::brand($connect(), $channel, $result);
                         $result['handoff'] = true;
                     }
                     if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {

@@ -4,6 +4,51 @@ const amount = value => value === null ? 'نامحدود' : fmtPrice(value);
 const action = (op, title, attrs = '', kind = 'ghost') =>
     `<button type="button" class="btn btn-${kind}" data-agent-op="${op}" ${attrs}>${title}</button>`;
 
+function shopView(shop) {
+    if (!shop) return '';
+    const link = (url, label) => /^https:\/\/t\.me\/[A-Za-z0-9_]+(?:\?start=[a-z0-9_]+)?$/.test(url)
+        ? `<a class="btn btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : '';
+    if (shop.state === 'active') return `<h3>فروشگاه من</h3>${link(shop.manage, 'ورود به مدیریت')}${link(shop.url, 'مشاهدهٔ بات')}`;
+    if (shop.state === 'pending') return `<p role="status">تا ۵ دقیقه با حساب مالک وارد بات شوید و شروع را بزنید.</p>
+        ${link(shop.url, 'تأیید در بات')}${action('list', 'بررسی وضعیت')}`;
+    if (shop.state !== 'ready') return '<p>برای بررسی اتصال بات با پشتیبانی تماس بگیرید.</p>';
+    return `<details class="card-body"><summary>راه‌اندازی فروشگاه من</summary>
+        <p>اختیاری است. فقط بات اختصاص‌یافته به حساب خودتان را متصل کنید.</p>
+        <label>نام فروشگاه<input data-shop-title maxlength="40" value="${escapeHtml(shop.suggestion)}"></label>
+        <label>لوگو تا ۲ مگابایت<input data-shop-logo type="file" accept="image/png,image/jpeg,image/webp" style="max-width:100%"></label>
+        <label>توکن بات<input data-shop-token type="password" dir="ltr" autocomplete="off"></label>
+        <p>فقط اثر انگشت توکن ارسال می‌شود. لوگو از مرکز به شکل مربع برش می‌خورد.</p>
+        ${action('activate', 'ادامه و تأیید در بات', '', 'primary')}<p role="alert"></p></details>`;
+}
+
+// Fixed-size RGB565 keeps even a noisy image inside the account endpoint body limit.
+async function shopData(panel) {
+    const field = panel.querySelector('[data-shop-token]');
+    const token = field.value.trim();
+    field.value = '';
+    const title = panel.querySelector('[data-shop-title]').value.trim();
+    const file = panel.querySelector('[data-shop-logo]').files[0];
+    if (!token || title.length < 2 || !file || file.size > 2097152 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw Error();
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    const ctx = canvas.getContext('2d');
+    const side = Math.min(bitmap.width, bitmap.height);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, 24, 24);
+    ctx.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 24, 24);
+    bitmap.close();
+    const pixels = ctx.getImageData(0, 0, 24, 24).data;
+    let raw = '';
+    for (let i = 0; i < pixels.length; i += 4) {
+        const color = (pixels[i] >> 3) << 11 | (pixels[i+1] >> 2) << 5 | pixels[i+2] >> 3;
+        raw += String.fromCharCode(color >> 8, color & 255);
+    }
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+    const proof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    return { operation: 'activate', title, logo: btoa(raw).replaceAll('+','-').replaceAll('/','_'), proof };
+}
+
 export function agentServices(host, request, mini = false) {
     let pending = false;
     async function load(data) {
@@ -12,6 +57,10 @@ export function agentServices(host, request, mini = false) {
         host.setAttribute('aria-busy', 'true');
         try {
             const info = await request(data);
+            if (data.operation === 'activate') {
+                host.innerHTML = shopView(info.shop);
+                return;
+            }
             const quote = info.preview;
             const cursor = ['list', 'refresh'].includes(data.operation) ? data.reference : null;
             const states = { active: 'فعال', expired: 'منقضی', limited: 'پایان حجم', disabled: 'غیرفعال', on_hold: 'منتظر شروع' };
@@ -31,6 +80,7 @@ export function agentServices(host, request, mini = false) {
                         : action('confirm', 'تأیید و کسر اعتبار', `data-ref="${quote.reference}"`, 'primary')}
                     ${action('list', 'بازگشت')}` : `
                     ${info.confirmed ? '<p role="status">سفارش ثبت شد. برای پیگیری، وضعیت را به‌روز کنید.</p>' : ''}
+                    ${shopView(info.shop)}
                     <h3>تعرفهٔ عمده</h3>
                     ${info.offers.map(offer => `<div class="card-body">
                         <strong>${escapeHtml(offer.label)}</strong>
@@ -54,6 +104,10 @@ export function agentServices(host, request, mini = false) {
                     ${info.next ? action('list', 'سفارش‌های قدیمی‌تر', `data-ref="${info.next}"`) : ''}`}
             </section>`;
         } catch {
+            if (data.operation === 'activate') {
+                host.innerHTML = `<p role="alert">اتصال تأیید نشد. وضعیت بات و اطلاعات واردشده را بررسی کنید.</p>${action('list', 'بررسی وضعیت')}`;
+                return;
+            }
             host.innerHTML = `<p role="alert">نتیجه تأیید نشد. پیش از خرید مجدد، وضعیت سفارش و اعتبار را بررسی کنید.</p>${action('list', 'بررسی سفارش‌ها')}`;
         } finally {
             pending = false;
@@ -65,6 +119,17 @@ export function agentServices(host, request, mini = false) {
         if (!button) return;
         event.stopPropagation();
         const { agentOp: operation, ref: reference, plan: offer, source } = button.dataset;
+        if (operation === 'activate') {
+            const panel = button.closest('details');
+            button.disabled = true;
+            try {
+                const data = await shopData(panel);
+                if (host.contains(panel)) await load(data);
+            } catch {
+                panel.querySelector('[role="alert"]').textContent = 'نام، فایل لوگو و توکن بات را بررسی و دوباره وارد کنید.';
+            } finally { button.disabled = false; }
+            return;
+        }
         if (operation === 'copy') {
             const input = button.previousElementSibling;
             input.select();

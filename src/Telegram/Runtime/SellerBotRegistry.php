@@ -59,30 +59,34 @@ final class SellerBotRegistry
 
     public static function issue(PDO $db, string $name, array $channel, string $actor): string
     {
+        return Store::tx($db, static fn () => self::issueLocked($db, $name, $channel, $actor));
+    }
+
+    public static function issueLocked(PDO $db, string $name, array $channel, string $actor): string
+    {
+        if (!$db->inTransaction()) throw new DomainException();
         $binding = self::binding($name, $channel);
         $nonce = bin2hex(random_bytes(16));
         $hash = self::challenge($channel, $nonce);
-        Store::tx($db, static function () use ($db, $binding, $channel, $actor, $hash): void {
-            $db->exec('DELETE FROM seller_bot_registry WHERE confirmed_at IS NULL AND expires_at <= UTC_TIMESTAMP()');
-            $lock = $db->prepare('SELECT 1 FROM seller_bot_registry
-                WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=? FOR UPDATE');
-            $lock->execute($binding);
-            if (!$lock->fetchColumn()) {
-                $db->prepare('INSERT INTO seller_bot_registry
-                    (bot_id,tenant_id,channel,owner_id,requested_by,challenge_hash,expires_at)
-                    VALUES (?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))')
-                    ->execute([...$binding, $actor, $hash]);
-                return;
-            }
-            // Keep the confirmed ownership tuple reserved even after disconnection.
-            $used = $db->prepare('SELECT 1 FROM seller_bot_credential WHERE bot_id=?
-                AND (revoked_at IS NULL OR token_hash=? OR webhook_hash=?)');
-            $used->execute([$binding[0], ...self::fingerprints($channel)]);
-            if ($used->fetchColumn()) throw new DomainException();
-            $db->prepare('UPDATE seller_bot_registry SET requested_by=?,challenge_hash=?,
-                expires_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 MINUTE) WHERE bot_id=?')
-                ->execute([$actor, $hash, $binding[0]]);
-        });
+        $db->exec('DELETE FROM seller_bot_registry WHERE confirmed_at IS NULL AND expires_at <= UTC_TIMESTAMP()');
+        $lock = $db->prepare('SELECT 1 FROM seller_bot_registry
+            WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=? FOR UPDATE');
+        $lock->execute($binding);
+        if (!$lock->fetchColumn()) {
+            $db->prepare('INSERT INTO seller_bot_registry
+                (bot_id,tenant_id,channel,owner_id,requested_by,challenge_hash,expires_at)
+                VALUES (?,?,?,?,?,?,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 MINUTE))')
+                ->execute([...$binding, $actor, $hash]);
+            return '/start bind_' . $nonce;
+        }
+        // Keep the confirmed ownership tuple reserved even after disconnection.
+        $used = $db->prepare('SELECT 1 FROM seller_bot_credential WHERE bot_id=?
+            AND (revoked_at IS NULL OR token_hash=? OR webhook_hash=?)');
+        $used->execute([$binding[0], ...self::fingerprints($channel)]);
+        if ($used->fetchColumn()) throw new DomainException();
+        $db->prepare('UPDATE seller_bot_registry SET requested_by=?,challenge_hash=?,
+            expires_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 MINUTE) WHERE bot_id=?')
+            ->execute([$actor, $hash, $binding[0]]);
         return '/start bind_' . $nonce;
     }
 
@@ -91,9 +95,17 @@ final class SellerBotRegistry
         $binding = self::binding($name, $channel);
         if ($sender !== $channel['registrationOwner']) return false;
         return Store::tx($db, static function () use ($db, $binding, $channel, $nonce): bool {
+            if (AgentShop::enabled($channel)) {
+                $agent = $db->prepare("SELECT agent,expire,User_Status FROM user WHERE id=? FOR UPDATE");
+                $agent->execute([$binding[3]]);
+                $row = $agent->fetch(PDO::FETCH_ASSOC);
+                if (!$row || !in_array($row['agent'], ['n','n2'], true) || strtolower($row['User_Status']) === 'block'
+                    || ($row['expire'] !== null && (int) $row['expire'] <= time())) return false;
+            }
             $update = $db->prepare('UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL
                 WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
-                AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?');
+                AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?'
+                . (AgentShop::enabled($channel) ? '' : " AND requested_by <> 'agent-setup'"));
             $update->execute([...$binding, self::challenge($channel, $nonce)]);
             if (!$update->rowCount()) return false;
             $db->prepare('INSERT INTO seller_bot_credential (bot_id,token_hash,webhook_hash,activated_at)

@@ -1,4 +1,4 @@
-import { agentServices } from './agent-services.js?v=1';
+import { agentServices } from './agent-services.js?v=2';
 import { sellerSetup } from './seller-setup.js?v=5';
 import { escapeHtml } from './utils.js?v=0.0.52';
 

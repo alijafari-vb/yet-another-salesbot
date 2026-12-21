@@ -1,4 +1,4 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=11';
+import { sellerEnrollment } from './seller-enrollment.js?v=12';
 import { shopIntro } from './seller-setup.js?v=5';
 import { serviceCard } from './service-card.js?v=2';
 import { supportView } from './storefront-support.js?v=1';
@@ -1276,7 +1276,21 @@ async function boot() {
         ownerPurchase = !web && brand.ownerPurchase === true;
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;
-        brandHeader.querySelector('.brand-mark').textContent = brand.mark;
+        const mark = brandHeader.querySelector('.brand-mark');
+        mark.textContent = brand.mark;
+        if (/^[A-Za-z0-9+/]{1536}$/.test(brand.logo)) {
+            const raw = atob(brand.logo);
+            const logo = document.createElement('canvas');
+            logo.width = logo.height = 24;
+            const ctx = logo.getContext('2d');
+            const image = ctx.createImageData(24, 24);
+            for (let i = 0; i < raw.length; i += 2) {
+                const color = raw.charCodeAt(i) << 8 | raw.charCodeAt(i + 1);
+                image.data.set([(color >> 11) * 255 / 31, ((color >> 5) & 63) * 255 / 63, (color & 31) * 255 / 31, 255], i * 2);
+            }
+            ctx.putImageData(image, 0, 0);
+            mark.replaceChildren(logo);
+        }
         brandHeader.querySelector('.brand-title').textContent = brand.name;
         applySellerAccent(brand.accent);
         showIntro(brand);

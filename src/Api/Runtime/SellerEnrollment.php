@@ -87,7 +87,7 @@ final class SellerEnrollment
             default => [],
         }, match ($action) {
             'seller-setup' => ['theme', 'headline', 'guide'],
-            'seller-agent' => ['reference', 'source', 'offer', 'quantity'],
+            'seller-agent' => ['reference', 'source', 'offer', 'quantity', 'title', 'logo', 'proof'],
             default => [],
         });
         if ($action === 'seller-agent' && !isset($policy['agentScope'])) Response::forbidden();
