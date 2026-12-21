@@ -9,7 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "1.2"
+VERSION = "1.3"
 BASE = "https://github.com/alijafari-vb/yet-another-salesbot/"
 AREAS = [
     ("معماری و داده", 16), ("فروش و چرخهٔ اشتراک", 15),
