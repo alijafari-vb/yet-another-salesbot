@@ -352,7 +352,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await click('بعداً');
             await expect(page.locator('.telegram-offer')).toHaveCount(0);
         }
-        await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+        await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
         await expect(page.locator('[data-invoice]')).toHaveCount(1);
         await page.locator('[data-invoice]').click();
         await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', invoice);
@@ -363,7 +363,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
             await expect(page.locator('dd').first()).toHaveText('۲۵۰٬۰۰۰ تومان');
             await expect(page.locator('[data-invoice-id]')).toHaveCount(0);
             await click('حساب شخصی');
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await page.locator('[data-invoice]').click();
             await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', invoice);
             await expect(page.getByText('ماندهٔ اعتبار عمده')).toHaveCount(0);
@@ -431,7 +431,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await expect(bought).toContainText('8 GB');
         await expect(bought).not.toContainText('زمان نامشخص');
         addImport(shop.sellerId, renewed.invoices[count].customer_id);
-        await page.getByRole('button', { name: 'سرویس‌ها' }).click();
+        await page.getByRole('button', { name: 'اشتراک‌ها', exact: true }).click();
         const imported = page.locator('article.service-preview');
         await expect(imported).toHaveCount(1);
         await expect(imported).toContainText('اشتراک وارداتی');
@@ -493,7 +493,7 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
         await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await expect(page.getByText('18 امتیاز', { exact: true })).toBeVisible();
         await expect(page.locator('.profile-heading h2')).toHaveText(username.toLowerCase());
-        await expect(page.locator('#seller-brand [data-section=account]')).toBeHidden();
+        await expect(page.locator('#seller-brand .header-actions [data-section=account]')).toBeHidden();
         await capture('account-' + width);
         await proof('account');
         await page.getByRole('button', { name: 'تاریخچهٔ امتیازها' }).click();

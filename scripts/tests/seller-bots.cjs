@@ -181,7 +181,7 @@ async function setHostTheme(page, light) {
             await page.goto(launchUrl(origin + ordersLink.pathname + ordersLink.search, initData(config.botToken)));
             await page.locator('#seller-content[aria-busy="false"]').waitFor();
             await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
-            await expect(page.getByRole('button', { name: 'سفارش‌های من' })).toHaveAttribute('aria-pressed', 'true');
+            await expect(page.locator('.seller-nav [data-section=account]')).toHaveAttribute('aria-current', 'location');
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
             assert.equal(catalogAttempts, 0, 'Opening orders must not depend on the catalog');
             await page.unroute(checkoutRoute, failCatalog);
@@ -203,7 +203,8 @@ async function setHostTheme(page, light) {
             await page.keyboard.press('Tab');
             await expect(page.getByRole('link', { name: /خرید اشتراک/ })).toBeFocused();
             await capture(`${channel}-mobile-light`);
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            if (index === 0) await require('./fixtures/design-navigation.cjs')(page, setHostTheme, screenshots);
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
             await page.getByRole('button', { name: 'خرید اشتراک' }).click();
             await page.evaluate(({ channel, customer }) =>
@@ -231,7 +232,8 @@ async function setHostTheme(page, light) {
             assert.match(invoiceId, /^[0-9a-f]{32}$/);
             invoiceIds.push(invoiceId);
             if (channel === 'beta') await capture('beta-order-mobile');
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('.seller-nav [data-section=account]').click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByText(invoiceId, { exact: true })).toBeVisible();
             if (index !== 0) await expect(page.getByText(invoiceIds[0], { exact: true })).toHaveCount(0);
         }
@@ -336,7 +338,7 @@ async function setHostTheme(page, light) {
             await page.getByRole('link', { name: /پشتیبانی/ }).click();
             await expect(page.getByText('اتصال ' + name)).toBeVisible();
             await expect(page.locator('[data-thread]')).toHaveCount(1);
-            await page.getByRole('button', { name: 'سرویس‌ها' }).click();
+            await page.getByRole('button', { name: 'اشتراک‌ها', exact: true }).click();
             const subscription = page.locator('.service-preview[data-invoice]');
             await expect(subscription).toContainText('ربکا');
             await expect(subscription).toContainText('2 GB');
@@ -387,7 +389,7 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: beta.brand.name })).toBeVisible();
         await page.goBack();
         await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
-        await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+        await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
         await expect(page.getByText(invoiceIds[0], { exact: true })).toBeVisible();
 
         const campaignScreen = name => launchUrl(`${origin}/app/seller.php?channel=${name}&section=campaigns`, initData(channels[name].botToken));
@@ -439,7 +441,7 @@ async function setHostTheme(page, light) {
             await page.goto(launchUrl(refundView, initData(config.botToken)));
             await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
             await setHostTheme(page, index !== 0);
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByRole('button', { name: new RegExp(label) })).toBeVisible();
             await page.getByRole('button', { name: new RegExp(label) }).click();
             await expect(page.getByRole('heading', { name: 'جزئیات سفارش' })).toBeFocused();

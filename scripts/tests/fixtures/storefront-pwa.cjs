@@ -151,10 +151,10 @@ async function exerciseStorefrontPwa({ browser, origin, shops, key, root, initDa
                 await page.setViewportSize({ width, height: 844 });
                 await ready(page, webUrl(seller), brand(seller));
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-                const orders = page.getByRole('button', { name: 'سفارش‌های من' });
+                const orders = page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]');
                 assert.ok((await orders.boundingBox()).height >= 44);
             }
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await page.locator('button[data-invoice="' + sales[index] + '"]').click();
             await expect(page.getByRole('button', { name: 'کپی لینک اشتراک' })).toBeVisible();
             const privateLink = await page.locator('input[readonly]').inputValue();

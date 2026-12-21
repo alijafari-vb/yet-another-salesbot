@@ -26,6 +26,7 @@ final class StorefrontAssets
         'assets/v1.3.5/theme.js' => '0.0.52',
         'assets/v1.3.5/utils.js' => '0.0.52',
         self::THEME_ICONS => true,
+        'fonts/Vazirmatn-Variable.woff2' => false,
         'fonts/Vazirmatn-Regular.woff2' => false,
         'fonts/Vazirmatn-Medium.woff2' => false,
         'fonts/Vazirmatn-Bold.woff2' => false,

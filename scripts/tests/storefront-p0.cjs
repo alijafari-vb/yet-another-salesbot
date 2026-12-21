@@ -741,7 +741,8 @@ function miniAppUrl(origin, channel, proof) {
             }
             const visible = (await (await api(name, 'export=invoices')).json()).obj.invoices.map(order => order.invoiceId);
             assert.ok(visible.includes(sales[index]) && visible.includes(tgOrder[name]) && !visible.includes(tgOrder[other]));
-            await miniTabs[name].getByRole('button', { name: 'سفارش‌های من' }).click();
+            await miniTabs[name].locator('.seller-nav [data-section=account]').click();
+            await miniTabs[name].locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(miniTabs[name].locator(`button[data-invoice="${sales[index]}"]`)).toBeVisible();
         }
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);

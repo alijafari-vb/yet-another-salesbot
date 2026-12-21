@@ -52,7 +52,7 @@ async function run() {
                 form.elements.password.value = credentials.password;
                 form.requestSubmit();
             }, data);
-            await waitFor(() => !!document.querySelector('.tab[data-section=account]:enabled')?.offsetWidth
+            await waitFor(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
                 && !document.querySelector('#seller-content[aria-busy=true]') && !document.querySelector('[data-login]'));
             const click = label => both(name => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === name).click(), label);
             await click('حساب');

@@ -107,7 +107,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
         </header>
         <section id="seller-content" aria-busy="true"><p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p></section>
         <p id="seller-feedback" role="status" class="muted" hidden></p>
-        <nav class="tabbar seller-nav" aria-label="ناوبری اصلی" hidden></nav>
+        <nav class="seller-nav" aria-label="ناوبری اصلی" hidden></nav>
     </main>
 </body>
 </html>

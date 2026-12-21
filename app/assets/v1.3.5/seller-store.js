@@ -654,22 +654,36 @@ shell.addEventListener('submit', async event => {
         lock(false);
     }
 });
+// Paths and labels from YASB-Design-v3.html, web/home.
 const tabs = [
-    ['home', 'خانه', 'home'], ['services', 'سرویس‌ها', 'globe'], ['shop', 'خرید', 'plus', 'خرید اشتراک'],
-    ['orders', 'سفارش‌ها', 'fileText', 'سفارش‌های من'], ['account', 'حساب', 'user'],
+    ['home', 'خانه', '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>'],
+    ['services', 'اشتراک‌ها', '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"></path><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"></path><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"></path>'],
+    ['shop', 'خرید', '<path d="M16 10a4 4 0 0 1-8 0"></path><path d="M3.103 6.034h17.794"></path><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z"></path>'],
+    ['account', 'حساب', '<circle cx="12" cy="8" r="5"></circle><path d="M20 21a8 8 0 0 0-16 0"></path>'],
 ];
-nav.innerHTML = tabs.map(([route, label, glyph, name]) =>
-    `<button type="button" class="tab" data-section="${route}" aria-label="${name || label}">${icon(glyph)}<span>${label}</span></button>`).join('');
+nav.innerHTML = tabs.map(([route, label, paths]) =>
+    `<button type="button" data-section="${route}" aria-label="${route === 'shop' ? 'خرید اشتراک' : label}">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85"
+            stroke-linecap="round" stroke-linejoin="round">${paths}</svg>${label}</button>`).join('');
+const compactNav = matchMedia('(max-width: 760px)');
+function placeNavigation() {
+    const focused = nav.contains(document.activeElement) && document.activeElement;
+    (compactNav.matches ? shell : brandHeader.querySelector('.home-header-main')).append(nav);
+    if (focused) focused.focus({ preventScroll: true });
+}
+placeNavigation();
+compactNav.addEventListener('change', placeNavigation);
 brandHeader.querySelector('[data-section]').innerHTML = icon('user');
 brandHeader.querySelector('[data-retry]').innerHTML = icon('refresh');
 
 function select(section) {
     selected = section;
-    brandHeader.querySelector('[data-section="account"]').hidden = section === 'account';
+    brandHeader.querySelector('.header-actions [data-section="account"]').hidden = section === 'account';
     for (const tab of nav.querySelectorAll('button')) {
-        const active = tab.dataset.section === selected;
+        const active = tab.dataset.section === (selected === 'orders' ? 'account' : selected);
         tab.classList.toggle('is-active', active);
-        tab.setAttribute('aria-pressed', String(active));
+        if (active) tab.setAttribute('aria-current', selected === 'orders' ? 'location' : 'page');
+        else tab.removeAttribute('aria-current');
     }
 }
 
@@ -762,6 +776,7 @@ async function services(home = false, after = '') {
     const status = await connection;
     if (status?.state === 'linked') markLater(false);
     content.innerHTML = `${status?.state === 'unlinked' ? telegramOffer() : ''}${home ? homeShortcuts(supportEnabled) : ''}
+        ${home && supportEnabled ? '<button type="button" class="btn btn-ghost" data-section="orders">سفارش‌های من</button>' : ''}
         <div class="section-header-row mt-md">
             <h2 class="section-title">${icon('box')} ${home ? 'اشتراک‌های اخیر' : 'اشتراک‌های من'}</h2>
             ${home ? '<button type="button" class="section-link" data-section="services">مشاهده همه</button>' : ''}
@@ -837,6 +852,7 @@ async function account() {
             : shell.hasAttribute('data-points') ? '<p>امتیازها در دسترس نیست.</p>' : ''}
         ${reminder?.state === 'due' ? '<p role="status">یادآوری اتصال به تلگرام</p>' : ''}
         <div class="card profile-group">
+            ${accountRow('data-section="orders"', 'fileText', 'سفارش‌های من')}
             ${seller ? accountRow('data-seller-space', 'cart', seller.state === 'agent-member' ? 'نمایندگی من'
                 : seller.state === 'agent-eligible' || seller.state === 'agent-link' ? 'درخواست نمایندگی'
                 : seller.state === 'draft' ? 'فروشگاه من'
