@@ -118,7 +118,10 @@ function designShow(view, push = true) {
         }
     }
     if (page === 'ticket') mountTickets();
-    if (page === 'workspace') mountWorkspace();
+    if (page === 'workspace') {
+        $('main > .titlebar')?.remove();
+        mountWorkspace();
+    }
     window.scrollTo(0,0);
 }
 
@@ -208,6 +211,12 @@ async function designReady(brand, initial) {
     await Promise.all([refreshServices(),refreshHistory(),catalog()]);
     ready = true;
     if (initial) return designShow(initial);
+    const requested=query.get('workspace');
+    if (requested && Array.isArray(brand.workspace) && brand.workspace.includes(requested) &&
+        ['admin','owner',surface(role)].includes(requested.split('/')[0]) && YASBWorkspace.registry.has(requested)) {
+        workspace3={route:requested,context:{}};
+        return designShow('workspace');
+    }
     if (section === 'orders' && query.get('invoice')) return openInvoice(query.get('invoice'));
     if (section === 'tickets' && document.body.hasAttribute('data-support')) return openTickets({});
     if (section === 'wallet') return designShow('wallet');

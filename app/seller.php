@@ -85,7 +85,10 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <?php if (!$web): ?>
     <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
     <?php endif; ?>
-    <?php foreach (['views', 'store', 'auth', 'workspace'] as $entry): ?>
+    <?php foreach (['admin', 'owner', 'web', 'dealer'] as $surface): ?>
+    <link rel="alternate" type="application/json" data-layout="<?= $surface ?>" href="<?= $asset("assets/v1.3.5/design-$surface.json") ?>">
+    <?php endforeach; ?>
+    <?php foreach (['views', 'store', 'auth', 'workspace', 'screens'] as $entry): ?>
     <script defer src="<?= $asset("assets/v1.3.5/design-$entry.js") ?>"></script>
     <?php endforeach; ?>
 </head>

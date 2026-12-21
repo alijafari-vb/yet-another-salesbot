@@ -25,3 +25,15 @@
     .workspace-nav {flex-wrap:nowrap;overflow-x:auto;max-width:100%}
     .workspace-nav .btn {flex-shrink:0}
 }
+#workspace3:has(.screen-body) {max-width:100%;display:block}
+#workspace3 .screen-body {min-width:0;display:block;margin:0}
+#workspace3 .screen-body [hidden],#workspace3 [hidden] {display:none!important}
+#workspace3 .screen-body :is(.stack,.split,.group,.card,.list) {min-width:0}
+#workspace3 .screen-body .titlebar {margin-block:16px}
+#workspace3 .screen-body .row {display:flex}
+#workspace3 .screen-body :is(label,input,select,textarea) {min-width:0;max-width:100%}
+#workspace3 .screen-body table {font-variant-numeric:tabular-nums}
+#workspace3 .workspace-nav {margin-block-end:16px}
+#workspace3 .screen-body button[aria-pressed=true] {outline:2px solid var(--blue);outline-offset:1px}
+#workspace3 .screen-body button:disabled {cursor:default}
+#workspace3 .screen-body :focus-visible {outline-offset:2px}

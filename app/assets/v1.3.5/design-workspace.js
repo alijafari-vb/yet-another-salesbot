@@ -158,6 +158,10 @@ const YASBWorkspace = (() => {
             current = {model,rows,links};
             original = action = null;
         }
+        function back() {
+            const previous=trail.pop();
+            return previous?transition(previous.route,previous.context,false):exit();
+        }
         async function send(payload) {
             if (pending || !root.isConnected) return;
             pending = true;
@@ -171,12 +175,17 @@ const YASBWorkspace = (() => {
                 if (payload.phase==='commit' && !model.message && !model.summary?.length) throw Error('Missing outcome');
                 if (payload.phase==='review') {
                     if (!model.token || !model.summary?.length) throw Error('Missing review');
+                    ref=payload.reference;
                     original = root.querySelector('form');
                     original.hidden = true;
                     action = model.token;
                     original.insertAdjacentHTML('afterend',card(section('تأیید نهایی')+model.summary.map(x=>
                         line(safe(x.label),safe(x.value))).join('')+grp('<button class="btn" data-confirm>تأیید</button>',
                         '<button class="btn out" data-edit>ویرایش</button>')));
+                } else if (model.layout==='v32') {
+                    await YASBScreens.render(root,model,{allowed,back,open:transition,send});
+                    original=action=null;
+                    current={model,rows:[],links:[]};
                 } else draw(model);
             } catch (error) {
                 if (id!==serial||!root.isConnected) return;
@@ -196,14 +205,14 @@ const YASBWorkspace = (() => {
         }
         root.oninput = event=>{
             if (event.target.closest('form')&&!pending) root.querySelector('[role=alert]')?.remove();
-            if (event.target.type!=='search') return;
+            if (event.target.closest('.screen-body') || event.target.type!=='search') return;
             queryText = normal(event.target.value);
             root.querySelectorAll('[data-index]').forEach(el=>{el.hidden=!normal(el.textContent).includes(queryText);});
             root.querySelector('[role=status]').hidden = !!root.querySelector('[data-index]:not([hidden])');
         };
         root.onsubmit = event=>{
             event.preventDefault();
-            if (pending||event.target.hidden) return;
+            if (pending||event.target.hidden||event.target.classList.contains('screen-body')) return;
             draft = Object.fromEntries(new FormData(event.target));
             for (const el of event.target.elements) {
                 if (el.type==='checkbox') draft[el.name]=el.checked;
@@ -222,10 +231,7 @@ const YASBWorkspace = (() => {
             const button=event.target.closest('button');
             if (!button||pending) return;
             const data=button.dataset;
-            if ('exit' in data) {
-                const previous=trail.pop();
-                return previous?transition(previous.route,previous.context,false):exit();
-            }
+            if ('exit' in data) return back();
             if (data.nav) return transition(actor+'/'+data.nav,{});
             if ('amount' in data) root.querySelector('[name=amount]').value=fa(data.amount);
             if ('edit' in data) { root.querySelector('[role=alert]')?.remove(); original.hidden=false; original.nextElementSibling.remove(); action=null; }
