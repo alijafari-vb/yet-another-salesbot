@@ -107,7 +107,7 @@ $helpRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
 check(str_contains(json_decode(end($helpRows), true)[1]['text'], '/setsupport'), 'Missing support setup help');
 $edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
 check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
-// The support link and Telegram copy button carry no card, receipt or subscription data.
+// Card and amount are copied separately on the buyer's private invoice.
 \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
 $runSellerWorker = static function (?string $order, string $invoiceText = '') use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
     $worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
@@ -123,7 +123,12 @@ $runSellerWorker = static function (?string $order, string $invoiceText = '') us
     fclose($workerPipes[0]);
     check(proc_close($worker) === 0, 'Staging Worker seller contract');
 };
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 403, 'seller');
 $runSellerWorker(null);
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام آزمایشی'), 200, 'seller', 'cards-peer');
+$cardRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+check(str_contains(json_decode(end($cardRows), true)[1]['text'], '1111 ثبت شد'), 'Same holder from the bot');
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 200, 'seller', 'cards-peer');
 
 $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
     $log = "$lab/telegram/calls.jsonl";
@@ -142,7 +147,8 @@ $go = static fn ($reply, $key) => $button(['reply_markup' => json_encode($reply[
 $quoteReply = $shopReply($go($shopReply('/shop'), 'q'));
 $orderReply = $shopReply($go($quoteReply, 'p'));
 $orderButtons = array_merge(...$orderReply['reply_markup']['inline_keyboard']);
-check(array_column($orderButtons, 'copy_text') === [['text' => $invoice($orderReply)]]
+check(array_column($orderButtons, 'copy_text') === [['text' => '4111111111111111'], ['text' => '89000'], ['text' => $invoice($orderReply)]]
+    && str_contains($orderReply['text'], 'به نام نام آزمایشی')
     && array_column($orderButtons, 'url') === ['https://t.me/UpdatedFixture'], 'Order contact or copy payload');
 $contactApi('');
 check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['supportKey'])
@@ -150,6 +156,8 @@ check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['s
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";
 
 $workerInvoice = $invoice($orderReply);
+$details = $request('/api/checkout-draft.php?channel=seller&invoiceId=' . $workerInvoice, 200, null, [$proof(420002, $sellerBotKey)])['obj'];
+check($details['transferAmountToman'] === '89000' && $details['transferHolder'] === 'نام آزمایشی' && $details['transferCard'] === '4111111111111111', 'Card and holder mismatch');
 check(str_contains($orderReply['text'], 'در پاسخ به همین پیام'), 'Missing reply instruction');
 $runSellerWorker($workerInvoice, $orderReply['text']);
 check($customerBrand()['directSupport'] === '', 'Staging Worker support contract');

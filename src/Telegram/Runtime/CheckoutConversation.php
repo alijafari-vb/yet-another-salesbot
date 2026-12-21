@@ -246,6 +246,12 @@ final class CheckoutConversation
                     'rejected' => 'رسید رد شد. عکس درست را در همین سفارش بفرستید. دوباره واریز نکنید.',
                     default => $instructions,
                 };
+                if ($destination && $receipt === null && isset($channel['directSupport'])) {
+                    $rows[] = [
+                        ['text' => 'کپی شماره کارت', 'copy_text' => ['text' => $destination]],
+                        ['text' => 'کپی مبلغ به تومان', 'copy_text' => ['text' => (string) $order['final_price']]],
+                    ];
+                }
                 if ($destination && ($channel['chatReceipts'] ?? false) === true && \Faoxima\Orders\Checkout\CheckoutChannels::directSupport($channel)
                     && in_array($receipt, [null, 'rejected'], true)) {
                     $text .= "\nعکس رسید را در پاسخ به همین پیام بفرستید.";

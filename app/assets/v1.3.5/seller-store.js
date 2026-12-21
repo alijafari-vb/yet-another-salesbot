@@ -372,7 +372,15 @@ async function transferInbox() {
         content.innerHTML = '<p role="status">تنظیمات این مسیر فعال نیست. از دستور /support در بات فروشگاه استفاده کنید.</p>';
         return;
     }
-    const { items, last4 } = supportOnly ? {} : await transferRequest('inbox');
+    const { items, last4, holder } = supportOnly ? {} : await transferRequest('inbox');
+    const named = !web && holder !== undefined;
+    const registration = `<form data-transfer="register">
+                <p>کارت دریافت وجه را یک بار ثبت کنید. ${named ? 'شماره و نام روی فاکتور نمایش داده می‌شوند. پیش از ثبت، هر دو را بررسی کنید.' : 'شماره کارت روی فاکتور مشتری نمایش داده می‌شود.'}</p>
+                <label>${last4 ? "همان شماره کارت ثبت‌شده" : "شماره کارت"}<input class="seller-link" dir="ltr" name="card" inputmode="numeric" maxlength="19" required></label>
+                ${named ? '<label>نام صاحب کارت<input class="seller-link" name="holder" minlength="2" maxlength="80" autocomplete="off" required></label>' : ''}
+                ${web ? '<label>رمز حساب فروشگاه<input class="seller-link" type="password" name="password" autocomplete="current-password" required></label>' : ''}
+                <button class="btn btn-primary" type="submit">${last4 ? 'ثبت نام صاحب کارت' : 'ثبت کارت'}</button>
+            </form>`;
     if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>${supportOnly ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
@@ -386,16 +394,12 @@ async function transferInbox() {
             </form></details>` : ''}
         ${supportOnly ? '<p class="muted">کارت و رسیدها از این مسیر در دسترس نیستند.</p>'
             : last4 ? `<p>کارت منتهی به <bdi>${escapeHtml(last4)}</bdi></p>
+            ${holder ? `<p>به نام <bdi>${escapeHtml(holder)}</bdi></p>` : named ? `<details><summary>تکمیل نام صاحب کارت</summary>${registration}</details>` : ''}
             ${items.length ? items.map(item => `<button class="btn btn-ghost" type="button" data-receipt="${item.receipt}"
                 data-price="${item.amount}" data-order="${item.invoice}">${Number(item.is_expired) ? 'منقضی · ' : ''}${fmtPrice(item.amount)} · <bdi>${item.invoice.slice(-8)}</bdi> ‹</button>`).join('')
                 : '<p>رسیدی در انتظار بررسی نیست.</p>'}
             <button type="button" class="btn btn-ghost" data-section="transfer">به‌روزرسانی</button>`
-            : `<form data-transfer="register">
-                <p>کارت دریافت وجه را یک بار ثبت کنید. شماره کارت روی فاکتور مشتری نمایش داده می‌شود.</p>
-                <label>شماره کارت<input class="seller-link" dir="ltr" name="card" inputmode="numeric" maxlength="19" required></label>
-                ${web ? '<label>رمز حساب فروشگاه<input class="seller-link" type="password" name="password" autocomplete="current-password" required></label>' : ''}
-                <button class="btn btn-primary" type="submit">ثبت کارت</button>
-            </form>`}
+            : registration}
         ${web ? '<button class="btn btn-ghost" type="button" data-seller-space>فروشگاه من</button>' : ''}
     </div></article>`;
 }
@@ -480,6 +484,10 @@ shell.addEventListener('submit', async event => {
     } catch (error) {
         if (action === 'support') {
             signal(error.status === 409 ? 'فقط نام کاربری تلگرام را وارد کنید.' : 'وضعیت ذخیره آیدی را با بارگذاری دوباره بررسی کنید.');
+            return;
+        }
+        if (action === 'register' && error.status === 409) {
+            signal('شماره کارت و اطلاعات صاحب حساب را بررسی کنید. تغییر اطلاعات ثبت‌شده امکان‌پذیر نیست.');
             return;
         }
         signal(error.status === 409 ? 'ثبت نشد. اطلاعات، وضعیت رسید و مهلت سفارش را بررسی کنید.'
@@ -748,7 +756,11 @@ function paymentDetails(invoice) {
         if (!invoice.transferCard) return '<p class="seller-payment">کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.</p>';
         return `<form class="seller-payment" data-transfer="upload" data-id="${invoice.invoiceId}"><strong>کارت‌به‌کارت با تأیید نماینده</strong>${invoice.receiptState === 'rejected'
             ? '<p>رسید رد شد. دوباره واریز نکنید. عکس درست را بفرستید.</p>'
-            : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>`}
+            : `<bdi dir="ltr" class="transfer-number">${invoice.transferCard.match(/.{4}/g).join(' ')}</bdi>
+            ${invoice.transferHolder ? `<p>به نام <bdi>${escapeHtml(invoice.transferHolder)}</bdi></p>
+            <p>نام را پیش از واریز در برنامه بانک تطبیق دهید.</p>` : ''}
+            ${invoice.transferAmountToman ? `<button type="button" class="btn btn-ghost" data-transfer-copy="${escapeHtml(invoice.transferCard)}">کپی شماره کارت</button>
+            <button type="button" class="btn btn-ghost" data-transfer-copy="${escapeHtml(invoice.transferAmountToman)}">کپی مبلغ به تومان</button>` : ''}`}
             <label class="receipt-picker"><span>انتخاب عکس رسید</span><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" aria-label="عکس رسید" required></label>
             <button class="btn btn-primary" type="submit">ارسال رسید</button></form>`;
     }
@@ -1238,6 +1250,14 @@ shell.addEventListener('click', async event => {
         else if (button.dataset.confirmOffer !== undefined) await checkout(pendingReview.plan, pendingReview.renewalOf);
         else if (renew) review({ offer: renewOffer, finalPrice: Number(renewPrice), label: `تمدید ${Number(button.dataset.renewDays).toLocaleString('fa-IR')} روزه` }, renew);
         else if (invoice) invoiceDetails(await request({ invoiceId: invoice }));
+        else if (button.dataset.transferCopy) {
+            try {
+                await navigator.clipboard.writeText(button.dataset.transferCopy);
+                signal('کپی شد.');
+            } catch {
+                signal('دسترسی به کلیپ‌بورد ممکن نیست. مقدار را دستی کپی کنید.');
+            }
+        }
         else if (copyLink !== undefined) {
             const input = copyLink ? document.getElementById(copyLink) : content.querySelector('.seller-link');
             input.select();
@@ -1249,7 +1269,7 @@ shell.addEventListener('click', async event => {
                 signal(copyLink === 'order-number' ? 'شماره سفارش را کپی کنید.' : 'لینک انتخاب شد. آن را کپی کنید.');
             }
         }
-        focus = copyLink === undefined && !file;
+        focus = copyLink === undefined && !button.dataset.transferCopy && !file;
     } catch (error) {
         if (button.dataset.handoff && error.status !== 401) {
             signal(error.status === 409 ? 'کد یا پیشنهاد معتبر نیست. وضعیت اشتراک را به‌روز کنید.'

@@ -222,7 +222,7 @@ test('seller receipts use a separate size limit, fixed fields and staging tester
     assert.equal((await normalWorker.fetch(send('upload', upload), env)).status, 400);
     assert.equal((await worker.fetch(send('inbox', {}, 'primary'), env)).status, 400);
     assert.equal((await worker.fetch(send('inbox', {}, 'seller', 303), env)).status, 403);
-    for (const [action, data] of [['register', { card: '0', owner: 'other' }], ['inbox', { owner: 'other' }],
+    for (const [action, data] of [['register', { card: '0' }], ['register', { card: '0', holder: 'test', owner: 'other' }], ['inbox', { owner: 'other' }],
         ['photo', { receipt: 'a'.repeat(4096) }], ['approve', {}], ['upload', { ...upload, photo: 'x'.repeat(1450001) }],
         ['upload&card=inbox', upload], ['refund', {}]]) {
         assert.equal((await worker.fetch(send(action, data), env)).status, 400);

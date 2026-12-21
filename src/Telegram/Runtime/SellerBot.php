@@ -24,7 +24,7 @@ final class SellerBot
         ) ENGINE=InnoDB';
     }
 
-    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null, bool $chatReceipts = false): void
+    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null, bool $gatewayCards = false): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -40,7 +40,8 @@ final class SellerBot
             if (!isset($channel['webhookSecret'])) {
                 Response::notFound();
             }
-            if (!$chatReceipts || !$gatewayUpdate) unset($channel['chatReceipts']);
+            $channel['allowCardSetup'] = $gatewayUpdate === null || $gatewayCards;
+            if (!$gatewayCards || !$gatewayUpdate) unset($channel['chatReceipts']);
             if (AgentShop::enabled($channel)) unset($channel['supportKey']);
             $provided = $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '';
             if (!hash_equals($channel['webhookSecret'], $provided)) {
@@ -75,7 +76,10 @@ final class SellerBot
             $ownerAction = isset($channel['registrationOwner']) && $sender === $channel['registrationOwner']
                 && ($callback === null || $validCallback) ? OwnerConversation::action($update, $channel) : null;
             $activation = $callback === null && is_int($owner) && $sender === $owner && is_string($text)
-                && preg_match('/\A\/setcard ([0-9]{16})\z/', $text, $destination);
+                && preg_match('/\A\/setcard ([0-9]{16})(?: ([^\r\n]{1,160}))?\z/u', $text, $destination);
+            if ($activation && CheckoutChannels::directSupport($channel) && !$channel['allowCardSetup']) {
+                Response::forbidden();
+            }
             if ($activation) $command = 'card';
             $setSupport = AgentShop::enabled($channel) && $sender === $owner && $callback === null
                 && is_string($text) && preg_match('/\A\/setsupport (\S{1,33})\z/u', $text, $supportMatch);
@@ -130,10 +134,10 @@ final class SellerBot
                 } elseif ($activation) {
                     try {
                         \Faoxima\Orders\Checkout\SellerTransfer::register($pdo, $channel['sellerId'], 'tg/' . $sender,
-                            $destination[1]);
+                            $destination[1], CheckoutChannels::directSupport($channel) ? ($destination[2] ?? '') : null);
                         $text = 'کارت دریافت وجه با چهار رقم پایانی ' . substr($destination[1], -4) . ' ثبت شد.';
                     } catch (\DomainException) {
-                        $text = 'کارت نامعتبر است یا قبلاً کارت دیگری ثبت شده است.';
+                        $text = 'شماره کارت و نام صاحب حساب را بررسی کنید. تغییر اطلاعات ثبت‌شده امکان‌پذیر نیست.';
                     }
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text];
@@ -233,6 +237,7 @@ final class SellerBot
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
                 $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
                 if (isset($channel['directSupport']) && in_array($command, ['help', 'support'], true)) {
+                    if ($channel['allowCardSetup']) $text .= "\nثبت یک‌باره کارت و نام صاحب حساب\n/setcard شماره‌کارت نام صاحب حساب";
                     $text .= "\nتنظیم آیدی پشتیبانی\n/setsupport @username\nحذف آیدی\n/setsupport -";
                 }
                 $label = AgentShop::enabled($channel) ? 'ورود به مدیریت' : 'کارت و رسیدهای فروشگاه';

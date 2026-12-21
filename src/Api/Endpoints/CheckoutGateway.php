@@ -69,7 +69,7 @@ final class CheckoutGateway
                     Response::notFound();
                 }
                 $request = self::telegramUpdate($data, $channel, $registration['webhookSecret']);
-                $request['chatReceipts'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                $request['sellerCards'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
                     && ($peers[$envelope['peer']]['sellerCards'] ?? false) === true
                     && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
                 return $request;
@@ -236,7 +236,7 @@ final class CheckoutGateway
         if ($card) {
             if (!$cardTesters) Response::notFound();
             $keys = match ($selector['card']) {
-                'register' => ['card'], 'inbox' => [], 'upload' => ['invoice', 'photo'],
+                'register' => ['card', 'holder'], 'inbox' => [], 'upload' => ['invoice', 'photo'],
                 'photo', 'reject' => ['receipt'], 'approve' => ['receipt', 'amount', 'tracking'],
                 default => null,
             };

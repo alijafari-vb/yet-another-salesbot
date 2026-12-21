@@ -165,11 +165,17 @@ final class CheckoutDraft
                     $data = self::decodePayload($gatewayBody ?? self::readPostBody());
                     if ($action === 'register') {
                         if (!is_string($data['card'] ?? null)) Response::badRequest();
-                        SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card']);
+                        $named = CheckoutChannels::directSupport($channel);
+                        if ($named && !is_string($data['holder'] ?? null)) Response::badRequest();
+                        SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card'], $named ? $data['holder'] : null);
                         Response::ok(['registered' => true]);
                         return;
                     }
-                    Response::ok(SellerTransfer::owner($db, $sellerId, 'tg/' . $owner, $action, $data));
+                    $result = SellerTransfer::owner($db, $sellerId, 'tg/' . $owner, $action, $data);
+                    if ($action === 'inbox' && CheckoutChannels::directSupport($channel)) {
+                        $result['holder'] = SellerTransfer::holder($db, $sellerId);
+                    }
+                    Response::ok($result);
                 } catch (\DomainException) {
                     Response::fail(409, 'Review transfer details');
                 }
@@ -483,12 +489,16 @@ final class CheckoutDraft
         }
         $body = self::invoiceSummary($invoice, time());
         $payment = $body['status'] === 'awaiting_payment'
-            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card) : null;
+            ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card, $holder) : null;
         if ($body['status'] === 'awaiting_payment' && $payment !== null) {
             if (!empty($channel['manualCardOnly'])) {
                 $body['paymentMethod'] = 'manual_card';
                 $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
                 $body['transferCard'] = $card;
+                if ($card && CheckoutChannels::directSupport($channel) && $body['receiptState'] === null) {
+                    $body['transferAmountToman'] = (string) $invoice['final_price'];
+                    if ($holder !== null) $body['transferHolder'] = $holder;
+                }
             }
             $body['paymentInstructions'] = $payment;
         }

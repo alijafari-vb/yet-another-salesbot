@@ -61,6 +61,11 @@ final class CheckoutInvoices
                 tenant_id BIGINT UNSIGNED PRIMARY KEY, destination VARBINARY(16) NOT NULL,
                 registered_by VARBINARY(64) NOT NULL, registered_at BIGINT UNSIGNED NOT NULL
             ) ENGINE=InnoDB',
+            'CREATE TABLE IF NOT EXISTS checkout_transfer_holder (
+                tenant_id BIGINT UNSIGNED PRIMARY KEY, holder VARCHAR(80) CHARACTER SET utf8mb4 NOT NULL,
+                recorded_by VARBINARY(64) NOT NULL, recorded_at BIGINT UNSIGNED NOT NULL,
+                FOREIGN KEY (tenant_id) REFERENCES checkout_transfer_card(tenant_id)
+            ) ENGINE=InnoDB',
             "CREATE TABLE IF NOT EXISTS checkout_card_receipt (
                 invoice_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
                 receipt_id BINARY(16) NOT NULL UNIQUE, photo MEDIUMBLOB NULL,

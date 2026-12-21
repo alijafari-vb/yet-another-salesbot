@@ -24,34 +24,55 @@ final class SellerTransfer
         return $query->fetchColumn() ?: null;
     }
 
+    public static function holder(PDO $db, int $shop): ?string
+    {
+        $query = $db->prepare('SELECT holder FROM checkout_transfer_holder WHERE tenant_id=?');
+        $query->execute([$shop]);
+        return $query->fetchColumn() ?: null;
+    }
+
     /** Initial activation only. Never silently redirect payments on outstanding invoices. */
-    public static function register(PDO $db, int $shop, string $owner, string $card): void
+    public static function register(PDO $db, int $shop, string $owner, string $card, ?string $holder = null): void
     {
         if (!preg_match('/\A[0-9]{16}\z/', $card) || strlen(count_chars($card, 3)) < 2) throw new DomainException();
+        if ($holder !== null) {
+            $holder = preg_replace('/ +/', ' ', trim($holder, ' '));
+            if (!preg_match('/\A(?=.{2,80}\z)\p{L}[\p{L}\p{Mn}]*(?:[ \x{200C}-]\p{L}[\p{L}\p{Mn}]*)*\z/u', $holder)) {
+                throw new DomainException();
+            }
+        }
         $sum = 0;
         foreach (str_split($card) as $index => $digit) {
             $value = (int) $digit * ($index % 2 === 0 ? 2 : 1);
             $sum += $value > 9 ? $value - 9 : $value;
         }
         if ($sum % 10 !== 0) throw new DomainException();
-        $work = static function () use ($db, $shop, $owner, $card): void {
+        $work = static function () use ($db, $shop, $owner, $card, $holder): void {
             $member = SellerMembership::tenant($db, $shop, true);
             if ($member && $member['status'] !== 'active') throw new DomainException();
             $db->prepare('INSERT INTO checkout_transfer_card (tenant_id,destination,registered_by,registered_at)
                 VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE registered_at=registered_at')
                 ->execute([$shop, $card, $owner, time()]);
             if (self::card($db, $shop) !== $card) throw new DomainException();
+            if ($holder !== null) {
+                $db->prepare('INSERT INTO checkout_transfer_holder (tenant_id,holder,recorded_by,recorded_at)
+                    VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE recorded_at=recorded_at')
+                    ->execute([$shop, $holder, $owner, time()]);
+                if (self::holder($db, $shop) !== $holder) throw new DomainException();
+            }
         };
         if ($db->inTransaction()) $work();
         else Store::tx($db, $work);
     }
 
-    public static function instructions(PDO $db, array $channel, ?string &$card = null): ?string
+    public static function instructions(PDO $db, array $channel, ?string &$card = null, ?string &$holder = null): ?string
     {
         if (empty($channel['manualCardOnly'])) return $channel['paymentInstructions'] ?? null;
         $card = self::card($db, $channel['sellerId']);
+        $holder = $card && CheckoutChannels::directSupport($channel) ? self::holder($db, $channel['sellerId']) : null;
         return "فقط کارت‌به‌کارت با تأیید دستی نماینده\n"
             . ($card ? "شماره کارت نماینده\n" . $card
+                    . ($holder ? "\nبه نام " . $holder . "\nنام را در برنامه بانک تطبیق دهید." : '')
                     . "\nپس از واریز، عکس رسید را در همین سفارش بفرستید. دوباره پرداخت نکنید."
                 : 'شماره کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.');
     }

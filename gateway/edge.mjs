@@ -12,7 +12,7 @@ const noticeCopy = Object.freeze({
 });
 
 const cardFields = Object.freeze({
-    register: ['card'], inbox: [], upload: ['invoice', 'photo'], photo: ['receipt'],
+    register: ['card', 'holder'], inbox: [], upload: ['invoice', 'photo'], photo: ['receipt'],
     reject: ['receipt'], approve: ['receipt', 'amount', 'tracking'],
 });
 
