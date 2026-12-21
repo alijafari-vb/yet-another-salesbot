@@ -105,6 +105,7 @@ function designShow(view, push = true) {
             $('#code').placeholder = 'کد تخفیف';
         }
     }
+    if (page === 'security' && !workspaceEnabled('passkeys')) $('main [data-go="passkeys"]')?.remove();
     if (ready && !workspaceEnabled('meterBill')) $('main [data-go="meterBill"]')?.remove();
     if (page === 'account' && ready) {
         const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
@@ -127,7 +128,7 @@ function designContent() {
         case 'wallet': return walletPage();
         case 'workspace': return '<div class="workspace stack" id="workspace3"></div>';
         case 'home': return home3();
-        case 'account': return stack(account3(),list(row('ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره','meterBill')));
+        case 'account': return stack(account3(), workspaceEnabled('meterBill') ? list(row('ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره','meterBill')) : '');
         case 'services': return subsPage();
         case 'alerts': return details3(picked());
         case 'service': case 'qr': case 'config': return picked() ? details3(picked()) : subsPage();
@@ -288,6 +289,7 @@ async function act(button) {
     if (await designAuth(action,button)) return;
     if (!ready) return location.reload();
     const [key,arg] = action.split(':');
+    if (page === 'home' && ['refresh3','toggle3'].includes(key)) d.selected = 0;
     if (workspaceAction(key)) return;
     const n = Number(arg), d = memo3(), l = fl();
     if (['renewFirst','copyFirst','qrFirst'].includes(key)) d.selected = 0;
@@ -295,8 +297,20 @@ async function act(button) {
         if (!me().subs[n]) return;
         d.selected = n;
     }
+    // Match the exact action label of the selected subscription card.
+    if (key === 'primarySub') {
+        const s = picked();
+        if (s.stale) return act({dataset:{go:'refresh3'}});
+        if (s.pause) return act({dataset:{go:'toggle3'}});
+        if (!s.gb && s.days) return act({dataset:{go:'extra'}});
+    }
     switch (key) {
-        case 'back': return designShow(trail.pop() || 'home',false);
+        case 'back': {
+            const previous = trail.pop() || 'home';
+            designShow(previous,false);
+            if (previous === 'ticket') return ticketTask(api => api.open({}));
+            return;
+        }
         case 'account': case 'install': case 'guide': return designShow(key);
         case 'home': await Promise.all([refreshServices(),refreshHistory()]); return designShow(key);
         case 'services': await refreshServices(); return designShow(key);

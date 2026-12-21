@@ -79,6 +79,27 @@ async function main() {
             await doc.locator('button[type=submit]').click();
             await doc.locator('#tickets3 h2').getByText('پاسخ').waitFor();
             await invoke('services');
+            // Unknown, paused and exhausted cards must never initiate renewal.
+            const intent = await doc.evaluate(async()=>{
+                const requests=[];
+                const saved=designRequest;
+                const s=me().subs[0];
+                const copy={...s};
+                designRequest=async (q,body)=>{
+                    requests.push(body?.refreshSubscription||q.invoiceId||q.view);
+                    return {items:[{service_id:s.id,status:'unknown'}]};
+                };
+                try {
+                    s.order='first';
+                    await act({dataset:{go:'primarySub:0'}});
+                    Object.assign(picked(),{order:'second',stale:false,pause:true});
+                    await act({dataset:{go:'primarySub:0'}});
+                    Object.assign(picked(),{pause:false,days:2,gb:0});
+                    await act({dataset:{go:'primarySub:0'}});
+                    return requests;
+                } finally { designRequest=saved; me().subs[0]=copy; }
+            });
+            assert.deepEqual(intent,['first','subscriptions']);
             await invoke('select3');
             await invoke('markAll');
             const download = doc.waitForEvent('download');
@@ -91,7 +112,7 @@ async function main() {
                 const keys = await doc.evaluate(async()=>{
                     const allowed=[...YASBWorkspace.registry.keys()];
                     const root=document.createElement('main');
-                    document.body.replaceChildren(root);
+                    document.body.replaceChildren(root,document.getElementById('toast'));
                     for (const route of allowed) {
                         await YASBWorkspace.mount(root,{route,allowed,request:async()=>({route,
                             summary:[{label:'آزمایش',value:'<script>'}],rows:[{label:'آزمایش',detail:'شرح'}]})});
@@ -102,6 +123,45 @@ async function main() {
                 assert.deepEqual(new Set(keys),routes);
                 console.log(keys.length,'registered layouts mounted (synthetic summary and list)');
             }
+            await doc.reload();
+            await doc.waitForFunction(()=>ready && page==='home');
+            const status=await doc.evaluate(async()=>{
+                designBrand.subscriptionNames=true;
+                designBrand.promoDraft=true;
+                designBrand.workspace=['owner/manage','owner/creditHub','owner/agencyFund','admin/dash'];
+                const trace=[];
+                designRequest=async (q,body)=>{
+                    trace.push([q,body]);
+                    if(q.view==='offers')return [{offer:'x',label:'اشتراک',durationDays:30,dataLimitBytes:10737418240,finalPrice:70000}];
+                    if(q.promo)return {draftId:'d2',discount:10000,finalPrice:60000,expiresAt:Date.now()/1000+100};
+                    return {draftId:'d1',finalPrice:70000,expiresAt:Date.now()/1000+100};
+                };
+                await act({dataset:{go:'buy'}});
+                $('#label').value='کار <img src=x>';
+                $('#label').dispatchEvent(new Event('input',{bubbles:true}));
+                await act({dataset:{go:'toQuote'}});
+                $('#code').value='test123';
+                await act({dataset:{go:'applyPromo'}});
+                const out=[trace[1][1].subscriptionName,designDraft.draftId,memo3().cart.total,!!$('main img[src=x]')];
+                designShow('account');
+                if(!$('main [data-go="manage"]')) throw Error('missing manage');
+                const root=document.createElement('main');root.className='workspace stack';
+                document.body.replaceChildren(root,document.getElementById('toast'));
+                const allowed=['admin/dash','owner/manage','owner/agencyFund','owner/creditHub','owner/expense'];
+                await YASBWorkspace.mount(root,{route:'owner/manage',allowed,request:async body=>({
+                    route:body.route,links:[{label:'ممنوع',route:'admin/dash'},{route:'owner/agencyFund'}],
+                    metrics:[{label:'فروش',value:'۱۲۳ تومان'}],series:[{label:'هزینه',value:10}],
+                    rows:[{label:'کالا'},{label:'پرداخت'}],summary:[{label:'تاریخ',value:'امروز'}]})});
+                if(root.innerText.includes('ممنوع')||!root.querySelector('meter'))throw Error('cross role');
+                const search=root.querySelector('input');search.value='كالا';search.dispatchEvent(new Event('input',{bubbles:true}));
+                if(root.querySelectorAll('[data-index]:not([hidden])').length!==1)throw Error('normalization');
+                if(document.documentElement.scrollWidth>innerWidth+1) throw Error('report overflow');
+                await YASBWorkspace.mount(root,{route:'admin/dash',allowed,request:async()=>{throw {status:403}}});
+                if(!root.querySelector('[role=alert]')||root.querySelector('[data-index]')) throw Error('access');
+                return out;
+            });
+            assert.deepEqual(status,['کار <img src=x>','d2',60000,false]);
+            assert.deepEqual(errors,[]);
             console.log(width,actor,web?'web':'telegram','OK');
             await context.close();
         }

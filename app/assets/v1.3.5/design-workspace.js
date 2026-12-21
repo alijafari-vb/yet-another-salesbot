@@ -57,17 +57,17 @@ const YASBWorkspace = (() => {
     const registry = new Map(groups.flatMap(([,actor,views])=>views.map(([key,title])=>[actor+'/'+key,title])));
     const variants = {rename3:'نام اشتراک',toggle3:'وضعیت اشتراک',labelMulti:'برچسب گروهی',
         relocate:'تغییر موقعیت',askRefund:'درخواست بازپرداخت',beginMulti:'تمدید گروهی',ledger:'گردش کیف پول'};
-    const title = route => (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
+    const title = route => route === 'owner/manage' ? 'مدیریت فروشگاه' : (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
         Object.hasOwn(variants,route.split('/')[1]) ? variants[route.split('/')[1]] : '');
     const inputs = {
         charge:['amount'],agencyFund:['amount'],adjust:['amount','reason'],expense:['amount','reason'],
-        rename3:['name'],labelMulti:['tag'],askRefund:['reason'],reject:['reason'],refund:['reason'],
+        rename3:['name','memo'],labelMulti:['tag'],askRefund:['reason'],reject:['reason'],refund:['reason'],
         newPerson:['person','contact'],editor:['volume','days','price'],broadcast:['message'],response:['message'],
         cleanup:['retention'],coupon:['code','percent'],meterRules:['unit','rate','ceiling'],wholesaleDesk:['unit','rate'],
         bank:['cardNumber','holder'],collect:['amount','reason'],manual:['person','price','days','volume'],
         extra:['volume'],extraTime:['days'],wholesale:['count'],bulk:['count'],redeem:['code']
     };
-    const labels = {amount:'مبلغ (تومان)',reason:'توضیح',name:'نام اشتراک',tag:'برچسب',person:'نام شخص',
+    const labels = {amount:'مبلغ (تومان)',reason:'توضیح',memo:'یادداشت خصوصی',name:'نام اشتراک',tag:'برچسب',person:'نام شخص',
         contact:'راه ارتباطی',volume:'حجم (گیگابایت)',days:'مدت (روز)',price:'قیمت فروش (تومان)',
         message:'متن پیام',retention:'مهلت حذف (روز)',code:'کد',percent:'درصد',unit:'مبنای محاسبه',
         rate:'نرخ واحد (تومان)',ceiling:'سقف هزینه (تومان)',cardNumber:'شماره کارت',holder:'نام صاحب کارت',count:'تعداد'};
@@ -90,7 +90,7 @@ const YASBWorkspace = (() => {
     }
     function fields(route,model) {
         const key = route.split('/')[1];
-        const specs = model.fields ?? (inputs[key]||[]).map(key=>({key,required:key!=='contact'}));
+        const specs = model.fields ?? (inputs[key]||[]).map(key=>({key,required:!['contact','memo'].includes(key)}));
         const funding = ['agencyFund','charge'].includes(key);
         if (!funding) return specs.map(spec=>control(spec.key==='unit'&&!spec.options ?
             {...spec,options:[{id:'gb',label:'به‌ازای گیگابایت'},{id:'hour',label:'به‌ازای ساعت'}]} : spec)).join('');
@@ -124,6 +124,7 @@ const YASBWorkspace = (() => {
             if (!allowed.includes(next)) return;
             if (remember) trail.push({route,context});
             route=next;
+            current=null;
             context=record;
             root.innerHTML='<p role="status">در حال دریافت…</p>';
             root.scrollIntoView({block:'start'});
@@ -183,7 +184,10 @@ const YASBWorkspace = (() => {
                     root.innerHTML = '<p role="alert">دسترسی ندارید.</p><button class="btn out" data-exit>بازگشت</button>';
                     return;
                 }
-                if (!current) root.querySelector('p[role=status]')?.remove();
+                if (!current) {
+                    root.querySelector('p[role=status]')?.remove();
+                    if (!root.querySelector('[data-exit]')) root.insertAdjacentHTML('beforeend','<button class="btn out" data-exit>بازگشت</button>');
+                }
                 root.insertAdjacentHTML('afterbegin','<div role="alert">'+(payload.phase==='commit'?
                     'نتیجه نامشخص است. با همان شناسه پیگیری کنید.':'اطلاعات دریافت نشد.')+
                     '<button class="link" data-retry>تلاش دوباره</button></div>');
@@ -252,7 +256,7 @@ function workspaceAction(key) {
         return true;
     }
     if (!['rename3','toggle3','labelMulti','relocate','askRefund','beginMulti','ledger','charge',
-        'meterBill','payg','extra','extraTime','reserve','redeem','agencyFund','fundStatus','prefs','referral','sendWallet','agency','loyalty','apply','wholesale','trial'].includes(key)
+        'meterBill','payg','extra','extraTime','reserve','redeem','agencyFund','fundStatus','prefs','referral','sendWallet','agency','loyalty','apply','wholesale','trial','passkeys'].includes(key)
         || !workspaceEnabled(key)) return false;
     const context = {};
     if (['labelMulti','beginMulti'].includes(key)) {
