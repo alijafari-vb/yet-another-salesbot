@@ -39,7 +39,7 @@ final class Protocol
         }
         $decoded = json_decode($packet, true, 10, JSON_THROW_ON_ERROR);
         $limit = match ($decoded['kind'] ?? null) {
-            'seller-receipt' => 1470000,
+            'seller-receipt', 'chat-receipt' => 1470000,
             'telegram-update' => 132000,
             default => 24000,
         };

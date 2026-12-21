@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../../../gateway/worker.staging.mjs';
 
-const { port, invoice, cardsKey, key, limitedKey, owner, customer, wrongBot } = JSON.parse(readFileSync(0, 'utf8'));
+const { port, invoice, invoiceText, cardsKey, key, limitedKey, owner, customer, wrongBot } = JSON.parse(readFileSync(0, 'utf8'));
 assert(Number.isInteger(port) && port > 0 && port < 65536);
 const env = {
-    GATEWAY_CHANNELS: JSON.stringify({ primary: {}, seller: {} }),
+    GATEWAY_CHANNELS: JSON.stringify({ primary: {}, seller: { webhookSecret: "seller-fixture", botToken: "124:fixture" } }),
+    ENABLE_TELEGRAM_UPDATES: '1',
     GATEWAY_PEER: 'stage-peer', GATEWAY_KEY: key, CORE_GATEWAY_PASSWORD: 'b'.repeat(64),
     CORE_GATEWAY_URL: 'https://core.fixture.invalid/api/checkout-gateway.php',
     STAGING_TESTER_IDS: '[420001,420002]',
@@ -15,7 +16,21 @@ const limited = { ...env, GATEWAY_PEER: 'limited-peer', GATEWAY_KEY: limitedKey 
 
 // Only replace the transport. The actual staging handler signs the request and PHP validates it.
 const transport = globalThis.fetch;
+let downloads = 0;
+const replies = [];
 globalThis.fetch = (url, options) => {
+    if (url === 'https://api.telegram.org/bot124:fixture/getFile') {
+        downloads++;
+        assert.equal(JSON.parse(options.body).file_id, 'fixture-large');
+        return Response.json({ ok: true, result: { file_path: 'photos/receipt.png' } });
+    }
+    if (url === 'https://api.telegram.org/file/bot124:fixture/photos/receipt.png') {
+        return new Response(Buffer.from(photo, 'base64'));
+    }
+    if (url === 'https://api.telegram.org/bot124:fixture/sendMessage') {
+        replies.push(JSON.parse(options.body));
+        return Response.json({ ok: true });
+    }
     assert.equal(url.href, env.CORE_GATEWAY_URL);
     assert.equal(options.redirect, 'manual');
     return transport('http://127.0.0.1:' + port + url.pathname, {
@@ -95,7 +110,41 @@ assert((await card(owner, 'photo', first)).photo === photo);
 await card(customer, 'reject', first, 403);
 await card(owner, 'reject', first);
 await card(owner, 'photo', first, 409);
-await card(customer, 'upload', { invoice, photo });
+
+async function chat(id = 420002, patch = {}, config = cards, updateId = 700001) {
+    const chat = { type: 'private', id };
+    const message = {
+        chat, from: { id, is_bot: false }, message_id: 23, date: 1700000000,
+        reply_to_message: { chat, from: { id: 124, is_bot: true }, text: invoiceText },
+        photo: [{ width: 40, height: 40, file_id: 'small' }, { width: 512, height: 512, file_id: 'fixture-large' }],
+        ...patch,
+    };
+    const response = await worker.fetch(new Request('https://edge.fixture.invalid/webhook?channel=seller', {
+        method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': 'seller-fixture' },
+        body: JSON.stringify({ message, update_id: updateId }),
+    }), config);
+    assert.equal(response.status, 200);
+}
+await chat(420003);
+await chat(420001);
+await chat(420002, { reply_to_message: null });
+await chat(420002, { forward_origin: {} });
+await chat(420002, {}, env);
+assert.equal(downloads, 0);
+await chat();
+await chat();
+assert.equal(downloads, 1);
+assert.equal(replies.length, 1);
+assert.equal(replies[0].chat_id, 420002);
+assert.match(replies[0].text, /در انتظار بررسی/);
+const received = { receipt: (await card(owner, 'inbox', {})).items[0].receipt };
+assert((await card(owner, 'photo', received)).photo === photo);
+await card(owner, 'reject', received);
+await chat();
+assert.equal(downloads, 1);
+assert.equal((await card(owner, 'inbox', {})).items.length, 0);
+await chat(420002, {}, cards, 700002);
+assert.equal(downloads, 2);
 const replacement = (await card(owner, 'inbox', {})).items[0];
 assert.notEqual(first.receipt, replacement.receipt);
 const approval = { receipt: replacement.receipt, amount: '89000', tracking: '12345678' };

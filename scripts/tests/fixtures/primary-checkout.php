@@ -164,10 +164,10 @@ PHP);
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
         $gatewayPeers['stage-peer']['sellerSupport'] = true;
-        $gatewayPeers['cards-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller'], 'sellerCards' => true];
+        $gatewayPeers['cards-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller'], 'sellerCards' => true, 'telegramUpdates' => true];
         $gatewayPeers['limited-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller']];
         putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
-        $channels['seller'] += ['agentSetup' => true, 'identityApp' => 'FixtureAgentBot'];
+        $channels['seller'] += ['agentSetup' => true, 'chatReceipts' => true, 'identityApp' => 'FixtureAgentBot'];
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
         putenv('YASB_MANUAL_SELLER=' . json_encode(['origin' => 'https://store-fixture.invalid',
             'channel' => 'primary', 'seller' => 21, 'feeToman' => 0, 'wholesaleToman' => 54000, 'faoximaBotId' => '123']));
@@ -231,7 +231,8 @@ PHP);
     $postUpdate = static function (array $update, int $status = 200, ?string $secret = null) use ($request, $webhookSecret): void {
         $request('/index.php', $status, $update, ['X-Telegram-Bot-Api-Secret-Token: ' . ($secret ?? $webhookSecret)]);
     };
-    $edgeUpdate = static function (array $update, int $status = 200, string $channel = 'primary', string $peer = 'stage-peer') use ($request, $gatewayKey): void {
+    $edgeUpdate = static function (array $update, int $status = 200, string $channel = 'primary', string $peer = 'stage-peer') use ($request, $gatewayKey, $gatewayPeers): void {
+        if ($peer === 'cards-peer') $gatewayKey = hex2bin($gatewayPeers[$peer]['key']);
         $packet = json_encode(['version' => 1, 'time' => time(), 'nonce' => '12345678-0000-4000-8000-0123456789ab',
             'kind' => 'telegram-update', 'channel' => $channel, 'data' => ['update' => json_encode($update, JSON_THROW_ON_ERROR)]], JSON_THROW_ON_ERROR);
         $mac = hash_hmac('sha256', "yasb-gateway-v1\ncore\n$peer\n$packet", $gatewayKey);

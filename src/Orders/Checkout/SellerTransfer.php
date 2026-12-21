@@ -70,7 +70,7 @@ final class SellerTransfer
         $image = $bytes && strlen($bytes) <= 1048576 ? @getimagesizefromstring($bytes) : false;
         if (!$image || !in_array($image[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)
             || $image[0] * $image[1] > 12000000 || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) throw new DomainException();
-        Store::tx($db, static function () use ($db, $shop, $customer, $linked, $invoice, $bytes): void {
+        $work = static function () use ($db, $shop, $customer, $linked, $invoice, $bytes): void {
             $q = $db->prepare("SELECT i.id FROM checkout_seller_invoice i JOIN checkout_draft d ON d.id=i.draft_id
                 JOIN checkout_seller_delivery s ON s.invoice_id=i.id
                 WHERE i.id=UNHEX(?) AND d.tenant_id=? AND d.customer_id IN (?,?) AND d.expired_at IS NULL
@@ -91,7 +91,9 @@ final class SellerTransfer
                 VALUES (UNHEX(?),?,?,?,?,'pending',?) ON DUPLICATE KEY UPDATE receipt_id=?,photo=?,photo_hash=?,
                 state='pending',submitted_at=?,reviewed_at=NULL,reviewed_by=NULL,notice_state='pending',notice_token=NULL")
                 ->execute([$invoice, $shop, $id, $bytes, $hash, time(), $id, $bytes, $hash, time()]);
-        });
+        };
+        if ($db->inTransaction()) $work();
+        else Store::tx($db, $work);
     }
 
     public static function owner(PDO $db, int $shop, string $actor, string $action, array $data): array

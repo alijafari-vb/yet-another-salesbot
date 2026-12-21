@@ -24,7 +24,7 @@ final class SellerBot
         ) ENGINE=InnoDB';
     }
 
-    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null): void
+    public static function run(string $config, string $appUrl, callable $connect, string $apiOrigin, ?array $gatewayUpdate = null, bool $chatReceipts = false): void
     {
         if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
             Response::forbidden();
@@ -40,6 +40,7 @@ final class SellerBot
             if (!isset($channel['webhookSecret'])) {
                 Response::notFound();
             }
+            if (!$chatReceipts || !$gatewayUpdate) unset($channel['chatReceipts']);
             if (AgentShop::enabled($channel)) unset($channel['supportKey']);
             $provided = $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '';
             if (!hash_equals($channel['webhookSecret'], $provided)) {

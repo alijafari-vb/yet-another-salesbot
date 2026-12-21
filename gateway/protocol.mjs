@@ -1,7 +1,7 @@
 const bytes = new TextEncoder();
 const hex = /^[0-9a-f]{64}$/;
 const routeName = /^[a-z][a-z0-9-]{0,63}$/;
-const packetLimit = kind => kind === 'seller-receipt' ? 1470000 : kind === 'telegram-update' ? 132000 : 24000;
+const packetLimit = kind => ['seller-receipt', 'chat-receipt'].includes(kind) ? 1470000 : kind === 'telegram-update' ? 132000 : 24000;
 const toBytes = value => Uint8Array.from(value.match(/../g), octet => parseInt(octet, 16));
 
 async function signingKey(secret, usages) {

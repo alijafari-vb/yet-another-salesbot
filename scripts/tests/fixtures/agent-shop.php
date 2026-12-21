@@ -109,12 +109,12 @@ $edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
 check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
 // The support link and Telegram copy button carry no card, receipt or subscription data.
 \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 22, 1000000, false);
-$runSellerWorker = static function (?string $order) use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
+$runSellerWorker = static function (?string $order, string $invoiceText = '') use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
     $worker = proc_open(['node', __DIR__ . '/agent-support-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
     check(is_resource($worker), 'Cannot start staging Worker fixture');
     $init = static fn ($actor, $key) => substr($proof($actor, $key), strlen('X-Telegram-Init-Data: '));
     fwrite($workerPipes[0], json_encode([
-        'invoice' => $order, 'cardsKey' => $gatewayPeers['cards-peer']['key'],
+        'invoice' => $order, 'invoiceText' => $invoiceText, 'cardsKey' => $gatewayPeers['cards-peer']['key'],
         'port' => parse_url($base, PHP_URL_PORT),
         'key' => $gatewayPeers['stage-peer']['key'], 'limitedKey' => $gatewayPeers['limited-peer']['key'],
         'owner' => $init(420001, $sellerBotKey), 'customer' => $init(420002, $sellerBotKey),
@@ -128,7 +128,7 @@ $runSellerWorker(null);
 $shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
     $log = "$lab/telegram/calls.jsonl";
     $before = count(file($log, FILE_IGNORE_NEW_LINES));
-    $edgeUpdate($makeUpdate(420002, $command), 200, 'seller');
+    $edgeUpdate($makeUpdate(420002, $command), 200, 'seller', 'cards-peer');
     // Button taps also produce a trailing answerCallbackQuery, which contains no menu.
     $messages = [];
     foreach (array_slice(file($log, FILE_IGNORE_NEW_LINES), $before) as $line) {
@@ -150,7 +150,8 @@ check($customerBrand()['directSupport'] === '' && isset($bothShops['primary']['s
 echo "Direct support passed: owner control, bot and Mini App parity, legacy ticket separation.\n";
 
 $workerInvoice = $invoice($orderReply);
-$runSellerWorker($workerInvoice);
+check(str_contains($orderReply['text'], 'در پاسخ به همین پیام'), 'Missing reply instruction');
+$runSellerWorker($workerInvoice, $orderReply['text']);
 check($customerBrand()['directSupport'] === '', 'Staging Worker support contract');
 check(\Faoxima\Orders\Checkout\CheckoutInvoices::find($pdo, 22, '420002', $workerInvoice)['state'] === 'ready_for_delivery',
     'Only manual receipt approval should queue delivery');

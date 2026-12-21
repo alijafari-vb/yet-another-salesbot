@@ -33,20 +33,46 @@ final class CheckoutGateway
                 Response::unauthorized('Invalid gateway request');
             }
             $upload = $packet['kind'] === 'seller-receipt';
-            if (!$upload && strlen($raw) > 270000) Response::fail(413, 'Gateway body is too large');
+            if (!$upload && $packet['kind'] !== 'chat-receipt' && strlen($raw) > 270000) Response::fail(413, 'Gateway body is too large');
             $channel = $packet['channel'];
             $registration = CheckoutChannels::parse($channels)[$channel] ?? null;
             if (!isset($registration['botToken'])) {
                 Response::notFound();
             }
             $data = $packet['data'];
+            if (in_array($packet['kind'], ['receipt-check', 'chat-receipt'], true)) {
+                $peer = $peers[$envelope['peer']];
+                $allowed = self::testers('seller');
+                $write = $packet['kind'] === 'chat-receipt';
+                if ($channel !== 'seller' || !CheckoutChannels::directSupport($registration)
+                    || ($registration['chatReceipts'] ?? false) !== true
+                    || ($peer['telegramUpdates'] ?? false) !== true || ($peer['sellerCards'] ?? false) !== true
+                    || !in_array((string) $registration['registrationOwner'], $allowed, true)
+                    || !is_int($data['chatId'] ?? null) || !in_array((string) $data['chatId'], $allowed, true)
+                    || ($data['botId'] ?? null) !== strstr($registration['botToken'], ':', true)) Response::notFound();
+                if (count($data) !== ($write ? 5 : 4) || ($write && !is_string($data['photo'] ?? null))
+                    || !is_int($data['updateId'] ?? null) || $data['updateId'] <= 0 || $data['updateId'] > 9007199254740991
+                    || !is_string($data['invoice'] ?? null) || !preg_match('/\A[a-f0-9]{32}\z/', $data['invoice'])) {
+                    Response::badRequest('Invalid receipt reference');
+                }
+                try {
+                    $accepted = \Faoxima\Telegram\Runtime\ChatReceipt::accept($connect(), $registration, $data, $write);
+                } catch (\DomainException) {
+                    Response::fail(409, 'Receipt unavailable');
+                }
+                Response::ok([($write ? 'stored' : 'ready') => $accepted]);
+            }
             if ($packet['kind'] === 'telegram-update') {
                 if (!in_array($channel, ['primary', 'seller'], true)
                     || ($peers[$envelope['peer']]['telegramUpdates'] ?? false) !== true
                     || !isset($registration['webhookSecret'])) {
                     Response::notFound();
                 }
-                return self::telegramUpdate($data, $channel, $registration['webhookSecret']);
+                $request = self::telegramUpdate($data, $channel, $registration['webhookSecret']);
+                $request['chatReceipts'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                    && ($peers[$envelope['peer']]['sellerCards'] ?? false) === true
+                    && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
+                return $request;
             }
             if ($packet['kind'] === 'primary-miniapp') {
                 if ($channel !== 'primary' || ($peers[$envelope['peer']]['primaryMiniApp'] ?? false) !== true) {

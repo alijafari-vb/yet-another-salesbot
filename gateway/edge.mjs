@@ -133,7 +133,7 @@ function coreResponse(result) {
     return new Response(result.body, { status: result.status, headers });
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false }) {
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false, chatReceipt }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
@@ -190,6 +190,13 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 const update = await readJson(request, 65536);
                 if (enableTelegramUpdates) {
                     if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
+                    if (chatReceipt && enableSellerCards && channel === 'seller' && update.message?.photo) {
+                        try {
+                            return reply(await chatReceipt(update, channels.seller.botToken, allowTester, call, sendBot));
+                        } catch {
+                            return reply(503);
+                        }
+                    }
                     const sender = privateTelegramSender(update, channel);
                     if (sender === null || !allowTester?.(channel, sender)) return reply(200);
                     kind = 'telegram-update';

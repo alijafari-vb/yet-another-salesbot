@@ -1,4 +1,5 @@
 import { createEdge, botSender } from './edge.mjs';
+import { chatReceipt } from './chat-receipt.mjs';
 import { configuredUrl } from './protocol.mjs';
 import { stagingRecipientPolicy, stagingTesterPolicy } from './staging-recipient-policy.mjs';
 
@@ -31,6 +32,7 @@ export default {
                 enablePrimaryMiniApp: true,
                 enableSellerSupport: true,
                 enableSellerCards: true,
+                chatReceipt,
                 enableTelegramUpdates: env.ENABLE_TELEGRAM_UPDATES === '1',
                 allowTester,
                 sendBot: stagingRecipientPolicy(allowTester, botSender(channels)),

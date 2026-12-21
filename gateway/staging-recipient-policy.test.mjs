@@ -233,3 +233,43 @@ test('seller receipts use a separate size limit, fixed fields and staging tester
     assert.deepEqual(packets.map(p => p.kind), ['seller-receipt', 'checkout']);
     assert.equal(packets[0].data.body.photo.length, upload.photo.length);
 });
+
+test('seller chat only downloads eligible private replies and bounds the actual stream', async t => {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; });
+    const config = { ...env, ENABLE_TELEGRAM_UPDATES: '1', GATEWAY_CHANNELS: JSON.stringify({
+        primary: {}, seller: { botToken: '124:test', webhookSecret: 'seller-fixture' },
+    }) };
+    const chat = { type: 'private', id: 101 };
+    const reply = { chat, from: { id: 124, is_bot: true }, text: 'فاکتور ' + 'b'.repeat(32) + '\nprivate' };
+    const post = (patch, settings = config) => worker.fetch(new Request('https://edge.invalid/webhook?channel=seller', {
+        method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': 'seller-fixture' },
+        body: JSON.stringify({ update_id: 44, message: { from: { id: 101, is_bot: false }, chat,
+            photo: [{ width: 100, height: 100, file_id: 'photo' }], reply_to_message: reply, caption: 'private', ...patch } }),
+    }), settings);
+    const calls = [];
+    let path = 'photos/file.jpg';
+    globalThis.fetch = async (url, options) => {
+        if (url.href === env.CORE_GATEWAY_URL) {
+            const packet = JSON.parse(JSON.parse(options.body).packet);
+            calls.push(packet.kind);
+            assert.deepEqual(packet.data, { chatId: 101, updateId: 44, botId: '124', invoice: 'b'.repeat(32) });
+            return Response.json({ obj: { ready: true } });
+        }
+        calls.push(url.split('/').pop());
+        if (url.endsWith('/sendMessage')) return Response.json({ ok: true });
+        assert.equal(options.redirect, 'error');
+        if (url.endsWith('/getFile')) return Response.json({ ok: true, result: { file_path: path } });
+        return new Response(new Uint8Array(1048577));
+    };
+    await post({ reply_to_message: { ...reply, from: { id: 125, is_bot: true } } });
+    await post({ media_group_id: 'album' });
+    await post({ text: '/start' });
+    await post({}, { ...config, ENABLE_TELEGRAM_UPDATES: '0' });
+    assert.deepEqual(calls, []);
+    assert.equal((await post({})).status, 200);
+    assert.deepEqual(calls.splice(0), ['receipt-check', 'getFile', 'file.jpg', 'sendMessage']);
+    path = 'photos/../file.jpg';
+    assert.equal((await post({})).status, 200);
+    assert.deepEqual(calls, ['receipt-check', 'getFile', 'sendMessage']);
+});
