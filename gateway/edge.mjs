@@ -53,7 +53,7 @@ function privateTelegramSender(update, channel) {
                 ? sender.id : null;
         }
         if (typeof message.text !== 'string' || !message.text || Array.from(message.text).length > 4096
-            || ['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
+            || ['contact', 'photo', 'successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
                 'forward_origin', 'via_bot', 'business_connection_id'].some(field => Object.hasOwn(message, field))) return null;
     } else if (typeof callback.id !== 'string' || !/^[0-9]{1,32}$/.test(callback.id)
         || Object.hasOwn(callback, 'inline_message_id') || typeof callback.data !== 'string'

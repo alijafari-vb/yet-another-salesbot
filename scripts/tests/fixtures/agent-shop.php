@@ -16,6 +16,13 @@ $bindCommand = static function (array $response): string {
     check(preg_match('~^https://t.me/FixtureAgentBot\?start=(bind_[0-9a-f]{32})$~', $url) === 1, 'Invalid binding link');
     return '/start ' . substr($url, strpos($url, '=') + 1);
 };
+foreach (['primary', 'seller'] as $entry) {
+    foreach (['contact' => ['user_id' => 420001], 'photo' => [['file_id' => 'fixture']]] as $kind => $media) {
+        $unsupported = $makeUpdate(420001, '/start');
+        $unsupported['message'][$kind] = $media;
+        $edgeUpdate($unsupported, 403, $entry);
+    }
+}
 $oldCommand = $bindCommand($agentWeb($setup));
 $newCommand = $bindCommand($agentApi($setup));
 $edgeUpdate($makeUpdate(420001, $oldCommand), 200, 'seller');
@@ -30,6 +37,16 @@ check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Stale bi
 $newCommand = $bindCommand($agentApi($setup));
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
+$edgeUpdate($makeUpdate(420002, '/start manage'), 200, 'seller');
+$shopMessages = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
+    file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => $row[0] === 'seller:sendmessage'));
+check(count($shopMessages) === 2, 'Binding should send exactly one owner menu');
+foreach ($shopMessages as $index => [, $message]) {
+    $menu = json_encode($message['reply_markup'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    check(str_contains($message['text'], $setup['title'])
+        && str_contains($menu, 'ورود به مدیریت') === ($index === 0)
+        && str_contains($menu, 'section=transfer') === ($index === 0), 'Management entry or branding');
+}
 $agentApi($setup, 409);
 $shopList = $agentWeb($list);
 check($shopList['shop']['manage'] === 'https://t.me/FixtureAgentBot?start=manage'
@@ -37,4 +54,22 @@ check($shopList['shop']['manage'] === 'https://t.me/FixtureAgentBot?start=manage
     && (int) $scalar('SELECT COUNT(*) FROM seller_bot_credential WHERE bot_id=124') === 1, 'Shop activation or replay');
 $shopBrand = $request('/api/checkout-draft.php?channel=seller&view=brand', 200, null, [$proof(420001, $sellerBotKey)])['obj'];
 check($shopBrand['name'] === $setup['title'] && $shopBrand['logo'] === str_repeat('/', 1536), 'Mini App brand');
-echo "Optional shop setup passed: profile, role, owner, expiry and replay.\n";
+
+// Exercise a second assignment without adding any ingress permission.
+$second = ['sellerId' => 24, 'registrationOwner' => 420002, 'identityApp' => 'SecondFixtureBot',
+    'botToken' => '125:' . bin2hex(random_bytes(24)), 'webhookSecret' => bin2hex(random_bytes(32))] + $channels['seller'];
+unset($second["supportKey"], $second["reportKey"], $second["forappAccount"], $second["forappKey"]);
+$bothShops = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels + ['second' => $second], JSON_THROW_ON_ERROR));
+$otherShop = static fn ($params) => \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn () =>
+    \Faoxima\Telegram\Runtime\AgentShop::setup($pdo, '420002', $bothShops, $params));
+check($otherShop($list)['state'] === 'ready', 'Unexpected state for independent assignment');
+try {
+    $otherShop($setup);
+    throw new RuntimeException('First shop proof accepted for second assignment');
+} catch (DomainException) {
+}
+$otherLink = $otherShop(['proof' => hash('sha256', $second['botToken']), 'title' => 'فروشگاه دوم'] + $setup);
+check(str_starts_with($otherLink['url'], 'https://t.me/SecondFixtureBot?start=bind_')
+    && !SellerBotRegistry::confirm($pdo, 'seller', $bothShops['seller'], 420001, substr($otherLink['url'], -32))
+    && $agentWeb($list) === $shopList, 'Cross-shop profile or confirmation');
+echo "Optional shop setup passed: profile, role, owner, expiry, replay and assignment isolation.\n";

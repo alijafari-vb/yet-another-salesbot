@@ -114,6 +114,13 @@ test('the staging Worker forwards only approved primary Mini App operations', as
         { method: 'POST', payload: application, token },
     ]);
 
+    const setupPath = '/api/miniapp.php?actions=agent_services';
+    const setup = { actions: 'agent_services', operation: 'activate', title: 'فروشگاه آزمایشی',
+        logo: '_'.repeat(1536), proof: 'a'.repeat(64) };
+    assert.equal((await normalWorker.fetch(request(setupPath, setup), env)).status, 404);
+    assert.equal((await worker.fetch(request(setupPath, setup), env)).status, 200);
+    assert.deepEqual(calls.splice(0).map(({ packet }) => packet.data), [{ method: 'POST', payload: setup, token }]);
+
     const result = await worker.fetch(request(buy, purchase), env);
     assert.equal(result.status, 200);
     assert.equal(result.headers.get('cache-control'), 'no-store');

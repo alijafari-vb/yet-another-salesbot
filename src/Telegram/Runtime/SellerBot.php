@@ -206,12 +206,11 @@ final class SellerBot
             }
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
                 $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
-                $buttons[] = [['text' => $pending ? "بررسی رسیدها ($pending)" : 'کارت و رسیدهای فروشگاه', 'web_app' => ['url' => $link . '&section=transfer']]];
+                $label = AgentShop::enabled($channel) ? 'ورود به مدیریت' : 'کارت و رسیدهای فروشگاه';
+                if ($pending) $label .= " · بررسی رسیدها ($pending)";
+                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
-        }
-        if (AgentShop::enabled($channel) && $channel['registrationOwner'] === $chatId && $command === 'start') {
-            array_unshift($buttons, [['text' => 'ورود به مدیریت', 'web_app' => ['url' => $link . '&section=transfer']]]);
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],

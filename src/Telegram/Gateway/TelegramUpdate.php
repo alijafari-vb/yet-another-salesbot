@@ -33,7 +33,7 @@ final class TelegramUpdate
             }
             $text = $message['text'] ?? null;
             if (!is_string($text) || $text === '' || mb_strlen($text, 'UTF-8') > 4096
-                || array_intersect(['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
+                || array_intersect(['contact', 'photo', 'successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
                     'forward_origin', 'via_bot', 'business_connection_id'], array_keys($message)) !== []) {
                 return null;
             }

@@ -12,11 +12,11 @@ function shopView(shop) {
     if (shop.state === 'pending') return `<p role="status">تا ۵ دقیقه با حساب مالک وارد بات شوید و شروع را بزنید.</p>
         ${link(shop.url, 'تأیید در بات')}${action('list', 'بررسی وضعیت')}`;
     if (shop.state !== 'ready') return '<p>برای بررسی اتصال بات با پشتیبانی تماس بگیرید.</p>';
-    return `<details class="card-body"><summary>راه‌اندازی فروشگاه من</summary>
+    return `<details class="card card-body"><summary>راه‌اندازی فروشگاه من</summary>
         <p>اختیاری است. فقط بات اختصاص‌یافته به حساب خودتان را متصل کنید.</p>
-        <label>نام فروشگاه<input data-shop-title maxlength="40" value="${escapeHtml(shop.suggestion)}"></label>
-        <label>لوگو تا ۲ مگابایت<input data-shop-logo type="file" accept="image/png,image/jpeg,image/webp" style="max-width:100%"></label>
-        <label>توکن بات<input data-shop-token type="password" dir="ltr" autocomplete="off"></label>
+        <label class="form-row">نام فروشگاه<input data-shop-title maxlength="40" value="${escapeHtml(shop.suggestion)}"></label>
+        <label class="form-row">لوگو تا ۲ مگابایت<input data-shop-logo type="file" accept="image/png,image/jpeg,image/webp" style="max-width:100%"></label>
+        <label class="form-row">توکن بات<input data-shop-token type="password" placeholder="BotFather" dir="ltr" autocomplete="off"></label>
         <p>فقط اثر انگشت توکن ارسال می‌شود. لوگو از مرکز به شکل مربع برش می‌خورد.</p>
         ${action('activate', 'ادامه و تأیید در بات', '', 'primary')}<p role="alert"></p></details>`;
 }
@@ -86,7 +86,7 @@ export function agentServices(host, request, mini = false) {
                         <strong>${escapeHtml(offer.label)}</strong>
                         <span>${offer.days} روز · ${fmtBytes(offer.bytes)} · ${amount(offer.price)}</span>
                         ${offer.renewal ? `<span>تمدید · ${amount(offer.renewal)}</span>` : ''}
-                        <label>تعداد اشتراک<input inputmode="numeric" type="number" value="1" min="1" max="20"></label>
+                        <label class="form-row">تعداد اشتراک<input inputmode="numeric" type="number" value="1" min="1" max="20"></label>
                         ${action('preview', 'مشاهدهٔ پیش‌فاکتور', `data-plan="${escapeHtml(offer.offer)}"`, 'primary')}
                     </div>`).join('') || '<p>پلن عمده‌ای فعال نیست.</p>'}
                     <h3>سرویس‌ها و تمدیدهای من</h3>

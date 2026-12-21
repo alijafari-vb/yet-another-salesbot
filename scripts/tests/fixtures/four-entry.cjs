@@ -77,6 +77,15 @@ async function run() {
             await waitFor(() => document.body.innerText.includes('نمایندهٔ عادی · فعال'));
             await waitFor(() => !!document.querySelector('[data-agent-op=preview]'));
             await both(() => {
+                const field = document.querySelector('[data-shop-token]');
+                field.closest('details').open = true;
+                field.value = 'invalid-fixture';
+                document.querySelector('[data-agent-op=activate]').click();
+            });
+            await waitFor(() => document.querySelector('[data-shop-token]').value === ''
+                && !!document.querySelector('[data-shop-token]').closest('details').querySelector('[role=alert]').textContent);
+            await both(() => {
+                document.querySelector('[data-shop-token]').closest('details').open = false;
                 const button = document.querySelector('[data-agent-op=preview]');
                 button.parentElement.querySelector('input').value = '2';
                 button.click();

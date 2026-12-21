@@ -61,6 +61,18 @@ assert.equal((await hook('primary', 'primary-fixture', {
 })).status, 200);
 assert.equal((await hook('primary', 'primary-fixture', { ...message, callback_query: callback.callback_query })).status, 200);
 assert.equal(exchanges.length, 1);
+// Acknowledgement does not imply delivery of unsupported Telegram media.
+for (const channel of ['primary', 'seller']) {
+    for (const media of [{ photo: [{ file_id: 'fixture' }] }, { contact: { user_id: testerId } }]) {
+        for (const text of [undefined, '/start']) {
+            const response = await hook(channel, channel + '-fixture', {
+                update_id: 33, message: { from: sender, chat, text, ...media },
+            });
+            assert.equal(response.status, 200);
+            assert.equal(exchanges.length, 1);
+        }
+    }
+}
 const ticketReply = { update_id: 31, message: { from: sender, chat, text: 'پاسخ آزمایشی',
     reply_to_message: { from: { id: 101, is_bot: true }, chat, message_id: 29, text: 'درخواست پاسخ' } } };
 const olderMessage = { update_id: 32, callback_query: { ...callback.callback_query,
