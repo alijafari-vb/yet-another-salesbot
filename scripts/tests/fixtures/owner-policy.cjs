@@ -24,8 +24,7 @@ module.exports = async function ownerPolicy({ browser, owner, buyer, origin, alt
         assert.match(res.headers()['cache-control'], /no-store/);
         return (await res.json()).obj;
     };
-    const checkApp = async pwa => {
-        await expect.poll(() => pwa(() => document.readyState === 'complete')).toBe(true);
+    const checkApp = async (pwa, navigate) => {
         assert.equal(await pwa(() => matchMedia('(display-mode: standalone)').matches), true);
         const result = await pwa(async ({ source, login, read }) => {
             const auth = await fetch(source + '&session=login', {
@@ -40,6 +39,22 @@ module.exports = async function ownerPolicy({ browser, owner, buyer, origin, alt
             return [auth.status, brand.status, response.status, (await response.json()).obj?.inputs?.set3_card?.value];
         }, { source, login, read });
         assert.deepEqual(result, [200, 200, 200, 'off']);
+        await navigate(origin + '/app/storefront.php?channel=alpha&ui=design&section=account');
+        const entry = () => !!document.querySelector('[data-go="localPolicy"]');
+        await expect.poll(() => pwa(entry), { timeout: 15000 }).toBe(true);
+        await pwa(() => document.querySelector('[data-go="localPolicy"]').click());
+        await expect.poll(() => pwa(() => document.querySelector('[name=set3_card]')?.value)).toBe('off');
+        assert.equal(await pwa(() => matchMedia('(display-mode: standalone)').matches), true);
+        await pwa(() => {
+            document.querySelector('[name=set3_card]').value = 'inherit';
+            document.querySelector('[data-intent=preview3]').click();
+        });
+        await expect.poll(() => pwa(() => !!document.querySelector('[data-confirm]'))).toBe(true);
+        await pwa(() => {
+            document.querySelector('[data-edit]').click();
+            document.querySelector('[data-intent=back]').click();
+        });
+        await expect.poll(() => pwa(entry)).toBe(true);
     };
     assert.deepEqual(account.obj.workspace, [read.route]);
     assert.equal(customer.obj.workspace, undefined);

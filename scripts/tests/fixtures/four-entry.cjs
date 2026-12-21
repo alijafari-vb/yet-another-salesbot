@@ -38,26 +38,23 @@ async function run() {
     try {
         const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
         await page.goto(manifest);
-        await installed(browser, manifest, async pwa => {
-            expect(await pwa(async () => {
+        await installed(browser, manifest, async (pwa, navigate) => {
+            await expect.poll(() => pwa(async () => {
                 const worker = await navigator.serviceWorker.ready;
-                return worker.active.state === 'activated' && matchMedia('(display-mode: standalone)').matches;
-            })).toBe(true);
+                return worker.active?.state === 'activated' && matchMedia('(display-mode: standalone)').matches;
+            }), {timeout:15000}).toBe(true);
             const both = (fn, arg) => Promise.all([page.evaluate(fn, arg), pwa(fn, arg)]);
             const waitFor = async fn => expect.poll(() => both(fn), { timeout: 15000 }).toEqual([true, true]);
             await waitFor(() => !!document.querySelector('[data-login=login] button[type=submit]:enabled'));
-            // Both the installed window and the tab replace their execution context.
-            const afterNavigation = fn => expect.poll(() => both(fn).catch(error => {
-                if (/context was destroyed|PWA action failed/i.test(error.message)) return [];
-                throw error;
-            }), {timeout:15000}).toEqual([true,true]);
-            await both(() => { location.search += '&ui=design'; });
-            await afterNavigation(() => !!document.querySelector('#auth [data-go=signup]'));
+            // Navigate from outside each document so the command survives its destruction.
+            const visit = url => Promise.all([page.goto(url), navigate(url)]);
+            await visit(manifest + '&ui=design');
+            await waitFor(() => !!document.querySelector('#auth [data-go=signup]'));
             await both(() => document.querySelector('#auth [data-go=signup]').click());
             await waitFor(() => !!document.querySelector('#auth input[autocomplete=new-password]'));
             expect(await pwa(() => matchMedia('(display-mode: standalone)').matches)).toBe(true);
-            await both(() => { location.search = '?channel=primary'; });
-            await afterNavigation(() => !!document.querySelector('[data-login=login] button[type=submit]:enabled'));
+            await visit(manifest);
+            await waitFor(() => !!document.querySelector('[data-login=login] button[type=submit]:enabled'));
             await both(credentials => {
                 const form = document.querySelector('[data-login=login]');
                 form.elements.username.value = credentials.username;
@@ -67,8 +64,8 @@ async function run() {
             await waitFor(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
                 && !document.querySelector('#seller-content[aria-busy=true]') && !document.querySelector('[data-login]'));
             // Reuse the linked account in both authenticated Design surfaces.
-            await both(() => { location.search += '&ui=design'; });
-            await afterNavigation(() => !!document.querySelector('main [data-go=buy]'));
+            await visit(manifest + '&ui=design');
+            await waitFor(() => !!document.querySelector('main [data-go=buy]'));
             await both(() => document.querySelector('main [data-go=buy]').click());
             await waitFor(() => document.body.innerText.includes('۱۰ گیگابایت') && !!document.querySelector('[data-go=toQuote]'));
             await both(() => document.querySelector('[data-go=toQuote]').click());
@@ -77,13 +74,12 @@ async function run() {
             await page.click('[data-go=gateway]', {timeout:6000});
             await expect(page.locator('main')).toContainText('راهنمای پرداخت آزمایشی فروشگاه');
             const order = await page.locator('main [data-go^="openReq:"]').getAttribute('data-go');
-            await pwa(() => { location.search += '&section=orders'; });
-            await expect.poll(() => pwa(() => document.querySelector('main [data-go^="openReq:"]')?.dataset.go)
-                .catch(() => null), {timeout:15000}).toBe(order);
+            await navigate(manifest + '&ui=design&section=orders');
+            await expect.poll(() => pwa(() => document.querySelector('main [data-go^="openReq:"]')?.dataset.go), {timeout:15000}).toBe(order);
             await pwa(() => document.querySelector('main [data-go^="openReq:"]').click());
             await expect.poll(() => pwa(() => !!document.querySelector('[data-go=gateway]'))).toBe(true);
-            await both(() => { location.search = '?channel=primary'; });
-            await afterNavigation(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
+            await visit(manifest);
+            await waitFor(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
                 && !document.querySelector('#seller-content[aria-busy=true]'));
             const click = label => both(name => [...document.querySelectorAll('button')].find(b => b.innerText.trim() === name).click(), label);
             await click('حساب');
