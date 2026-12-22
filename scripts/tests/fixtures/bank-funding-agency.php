@@ -10,7 +10,8 @@ $agency = ['funding'=>true,'route'=>'owner/agencyFund','context'=>(object)[]];
 $request($sellerApi,403,$agency+['phase'=>'read'],[$proof(420002,$sellerBotKey)]);
 $request($mini,403,$agency+['phase'=>'read'],[$proof(420001)]);
 $read = $request($sellerApi,200,$agency+['phase'=>'read'],$ownerProof)['obj'];
-check($read['route'] === 'owner/agencyFund' && $read['actions']['n30']['kind'] === 'method','Owner funding form unavailable');
+check($read['route'] === 'owner/agencyFund' && !isset($read['actions']['n57']),
+    'An active browser request must prohibit opening a second charge');
 $fund = $read['funding'] ?? null;
 check($fund && $fund['status'] === 'pending' && $fund['destination'] === 'centre-test' && $fund['amountToman'] === 25000,
     'Agency did not recover its browser funding request for the central destination');
