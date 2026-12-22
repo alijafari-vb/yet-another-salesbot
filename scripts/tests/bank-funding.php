@@ -37,6 +37,11 @@ if (($argv[1] ?? null) === '--worker') {
     exit;
 }
 
+if (($argv[1] ?? null) === '--settle-parts') {
+    echo BankFunding::settleParts($db,21,$argv[2],140000,time());
+    exit;
+}
+
 checkFunding($db->query('SHOW TABLES')->fetchColumn() === false,'Database must be empty');
 $db->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $sql) $db->exec($sql);
@@ -182,3 +187,100 @@ checkFunding(BankFunding::verify($db,21,$older['id'],'bank:before-newer','centre
 checkFunding($request('wallet','test-repeat',$newerCommit)['funding']['amountToman'] === 150000
     && CustomerWallet::balance($db,21,'test-repeat') === 140000,'Resolving a hold changed the newer funding request');
 echo "Historical hold passed: blocked the newer commit and preserved its original terms for resumption.\n";
+
+$splitInput = $review();
+$splitId = $request('wallet','test-parts',$commit($request('wallet','test-parts',$splitInput),$splitInput))['funding']['id'];
+$part = static fn (string $receipt, int $amount, string $dest='centre-test') => BankFunding::verify(
+    $db,21,$splitId,$receipt,$dest,$amount,$now+2,part:true
+);
+conflict(fn () => $verify($splitId,'bank:wrong-mode',60000));
+conflict(fn () => $part('bank:bad-dest',60000,'wrong'));
+checkFunding($part('bank:split-first',60000) === 'held' && $part('bank:split-first',60000) === 'held',
+    'An independently verified partial receipt was not held once');
+conflict(fn () => $part('bank:split-first',60001));
+$splitRead = static fn () => $request('wallet','test-parts',['phase'=>'read']);
+checkFunding($splitRead()['funding']['status'] === 'partial_review' && !isset($splitRead()['funding']['card'])
+    && !$splitRead()['actions'] && CustomerWallet::balance($db,21,'test-parts') === 0,
+    'Partial payment triggered new payment instructions or an early credit');
+$settle = static fn (int $amount=140000) => BankFunding::settleParts($db,21,$splitId,$amount,$now+3);
+conflict(fn () => $settle());
+conflict(fn () => $verify($splitId,'bank:another-full'));
+conflict(fn () => $part('bank:over-balance',80001));
+checkFunding(!Store::tx($db,fn () => BankFunding::claim($db,21,'bank:split-first','invoice',str_repeat('e',32))),
+    'The partial receipt escaped its funding request');
+checkFunding($part('bank:split-last',80000) === 'held' && CustomerWallet::balance($db,21,'test-parts') === 0,
+    'The exact sum must still await a decision');
+conflict(fn () => $settle(150000));
+$partialQueue = BankFunding::lateQueue($db,21,null);
+checkFunding(array_column($partialQueue['items'],'fundingId') === [$splitId]
+    && (int)$partialQueue['items'][0]['partsToman'] === 140000
+    && count(BankFunding::inspectParts($db,21,$splitId)) === 2
+    && BankFunding::inspectParts($db,22,$splitId) === [],'Partial funding queue lost scope or evidence');
+$db->exec("CREATE TRIGGER stop_split_resolution BEFORE UPDATE ON checkout_bank_funding FOR EACH ROW
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic split resolution rollback'");
+try {
+    $settle();
+    throw new RuntimeException('Injected split resolution failure was ignored');
+} catch (PDOException $error) {
+    checkFunding($error->getCode() === '45000','Unexpected split resolution failure type');
+} finally {
+    $db->exec('DROP TRIGGER stop_split_resolution');
+}
+checkFunding(CustomerWallet::balance($db,21,'test-parts') === 0 && BankFunding::lateQueue($db,21,null) === $partialQueue,
+    'Failed partial settlement modified the queue or wallet');
+$workers = [];
+for ($i=0;$i<2;$i++) {
+    $worker = proc_open([PHP_BINARY,__FILE__,'--settle-parts',$splitId],[1=>['pipe','w']],$pipes);
+    if (!is_resource($worker)) throw new RuntimeException('Unable to start a second reviewer');
+    $workers[] = [$worker,$pipes[1]];
+}
+$replies = [];
+foreach ($workers as [$worker,$output]) {
+    $replies[] = stream_get_contents($output);
+    fclose($output);
+    checkFunding(proc_close($worker) === 0,'Concurrent reviewer failed');
+}
+sort($replies);
+checkFunding($replies === ['recorded','replayed'] && $part('bank:split-first',60000) === 'replayed'
+    && CustomerWallet::balance($db,21,'test-parts') === 140000 && BankFunding::lateQueue($db,21,null)['items'] === [],
+    'The reviewed sum was not credited once to the original wallet');
+echo "Split funding passed: scoped parts, allocation fence, no early credit and manual atomic once.\n";
+
+$oldPartInput = $review();
+$oldPart = $request('wallet','test-parts-overlap',$commit($request('wallet','test-parts-overlap',$oldPartInput),$oldPartInput))['funding'];
+$db->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')->execute([$now-1,$oldPart['id']]);
+$newPartInput = $review(150000);
+$newPartCommit = $commit($request('wallet','test-parts-overlap',$newPartInput),$newPartInput);
+$other = new PDO(getenv('FAOXIMA_TEST_DSN'),getenv('FAOXIMA_TEST_DB_USER') ?: 'root',getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
+$db->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+try {
+    Store::tx($db,static function () use ($db,$other,$oldPart,$newPartCommit,$destination,$now): void {
+        CustomerWallet::balance($db,21,'test-parts-overlap'); // Establish a snapshot before a concurrent receipt arrives.
+        checkFunding(BankFunding::verify($other,21,$oldPart['id'],'bank:overlap-part','centre-test',60000,$now+2,part:true) === 'held',
+            'Concurrent partial receipt was not captured');
+        conflict(fn () => BankFunding::workspace($db,21,'wallet','test-parts-overlap','test-parts-overlap',
+            $destination,$newPartCommit,0,1_000_000,$now));
+        $model = BankFunding::workspace($db,21,'wallet','test-parts-overlap','test-parts-overlap',
+            $destination,['phase'=>'read'],0,1_000_000,$now);
+        checkFunding($model['funding']['id'] === $oldPart['id'] && $model['funding']['status'] === 'partial_review',
+            'A newer request concealed a concurrent receipt under the earlier snapshot');
+    });
+} catch (PDOException $error) {
+    // MariaDB may reject the locking read against the older snapshot. The endpoint retries after rollback.
+    checkFunding(!$db->inTransaction() && in_array($error->errorInfo[1] ?? null,[1020,1213],true),
+        'The conflicting read did not end in a retryable rollback');
+}
+conflict(fn () => $request('wallet','test-parts-overlap',$newPartCommit));
+checkFunding($request('wallet','test-parts-overlap',['phase'=>'read'])['funding']['id'] === $oldPart['id'],
+    'Reading again did not restore the partial funding hold');
+echo "Part visibility passed even with an older repeatable-read wallet snapshot.\n";
+
+$capInput = $review();
+$capId = $request('wallet','test-parts-cap',$commit($request('wallet','test-parts-cap',$capInput),$capInput))['funding']['id'];
+for ($i=0;$i<31;$i++) {
+    checkFunding(BankFunding::verify($db,21,$capId,'bank:cap-'.$i,'centre-test',1,$now+2,part:true) === 'held','Valid part not held');
+}
+conflict(fn () => BankFunding::verify($db,21,$capId,'bank:cap-last','centre-test',1,$now+2,part:true));
+checkFunding(BankFunding::verify($db,21,$capId,'bank:cap-last','centre-test',139969,$now+2,part:true) === 'held'
+    && BankFunding::settleParts($db,21,$capId,140000,$now+3) === 'recorded','Last allowed part did not close the exact gap');
+echo "Part count boundary preserved the ability to settle the exact remainder.\n";

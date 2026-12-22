@@ -655,14 +655,15 @@ final class CheckoutDraft
             $receipt = $payload['paymentId'] ?? null;
             $dest = $payload['destinationId'] ?? null;
             $amount = $payload['amountToman'] ?? null;
-            if (count($payload) !== 4 || !is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/',$id)
+            $part = array_key_exists('fundingPart',$payload);
+            if (count($payload) !== ($part ? 5 : 4) || ($part && $payload['fundingPart'] !== true) || !is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/',$id)
                 || !is_string($receipt) || !BankFunding::receiptValid($receipt)
                 || !is_string($dest) || !preg_match('/\A[a-z0-9][a-z0-9._-]{0,63}\z/',$dest)
                 || !is_int($amount) || $amount <= 0) {
                 Response::badRequest('A funding ID, trusted receipt, receiving account and exact amount are required');
             }
             try {
-                $status = BankFunding::verify($connect(),$channel['sellerId'],$id,$receipt,$dest,$amount,time());
+                $status = BankFunding::verify($connect(),$channel['sellerId'],$id,$receipt,$dest,$amount,time(),part:$part);
                 Response::ok(['fundingId'=>$id,'status'=>$status]);
             } catch (DomainException | SellerCreditConflict) {
                 Response::fail(409,'Receipt does not match an active funding request');

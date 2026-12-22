@@ -35,6 +35,14 @@ final class BankFunding
                 receipt VARBINARY(128) NULL,
                 UNIQUE KEY funding_request (tenant_id,purpose,beneficiary,request_id)
             ) ENGINE=InnoDB",
+            "CREATE TABLE IF NOT EXISTS checkout_bank_funding_part (
+                funding_id BINARY(16) NOT NULL,
+                payment_id VARBINARY(128) NOT NULL,
+                amount_toman BIGINT UNSIGNED NOT NULL,
+                verified_at BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (funding_id,payment_id),
+                FOREIGN KEY (funding_id) REFERENCES checkout_bank_funding(id)
+            ) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS checkout_bank_funding_scope (
                 tenant_id BIGINT UNSIGNED NOT NULL,
                 purpose ENUM('wallet','agency') NOT NULL,
@@ -119,15 +127,22 @@ final class BankFunding
         $maximum = min($maximum, $destination['maxToman']);
         $route = $purpose === 'wallet' ? self::WALLET : self::AGENCY;
 
-        $held = self::find($db, "tenant_id=? AND purpose=? AND beneficiary=? AND state='pending' AND receipt IS NOT NULL
-            ORDER BY expires_at,id LIMIT 1", $scope);
+        // Lock both tables so a prior wallet balance read cannot conceal a newly verified part.
+        $read = $db->prepare("SELECT f.*,LOWER(HEX(f.id)) AS public_id FROM checkout_bank_funding f
+            LEFT JOIN checkout_bank_funding_part p ON p.funding_id=f.id
+            WHERE f.tenant_id=? AND f.purpose=? AND f.beneficiary=? AND f.state='pending'
+            AND (f.receipt IS NOT NULL OR p.funding_id IS NOT NULL)
+            ORDER BY f.expires_at,f.id LIMIT 1 FOR UPDATE");
+        $read->execute($scope);
+        $held = $read->fetch(PDO::FETCH_ASSOC);
         if ($held) {
             if ($input['phase'] === 'read' || ($input['phase'] === 'commit'
                 && $held['public_id'] === $input['token'] && bin2hex($held['request_id']) === $input['reference']
                 && $held['requester'] === $requester)) {
-                return self::model($route,$held,$destination,$balance,$maximum,$now);
+                $received = array_sum(self::partAmounts($db,$held['public_id']));
+                return self::model($route,$held,$destination,$balance,$maximum,$now,$received);
             }
-            throw new DomainException('A late receipt is awaiting review');
+            throw new DomainException('A bank receipt is awaiting review');
         }
 
         if ($input['phase'] === 'review') {
@@ -191,8 +206,10 @@ final class BankFunding
     public static function lateQueue(PDO $db, int $tenant, ?string $after): array
     {
         $read = $db->prepare("SELECT LOWER(HEX(id)) AS fundingId,purpose,amount_toman AS amountToman,
-            destination_id AS destinationId,receipt AS paymentId,expires_at AS expiresAt
-            FROM checkout_bank_funding WHERE tenant_id=? AND state='pending' AND receipt IS NOT NULL"
+            destination_id AS destinationId,receipt AS paymentId,expires_at AS expiresAt,
+            (SELECT SUM(amount_toman) FROM checkout_bank_funding_part p WHERE p.funding_id=f.id) AS partsToman
+            FROM checkout_bank_funding f WHERE tenant_id=? AND state='pending'
+            AND (receipt IS NOT NULL OR EXISTS (SELECT 1 FROM checkout_bank_funding_part p WHERE p.funding_id=f.id))"
             . ($after === null ? '' : ' AND id>UNHEX(?)') . ' ORDER BY id LIMIT 101');
         $read->execute($after === null ? [$tenant] : [$tenant,$after]);
         $rows = $read->fetchAll(PDO::FETCH_ASSOC);
@@ -203,14 +220,14 @@ final class BankFunding
 
     /** The verifier can hold a late receipt. Only the operator's separate action can post it. */
     public static function verify(PDO $db, int $tenant, string $id, string $receipt, string $destination, int $amount, int $now,
-        bool $resolveLate = false): string
+        bool $resolveLate = false, bool $part = false): string
     {
-        if (!self::receiptValid($receipt) || !preg_match('/\A[a-f0-9]{32}\z/', $id) || $amount <= 0) {
+        if (!self::receiptValid($receipt) || !preg_match('/\A[a-f0-9]{32}\z/', $id) || $amount <= 0 || ($resolveLate && $part)) {
             throw new DomainException('Invalid bank receipt');
         }
         for ($attempt=1;;++$attempt) {
             try {
-                return Store::tx($db, static function () use ($db,$tenant,$id,$receipt,$destination,$amount,$now,$resolveLate): string {
+                return Store::tx($db, static function () use ($db,$tenant,$id,$receipt,$destination,$amount,$now,$resolveLate,$part): string {
                     if (!self::claim($db,$tenant,$receipt,'funding',$id)) {
                         throw new DomainException('Receipt belongs to another operation');
                     }
@@ -220,7 +237,28 @@ final class BankFunding
                         throw new DomainException('Receipt already paid an invoice');
                     }
                     $row = self::find($db,'id=UNHEX(?) AND tenant_id=?',[$id,$tenant]);
-                    if (!$row || $row['destination_id'] !== $destination || (int)$row['amount_toman'] !== $amount) {
+                    if (!$row || $row['destination_id'] !== $destination) {
+                        throw new DomainException('Receipt does not match the funding request');
+                    }
+                    $parts = self::partAmounts($db,$id);
+                    if ($part) {
+                        if (isset($parts[$receipt])) {
+                            if ($amount !== (int)$parts[$receipt]) throw new DomainException('Receipt amount changed');
+                            return $row['state'] === 'paid' ? 'replayed' : 'held';
+                        }
+                        $remaining = (int)$row['amount_toman'] - array_sum($parts);
+                        $count = count($parts);
+                        if ($row['state'] !== 'pending' || $row['receipt'] !== null || $remaining <= 0
+                            || $amount >= (int)$row['amount_toman'] || $amount > $remaining
+                            || $count >= 32 || ($count === 31 && $amount !== $remaining)) {
+                            throw new DomainException('Part does not fit the pending funding request');
+                        }
+                        $db->prepare('INSERT INTO checkout_bank_funding_part
+                            (funding_id,payment_id,amount_toman,verified_at) VALUES (UNHEX(?),?,?,?)')
+                            ->execute([$id,$receipt,$amount,$now]);
+                        return 'held';
+                    }
+                    if ($parts || (int)$row['amount_toman'] !== $amount) {
                         throw new DomainException('Receipt does not match the funding request');
                     }
                     if ($row['state'] === 'paid' && $row['receipt'] === $receipt) {
@@ -241,13 +279,7 @@ final class BankFunding
                         }
                         return 'held';
                     }
-                    if ($row['purpose'] === 'wallet') {
-                        CustomerWallet::verifiedTopUp($db,$tenant,$row['beneficiary'],$receipt,$amount);
-                    } else {
-                        SellerCredit::recordVerifiedAdvance($db,(int)$row['beneficiary'],'agency:'.$receipt,$amount,$now);
-                    }
-                    $db->prepare("UPDATE checkout_bank_funding SET state='paid',receipt=? WHERE id=UNHEX(?)")
-                        ->execute([$receipt,$id]);
+                    self::post($db,$row,$amount,$receipt,$receipt,$now);
                     return 'recorded';
                 });
             } catch (PDOException $error) {
@@ -258,7 +290,56 @@ final class BankFunding
         }
     }
 
-    private static function model(string $route, ?array $row, array $destination, int $balance, int $maximum, int $now): array
+    /** Inspect verified bank references in the operator CLI, never in the customer's workspace. */
+    public static function inspectParts(PDO $db, int $tenant, string $id): array
+    {
+        $read = $db->prepare('SELECT p.payment_id AS paymentId,p.amount_toman AS amountToman,p.verified_at AS verifiedAt
+            FROM checkout_bank_funding_part p JOIN checkout_bank_funding f ON f.id=p.funding_id
+            WHERE f.tenant_id=? AND p.funding_id=UNHEX(?) ORDER BY p.verified_at,p.payment_id');
+        $read->execute([$tenant,$id]);
+        return $read->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Caller holds the request row, which serializes verification with review and posting. */
+    private static function partAmounts(PDO $db, string $id): array
+    {
+        $read = $db->prepare('SELECT payment_id,amount_toman FROM checkout_bank_funding_part WHERE funding_id=UNHEX(?) FOR UPDATE');
+        $read->execute([$id]);
+        return $read->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+
+    public static function settleParts(PDO $db, int $tenant, string $id, int $amount, int $now): string
+    {
+        return Store::tx($db, static function () use ($db,$tenant,$id,$amount,$now): string {
+            $row = self::find($db,'id=UNHEX(?) AND tenant_id=?',[$id,$tenant]);
+            if (!$row || !in_array($row['state'],['pending','paid'],true) || $row['receipt'] !== null
+                || $amount <= 0 || (int)$row['amount_toman'] !== $amount) {
+                throw new DomainException('Funding amount or status does not match');
+            }
+            $parts = self::partAmounts($db,$id);
+            if (count($parts) < 2 || array_sum($parts) !== $amount) {
+                throw new DomainException('Verified parts do not add up to the exact funding amount');
+            }
+            if ($row['state'] === 'paid') return 'replayed';
+            // Use a separate ledger namespace. Individual bank references remain reserved in the shared claim table.
+            self::post($db,$row,$amount,'split:'.$id,null,$now);
+            return 'recorded';
+        });
+    }
+
+    private static function post(PDO $db, array $row, int $amount, string $reference, ?string $receipt, int $now): void
+    {
+        if ($row['purpose'] === 'wallet') {
+            CustomerWallet::verifiedTopUp($db,(int)$row['tenant_id'],$row['beneficiary'],$reference,$amount);
+        } else {
+            SellerCredit::recordVerifiedAdvance($db,(int)$row['beneficiary'],'agency:'.$reference,$amount,$now);
+        }
+        $db->prepare("UPDATE checkout_bank_funding SET state='paid',receipt=? WHERE id=UNHEX(?)")
+            ->execute([$receipt,$row['public_id']]);
+    }
+
+    private static function model(string $route, ?array $row, array $destination, int $balance, int $maximum, int $now,
+        int $received = 0): array
     {
         $wallet = $route === self::WALLET;
         $key = $wallet ? 'sum' : 'wAmount';
@@ -268,6 +349,7 @@ final class BankFunding
         if ($row && $row['state'] !== 'review') {
             $status = match (true) {
                 $row['state'] === 'paid' => 'paid',
+                $received > 0 => 'partial_review',
                 $row['receipt'] !== null => 'late_review',
                 (int)$row['expires_at'] <= $now => 'expired',
                 default => 'pending',
@@ -279,8 +361,9 @@ final class BankFunding
                 'expired'=>'مهلت این درخواست تمام شد. اگر پرداخت کرده‌اید، با همین شناسه پیگیری کنید.',
                 'pending'=>'در انتظار تأیید وصول بانکی',
                 'late_review'=>'وصول پس از مهلت به صف بررسی مرکز رسید. دوباره واریز نکنید.',
+                'partial_review'=>'از مبلغ این درخواست، '.self::amount($received).' تومان برای بررسی ثبت شد. تا نتیجهٔ بررسی دوباره واریز نکنید.',
             };
-            if (in_array($status,['pending','late_review'],true)) $canCreate = false;
+            if (in_array($status,['pending','late_review','partial_review'],true)) $canCreate = false;
             if ($status === 'pending') {
                 $model['funding'] += ['card'=>$row['card'],'holder'=>$row['holder']];
             }
