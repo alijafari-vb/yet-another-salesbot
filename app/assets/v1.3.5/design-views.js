@@ -182,7 +182,7 @@ function drawSubs(){
 function filterDialog(){let l=fl();modal('فیلتر و ترتیب',grp(opt('وضعیت','status3',states3.map(x=>[x,x]),l.state),opt('ترتیب','sort3',sorts3.map(x=>[x,x]),l.by))+grp(field('حداکثر روز باقی‌مانده','max3',l.max,'text','inputmode=numeric'),field('حداکثر گیگ باقی‌مانده','low3',l.low,'text','inputmode=decimal'))+field('برچسب خصوصی','tag3',l.tag)+grp(b('نمایش نتیجه','apply3','Check'),link('پاک‌کردن','clear3')))}
 function walletSmall(){
  let d=memo3()
- return card(pair('<button class=flex data-go=wallet>'+box('Wallet')+'<span><b>کیف پول</b><small class=live>'+store()+'</small></span></button>',link('گردش','wallet','History'))+pair('<div class=balance3><b class=money>'+designBalance()+'</b> <small>تومان</small></div>',flag('deposit')&&flag('wallet')?b('شارژ','charge','Plus','alt slim'):link('جزئیات','wallet')),'wallet3')
+ return card(pair('<button class=flex data-go=wallet>'+box('Wallet')+'<span><b>کیف پول</b><small class=live>'+store()+'</small></span></button>',link('گردش','wallet','History'))+pair('<div class=balance3><b class=money>'+designBalance()+'</b> <small>تومان</small></div>',flag('deposit')?b('شارژ','charge','Plus','alt slim'):link('جزئیات','wallet')),'wallet3')
 }
 function home3(){
  let d=memo3(),s=me().subs.find(x=>!x.moved),others=me().subs.map((x,i)=>[x,i]).filter(([x])=>!x.moved&&x!==s).slice(0,2)

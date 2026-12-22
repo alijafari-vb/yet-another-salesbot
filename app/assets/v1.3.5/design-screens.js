@@ -305,6 +305,37 @@ const YASBScreens = (() => {
         update();
     }
 
+    function fundingStatus(funding,refresh) {
+        const status=document.createElement('section');
+        status.className='card stack';
+        status.setAttribute('aria-label','پیگیری شارژ');
+        const display=value=>'<bdi>'+safe(value)+'</bdi>';
+        const amount=Number.isSafeInteger(funding.amountToman) ? money(funding.amountToman) : '';
+        const expiry=Number.isSafeInteger(funding.expiresAt) ? new Date(funding.expiresAt*1000).toLocaleString('fa-IR') : '';
+        const cardNo=funding.status==='pending' && /^\d{16}$/.test(funding.card) ? funding.card : '';
+        status.innerHTML='<h2>پیگیری شارژ</h2>'+line('شناسهٔ پیگیری',display(funding.id))+
+            (amount ? line('مبلغ درخواست',amount) : '')+
+            (funding.destination ? line('مقصد',display(funding.destination)) : '')+
+            (expiry ? line('مهلت واریز',display(expiry)) : '')+
+            (cardNo ? line('شماره کارت','<bdi dir="ltr">'+cardNo+'</bdi>')+
+                (funding.holder ? line('به نام',display(funding.holder)) : '') : '');
+        const control=(label,action)=>{
+            const button=document.createElement('button');
+            button.type='button';
+            button.className='btn out';
+            button.textContent=label;
+            button.onclick=action;
+            return button;
+        };
+        const buttons=document.createElement('div');
+        buttons.className='group';
+        if(cardNo) buttons.append(control('کپی شماره کارت',()=>copyDesign(cardNo)),
+            control('کپی مبلغ',()=>copyDesign(String(funding.amountToman))));
+        buttons.append(control('استعلام دوباره',refresh));
+        status.append(buttons);
+        return status;
+    }
+
     async function render(root,model,{allowed,back,open,send,source}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
         const variant=model.variant?model.route+'#'+model.variant:model.route;
@@ -357,10 +388,12 @@ const YASBScreens = (() => {
             notices.append(command,copy);
             form.querySelector('section')?.remove();
         }
-        root.replaceChildren(nav,notices,form);
+        const status=fundingRoute(model.route) && model.funding?.id
+            ? fundingStatus(model.funding,()=>send({phase:'read'},root)) : null;
+        root.replaceChildren(nav,notices,...(status ? [status] : []),form);
         nav.hidden=!nav.childElementCount;
         const fail=msg=>{notices.hidden=false;notices.textContent=msg;notices.scrollIntoView({block:'nearest'});};
-        let method=null;
+        let method=model.route==='web/charge' ? 'manual' : null;
         const select=(intent,chosen)=>{
             for(const b of form.querySelectorAll('button[data-intent]')) {
                 if (b.dataset.intent!==intent) continue;
@@ -410,7 +443,7 @@ const YASBScreens = (() => {
         };
         form.onsubmit=event=>{
             event.preventDefault();
-            const button=form.querySelector('button[data-intent="save"]');
+            const button=form.querySelector('button[data-intent="save"],button[data-intent="toCharge3"],button[data-intent="wcCreate"]');
             if(button&&!form.hidden)button.click();
         };
         form.onclick=async event=>{

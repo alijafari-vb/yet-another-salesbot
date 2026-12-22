@@ -13,6 +13,7 @@ const showPlans = () => offers.map((_,i) => i);
 const price = () => offers[plan]?.finalPrice;
 const flag = key => (key === 'web' && designBrand.webSales !== false) || (key === 'card' && memo3().bank)
     || (['wallet','spend'].includes(key) && Number.isSafeInteger(designInvoice?.walletToman))
+    || (key === 'deposit' && workspaceEnabled('charge'))
     || (key === 'online' && designInvoice?.paymentMethod !== 'manual_card' && !!designInvoice?.paymentInstructions);
 const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
 const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
@@ -202,6 +203,18 @@ async function refreshHistory() {
     memo3().last = memo3().receipts[0];
 }
 
+async function refreshWalletBalance() {
+    const previous = designSession.view;
+    const latest = await designRequest({view:'brand'});
+    if (designWeb && previous !== designSession.view) {
+        location.reload();
+        return false;
+    }
+    designBrand = latest;
+    me().balance = latest.walletToman;
+    return true;
+}
+
 async function catalog() {
     offers = (await designRequest({view:'offers'})).filter(o => o.durationDays && o.dataLimitBytes);
     renewal = null;
@@ -212,7 +225,7 @@ async function designReady(brand, initial) {
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
     const requested=query.get('workspace');
-    if (['owner/bank','owner/localPolicy','owner/creditHub','admin/rules'].includes(requested)) {
+    if (['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
         if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
             throw new Error('Unavailable workspace');
         }
@@ -361,12 +374,8 @@ async function act(button) {
             return drawSubs();
         case 'markAll': l.selected = new Set(matching().map(([s])=>s.id)); return drawSubs();
         case 'wallet': {
-            const previous = designSession.view;
-            const latest = await designRequest({view:'brand'});
-            if (designWeb && previous !== designSession.view) return location.reload();
-            designBrand = latest;
-            me().balance = latest.walletToman;
-            return designShow('wallet');
+            if (await refreshWalletBalance()) return designShow('wallet');
+            return;
         }
         case 'exportMulti': return exportSelection();
         case 'applyPromo': {
@@ -400,6 +409,13 @@ async function act(button) {
         case 'planGroup': case 'filter': f = n; return designShow(page);
         case 'toQuote': return quote();
         case 'methods3': return issue();
+        case 'gap3': {
+            if (!workspaceEnabled('charge') || !designInvoice) return;
+            const amount = designInvoice.finalPrice-designInvoice.walletToman;
+            if (!Number.isSafeInteger(amount) || amount<=0) return;
+            workspace3 = {route:surface(role)+'/charge',context:{},amount,returnInvoice:designInvoice.invoiceId};
+            return designShow('workspace');
+        }
         case 'pay3': {
             const { invoiceId, finalPrice, walletToman } = designInvoice;
             if (!Number.isSafeInteger(walletToman) || walletToman < finalPrice) return openInvoice(invoiceId,d.cart);

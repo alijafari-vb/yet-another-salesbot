@@ -1,5 +1,6 @@
 // Shared by the storefront and independently mounted operator shells.
 let tickets3, workspace3;
+const fundingRoute = route => ['web/charge','owner/agencyFund'].includes(route);
 function walletPage() {
     return split(card(pair(box('Wallet'),pill(store()))+'<h2>موجودی کیف پول</h2><strong class="money">'+
         designBalance(true)+'</strong>'+(workspaceEnabled('charge') ? b('شارژ کیف پول','charge','Plus') : ''),'wallet3'),
@@ -352,7 +353,8 @@ function workspaceAction(key) {
     return true;
 }
 function mountWorkspace() {
-    const actor = workspace3.route.split('/')[0];
+    const workspace = workspace3;
+    const actor = workspace.route.split('/')[0];
     const root=$('#workspace3');
     const host=!designWeb && designTelegram?.BackButton;
     if(host?.onClick && host.offClick){
@@ -368,9 +370,39 @@ function mountWorkspace() {
         cleanup.observe(document.getElementById('app'),{childList:true});
     }
     YASBWorkspace.mount(root,{
-        ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
-        request:payload=>designRequest({workspace:'1'},payload),
-        exit:()=>!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub'].includes(workspace3.route) && !designBrand.workspace.includes('owner/manage')
-            ? designLegacy('transfer') : designShow(trail.pop()||'account',false)
+        ...workspace,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
+        request:async payload=>{
+            if (!fundingRoute(payload.route)) return designRequest({workspace:'1'},payload);
+            const model=await designRequest({}, {...payload,funding:true});
+            const amount=workspace.amount;
+            const field=model.inputs?.sum;
+            if (payload.phase==='read' && field && !field.disabled && !field.value &&
+                Number.isSafeInteger(amount) && amount>=(field.min??1) && amount<=(field.max??Number.MAX_SAFE_INTEGER)) {
+                model.inputs.sum={...field,value:amount};
+            }
+            return model;
+        },
+        exit:async ()=>{
+            if (workspace.returnInvoice) {
+                try { return await openInvoice(workspace.returnInvoice); }
+                catch (error) {
+                    if (error.status===401) return location.reload();
+                    designShow('history',false);
+                    return flash('وضعیت سفارش دریافت نشد.');
+                }
+            }
+            if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund'].includes(workspace.route)
+                && !designBrand.workspace.includes('owner/manage')) return designLegacy('transfer');
+            const previous=trail.pop()||'account';
+            designShow(previous,false);
+            if (workspace.route==='web/charge' && ['wallet','home'].includes(previous)) {
+                try {
+                    if (await refreshWalletBalance() && page===previous) designShow(previous,false);
+                } catch (error) {
+                    if (error.status===401) return location.reload();
+                    if (page===previous) flash('ماندهٔ کیف پول دریافت نشد.');
+                }
+            }
+        }
     });
 }
