@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium, expect } = require('playwright/test');
 const { exerciseStorefrontPwa } = require('./fixtures/storefront-pwa.cjs');
+const { storefrontNoticeFixture } = require('./fixtures/storefront-rename.cjs');
 const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const checkout = path.resolve(__dirname, '../..');
@@ -31,6 +32,7 @@ const routes = Object.fromEntries(['alpha', 'beta'].map((name, i) => [21 + i, { 
     panelCode: name, rebeccaAdminId: 51 + i, serviceId: 71 + i, durationDays: 30, dataLimitBytes: 10737418240 } }]));
 const routeFile = 'scripts/tests/fixtures/seller-bots.php';
 const key = token();
+const noticePeer = { name: 'storefront-fixture', key: token() };
 const customer = 710000010002;
 
 async function startPhp(env, router) {
@@ -116,6 +118,7 @@ function miniAppUrl(origin, channel, proof) {
     const origin = `https://127.0.0.1:${port}`;
     const alternateOrigin = `https://localhost:${port}`;
     const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', YASB_INDIVIDUAL_GATEWAY: '1', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
+        FAOXIMA_CHECKOUT_GATEWAY_PEERS: JSON.stringify({ [noticePeer.name]: { key: noticePeer.key, channels: Object.keys(shops) } }),
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
@@ -315,14 +318,15 @@ function miniAppUrl(origin, channel, proof) {
         }]));
         const repricedEnv = { ...env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(repriced) };
         const priceFile = path.join(lab, 'channels.json');
-        const withRepricedCatalog = async check => {
-            fs.writeFileSync(priceFile, JSON.stringify(repriced));
+        const withCatalog = async (catalog, check) => {
+            fs.writeFileSync(priceFile, JSON.stringify(catalog));
             try {
                 return await check();
             } finally {
                 fs.rmSync(priceFile);
             }
         };
+        const withRepricedCatalog = check => withCatalog(repriced, check);
         const sales = [];
         let firstCookie;
         const renewals = [];
@@ -624,6 +628,7 @@ function miniAppUrl(origin, channel, proof) {
         console.log('Seller loyalty: two purchases and two renewals keep their original award, with zero before delivery, no repeated award and balances of seven and four points after refunds.');
         console.log('Seller price reconciliation: two purchases and two renewals keep issued retail and wholesale amounts after repricing; exact rial/toman collection, wrong and fractional receipts, partial/full refunds, and matched net amounts passed.');
         runPhp(env, [routeFile, 'identity-fixture']);
+        const notices = await storefrontNoticeFixture({ origin, shops, peer: noticePeer, request: context.request });
         const tgOrder = {};
         const tgApi = (name, query, options = {}) => context.request.fetch(
             `${origin}/api/checkout-draft.php?channel=${name}${query ? '&' + query : ''}`, {
@@ -632,10 +637,11 @@ function miniAppUrl(origin, channel, proof) {
         for (const [name, shop] of Object.entries(shops)) {
             const quote = await tgApi(name, '', { method: 'POST', data: { requestReference: `telegram-history-${name}`, offer: 'standard' } });
             assert.equal(quote.status(), 200);
-            const issued = await tgApi(name, '', { method: 'POST', data: { draftId: (await quote.json()).obj.draftId } });
-            assert.equal(issued.status(), 200);
+            const issued = await notices.issue(name, initData(shop.botToken), (await quote.json()).obj.draftId);
+            assert.equal(issued.status, 200);
             const invoiceId = (await issued.json()).obj.invoiceId;
             tgOrder[name] = invoiceId;
+            assert.equal((await notices.notify(name, invoiceId)).status, 409, 'Delivery is still pending');
             const body = JSON.stringify({ invoiceId, paymentId: `telegram-history-${name}`, amountToman: 89000 });
             const signature = createHmac('sha256', Buffer.from(shop.paymentSigningKey, 'hex'))
                 .update(`yasb.checkout.payment.v1\n${name}\n${body}`).digest('hex');
@@ -861,7 +867,7 @@ function miniAppUrl(origin, channel, proof) {
         }
         console.log('Storefront PWA: worker activates and Chromium parses the manifest behind a same-origin cookie gate.');
         await exerciseStorefrontPwa({
-            browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
+            browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl, withCatalog, notices,
             setAssetUnavailable: value => { unavailableAsset = value; },
         });
         // Renewal must refresh the Telegram service to 3 GiB while web services stay at 2 GiB.

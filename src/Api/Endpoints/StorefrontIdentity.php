@@ -171,7 +171,7 @@ final class StorefrontIdentity
                 $consent = ($input['direct'] ?? null) === true && ($input['authConsent'] ?? null) === true && isset($_SESSION['account']);
                 $challenge = $link->begin($web, $browser, $id ?: '0', $consent);
                 $request = ['challenge' => $challenge, 'matchCode' => CustomerIdentityLink::matchCode($challenge),
-                    'telegramUrl' => 'https://t.me/' . explode('/', $app)[0] . '?start=' . StorefrontIdentityLink::PREFIX . $challenge];
+                    'telegramUrl' => self::telegramUrl($app, $challenge)];
                 // Consent originates in this authenticated browser, never in the deep link.
                 if (($input['direct'] ?? null) === true) {
                     $_SESSION['directLink'] = $request + ['until' => time() + 300,
@@ -188,7 +188,9 @@ final class StorefrontIdentity
                     unset($_SESSION['directLink']);
                     return $profile + ['state' => 'unlinked'];
                 }
-                return $profile + ['state' => 'pending'] + $_SESSION['directLink'];
+                $saved = $_SESSION['directLink'];
+                $saved['telegramUrl'] = self::telegramUrl($app, $saved['challenge']);
+                return $profile + ['state' => 'pending'] + $saved;
             case 'complete':
                 $challenge = self::challenge($input['challenge'] ?? null);
                 $saved = $_SESSION['directLink'] ?? null;
@@ -237,6 +239,11 @@ final class StorefrontIdentity
             default:
                 throw new InvalidArgumentException('A link action is required');
         }
+    }
+
+    private static function telegramUrl(string $app, string $challenge): string
+    {
+        return 'https://t.me/' . explode('/', $app, 2)[0] . '?start=' . StorefrontIdentityLink::PREFIX . $challenge;
     }
 
     private static function challenge(mixed $value): string
