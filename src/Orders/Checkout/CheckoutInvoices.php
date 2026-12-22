@@ -99,6 +99,7 @@ final class CheckoutInvoices
                 CONSTRAINT fk_seller_delivery_result FOREIGN KEY (invoice_id) REFERENCES checkout_seller_delivery(invoice_id)
             ) ENGINE=InnoDB',
             ...SellerCredit::schema(),
+            ...BankFunding::schema(),
             SellerPeriodClose::schema(),
             CheckoutRefunds::schema(),
             ...CustomerWallet::schema(),

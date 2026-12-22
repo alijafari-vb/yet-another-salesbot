@@ -15,24 +15,27 @@ final class SellerCreditWorkspace
 {
     public const ROUTE = 'owner/creditHub';
 
-    public static function read(PDO $db, string $name, array $channels, ?array $owner, ?int $telegram): ?array
+    /** Must be called under the transaction that uses this authority. */
+    public static function shop(PDO $db, string $name, array $channels, ?array $owner, ?int $telegram): ?int
     {
-        return Store::tx($db, static function () use ($db, $name, $channels, $owner, $telegram): ?array {
-            $channel = $channels[$name];
-            if ($telegram !== null) {
-                try {
-                    TransferDestination::ownerScope($db, $name, $channel, $telegram);
-                } catch (DomainException) {
-                    return null;
-                }
-                $shop = $channel['sellerId'];
-            } else {
-                $authority = $owner ? SellerLocalPolicy::webAuthority($db, $name, $channel['sellerId'], $channels, $owner) : null;
-                if (!$authority) {
-                    return null;
-                }
-                $shop = $authority[0];
+        $channel = $channels[$name];
+        if ($telegram !== null) {
+            try {
+                TransferDestination::ownerScope($db,$name,$channel,$telegram);
+                return $channel['sellerId'];
+            } catch (DomainException) {
+                return null;
             }
+        }
+        $authority = $owner ? SellerLocalPolicy::webAuthority($db,$name,$channel['sellerId'],$channels,$owner) : null;
+        return $authority[0] ?? null;
+    }
+
+    public static function read(PDO $db, string $name, array $channels, ?array $owner, ?int $telegram, bool $funding = false): ?array
+    {
+        return Store::tx($db, static function () use ($db,$name,$channels,$owner,$telegram,$funding): ?array {
+            $shop = self::shop($db,$name,$channels,$owner,$telegram);
+            if ($shop === null) return null;
             $credit = SellerCredit::statement($db, $shop);
             if (!$credit) {
                 return null;
@@ -48,6 +51,10 @@ final class SellerCreditWorkspace
             if (!$credit['reconciled']) {
                 $model['states']['n6'] = ['hidden' => true];
                 return $model + ['message' => 'مانده نیازمند تطبیق مالی مرکز است.'];
+            }
+            if ($funding && !$credit['suspended']) {
+                unset($model['states']['n18']);
+                $model['actions']['n19'] = ['kind'=>'open','route'=>'owner/agencyFund'];
             }
             return $model + ['values' => [
                 't1' => 'اعتبار قابل استفاده',

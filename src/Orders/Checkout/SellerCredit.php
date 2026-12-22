@@ -134,45 +134,49 @@ final class SellerCredit
 
     private static function depositOnce(PDO $pdo, int $seller, string $reference, int $amount, int $now): string
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($seller, $reference, $amount, $now): string {
-            if (self::lockAccount($pdo, $seller) === null) {
-                throw new SellerCreditConflict('credit_terms_unavailable');
-            }
-            $read = $pdo->prepare('SELECT tenant_id,amount_toman FROM checkout_seller_credit_deposit WHERE receipt_reference=?');
-            $read->execute([$reference]);
-            $prior = $read->fetch(PDO::FETCH_ASSOC);
-            if ($prior) {
-                if ((int) $prior['tenant_id'] !== $seller || (int) $prior['amount_toman'] !== $amount) {
-                    throw new SellerCreditConflict('deposit_reference_conflict');
-                }
-                return 'replayed';
-            }
+        return Store::tx($pdo, static fn (): string => self::recordVerifiedAdvance($pdo,$seller,$reference,$amount,$now));
+    }
 
-            // Preserve any historical settlements that already used the reserved reference prefix.
-            $legacy = $pdo->prepare('SELECT 1 FROM checkout_seller_credit_settlement WHERE receipt_reference=? LIMIT 1');
-            $legacy->execute([$reference]);
-            if ($legacy->fetchColumn()) {
+    /** The verifier has already claimed the bank receipt in this transaction. */
+    public static function recordVerifiedAdvance(PDO $pdo, int $seller, string $reference, int $amount, int $now): string
+    {
+        if (self::lockAccount($pdo, $seller) === null) {
+            throw new SellerCreditConflict('credit_terms_unavailable');
+        }
+        $read = $pdo->prepare('SELECT tenant_id,amount_toman FROM checkout_seller_credit_deposit WHERE receipt_reference=?');
+        $read->execute([$reference]);
+        $prior = $read->fetch(PDO::FETCH_ASSOC);
+        if ($prior) {
+            if ((int) $prior['tenant_id'] !== $seller || (int) $prior['amount_toman'] !== $amount) {
                 throw new SellerCreditConflict('deposit_reference_conflict');
             }
-            $closed = $pdo->prepare('SELECT MAX(until_at) FROM checkout_seller_period_close WHERE tenant_id=?');
-            $closed->execute([$seller]);
-            if ($now < (int) $closed->fetchColumn()) {
-                throw new SellerCreditConflict('journal_period_closed');
-            }
+            return 'replayed';
+        }
 
-            try {
-                $pdo->prepare('INSERT INTO checkout_seller_credit_deposit (receipt_reference,tenant_id,amount_toman,recorded_at)
-                    VALUES (?,?,?,?)')->execute([$reference,$seller,$amount,$now]);
-            } catch (PDOException $error) {
-                if (($error->errorInfo[1] ?? null) === 1062) {
-                    throw new SellerCreditConflict('deposit_reference_conflict');
-                }
-                throw $error;
+        // Preserve any historical settlements that already used the reserved reference prefix.
+        $legacy = $pdo->prepare('SELECT 1 FROM checkout_seller_credit_settlement WHERE receipt_reference=? LIMIT 1');
+        $legacy->execute([$reference]);
+        if ($legacy->fetchColumn()) {
+            throw new SellerCreditConflict('deposit_reference_conflict');
+        }
+        $closed = $pdo->prepare('SELECT MAX(until_at) FROM checkout_seller_period_close WHERE tenant_id=?');
+        $closed->execute([$seller]);
+        if ($now < (int) $closed->fetchColumn()) {
+            throw new SellerCreditConflict('journal_period_closed');
+        }
+
+        try {
+            $pdo->prepare('INSERT INTO checkout_seller_credit_deposit (receipt_reference,tenant_id,amount_toman,recorded_at)
+                VALUES (?,?,?,?)')->execute([$reference,$seller,$amount,$now]);
+        } catch (PDOException $error) {
+            if (($error->errorInfo[1] ?? null) === 1062) {
+                throw new SellerCreditConflict('deposit_reference_conflict');
             }
-            $pdo->prepare('UPDATE checkout_seller_credit SET prepaid_toman=prepaid_toman+? WHERE tenant_id=?')
-                ->execute([$amount,$seller]);
-            return 'recorded';
-        });
+            throw $error;
+        }
+        $pdo->prepare('UPDATE checkout_seller_credit SET prepaid_toman=prepaid_toman+? WHERE tenant_id=?')
+            ->execute([$amount,$seller]);
+        return 'recorded';
     }
 
     public static function statement(PDO $pdo, int $seller): ?array

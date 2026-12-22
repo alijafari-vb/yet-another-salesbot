@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\StorefrontDomain;
+use Faoxima\Api\Runtime\BankFundingWorkspace;
 use Faoxima\Api\Runtime\SellerCreditWorkspace;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Api\Runtime\Auth;
@@ -23,6 +24,8 @@ use Faoxima\Orders\Checkout\SubscriptionTransfer;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
 use Faoxima\Orders\Checkout\CustomerWallet;
+use Faoxima\Orders\Checkout\BankFunding;
+use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Orders\Checkout\SellerCredit;
@@ -164,6 +167,15 @@ final class CheckoutDraft
                 && (string) ($channel['registrationOwner'] ?? '') === $customerId;
             $centralActor = empty($channel['manualCardOnly']) && $webCustomer === null && $gatewayChannel === null
                 && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true);
+            $fundingRoutes = [];
+            if (($_GET['view'] ?? null) === 'brand'
+                || (($method === 'POST') && ($_GET['workspace'] ?? null) === '1' && ($webOwner || $bankOwner))) {
+                $primaryName = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
+                if (BankFunding::destination($primaryName,$channels[$primaryName] ?? [])) {
+                    $fundingRoutes = BankFundingWorkspace::routes($connect(),$name,$channels,$customerId,$webOwner,
+                        $bankOwner ? (int)$customerId : null);
+                }
+            }
             if (array_key_exists('workspace', $_GET)) {
                 header('Cache-Control: private, no-store');
                 if ((!$bankOwner && !$webOwner && !$centralActor) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
@@ -187,7 +199,7 @@ final class CheckoutDraft
                         Response::badRequest();
                     }
                     $credit = SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner,
-                        $bankOwner ? (int) $customerId : null);
+                        $bankOwner ? (int) $customerId : null, in_array(BankFunding::AGENCY,$fundingRoutes,true));
                     if (!$credit) Response::forbidden();
                     Response::ok($credit);
                     return;
@@ -374,6 +386,9 @@ final class CheckoutDraft
                         && ResellerCardPolicy::handle($connect(), $customerId, $name, ['phase'=>'read'])) {
                         $result['workspace'][] = ResellerCardPolicy::ROUTE;
                     }
+                    if ($_GET['view'] === 'brand' && $fundingRoutes) {
+                        $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [],$fundingRoutes)));
+                    }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
                     Response::ok($result);
@@ -428,6 +443,19 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('funding', $payload)) {
+                    header('Cache-Control: private, no-store');
+                    if ($webCustomer !== null && !isset($_SERVER['HTTP_X_STORE_VIEW'])) Response::forbidden();
+                    try {
+                        $model = BankFundingWorkspace::handle($connect(),$name,$channels,$customerId,$webOwner,
+                            $bankOwner ? (int)$customerId : null,$payload);
+                        if (!$model) Response::forbidden();
+                        Response::ok($model);
+                    } catch (DomainException | SellerCreditConflict) {
+                        Response::fail(409,'Funding request requires review');
+                    }
+                    return;
+                }
                 if (array_key_exists('payFromWallet', $payload)) {
                     if (!self::walletEnabled($name, $channel)) Response::notFound();
                     if ($webCustomer !== null && !isset($_SERVER['HTTP_X_STORE_VIEW'])) Response::forbidden();
@@ -620,6 +648,27 @@ final class CheckoutDraft
         }
 
         $payload = self::decodePayload($raw);
+        if (array_key_exists('fundingId',$payload)) {
+            $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
+            if ($name !== $primary || !empty($channel['manualCardOnly'])) Response::notFound();
+            $id = $payload['fundingId'];
+            $receipt = $payload['paymentId'] ?? null;
+            $dest = $payload['destinationId'] ?? null;
+            $amount = $payload['amountToman'] ?? null;
+            if (count($payload) !== 4 || !is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/',$id)
+                || !is_string($receipt) || !BankFunding::receiptValid($receipt)
+                || !is_string($dest) || !preg_match('/\A[a-z0-9][a-z0-9._-]{0,63}\z/',$dest)
+                || !is_int($amount) || $amount <= 0) {
+                Response::badRequest('A funding ID, trusted receipt, receiving account and exact amount are required');
+            }
+            try {
+                $status = BankFunding::verify($connect(),$channel['sellerId'],$id,$receipt,$dest,$amount,time());
+                Response::ok(['fundingId'=>$id,'status'=>$status]);
+            } catch (DomainException | SellerCreditConflict) {
+                Response::fail(409,'Receipt does not match an active funding request');
+            }
+            return;
+        }
         $invoiceId = $payload['invoiceId'] ?? null;
         $paymentId = $payload['paymentId'] ?? null;
         $amount = $payload['amountToman'] ?? null;
@@ -629,7 +678,24 @@ final class CheckoutDraft
             Response::badRequest('An invoice, payment reference and exact amount in toman are required');
         }
 
-        $result = CheckoutInvoices::acceptVerifiedPayment($connect(), $channel['sellerId'], $invoiceId, $paymentId, $amount);
+        $db = $connect();
+        if (BankFunding::receiptValid($paymentId)) {
+            try {
+                $result = Store::tx($db,static function () use ($db,$channel,$invoiceId,$paymentId,$amount): string {
+                    $tenant = $channel['sellerId'];
+                    if (!BankFunding::claim($db,$tenant,$paymentId,'invoice',$invoiceId)) {
+                        throw new DomainException('conflict');
+                    }
+                    $result = CheckoutInvoices::recordVerifiedPayment($db,$tenant,$invoiceId,$paymentId,$amount);
+                    if (in_array($result,['conflict','not_found'],true)) throw new DomainException($result);
+                    return $result;
+                });
+            } catch (DomainException $error) {
+                $result = $error->getMessage();
+            }
+        } else {
+            $result = CheckoutInvoices::acceptVerifiedPayment($db, $channel['sellerId'], $invoiceId, $paymentId, $amount);
+        }
         if ($result === 'not_found') {
             Response::notFound();
         }
