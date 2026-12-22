@@ -1,4 +1,5 @@
 import { escapeHtml, fmtPrice, fmtBytes } from './utils.js?v=0.0.52';
+import { sellerWelcome, shopLogoCanvas } from './storefront-brand.js?v=1';
 
 const amount = value => value === null ? 'نامحدود' : fmtPrice(value);
 const action = (op, title, attrs = '', kind = 'ghost') =>
@@ -16,19 +17,18 @@ function shopView(shop) {
         <p>اختیاری است. فقط بات اختصاص‌یافته به حساب خودتان را متصل کنید.</p>
         <label class="form-row">نام فروشگاه<input data-shop-title maxlength="40" value="${escapeHtml(shop.suggestion)}"></label>
         <label class="form-row">لوگو تا ۲ مگابایت<input data-shop-logo type="file" accept="image/png,image/jpeg,image/webp" style="max-width:100%"></label>
+        <aside class="shop-intro" data-theme-name="classic">
+            <strong>پیش‌نمایش فروشگاه</strong>
+            <div class="brand-mark" data-shop-logo-preview hidden></div>
+            <p data-shop-welcome dir="auto">${escapeHtml(sellerWelcome(shop.suggestion))}</p>
+        </aside>
         <label class="form-row">توکن بات<input data-shop-token type="password" placeholder="BotFather" dir="ltr" autocomplete="off"></label>
         <p>فقط اثر انگشت توکن ارسال می‌شود. لوگو از مرکز به شکل مربع برش می‌خورد.</p>
         ${action('activate', 'ادامه و تأیید در بات', '', 'primary')}<p role="alert"></p></details>`;
 }
 
-// Fixed-size RGB565 keeps even a noisy image inside the account endpoint body limit.
-async function shopData(panel) {
-    const field = panel.querySelector('[data-shop-token]');
-    const token = field.value.trim();
-    field.value = '';
-    const title = panel.querySelector('[data-shop-title]').value.trim();
-    const file = panel.querySelector('[data-shop-logo]').files[0];
-    if (!token || title.length < 2 || !file || file.size > 2097152 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw Error();
+async function shopLogo(file) {
+    if (!file || file.size > 2097152 || !['image/png','image/jpeg','image/webp'].includes(file.type)) throw Error();
     const bitmap = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 24;
@@ -38,15 +38,26 @@ async function shopData(panel) {
     ctx.fillRect(0, 0, 24, 24);
     ctx.drawImage(bitmap, (bitmap.width-side)/2, (bitmap.height-side)/2, side, side, 0, 0, 24, 24);
     bitmap.close();
+    // Fixed-size RGB565 keeps even a noisy image inside the account endpoint body limit.
     const pixels = ctx.getImageData(0, 0, 24, 24).data;
     let raw = '';
     for (let i = 0; i < pixels.length; i += 4) {
         const color = (pixels[i] >> 3) << 11 | (pixels[i+1] >> 2) << 5 | pixels[i+2] >> 3;
         raw += String.fromCharCode(color >> 8, color & 255);
     }
+    return btoa(raw);
+}
+
+async function shopData(panel) {
+    const field = panel.querySelector('[data-shop-token]');
+    const token = field.value.trim();
+    field.value = '';
+    const title = panel.querySelector('[data-shop-title]').value.trim();
+    if (!token || title.length < 2) throw Error();
+    const logo = await shopLogo(panel.querySelector('[data-shop-logo]').files[0]);
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
     const proof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-    return { operation: 'activate', title, logo: btoa(raw).replaceAll('+','-').replaceAll('/','_'), proof };
+    return { operation: 'activate', title, logo: logo.replaceAll('+','-').replaceAll('/','_'), proof };
 }
 
 export function agentServices(host, request, mini = false) {
@@ -114,6 +125,26 @@ export function agentServices(host, request, mini = false) {
             host.removeAttribute('aria-busy');
         }
     }
+    host.oninput = ({ target }) => {
+        if (!target.matches('[data-shop-title]')) return;
+        const title = target.value.trim();
+        target.closest('details').querySelector('[data-shop-welcome]').textContent = title ? sellerWelcome(title) : '';
+    };
+    host.onchange = async ({ target }) => {
+        if (!target.matches('[data-shop-logo]')) return;
+        const preview = target.closest('details').querySelector('[data-shop-logo-preview]');
+        const file = target.files[0];
+        preview.hidden = true;
+        try {
+            const logo = await shopLogo(file);
+            if (preview.isConnected && target.files[0] === file) {
+                preview.replaceChildren(shopLogoCanvas(logo));
+                preview.hidden = false;
+            }
+        } catch {
+            // The submit action presents the actionable validation error.
+        }
+    };
     host.onclick = async event => {
         const button = event.target.closest('[data-agent-op]');
         if (!button) return;

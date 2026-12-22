@@ -1,7 +1,9 @@
-import { sellerEnrollment } from './seller-enrollment.js?v=12';
+import { sellerEnrollment } from './seller-enrollment.js?v=13';
 import { shopIntro } from './seller-setup.js?v=5';
 import { serviceCard } from './service-card.js?v=2';
 import { supportView } from './storefront-support.js?v=1';
+import { renderConnectionGuide } from './storefront-guide.js?v=1';
+import { sellerWelcome, shopLogoCanvas } from './storefront-brand.js?v=1';
 import { icon } from './icons.js?v=0.0.52';
 import { homeShortcuts } from './home-shortcuts.js?v=1';
 import { applyColor, applyMode } from './theme.js?v=0.0.52';
@@ -68,7 +70,8 @@ function renderTheme() {
 
 function showIntro(brand) {
     if (brandHeader.nextElementSibling?.matches('.shop-intro')) brandHeader.nextElementSibling.remove();
-    brandHeader.insertAdjacentHTML('afterend', shopIntro(brand.appearance));
+    const appearance = brand.appearance ?? (brand.logo ? { headline: sellerWelcome(brand.name) } : null);
+    brandHeader.insertAdjacentHTML('afterend', shopIntro(appearance));
 }
 
 function applySellerAccent(accent) {
@@ -965,10 +968,7 @@ function invoiceDetails(invoice, created = false) {
                 : `<p class="muted">شمارهٔ سفارش <bdi class="seller-order-id">${escapeHtml(invoice.invoiceId)}</bdi></p>`}
             ${link ? `<label>لینک اشتراک <input dir="ltr" class="seller-link" readonly value="${escapeHtml(link)}"></label>
                 <button type="button" class="btn btn-primary" data-copy-link>کپی لینک اشتراک</button>` : ''}
-            ${link ? `<details class="seller-guide"><summary>راهنمای اتصال</summary>
-                <ol><li>لینک اشتراک را کپی کنید و آن را در اختیار دیگران نگذارید.</li>
-                <li>در برنامهٔ اتصال، افزودن اشتراک از کلیپ‌بورد را انتخاب کنید.</li>
-                <li>اشتراک را به‌روز کنید، یک سرور را انتخاب کنید و اتصال را بزنید.</li></ol></details>` : ''}
+            ${link ? '<details class="seller-guide"><summary>راهنمای اتصال</summary><div data-connection-guide></div></details>' : ''}
             ${supportEnabled ? `<button type="button" class="btn btn-ghost" data-new-ticket="${escapeHtml(invoice.invoiceId)}">پشتیبانی این سفارش</button>` : ''}
             ${renewal ? `<button type="button" class="btn btn-ghost"
                 data-refresh-service="${escapeHtml(invoice.invoiceId)}">به‌روزرسانی مصرف و وضعیت</button>
@@ -976,6 +976,10 @@ function invoiceDetails(invoice, created = false) {
                 تمدید ${Number(renewal.durationDays).toLocaleString('fa-IR')} روزه · ${fmtPrice(renewal.finalPrice)}</button>` : ''}
             <button type="button" class="btn btn-ghost" data-invoice="${escapeHtml(invoice.invoiceId)}">بررسی وضعیت سفارش</button>
         </div></article>`;
+    const guide = content.querySelector('.seller-guide');
+    if (guide) guide.ontoggle = () => {
+        if (guide.open) void renderConnectionGuide(guide.querySelector('[data-connection-guide]'), request);
+    };
 }
 
 async function orders(after) {
@@ -1531,20 +1535,7 @@ async function boot() {
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;
         const mark = brandHeader.querySelector('.brand-mark');
-        mark.textContent = brand.mark;
-        if (/^[A-Za-z0-9+/]{1536}$/.test(brand.logo)) {
-            const raw = atob(brand.logo);
-            const logo = document.createElement('canvas');
-            logo.width = logo.height = 24;
-            const ctx = logo.getContext('2d');
-            const image = ctx.createImageData(24, 24);
-            for (let i = 0; i < raw.length; i += 2) {
-                const color = raw.charCodeAt(i) << 8 | raw.charCodeAt(i + 1);
-                image.data.set([(color >> 11) * 255 / 31, ((color >> 5) & 63) * 255 / 63, (color & 31) * 255 / 31, 255], i * 2);
-            }
-            ctx.putImageData(image, 0, 0);
-            mark.replaceChildren(logo);
-        }
+        mark.replaceChildren(shopLogoCanvas(brand.logo) ?? brand.mark);
         brandHeader.querySelector('.brand-title').textContent = brand.name;
         applySellerAccent(brand.accent);
         showIntro(brand);
@@ -1564,6 +1555,9 @@ async function boot() {
             }
         } else if (!web && section === 'transfer') {
             await transferInbox();
+        } else if (section === 'guide') {
+            content.innerHTML = '<article class="card card-body"><h2>راهنمای اتصال</h2><div data-connection-guide></div></article>';
+            await renderConnectionGuide(content.querySelector('[data-connection-guide]'), request);
         } else if (campaignLink) {
             try {
                 await campaignPreferences();

@@ -4,6 +4,7 @@
     padding-bottom: calc(120px + var(--tg-safe-area-bottom));
 }
 .seller-store [hidden] { display: none !important; }
+.connection-guide { overflow-wrap: anywhere; }
 .seller-store .home-header { margin-block-end: 14px; }
 .seller-store .home-brand-copy h1 { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .seller-store .home-brand-copy small { font-size: 13px; }

@@ -266,6 +266,9 @@ final class SellerBot
                 $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
+            if (AgentShop::enabled($channel)) {
+                $buttons[] = [['text' => 'راهنمای اتصال', 'web_app' => ['url' => $link . '&section=guide']]];
+            }
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],

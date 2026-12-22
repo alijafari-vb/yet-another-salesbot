@@ -11,7 +11,7 @@ check($shopList['shop']['manage'] === 'https://t.me/FixtureAgentBot?start=manage
     && $shopList === $agentApi($list) && $balance() === -40000
     && (int) $scalar('SELECT COUNT(*) FROM seller_bot_credential WHERE bot_id=124') === 1, 'Shop activation or replay');
 $shopBrand = $request('/api/checkout-draft.php?channel=seller&view=brand', 200, null, [$proof(420001, $sellerBotKey)])['obj'];
-check($shopBrand['name'] === $setup['title'] && $shopBrand['logo'] === str_repeat('/', 1536), 'Mini App brand');
+check($shopBrand['name'] === $setup['title'] && $shopBrand['logo'] === $expectedShopLogo, 'Mini App brand');
 
 $bothShops = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels, JSON_THROW_ON_ERROR));
 $otherShop = static fn ($params) => \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn () =>

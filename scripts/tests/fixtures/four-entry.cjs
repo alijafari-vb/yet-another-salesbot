@@ -206,18 +206,25 @@ async function run() {
                 await ownerPage.getByText('راه‌اندازی فروشگاه من', { exact: true }).click();
                 const setup = ownerPage.locator('details').filter({ has: ownerPage.locator('[data-shop-token]') });
                 await expect(setup.locator('input')).toHaveCount(3);
-                const whiteLogo = await ownerPage.evaluate(() => {
+                const colorLogo = await ownerPage.evaluate(() => {
                     const canvas = document.createElement('canvas');
                     canvas.width = canvas.height = 24;
                     const image = canvas.getContext('2d');
-                    image.fillStyle = '#fff';
+                    image.fillStyle = '#5181bb';
                     image.fillRect(0, 0, 24, 24);
                     return canvas.toDataURL('image/png').split(',')[1];
                 });
                 await setup.getByLabel('نام فروشگاه').fill('فروشگاه آزمایشی');
                 await setup.getByLabel('لوگو تا ۲ مگابایت').setInputFiles({
-                    name: 'fixture-logo.png', mimeType: 'image/png', buffer: Buffer.from(whiteLogo, 'base64'),
+                    name: 'fixture-logo.png', mimeType: 'image/png', buffer: Buffer.from(colorLogo, 'base64'),
                 });
+                const welcome = await setup.locator('[data-shop-welcome]').textContent();
+                expect(welcome).toBe('به فروشگاه آزمایشی خوش آمدید.');
+                const previewLogo = setup.locator('[data-shop-logo-preview] canvas');
+                await expect(previewLogo).toBeVisible();
+                const logoImage = await previewLogo.evaluate(image => image.toDataURL());
+                expect(await previewLogo.evaluate(image => Array.from(
+                    image.getContext('2d').getImageData(0, 0, 1, 1).data))).toEqual([82, 130, 189, 255]);
                 await setup.getByLabel('توکن بات').fill(token);
                 expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 const activation = ownerPage.waitForResponse(response => response.url().includes('session=seller-agent')
@@ -235,7 +242,8 @@ async function run() {
                 expect(/^https:\/\/t\.me\/FixtureAgentBot\?start=bind_[a-f0-9]{32}$/.test(pending)).toBe(true);
                 console.log(pending);
 
-                const { store, manage, owner, customer } = await read();
+                const { store, manage, owner, customer, guide, guideTitle, welcome: botWelcome } = await read();
+                expect(botWelcome).toBe(welcome);
                 await ownerPage.getByRole('button', { name: 'بررسی وضعیت' }).click();
                 await expect(ownerPage.getByRole('link', { name: 'ورود به مدیریت' }))
                     .toHaveAttribute('href', 'https://t.me/FixtureAgentBot?start=manage');
@@ -254,11 +262,47 @@ async function run() {
                 const visitor = await phone.newPage();
                 await visitor.goto(launch(store, customer));
                 await expect(visitor.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
+                await expect(visitor.getByText(welcome, { exact: true })).toBeVisible();
+                const savedLogo = visitor.locator('#seller-brand canvas');
+                await expect(savedLogo).toBeVisible();
+                expect(await savedLogo.evaluate(image => image.toDataURL())).toBe(logoImage);
                 const denied = visitor.waitForResponse(response => response.url().includes('card=inbox'));
                 await visitor.goto(launch(manage, customer));
                 expect((await denied).status()).toBe(403);
                 await expect(visitor.locator('.transfer-inbox')).toHaveCount(0);
                 await expect(visitor.locator('[data-transfer=register]')).toHaveCount(0);
+                const designGuide = await phone.newPage();
+                await designGuide.goto(launch(store + '&ui=design', customer));
+                await expect(designGuide.locator('.top .brand')).toHaveText('فروشگاه آزمایشی');
+                await expect(designGuide.getByRole('heading', { name: welcome, exact: true })).toBeVisible();
+                const designLogo = designGuide.locator('.top .brand canvas');
+                await expect(designLogo).toBeVisible();
+                expect(await designLogo.evaluate(image => image.toDataURL())).toBe(logoImage);
+                await Promise.all([visitor.setViewportSize({ width: 320, height: 800 }),
+                    designGuide.setViewportSize({ width: 390, height: 844 })]);
+                await Promise.all([visitor.goto(launch(guide, customer)), designGuide.goto(launch(guide + '&ui=design', customer))]);
+                for (const page of [visitor, designGuide]) {
+                    await expect(page.getByRole('heading', { name: guideTitle, exact: true })).toBeVisible();
+                    await expect(page.getByText('نسخهٔ جاری برنامه را باز کنید.', { exact: false })).toBeVisible();
+                    await expect(page.getByRole('link', { name: 'دریافت برنامه' })).toHaveAttribute('href', 'https://guide.fixture.invalid/client');
+                    await expect(page.getByRole('link', { name: 'پیوند نامعتبر' })).toHaveCount(0);
+                    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+                    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+                }
+                console.log('guide-opened');
+                const { guideTitle: updatedTitle } = await read();
+                for (const page of [visitor, designGuide]) {
+                    await page.reload();
+                    await expect(page.getByRole('heading', { name: updatedTitle, exact: true })).toBeVisible();
+                    await expect(page.getByRole('heading', { name: guideTitle, exact: true })).toHaveCount(0);
+                }
+                console.log('guide-updated');
+                await read();
+                for (const page of [visitor, designGuide]) {
+                    await page.reload();
+                    await expect(page.getByText('راهنمای اتصال فعلاً غیرفعال است.', { exact: true })).toBeVisible();
+                    await expect(page.getByRole('heading', { name: updatedTitle, exact: true })).toHaveCount(0);
+                }
                 console.log('shop-ready');
             } finally {
                 await phone.close();

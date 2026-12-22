@@ -5,6 +5,7 @@ const role = document.body.dataset.primary === '1' ? (designWeb ? 'web' : 'mini'
 const designSession = {}, trail = [], accounts = [{card:true}], businessOwner = false;
 const stores = [0,1].map(() => ({members:[{subs:[]}], receipts:[], selected:0}));
 let designBrand = {name:document.body.dataset.brand}, designInvoice, designDraft, offers = [], renewal;
+let brandRenderer;
 let page = '', user = '', linked = false, to, f = 0, orderType = 'buy', chosen = '';
 let plan = 1, qty3 = 1, name3 = '', delay3 = false, ready = false, processing = false;
 const planName = () => offers[plan]?.label || '';
@@ -102,6 +103,23 @@ function designShow(view, push = true) {
     $('#dialog').close();
     render();
     designPersonalize();
+    if (brandRenderer && designBrand.logo) {
+        const logo = brandRenderer.shopLogoCanvas(designBrand.logo);
+        if (logo) $('.top .brand svg')?.replaceWith(logo);
+        if (page === 'home') $('main h1').textContent = brandRenderer.sellerWelcome(designBrand.name);
+    }
+    if (page === 'guide') {
+        const guide = $('main > .card');
+        if (guide) {
+            const fallback = guide.innerHTML;
+            guide.innerHTML = '<p role="status">در حال دریافت راهنمای اتصال…</p>';
+            void import('./storefront-guide.js?v=1').then(({ renderConnectionGuide }) => {
+                if (guide.isConnected) return renderConnectionGuide(guide, designRequest, fallback);
+            }).catch(() => {
+                if (guide.isConnected) guide.textContent = 'راهنما دریافت نشد. دوباره این بخش را باز کنید.';
+            });
+        }
+    }
     if (page === 'quote' && $('#code')) {
         if (designBrand.promoDraft !== true) $('#code').closest('details').remove();
         else {
@@ -235,7 +253,8 @@ async function designReady(brand, initial) {
     }
     if (((brand.ownerPurchase || brand.pendingReceipts) && !brand.workspace?.includes('owner/manage')) || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
-    await Promise.all([refreshServices(),refreshHistory(),catalog()]);
+    await Promise.all([refreshServices(), refreshHistory(), catalog(),
+        brand.logo ? import('./storefront-brand.js?v=1').then(renderer => { brandRenderer = renderer; }) : null]);
     ready = true;
     if (initial) return designShow(initial);
     if (requested && Array.isArray(brand.workspace) && brand.workspace.includes(requested) &&
@@ -246,6 +265,7 @@ async function designReady(brand, initial) {
     if (section === 'orders' && query.get('invoice')) return openInvoice(query.get('invoice'));
     if (section === 'tickets' && document.body.hasAttribute('data-support')) return openTickets({});
     if (section === 'wallet') return designShow('wallet');
+    if (section === 'guide') return designShow('guide');
     if (section && !['home','services','buy','account','orders'].includes(section)) return designLegacy(section);
     designShow(section === 'orders' ? 'history' : section || 'home');
 }

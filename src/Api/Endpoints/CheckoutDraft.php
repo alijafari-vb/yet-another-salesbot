@@ -314,6 +314,11 @@ final class CheckoutDraft
                         self::linkedCustomer($db, $name, $channel, $customerId)));
                     return;
                 }
+                if (($_GET['view'] ?? null) === 'guide') {
+                    if (count($_GET) !== 2) Response::badRequest('Unexpected query fields');
+                    Response::ok(\Faoxima\Support\StorefrontConnectionGuide::read($connect()));
+                    return;
+                }
                 if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
                     if (count($_GET) !== 2) {
                         Response::badRequest('Unexpected query fields');

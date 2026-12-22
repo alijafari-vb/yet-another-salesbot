@@ -7,7 +7,8 @@ use Faoxima\Telegram\Runtime\SellerBotRegistry;
 $agentApi = static fn ($params, $expected = 200) =>
     $gatewayRequest('POST', ['actions' => 'agent_services'] + $params, $buyerSession, $expected)['obj'] ?? [];
 check($agentApi(['operation' => 'list'])['shop']['state'] === 'ready', 'Missing optional setup');
-$setup = ['operation' => 'activate', 'title' => 'فروشگاه آزمایشی', 'logo' => str_repeat('_', 1536),
+$expectedShopLogo = base64_encode(str_repeat("\x54\x17", 24 * 24)); // RGB565 for the browser's #5181bb fixture.
+$setup = ['operation' => 'activate', 'title' => 'فروشگاه آزمایشی', 'logo' => strtr($expectedShopLogo, '+/', '-_'),
     'proof' => hash('sha256', $sellerBotKey)];
 foreach (['title' => '<b>', 'logo' => 'short', 'proof' => 'wrong', 'owner' => 'other'] as $key => $value) {
     $agentApi([$key => $value] + $setup, 409);
@@ -59,11 +60,43 @@ $menu = array_merge(...$shopMessages[0][1]['reply_markup']['inline_keyboard']);
 $links = array_column($menu, 'web_app', 'text');
 $manage = $links['ورود به مدیریت']['url'];
 $store = $links['باز کردن فروشگاه']['url'];
+$guide = $links['راهنمای اتصال']['url'];
 check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
-    && $manage === "$store&section=transfer" && $beforeSetupBalance === $balance(),
+    && $manage === "$store&section=transfer" && $guide === "$store&section=guide" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
 
-$exchange(['manage' => $manage, 'store' => $store,
-    'owner' => substr($proof(420001, $sellerBotKey), strlen('X-Telegram-Init-Data: ')),
-    'customer' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))], 'shop-ready');
-echo "Mobile seller setup passed: three fields, named bot, shared origin, owner access and customer denial.\n";
+$helpSettings = $pdo->query('SELECT keyboardmain, categoryhelp FROM setting LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+$setHelp = $pdo->prepare('UPDATE setting SET keyboardmain=?, categoryhelp=?');
+$insertGuide = $pdo->prepare("INSERT INTO help (name_os,Media_os,type_Media_os,category,Description_os,app_title,app_link)
+    VALUES (?, '', '', ?, ?, ?, ?)");
+$title = 'اتصال آزمایشی به برنامه';
+$updatedTitle = 'راهنمای به‌روز اتصال';
+$insertGuide->execute([$title, 'اندروید', '<b>نسخهٔ جاری برنامه را باز کنید.</b><br>اشتراک را به‌روز کنید.',
+    'دریافت برنامه', 'https://guide.fixture.invalid/client']);
+$guideId = (int) $pdo->lastInsertId();
+$insertGuide->execute(['راهنمای بدون پیوند', 'اندروید', 'پیوند خارج از روش مجاز پنهان می‌شود.', 'پیوند نامعتبر', 'file:///guide']);
+$invalidGuide = (int) $pdo->lastInsertId();
+$primaryTopic = static function (string $expected) use ($makeUpdate, $edgeUpdate, $guideId, $last): void {
+    $callback = $makeUpdate(420001, 'ys:fixture');
+    $callback['callback_query']['data'] = 'helpos_' . $guideId;
+    $edgeUpdate($callback);
+    check(str_contains($last()['text'], $expected), 'Main bot must read the same central guide');
+};
+try {
+    $setHelp->execute(['{"keyboard":[[{"text":"text_help"}]]}', '1']);
+    $primaryTopic('نسخهٔ جاری برنامه را باز کنید.');
+    $exchange(['manage' => $manage, 'store' => $store, 'guide' => $guide, 'guideTitle' => $title,
+        'welcome' => strtok($shopMessages[1][1]['text'], "\n"),
+        'owner' => substr($proof(420001, $sellerBotKey), strlen('X-Telegram-Init-Data: ')),
+        'customer' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))], 'guide-opened');
+    $pdo->prepare('UPDATE help SET name_os=?, Description_os=? WHERE id=?')
+        ->execute([$updatedTitle, 'راهنمای تازهٔ پنل اصلی رسید.', $guideId]);
+    $primaryTopic('راهنمای تازهٔ پنل اصلی رسید.');
+    $exchange(['guideTitle' => $updatedTitle], 'guide-updated');
+    $setHelp->execute(['{"keyboard":[]}', '1']);
+    $exchange([], 'shop-ready');
+} finally {
+    $setHelp->execute([$helpSettings['keyboardmain'], $helpSettings['categoryhelp']]);
+    $pdo->prepare('DELETE FROM help WHERE id IN (?, ?)')->execute([$guideId, $invalidGuide]);
+}
+echo "Mobile seller setup and guide passed: three fields, shared brand and welcome, central topic edits, disabled state, and RTL.\n";

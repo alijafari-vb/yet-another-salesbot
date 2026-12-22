@@ -62,6 +62,14 @@ async function card(proof, action, body, expected = 200, config = cards) {
 }
 
 if (invoice === null) {
+    const guide = proof => worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&view=guide', {
+        headers: { 'X-Telegram-Init-Data': proof },
+    }), env);
+    const guideResponse = await guide(customer);
+    assert.equal(guideResponse.status, 200);
+    assert.equal(guideResponse.headers.get('cache-control'), 'no-store');
+    assert.deepEqual((await guideResponse.json()).obj, { enabled: true, items: [] });
+    assert.equal((await guide(wrongBot)).status, 401);
     const brand = await call(owner, undefined, 200, cards);
     assert.equal(brand.gatewaySupport, false);
     assert.equal(brand.gatewayCards, true);
