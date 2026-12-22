@@ -84,6 +84,10 @@ if ($method === '' && preg_match('~\A/bot124:[a-f0-9]+/(sendMessage|answerCallba
     $method = 'seller:' . strtolower($parts[1]);
     $payload = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
 }
+if (is_file(__DIR__ . '/offline')) {
+    http_response_code(503);
+    exit;
+}
 if ($method === 'sendmessage' && is_file(__DIR__ . '/fail-next-send')) {
     unlink(__DIR__ . '/fail-next-send');
     http_response_code(500);

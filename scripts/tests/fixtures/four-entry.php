@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use Faoxima\Admin\Agents\AgentRequests;
 use Faoxima\Api\Runtime\StorefrontAccounts;
+use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\CustomerWallet;
+use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Telegram\Gateway\AgentNotices;
 
 // Included only by the disposable primary checkout fixture. The Telegram relay is local.
@@ -68,7 +71,50 @@ $exchange = static function (array $data, string $expected) use ($pipes): void {
     check(trim((string) fgets($pipes[1])) === $expected, "Web/PWA failed at $expected");
 };
 try {
-    $exchange(['ports' => $ports, 'password' => $pass], 'ready');
+    touch("$lab/telegram/offline");
+    $relayCheck = curl_init($relay . '/?method=getMe');
+    curl_setopt($relayCheck, CURLOPT_RETURNTRANSFER, true);
+    check(curl_exec($relayCheck) !== false && curl_getinfo($relayCheck, CURLINFO_RESPONSE_CODE) === 503,
+        'Fixture Telegram relay must be unavailable during wallet checkout');
+    $topUp = static fn () => Store::tx($pdo, fn () => CustomerWallet::verifiedTopUp($pdo, 21, $customer, 'wallet-fixture', 140000));
+    check($topUp() === 'recorded' && $topUp() === 'replayed', 'Synthetic wallet funding replay failed');
+    $checkoutWallet = static fn () => CustomerWallet::balance($pdo, 21, $customer);
+    fwrite($pipes[0], json_encode(['ports' => $ports, 'password' => $pass], JSON_THROW_ON_ERROR) . PHP_EOL);
+    $purchase = null;
+    foreach ([89000, 45000] as $amount) {
+        $reference = trim((string) fgets($pipes[1]));
+        check(preg_match('/\A[a-f0-9]{32}\z/', $reference) === 1, 'Expected wallet invoice from browser');
+        $invoiceRow = CheckoutInvoices::find($pdo, 21, $customer, $reference);
+        $previousBalance = $purchase === null ? 140000 : 51000;
+        check($invoiceRow['state'] === 'awaiting_payment' && (int) $invoiceRow['final_price'] === $amount
+            && $checkoutWallet() === $previousBalance, 'Opening confirmation must leave the wallet and invoice intact');
+        $request($mini, 404, ['payFromWallet' => $reference], [$proof($id)]);
+        $exchange([], 'paid');
+        check($checkoutWallet() === $previousBalance - $amount, 'Wrong wallet balance after confirmation');
+        check((int) $scalar("SELECT COUNT(*) FROM checkout_seller_payment WHERE payment_id='wallet/$reference' AND amount_toman=$amount") === 1,
+            'Wallet must record one payment using the stored invoice price');
+        cli('scripts/checkout-delivery.php', '21', $reference);
+        [$deliveryCode, $delivery] = cli('scripts/checkout-delivery.php', '21', $reference);
+        check($deliveryCode === 0 && (json_decode($delivery, true)['status'] ?? null) === 'delivered', 'Rebecca wallet delivery failed');
+        if ($purchase === null) {
+            $purchase = $reference;
+            $beforeRenewal = json_decode(file_get_contents($statePath), true)['alpha']['accounts'][$purchase];
+        }
+        fwrite($pipes[0], "{}\n");
+    }
+    $panelState = json_decode(file_get_contents($statePath), true)['alpha'];
+    $afterRenewal = $panelState['accounts'][$purchase];
+    check($panelState['creates'] === 1 && $panelState['renewals'] === 1
+        && $afterRenewal['id'] === $beforeRenewal['id'] && $afterRenewal['used_traffic'] === $beforeRenewal['used_traffic']
+        && $afterRenewal['expire'] - $beforeRenewal['expire'] === 30 * 86400,
+        'Wallet renewal must extend the same Rebecca service exactly once');
+    check((int) $scalar("SELECT COUNT(*) FROM checkout_customer_wallet_entry WHERE tenant_id=21 AND kind='topup'") === 1
+        && (int) $scalar("SELECT COUNT(*) FROM checkout_customer_wallet_entry WHERE tenant_id=21 AND kind='purchase'") === 2
+        && (int) $scalar('SELECT SUM(delta_toman) FROM checkout_customer_wallet_entry WHERE tenant_id=21') === $checkoutWallet(),
+        'Wallet receipts, debits and stored balance must reconcile');
+    check(trim((string) fgets($pipes[1])) === 'ready', 'Web/PWA failed at agent form');
+    unlink("$lab/telegram/offline");
+    echo "Web and installed PWA wallet purchase, Rebecca renewal and ledger reconciliation passed with Telegram unavailable.\n";
     $clients = [];
     $multi = curl_multi_init();
     $parallelGateway = static function (CurlHandle $client, string $path) use (&$clients, $multi, $listeners): void {
@@ -129,7 +175,38 @@ try {
         && (int) $scalar("SELECT COUNT(*) FROM wallet_ledger WHERE ref_table='Requestagent' AND ref_id='$decision' AND direction='debit' AND amount=50000") === 1,
         'Expected one request, accepted role and single debit');
     echo "Same account across native bot, Mini App gateway, web and installed PWA passed.\n";
+
+    $bot('/shop');
+    $bot($button($last(), 'q'));
+    $bot($button($last(), 'p'));
+    $botInvoice = $invoice($last());
+    $miniProof = [$proof($id)];
+    $miniPay = ['payFromWallet' => $botInvoice];
+    $request($mini, 400, $miniPay + ['amountToman' => 1], $miniProof);
+    $request($mini, 404, $miniPay, [$proof($id + 1)]);
+    check($request($mini, 409, $miniPay, $miniProof)['obj']['reason'] === 'insufficient', 'Unfunded wallet payment accepted');
+    Store::tx($pdo, fn () => CustomerWallet::verifiedTopUp($pdo, 21, (string) $id, 'mini-wallet-fixture', 89000));
+    check($request("$mini&invoiceId=$botInvoice", 200, null, $miniProof)['obj']['walletToman'] === 89000,
+        'Mini App must show its own balance alongside the native invoice');
+    $peer = 'stage-peer';
+    $packet = json_encode(['version'=>1, 'time'=>time(), 'nonce'=>'12345678-0000-4000-8000-0123456789ab',
+        'kind'=>'checkout', 'channel'=>'primary', 'data'=>['method'=>'POST', 'selector'=>[],
+            'proof'=>substr($miniProof[0], strlen('X-Telegram-Init-Data: ')), 'body'=>$miniPay]], JSON_THROW_ON_ERROR);
+    $mac = hash_hmac('sha256', "yasb-gateway-v1\ncore\n$peer\n$packet", $gatewayKey);
+    check($request('/api/checkout-gateway.php', 200, compact('peer', 'packet', 'mac'))['obj']['status'] === 'paid'
+        && $request($mini, 200, $miniPay, $miniProof)['obj']['status'] === 'replayed'
+        && CustomerWallet::balance($pdo, 21, (string) $id) === 0 && $checkoutWallet() === 6000,
+        'Mini App confirmation must debit the native invoice once from the same customer wallet');
+    cli('scripts/checkout-delivery.php', '21', $botInvoice);
+    [$deliveryCode] = cli('scripts/checkout-delivery.php', '21', $botInvoice);
+    check($deliveryCode === 0, 'Mini App wallet delivery failed');
+    $delivered = $request("$mini&invoiceId=$botInvoice", 200, null, $miniProof)['obj'];
+    $bot('ys:o:' . $botInvoice);
+    check($delivered['status'] === 'delivered' && !empty($delivered['subscriptionUrl'])
+        && str_contains($last()['text'], $delivered['subscriptionUrl']), 'Native and Mini App delivery links diverged');
+    echo "Mini App paid the native invoice once and recovered the same Rebecca link.\n";
 } finally {
+    if (is_file("$lab/telegram/offline")) unlink("$lab/telegram/offline");
     fclose($pipes[0]);
     fclose($pipes[1]);
     if (empty($finished)) proc_terminate($process, 9);

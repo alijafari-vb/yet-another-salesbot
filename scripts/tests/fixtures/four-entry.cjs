@@ -78,6 +78,53 @@ async function run() {
             await expect.poll(() => pwa(() => document.querySelector('main [data-go^="openReq:"]')?.dataset.go), {timeout:15000}).toBe(order);
             await pwa(() => document.querySelector('main [data-go^="openReq:"]').click());
             await expect.poll(() => pwa(() => !!document.querySelector('[data-go=gateway]'))).toBe(true);
+            await page.click('main [data-go="' + order + '"]');
+            const walletPay = async (invoice, confirm) => {
+                console.log(invoice);
+                await read();
+                await confirm();
+                await waitFor(() => document.body.innerText.includes('در انتظار تحویل'));
+                console.log('paid');
+                await read();
+                await visit(manifest + '&ui=design&section=orders&invoice=' + invoice);
+                await waitFor(() => document.body.innerText.includes('سفارش تکمیل شد'));
+            };
+            await waitFor(() => !!document.querySelector('[data-go=pay3]'));
+            await both(() => document.querySelector('[data-go=pay3]').click());
+            await waitFor(() => document.querySelector('dialog[open]')?.innerText.includes('مانده پس از پرداخت'));
+            const purchase = order.split(':')[1];
+            const endpoint = origin + '/api/storefront.php?channel=primary';
+            const missingView = await page.evaluate(async invoice => (await fetch('/api/storefront.php?channel=primary', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({payFromWallet:invoice}),
+            })).status, purchase);
+            expect(missingView).toBe(403);
+            await page.route(endpoint, async route => {
+                expect(route.request().postDataJSON()).toEqual({payFromWallet:purchase});
+                expect((await route.fetch()).ok()).toBe(true);
+                await route.abort();
+            }, {times:1});
+            await walletPay(purchase, async () => {
+                await both(() => document.querySelector('[data-go^="spend3:"]').click());
+                await expect(page.locator('dialog[open]')).toContainText('پیگیری پرداخت');
+                await page.click('dialog[open] [data-go="' + order + '"]');
+            });
+
+            await visit(manifest + '&ui=design');
+            await expect.poll(() => pwa(() => !!document.querySelector('[data-go=renewFirst]'))).toBe(true);
+            await pwa(() => document.querySelector('[data-go=renewFirst]').click());
+            await expect.poll(() => pwa(() => !!document.querySelector('[data-go=toQuote]'))).toBe(true);
+            await pwa(() => document.querySelector('[data-go=toQuote]').click());
+            await expect.poll(() => pwa(() => !!document.querySelector('[data-go=methods3]'))).toBe(true);
+            await pwa(() => document.querySelector('[data-go=methods3]').click());
+            await expect.poll(() => pwa(() => !!document.querySelector('[data-go=pay3]'))).toBe(true);
+            await pwa(() => document.querySelector('[data-go=pay3]').click());
+            const renewal = await pwa(() => document.querySelector('[data-go^="spend3:"]').dataset.go.split(':')[1]);
+            await page.goto(manifest + '&ui=design&section=orders&invoice=' + renewal);
+            await walletPay(renewal, async () => {
+                await pwa(() => document.querySelector('[data-go^="spend3:"]').click());
+                await expect.poll(() => pwa(() => document.body.innerText.includes('در انتظار تحویل'))).toBe(true);
+                await page.reload();
+            });
             await visit(manifest);
             await waitFor(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
                 && !document.querySelector('#seller-content[aria-busy=true]'));

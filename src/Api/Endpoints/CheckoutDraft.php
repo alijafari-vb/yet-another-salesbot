@@ -22,6 +22,7 @@ use Faoxima\Orders\Checkout\OwnerQuote;
 use Faoxima\Orders\Checkout\SubscriptionTransfer;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\CheckoutRenewals;
+use Faoxima\Orders\Checkout\CustomerWallet;
 use Faoxima\Orders\Checkout\SellerCampaigns;
 use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Orders\Checkout\SellerCredit;
@@ -322,7 +323,7 @@ final class CheckoutDraft
                     }
                     if ($_GET['view'] === 'brand' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3'
                         && ($channel['customerWallet'] ?? false) === true) {
-                        $result['walletToman'] = \Faoxima\Orders\Checkout\CustomerWallet::balance($connect(), $sellerId, $customerId);
+                        $result['walletToman'] = CustomerWallet::balance($connect(), $sellerId, $customerId);
                     }
                     if ($_GET['view'] === 'brand' && $webCustomer === null
                         && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId) {
@@ -406,7 +407,8 @@ final class CheckoutDraft
                         self::sendQr($link);
                         return;
                     }
-                    self::sendInvoice($pdo, $invoice, $channel, $link, $renewal['summary'] ?? null);
+                    $walletCustomer = $owner === $customerId && self::walletEnabled($name, $channel) ? $customerId : null;
+                    self::sendInvoice($pdo, $invoice, $channel, $link, $renewal['summary'] ?? null, $walletCustomer);
                     return;
                 }
                 $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
@@ -426,6 +428,24 @@ final class CheckoutDraft
                     Response::badRequest('Unexpected query fields');
                 }
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('payFromWallet', $payload)) {
+                    if (!self::walletEnabled($name, $channel)) Response::notFound();
+                    if ($webCustomer !== null && !isset($_SERVER['HTTP_X_STORE_VIEW'])) Response::forbidden();
+                    $invoice = $payload['payFromWallet'];
+                    if (count($payload) !== 1 || !is_string($invoice) || !preg_match('/\A[a-f0-9]{32}\z/', $invoice)) {
+                        Response::badRequest('An invoice ID is required');
+                    }
+                    $db = $connect();
+                    // A linked customer's invoice can be read, but its wallet cannot be debited through this session.
+                    $result = CustomerWallet::pay($db, $sellerId, $customerId, $invoice);
+                    if ($result === 'not_found') Response::notFound();
+                    if (!in_array($result, ['paid', 'replayed'], true)) {
+                        Response::fail(409, 'Wallet payment unavailable', ['reason' => $result]);
+                    }
+                    Response::ok(['invoiceId' => $invoice, 'status' => $result,
+                        'walletToman' => CustomerWallet::balance($db, $sellerId, $customerId)]);
+                    return;
+                }
                 if (array_key_exists('planAction', $payload)) {
                     header('Cache-Control: private, no-store');
                     if ($webCustomer !== null || !CheckoutChannels::directSupport($templates)
@@ -626,12 +646,26 @@ final class CheckoutDraft
         Response::ok(['matrix' => trim($writer->write(new \Endroid\QrCode\QrCode($link))->getString())]);
     }
 
-    private static function sendInvoice(\PDO $db, ?array $invoice, array $channel, ?string $link = null, ?array $renewal = null): void
+    private static function walletEnabled(string $name, array $channel): bool
+    {
+        return $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)
+            && empty($channel['manualCardOnly']) && ($channel['customerWallet'] ?? false) === true;
+    }
+
+    private static function sendInvoice(PDO $db, ?array $invoice, array $channel, ?string $link = null,
+        ?array $renewal = null, ?string $walletCustomer = null): void
     {
         if ($invoice === null) {
             Response::notFound();
         }
         $body = self::invoiceSummary($invoice, time());
+        if ($walletCustomer !== null && $body['status'] === 'awaiting_payment' && $body['finalPrice'] > 0) {
+            $seller = $channel['sellerId'];
+            $policy = StorePolicy::effective($db, $seller, false);
+            if ($policy['wallet'] && $policy['spend'] && SellerTransfer::status($db, $seller, $invoice['invoice_id']) === null) {
+                $body['walletToman'] = CustomerWallet::balance($db, $seller, $walletCustomer);
+            }
+        }
         if ($body['status'] === 'expired' && CheckoutChannels::directSupport($channel)
             && \Faoxima\Orders\Checkout\TransferDestination::forInvoice($db, $channel['sellerId'], $invoice['invoice_id'])) {
             $receipt = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);

@@ -11,7 +11,9 @@ const planName = () => offers[plan]?.label || '';
 const plans = () => offers.map(o => [o.dataLimitBytes / 1073741824, o.durationDays, o.finalPrice]);
 const showPlans = () => offers.map((_,i) => i);
 const price = () => offers[plan]?.finalPrice;
-const flag = key => (key === 'web' && designBrand.webSales !== false) || (key === 'card' && memo3().bank);
+const flag = key => (key === 'web' && designBrand.webSales !== false) || (key === 'card' && memo3().bank)
+    || (['wallet','spend'].includes(key) && Number.isSafeInteger(designInvoice?.walletToman))
+    || (key === 'online' && designInvoice?.paymentMethod !== 'manual_card' && !!designInvoice?.paymentInstructions);
 const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
 const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
 const url3 = s => s.url || '';
@@ -147,7 +149,7 @@ function designContent() {
             }
             return flow3();
         case 'methods':
-            if (designInvoice.paymentMethod !== 'manual_card' && designInvoice.paymentInstructions) {
+            if (designInvoice.paymentMethod !== 'manual_card' && designInvoice.paymentInstructions && !flag('spend')) {
                 return split(orderBox(memo3().cart),stack(section('روش پرداخت'),list(row('Globe','واریز بانکی','','gateway'))));
             }
             return flow3();
@@ -259,6 +261,7 @@ async function openInvoice(id, cart) {
     if (item.status === 'delivered') await refreshServices();
     const d = memo3();
     designInvoice = item;
+    if (Number.isSafeInteger(item.walletToman)) me().balance = item.walletToman;
     d.active = receipt(item,cart);
     d.last = d.active;
     d.cart = d.active.q;
@@ -397,6 +400,29 @@ async function act(button) {
         case 'planGroup': case 'filter': f = n; return designShow(page);
         case 'toQuote': return quote();
         case 'methods3': return issue();
+        case 'pay3': {
+            const { invoiceId, finalPrice, walletToman } = designInvoice;
+            if (!Number.isSafeInteger(walletToman) || walletToman < finalPrice) return openInvoice(invoiceId,d.cart);
+            return modal('پرداخت از کیف پول',line('فروشگاه',store())+line('مبلغ',money(finalPrice))+
+                line('مانده پس از پرداخت',money(walletToman-finalPrice))+
+                note('اگر قبلاً واریز کرده‌اید، دوباره پرداخت نکنید.','gold')+b('تأیید پرداخت','spend3:'+invoiceId,'Check'));
+        }
+        case 'spend3': {
+            if (arg !== designInvoice?.invoiceId || !$('#dialog').open) return;
+            try {
+                const payment = await designRequest({}, {payFromWallet:arg});
+                me().balance = payment.walletToman;
+                return await openInvoice(arg,d.cart);
+            } catch (error) {
+                if (error.status === 401) throw error;
+                if (error.status === 409) {
+                    await openInvoice(arg,d.cart);
+                    return flash('وضعیت سفارش به‌روز شد. روش پرداخت را دوباره بررسی کنید.');
+                }
+                return modal('پیگیری پرداخت',note('وضعیت سفارش را پیش از پرداخت دوباره بررسی کنید.','gold')+
+                    b('استعلام دوباره','openReq:'+arg,'RefreshCw'));
+            }
+        }
         case 'gateway': return designShow('gateway');
         case 'card3': case 'card':
             if (d.bank && d.active.state === 'fresh' && designInvoice.expiresAt > Date.now()/1000) return designShow('card');
