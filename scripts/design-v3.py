@@ -31,7 +31,7 @@ emit(root / 'app/design-preview.html', preview)
 # Vendor only the style sheet, icons, presentation functions and allowed customer
 # views. Never run the prototype's simulated ledger, events or role switcher here.
 import hashlib
-assert hashlib.sha256(src.encode()).hexdigest() == '83f31bf7821c42414dd8c7b7dc458f336cfdc19eb07ca2e6543f4c8dd57d8d70', 'Review template boundaries before refreshing Design v3'
+assert hashlib.sha256(src.encode()).hexdigest() == '67b090e15b96a8ee027ed423eefc553d015210ab6bf6263f1c9b8f8d8282e0af', 'Review template boundaries before refreshing Design v3'
 lines = src.splitlines()
 def part(start, end=None):
     return '\n'.join(lines[start-1:end or start]) + '\n'

@@ -75,3 +75,4 @@ report-access-recheck	7092a27d4db7b4486b36650b45312df504fe4f95	GitHub CI	https:/
 agent-shop-mobile	203eb5ac1d3d0f28b3e57adce1fabfcba713d095	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51087454823/job/157748510101
 firstSaleTwoStores	bd4eeb7546295b6a181dd5a08ed40006c269b603	Chromium and PHP isolated, two seller accounts	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51165910039
 storefrontBotRename	2f34a6763889a6117d35faf813d962dc4c9e8e41	Chromium and PHP isolated, two installed PWAs	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51184875054
+sellerBrandGuide	f58a14dd7c0e9a0a9389e79da456886cc56249be	Chromium and PHP isolated, seller logo and central guide	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51189400779/job/158104409402
