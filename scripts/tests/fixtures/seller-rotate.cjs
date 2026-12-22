@@ -15,6 +15,15 @@ async function run() {
         await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
         await expect(credit).toContainText('پیش‌پرداخت');
         if (process.env.YASB_MINI_CREDIT_SCREEN) await credit.screenshot({path:process.env.YASB_MINI_CREDIT_SCREEN});
+        await credit.locator('[data-intent=wcNew]').click();
+        await credit.locator('[name=wAmount]').fill('۲۵۰۰۰');
+        await credit.locator('[data-slot=n30]').click();
+        await credit.locator('[data-intent=wcCreate]').click();
+        await credit.locator('[data-confirm]').click();
+        await expect(credit).toContainText('در انتظار تأیید وصول بانکی');
+        await expect(credit.locator('[aria-label="پیگیری شارژ"]')).toContainText('مرکز آزمایشی');
+        await credit.locator('[data-intent=back]').click();
+        await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
         await credit.locator('[data-intent=back]').click();
         await page.locator('[data-policy]').click({timeout:5000});
         const policy = page.locator('#workspace3');

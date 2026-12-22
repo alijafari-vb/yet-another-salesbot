@@ -72,4 +72,5 @@ js = js.replace("fa(s.gb)+' <span>", "fa(Math.round(s.gb*10)/10)+' <span>")
 upload = js.split("card('<h2>ارسال رسید")[1].splitlines()[0]
 js += "function correction3(){return stack(note('دوباره واریز نکن. فقط رسید واریز قبلی را بفرست.','gold'),card('<h2>ارسال رسید" + upload.strip() + "}\n"
 js = js.replace("+link('استفاده از رسید نمونه','samplePhoto','ReceiptText')",'')
+js = js.replace("flag('deposit')&&flag('wallet')?b('شارژ'", "flag('deposit')?b('شارژ'")
 emit(asset / 'design-views.js', js)

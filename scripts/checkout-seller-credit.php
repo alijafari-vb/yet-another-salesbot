@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\BankFunding;
 use Faoxima\Orders\Checkout\CheckoutRefunds;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerMembership;
@@ -19,13 +20,17 @@ $action = $argv[1] ?? '';
 $channel = $argv[2] ?? '';
 $amountIndex = match ($action) {
     'configure' => 3,
-    'refund', 'refund-wallet' => 6,
+    'refund', 'refund-wallet', 'verify-funding' => 6,
     default => 4,
 };
 $amount = filter_var($argv[$amountIndex] ?? '', FILTER_VALIDATE_INT);
 $state = $argv[4] ?? '';
 if (!match ($action) {
     'configure' => $argc === 5 && $amount !== false && $amount >= 0 && in_array($state, ['active', 'suspended'], true),
+    'verify-funding' => $argc === 7 && $amount !== false && $amount > 0
+        && preg_match('/\A[a-f0-9]{32}\z/', $argv[3])
+        && preg_match('/\Abank:[a-z0-9][a-z0-9._-]{0,108}\z/', $argv[4])
+        && preg_match('/\A[a-z0-9][a-z0-9._-]{0,63}\z/', $argv[5]),
     'deposit' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\Aagency:[a-z0-9][a-z0-9._-]{0,119}\z/', $argv[3]),
     'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
     'refund', 'refund-wallet' => $argc === 7 && (($action === 'refund-wallet') === str_starts_with($argv[4], 'wallet/')) && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
@@ -42,6 +47,7 @@ if (!match ($action) {
     default => false,
 }) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
+        . "       php scripts/checkout-seller-credit.php verify-funding <primary-channel> <funding-id> <bank:receipt> <destination-id> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php deposit <channel> <agency:verified-receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
@@ -69,6 +75,18 @@ try {
     require dirname(__DIR__) . '/config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
+    }
+
+    if ($action === 'verify-funding') {
+        $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
+        if ($channel !== $primary) throw new SellerCreditConflict('not_the_primary_channel');
+        try {
+            $result = BankFunding::verify($pdo,$seller,$argv[3],$argv[4],$argv[5],$amount,time());
+            echo json_encode(['status'=>$result,'fundingId'=>$argv[3]],JSON_THROW_ON_ERROR) . PHP_EOL;
+            exit;
+        } catch (DomainException) {
+            throw new SellerCreditConflict('funding_receipt_conflict');
+        }
     }
 
     if ($action === 'bind-membership') {

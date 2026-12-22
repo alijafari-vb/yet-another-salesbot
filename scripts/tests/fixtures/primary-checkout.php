@@ -169,6 +169,10 @@ PHP);
     putenv('FAOXIMA_STOREFRONT_WEB_ORIGIN=https://store-fixture.invalid');
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
+        $bankSigningKey = bin2hex(random_bytes(32));
+        $channels['primary']['paymentSigningKey'] = $bankSigningKey;
+        putenv('FAOXIMA_BANK_FUNDING=' . json_encode(['channel'=>'primary','destinationId'=>'centre-test',
+            'card'=>'4111111111111111','holder'=>'مرکز آزمایشی','maxToman'=>1_000_000], JSON_THROW_ON_ERROR));
         $gatewayPeers['stage-peer']['sellerSupport'] = true;
         $gatewayPeers['stage-peer']['sellerPlans'] = true;
         $gatewayPeers['cards-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller'], 'sellerCards' => true, 'telegramUpdates' => true];
@@ -363,6 +367,7 @@ PHP);
     if ($fourEntry) {
         require __DIR__ . '/four-entry.php';
         require __DIR__ . '/agent-services.php';
+        require __DIR__ . '/bank-funding-agency.php';
         return;
     }
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];

@@ -76,10 +76,23 @@ try {
     curl_setopt($relayCheck, CURLOPT_RETURNTRANSFER, true);
     check(curl_exec($relayCheck) !== false && curl_getinfo($relayCheck, CURLINFO_RESPONSE_CODE) === 503,
         'Fixture Telegram relay must be unavailable during wallet checkout');
-    $topUp = static fn () => Store::tx($pdo, fn () => CustomerWallet::verifiedTopUp($pdo, 21, $customer, 'wallet-fixture', 140000));
-    check($topUp() === 'recorded' && $topUp() === 'replayed', 'Synthetic wallet funding replay failed');
+    $bankEvent = static function (array $body, int $status) use ($request,$mini,$bankSigningKey): array {
+        $json = json_encode($body,JSON_THROW_ON_ERROR);
+        $signature = hash_hmac('sha256',"yasb.checkout.payment.v1\nprimary\n".$json,hex2bin($bankSigningKey));
+        return $request("$mini&event=payment",$status,$body,['X-Checkout-Payment-Signature: '.$signature])['obj'] ?? [];
+    };
     $checkoutWallet = static fn () => CustomerWallet::balance($pdo, 21, $customer);
     fwrite($pipes[0], json_encode(['ports' => $ports, 'password' => $pass], JSON_THROW_ON_ERROR) . PHP_EOL);
+    $firstFunding = trim((string) fgets($pipes[1]));
+    check(preg_match('/\Afunding:([a-f0-9]{32})\z/',$firstFunding,$fund) === 1,'Expected bank funding from browser');
+    $receipt = ['fundingId'=>$fund[1],'amountToman'=>140000,'destinationId'=>'centre-test','paymentId'=>'bank:primary-fixture'];
+    $request("$mini&event=payment",401,$receipt);
+    $bankEvent(['amountToman'=>140001]+$receipt,409);
+    $bankEvent(['destinationId'=>'foreign']+$receipt,409);
+    check($checkoutWallet() === 0,'Unverified receipt changed wallet');
+    check($bankEvent($receipt,200)['status'] === 'recorded' && $bankEvent($receipt,200)['status'] === 'replayed'
+        && $checkoutWallet() === 140000,'Central bank funding must credit the original customer once');
+    fwrite($pipes[0], "{}\n");
     $purchase = null;
     foreach ([89000, 45000] as $amount) {
         $reference = trim((string) fgets($pipes[1]));
@@ -89,6 +102,7 @@ try {
         check($invoiceRow['state'] === 'awaiting_payment' && (int) $invoiceRow['final_price'] === $amount
             && $checkoutWallet() === $previousBalance, 'Opening confirmation must leave the wallet and invoice intact');
         $request($mini, 404, ['payFromWallet' => $reference], [$proof($id)]);
+        $bankEvent(['invoiceId'=>$reference,'paymentId'=>'bank:primary-fixture','amountToman'=>$amount],409);
         $exchange([], 'paid');
         check($checkoutWallet() === $previousBalance - $amount, 'Wrong wallet balance after confirmation');
         check((int) $scalar("SELECT COUNT(*) FROM checkout_seller_payment WHERE payment_id='wallet/$reference' AND amount_toman=$amount") === 1,

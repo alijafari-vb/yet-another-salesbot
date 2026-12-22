@@ -72,7 +72,24 @@ async function run() {
             }, data);
             await waitFor(() => !!document.querySelector('.seller-nav [data-section=account]:enabled')?.offsetWidth
                 && !document.querySelector('#seller-content[aria-busy=true]') && !document.querySelector('[data-login]'));
-            // Reuse the linked account in both authenticated Design surfaces.
+            // Open and confirm the real funding intent before purchasing from the wallet.
+            await visit(manifest + '&ui=design');
+            await page.locator('main [data-go=charge]').click();
+            const funding = page.locator('#workspace3');
+            await funding.locator('[name=sum]').fill('۱۴۰۰۰۰');
+            await funding.locator('[data-intent=toCharge3]').click();
+            const submitted = page.waitForResponse(response => response.url().endsWith('/api/storefront.php?channel=primary')
+                && response.request().postDataJSON()?.phase === 'commit' && response.status() === 200);
+            await funding.locator('[data-confirm]').click();
+            const request = (await (await submitted).json()).obj.funding;
+            expect(request.status).toBe('pending');
+            await expect(funding).toContainText('در انتظار تأیید وصول بانکی');
+            await pwa(() => document.querySelector('main [data-go=charge]').click());
+            await expect.poll(() => pwa(() => document.querySelector('[aria-label="پیگیری شارژ"]')?.textContent.includes('شناسهٔ پیگیری'))).toBe(true);
+            console.log('funding:' + request.id);
+            await read();
+            await funding.getByRole('button',{name:'استعلام دوباره'}).click();
+            await expect(funding).toContainText('وصول تأیید شد');
             await visit(manifest + '&ui=design');
             await waitFor(() => !!document.querySelector('main [data-go=buy]'));
             await both(() => document.querySelector('main [data-go=buy]').click());

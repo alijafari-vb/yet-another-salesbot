@@ -272,6 +272,8 @@ jobs:
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_credit CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           php scripts/tests/checkout-seller-credit.php
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_bank_funding CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_bank_funding;charset=utf8mb4' php scripts/tests/bank-funding.php
       - name: Verify the read-only assistant for two sellers and their customers
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_read_only_assistant;charset=utf8mb4
