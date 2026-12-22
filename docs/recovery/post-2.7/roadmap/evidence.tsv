@@ -63,3 +63,10 @@ subscriptionTransfer	7499034b0a302652b2d2f3ed4eecfb4cbaa307c0	fixture	https://gi
 agentServices	3e71bcc0ee859a766c7c939c7ccbc59fb507a559	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/3e71bcc0ee859a766c7c939c7ccbc59fb507a559/docs/recovery/evidence/agent-services/README.md
 agentPlans	b3ac60d4d7816b688f0475770d16141a0eb70362	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/b3ac60d4d7816b688f0475770d16141a0eb70362/docs/recovery/evidence/agent-plans/README.md
 cardPolicy	b44aa26905c6c27b99444b455a99c00061752a74	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/b44aa26905c6c27b99444b455a99c00061752a74/docs/recovery/evidence/payment-policy/README.md
+fourEntry	7826b92ca1afc9c025da72398dddfeb549f33d3a	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/main-agent/README.md
+ownerBank	e5c67f53d48af3308129cbd5e2ca89839d29c9ca	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-v32/README.md
+policy32	07cbea3cde4ba118d45829c6751cdfddd1136942	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/store-policy-v32/README.md
+wallet32	4f39bfe76b4c33cc5d8b8ab7625fd2681a4fa770	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/weekly-funding-and-wallet.txt
+fund32	f863f97553c4f0ebbfe834d03d6bb030b6075d8a	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-v32.txt
+late32	ad38309f5719573da0619651bd36df19a5fafa7e	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-late-v32.md
+readback32	b7b3b25b91405edc796874caa8d104d54e6d5bea	isolated	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7948807923

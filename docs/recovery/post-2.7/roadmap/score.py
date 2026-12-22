@@ -275,8 +275,17 @@ def main():
     table = "id\tweight_bp\tearned_bp\n" + "".join(
         f"{c['id']}\t{weights[c['id']]}\t{weights[c['id']] if c['state']=='PASS' else 0}\n"
         for c in data[1])
+    import execution
+    rows, checks, evidence = data
+    proof = {item["key"]: item for item in evidence}
+    groups = list(releases(checks, proof, read("versions", "id title includes gate status proof")))
+    plan = list(packages(groups, proof, read("batches", "id title stages gate status proof")))
+    lead, board = execution.dashboard(groups, checks, weights, proof,
+        read("steps", "id step state proof task"), plan, {r["id"]:r["needs"] for r in rows})
+    report = report.replace("# پیشرفت وزنی کل YASB", "# پیشرفت وزنی کل YASB\n\n" + lead, 1)
     print(summary)
-    for name, result in (("REPORT.md",report), ("weights.tsv",table)):
+    print(lead)
+    for name, result in (("REPORT.md",report), ("weights.tsv",table), ("EXECUTION.md",board)):
         path = ROOT/name
         if args.check:
             require(path.read_text(encoding="utf-8")==result, "stale " + name)

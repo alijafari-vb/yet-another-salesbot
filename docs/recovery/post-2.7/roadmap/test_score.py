@@ -149,3 +149,62 @@ class RoadmapTests(unittest.TestCase):
             after = score.render(*self.data, self.weights)
         self.assertNotEqual(before[2], after[2])
         self.assertEqual(before[1], after[1])
+
+
+class ExecutionTests(unittest.TestCase):
+    def setUp(self):
+        import execution
+        self.measure = execution.measure
+        self.checks = [dict(id="X", state="OPEN")]
+        self.steps = [dict(id="X", step="1", task="check delivery", state="DONE", proof="run"),
+                      dict(id="X", step="2", task="test recovery", state="TODO", proof="-")]
+
+    def value(self):
+        return self.measure(self.checks, {"X": 90}, {"run": True}, self.steps)[0]["X"]
+
+    def test_partial_and_reserved_share(self):
+        self.assertEqual(self.value(), 30)
+        self.steps[1].update(state="DONE", proof="run")
+        self.assertEqual(self.value(), 60)
+        self.checks[0]["state"] = "PASS"
+        self.assertEqual(self.value(), 90)
+
+    def test_regression_and_missing_plan(self):
+        self.checks[0]["state"] = "FAIL"
+        self.assertEqual(self.value(), 0)
+        self.steps.clear()
+        self.checks[0]["state"] = "OPEN"
+        self.assertEqual(self.value(), 0)
+        self.checks[0]["state"] = "PASS"
+        self.assertEqual(self.value(), 90)
+
+    def test_no_unsupported_or_repeated_step(self):
+        for field, value in (("id","Y"),("step","2"),("task","test recovery"),
+                             ("proof","-"),("proof","unknown"),("state","TODO")):
+            with self.subTest(field=field):
+                prev = self.steps[0][field]
+                self.steps[0][field] = value
+                with self.assertRaises(ValueError):
+                    self.value()
+                self.steps[0][field] = prev
+
+    def test_unfinished_pass_rejected(self):
+        self.checks[0]["state"] = "PASS"
+        with self.assertRaises(ValueError):
+            self.value()
+
+    def test_queue_and_total(self):
+        import execution
+        rows, checks, evidence = score.load()
+        proof = {item["key"]: item for item in evidence}
+        weights = score.compute(rows, checks, evidence)
+        versions = score.read("versions", "id title includes gate status proof")
+        groups = list(score.releases(checks, proof, versions))
+        steps = score.read("steps", "id step state proof task")
+        values, _ = execution.measure(checks, weights, proof, steps)
+        self.assertGreaterEqual(sum(values.values()), sum(weights[c["id"]] for c in checks if c["state"]=="PASS"))
+        self.assertLessEqual(sum(values.values()), 10000)
+        _, board = execution.dashboard(groups, checks, weights, proof, steps, [],
+                                       {r["id"]:r["needs"] for r in rows})
+        for check in checks:
+            self.assertEqual(board.count(" | "+check["id"]+" | "), int(check["state"] != "PASS"))
