@@ -92,7 +92,7 @@ const YASBScreens = (() => {
             if (a.field) {
                 const key=a.field+instance;
                 const f=own(scope.inputs,a.field);
-                if (model.route==='owner/localPolicy' && a.field==='set3_card' && f?.disabled) {
+                if (model.route==='owner/localPolicy' && a.field.startsWith('set3_') && f?.disabled) {
                     const locked=document.createElement('span');
                     locked.className='pill gold';
                     locked.textContent='محدود در مرکز';
@@ -150,7 +150,7 @@ const YASBScreens = (() => {
                 }
             }
             for (const child of children) el.append(node(child,scope,instance,a));
-            if (model.route==='admin/rules' && a.key==='n26') el.textContent='پیش‌فرض نمایندگان';
+            if (model.route==='admin/rules' && a.key==='n26' && !model.policy) el.textContent='پیش‌فرض نمایندگان';
             return el;
         }
         for(const spec of tree.slice(2))form.append(node(spec,model));
@@ -233,12 +233,85 @@ const YASBScreens = (() => {
         } finally {parent.removeAttribute('aria-busy');}
     }
 
+    // The policy service owns the available scopes, delegation and final decision.
+    // Preview only the changed draft. Never derive new authority from a tab label.
+    function policyScreen(form,actions,fields,model) {
+        const {scope,shops=[],brand,effective,inherited={},localOff=[],bank,source}=model.policy;
+        const local=model.route==='owner/localPolicy';
+        const slot=n=>form.querySelector('[data-slot=n'+n+']');
+        if(!local) {
+            const tabs=slot(19);
+            tabs.hidden=false;
+            tabs.replaceChildren();
+            tabs.setAttribute('role','group');
+            tabs.setAttribute('aria-label','محدودهٔ سیاست');
+            for(const choice of [{id:'main',label:'اصلی'},{id:'default',label:'پیش‌فرض نمایندگان'},...shops]) {
+                const button=document.createElement('button');
+                button.type='button';
+                button.dataset.intent='scope3';
+                button.dataset.scope=choice.id;
+                button.textContent=scalar(choice.label);
+                button.classList.toggle('sel',scope===choice.id);
+                button.setAttribute('aria-pressed',String(scope===choice.id));
+                actions.set(button,{kind:'policyScope',id:choice.id});
+                tabs.append(button);
+            }
+            slot(26).textContent=scope==='main'?'اصلی':scalar(brand);
+        }
+        // Caps and channel addresses are not part of this versioned request.
+        for(const [key,field] of fields)if(!key.startsWith('set3_')) {
+            field.closest('label')?.remove();
+            fields.delete(key);
+        }
+        slot(local?63:120).textContent='وضعیت مؤثر '+scalar(brand);
+        const output=slot(local?64:121);
+        output.setAttribute('aria-live','polite');
+        const warning=document.createElement('div');
+        warning.className='notice gold';
+        output.append(warning);
+        const origin=local?slot(94):document.createElement('div');
+        if(!local) {
+            origin.className='between line';
+            origin.innerHTML='<span class="muted">منشأ شارژ</span><b></b>';
+            output.append(origin);
+        }
+        function update() {
+            const value=key=>fields.get('set3_'+key)?.value;
+            function on(key) {
+                const mode=value(key);
+                if(!mode)return effective[key]===true;
+                if(!local && scope.startsWith('shop:') && localOff.includes(key))return false;
+                if(mode==='inherit')return (inherited[key]??effective[key])===true;
+                return mode==='on';
+            }
+            const card=on('card') && bank===true;
+            const deposit=on('wallet') && on('deposit') && (card||on('online')||on('crypto'));
+            [deposit,on('wallet')&&on('spend'),on('online'),on('crypto'),card].forEach((enabled,index)=>{
+                const pill=slot((local?68:125)+4*index);
+                pill.textContent=enabled?'فعال':index===0?'غیرفعال':'بسته';
+                pill.classList.toggle('green',enabled);
+                pill.classList.toggle('gold',!enabled);
+            });
+            slot(local?87:144).textContent=on('channel')?'الزامی':'اختیاری';
+            slot(local?90:147).textContent=on('phone')?'الزامی':'اختیاری';
+            warning.hidden=deposit;
+            warning.textContent=deposit?'':!on('wallet')?'کیف غیرفعال است.':!on('deposit')?'شارژ تازه بسته است.':'روش وصول فعالی وجود ندارد.';
+            origin.hidden=scope==='main'||scope==='default';
+            const restricted=local?value('deposit')==='off':localOff.includes('deposit');
+            origin.querySelector('b').textContent=restricted?'محدودیت محلی':local?scalar(source):
+                value('deposit')==='inherit'?'پیش‌فرض مرکز':'استثنای '+scalar(brand);
+        }
+        form.addEventListener('change',update);
+        update();
+    }
+
     async function render(root,model,{allowed,back,open,send,source}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
         const variant=model.variant?model.route+'#'+model.variant:model.route;
         const tree=await layout(model.dialog||variant,!!model.dialog);
         if (!root.isConnected) return;
         const {form,actions,fields}=build(tree,model,allowed);
+        if(model.policy && ['admin/rules','owner/localPolicy'].includes(model.route))policyScreen(form,actions,fields,model);
         const actor=model.route.split('/')[0];
         const nav=document.createElement('nav');
         nav.className='workspace-nav';
@@ -348,6 +421,10 @@ const YASBScreens = (() => {
             event.preventDefault();
             if(root.hasAttribute('aria-busy'))return;
             if(cmd.kind==='back')return back();
+            if(cmd.kind==='policyScope' && model.route==='admin/rules' && model.policy) {
+                if(cmd.id!==model.policy.scope) return open(model.route,{scope:cmd.id},false);
+                return;
+            }
             if(cmd.kind==='eye'){
                 const input=button.parentElement.querySelector('input');
                 if(!input||!['text','password'].includes(input.type))return;
@@ -431,6 +508,8 @@ const YASBScreens = (() => {
                 return fail('ابتدا دست‌کم یک مورد را انتخاب کنید.');
             if(cmd.kind==='review'){
                 if(!form.reportValidity())return;
+                if(model.policy && cmd.action==='preview3' && Object.entries(values).every(([k,v])=>v===model.inputs[k]?.value))
+                    return fail('هنوز تغییری نداده‌اید.');
                 if(cmd.action==='wcCreate'&&!method)return fail('روش پرداخت را انتخاب کنید.');
             }
             if(cmd.kind==='query')for(const [key,field] of fields)if(field.dataset.private)delete values[key];

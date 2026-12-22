@@ -9,7 +9,7 @@ use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
 
-/** A shop can restrict manual card payments, never enable a method outside central policy. */
+/** Owners may restrict only delegated settings within the central ceiling. */
 final class SellerLocalPolicy
 {
     public const ROUTE = 'owner/localPolicy';
@@ -32,7 +32,7 @@ final class SellerLocalPolicy
         ];
     }
 
-    private static function latest(PDO $db, int $shop): array
+    public static function latest(PDO $db, int $shop): array
     {
         $read = $db->prepare('SELECT revision,card_mode,proof FROM checkout_local_policy
             WHERE tenant_id=? ORDER BY revision DESC LIMIT 1 LOCK IN SHARE MODE');
@@ -81,6 +81,20 @@ final class SellerLocalPolicy
     /** Null denotes missing authority. Stale or invalid mutations raise a conflict. */
     public static function handle(PDO $db, string $name, array $channels, ?array $owner, ?int $telegram, array $data): ?array
     {
+        // Two first revisions may lock the same empty index gap. Only replay this database-only unit.
+        for ($attempt = 1; ; ++$attempt) {
+            try {
+                return self::run($db,$name,$channels,$owner,$telegram,$data);
+            } catch (\PDOException $error) {
+                if ($attempt >= 3 || $db->inTransaction()
+                    || !in_array($error->errorInfo[1] ?? null,[1213,1020],true)) throw $error;
+                usleep(random_int(1000,10000));
+            }
+        }
+    }
+
+    private static function run(PDO $db, string $name, array $channels, ?array $owner, ?int $telegram, array $data): ?array
+    {
         return Store::tx($db, static function () use ($db,$name,$channels,$owner,$telegram,$data): ?array {
             $channel = $channels[$name];
             if ($telegram !== null) {
@@ -105,26 +119,36 @@ final class SellerLocalPolicy
             $current = self::latest($db,$shop);
             $revision = (string)$current['revision'];
             $central = ResellerCardPolicy::current($db);
-            $locked = $central['card_mode'] === 'off';
-            $model = self::model($current,$brand,$telegram !== null,$locked);
+            $rules = StorePolicy::central($db,$central);
+            $scope = 'shop:'.$shop;
+            $version = $revision.'.'.$central['revision'];
+            $render = static function (array $row) use ($db,$brand,$rules,$telegram,$scope,$central): array {
+                $local = StorePolicy::local($db,$row);
+                return StorePolicy::model('local',$brand,$row['revision'].'.'.$central['revision'],
+                    $local,$rules,$local,true,[],$telegram !== null,$scope);
+            };
+            $model = $render($current);
             if ($data['phase'] === 'read') return $model;
             $request = str_replace('-','',$data['reference']);
             $token = $data['phase'] === 'review' ? bin2hex(random_bytes(24)) : $data['token'];
             $proof = hash('sha256',json_encode([$shop,$actor,$binding,$request,$token], JSON_THROW_ON_ERROR),true);
             $pendingProof = hash('sha256', $proof . $central['revision'], true);
             if ($data['phase'] === 'review') {
-                if ($locked) throw new DomainException();
-                $mode = $data['values']['set3_card'];
-                if ($revision !== $data['id'] || $mode === $current['card_mode']) throw new DomainException();
+                if ($version !== $data['id']) throw new DomainException();
+                [$local,$delta] = StorePolicy::change(StorePolicy::local($db,$current),$data['values'],
+                    'local',StorePolicy::ceiling($rules,$scope));
+                $mode = $local['card'];
+                StorePolicy::stage($db,$proof,$local);
                 $seen = $db->prepare('SELECT 1 FROM checkout_local_policy WHERE tenant_id=? AND request_id=UNHEX(?)');
                 $seen->execute([$shop,$request]);
                 if ($seen->fetchColumn()) throw new DomainException();
-                $db->prepare('DELETE FROM checkout_local_review WHERE tenant_id=?')->execute([$shop]);
                 $db->prepare('INSERT INTO checkout_local_review (tenant_id,revision,card_mode,proof,expires_at)
-                    VALUES (?,?,?,?,?)')->execute([$shop,$revision,$mode,$pendingProof,time()+300]);
+                    VALUES (?,?,?,?,UNIX_TIMESTAMP()+300) ON DUPLICATE KEY UPDATE revision=VALUES(revision),
+                    card_mode=VALUES(card_mode),proof=VALUES(proof),expires_at=VALUES(expires_at)')
+                    ->execute([$shop,$revision,$mode,$pendingProof]);
                 return ['route'=>self::ROUTE,'token'=>$token,'summary'=>[
                     ['label'=>'محدوده','value'=>$brand.' · اختیار محلی'],
-                    ['label'=>'کارت‌به‌کارت (تأیید دستی)','value'=>$mode === 'off' ? 'خاموش' : 'ارث‌بری'],
+                    ...$delta,
                     ['label'=>'واریزهای باز','value'=>SellerTransfer::pending($db,$shop)],
                 ]];
             }
@@ -137,35 +161,13 @@ final class SellerLocalPolicy
             $review->execute([$shop,$revision,$pendingProof,time()]);
             $mode = $review->fetchColumn();
             if (!$mode) throw new DomainException();
+            StorePolicy::publish($db,$proof);
             $db->prepare('INSERT INTO checkout_local_policy
                 (tenant_id,revision,card_mode,actor,request_id,proof,changed_at)
                 VALUES (?,?,?,?,UNHEX(?),?,UTC_TIMESTAMP(6))')
                 ->execute([$shop,(int)$revision+1,$mode,$actor,$request,$proof]);
             $db->prepare('DELETE FROM checkout_local_review WHERE tenant_id=?')->execute([$shop]);
-            return self::model(self::latest($db,$shop),$brand,$telegram !== null,$locked) + ['message'=>'تغییرات ثبت شد.'];
+            return $render(self::latest($db,$shop)) + ['message'=>'تغییرات ثبت شد.'];
         });
-    }
-
-    private static function model(array $row, string $brand, bool $telegram, bool $locked): array
-    {
-        $off = $locked || $row['card_mode'] === 'off';
-        $states = [];
-        foreach ([12,22,27,32,37,42,47,52,57,65,69,73,77,85,88,91,94] as $slot) {
-            $states['n'.$slot] = ['hidden'=>true];
-        }
-        if (!$telegram) $states['n98'] = ['hidden'=>true];
-        if ($off) $states['n84'] = ['tone'=>'gold'];
-        $actions = ['n59'=>['kind'=>'review','id'=>(string)$row['revision']]];
-        if ($locked) {
-            $states['n59'] = ['hidden'=>true];
-            $actions = [];
-        }
-        if ($telegram) $actions['n99'] = ['kind'=>'open','route'=>'owner/bank'];
-        return ['route'=>self::ROUTE,'layout'=>'v32','states'=>$states,'actions'=>$actions,
-            'values'=>['t1'=>'تنظیمات مرکز، سقف اختیار این فروشگاه است.',
-                't2'=>'اختیارهای '.$brand,'t5'=>'کارت‌به‌کارت (تأیید دستی)','t6'=>'واریز و ارسال رسید',
-                't21'=>'وضعیت مؤثر '.$brand,'t26'=>$off ? 'بسته' : 'فعال','t31'=>'کارت و پشتیبانی'],
-            'inputs'=>['set3_card'=>['disabled'=>$locked,'value'=>$row['card_mode'],'options'=>[
-                ['id'=>'inherit','label'=>'ارث‌بری'],['id'=>'off','label'=>'خاموش']]]]];
     }
 }

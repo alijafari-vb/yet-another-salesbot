@@ -139,7 +139,13 @@ final class Card
                     $randomString = (string) $_sbv_reuse['id_order'];
                 } else {
                     $randomString = bin2hex(random_bytes(5));
-                    if (is_callable([\Faoxima\Payments\Receipts\Settings::class, 'enabled']) && \Faoxima\Payments\Receipts\Settings::enabled($pdo)) {
+                    $instant = \Faoxima\Payments\Receipts\Settings::enabled($pdo);
+                    $deposit = !in_array($user['Processing_value_tow'] ?? '', \Faoxima\Orders\Checkout\Checkout::operations(), true);
+                    if (!\Faoxima\Orders\Checkout\PrimaryPolicy::collection($pdo,$instant ? 'online' : 'card',$deposit)) {
+                        sendmessage($from_id, 'این قابلیت در حال حاضر در دسترس نیست.', null, 'html');
+                        return;
+                    }
+                    if ($instant) {
                         $_sbv_prep = \Faoxima\Payments\Receipts\ReceiptOrders::prepare($pdo, $randomString, $from_id_sql, $user['Processing_value']);
                         if (empty($_sbv_prep['ok']) && ($_sbv_prep['reason'] ?? '') === 'active_exists') {
                             \Faoxima\Payments\Receipts\ReceiptRuntime::rx_sbv_bot_pending_notice($from_id, 0, $_sbv_prep['active']);

@@ -95,6 +95,7 @@ final class CheckoutForapp
             $find = $pdo->prepare('SELECT LOWER(HEX(i.id)),i.issued_at FROM checkout_draft AS d
                 JOIN checkout_seller_invoice AS i ON i.draft_id = d.id
                 WHERE d.tenant_id = ? AND d.forapp_account = ? AND d.final_price = ? AND d.delivery_terms IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM checkout_wallet_only w WHERE w.invoice_id=i.id)
                   AND i.issued_at <= ? AND d.expires_at > ? LIMIT 2 FOR UPDATE');
             $find->execute([$seller, $account, $toman, $observed, $observed]);
             $invoices = $find->fetchAll(PDO::FETCH_NUM);

@@ -31,6 +31,7 @@ use Faoxima\Orders\Checkout\SellerLoyalty;
 use Faoxima\Orders\Checkout\SellerMembership;
 use Faoxima\Orders\Checkout\SellerLocalPolicy;
 use Faoxima\Orders\Checkout\ResellerCardPolicy;
+use Faoxima\Orders\Checkout\StorePolicy;
 use Faoxima\Orders\Checkout\TransferDestination;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use Faoxima\Support\StorefrontTickets;
@@ -305,6 +306,9 @@ final class CheckoutDraft
                     if ($result === null) {
                         Response::notFound();
                     }
+                    if ($_GET['view'] === 'brand' && $webCustomer !== null && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3') {
+                        $result['webSales'] = StorePolicy::effective($connect(),$sellerId,!empty($channel['manualCardOnly']))['web'];
+                    }
                     if ($_GET['view'] === 'brand' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3'
                         && ($channel['customerWallet'] ?? false) === true) {
                         $result['walletToman'] = \Faoxima\Orders\Checkout\CustomerWallet::balance($connect(), $sellerId, $customerId);
@@ -465,7 +469,7 @@ final class CheckoutDraft
                     if ($linked !== null && CheckoutDrafts::find($db, $sellerId, $linked, $id) !== null) {
                         $customerId = $linked;
                     }
-                    self::sendInvoice($db, SellerCheckoutReadiness::issue($db, $channel, $customerId, $id, time(), $gatewayChannel),
+                    self::sendInvoice($db, SellerCheckoutReadiness::issue($db, $channel, $customerId, $id, time(), $gatewayChannel, $webCustomer !== null),
                         $channel);
                     return;
                 }
@@ -493,6 +497,8 @@ final class CheckoutDraft
 
             Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
                 'expiresAt' => (int) $draft['expires_at']]);
+        } catch (\Faoxima\Orders\Checkout\MembershipUnavailable) {
+            Response::fail(503, 'Channel verification unavailable', ['reason'=>'membership_unavailable']);
         } catch (SellerPaymentUnavailable) {
             Response::fail(409, 'Seller payment unavailable', ['reason' => 'payment_unavailable']);
         } catch (DomainException $error) {
@@ -825,7 +831,11 @@ final class CheckoutDraft
     private static function validatePolicyRequest(array $data, bool $central = false): void
     {
         $phase = $data['phase'] ?? null;
-        if (($data['context'] ?? null) !== []) Response::badRequest();
+        $context = $data['context'] ?? null;
+        if ($context !== [] && (!$central || !is_array($context) || count($context) !== 1
+            || !is_string($context['scope'] ?? null)
+            || !preg_match('/\A(main|default|shop:[1-9][0-9]{0,18})\z/', $context['scope']))) Response::badRequest();
+        $scope = $central ? ($context['scope'] ?? 'default') : 'local';
         if ($phase === 'read' && count($data) === 3) return;
         if (!is_string($data['reference'] ?? null)
             || !preg_match('/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/', $data['reference'])) Response::badRequest();
@@ -833,8 +843,7 @@ final class CheckoutDraft
             && preg_match('/\A[a-f0-9]{48}\z/', $data['token'])) return;
         if ($phase === 'review' && count($data) === 8 && ($data['intent'] ?? null) === 'preview3'
             && ($data['slot'] ?? null) === ($central ? 'n116' : 'n59') && is_string($data['id'] ?? null)
-            && is_array($data['values'] ?? null) && count($data['values']) === 1
-            && in_array($data['values']['set3_card'] ?? null,$central ? ['on','off'] : ['inherit','off'],true)) return;
+            && is_array($data['values'] ?? null) && StorePolicy::valid($data['values'],$scope)) return;
         Response::badRequest();
     }
 

@@ -58,6 +58,7 @@ final class SubscriptionTransfer
                     WHERE tenant_id=? AND owner_id=? AND recipient_id=? AND state='requested' AND expires_at>?");
                 $read->execute([...$scope, $actor, $now]);
                 if (!$read->fetchColumn()) {
+                    if (!StorePolicy::effective($db,$scope[0],true)['transfer']) throw new DomainException();
                     $db->prepare("INSERT INTO checkout_subscription_transfer
                         (id,tenant_id,owner_id,recipient_id,state,created_at,expires_at)
                         VALUES (UNHEX(?),?,?,?,'requested',?,?)")
@@ -76,6 +77,7 @@ final class SubscriptionTransfer
                 if ($op === 'offer') {
                     if ($row['state'] === 'offered' && $row['source'] === $source) return ['state' => 'offered'];
                     if ($row['state'] !== 'requested') throw new DomainException('Used code');
+                    if (!StorePolicy::effective($db,$scope[0],true)['transfer']) throw new DomainException();
                     $purchase = CheckoutRenewals::source($db, $scope[0], 'owner:' . $actor, $source, true);
                     if (empty($purchase['panel_name'])) throw new DomainException('Unverified purchase');
                     $db->prepare("UPDATE checkout_subscription_transfer SET live_source=NULL, state='cancelled', closed_at=?
@@ -89,6 +91,7 @@ final class SubscriptionTransfer
                     throw new DomainException('Not offered');
                 }
                 if ($op === 'accept') {
+                    if (!StorePolicy::effective($db,$scope[0],true)['transfer']) throw new DomainException();
                     $db->prepare("UPDATE checkout_subscription_transfer SET state='rotating', accepted_at=? WHERE id=UNHEX(?)")
                         ->execute([$now, $code]);
                     return ['state' => 'rotating'];

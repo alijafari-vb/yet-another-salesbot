@@ -26,6 +26,7 @@ final class SubscriptionTransfer
             return 'این اشتراک در وضعیت قابل انتقال نیست.';
         }
 
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'transfer')) return 'این اشتراک در وضعیت قابل انتقال نیست.';
         $panel = (string) $invoice['Service_location'];
         $name = (string) $invoice['username'];
         $id = (string) $invoice['id_invoice'];

@@ -199,15 +199,31 @@ const YASBWorkspace = (() => {
                     if (!model.token || !model.summary?.length) throw Error('Missing review');
                     ref=payload.reference;
                     original = target.querySelector('form');
-                    original.hidden = true;
                     action = model.token;
                     const policy=['owner/localPolicy','admin/rules'].includes(route);
-                    original.insertAdjacentHTML('afterend',card(section(policy?'بازبینی تغییرات':'تأیید نهایی')+model.summary.map(x=>
-                        line(safe(x.label),typeof x.value==='number'?fa(x.value):safe(x.value))).join('')+
-                        (policy?note('دسترسی به سوابق و حق ماندهٔ قبلی محفوظ است.','sky'):'')+
-                        grp('<button class="btn" data-confirm>'+(policy?ic('Check')+'ثبت نسخه':'تأیید')+'</button>',
-                        '<button class="btn out" data-edit>ویرایش</button>')));
-                    original.nextElementSibling.querySelector('[data-edit]').focus();
+                    original.hidden=!policy;
+                    const rows=model.summary.map(x=>line(safe(x.label),typeof x.value==='number'?fa(x.value):safe(x.value))).join('');
+                    if(policy) {
+                        const review=document.createElement('dialog');
+                        review.className='policy-review';
+                        review.setAttribute('aria-label','بازبینی تغییرات');
+                        review.innerHTML=pair('<h2>بازبینی تغییرات</h2>',
+                            '<button type="button" class="ic btnic" data-edit aria-label="بستن">' + (ic('X') || '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>') + '</button>')+
+                            '<div class="stack" style="margin-top:16px">'+rows+
+                            note('دسترسی به سوابق و حق ماندهٔ قبلی محفوظ است.','sky')+
+                            '<button class="btn" data-confirm>'+ic('Check')+'ثبت نسخه</button></div>';
+                        review.oncancel=event=>{
+                            event.preventDefault();
+                            if(!pending)review.querySelector('[data-edit]').click();
+                        };
+                        original.after(review);
+                        review.showModal();
+                    } else {
+                        original.insertAdjacentHTML('afterend',card(section('تأیید نهایی')+rows+
+                            grp('<button class="btn" data-confirm>تأیید</button>',
+                            '<button class="btn out" data-edit>ویرایش</button>')));
+                        original.nextElementSibling.querySelector('[data-edit]').focus();
+                    }
                 } else if (model.layout==='v32') {
                     await YASBScreens.render(root,model,{allowed,back,open:transition,send});
                     original=action=null;
@@ -222,7 +238,11 @@ const YASBWorkspace = (() => {
                 if (['owner/localPolicy','admin/rules'].includes(route) && error.status===409 && payload.phase!=='read') {
                     target.insertAdjacentHTML('afterbegin','<div role="alert">درخواست معتبر نیست. تنظیمات فعلی را دوباره بررسی کنید.'+
                         '<button class="link" data-reload>بازخوانی</button></div>');
-                    target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
+                    const reload=target.querySelector('[data-reload]');
+                    reload.onclick=()=>send({phase:'read'},target);
+                    reload.focus();
+                    const edit=target.querySelector('[data-edit]');
+                    if(edit)edit.disabled=false;
                     return;
                 }
                 if (route==='owner/bank' && error.status===409 && payload.phase!=='read') {
@@ -282,9 +302,11 @@ const YASBWorkspace = (() => {
             if ('edit' in data && original) {
                 root.querySelector('[role=alert]')?.remove();
                 original.hidden=false;
+                original.nextElementSibling.close?.();
                 original.nextElementSibling.remove();
                 action=null;
-                original.querySelector('input:not(:disabled),textarea:not(:disabled),select:not(:disabled),button:not([hidden])')?.focus();
+                (original.querySelector('[data-intent=preview3]')||
+                    original.querySelector('input:not(:disabled),textarea:not(:disabled),select:not(:disabled),button:not([hidden])'))?.focus();
                 return;
             }
             if ('confirm' in data && action) {

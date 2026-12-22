@@ -58,6 +58,7 @@ final class OwnerQuote
             $terms = $config['offers'][$offer] ?? null;
             $cost = (int) ($rows[0]['wholesale_toman'] ?? $terms['wholesalePrice'] ?? 0);
             $price = (int) ($rows[0]['final_price'] ?? $terms['finalPrice'] ?? 0);
+            if (!$rows && $quantity>1 && !StorePolicy::effective($db,$seller,true)['bulk']) throw new DomainException();
             if ($cost <= 0 || $price <= 0 || $quantity > intdiv(PHP_INT_MAX, max($cost, $price))
                 || $quantity > intdiv($credit['availableToman'], $cost)) throw new DomainException('Unavailable terms');
             if (!$rows) {
@@ -140,6 +141,7 @@ final class OwnerQuote
             $terms = $config['offers'][$offer] ?? [];
             $price = $terms['renewalPrice'] ?? 0;
             $cost = $terms['renewalWholesalePrice'] ?? 0;
+            if (count($items)>1 && !StorePolicy::effective($db,$seller,true)['bulk']) throw new DomainException();
             if ($cost <= 0 || $price <= 0 || count($items) > intdiv(PHP_INT_MAX, max($cost, $price))
                 || count($items) > intdiv($credit['availableToman'], $cost)) throw new DomainException('Unavailable terms');
             unset($config['forappAccount'], $config['offers'][$offer]['renewalLoyaltyPoints']);

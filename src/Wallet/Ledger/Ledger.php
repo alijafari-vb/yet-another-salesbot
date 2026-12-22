@@ -67,6 +67,7 @@ final class Ledger
                 }
                 return false;
             }
+            if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'changes')) throw new RuntimeException('adjustment_disabled');
             $next = (int) $balance + ($direction === 'debit' ? -$amount : $amount);
             if (!is_int($next)) {
                 throw new RuntimeException('balance_out_of_range');

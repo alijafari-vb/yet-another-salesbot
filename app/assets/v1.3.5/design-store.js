@@ -11,7 +11,7 @@ const planName = () => offers[plan]?.label || '';
 const plans = () => offers.map(o => [o.dataLimitBytes / 1073741824, o.durationDays, o.finalPrice]);
 const showPlans = () => offers.map((_,i) => i);
 const price = () => offers[plan]?.finalPrice;
-const flag = key => key === 'web' || (key === 'card' && memo3().bank);
+const flag = key => (key === 'web' && designBrand.webSales !== false) || (key === 'card' && memo3().bank);
 const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
 const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
 const url3 = s => s.url || '';

@@ -100,6 +100,7 @@ final class AgentServices
         if ($op === 'preview') {
             if (!isset($catalog[$key]) || strlen($key) > 128 || !preg_match('/\A(?:[1-9]|1[0-9]|20)\z/', $quantity)
                 || ($source !== '' && (!$valid($source) || $quantity !== '1'))) throw new DomainException();
+            if ((int)$quantity>1 && !StorePolicy::effective($db,$seller,false)['bulk']) throw new DomainException();
             $renew = $source !== '';
             $unit = $catalog[$key][$renew ? 'renewal' : 'price'];
             if (!$unit || $unit > intdiv(PHP_INT_MAX, (int) $quantity)) throw new DomainException();
@@ -185,6 +186,7 @@ final class AgentServices
         $rows = $read->fetchAll(PDO::FETCH_ASSOC);
         if (!$rows) throw new DomainException();
         if ($rows[0]['issued'] !== null) return;
+        if (count($rows)>1 && !StorePolicy::effective($db,$seller,false)['bulk']) throw new DomainException();
         $now = time();
         foreach ($rows as $row) {
             $item = $row['item'];

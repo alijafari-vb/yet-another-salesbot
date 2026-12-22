@@ -61,6 +61,13 @@ final class RechargePayment
             if (!preg_match('/^sbv(resume|cancel)_\w+$/', (string) $datain) && !\Faoxima\Orders\Checkout\CheckoutRuntime::rx_ck_bot_payment_guard($user, $message_id)) { return; }
             $method = (string) $datain;
             $gatewayMethods = PendingInvoices::rx_gateway_payment_method_map();
+            if (isset($gatewayMethods[$method]) || $method === 'startelegrams' || str_starts_with($method,'digitaltron_pay')) {
+                $deposit = !in_array($user['Processing_value_tow'] ?? '', \Faoxima\Orders\Checkout\Checkout::operations(), true);
+                if (!\Faoxima\Orders\Checkout\PrimaryPolicy::collection($pdo,$method,$deposit)) {
+                    sendmessage($from_id, 'این قابلیت در حال حاضر در دسترس نیست.', null, 'html');
+                    return;
+                }
+            }
             $lockName = null;
             if ($method === 'startelegrams' || (isset($gatewayMethods[$method]) && !in_array($method, ['rialit', 'tetraminator'], true))) {
                 $lockName = 'faoxima_payment_init_' . $from_id . '_' . $method;

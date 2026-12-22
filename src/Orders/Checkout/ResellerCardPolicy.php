@@ -17,6 +17,13 @@ final class ResellerCardPolicy
     public static function schema(): array
     {
         return [
+            StorePolicy::schema(),
+            "CREATE TABLE IF NOT EXISTS checkout_policy_contact (
+                telegram_id BIGINT UNSIGNED PRIMARY KEY, verified_at DATETIME NOT NULL
+            ) ENGINE=InnoDB",
+            "CREATE TABLE IF NOT EXISTS checkout_wallet_only (
+                invoice_id BINARY(16) PRIMARY KEY
+            ) ENGINE=InnoDB",
             "CREATE TABLE IF NOT EXISTS checkout_reseller_card_rule (
                 revision BIGINT UNSIGNED PRIMARY KEY, card_mode ENUM('on','off') NOT NULL,
                 administrator BIGINT UNSIGNED NOT NULL, request_id BINARY(16) UNIQUE,
@@ -76,17 +83,39 @@ final class ResellerCardPolicy
                 if ($data['phase'] === 'commit') self::invalidate($db, $actor);
                 return null;
             }
+            $scope = $data['context']['scope'] ?? 'default';
+            $shops = [];
+            foreach ($channels as $entry) {
+                if (empty($entry['manualCardOnly'])) continue;
+                $id = 'shop:'.$entry['sellerId'];
+                $shops[$id] = ['id'=>$id,'label'=>$entry['brand']['name'] ?? (string)$entry['sellerId']];
+            }
+            if (!isset($shops[$scope]) && !in_array($scope,['main','default'],true)) return null;
+            $shop = isset($shops[$scope]) ? (int)substr($scope,5) : null;
+            $brand = $shops[$scope]['label'] ?? ($scope === 'main'
+                ? ($channels[$channel]['brand']['name'] ?? 'اصلی') : 'پیش‌فرض نمایندگان');
             $phase = $data['phase'];
             $current = self::current($db, $phase !== 'read');
-            if ($phase === 'read') return self::model($current);
+            $rules = StorePolicy::central($db,$current);
+            $settings = $rules[$scope] ?? array_fill_keys(array_keys(StorePolicy::ROWS),'inherit');
+            $model = static function (array $row) use ($db,$scope,$brand,$shops,$shop,$channels,$channel): array {
+                $rules = StorePolicy::central($db,$row);
+                $settings = $rules[$scope] ?? array_fill_keys(array_keys(StorePolicy::ROWS),'inherit');
+                $local = $shop ? StorePolicy::local($db,SellerLocalPolicy::latest($db,$shop)) : [];
+                $bank = $scope === 'default' || SellerTransfer::card($db,$shop ?? $channels[$channel]['sellerId']) !== null;
+                return StorePolicy::model($scope,$brand,(string)$row['revision'],$settings,$rules,$local,$bank,array_values($shops));
+            };
+            if ($phase === 'read') return $model($current);
             $revision = (string)$current['revision'];
             $request = str_replace('-', '', $data['reference']);
             $token = $phase === 'review' ? bin2hex(random_bytes(24)) : $data['token'];
-            $proof = hash('sha256', json_encode([self::ROUTE,$channel,$actor,$request,$token], JSON_THROW_ON_ERROR), true);
+            $proof = hash('sha256', json_encode([self::ROUTE,$channel,$actor,$scope,$request,$token], JSON_THROW_ON_ERROR), true);
             $db->exec('DELETE FROM checkout_reseller_card_review WHERE expires_at<=UNIX_TIMESTAMP()');
             if ($phase === 'review') {
-                $mode = $data['values']['set3_card'];
-                if ($revision !== $data['id'] || $mode === $current['card_mode']) throw new DomainException();
+                if ($revision !== $data['id']) throw new DomainException();
+                [$rules[$scope],$delta] = StorePolicy::change($settings,$data['values'],$scope);
+                $mode = $rules['default']['card'];
+                StorePolicy::stage($db,$proof,$rules);
                 $seen = $db->prepare('SELECT 1 FROM checkout_reseller_card_rule WHERE request_id=UNHEX(?)');
                 $seen->execute([$request]);
                 if ($seen->fetchColumn()) throw new DomainException();
@@ -95,24 +124,26 @@ final class ResellerCardPolicy
                     (administrator,revision,card_mode,proof,expires_at) VALUES (?,?,?,?,UNIX_TIMESTAMP()+300)')
                     ->execute([$actor,$revision,$mode,$proof]);
                 return ['route'=>self::ROUTE,'token'=>$token,'summary'=>[
-                    ['label'=>'محدوده','value'=>'پیش‌فرض نمایندگان'],
-                    ['label'=>'کارت‌به‌کارت (تأیید دستی)','value'=>$mode === 'off' ? 'خاموش' : 'فعال'],
-                    ['label'=>'واریزهای باز','value'=>self::pending($db, $channels)],
+                    ['label'=>'محدوده','value'=>$scope === 'main' ? 'فروشگاه اصلی' : $brand],
+                    ...$delta,
+                    ['label'=>'واریزهای باز','value'=>$scope === 'default' ? self::pending($db,$channels)
+                        : SellerTransfer::pending($db,$shop ?? $channels[$channel]['sellerId'])],
                 ]];
             }
             if ($current['proof'] !== null && hash_equals($current['proof'], $proof)) {
-                return self::model($current) + ['message'=>'این تغییر قبلاً ثبت شده است.'];
+                return $model($current) + ['message'=>'این تغییر قبلاً ثبت شده است.'];
             }
             $review = $db->prepare('SELECT card_mode FROM checkout_reseller_card_review
                 WHERE administrator=? AND revision=? AND proof=? AND expires_at>UNIX_TIMESTAMP() FOR UPDATE');
             $review->execute([$actor,$revision,$proof]);
             $mode = $review->fetchColumn();
             if (!$mode) throw new DomainException();
+            StorePolicy::publish($db,$proof);
             $db->prepare('INSERT INTO checkout_reseller_card_rule
                 (revision,card_mode,administrator,request_id,proof,changed_at) VALUES (?,?,?,UNHEX(?),?,UTC_TIMESTAMP(6))')
                 ->execute([(int)$revision+1,$mode,$actor,$request,$proof]);
             $db->exec('DELETE FROM checkout_reseller_card_review');
-            return self::model(self::current($db)) + ['message'=>'تغییرات ثبت شد.'];
+            return $model(self::current($db)) + ['message'=>'تغییرات ثبت شد.'];
         });
     }
 
@@ -127,21 +158,5 @@ final class ResellerCardPolicy
         $query = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt WHERE state='pending' AND tenant_id IN ($slots)");
         $query->execute(array_keys($shops));
         return (int)$query->fetchColumn();
-    }
-
-    private static function model(array $row): array
-    {
-        $states = [];
-        foreach ([7,19,27,32,37,47,52,57,62,67,72,77,82,87,92,97,102,107,112,114,122,126,130,134,142,145,148,151,152] as $slot) {
-            $states['n'.$slot] = ['hidden'=>true];
-        }
-        $off = $row['card_mode'] === 'off';
-        if ($off) $states['n141'] = ['tone'=>'gold'];
-        return ['route'=>self::ROUTE,'layout'=>'v32','states'=>$states,
-            'actions'=>['n116'=>['kind'=>'review','id'=>(string)$row['revision']]],
-            'values'=>['t12'=>'کارت‌به‌کارت (تأیید دستی)','t13'=>'واریز و ارسال رسید',
-                't40'=>'وضعیت مؤثر پیش‌فرض نمایندگان','t45'=>$off ? 'بسته' : 'فعال'],
-            'inputs'=>['set3_card'=>['value'=>$row['card_mode'],'options'=>[
-                ['id'=>'on','label'=>'فعال'],['id'=>'off','label'=>'خاموش']]]]];
     }
 }

@@ -55,3 +55,6 @@ $request($bankUrl,409,$localCommit+$ownerRule,$ownerProof);
 check((int)$pdo->query('SELECT COUNT(*) FROM checkout_reseller_card_rule')->fetchColumn()===3,'Duplicate policy');
 $pdo->exec("DELETE FROM admin WHERE id_admin IN ('9101','9102')");
 echo "Central reseller policy passed: signed roles, expiry, replay, invalidation, rollback and old destination.\n";
+$browserAction('policy-roundtrip.cjs',[$base,substr($proof(9100),strlen('X-Telegram-Init-Data: ')),
+    substr($ownerProof[0],strlen('X-Telegram-Init-Data: '))]);
+echo "Browser policy: 17 + 9 saved and restored, two tenants, inherited lock and reopening passed.\n";

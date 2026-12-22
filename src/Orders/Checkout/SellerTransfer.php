@@ -73,7 +73,10 @@ final class SellerTransfer
 
     public static function instructions(PDO $db, array $channel, ?string &$card = null, ?string &$holder = null, ?string $invoice = null): ?string
     {
-        if (empty($channel['manualCardOnly'])) return $channel['paymentInstructions'] ?? null;
+        if (empty($channel['manualCardOnly'])) {
+            if ($invoice && !empty($channel['paymentInstructions']) && StorePolicy::walletOnly($db,$invoice)) return null;
+            return $channel['paymentInstructions'] ?? null;
+        }
         if (CheckoutChannels::directSupport($channel)) {
             $pair = $invoice ? TransferDestination::forInvoice($db, $channel['sellerId'], $invoice) : null;
             $card = $pair['destination'] ?? null;

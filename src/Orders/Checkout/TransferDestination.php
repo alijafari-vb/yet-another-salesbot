@@ -50,6 +50,7 @@ final class TransferDestination
                 ->execute([time()]);
             $db->prepare('DELETE FROM checkout_card_review WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
                 ->execute([time()]);
+            $db->exec('DELETE FROM checkout_policy_document WHERE expires_at<=UNIX_TIMESTAMP() ORDER BY expires_at LIMIT 100');
             $db->prepare('DELETE FROM checkout_local_review WHERE expires_at<=? ORDER BY expires_at LIMIT 100')
                 ->execute([time()]);
         } catch (\PDOException $error) {

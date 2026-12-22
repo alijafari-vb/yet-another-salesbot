@@ -142,6 +142,7 @@ async function main() {
                 await policy.locator('[data-confirm]').click();
                 await policy.locator('[data-retry]').click();
                 await policy.locator('[data-reload]').click();
+                await policy.locator("dialog[open]").waitFor({state:"detached"});
                 await field.waitFor();
                 assert.equal(await field.inputValue(),'inherit');
                 assert.deepEqual(policyCalls[1].values,{set3_card:'off'});

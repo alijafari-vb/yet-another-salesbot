@@ -111,15 +111,18 @@ final class CheckoutInvoices
         ];
     }
 
-    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null, bool $bindCard = false, bool $manualCard = false): ?array
+    public static function issue(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel = null, bool $bindCard = false, bool $manualCard = false, bool $web = false, bool $wallet = false): ?array
     {
         // An owner preview cannot enter the retail payment flow.
         if (str_starts_with($customerId, 'owner:')) return null;
+        // Telegram I/O must never hold ledger locks. Recheck requirements after acquiring the policy lock.
+        $member = $web ? null : PolicyEntry::membership($pdo,$tenantId,$bindCard || $manualCard,$customerId,$draftId);
+        if ($member) $now = time();
         // MariaDB may invalidate the invoice snapshot while waiting for the seller's
         // last credit. Retry only this rolled-back, database-only operation.
         for ($attempt = 1; ; ++$attempt) {
             try {
-                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard);
+                return self::issueOnce($pdo, $tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard, $web, $member, $wallet);
             } catch (PDOException $error) {
                 if (($error->errorInfo[1] ?? null) !== 1020 || $attempt >= 3 || $pdo->inTransaction()) {
                     throw $error;
@@ -128,9 +131,9 @@ final class CheckoutInvoices
         }
     }
 
-    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel, bool $bindCard, bool $manualCard): ?array
+    private static function issueOnce(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now, ?string $gatewayChannel, bool $bindCard, bool $manualCard, bool $web, ?string $member, bool $wallet): ?array
     {
-        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard): ?array {
+        return Store::tx($pdo, static function (PDO $pdo) use ($tenantId, $customerId, $draftId, $now, $gatewayChannel, $bindCard, $manualCard, $web, $member, $wallet): ?array {
             // Serialize issuance on the draft before starting the invoice read snapshot.
             $draft = CheckoutDrafts::lockActive($pdo, $tenantId, $customerId, $draftId, $now);
             $statement = $pdo->prepare(self::SELECT_INVOICE . ' AND d.id = ?');
@@ -164,8 +167,16 @@ final class CheckoutInvoices
             // Match the policy writer's membership -> card -> revision lock order.
             // A refusal rolls back the provisional invoice, renewal attachment and credit hold.
             SellerLocalPolicy::permitNewInvoice($pdo, $tenantId);
-            if (($bindCard || $manualCard) && ResellerCardPolicy::current($pdo)['card_mode'] === 'off') {
+            $reseller = $bindCard || $manualCard;
+            $flags = StorePolicy::effective($pdo,$tenantId,$reseller);
+            if (($reseller && !$flags['card']) || ($web && !$flags['web'])) {
                 throw new SellerPaymentUnavailable();
+            }
+            if (!$web && (($flags['channel'] && (!$member || PolicyEntry::channel($pdo,true)!==$member))
+                || ($flags['phone'] && !PolicyEntry::verified($pdo,$customerId)))) throw new SellerPaymentUnavailable();
+            if (!$flags['online'] && $draft['forapp_account'] !== null) {
+                if (!$wallet || !$flags['wallet'] || !$flags['spend']) throw new SellerPaymentUnavailable();
+                $pdo->prepare('INSERT INTO checkout_wallet_only VALUES (UNHEX(?))')->execute([$id]);
             }
             if ($bindCard) TransferDestination::bind($pdo, $tenantId, $id);
             if ($gatewayChannel !== null) {
@@ -280,7 +291,7 @@ final class CheckoutInvoices
     }
 
     /** Lets an authenticated verifier commit its own receipt evidence with the checkout payment. */
-    public static function recordVerifiedPayment(PDO $pdo, int $tenantId, string $invoiceId, string $paymentId, int $amount): string
+    public static function recordVerifiedPayment(PDO $pdo, int $tenantId, string $invoiceId, string $paymentId, int $amount, bool $wallet = false): string
     {
         if (!$pdo->inTransaction()) {
             throw new \LogicException('A payment transition requires a transaction');
@@ -295,6 +306,7 @@ final class CheckoutInvoices
         if ($invoice === false) {
             return 'not_found';
         }
+        if (!$wallet && StorePolicy::walletOnly($pdo,$invoiceId)) return 'conflict';
         if ((int) $invoice['final_price'] !== $amount) {
             return 'conflict';
         }

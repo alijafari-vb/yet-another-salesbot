@@ -93,8 +93,11 @@ final class CustomerWallet
             $existing->execute([$invoice]);
             $payment = $existing->fetchColumn();
             if ($payment !== false) return $payment === $reference ? 'replayed' : 'conflict';
+            // Only primary channels have a customer wallet. Never suppress a refund or replay.
+            $policy = StorePolicy::effective($db,$seller,false);
+            if (!$policy['wallet'] || !$policy['spend']) return 'conflict';
             if ($amount <= 0 || $balance < $amount) return 'insufficient';
-            $result = CheckoutInvoices::recordVerifiedPayment($db, $seller, $invoice, $reference, $amount);
+            $result = CheckoutInvoices::recordVerifiedPayment($db, $seller, $invoice, $reference, $amount, wallet: true);
             if ($result !== 'ready_for_delivery') return $result;
             self::post($db, $seller, $customer, 'purchase', $invoice, $invoice, -$amount);
             return 'paid';

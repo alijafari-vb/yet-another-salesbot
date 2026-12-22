@@ -359,6 +359,9 @@ final class SellDiscounts
                     throw new RuntimeException('discount_' . ($reserved['reason'] ?? 'already_reserved'));
                 }
             }
+            if ((float)$amount > 0 && !\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'wallet','spend')) {
+                throw new RuntimeException('wallet_disabled');
+            }
             $charged = (float)$amount > 0
                 ? \Faoxima\Wallet\Balance\Balances::charge($pdo, $user['id'], $amount, $allowNegative, $useResellerPurchaseCredit)
                 : ['ok' => true, 'new_balance' => (float)($user['Balance'] ?? 0)];

@@ -9,7 +9,7 @@ use PDO;
 /** Gate new card payments only. Existing orders and receipt review must stay accessible. */
 final class SellerCheckoutReadiness
 {
-    public static function issue(PDO $db, array $channel, string $customer, int $draftId, int $now, ?string $gateway): ?array
+    public static function issue(PDO $db, array $channel, string $customer, int $draftId, int $now, ?string $gateway, bool $web = false): ?array
     {
         $seller = $channel['sellerId'];
         if (CheckoutChannels::directSupport($channel)) {
@@ -29,7 +29,7 @@ final class SellerCheckoutReadiness
             }
         }
         $invoice = CheckoutInvoices::issue($db, $seller, $customer, $draftId, $now, $gateway,
-            CheckoutChannels::directSupport($channel), !empty($channel['manualCardOnly']));
+            CheckoutChannels::directSupport($channel), !empty($channel['manualCardOnly']), $web, !empty($channel['customerWallet']));
         // Request-local only. A replay or a later GET must probe the panel again.
         if ($invoice && isset($checked)) $invoice['delivery_checked'] = true;
         return $invoice;

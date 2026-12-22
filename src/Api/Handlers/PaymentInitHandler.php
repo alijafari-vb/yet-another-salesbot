@@ -106,6 +106,9 @@ final class PaymentInitHandler extends \Faoxima\Api\Handlers\BaseHandler
             ? ReceiptOrders::cardCreationLockName((string) $this->user['id'])
             : 'faoxima_payment_init_' . $this->user['id'] . '_' . $method;
         $pdo = \Faoxima\Api\Runtime\Db::pdo();
+        if (!$isCardPayment && !\Faoxima\Orders\Checkout\PrimaryPolicy::collection($pdo,$method,$ck === null)) {
+            \Faoxima\Api\Runtime\Response::fail(409, 'این قابلیت در حال حاضر در دسترس نیست.');
+        }
         $lockStmt = $pdo->prepare('SELECT GET_LOCK(:n, 5)');
         $lockStmt->execute([':n' => $lockName]);
         $lockAcquired = (int) $lockStmt->fetchColumn() === 1;
@@ -679,7 +682,12 @@ final class PaymentInitHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         } else {
             $orderId = bin2hex(random_bytes(5));
-            if (is_callable([\Faoxima\Payments\Receipts\Settings::class, 'enabled']) && \Faoxima\Payments\Receipts\Settings::enabled(\Faoxima\Api\Runtime\Db::pdo())) {
+            $db = \Faoxima\Api\Runtime\Db::pdo();
+            $instant = \Faoxima\Payments\Receipts\Settings::enabled($db);
+            if (!\Faoxima\Orders\Checkout\PrimaryPolicy::collection($db,$instant ? 'online' : 'card',$this->checkoutId === null)) {
+                \Faoxima\Api\Runtime\Response::fail(409, 'این قابلیت در حال حاضر در دسترس نیست.');
+            }
+            if ($instant) {
                 $sbvPrep = \Faoxima\Payments\Receipts\ReceiptOrders::prepare(\Faoxima\Api\Runtime\Db::pdo(), $orderId, (string) $this->user['id'], $amount);
                 if (empty($sbvPrep['ok'])) {
                     if (($sbvPrep['reason'] ?? '') === 'active_exists' && is_array($sbvPrep['active'] ?? null)) {

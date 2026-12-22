@@ -105,6 +105,7 @@ final class OwnerOrder
                 if ($renewal && !str_starts_with($group, OwnerQuote::generation($db, $sources))) {
                     throw new DomainException('Superseded renewal quote');
                 }
+                if (count($rows)>1 && !StorePolicy::effective($db,$seller,true)['bulk']) throw new DomainException();
                 self::enqueue($db, $seller, $actor, $rows);
                 $read->execute($scope);
                 $rows = $read->fetchAll(PDO::FETCH_ASSOC);
