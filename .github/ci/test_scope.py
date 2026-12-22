@@ -23,6 +23,7 @@ class ScopeTests(unittest.TestCase):
 
     def test_review_only_draft(self):
         proof = ["docs/recovery/UI-UX/audit.tsv",
+                 "docs/recovery/post-2.7/roadmap/steps.tsv",
                  "docs/recovery/evidence/store-policy-v32/checks.txt",
                  "docs/recovery/evidence/store-policy-v32/independent.txt"]
         self.assertEqual(scope.classify(proof), "docs")

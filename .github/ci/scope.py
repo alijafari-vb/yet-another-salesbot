@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 DOCS = {"README.md", "AGENTS.md", "CHANGELOG.md"}
-TRACKING = {"checks.tsv", "weights.tsv", "evidence.tsv", "versions.tsv"}
+TRACKING = {"checks.tsv", "weights.tsv", "evidence.tsv", "versions.tsv", "steps.tsv"}
 
 
 def classify(paths):
