@@ -1,0 +1,125 @@
+07cbea3cde4ba118d45829c6751cdfddd1136942
+PHP 8.4.27 (cli) (built: Oct 21 2026 07:53:46) (NTS)
+VERSION()
+11.8.9-MariaDB-0+deb13u1 from Debian
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+scripts/tests/store-policy.php
+Parallel first reviews and commits preserved both seller histories.
+Design labels and flip/restore passed for 17 central and 9 delegated settings across two shops.
+Wrong owner, administrator, scope, stale reviews and disabled transfer rejected.
+Policy finance passed: prior invoice, refused draft rollback, tenant credit, web stop and wallet replay.
+Telegram owner contact, membership failure, recovery and existing invoice passed.
+Instant vs wallet-only settlement, crypto, deposit, trial, pause, rotation and adjustment gates passed.
+independent suite gates.php
+PASS bind blue
+PASS bind green
+PASS foreign owner rejected
+PASS foreign owner rejected inverse
+PASS non-admin and case mismatch rejected
+PASS wrong channel
+PASS independent owners
+PASS central admin
+PASS independent collector and deposit gates
+PASS crypto digitaltron
+PASS crypto nowpayment
+PASS crypto plisio
+PASS crypto tonpay
+PASS crypto iranpay2
+PASS crypto digitaltron_pay_USDT
+PASS manual vs automatic
+PASS config drift
+PASS issuer replay
+PASS automatic invoice blocked
+PASS wallet only marker
+PASS external provider wallet-only conflict
+PASS prior invoice still payable
+PASS wallet-only paid once
+PASS unverified contact rejected
+PASS foreign phone rejected
+PASS verified contact accepted
+PASS channel absent fails closed
+PASS multiple channels fail closed
+PASS membership provider error
+PASS nonmember blocked
+PASS restricted current member permitted
+PASS membership outage prior invoice preserved
+PASS independent web checkout unaffected
+independent suite membership-race.php
+PASS bind blue
+PASS bind green
+PASS foreign owner rejected
+PASS foreign owner rejected inverse
+PASS non-admin and case mismatch rejected
+PASS wrong channel
+PASS independent owners
+PASS central admin
+PASS independent collector and deposit gates
+PASS crypto digitaltron
+PASS crypto nowpayment
+PASS crypto plisio
+PASS crypto tonpay
+PASS crypto iranpay2
+PASS crypto digitaltron_pay_USDT
+PASS manual vs automatic
+PASS config drift
+PASS issuer replay
+PASS automatic invoice blocked
+PASS wallet only marker
+PASS external provider wallet-only conflict
+PASS prior invoice still payable
+PASS wallet-only paid once
+PASS unverified contact rejected
+PASS foreign phone rejected
+PASS verified contact accepted
+PASS channel absent fails closed
+PASS multiple channels fail closed
+PASS membership provider error
+PASS nonmember blocked
+PASS channel changed while checking
+PASS new channel reverified
+PASS membership outage prior invoice preserved
+PASS independent web checkout unaffected
+independent suite forapp.php
+PASS bind blue
+PASS bind green
+PASS foreign owner rejected
+PASS foreign owner rejected inverse
+PASS non-admin and case mismatch rejected
+PASS wrong channel
+PASS independent owners
+PASS central admin
+PASS independent collector and deposit gates
+PASS crypto digitaltron
+PASS crypto nowpayment
+PASS crypto plisio
+PASS crypto tonpay
+PASS crypto iranpay2
+PASS crypto digitaltron_pay_USDT
+PASS manual vs automatic
+PASS config drift
+PASS issuer replay
+PASS automatic invoice blocked
+PASS wallet only marker
+PASS external provider wallet-only conflict
+PASS preserved exact-match prior invoice and replay despite equal wallet-only draft
+PASS single payment
+PASS genuine ambiguity still rejected
+independent suite changes.php
+PASS bind blue
+PASS bind green
+PASS foreign owner rejected
+PASS foreign owner rejected inverse
+PASS non-admin and case mismatch rejected
+PASS wrong channel
+PASS independent owners
+PASS central admin
+PASS adjustment allowed
+PASS adjustment replay after disable
+PASS new adjustment denied
+PASS one adjustment and exact money
+PASS rotation denied without remote call
+PASS pause denied without remote call
+PASS trial disabled
+scripts/tests/customer-wallet.php
+Scoped wallet receipt, preview, rollback, payment, delivery and refunds passed.
+Two purchases competing for one wallet allowed one debit.
