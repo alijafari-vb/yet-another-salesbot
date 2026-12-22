@@ -66,10 +66,17 @@ foreach ([$shop, ['botToken' => $shop['botToken']] + $new, ['webhookSecret' => $
     } catch (DomainException) {
     }
 }
+$expiredRotation = substr(Registry::issue($db, 'alpha', $new, 'fixture'), strlen('/start bind_'));
+$db->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE channel='alpha'");
+verifyRegistration(!Registry::confirm($db, 'alpha', $new, $owner, $expiredRotation));
+verifyRegistration(!Registry::active($db, 'alpha', $new));
 $proof = substr(Registry::issue($db, 'alpha', $new, 'fixture'), strlen('/start bind_'));
+verifyRegistration(!Registry::confirm($db, 'alpha', $new, $owner, $expiredRotation));
 verifyRegistration(!Registry::confirm($db, 'alpha', $shop, $owner, $proof));
 verifyRegistration(!Registry::confirm($db, 'alpha', $new, $owner + 1, $proof));
+verifyRegistration(!Registry::active($db, 'alpha', $new));
 verifyRegistration(Registry::confirm($db, 'alpha', $new, $owner, $proof));
+verifyRegistration(!Registry::confirm($db, 'alpha', $new, $owner, $proof));
 verifyRegistration(!Registry::active($db, 'alpha', $shop));
 verifyRegistration(Registry::active($db, 'alpha', $new));
 verifyRegistration(Registry::active($db, 'beta', $beta));
