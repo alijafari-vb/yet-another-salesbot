@@ -21,6 +21,31 @@ class ScopeTests(unittest.TestCase):
             "docs/recovery/post-2.7/roadmap/checks.tsv", "docs/recovery/evidence/x/ui.png"]), "docs")
         self.assertEqual(scope.classify(["AGENTS.md", "app/assets/css/seller-store.css"]), "ui")
 
+    def test_review_only_draft(self):
+        proof = ["docs/recovery/UI-UX/audit.tsv",
+                 "docs/recovery/evidence/store-policy-v32/checks.txt",
+                 "docs/recovery/evidence/store-policy-v32/independent.txt"]
+        self.assertEqual(scope.classify(proof), "docs")
+        self.assertEqual(scope.classify(proof + ["app/assets/x.css"]), "ui")
+        for path in ["docs/recovery/UI-UX/other.tsv", "docs/recovery/UI-UX/check_audit.py",
+                     "docs/recovery/UI-UX/YASB-Design-v3.html", "docs/recovery/audit.tsv",
+                     "docs/recovery/evidence-other/x/checks.txt", "scripts/test.txt",
+                     "docs/recovery/evidence/x/checks.txt.php", "docs/recovery/evidence/x/data.sql",
+                     "src/API.php", "app/assets/design-store.js", ".github/ci/scope.py"]:
+            with self.subTest(path=path):
+                self.assertEqual(scope.classify(proof + [path]), "full")
+
+    @patch.dict("os.environ", {"GITHUB_API_URL":"https://api.github.com",
+                             "GITHUB_REPOSITORY":"owner/yasb", "GH_TOKEN":"fixture"})
+    def test_review_delta_requires_green_parent(self):
+        for result, expected in [("success", "docs"), ("failure", "full"), (None, "full"),
+                                 ("cancelled", "full")]:
+            run = dict(self.run, conclusion=result)
+            diff = b"docs/recovery/UI-UX/audit.tsv\0docs/recovery/evidence/x/checks.txt\0"
+            with patch.object(scope, "git", side_effect=[b"b"*40, b"review", diff]), patch.object(
+                    scope, "urlopen", return_value=io.BytesIO(json.dumps({"workflow_runs":[run]}).encode())):
+                self.assertEqual(scope.select(self.event), expected)
+
     def test_mixed_and_unknown(self):
         for path in ["table.php", "app/assets/app.js", "scripts/tests/pay.cjs", "a.sql",
                      "docs/benchmark/tool.py", ".github/workflows/regression.yml",
