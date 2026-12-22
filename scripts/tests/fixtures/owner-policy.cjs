@@ -56,7 +56,13 @@ module.exports = async function ownerPolicy({ browser, owner, buyer, origin, alt
         });
         await expect.poll(() => pwa(entry)).toBe(true);
     };
-    assert.deepEqual(account.obj.workspace, [read.route]);
+    assert.deepEqual(account.obj.workspace, [read.route, 'owner/creditHub']);
+    const creditRead = { ...read, route: 'owner/creditHub' };
+    const credit = await send(creditRead);
+    assert.equal(credit.layout, 'v32');
+    assert.match(credit.values.t8, /تومان/);
+    await send({ ...creditRead, phase: 'commit' }, 400);
+    assert.equal((await buyer.request.post(target + '&workspace=1', { headers: buyerHeaders, data: creditRead })).status(), 403);
     assert.equal(customer.obj.workspace, undefined);
     assert.equal((await buyer.request.post(target + '&workspace=1', { headers: buyerHeaders, data: read })).status(), 403);
     await send(read, 403, { Origin: origin });
@@ -74,6 +80,13 @@ module.exports = async function ownerPolicy({ browser, owner, buyer, origin, alt
         return { ...read, phase: 'commit', token: preview.token, reference: data.reference };
     };
     await owner.goto(origin + '/app/storefront.php?channel=alpha&ui=design&section=account');
+    const creditLink = owner.locator('[data-go="creditHub"]');
+    await creditLink.click({timeout:8000});
+    await expect(owner.locator('#workspace3 h1')).toHaveText('اعتبار نمایندگی');
+    await expect(owner.locator('#workspace3')).toContainText('پیش‌پرداخت');
+    await expect(owner.locator('#workspace3 [data-intent=wcNew]')).not.toBeVisible();
+    if (process.env.YASB_WEB_CREDIT_SCREEN) await owner.locator('#workspace3').screenshot({path:process.env.YASB_WEB_CREDIT_SCREEN});
+    await owner.locator('#workspace3 [data-intent=back]').click();
     await owner.locator('[data-go="localPolicy"]').click({timeout:8000});
     const screen = owner.locator('#workspace3');
     const field = screen.locator('[name=set3_card]');
@@ -126,6 +139,7 @@ module.exports = async function ownerPolicy({ browser, owner, buyer, origin, alt
         await change('suspend');
         assert.equal((await brand(owner.request, source)).obj.workspace, undefined);
         await send(read, 403);
+        await send(creditRead, 403);
         await send(restore, 403);
         await change('resume');
     } finally {

@@ -26,6 +26,7 @@ $amount = filter_var($argv[$amountIndex] ?? '', FILTER_VALIDATE_INT);
 $state = $argv[4] ?? '';
 if (!match ($action) {
     'configure' => $argc === 5 && $amount !== false && $amount >= 0 && in_array($state, ['active', 'suspended'], true),
+    'deposit' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\Aagency:[a-z0-9][a-z0-9._-]{0,119}\z/', $argv[3]),
     'settle' => $argc === 5 && $amount !== false && $amount > 0 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[3]),
     'refund', 'refund-wallet' => $argc === 7 && (($action === 'refund-wallet') === str_starts_with($argv[4], 'wallet/')) && $amount !== false && $amount > 0 && preg_match('/\A[0-9a-f]{32}\z/', $argv[3])
         && $argv[4] !== '' && strlen($argv[4]) <= 128 && preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[5]),
@@ -35,18 +36,19 @@ if (!match ($action) {
     'closed-period' => $argc === 4 && filter_var($argv[3], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false,
     'journal' => $argc === 3 || ($argc === 5 && match ($argv[3]) {
         'capture' => preg_match('/\A[0-9a-f]{32}\z/', $argv[4]),
-        'settlement', 'refund' => preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[4]),
+        'settlement', 'refund', 'deposit' => preg_match('/\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/', $argv[4]),
         default => false,
     }),
     default => false,
 }) {
     fwrite(STDERR, "Usage: php scripts/checkout-seller-credit.php configure <channel> <limit-toman> <active|suspended>\n"
+        . "       php scripts/checkout-seller-credit.php deposit <channel> <agency:verified-receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php settle <channel> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund <channel> <invoice-id> <payment-reference> <receipt-reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php refund-wallet <channel> <invoice-id> wallet/<invoice-id> <reference> <amount-toman>\n"
         . "       php scripts/checkout-seller-credit.php bind-membership <channel> <accepted-reference>\n"
         . "       php scripts/checkout-seller-credit.php statement <channel>\n"
-        . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund> <reference>]\n"
+        . "       php scripts/checkout-seller-credit.php journal <channel> [<capture|settlement|refund|deposit> <reference>]\n"
         . "       php scripts/checkout-seller-credit.php reconcile <channel> <statement.json>\n"
         . "       php scripts/checkout-seller-credit.php close-period <channel> <statement.json>\n"
         . "       php scripts/checkout-seller-credit.php closed-period <channel> <until-utc>\n");
@@ -129,6 +131,12 @@ try {
     $result = null;
     if ($action === 'configure') {
         SellerCredit::configure($pdo, $seller, $amount, $state === 'suspended');
+    } elseif ($action === 'deposit') {
+        $config = CheckoutChannels::parse($channels)[$channel];
+        if (empty($config['manualCardOnly'])) {
+            throw new SellerCreditConflict('not_a_reseller_channel');
+        }
+        $result = SellerCredit::deposit($pdo, $seller, $argv[3], $amount, time());
     } elseif ($action === 'settle') {
         $result = SellerCredit::settle($pdo, $seller, $argv[3], $amount, time());
     }

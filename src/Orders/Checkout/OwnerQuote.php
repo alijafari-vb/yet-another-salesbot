@@ -60,7 +60,7 @@ final class OwnerQuote
             $price = (int) ($rows[0]['final_price'] ?? $terms['finalPrice'] ?? 0);
             if (!$rows && $quantity>1 && !StorePolicy::effective($db,$seller,true)['bulk']) throw new DomainException();
             if ($cost <= 0 || $price <= 0 || $quantity > intdiv(PHP_INT_MAX, max($cost, $price))
-                || $quantity > intdiv($credit['availableToman'], $cost)) throw new DomainException('Unavailable terms');
+                || $quantity > intdiv((int) $credit['purchaseCapacityToman'], $cost)) throw new DomainException('Unavailable terms');
             if (!$rows) {
                 $prefix = self::prefix($db, $seller, $channel);
                 // No retail payment route, loyalty grant, invoice or credit hold for a preview.
@@ -143,7 +143,7 @@ final class OwnerQuote
             $cost = $terms['renewalWholesalePrice'] ?? 0;
             if (count($items)>1 && !StorePolicy::effective($db,$seller,true)['bulk']) throw new DomainException();
             if ($cost <= 0 || $price <= 0 || count($items) > intdiv(PHP_INT_MAX, max($cost, $price))
-                || count($items) > intdiv($credit['availableToman'], $cost)) throw new DomainException('Unavailable terms');
+                || count($items) > intdiv((int) $credit['purchaseCapacityToman'], $cost)) throw new DomainException('Unavailable terms');
             unset($config['forappAccount'], $config['offers'][$offer]['renewalLoyaltyPoints']);
             $group = $generation . bin2hex(random_bytes(8));
             // Only the original purchase holds the unique panel name.

@@ -370,7 +370,7 @@ function mountWorkspace() {
     YASBWorkspace.mount(root,{
         ...workspace3,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
         request:payload=>designRequest({workspace:'1'},payload),
-        exit:()=>!designWeb && ['owner/bank','owner/localPolicy'].includes(workspace3.route) && !designBrand.workspace.includes('owner/manage')
+        exit:()=>!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub'].includes(workspace3.route) && !designBrand.workspace.includes('owner/manage')
             ? designLegacy('transfer') : designShow(trail.pop()||'account',false)
     });
 }

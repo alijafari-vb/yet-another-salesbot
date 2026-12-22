@@ -23,6 +23,7 @@ let ownerReceipts = null;
 let gatewaySupport = null;
 let gatewayCards = null;
 let bankWorkspace = false;
+let creditWorkspace = false;
 let policyWorkspace = false;
 let ownerPurchase = false;
 let directSupport = null;
@@ -475,6 +476,7 @@ async function transferInbox() {
     if (!web && !supportOnly) ownerReceipts = items.length;
     content.innerHTML = `<article class="card auth-card"><div class="card-body transfer-inbox">
         <h2>${supportOnly ? 'مدیریت فروشگاه' : 'رسیدهای کارت‌به‌کارت'}</h2>
+        ${creditWorkspace ? '<button type="button" class="btn btn-ghost" data-credit-workspace>اعتبار نمایندگی</button>' : ''}
         ${policyWorkspace ? '<button type="button" class="btn btn-ghost" data-policy>اختیارهای فروشگاه</button>' : ''}
         ${managePlans ? planEntry : ''}
         ${directSupport !== null && gatewaySupport !== false && (ownerReceipts !== null || gatewaySupport) ? `<details ${supportOnly ? 'open' : ''}>
@@ -1315,11 +1317,14 @@ shell.addEventListener('click', async event => {
     if (shortcut || file) event.preventDefault();
     const button = shortcut || file || event.target.closest('button');
     if (!button || busy || (button.form && button.type === 'submit')) return;
-    if ((bankWorkspace && button.hasAttribute('data-bank')) || (policyWorkspace && button.hasAttribute('data-policy'))) {
+    const ownerRoute = bankWorkspace && button.hasAttribute('data-bank') ? 'owner/bank' :
+        policyWorkspace && button.hasAttribute('data-policy') ? 'owner/localPolicy' :
+        creditWorkspace && button.hasAttribute('data-credit-workspace') ? 'owner/creditHub' : null;
+    if (ownerRoute) {
         const url = new URL(location.href);
         url.searchParams.delete('legacy');
         url.searchParams.set('ui','design');
-        url.searchParams.set('workspace',button.hasAttribute('data-policy') ? 'owner/localPolicy' : 'owner/bank');
+        url.searchParams.set('workspace',ownerRoute);
         return location.assign(url.href);
     }
     if (managePlans && button.dataset.plan) {
@@ -1519,6 +1524,7 @@ async function boot() {
         gatewaySupport = !web && directSupport !== null && typeof brand.gatewaySupport === 'boolean' ? brand.gatewaySupport : null;
         gatewayCards = !web && typeof brand.gatewayCards === 'boolean' ? brand.gatewayCards : null;
         ownerReceipts = brand.pendingReceipts ?? null;
+        creditWorkspace = !web && brand.workspace?.includes('owner/creditHub') === true;
         bankWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank');
         policyWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/localPolicy');
         ownerPurchase = !web && brand.ownerPurchase === true;

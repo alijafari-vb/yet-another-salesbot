@@ -100,6 +100,12 @@ checkCredit(preg_match('/^erfshop-[1-9][0-9]{2}-ali$/D', $other['items'][0]['nam
     'Two stores with the same normalized prefix were not separated');
 require __DIR__ . '/owner-order.php';
 exerciseOwnerOrder($pdo, $batch, $ten, $expiring, $denied);
+SellerCredit::configure($pdo, 872, 0, false);
+SellerCredit::deposit($pdo, 872, 'agency:fixture-owner-advance', 120000, time());
+$prepaid = OwnerQuote::open($pdo, 'erf-shop', 77102, 'prepaid', 'office', 'prepaid');
+checkCredit($prepaid['cost'] === 120000 && SellerCredit::statement($pdo, 872)['prepaidToman'] === 120000,
+    'Owner quote did not see the prepaid purchase capacity or charged during preview');
+$denied(fn () => OwnerQuote::open($pdo, 'erf-shop', 77102, 'prepaid-group', 'office', 'prepaid-group', 2));
 checkCredit(Registry::revoke($pdo, 'erfshop', $channel, 'fixture'), 'Disconnect fixture seller');
 $denied(fn () => $quote('group', 'office', 5));
 $denied(fn () => \Faoxima\Orders\Checkout\OwnerOrder::confirm($pdo, 'erfshop', 77101, $batch['reference']));

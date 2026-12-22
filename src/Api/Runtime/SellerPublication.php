@@ -113,7 +113,7 @@ final class SellerPublication
                 if ($history->fetchColumn()) continue;
             }
             $credit = SellerCredit::statement($db, $tenant);
-            if (!$credit || !$credit['reconciled'] || $credit['suspended'] || $credit['availableToman'] < $receipt['cost']) continue;
+            if (!$credit || !$credit['reconciled'] || $credit['suspended'] || (int) $credit['purchaseCapacityToman'] < (int) $receipt['cost']) continue;
             SellerMembership::bindLocked($db, $ref, $tenant);
             if ($current) {
                 $db->prepare('INSERT INTO seller_brand_history (application_id,visible_revision,previous_revision,generation)

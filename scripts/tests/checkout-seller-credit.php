@@ -51,6 +51,7 @@ if (($argv[1] ?? null) === '--worker') {
         'buy' => issueCredit($pdo, (int) $seller, (int) $input),
         'pay' => CheckoutInvoices::acceptVerifiedPayment($pdo, (int) $seller, $input, 'verified-receipt', 95000),
         'expire' => CheckoutDrafts::expire($pdo, (int) $seller, (int) $input, time()),
+        'deposit' => SellerCredit::deposit($pdo, (int) $seller, $input, 20000, time()),
         'settle' => SellerCredit::settle($pdo, (int) $seller, $input, 20000, time()),
         'refund' => applyFixtureRefund($pdo, (int) $seller, substr($input, 0, 32), 'verified-receipt', substr($input, 33), 40000),
         'close' => SellerPeriodClose::close($pdo, (int) $seller, json_decode($input, true, 16, JSON_THROW_ON_ERROR), time()),
@@ -381,3 +382,80 @@ exerciseSellerRefundReservation($pdo, $driver);
 require __DIR__ . '/fixtures/seller-membership.php';
 exerciseSellerMembership($pdo);
 require __DIR__ . '/fixtures/owner-quote.php';
+
+
+SellerCredit::configure($pdo, 51, 0, false);
+SellerCredit::configure($pdo, 52, 0, false);
+$depositRef = 'agency:fixture-transfer-1';
+$recordedAt = time();
+$deposits = compete($pdo, [[51, 'deposit', $depositRef], [51, 'deposit', $depositRef]]);
+$results = array_column($deposits, 'value');
+sort($results);
+checkCredit($results === ['recorded', 'replayed'], 'Each verified central transfer must post exactly once');
+checkCredit(creditAttempt(fn () => SellerCredit::deposit($pdo, 52, $depositRef, 20000, time())) ===
+    ['conflict' => 'deposit_reference_conflict'], 'Another shop reused the central receipt');
+SellerCredit::configure($pdo, 53, 0, false);
+SellerCredit::configure($pdo, 54, 0, false);
+$sharedRef = 'agency:fixture-transfer-tenant-race';
+$tenantRace = compete($pdo, [[53, 'deposit', $sharedRef], [54, 'deposit', $sharedRef]]);
+checkCredit(array_column($tenantRace, 'value') === ['recorded']
+    && array_column($tenantRace, 'conflict') === ['deposit_reference_conflict'],
+    'Two shops posted the same verified transfer concurrently');
+checkCredit(creditAttempt(fn () => SellerCredit::deposit($pdo, 51, $depositRef, 20001, time())) ===
+    ['conflict' => 'deposit_reference_conflict'], 'A changed amount reused the central receipt');
+checkCredit(creditAttempt(fn () => SellerCredit::settle($pdo, 51, $depositRef, 1, time())) ===
+    ['conflict' => 'settlement_reference_conflict'], 'A deposit reference entered the settlement rail');
+$journal = SellerCredit::journal($pdo, 51);
+checkCredit($journal['reconciled'] && $journal['recordedPrepaidToman'] === '20000'
+    && $journal['journalReceivableToman'] === '-20000', 'Prepayment was not separately reconciled');
+$document = SellerCredit::journalDocument($pdo, 51, 'deposit', $depositRef);
+checkCredit($document['invoiceId'] === null
+    && $document['lines'][1] === ['account' => 'seller_receivable', 'side' => 'credit', 'amountToman' => '20000']
+    && SellerCredit::journalDocument($pdo, 52, 'deposit', $depositRef) === null, 'Receipt scope changed');
+$report = \Faoxima\Orders\Checkout\SellerPeriodJournal::reconcile($pdo, 51, [
+    'sellerId' => 51, 'unit' => 'whole_toman', 'from' => $recordedAt - 1, 'until' => time() + 1,
+    'openingRetailFundsToman' => '0', 'closingRetailFundsToman' => '0',
+    'openingWholesaleToman' => '0', 'closingWholesaleToman' => '-20000',
+    'movements' => [['kind' => 'deposit', 'referenceHex' => bin2hex($depositRef), 'amountToman' => '20000']],
+]);
+checkCredit($report['reconciled'] && $report['wholesaleDepositsToman'] === '20000'
+    && $report['retailReceiptsToman'] === '0' && $report['wholesaleSettlementsToman'] === '0',
+    'A deposit was omitted from the period or treated as retail income or repaid debt');
+
+$quotes = [
+    creditQuote($pdo, 51, 'use-deposit-1', 14000),
+    creditQuote($pdo, 51, 'use-deposit-2', 14000),
+];
+$competing = compete($pdo, array_map(fn ($draft) => [51, 'buy', $draft], $quotes));
+checkCredit(count(array_column($competing, 'value')) === 1
+    && array_column($competing, 'conflict') === ['credit_limit'], 'One advance funded two competing holds');
+$invoice = array_column($competing, 'value')[0];
+checkCredit(CheckoutInvoices::acceptVerifiedPayment($pdo, 51, $invoice, 'verified-retail-sale', 95000) === 'ready_for_delivery'
+    && CheckoutDelivery::run($pdo, 51, $invoice, $driver) === 'delivered', 'Prepaid order did not complete');
+$balance = SellerCredit::statement($pdo, 51);
+checkCredit($balance['reconciled'] && $balance['prepaidToman'] === 6000 && $balance['outstandingToman'] === 0
+    && $balance['reservedToman'] === 0 && $balance['depositedToman'] === 20000
+    && $balance['purchaseCapacityToman'] === 6000,
+    'A captured sale did not consume the advance exactly once');
+echo "Verified advance passed: one whole-toman posting, receipt and tenant isolation, separate journal, and one competing capture.\n";
+
+SellerCredit::configure($pdo, 55, 50000, false);
+$purchase = static function (string $reference, int $cost) use ($pdo, $driver): string {
+    $id = issueCredit($pdo, 55, creditQuote($pdo, 55, $reference, $cost));
+    checkCredit(is_string($id) && CheckoutInvoices::acceptVerifiedPayment($pdo, 55, $id, $reference, 95000) === 'ready_for_delivery'
+        && CheckoutDelivery::run($pdo, 55, $id, $driver) === 'delivered', 'Funding allocation fixture could not deliver');
+    return $id;
+};
+$purchase('earlier-debt', 20000);
+SellerCredit::deposit($pdo, 55, 'agency:fixture-mixed-refund', 7000, time());
+$mixed = $purchase('mixed-funding', 14000);
+checkCredit(applyFixtureRefund($pdo, 55, $mixed, 'mixed-funding', 'half-refund', 47500) === 'recorded'
+    && SellerCredit::statement($pdo, 55)['prepaidToman'] === 3500
+    && SellerCredit::statement($pdo, 55)['outstandingToman'] === 23500,
+    'Partial refund settled unrelated debt or failed to restore the advance share');
+checkCredit(applyFixtureRefund($pdo, 55, $mixed, 'mixed-funding', 'rest-refund', 47500) === 'recorded'
+    && SellerCredit::statement($pdo, 55)['prepaidToman'] === 7000
+    && SellerCredit::statement($pdo, 55)['outstandingToman'] === 20000
+    && SellerCredit::statement($pdo, 55)['reconciled'],
+    'Full refund of mixed funding failed to restore the original advance and debt balances');
+echo "Mixed funding refunded to its original advance and debt shares without changing earlier debt.\n";

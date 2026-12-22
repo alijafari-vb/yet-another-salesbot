@@ -10,6 +10,12 @@ async function run() {
             ? route.continue() : route.abort());
         const params = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
         await page.goto(base + '/app/seller.php?channel=seller&section=transfer#' + params);
+        await page.locator('[data-credit-workspace]').click({timeout:5000});
+        const credit = page.locator('#workspace3');
+        await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
+        await expect(credit).toContainText('پیش‌پرداخت');
+        if (process.env.YASB_MINI_CREDIT_SCREEN) await credit.screenshot({path:process.env.YASB_MINI_CREDIT_SCREEN});
+        await credit.locator('[data-intent=back]').click();
         await page.locator('[data-policy]').click({timeout:5000});
         const policy = page.locator('#workspace3');
         const setting = policy.locator('[name=set3_card]');

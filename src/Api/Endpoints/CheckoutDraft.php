@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\StorefrontDomain;
+use Faoxima\Api\Runtime\SellerCreditWorkspace;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
@@ -180,6 +181,16 @@ final class CheckoutDraft
                     return;
                 }
                 if (!$bankOwner && !$webOwner) Response::forbidden();
+                if (($payload['route'] ?? null) === SellerCreditWorkspace::ROUTE) {
+                    if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
+                        Response::badRequest();
+                    }
+                    $credit = SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner,
+                        $bankOwner ? (int) $customerId : null);
+                    if (!$credit) Response::forbidden();
+                    Response::ok($credit);
+                    return;
+                }
                 if (($payload['route'] ?? null) === SellerLocalPolicy::ROUTE) {
                     self::validatePolicyRequest($payload);
                     try {
@@ -353,6 +364,10 @@ final class CheckoutDraft
                         $policy = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,
                             $bankOwner ? (int)$customerId : null,['phase'=>'read']);
                         if ($policy) $result['workspace'][] = SellerLocalPolicy::ROUTE;
+                    }
+                    if ($_GET['view'] === 'brand' && ($webOwner || $bankOwner)
+                        && SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner, $bankOwner ? (int) $customerId : null)) {
+                        $result['workspace'][] = SellerCreditWorkspace::ROUTE;
                     }
                     if ($_GET['view'] === 'brand' && $centralActor
                         && ResellerCardPolicy::handle($connect(), $customerId, $name, ['phase'=>'read'])) {

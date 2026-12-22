@@ -210,7 +210,7 @@ async function designReady(brand, initial) {
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
     const requested=query.get('workspace');
-    if (['owner/bank','owner/localPolicy','admin/rules'].includes(requested)) {
+    if (['owner/bank','owner/localPolicy','owner/creditHub','admin/rules'].includes(requested)) {
         if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
             throw new Error('Unavailable workspace');
         }

@@ -56,7 +56,7 @@ final class SellerLocalPolicy
     }
 
     /** Authority comes from the source account and its published shop, never a linked Telegram ID. */
-    private static function web(PDO $db, string $name, int $source, array $channels, array $owner): ?array
+    public static function webAuthority(PDO $db, string $name, int $source, array $channels, array $owner): ?array
     {
         $account = $owner['account'];
         $query = $db->prepare('SELECT p.tenant_id,p.channel,d.brand,m.revision,HEX(a.id) AS application,
@@ -109,7 +109,7 @@ final class SellerLocalPolicy
                 $brand = \Faoxima\Telegram\Runtime\AgentShop::brand($db,$channel,$channel['brand'])['name'];
             } else {
                 if (!$owner) return null;
-                $authority = self::web($db,$name,$channel['sellerId'],$channels,$owner);
+                $authority = self::webAuthority($db,$name,$channel['sellerId'],$channels,$owner);
                 if (!$authority) return null;
                 [$shop,$actor,$binding,$brand] = $authority;
             }
