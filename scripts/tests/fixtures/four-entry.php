@@ -208,7 +208,6 @@ try {
     $adminDecision(9100,'cfmacea',$decision);
     $adminDecision(9100,'cfmacea',$decision);
     $exchange([], 'approved');
-    $finished = true;
     $miniExchange(['command'=>'approved'], 'mini-approved');
     $miniFinished = true;
     $countBefore = count($messages());
@@ -222,6 +221,9 @@ try {
         && (int) $scalar("SELECT COUNT(*) FROM wallet_ledger WHERE ref_table='Requestagent' AND ref_id='$decision' AND direction='debit' AND amount=50000") === 1,
         'Expected one request, accepted role and single debit');
     echo "Same account across native bot, Mini App UI and Worker, web and installed PWA passed.\n";
+
+    require __DIR__ . '/agent-shop-binding.php';
+    $finished = true;
 
     $bot('/shop');
     $bot($button($last(), 'q'));

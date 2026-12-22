@@ -189,6 +189,80 @@ async function run() {
             });
             await waitFor(() => document.body.innerText.includes('108,000') && document.body.innerText.includes('اعتبار کافی نیست'));
             if (process.env.YASB_AGENT_SCREEN) await page.screenshot({ path: process.env.YASB_AGENT_SCREEN });
+            console.log('approved');
+
+            const { token } = await read();
+            const phone = await browser.newContext({
+                viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+                storageState: await page.context().storageState(),
+            });
+            await phone.route('**/*', route => new URL(route.request().url()).origin === origin
+                ? route.continue() : route.abort());
+            try {
+                const ownerPage = await phone.newPage();
+                await ownerPage.goto(manifest + '&ui=design&section=account');
+                await ownerPage.locator('[data-go=agency]').click();
+                await ownerPage.getByRole('button', { name: 'نمایندگی من', exact: true }).click();
+                await ownerPage.getByText('راه‌اندازی فروشگاه من', { exact: true }).click();
+                const setup = ownerPage.locator('details').filter({ has: ownerPage.locator('[data-shop-token]') });
+                await expect(setup.locator('input')).toHaveCount(3);
+                const whiteLogo = await ownerPage.evaluate(() => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 24;
+                    const image = canvas.getContext('2d');
+                    image.fillStyle = '#fff';
+                    image.fillRect(0, 0, 24, 24);
+                    return canvas.toDataURL('image/png').split(',')[1];
+                });
+                await setup.getByLabel('نام فروشگاه').fill('فروشگاه آزمایشی');
+                await setup.getByLabel('لوگو تا ۲ مگابایت').setInputFiles({
+                    name: 'fixture-logo.png', mimeType: 'image/png', buffer: Buffer.from(whiteLogo, 'base64'),
+                });
+                await setup.getByLabel('توکن بات').fill(token);
+                expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+                const activation = ownerPage.waitForResponse(response => response.url().includes('session=seller-agent')
+                    && response.request().postDataJSON()?.operation === 'activate');
+                await setup.getByRole('button', { name: 'ادامه و تأیید در بات' }).click();
+                const activationResponse = await activation;
+                expect(activationResponse.status()).toBe(200);
+                const body = activationResponse.request().postDataJSON();
+                expect(Object.keys(body).sort()).toEqual(['logo', 'operation', 'proof', 'title']);
+                expect(body.proof === createHash('sha256').update(token).digest('hex')).toBe(true);
+                expect(JSON.stringify(body).includes(token)).toBe(false);
+                const confirmation = ownerPage.getByRole('link', { name: 'تأیید در بات' });
+                await expect(confirmation).toBeVisible();
+                const pending = await confirmation.getAttribute('href');
+                expect(/^https:\/\/t\.me\/FixtureAgentBot\?start=bind_[a-f0-9]{32}$/.test(pending)).toBe(true);
+                console.log(pending);
+
+                const { store, manage, owner, customer } = await read();
+                await ownerPage.getByRole('button', { name: 'بررسی وضعیت' }).click();
+                await expect(ownerPage.getByRole('link', { name: 'ورود به مدیریت' }))
+                    .toHaveAttribute('href', 'https://t.me/FixtureAgentBot?start=manage');
+                await expect(ownerPage.getByRole('link', { name: 'مشاهدهٔ بات' }))
+                    .toHaveAttribute('href', 'https://t.me/FixtureAgentBot');
+                const launch = (url, proof) => url + '#' + new URLSearchParams({
+                    tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0',
+                });
+                expect(new URL(store).origin).toBe(origin);
+                expect(new URL(manage).origin).toBe(origin);
+                await ownerPage.goto(launch(manage, owner));
+                await expect(ownerPage.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
+                await expect(ownerPage.locator('#seller-brand canvas')).toBeVisible();
+                await expect(ownerPage.locator('.transfer-inbox')).toBeVisible();
+
+                const visitor = await phone.newPage();
+                await visitor.goto(launch(store, customer));
+                await expect(visitor.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
+                const denied = visitor.waitForResponse(response => response.url().includes('card=inbox'));
+                await visitor.goto(launch(manage, customer));
+                expect((await denied).status()).toBe(403);
+                await expect(visitor.locator('.transfer-inbox')).toHaveCount(0);
+                await expect(visitor.locator('[data-transfer=register]')).toHaveCount(0);
+                console.log('shop-ready');
+            } finally {
+                await phone.close();
+            }
         }, true);
     } finally {
         await browser.close();
@@ -196,4 +270,4 @@ async function run() {
         tls.closeAllConnections();
     }
 }
-run().then(() => console.log('approved')).catch(error => { console.error(error); process.exit(1); });
+run().catch(error => { console.error(error); process.exit(1); });

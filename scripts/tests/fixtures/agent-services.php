@@ -6,12 +6,10 @@ use Faoxima\Api\Runtime\SellerEnrollment;
 use Faoxima\Wallet\Ledger\Ledger;
 use Faoxima\Payments\Fulfillment\Store;
 
-// Continue the approved main account. No publication or seller membership is created.
+// The connected bot has its own registry entry. Wholesale still uses the main account.
 $GLOBALS['usernamebot'] = 'PrimaryFixtureBot';
-check((int) $scalar('SELECT COUNT(*) FROM seller_bot_registry WHERE owner_id=420001') === 0
-    && (int) $scalar('SELECT COUNT(*) FROM seller_shop_draft') === 0, 'Fixture must have no registered shop');
-$agentApi = static fn ($params, $expected = 200) =>
-    $gatewayRequest('POST', ['actions' => 'agent_services'] + $params, $buyerSession, $expected)['obj'] ?? [];
+check((int) $scalar('SELECT COUNT(*) FROM seller_bot_registry WHERE owner_id=420001 AND confirmed_at IS NOT NULL') === 1
+    && (int) $scalar('SELECT COUNT(*) FROM seller_shop_draft') === 0, 'Bot setup must not create a web shop draft');
 $agentWeb = static fn ($params) => SellerEnrollment::transact($pdo, ['id' => $owner, 'revision' => 1],
     ['agentScope' => [21, 'primary', '123'], 'source' => 21], 'seller-agent', $params);
 $list = ['operation' => 'list'];

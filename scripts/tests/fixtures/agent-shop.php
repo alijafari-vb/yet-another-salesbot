@@ -5,49 +5,6 @@ declare(strict_types=1);
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 
-check($finalAgent['shop']['state'] === 'ready', 'Missing optional setup');
-$setup = ['operation' => 'activate', 'title' => 'فروشگاه آزمایشی', 'logo' => str_repeat('_', 1536),
-    'proof' => hash('sha256', $sellerBotKey)];
-foreach (['title' => '<b>', 'logo' => 'short', 'proof' => 'wrong', 'owner' => 'other'] as $key => $value) {
-    $agentApi([$key => $value] + $setup, 409);
-}
-check(!(int) $scalar('SELECT COUNT(*) FROM seller_bot_profile'), 'Invalid setup mutated profile');
-$bindCommand = static function (array $response): string {
-    $url = $response['shop']['url'] ?? '';
-    check(preg_match('~^https://t.me/FixtureAgentBot\?start=(bind_[0-9a-f]{32})$~', $url) === 1, 'Invalid binding link');
-    return '/start ' . substr($url, strpos($url, '=') + 1);
-};
-foreach (['primary', 'seller'] as $entry) {
-    foreach (['contact' => ['user_id' => 420001], 'photo' => [['file_id' => 'fixture']]] as $kind => $media) {
-        $unsupported = $makeUpdate(420001, '/start');
-        $unsupported['message'][$kind] = $media;
-        $edgeUpdate($unsupported, 403, $entry);
-    }
-}
-$oldCommand = $bindCommand($agentWeb($setup));
-$newCommand = $bindCommand($agentApi($setup));
-$edgeUpdate($makeUpdate(420001, $oldCommand), 200, 'seller');
-$edgeUpdate($makeUpdate(420002, $newCommand), 200, 'seller');
-$pdo->exec("UPDATE user SET expire='1' WHERE id=420001");
-$edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
-$pdo->exec("UPDATE user SET expire=NULL WHERE id=420001");
-check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Unexpected owner or expired account');
-$pdo->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE channel='seller'");
-$edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
-check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Stale binding');
-$newCommand = $bindCommand($agentApi($setup));
-$edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
-$edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
-$edgeUpdate($makeUpdate(420002, '/start manage'), 200, 'seller');
-$shopMessages = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
-    file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => $row[0] === 'seller:sendmessage'));
-check(count($shopMessages) === 2, 'Binding should send exactly one owner menu');
-foreach ($shopMessages as $index => [, $message]) {
-    $menu = json_encode($message['reply_markup'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-    check(str_contains($message['text'], $setup['title'])
-        && str_contains($menu, 'ورود به مدیریت') === ($index === 0)
-        && str_contains($menu, 'section=transfer') === ($index === 0), 'Management entry or branding');
-}
 $agentApi($setup, 409);
 $shopList = $agentWeb($list);
 check($shopList['shop']['manage'] === 'https://t.me/FixtureAgentBot?start=manage'
