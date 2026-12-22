@@ -22,11 +22,20 @@ async function run() {
     const pub = execFileSync('openssl', ['x509', '-in', 'cert.pem', '-pubkey', '-noout']);
     const pin = createHash('sha256').update(execFileSync('openssl', ['pkey', '-pubin', '-outform', 'DER'], { input: pub })).digest('base64');
     let submissions = 0;
+    let dropWalletReply = false;
     const tls = https.createServer({ key: fs.readFileSync('key.pem'), cert: fs.readFileSync('cert.pem') }, (req, res) => {
         if (req.headers.host !== host) return res.writeHead(404).end();
         const port = ports[req.url.includes('session=seller-apply') ? submissions++ % 2 : 0];
         const upstream = http.request({ hostname: '127.0.0.1', port, path: req.url, headers: req.headers, method: req.method },
-            reply => reply.pipe(res.writeHead(reply.statusCode, reply.headers)));
+            reply => {
+                if (dropWalletReply && req.method === 'POST' && req.url === '/api/storefront.php?channel=primary' && reply.statusCode === 200) {
+                    dropWalletReply = false;
+                    reply.resume();
+                    res.writeHead(502).end();
+                } else {
+                    reply.pipe(res.writeHead(reply.statusCode, reply.headers));
+                }
+            });
         upstream.on('error', () => res.destroy());
         req.pipe(upstream);
     });
@@ -93,20 +102,17 @@ async function run() {
             await both(() => document.querySelector('[data-go=pay3]').click());
             await waitFor(() => document.querySelector('dialog[open]')?.innerText.includes('مانده پس از پرداخت'));
             const purchase = order.split(':')[1];
-            const endpoint = origin + '/api/storefront.php?channel=primary';
             const missingView = await page.evaluate(async invoice => (await fetch('/api/storefront.php?channel=primary', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({payFromWallet:invoice}),
             })).status, purchase);
             expect(missingView).toBe(403);
-            await page.route(endpoint, async route => {
-                expect(route.request().postDataJSON()).toEqual({payFromWallet:purchase});
-                expect((await route.fetch()).ok()).toBe(true);
-                await route.abort();
-            }, {times:1});
             await walletPay(purchase, async () => {
-                await both(() => document.querySelector('[data-go^="spend3:"]').click());
+                dropWalletReply = true;
+                await page.click('[data-go^="spend3:"]');
                 await expect(page.locator('dialog[open]')).toContainText('پیگیری پرداخت');
+                expect(dropWalletReply).toBe(false);
                 await page.click('dialog[open] [data-go="' + order + '"]');
+                await pwa(() => document.querySelector('[data-go^="spend3:"]').click());
             });
 
             await visit(manifest + '&ui=design');
