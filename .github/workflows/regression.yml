@@ -39,6 +39,8 @@ jobs:
           python3 -m unittest test_score
       - name: Test change selection
         run: python3 -m unittest discover -s .github/ci -p 'test_*.py'
+      - name: Validate the branch-specific UI audit and evidence links
+        run: python3 docs/recovery/UI-UX/check_audit.py
       - id: scope
         env:
           GH_TOKEN: ${{ github.token }}
@@ -371,6 +373,10 @@ jobs:
           coverage: none
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
+      # Fail early on the isolated TLS rehearsal before the long storefront suite.
+      - name: Rehearse customer identity on the candidate TLS gateway
+        timeout-minutes: 5
+        run: bash scripts/tests/customer-identity-gateway.sh
       - name: Check one agent account across native bot, Mini App, web and installed PWA
         env:
           MYSQL_PWD: ci-local-password
@@ -441,6 +447,3 @@ jobs:
           node --test gateway/staging-recipient-policy.test.mjs
           node scripts/tests/gateway-p1.mjs
           node scripts/tests/gateway-runtime.mjs
-      - name: Rehearse customer identity on the candidate TLS gateway
-        timeout-minutes: 5
-        run: bash scripts/tests/customer-identity-gateway.sh

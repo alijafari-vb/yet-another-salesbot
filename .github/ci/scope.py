@@ -17,7 +17,10 @@ def classify(paths):
     for path in paths:
         if path in DOCS or (path.startswith("docs/") and path.endswith(".md")):
             continue
-        if path.startswith("docs/recovery/evidence/") and path.endswith((".png", ".webp", ".jpg")):
+        # The plan job validates the route/evidence index on every revision.
+        if path == "docs/recovery/UI-UX/audit.tsv":
+            continue
+        if path.startswith("docs/recovery/evidence/") and path.endswith((".png", ".webp", ".jpg", ".txt")):
             continue
         if path in {"docs/recovery/post-2.7/roadmap/" + name for name in TRACKING}:
             continue
