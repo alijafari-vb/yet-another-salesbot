@@ -45,7 +45,6 @@ echo "Native webhook, independent admin relay and refund passed.\n";
 $openBot();
 $quote = $miniStatus();
 check($quote['fee'] === 50000, 'Different Mini App fee');
-$apply = ['actions' => 'agent_apply', 'terms' => $quote['terms'], 'fee' => '50000', 'description' => 'fixture'];
 // Hold the four actual HTTP submissions until all four listeners have arrived.
 file_put_contents("$lab/race.php", <<<'PHP'
 <?php
@@ -71,6 +70,43 @@ $exchange = static function (array $data, string $expected) use ($pipes): void {
     check(trim((string) fgets($pipes[1])) === $expected, "Web/PWA failed at $expected");
 };
 try {
+    $miniBrowser = proc_open(['node', __DIR__ . '/agent-miniapp-worker.mjs'], [0=>['pipe','r'],1=>['pipe','w']], $miniPipes, $lab);
+    check(is_resource($miniBrowser), 'Cannot start the primary Mini App fixture');
+    stream_set_timeout($miniPipes[1], 60);
+    $miniExchange = static function (array $command, string $expected) use ($miniPipes): void {
+        fwrite($miniPipes[0], json_encode($command, JSON_THROW_ON_ERROR) . PHP_EOL);
+        check(trim((string) fgets($miniPipes[1])) === $expected, 'Primary Mini App failed at ' . $expected);
+    };
+    $miniExchange(['base'=>$base,'relay'=>$relay,'racePort'=>parse_url($listeners[2], PHP_URL_PORT),
+        'proof'=>substr($proof($id),strlen('X-Telegram-Init-Data: ')), 'key'=>bin2hex($gatewayKey)], 'mini-ready');
+    $miniExchange(['command'=>'trial'], 'mini-pending');
+    check($balance() === 0 && $miniStatus()['state'] === 'agent-pending', 'Browser Mini App did not submit to the real checkout core');
+    $miniDecision = $token();
+    $miniQueue = AgentNotices::pending($pdo);
+    check(is_string($miniDecision) && count($miniQueue) === 1, 'Expected one staged notification after browser submission');
+    $notice = \Faoxima\Telegram\Gateway\Protocol::notice('stage-peer',bin2hex($gatewayKey),'primary',$miniQueue[0]);
+    $beforeNotice = count($messages());
+    $miniExchange(['notice'=>$notice], 'mini-notified');
+    $deliveredNotices = array_slice($messages(),$beforeNotice);
+    check(count($deliveredNotices) === 1 && (int)$deliveredNotices[0]['chat_id'] === 9100
+        && str_contains($deliveredNotices[0]['text'],'درخواست‌های نمایندگی'), 'Telegram fixture must receive one eligible administrator alert');
+    $record = $pdo->prepare("SELECT state,chat_id FROM agent_request_notice WHERE request_token=?");
+    $record->execute([$miniDecision]);
+    $noticeRow = $record->fetch(PDO::FETCH_ASSOC);
+    check($noticeRow && $noticeRow['state'] === 'sent' && (int)$noticeRow['chat_id'] === 9100
+        && AgentNotices::pending($pdo) === [], 'Worker acknowledgment did not close the server notice');
+    $adminDecision = static function (int $actor, string $action, string $decision) use ($id,$makeUpdate,$edgeUpdate): void {
+        $update = $makeUpdate($actor, 'ys:fixture');
+        $update['callback_query']['data'] = $action . '_' . $id . ':' . $decision;
+        $edgeUpdate($update);
+    };
+    $adminDecision($id,'cfmreja',$miniDecision);
+    check($balance() === 0 && $miniStatus()['state'] === 'agent-pending', 'Customer could operate the administrator decision');
+    $adminDecision(9100,'cfmreja',$miniDecision);
+    $miniExchange(['command'=>'rejected'], 'mini-rejected');
+    check($balance() === 50000, 'Browser trial refund was not restored');
+    echo "Primary Mini App UI and Worker passed: signed session, application, one administrator notice and rejected readback.\n";
+
     touch("$lab/telegram/offline");
     $relayCheck = curl_init($relay . '/?method=getMe');
     curl_setopt($relayCheck, CURLOPT_RETURNTRANSFER, true);
@@ -132,15 +168,15 @@ try {
     $clients = [];
     $multi = curl_multi_init();
     $parallelGateway = static function (CurlHandle $client, string $path) use (&$clients, $multi, $listeners): void {
-        curl_setopt($client, CURLOPT_URL, $listeners[2 + count($clients)] . $path);
+        curl_setopt($client, CURLOPT_URL, $listeners[3] . $path);
         curl_multi_add_handle($multi, $client);
         $clients[] = $client;
     };
-    $gatewayRequest('POST', $apply, $buyerSession, 200);
     $bot('آزمایش هم‌زمان');
     $parallelGateway = null;
     $before = count($messages());
     fwrite($pipes[0], "1\n");
+    fwrite($miniPipes[0], '{"command":"race"}' . PHP_EOL);
     do {
         check(curl_multi_exec($multi, $running) === CURLM_OK, 'Gateway transport failed');
         if ($running) curl_multi_select($multi, 0.1);
@@ -150,10 +186,8 @@ try {
         curl_multi_remove_handle($multi, $client);
     }
     check(count(glob("$lab/ready-*")) === 4, 'Expected four independent PHP processes');
-    check((json_decode(curl_multi_getcontent($clients[0]), true)['obj']['state'] ?? '') === 'agent-pending',
-        'Mini App submission did not return pending');
+    check(trim((string) fgets($miniPipes[1])) === 'mini-race-pending', 'Pending not visible in the actual Mini App');
     check(trim((string) fgets($pipes[1])) === 'pending', 'Pending not visible on both devices');
-    $gatewayRequest('POST', $apply, $buyerSession, 200);
     check($balance() === 0 && $miniStatus()['state'] === 'agent-pending', 'Mini App retry');
     $countBefore = count($messages());
     $bot('requestagent');
@@ -171,24 +205,23 @@ try {
         check(AgentNotices::ack($pdo, $queue[0], $claim['claim'], 'sent'), 'Fixture acknowledgment failed');
     }
     echo $queue ? "Shared alert claimed once.\n" : "Native alert only.\n";
-    AgentRequests::decide($pdo, (string) $id, $decision, 'accept', 'web:fixture');
-    try {
-        AgentRequests::decide($pdo, (string) $id, $decision, 'accept', 'web:fixture');
-        throw new RuntimeException('Repeated decision accepted');
-    } catch (DomainException) {}
+    $adminDecision(9100,'cfmacea',$decision);
+    $adminDecision(9100,'cfmacea',$decision);
     $exchange([], 'approved');
     $finished = true;
+    $miniExchange(['command'=>'approved'], 'mini-approved');
+    $miniFinished = true;
     $countBefore = count($messages());
     $bot('requestagent');
     check(count($messages()) > $countBefore && str_contains($last()['text'], 'نماینده هستید'), 'Bot did not reflect accepted role');
     check($miniStatus() === ['state' => 'agent-member', 'level' => 'n', 'expired' => false], 'Mini App role');
-    check((int) $scalar("SELECT COUNT(*) FROM agent_request_finance WHERE user_id='420001'") === 2,
-        'Expected only the refunded trial and the accepted request');
+    check((int) $scalar("SELECT COUNT(*) FROM agent_request_finance WHERE user_id='420001'") === 3,
+        'Expected only the two refunded trials and the accepted request');
     check($balance() === 0 && (int) $scalar("SELECT COUNT(*) FROM Requestagent WHERE id=420001") === 1
         && (int) $scalar("SELECT COUNT(*) FROM agent_request_finance WHERE user_id='420001' AND outcome='accept' AND paid_amount=50000") === 1
         && (int) $scalar("SELECT COUNT(*) FROM wallet_ledger WHERE ref_table='Requestagent' AND ref_id='$decision' AND direction='debit' AND amount=50000") === 1,
         'Expected one request, accepted role and single debit');
-    echo "Same account across native bot, Mini App gateway, web and installed PWA passed.\n";
+    echo "Same account across native bot, Mini App UI and Worker, web and installed PWA passed.\n";
 
     $bot('/shop');
     $bot($button($last(), 'q'));
@@ -225,5 +258,12 @@ try {
     fclose($pipes[1]);
     if (empty($finished)) proc_terminate($process, 9);
     $exitCode = proc_close($process);
+    if (isset($miniBrowser) && is_resource($miniBrowser)) {
+        fclose($miniPipes[0]);
+        fclose($miniPipes[1]);
+        if (empty($miniFinished)) proc_terminate($miniBrowser, 9);
+        $miniExit = proc_close($miniBrowser);
+        if (!empty($miniFinished)) check($miniExit === 0, 'Primary Mini App process failed');
+    }
     if (!empty($finished)) check($exitCode === 0, 'Chromium process failed');
 }
