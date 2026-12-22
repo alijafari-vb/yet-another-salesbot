@@ -120,6 +120,10 @@ jobs:
           for test in scripts/tests/*.php; do
             name=${test##*/}
             name=${name%.php}
+            # Bank funding uses its own disposable schema. Rollback takes two versioned source trees.
+            if [[ "$name" == 'bank-funding' || "$name" == 'funding-rollback' ]]; then
+              continue
+            fi
             if [[ "$name" == 'market-rates' ]]; then
               for mode in primary partial swapwallet wallex unavailable; do
                 php "$test" "$mode"

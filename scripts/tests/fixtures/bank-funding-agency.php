@@ -18,11 +18,25 @@ check($fund && $fund['status'] === 'pending' && $fund['destination'] === 'centre
 $advance = SellerCredit::statement($pdo,22);
 $receipt = ['fundingId'=>$fund['id'],'amountToman'=>25000,'destinationId'=>'centre-test','paymentId'=>'bank:agency-fixture'];
 $bankEvent(['paymentId'=>'bank:primary-fixture']+$receipt,409);
-check($bankEvent($receipt,200)['status'] === 'recorded' && $bankEvent($receipt,200)['status'] === 'replayed',
-    'Central agency receipt did not record exactly once');
-[$code,$result] = cli('scripts/checkout-seller-credit.php','verify-funding','primary',$fund['id'],
+$pdo->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')->execute([time()-5,$fund['id']]);
+check($bankEvent($receipt,200)['status'] === 'held' && $bankEvent($receipt,200)['status'] === 'held',
+    'Replayed late bank callbacks must store only one hold');
+check(SellerCredit::statement($pdo,22)['depositedToman'] === $advance['depositedToman'],
+    'An unresolved late receipt increased prepaid credit');
+$held = $request($sellerApi,200,$agency+['phase'=>'read'],$ownerProof)['obj'];
+check($held['funding']['status'] === 'late_review' && !isset($held['funding']['card']) && $held['actions'] === [],
+    'The late readback exposed payment information or a new funding action');
+$browserAction('seller-rotate.cjs',[$base,substr($ownerProof[0],strlen('X-Telegram-Init-Data: ')),$fund['id']]);
+[$code,$queue] = cli('scripts/checkout-seller-credit.php','late-funding','primary');
+check($code === 0 && array_column(json_decode($queue,true)['items'],'fundingId') === [$fund['id']],
+    'The finance CLI did not expose the held receipt');
+$resolve = static fn () => cli('scripts/checkout-seller-credit.php','resolve-late-funding','primary',$fund['id'],
     $receipt['paymentId'],$receipt['destinationId'],(string)$receipt['amountToman']);
-check($code === 0 && (json_decode($result,true)['status'] ?? '') === 'replayed','The existing finance CLI must use the same bank claim as HTTP');
+[$code,$result] = $resolve();
+check($code === 0 && (json_decode($result,true)['status'] ?? '') === 'recorded','Finance could not settle the held receipt');
+[$code,$result] = $resolve();
+check($code === 0 && (json_decode($result,true)['status'] ?? '') === 'replayed'
+    && $bankEvent($receipt,200)['status'] === 'replayed','The manual decision did not share the HTTP claim');
 $after = SellerCredit::statement($pdo,22);
 check($after['depositedToman'] === $advance['depositedToman']+25000
     && $after['outstandingToman'] === $advance['outstandingToman'] && $after['reconciled'],

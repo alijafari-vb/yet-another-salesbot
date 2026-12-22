@@ -2,13 +2,30 @@ const { chromium, expect } = require('playwright/test');
 const { readFileSync } = require('node:fs');
 
 async function run() {
-    const [base, proof] = JSON.parse(readFileSync(0, 'utf8'));
+    const [base, proof, heldId] = JSON.parse(readFileSync(0, 'utf8'));
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_BIN, args: ['--no-proxy-server'] });
     try {
         const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true });
         await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
             ? route.continue() : route.abort());
         const params = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
+        if (heldId) {
+            const url = base + '/app/seller.php?channel=seller&workspace=owner%2FagencyFund#' + params;
+            await page.goto(url);
+            const workspace = page.locator('#workspace3');
+            const status = workspace.getByRole('region', {name:'پیگیری شارژ'});
+            await expect(workspace.getByRole('status')).toContainText('دوباره واریز نکنید');
+            await expect(status).toContainText(heldId);
+            await expect(status.getByRole('button', {name:'کپی شماره کارت'})).toHaveCount(0);
+            await expect(workspace.locator('[name=wAmount]')).toBeDisabled();
+            await status.getByRole('button',{name:'استعلام دوباره'}).click();
+            await expect(workspace.getByRole('status')).toContainText('دوباره واریز نکنید');
+            if (process.env.YASB_BANK_LATE_SCREEN) {
+                await status.getByText(heldId,{exact:true}).evaluate(el => {el.textContent = 'شناسه آزمایشی';});
+                await workspace.screenshot({path:process.env.YASB_BANK_LATE_SCREEN});
+            }
+            return;
+        }
         await page.goto(base + '/app/seller.php?channel=seller&section=transfer#' + params);
         await page.locator('[data-credit-workspace]').click({timeout:5000});
         const credit = page.locator('#workspace3');

@@ -68,7 +68,7 @@ checkFunding($request('wallet','test-alice',$commitData)['funding'] === $pending
 conflict(fn () => $request('wallet','test-alice',$review()));
 conflict(fn () => $verify($pending['id'],'bank:wrong-amount',140001));
 conflict(fn () => $verify($pending['id'],'bank:wrong-dest',140000,'rotated'));
-conflict(fn () => $verify($pending['id'],'bank:late',140000,'centre-test',1801));
+conflict(fn () => BankFunding::verify($db,21,$pending['id'],'bank:not-held','centre-test',140000,$now+2,resolveLate:true));
 
 $workers = [];
 for ($i=0;$i<2;$i++) {
@@ -122,3 +122,63 @@ checkFunding($statement['prepaidToman'] === 20000 && $statement['outstandingToma
     && SellerCredit::statement($db,23)['prepaidToman'] === 0 && CustomerWallet::balance($db,21,'test-alice') === 140000,
     'Agency funding changed the wrong ledger or did not reconcile');
 echo "Bank funding passed: scoped review, frozen destination, concurrent once, amount/expiry checks, invoice conflict, atomic rollback and two ledgers.\n";
+
+$lateInput = $review();
+$latePreview = $request('wallet','test-late',$lateInput);
+$lateId = $request('wallet','test-late',$commit($latePreview,$lateInput))['funding']['id'];
+$db->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')->execute([$now-1,$lateId]);
+$lateRead = static fn () => $request('wallet','test-late',['phase'=>'read']);
+checkFunding($lateRead()['funding']['status'] === 'expired','Unexpected pre-receipt status');
+checkFunding($verify($lateId,'bank:late-proof') === 'held'
+    && $verify($lateId,'bank:late-proof') === 'held','Late receipt was not held idempotently');
+checkFunding($lateRead()['funding']['status'] === 'late_review' && !isset($lateRead()['funding']['card'])
+    && !$lateRead()['actions'] && CustomerWallet::balance($db,21,'test-late') === 0,
+    'Holding a late transfer exposed a destination or changed the balance');
+conflict(fn () => $request('wallet','test-late',$review()));
+conflict(fn () => $verify($lateId,'bank:other-proof'));
+$queue = BankFunding::lateQueue($db,21,null);
+checkFunding(array_column($queue['items'],'fundingId') === [$lateId]
+    && $queue['items'][0]['paymentId'] === 'bank:late-proof'
+    && BankFunding::lateQueue($db,21,$lateId)['items'] === []
+    && BankFunding::lateQueue($db,22,null)['items'] === [],'Queue scope or cursor failed');
+checkFunding(!Store::tx($db,fn () => BankFunding::claim($db,21,'bank:late-proof','invoice',str_repeat('d',32))),
+    'Held receipt was allocated to another object');
+$resolve = static fn (string $receipt = 'bank:late-proof', int $amount = 140000) => BankFunding::verify(
+    $db,21,$lateId,$receipt,'centre-test',$amount,$now+5,resolveLate:true
+);
+conflict(fn () => $resolve('bank:other-proof'));
+conflict(fn () => $resolve(amount:140001));
+$db->exec("CREATE TRIGGER stop_late_resolution BEFORE UPDATE ON checkout_bank_funding FOR EACH ROW
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic late resolution rollback'");
+try {
+    $resolve();
+    throw new RuntimeException('Injected late resolution failure was ignored');
+} catch (PDOException $error) {
+    checkFunding($error->getCode() === '45000','Unexpected late resolution failure type');
+} finally {
+    $db->exec('DROP TRIGGER stop_late_resolution');
+}
+checkFunding(CustomerWallet::balance($db,21,'test-late') === 0 && $lateRead()['funding']['status'] === 'late_review'
+    && BankFunding::lateQueue($db,21,null) === $queue
+    && !Store::tx($db,fn () => BankFunding::claim($db,21,'bank:late-proof','invoice',str_repeat('d',32))),
+    'Failed manual resolution modified the ledger, queue or receipt claim');
+checkFunding($resolve() === 'recorded' && $resolve() === 'replayed'
+    && $verify($lateId,'bank:late-proof') === 'replayed'
+    && CustomerWallet::balance($db,21,'test-late') === 140000
+    && $lateRead()['funding']['status'] === 'paid' && BankFunding::lateQueue($db,21,null)['items'] === [],'Late decision did not settle once to the original wallet');
+echo "Late funding passed: held, readback without payment details, allocation conflict, manual settlement and replay.\n";
+
+$olderInput = $review();
+$older = $request('wallet','test-repeat',$commit($request('wallet','test-repeat',$olderInput),$olderInput))['funding'];
+$db->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')->execute([$now-1,$older['id']]);
+$newerInput = $review(150000);
+$newerCommit = $commit($request('wallet','test-repeat',$newerInput),$newerInput);
+checkFunding($verify($older['id'],'bank:before-newer') === 'held','Historical receipt was not held');
+conflict(fn () => $request('wallet','test-repeat',$newerCommit));
+checkFunding($request('wallet','test-repeat',['phase'=>'read'])['funding']['id'] === $older['id'],
+    'An open review concealed a held historical receipt');
+checkFunding(BankFunding::verify($db,21,$older['id'],'bank:before-newer','centre-test',140000,$now+5,resolveLate:true) === 'recorded',
+    'Historical receipt could not be resolved');
+checkFunding($request('wallet','test-repeat',$newerCommit)['funding']['amountToman'] === 150000
+    && CustomerWallet::balance($db,21,'test-repeat') === 140000,'Resolving a hold changed the newer funding request');
+echo "Historical hold passed: blocked the newer commit and preserved its original terms for resumption.\n";

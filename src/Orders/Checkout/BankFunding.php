@@ -119,6 +119,17 @@ final class BankFunding
         $maximum = min($maximum, $destination['maxToman']);
         $route = $purpose === 'wallet' ? self::WALLET : self::AGENCY;
 
+        $held = self::find($db, "tenant_id=? AND purpose=? AND beneficiary=? AND state='pending' AND receipt IS NOT NULL
+            ORDER BY expires_at,id LIMIT 1", $scope);
+        if ($held) {
+            if ($input['phase'] === 'read' || ($input['phase'] === 'commit'
+                && $held['public_id'] === $input['token'] && bin2hex($held['request_id']) === $input['reference']
+                && $held['requester'] === $requester)) {
+                return self::model($route,$held,$destination,$balance,$maximum,$now);
+            }
+            throw new DomainException('A late receipt is awaiting review');
+        }
+
         if ($input['phase'] === 'review') {
             $amount = $input['amount'];
             $reference = $input['reference'];
@@ -177,11 +188,29 @@ final class BankFunding
             && $row['card'] === $destination['card'] && $row['holder'] === $destination['holder'];
     }
 
-    public static function verify(PDO $db, int $tenant, string $id, string $receipt, string $destination, int $amount, int $now): string
+    public static function lateQueue(PDO $db, int $tenant, ?string $after): array
     {
+        $read = $db->prepare("SELECT LOWER(HEX(id)) AS fundingId,purpose,amount_toman AS amountToman,
+            destination_id AS destinationId,receipt AS paymentId,expires_at AS expiresAt
+            FROM checkout_bank_funding WHERE tenant_id=? AND state='pending' AND receipt IS NOT NULL"
+            . ($after === null ? '' : ' AND id>UNHEX(?)') . ' ORDER BY id LIMIT 101');
+        $read->execute($after === null ? [$tenant] : [$tenant,$after]);
+        $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+        $more = count($rows) > 100;
+        $rows = array_slice($rows,0,100);
+        return ['items'=>$rows,'next'=>$more ? $rows[99]['fundingId'] : null];
+    }
+
+    /** The verifier can hold a late receipt. Only the operator's separate action can post it. */
+    public static function verify(PDO $db, int $tenant, string $id, string $receipt, string $destination, int $amount, int $now,
+        bool $resolveLate = false): string
+    {
+        if (!self::receiptValid($receipt) || !preg_match('/\A[a-f0-9]{32}\z/', $id) || $amount <= 0) {
+            throw new DomainException('Invalid bank receipt');
+        }
         for ($attempt=1;;++$attempt) {
             try {
-                return Store::tx($db, static function () use ($db,$tenant,$id,$receipt,$destination,$amount,$now): string {
+                return Store::tx($db, static function () use ($db,$tenant,$id,$receipt,$destination,$amount,$now,$resolveLate): string {
                     if (!self::claim($db,$tenant,$receipt,'funding',$id)) {
                         throw new DomainException('Receipt belongs to another operation');
                     }
@@ -197,8 +226,20 @@ final class BankFunding
                     if ($row['state'] === 'paid' && $row['receipt'] === $receipt) {
                         return 'replayed';
                     }
-                    if ($row['state'] !== 'pending' || (int)$row['expires_at'] <= $now) {
-                        throw new DomainException('Funding request is closed or expired');
+                    if ($row['state'] !== 'pending' || ($row['receipt'] !== null && $row['receipt'] !== $receipt)) {
+                        throw new DomainException('Funding request is closed or has another receipt');
+                    }
+                    // A non-null receipt on a pending request is reserved for manual review.
+                    $held = $row['receipt'] !== null;
+                    if ($resolveLate && !$held) {
+                        throw new DomainException('No held receipt to resolve');
+                    }
+                    if (!$resolveLate && ($held || (int)$row['expires_at'] <= $now)) {
+                        if (!$held) {
+                            $db->prepare("UPDATE checkout_bank_funding SET receipt=? WHERE id=UNHEX(?)")
+                                ->execute([$receipt,$id]);
+                        }
+                        return 'held';
                     }
                     if ($row['purpose'] === 'wallet') {
                         CustomerWallet::verifiedTopUp($db,$tenant,$row['beneficiary'],$receipt,$amount);
@@ -225,16 +266,22 @@ final class BankFunding
         $model = ['layout'=>'v32','route'=>$route];
         $canCreate = $maximum > 0;
         if ($row && $row['state'] !== 'review') {
-            $status = $row['state'] === 'paid' ? 'paid' : ((int)$row['expires_at'] > $now ? 'pending' : 'expired');
+            $status = match (true) {
+                $row['state'] === 'paid' => 'paid',
+                $row['receipt'] !== null => 'late_review',
+                (int)$row['expires_at'] <= $now => 'expired',
+                default => 'pending',
+            };
             $model['funding'] = ['id'=>$row['public_id'],'status'=>$status,'amountToman'=>(int)$row['amount_toman'],
                 'expiresAt'=>(int)$row['expires_at'],'destination'=>$row['destination_id']];
             $model['message'] = match ($status) {
                 'paid'=>'وصول تأیید شد و مبلغ به حساب این درخواست اضافه شد.',
                 'expired'=>'مهلت این درخواست تمام شد. اگر پرداخت کرده‌اید، با همین شناسه پیگیری کنید.',
                 'pending'=>'در انتظار تأیید وصول بانکی',
+                'late_review'=>'وصول پس از مهلت به صف بررسی مرکز رسید. دوباره واریز نکنید.',
             };
+            if (in_array($status,['pending','late_review'],true)) $canCreate = false;
             if ($status === 'pending') {
-                $canCreate = false;
                 $model['funding'] += ['card'=>$row['card'],'holder'=>$row['holder']];
             }
         }
