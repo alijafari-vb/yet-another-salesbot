@@ -70,3 +70,4 @@ wallet32	4f39bfe76b4c33cc5d8b8ab7625fd2681a4fa770	isolated	https://github.com/al
 fund32	f863f97553c4f0ebbfe834d03d6bb030b6075d8a	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-v32.txt
 late32	ad38309f5719573da0619651bd36df19a5fafa7e	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-late-v32.md
 readback32	b7b3b25b91405edc796874caa8d104d54e6d5bea	isolated	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7948807923
+fourEntryUiWorker	10eda4e7313cf8c3a87db2f6b45f771e655d1664	Chromium and PHP isolated via staging Worker	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51057082266/job/157643732444

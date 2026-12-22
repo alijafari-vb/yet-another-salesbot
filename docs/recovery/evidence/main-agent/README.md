@@ -1,5 +1,7 @@
 # نمایندگی حساب اصلی · A10.02 · بازآزمون
 
+[شاهد جاری رابط چهار ورودی و Worker](four-entry-ui-worker.md) در ۲۲ دسامبر.
+
 [تصمیم مالک](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7896263426) · [تغییرات شاخهٔ کار](https://github.com/alijafari-vb/yet-another-salesbot/compare/96afd1b...aeb5cb2) · [اجرای رگرسیون](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50696054942)
 
 ## چهار ورودی هم‌زمان روی یک حساب · ۲۱ دسامبر ۲۰۲۶ · RECHECK
