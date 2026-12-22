@@ -116,7 +116,7 @@ function designShow(view, push = true) {
         const actions = (scopes.includes('admin/rules') ? row('SlidersHorizontal','سیاست فروشگاه‌ها','شارژ، کیف پول، عضویت و مجوزها','rules') : '')+
             (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
             (scopes.includes('owner/localPolicy') ? row('Settings','اختیارهای فروشگاه','','localPolicy') : '')+
-            (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار و شارژ نمایندگی','','creditHub') : '');
+            (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار نمایندگی','','creditHub') : '');
         if (actions) $('main').insertAdjacentHTML('beforeend',list(actions));
         for (const key of ['meterBill','redeem','prefs','referral','sendWallet']) {
             if (!workspaceEnabled(key)) $('main [data-go="'+key+'"]')?.remove();
