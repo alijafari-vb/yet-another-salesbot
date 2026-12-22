@@ -72,3 +72,4 @@ late32	ad38309f5719573da0619651bd36df19a5fafa7e	isolated	https://github.com/alij
 readback32	b7b3b25b91405edc796874caa8d104d54e6d5bea	isolated	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7948807923
 fourEntryUiWorker	10eda4e7313cf8c3a87db2f6b45f771e655d1664	Chromium and PHP isolated via staging Worker	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51057082266/job/157643732444
 report-access-recheck	7092a27d4db7b4486b36650b45312df504fe4f95	GitHub CI	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51084833569
+agent-shop-mobile	203eb5ac1d3d0f28b3e57adce1fabfcba713d095	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51087454823/job/157748510101
