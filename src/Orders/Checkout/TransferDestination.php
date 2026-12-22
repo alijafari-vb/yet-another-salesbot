@@ -115,6 +115,14 @@ final class TransferDestination
         return hash('sha256', json_encode([$name,$channel['botToken'],$channel['webhookSecret'],$actor], JSON_THROW_ON_ERROR), true);
     }
 
+    public static function register(PDO $db, string $name, array $channel, int $actor, string $card, string $holder): void
+    {
+        Store::tx($db, static function () use ($db, $name, $channel, $actor, $card, $holder): void {
+            self::ownerScope($db, $name, $channel, $actor);
+            SellerTransfer::register($db, $channel['sellerId'], 'tg/' . $actor, $card, $holder);
+        });
+    }
+
     public static function request(PDO $db, string $name, array $channel, int $actor, string $card, string $holder): array
     {
         $holder = SellerTransfer::validate($card, $holder);

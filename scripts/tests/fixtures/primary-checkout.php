@@ -222,9 +222,9 @@ PHP);
         return json_decode((string) $raw, true) ?? [];
     };
     $id = 420001;
-    $proof = static function (int $id, ?string $token = null) use ($botKey): string {
+    $proof = static function (int $id, ?string $token = null, ?int $issuedAt = null) use ($botKey): string {
         $botKey = $token ?? $botKey;
-        $fields = ['auth_date' => time(), 'user' => json_encode(['id' => $id])];
+        $fields = ['auth_date' => $issuedAt ?? time(), 'user' => json_encode(['id' => $id])];
         $key = hash_hmac('sha256', $botKey, 'WebAppData', true);
         $fields['hash'] = hash_hmac('sha256', "auth_date={$fields['auth_date']}\nuser={$fields['user']}", $key);
         return 'X-Telegram-Init-Data: ' . http_build_query($fields, '', '&', PHP_QUERY_RFC3986);

@@ -102,6 +102,9 @@ $inbox = static fn ($data, $status = 200) => $request($ownerApi, $status, $data,
 $invite = $inbox(['handoff' => 'request'])['items'][0];
 $offerTransfer = ['handoff' => 'offer', 'source' => $reference, 'code' => $invite['code']];
 $inbox($offerTransfer, 409);
+$request($ownerApi, 401, $offerTransfer, [$proof($id, $channels['seller']['botToken'], time() - 3601)]);
+check($inbox(['handoff' => 'inbox'])['items'][0]['state'] === 'requested',
+    'An expired owner session offered a subscription');
 $request($ownerApi, 200, $offerTransfer, $ownerAuth);
 $offered = $inbox(['handoff' => 'inbox'])['items'][0];
 check($offered['state'] === 'offered' && !$offered['link'] && !isset($offered['cost']), 'Premature transfer link');

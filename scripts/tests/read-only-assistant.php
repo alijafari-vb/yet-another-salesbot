@@ -156,10 +156,12 @@ GATEWAY);
         [$assistantStatus, $answer] = assistantRequest($origin, 'alpha', 'seller', $headers,
             ['question' => 'وضعیت و مبلغ فاکتور ' . $invoices['alpha'] . '؟']);
         assistantCheck($assistantStatus === $expected, 'Incorrect assistant authorization on worker');
+        $invoice = json_decode($body, true, 8, JSON_THROW_ON_ERROR)['obj'];
         if ($expected === 200) {
-            $invoice = json_decode($body, true, 8, JSON_THROW_ON_ERROR)['obj'];
             assistantCheck($invoice['invoiceId'] === $invoices['alpha'] && $answer['status'] === 'answered',
                 'Authorized worker did not return the invoice');
+        } else {
+            assistantCheck($invoice === [] && $answer === [], 'Revoked key disclosed an invoice or answer');
         }
     };
     foreach ($origins as $origin) {
@@ -291,6 +293,7 @@ GATEWAY);
 
     echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
         'accounts' => $evidence, 'same_seller_other_customer' => $sameSeller['status'],
+        'collaborator_revocation' => ['origins' => count($origins), 'before' => 200, 'after' => 401, 'other_grants' => 200],
         'rejected' => ['anonymous' => $missing, 'expired_session' => $stale, 'customer_as_seller' => $escalation,
             'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true,
         'persian_reference_cases' => $references, 'audit' => ['write_refusals' => count($writeRequests),

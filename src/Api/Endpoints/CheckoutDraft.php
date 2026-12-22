@@ -256,9 +256,12 @@ final class CheckoutDraft
                     }
                     if ($action === 'register') {
                         if (!is_string($data['card'] ?? null)) Response::badRequest();
-                        $named = CheckoutChannels::directSupport($channel);
-                        if ($named && !is_string($data['holder'] ?? null)) Response::badRequest();
-                        SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card'], $named ? $data['holder'] : null);
+                        if (CheckoutChannels::directSupport($channel)) {
+                            if (!is_string($data['holder'] ?? null)) Response::badRequest();
+                            TransferDestination::register($db, $name, $channel, $owner, $data['card'], $data['holder']);
+                        } else {
+                            SellerTransfer::register($db, $sellerId, 'tg/' . $owner, $data['card']);
+                        }
                         Response::ok(['registered' => true]);
                         return;
                     }

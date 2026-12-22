@@ -17,6 +17,13 @@ check($fund && $fund['status'] === 'pending' && $fund['destination'] === 'centre
     'Agency did not recover its browser funding request for the central destination');
 $advance = SellerCredit::statement($pdo,22);
 $receipt = ['fundingId'=>$fund['id'],'amountToman'=>25000,'destinationId'=>'centre-test','paymentId'=>'bank:agency-fixture'];
+$request($sellerApi . '&event=payment', 404, $receipt, $ownerProof);
+$request($mini . '&event=payment', 401, $receipt, $ownerProof);
+$claim = $pdo->prepare('SELECT COUNT(*) FROM checkout_bank_receipt_claim WHERE payment_id=?');
+$claim->execute([$receipt['paymentId']]);
+check($request($sellerApi, 200, $agency + ['phase' => 'read'], $ownerProof)['obj']['funding']['status'] === 'pending'
+    && SellerCredit::statement($pdo, 22) === $advance && (int) $claim->fetchColumn() === 0,
+    'An agency session changed a central funding request');
 $bankEvent(['paymentId'=>'bank:primary-fixture']+$receipt,409);
 $pdo->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')->execute([time()-5,$fund['id']]);
 check($bankEvent($receipt,200)['status'] === 'held' && $bankEvent($receipt,200)['status'] === 'held',

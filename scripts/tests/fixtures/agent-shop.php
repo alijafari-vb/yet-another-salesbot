@@ -159,6 +159,14 @@ $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,usern
     version_panel,conecton,api_key,on_hold_test) VALUES ('beta','rebecca','active',?,'beta','0','offconecton','fixture-beta','0')")->execute([$provider]);
 $assertBlocked('missing card');
 $edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 403, 'seller');
+$pdo->exec("UPDATE user SET expire='1' WHERE id=420001");
+$request($sellerApi . '&card=register', 409, ['card' => '4111111111111111', 'holder' => 'نام آزمایشی'],
+    [$proof(420001, $sellerBotKey)]);
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام آزمایشی'), 200, 'seller', 'cards-peer');
+check(!(int) $scalar('SELECT COUNT(*) FROM checkout_transfer_card WHERE tenant_id=22')
+    && !(int) $scalar('SELECT COUNT(*) FROM checkout_transfer_holder WHERE tenant_id=22'),
+    'An expired agent registered a payment destination');
+$pdo->exec("UPDATE user SET expire=NULL WHERE id=420001");
 $runSellerWorker(null);
 // Simulate a destination registered before the holder table existed, then complete it from chat.
 $pdo->exec('DELETE FROM checkout_transfer_holder WHERE tenant_id=22');

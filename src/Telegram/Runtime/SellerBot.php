@@ -148,8 +148,13 @@ final class SellerBot
                     $payload = ['chat_id' => $chatId, 'text' => $text];
                 } elseif ($activation) {
                     try {
-                        \Faoxima\Orders\Checkout\SellerTransfer::register($pdo, $channel['sellerId'], 'tg/' . $sender,
-                            $destination[1], CheckoutChannels::directSupport($channel) ? ($destination[2] ?? '') : null);
+                        if (CheckoutChannels::directSupport($channel)) {
+                            \Faoxima\Orders\Checkout\TransferDestination::register($pdo, $name, $channel, $sender,
+                                $destination[1], $destination[2] ?? '');
+                        } else {
+                            \Faoxima\Orders\Checkout\SellerTransfer::register($pdo, $channel['sellerId'],
+                                'tg/' . $sender, $destination[1]);
+                        }
                         $text = 'کارت دریافت وجه با چهار رقم پایانی ' . substr($destination[1], -4) . ' ثبت شد.';
                     } catch (\DomainException) {
                         $text = 'شماره کارت و نام صاحب حساب را بررسی کنید. تغییر اطلاعات ثبت‌شده امکان‌پذیر نیست.';

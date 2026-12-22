@@ -93,6 +93,12 @@ try {
 } catch (\Faoxima\Orders\Checkout\SellerPaymentUnavailable) {
 }
 require __DIR__ . '/central-policy.php';
+$restored = $request($sellerApi . '&invoiceId=' . $renewInvoice, 200, null, $buyerProof)['obj'];
+$restoredBot = $shopReply('ys:o:' . $renewInvoice)['text'];
+check($restored['transferCard'] === $priorInvoice['transferCard']
+    && $restored['transferHolder'] === $priorInvoice['transferHolder']
+    && str_contains($restoredBot, $priorInvoice['transferCard'])
+    && str_contains($restoredBot, $priorInvoice['transferHolder']), 'Policy restore changed the original invoice destination');
 $newOrder = $request($sellerApi,200,['draftId'=>$afterChange['draftId']],$buyerProof)['obj'];
 check($newOrder['transferCard'] === $rotate['card'] && $newOrder['transferHolder'] === $rotate['holder'], 'New payment destination');
 check(str_contains($bankReadback()['values']['t1'],'4444') && $bankReadback()['inputs']['holder']['value']===$rotate['holder'],
