@@ -80,8 +80,8 @@ try {
 <?php
 $method = strtolower($_GET['method'] ?? '');
 $payload = $_POST;
-if ($method === '' && preg_match('~\A/bot124:[a-f0-9]+/(sendMessage|answerCallbackQuery)\z~', $_SERVER['REQUEST_URI'], $parts)) {
-    $method = 'seller:' . strtolower($parts[1]);
+if ($method === '' && preg_match('~\A/bot(124|125):[a-f0-9]+/(sendMessage|answerCallbackQuery)\z~', $_SERVER['REQUEST_URI'], $parts)) {
+    $method = ($parts[1] === '124' ? 'seller:' : 'second:') . strtolower($parts[2]);
     $payload = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
 }
 if (is_file(__DIR__ . '/offline')) {
@@ -158,7 +158,9 @@ PHP);
     check($code === 0, 'Install fixture failed');
     \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
     $statePath = "$lab/rebecca.json";
-    file_put_contents($statePath, json_encode(['alpha' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false, 'loseRenewalReply' => true], 'beta' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false]]));
+    file_put_contents($statePath, json_encode(['alpha' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false, 'loseRenewalReply' => true],
+        'beta' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false],
+        'gamma' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false]], JSON_THROW_ON_ERROR));
     file_put_contents("$statePath.release", '');
     putenv("FAOXIMA_MARZBAN_FIXTURE_STATE=$statePath");
     $provider = server($app, 'rebecca', router: "$app/scripts/tests/fixtures/checkout-rebecca.php");
@@ -179,6 +181,11 @@ PHP);
         $gatewayPeers['limited-peer'] = ['key' => bin2hex(random_bytes(32)), 'channels' => ['seller']];
         putenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS=' . json_encode($gatewayPeers, JSON_THROW_ON_ERROR));
         $channels['seller'] += ['agentSetup' => true, 'chatReceipts' => true, 'identityApp' => 'FixtureAgentBot'];
+        $channels['second'] = ['sellerId' => 24, 'registrationOwner' => 420002, 'identityApp' => 'SecondFixtureBot',
+            'botToken' => '125:' . bin2hex(random_bytes(24)), 'webhookSecret' => bin2hex(random_bytes(32))] + $channels['seller'];
+        unset($channels['second']['supportKey'], $channels['second']['reportKey'], $channels['second']['forappAccount'], $channels['second']['forappKey']);
+        $routes[24] = ['standard' => ['panelCode' => 'gamma', 'rebeccaAdminId' => 53, 'serviceId' => 73] + $routes[22]['standard']];
+        putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode($routes, JSON_THROW_ON_ERROR));
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
         putenv('YASB_MANUAL_SELLER=' . json_encode(['origin' => 'https://store-fixture.invalid',
             'channel' => 'primary', 'seller' => 21, 'feeToman' => 0, 'wholesaleToman' => 54000, 'faoximaBotId' => '123']));

@@ -12,17 +12,17 @@ $respond = static function (int $status, array $data): never {
     exit;
 };
 $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
-if ($method === 'GET' && preg_match('~\A/(alpha|beta)/sub/([a-z0-9-]+)\z~', $path, $parts)) {
+if ($method === 'GET' && preg_match('~\A/(alpha|beta|gamma)/sub/([a-z0-9-]+)\z~', $path, $parts)) {
     $fixture = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR);
     $links = array_column($fixture[$parts[1]]['accounts'], 'subscription_url');
     if (!empty($fixture[$parts[1]]['oldStillActive'])) $respond(200, []);
     $respond($auth === '' && in_array($path, $links, true) ? 200 : 410, []);
 }
-if (!preg_match('/\ABearer fixture-(alpha|beta|global)\z/', $auth, $identity)) {
+if (!preg_match('/\ABearer fixture-(alpha|beta|gamma|global)\z/', $auth, $identity)) {
     $respond(401, ['detail' => 'Invalid API key']);
 }
 $seller = $identity[1];
-$adminId = ['alpha' => 51, 'beta' => 52, 'global' => 51][$seller];
+$adminId = ['alpha' => 51, 'beta' => 52, 'gamma' => 53, 'global' => 51][$seller];
 if ($path === '/api/admin' && $method === 'GET') {
     $respond(200, ['id' => $adminId, 'role' => $seller === 'global' ? 'full_access' : 'reseller', 'status' => 'active']);
 }
@@ -43,13 +43,15 @@ if ($method === 'POST' && preg_match('~\A/api/user/([a-z0-9-]+)/revoke_sub\z~', 
 if ($path === '/api/v2/users' && $method === 'POST') {
     $service = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
     $name = $service['username'];
-    if ($service['service_id'] !== ($seller === 'alpha' ? 71 : 72) || $service['data_limit_reset_strategy'] !== 'no_reset') {
+    if ($service['service_id'] !== $adminId + 20 || $service['data_limit_reset_strategy'] !== 'no_reset') {
         $respond(403, ['detail' => 'Unexpected service or quota policy']);
     }
     $state[$seller]['creates']++;
-    if (isset($state['alpha']['accounts'][$name]) || isset($state['beta']['accounts'][$name])) {
-        file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
-        $respond(409, ['detail' => 'User username already exists']);
+    foreach ($state as $panel) {
+        if (isset($panel['accounts'][$name])) {
+            file_put_contents($file, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
+            $respond(409, ['detail' => 'User username already exists']);
+        }
     }
     $state[$seller]['accounts'][$name] = $service + ['used_traffic' => 2147483648, 'id' => 1000 * $adminId + $state[$seller]['creates'], 'admin_id' => $adminId, 'subscription_url' => "/$seller/sub/$name"];
     $loseReply = isset($state[$seller]['loseCreateFor'])

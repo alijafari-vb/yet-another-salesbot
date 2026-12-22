@@ -13,11 +13,7 @@ check($shopList['shop']['manage'] === 'https://t.me/FixtureAgentBot?start=manage
 $shopBrand = $request('/api/checkout-draft.php?channel=seller&view=brand', 200, null, [$proof(420001, $sellerBotKey)])['obj'];
 check($shopBrand['name'] === $setup['title'] && $shopBrand['logo'] === str_repeat('/', 1536), 'Mini App brand');
 
-// Exercise a second assignment without adding any ingress permission.
-$second = ['sellerId' => 24, 'registrationOwner' => 420002, 'identityApp' => 'SecondFixtureBot',
-    'botToken' => '125:' . bin2hex(random_bytes(24)), 'webhookSecret' => bin2hex(random_bytes(32))] + $channels['seller'];
-unset($second["supportKey"], $second["reportKey"], $second["forappAccount"], $second["forappKey"]);
-$bothShops = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels + ['second' => $second], JSON_THROW_ON_ERROR));
+$bothShops = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels, JSON_THROW_ON_ERROR));
 $otherShop = static fn ($params) => \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn () =>
     \Faoxima\Telegram\Runtime\AgentShop::setup($pdo, '420002', $bothShops, $params));
 check($otherShop($list)['state'] === 'ready', 'Unexpected state for independent assignment');
@@ -26,7 +22,7 @@ try {
     throw new RuntimeException('First shop proof accepted for second assignment');
 } catch (DomainException) {
 }
-$otherLink = $otherShop(['proof' => hash('sha256', $second['botToken']), 'title' => 'فروشگاه دوم'] + $setup);
+$otherLink = $otherShop(['proof' => hash('sha256', $channels['second']['botToken']), 'title' => 'فروشگاه دوم'] + $setup);
 check(str_starts_with($otherLink['url'], 'https://t.me/SecondFixtureBot?start=bind_')
     && !SellerBotRegistry::confirm($pdo, 'seller', $bothShops['seller'], 420001, substr($otherLink['url'], -32))
     && $agentWeb($list) === $shopList, 'Cross-shop profile or confirmation');
@@ -81,15 +77,22 @@ $runSellerWorker = static function (?string $order, string $invoiceText = '') us
     fclose($workerPipes[0]);
     check(proc_close($worker) === 0, 'Staging Worker seller contract');
 };
-$shopReply = static function (string $command) use ($lab, $makeUpdate, $edgeUpdate): array {
+$secondUpdate = static fn (int $actor, string $text) => $request('/api/seller-bot.php?channel=second', 200, $makeUpdate($actor, $text),
+    ['X-Telegram-Bot-Api-Secret-Token: ' . $channels['second']['webhookSecret']]);
+$shopReply = static function (string $command, string $channel = 'seller', int $customer = 420002)
+    use ($lab, $makeUpdate, $edgeUpdate, $secondUpdate): array {
     $log = "$lab/telegram/calls.jsonl";
     $before = count(file($log, FILE_IGNORE_NEW_LINES));
-    $edgeUpdate($makeUpdate(420002, $command), 200, 'seller', 'cards-peer');
+    if ($channel === 'second') {
+        $secondUpdate($customer, $command);
+    } else {
+        $edgeUpdate($makeUpdate($customer, $command), 200, 'seller', 'cards-peer');
+    }
     // Button taps also produce a trailing answerCallbackQuery, which contains no menu.
     $messages = [];
     foreach (array_slice(file($log, FILE_IGNORE_NEW_LINES), $before) as $line) {
         [$method, $payload] = json_decode($line, true, 16, JSON_THROW_ON_ERROR);
-        if ($method === 'seller:sendmessage' && $payload['chat_id'] === 420002) $messages[] = $payload;
+        if ($method === $channel . ':sendmessage' && $payload['chat_id'] === $customer) $messages[] = $payload;
     }
     check(count($messages) === 1, 'Expected exactly one new customer message');
     return $messages[0];
@@ -210,7 +213,11 @@ echo "Staging Worker receipt upload, rejection, replacement and manual approval 
 check((int) $scalar('SELECT COUNT(*) FROM checkout_seller_payment WHERE tenant_id=22') === 1,
     'Issued invoices or repeated receipt actions recorded extra payments');
 [$delivered] = cli('scripts/checkout-delivery.php', '22', $workerInvoice);
-check($delivered === 0, 'Seller delivery after panel recovery');
+$firstSale = $refresh();
+$firstLink = $firstSale['subscriptionUrl'] ?? '';
+check($delivered === 0 && $firstSale['status'] === 'delivered'
+    && str_starts_with($firstLink, $provider . '/beta/sub/')
+    && str_contains($shopReply('ys:o:' . $workerInvoice)['text'], $firstLink), 'Seller delivery after panel recovery');
 SellerCredit::configure($pdo, 22, 82000, false);
 $renewButton = $go($shopReply($go($shopReply('ys:o:' . $workerInvoice), 'r')), 'p');
 $renewDraft = ['draftId' => substr($renewButton, strlen('ys:p:'))];

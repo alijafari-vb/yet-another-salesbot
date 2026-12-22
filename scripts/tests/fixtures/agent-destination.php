@@ -140,13 +140,27 @@ check((int) $scalar("SELECT COUNT(*) FROM checkout_receipt_review WHERE tenant_i
     'Review audit lost a previous decision or included a failed approval');
 echo "Insufficient amount, competing wallet and duplicate masked reference blocked.\n";
 
-// Separate active assignment in the same database. No route or additional gateway authority is granted.
+// A second independent owner and card policy share the fixture infrastructure.
 $pdo->exec("UPDATE user SET agent='n' WHERE id=420002");
-check(\Faoxima\Telegram\Runtime\SellerBotRegistry::confirm($pdo,'second',$bothShops['second'],420002,
-    substr($otherLink['url'],-32)), 'Second seller binding');
-SellerTransfer::register($pdo,24,'tg/420002','4111111111111111','فروشگاه دوم');
+$secondUpdate(420002, '/start bind_' . substr($otherLink['url'], -32));
+check(\Faoxima\Telegram\Runtime\SellerBotRegistry::active($pdo, 'second', $bothShops['second']), 'Second seller binding');
+$secondToken = $bothShops['second']['botToken'];
+$secondOwner = [$proof(420002, $secondToken)];
+$secondBuyer = [$proof(420001, $secondToken)];
+$secondApi = '/api/checkout-draft.php?channel=second';
+$browserAction('seller-setup.cjs', [$base, substr($secondOwner[0], strlen('X-Telegram-Init-Data: '))]);
+check(SellerTransfer::card($pdo, 24) === '4000000000000002' && SellerTransfer::holder($pdo, 24) === 'فروشگاه دوم',
+    'Mini App registration did not persist the card and holder');
+check($request($secondApi . '&view=brand', 200, null, $secondBuyer)['obj']['directSupport'] === 'SecondDesk',
+    'Mini App support did not reach a different customer session');
+$supportFromBot = $shopReply('/support', 'second', 420001);
+check(in_array('https://t.me/SecondDesk', array_column(array_merge(...$supportFromBot['reply_markup']['inline_keyboard']), 'url'), true),
+    'Mini App support did not reach the native bot');
+echo "Second seller setup passed: initial card and support persisted from the mobile Mini App.\n";
+
+require __DIR__ . '/agent-first-sale.php';
 $otherCommand = \Faoxima\Orders\Checkout\TransferDestination::request($pdo,'second',$bothShops['second'],420002,
-    $rotate['card'],'مقصد دوم')['command'];
+    '4012888888881881','مقصد دوم')['command'];
 $otherKey = substr($otherCommand,-32);
 try {
     \Faoxima\Orders\Checkout\TransferDestination::respond($pdo,$bothShops,420001,'preview',$otherKey);
