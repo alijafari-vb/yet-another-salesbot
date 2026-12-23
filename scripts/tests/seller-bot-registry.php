@@ -81,3 +81,27 @@ verifyRegistration(!Registry::active($db, 'alpha', $shop));
 verifyRegistration(Registry::active($db, 'alpha', $new));
 verifyRegistration(Registry::active($db, 'beta', $beta));
 echo "Rotation, revocation, stale configuration and independent second seller passed.\n";
+
+$db->exec('CREATE TEMPORARY TABLE user (id BIGINT PRIMARY KEY, agent VARCHAR(5), expire BIGINT NULL, User_Status VARCHAR(20))');
+$db->prepare("INSERT INTO user VALUES (?,'n2',NULL,'Active')")->execute([$owner]);
+$managed = ['sellerId' => 23, 'botToken' => '303:' . bin2hex(random_bytes(32)), 'registrationOwner' => $owner,
+    'webhookSecret' => bin2hex(random_bytes(32)), 'agentSetup' => true, 'identityApp' => 'FixtureManagedBot',
+    'manualCardOnly' => true] + $shop;
+$db->prepare("INSERT INTO seller_bot_registry (bot_id,tenant_id,channel,owner_id,requested_by,confirmed_at)
+    VALUES (303,23,'managed',?,'managed-bot',UTC_TIMESTAMP())")->execute([$owner]);
+verifyRegistration(Registry::renewManaged($db, 'managed', $managed, $owner) === null);
+$initial = substr(Registry::issue($db, 'managed', $managed, 'managed-bot'), strlen('/start bind_'));
+$db->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE bot_id=303");
+verifyRegistration(Registry::renewManaged($db, 'managed', $managed, $owner + 1) === null);
+$db->exec("UPDATE user SET User_Status='block'");
+verifyRegistration(Registry::renewManaged($db, 'managed', $managed, $owner) === null);
+$db->exec("UPDATE user SET User_Status='Active'");
+$renewed = Registry::renewManaged($db, 'managed', $managed, $owner);
+verifyRegistration(is_string($renewed) && $renewed !== $initial);
+verifyRegistration(!Registry::confirm($db, 'managed', $managed, $owner, $initial));
+verifyRegistration(Registry::confirm($db, 'managed', $managed, $owner, $renewed));
+verifyRegistration((int) $db->query('SELECT profile_confirmed FROM seller_bot_registry WHERE bot_id=303')->fetchColumn() === 0);
+verifyRegistration(Registry::revoke($db, 'managed', $managed, 'fixture'));
+$db->exec("UPDATE seller_bot_registry SET challenge_hash=UNHEX(REPEAT('ab',32)) WHERE bot_id=303");
+verifyRegistration(Registry::renewManaged($db, 'managed', $managed, $owner) === null);
+echo "Managed recovery passed: prior issue required, wrong owner and block refused, profile unchanged and revocation preserved.\n";

@@ -74,6 +74,8 @@ final class SellerBot
             $text = $message['text'] ?? null;
             $callbackId = $callback['id'] ?? null;
             $validCallback = is_string($callbackId) && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $bindCallback = AgentShop::enabled($channel) && $validCallback && is_string($callback['data'] ?? null)
+                && preg_match('/\Aseller:bind:([a-f0-9]{32})\z/', $callback['data'], $bind);
             $challenge = isset($channel['identityApp']) && ($callback === null || $validCallback)
                 ? StorefrontLinkPrompt::challenge($callback === null ? $text : null, $callback['data'] ?? null) : null;
             $help = $validCallback && ($callback['data'] ?? null) === 'seller:help';
@@ -117,7 +119,8 @@ final class SellerBot
                 default => $validCallback ? CheckoutConversation::action($callback['data'] ?? null) : null,
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
-                || ($ownerAction === null && $ticket === null && $challenge === null && !$help && $command === null && $action === null)) {
+                || ($ownerAction === null && $ticket === null && $challenge === null && !$help && !$bindCallback
+                    && $command === null && $action === null)) {
                 Response::ok();
             }
             if (($action !== null || $ticket !== null) && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
@@ -126,26 +129,57 @@ final class SellerBot
             $botId = strstr($channel['botToken'], ':', true);
             $updateId = $update['update_id'];
             $pdo ??= $connect();
+            $offerManagedConfirmation = false;
             if (isset($channel['registrationOwner'])) {
-                if ($callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $binding)) {
-                    $bound = SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $binding[1]);
-                    if (!$bound || !AgentShop::enabled($channel)) Response::ok();
+                $bindLink = $callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $bind);
+                $bound = false;
+                if ($bindCallback || $bindLink) {
+                    if ($sender !== $channel['registrationOwner']) Response::ok();
+                    if ($bindCallback && !self::claim($pdo, $botId, $updateId)) Response::ok();
+                    try {
+                        $bound = SellerBotRegistry::confirm($pdo, $name, $channel, $sender, $bind[1]);
+                    } catch (Throwable $error) {
+                        if ($bindCallback) self::release($pdo, $botId, $updateId);
+                        throw $error;
+                    }
+                    if ($bound && !AgentShop::enabled($channel)) Response::ok();
+                    if ($bound) $command = 'start';
+                    if ($bindCallback && !$bound) {
+                        self::send($apiOrigin, $transportToken, 'answerCallbackQuery', [
+                            'callback_query_id' => $callbackId, 'text' => 'برای بررسی اتصال، /start را بفرستید.',
+                        ]);
+                        Response::ok();
+                    }
                 }
-                if (!SellerBotRegistry::active($pdo, $name, $channel)) Response::ok();
-                $channel['offers'] = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $templates)['offers'];
-                $brand = AgentShop::brand($pdo, $channel, $brand);
-                if (isset($brand['directSupport'])) {
-                    $channel['brand'] = $brand;
-                    $channel['directSupport'] = $brand['directSupport'];
-                } else unset($channel['directSupport']);
+                $active = SellerBotRegistry::active($pdo, $name, $channel);
+                if ($active && $bindLink && !$bound) Response::ok();
+                if (!$active) {
+                    if (($text !== '/start' && !$bindLink) || $sender !== $channel['registrationOwner']
+                        || !AgentShop::enabled($channel)) {
+                        Response::ok();
+                    }
+                    $offerManagedConfirmation = true;
+                }
+                if ($active) {
+                    $channel['offers'] = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $templates)['offers'];
+                    $brand = AgentShop::brand($pdo, $channel, $brand);
+                    if (isset($brand['directSupport'])) {
+                        $channel['brand'] = $brand;
+                        $channel['directSupport'] = $brand['directSupport'];
+                    } else unset($channel['directSupport']);
+                }
             }
-            $claim = $pdo->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id, update_id, received_at) VALUES (?, ?, ?)');
-            $claim->execute([$botId, $updateId, time()]);
-            if ($claim->rowCount() !== 1) {
+            if (!$bindCallback && !self::claim($pdo, $botId, $updateId)) {
                 Response::ok();
             }
             try {
-                if ($planAction) {
+                if ($offerManagedConfirmation) {
+                    $nonce = SellerBotRegistry::renewManaged($pdo, $name, $channel, $sender);
+                    if ($nonce === null) Response::ok();
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => 'برای اتصال همین فروشگاه، ثبت را تأیید کنید.',
+                        'reply_markup' => ['inline_keyboard' => [[['text' => 'تأیید ثبت', 'callback_data' => 'seller:bind:' . $nonce]]]]];
+                } elseif ($planAction) {
                     [$text, $markup] = PlanConversation::reply($pdo, $name, $templates, $chatId, $planAction);
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => $text, 'reply_markup' => $markup];
@@ -289,6 +323,13 @@ final class SellerBot
         ]);
         return ['sendMessage', ['chat_id' => $chatId, 'text' => $text,
             'reply_markup' => ['inline_keyboard' => $buttons]]];
+    }
+
+    private static function claim(PDO $pdo, string $botId, int $updateId): bool
+    {
+        $claim = $pdo->prepare('INSERT IGNORE INTO seller_bot_updates (bot_id, update_id, received_at) VALUES (?, ?, ?)');
+        $claim->execute([$botId, $updateId, time()]);
+        return $claim->rowCount() === 1;
     }
 
     private static function release(PDO $pdo, string $botId, int $updateId): void

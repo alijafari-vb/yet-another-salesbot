@@ -119,6 +119,24 @@ fwrite($pipes[0], json_encode(['preparedPort' => parse_url($base, PHP_URL_PORT)]
 $pendingUrl = trim((string) fgets($pipes[1]));
 $newCommand = $bindCommand(['shop' => ['url' => $pendingUrl]]);
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Browser request activated the bot without its owner');
+$pdo->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE channel='seller'");
+$managedExpiredUpdate = $makeUpdate(420001, $newCommand);
+$edgeUpdate($managedExpiredUpdate, 200, 'seller');
+$managedSellerSends = static fn () => array_values(array_filter(array_map(
+    static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
+    file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)
+), static fn ($row) => $row[0] === 'seller:sendmessage'));
+$managedMessages = $managedSellerSends();
+$managedRecoveryButton = end($managedMessages)[1]['reply_markup']['inline_keyboard'][0][0];
+check($managedRecoveryButton['text'] === 'تأیید ثبت' && preg_match('/\Aseller:bind:[a-f0-9]{32}\z/', $managedRecoveryButton['callback_data']),
+    'Expired link did not return a fresh managed confirmation');
+$edgeUpdate($managedExpiredUpdate, 200, 'seller');
+check($managedMessages === $managedSellerSends(), 'Duplicate Telegram delivery issued another confirmation');
+check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Recovery activated the bot before confirmation');
+$managedConfirmCallback = $makeUpdate(420001, 'ys:fixture');
+$managedConfirmCallback['callback_query']['data'] = $managedRecoveryButton['callback_data'];
+$managedForeignCallback = $makeUpdate(420002, 'ys:fixture');
+$managedForeignCallback['callback_query']['data'] = $managedRecoveryButton['callback_data'];
 $worker = proc_open(['node', __DIR__ . '/managed-seller-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
 check(is_resource($worker), 'Cannot run the prepared staging Worker fixture');
 $callback = $makeUpdate(420001, 'ys:fixture');
@@ -126,16 +144,18 @@ $callback['callback_query']['data'] = 'seller:help';
 fwrite($workerPipes[0], json_encode(['channels' => ['primary' => ['botToken' => $botKey, 'webhookSecret' => $webhookSecret]]
     + $prepared['workerChannel'],
     'port' => parse_url($base, PHP_URL_PORT), 'key' => bin2hex($gatewayKey),
-    'wrongOwner' => $makeUpdate(420002, $newCommand), 'owner' => $makeUpdate(420001, $newCommand),
+    'wrongOwner' => $managedForeignCallback, 'owner' => $managedConfirmCallback,
     'callback' => $callback, 'proof' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))],
     JSON_THROW_ON_ERROR));
 fclose($workerPipes[0]);
 check(proc_close($worker) === 0, 'Managed activation through the prepared staging Worker failed');
 check(SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Prepared owner binding was not activated');
+$edgeUpdate($managedConfirmCallback, 200, 'seller');
+check((int) $scalar('SELECT COUNT(*) FROM seller_bot_credential WHERE bot_id=124') === 1,
+    'Replaying a managed confirmation duplicated active credentials');
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 $edgeUpdate($makeUpdate(420002, '/start manage'), 200, 'seller');
-$shopMessages = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
-    file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => $row[0] === 'seller:sendmessage'));
+$shopMessages = array_values(array_filter($managedSellerSends(), static fn ($row) => str_contains($row[1]['text'], $setup['title'])));
 check(count($shopMessages) === 2, 'Binding should send exactly one owner menu');
 foreach ($shopMessages as $index => [, $message]) {
     $menu = json_encode($message['reply_markup'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);

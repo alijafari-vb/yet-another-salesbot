@@ -91,18 +91,41 @@ final class SellerBotRegistry
         return '/start bind_' . $nonce;
     }
 
+    /** Refresh a previously issued first-time Managed Bots confirmation. */
+    public static function renewManaged(PDO $db, string $name, array $channel, int $sender): ?string
+    {
+        if (!AgentShop::enabled($channel) || $sender !== $channel['registrationOwner']) return null;
+        $binding = self::binding($name, $channel);
+        return Store::tx($db, static function () use ($db, $name, $channel, $binding): ?string {
+            if (!self::eligibleOwner($db, $binding[3])) return null;
+            $read = $db->prepare("SELECT requested_by FROM seller_bot_registry r
+                WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
+                AND confirmed_at IS NOT NULL AND profile_confirmed=0 AND challenge_hash IS NOT NULL
+                AND requested_by IN ('managed-bot','managed-bot-setup')
+                AND NOT EXISTS (SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id)
+                FOR UPDATE");
+            $read->execute($binding);
+            $actor = $read->fetchColumn();
+            if ($actor === false) return null;
+            return substr(self::issueLocked($db, $name, $channel, $actor), strlen('/start bind_'));
+        });
+    }
+
+    private static function eligibleOwner(PDO $db, int $owner): bool
+    {
+        $agent = $db->prepare('SELECT agent,expire,User_Status FROM user WHERE id=? FOR UPDATE');
+        $agent->execute([$owner]);
+        $row = $agent->fetch(PDO::FETCH_ASSOC);
+        return $row && in_array($row['agent'], ['n','n2'], true) && strtolower($row['User_Status']) !== 'block'
+            && ($row['expire'] === null || (int) $row['expire'] > time());
+    }
+
     public static function confirm(PDO $db, string $name, array $channel, int $sender, string $nonce): bool
     {
         $binding = self::binding($name, $channel);
         if ($sender !== $channel['registrationOwner']) return false;
         return Store::tx($db, static function () use ($db, $binding, $channel, $nonce): bool {
-            if (AgentShop::enabled($channel)) {
-                $agent = $db->prepare("SELECT agent,expire,User_Status FROM user WHERE id=? FOR UPDATE");
-                $agent->execute([$binding[3]]);
-                $row = $agent->fetch(PDO::FETCH_ASSOC);
-                if (!$row || !in_array($row['agent'], ['n','n2'], true) || strtolower($row['User_Status']) === 'block'
-                    || ($row['expire'] !== null && (int) $row['expire'] <= time())) return false;
-            }
+            if (AgentShop::enabled($channel) && !self::eligibleOwner($db, $binding[3])) return false;
             $update = $db->prepare("UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL,
                 profile_confirmed=CASE WHEN requested_by IN ('agent-setup','managed-bot-setup') THEN 1 ELSE profile_confirmed END
                 WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
