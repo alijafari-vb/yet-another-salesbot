@@ -32,3 +32,11 @@ CI کامل 75373abb و CI مستندات 9935f325 هر دو موفق شدند. 
 روی yasb-staging، آزمون SentinelX job_47e73b139fca با workerd 1.20260730.1 و SHA دقیق، ابتدا رویداد رزرو primary را پذیرفت و مسیر seller را با ۴۰۴ بست. پس از اعمال هر دو تنظیم آزمایشی، callback نماینده به مقصد ثابت هسته رسید. پس از برگشت به حالت انتظار، مسیر نماینده ۴۰۴ شد و تعداد بسته‌های ارسال‌شده دو ماند. اجرا از پاسخ آزمایشی هسته و کانتینر بدون شبکه استفاده کرد. ۹ آزمون سازندهٔ تنظیم داخلی، ۱۱ آزمون سیاست Worker روی Cloud و کنترل نحو PHP گذشتند. گردش چهارواردی در CI همان SHA شروع و رزرو را هم از مسیر Worker عبور می‌دهد. https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51364259300
 
 مانع پذیرش بیرونی، محیط نصب اختصاصی با بات مدیر آزمایشی مستقل و امکان تأیید خصوصی توسط همان مالک مجاز است. پس از نصب، رزرو واقعی Telegram، callback و بازشدن Mini App باید برای همان بات و همان مالک ثبت شوند. A01.02 در RECHECK و تولید در HOLD است.
+
+A01.02 · تأیید قابلیت بات مدیر و اجازهٔ رویداد در broker staging · a4f29d0f4c3fba3467b265b34c18266d5ebdfde0
+
+پس از مجوز صریح مالک، تنها can_manage_bots با setMySettings روی بات اصلی آزمایشی اعمال شد. پاسخ Telegram موفق بود و getMe هویت همان بات و can_manage_bots=true را تأیید کرد. SentinelX script_job_dec57f5f45e44192a8f91305a23b1b21. https://core.telegram.org/bots/api#setmysettings
+
+کپی guard نصب‌شده با SHA-256 ثبت‌شده در راهنما در پوشهٔ موقت staging وصله و با broker همان نسخه اجرا شد. رویداد پیام خصوصی managed_bot_created فقط از آزمایشگر مجاز بات اصلی پذیرفته شد. کانال نماینده، فرستندهٔ نامجاز، گروه، نوع و شناسهٔ نامعتبر بات و پیام ترکیبی با متن، عکس یا پرداخت رد شدند. متن و callback موجود گذشتند. تحویل ردشده offset را جلو نبرد و تحویل پذیرفته‌شده دوباره انجام نشد. فایل guard سرویس فعال همان SHA پیشین را داشت. SentinelX script_job_c85403cae8314fea9f34372390efe840. https://github.com/alijafari-vb/yet-another-salesbot/blob/a4f29d0f4c3fba3467b265b34c18266d5ebdfde0/gateway/operator/staging-managed-bots.patch
+
+CI کامل 1751c837 موفق است. اجرای نامزد دارای وصله جداگانه ثبت شد. هسته و مسیر دریافت فعال هنوز نسخهٔ قبلی‌اند. برای انتشار Worker اختصاصی، CLOUDFLARE_API_TOKEN محدود staging در محیط فعلی متصل نیست. آماده‌سازی نصب ایزوله و بازخوانی رزرو، callback و مینی‌اپ در تلگرام با همان مالک باقی است. webhook بات‌ها و مسیر تولید تغییر نکردند. https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51377424431
