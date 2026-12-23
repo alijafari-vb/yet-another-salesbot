@@ -59,10 +59,11 @@ final class SellerManagementWorkspace
             ]];
             if ($route === self::SETTINGS) {
                 $card = SellerTransfer::card($db, $seller);
+                $cardReady = $card !== null && SellerTransfer::holder($db, $seller) !== null;
                 return ['route' => self::SETTINGS, 'layout' => 'v32', 'actions' => [
                     'n6' => ['kind' => 'open', 'route' => 'owner/creditHub'],
                     'n11' => ['kind' => 'open', 'route' => 'owner/localPolicy'],
-                    'n26' => $card ? ['kind' => 'open', 'route' => 'owner/bank']
+                    'n26' => $cardReady ? ['kind' => 'open', 'route' => 'owner/bank']
                         : ['kind' => 'owner-legacy', 'section' => 'transfer'],
                     'n52' => $preview,
                 ], 'values' => [
