@@ -25,7 +25,7 @@ const YASBScreens = (() => {
         return tree;
     }
 
-    const ownerSections = new Map([['n23','shop'],['n27','transfer']]);
+    const ownerSections = new Map([['owner/manage/n23','shop'],['owner/settings/n26','transfer']]);
     const previews=new Map([
         ['owner/launch|view','dealer/home'],['owner/manage|view','dealer/home'],
         ['owner/settings|view','dealer/home'],['admin/rules|entry3','web/home']
@@ -140,9 +140,9 @@ const YASBScreens = (() => {
                 if(preview){
                     el.disabled=true;
                     el.type='button';
-                } else if (command?.kind==='owner-legacy' && (model.route!=='owner/manage' || model.dialog ||
-                    role!=='shop' || !allowed.includes('owner/manage') || !ownerSections.has(a.key) ||
-                    ownerSections.get(a.key)!==command.section)) {
+                } else if (command?.kind==='owner-legacy' && (model.dialog ||
+                    role!=='shop' || !allowed.includes('owner/manage') ||
+                    ownerSections.get(model.route+'/'+a.key)!==command.section)) {
                     el.hidden=el.disabled=true;
                 } else if (command?.kind==='preview' && (model.dialog || !command.model || command.model.fixtureOnly ||
                     !command.route || previews.get(model.route+'|'+a.action)!==command.route)){
@@ -545,7 +545,7 @@ const YASBScreens = (() => {
             event.preventDefault();
             if(root.hasAttribute('aria-busy'))return;
             if(cmd.kind==='back')return back();
-            if(cmd.kind==='owner-legacy')return designLegacy(ownerSections.get(cmd.key),true);
+            if(cmd.kind==='owner-legacy')return designLegacy(ownerSections.get(model.route+'/'+cmd.key),true);
             if(cmd.kind==='policyScope' && model.route==='admin/rules' && model.policy) {
                 if(cmd.id!==model.policy.scope) return open(model.route,{scope:cmd.id},false);
                 return;

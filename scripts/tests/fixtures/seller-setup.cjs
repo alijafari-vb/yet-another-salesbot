@@ -9,8 +9,8 @@ async function run() {
         await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
             ? route.continue() : route.abort());
         const launch = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
-        await page.goto(base + '/app/seller.php?channel=second&ui=design&section=transfer#' + launch);
-        await page.locator('#workspace3 [data-intent=inbox]').click();
+        await page.goto(base + '/app/seller.php?channel=second&section=transfer&workspace=owner/settings#' + launch);
+        await page.locator('#workspace3 [data-slot=n26]').click();
         const cardForm = page.locator('[data-transfer=register]');
         await cardForm.getByLabel('شماره کارت').fill('۴۰۰۰ ۰۰۰۰ ۰۰۰۰ ۰۰۰۲');
         await cardForm.getByLabel('نام صاحب کارت').fill('فروشگاه دوم');

@@ -62,7 +62,8 @@ final class SellerManagementWorkspace
                 return ['route' => self::SETTINGS, 'layout' => 'v32', 'actions' => [
                     'n6' => ['kind' => 'open', 'route' => 'owner/creditHub'],
                     'n11' => ['kind' => 'open', 'route' => 'owner/localPolicy'],
-                    'n26' => ['kind' => 'open', 'route' => 'owner/bank'],
+                    'n26' => $card ? ['kind' => 'open', 'route' => 'owner/bank']
+                        : ['kind' => 'owner-legacy', 'section' => 'transfer'],
                     'n52' => $preview,
                 ], 'values' => [
                     't1' => 'اعتبار نمایندگی', 't2' => 'مانده، گردش و هشدار',
