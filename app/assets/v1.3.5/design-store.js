@@ -251,7 +251,12 @@ async function designReady(brand, initial) {
         ready = true;
         return designShow('workspace',false);
     }
-    if (((brand.ownerPurchase || brand.pendingReceipts) && !brand.workspace?.includes('owner/manage')) || section === 'campaigns' ||
+    // The bot's "My account" link opens the customer's account for sellers too.
+    // The separate management entry still carries the owner operations.
+    const telegramAccount = role === 'shop' && section === 'account' && !query.has('workspace');
+    const needsLegacyManagement = !telegramAccount && (brand.ownerPurchase || brand.pendingReceipts)
+        && !brand.workspace?.includes('owner/manage');
+    if (needsLegacyManagement || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(), refreshHistory(), catalog(),
         brand.logo ? import('./storefront-brand.js?v=1').then(renderer => { brandRenderer = renderer; }) : null]);

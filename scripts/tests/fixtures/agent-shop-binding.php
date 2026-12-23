@@ -168,8 +168,10 @@ $links = array_column($menu, 'web_app', 'text');
 $manage = $links['ورود به مدیریت']['url'];
 $store = $links['باز کردن فروشگاه']['url'];
 $guide = $links['راهنمای اتصال']['url'];
+$managedAccountLink = $links['حساب من']['url'];
 check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
-    && $manage === "$store&section=transfer" && $guide === "$store&section=guide" && $beforeSetupBalance === $balance(),
+    && $manage === "$store&section=transfer" && $guide === "$store&section=guide"
+    && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
 
 $helpSettings = $pdo->query('SELECT keyboardmain, categoryhelp FROM setting LIMIT 1')->fetch(PDO::FETCH_ASSOC);
@@ -193,6 +195,7 @@ try {
     $setHelp->execute(['{"keyboard":[[{"text":"text_help"}]]}', '1']);
     $primaryTopic('نسخهٔ جاری برنامه را باز کنید.');
     $exchange(['manage' => $manage, 'store' => $store, 'guide' => $guide, 'guideTitle' => $title,
+        'managedAccount' => $managedAccountLink,
         'welcome' => strtok($shopMessages[1][1]['text'], "\n"),
         'owner' => substr($proof(420001, $sellerBotKey), strlen('X-Telegram-Init-Data: ')),
         'customer' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))], 'guide-opened');

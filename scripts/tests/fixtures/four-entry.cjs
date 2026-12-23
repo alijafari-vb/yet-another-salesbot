@@ -262,7 +262,7 @@ async function run() {
                 expect(/^https:\/\/t\.me\/FixtureAgentBot\?start=bind_[a-f0-9]{32}$/.test(pending)).toBe(true);
                 console.log(pending);
 
-                const { store, manage, owner, customer, guide, guideTitle, welcome: botWelcome } = await read();
+                const { store, manage, owner, customer, guide, guideTitle, welcome: botWelcome, managedAccount } = await read();
                 expect(botWelcome).toBe(welcome);
                 await ownerPage.getByRole('button', { name: 'بررسی وضعیت' }).click();
                 await expect(ownerPage.getByRole('link', { name: 'ورود به مدیریت' }))
@@ -274,10 +274,24 @@ async function run() {
                 });
                 expect(new URL(store).origin).toBe(origin);
                 expect(new URL(manage).origin).toBe(origin);
-                await ownerPage.goto(launch(manage, owner));
+                const managedAccountBrandResponse = ownerPage.waitForResponse(response => {
+                    const url = new URL(response.url());
+                    return url.pathname === '/api/checkout-draft.php' && url.searchParams.get('view') === 'brand'
+                        && url.searchParams.get('channel') === 'seller' && response.status() === 200;
+                });
+                await ownerPage.goto(launch(managedAccount + '&ui=design', owner));
+                const managedAccountBrand = (await (await managedAccountBrandResponse).json()).obj;
+                expect(managedAccountBrand.ownerPurchase).toBe(true);
+                expect(managedAccountBrand.workspace || []).not.toContain('owner/manage');
+                await expect(ownerPage.locator('.top .brand')).toHaveText('فروشگاه آزمایشی');
+                await expect(ownerPage.locator('main')).toContainText('سفارش‌ها و شارژها');
+                expect(new URL(ownerPage.url()).searchParams.has('legacy')).toBe(false);
+                await expect(ownerPage.locator('.seller-store')).toHaveCount(0);
+                await ownerPage.goto(launch(manage + '&ui=design', owner));
                 await expect(ownerPage.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
                 await expect(ownerPage.locator('#seller-brand canvas')).toBeVisible();
                 await expect(ownerPage.locator('.transfer-inbox')).toBeVisible();
+                expect(new URL(ownerPage.url()).searchParams.get('legacy')).toBe('1');
 
                 const visitor = await phone.newPage();
                 await visitor.goto(launch(store, customer));
