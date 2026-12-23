@@ -5,6 +5,8 @@ namespace Faoxima\Wallet\Ledger;
 use PDO;
 use Throwable;
 use RuntimeException;
+use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Payments\Fulfillment\PaymentBinding;
 
 final class FulfillmentCredit
 {
@@ -19,9 +21,23 @@ final class FulfillmentCredit
         try {
             $status = \Faoxima\Payments\Fulfillment\Store::tx($runtimePdo, function (PDO $pdo) use ($orderId, $token, $userId, $amount, $category, $description) {
                 $now = time();
-                $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+                $payment = Store::lockPayment($pdo, $orderId);
+                if ($payment === null) {
+                    return 'missing';
+                }
+                $record = Store::lockRecord($pdo, $orderId);
                 if ($record === null) {
                     return 'missing';
+                }
+                if (!PaymentBinding::matches($pdo, $payment, $record)) {
+                    return 'payment_binding_changed';
+                }
+                $bound = ($record['payment_binding'] ?? null) !== null;
+                if ($bound) {
+                    $bonus = (int) ($payment['rialit_abandoned_at'] ?? 0) > 0 ? 0 : (int) ($payment['charge_bonus'] ?? 0);
+                    if ((string) $payment['id_user'] !== (string) $userId || (int) $payment['price'] + $bonus !== $amount) {
+                        return 'payment_binding_changed';
+                    }
                 }
                 if ((string) $record['state'] === 'completed') {
                     return 'already_completed';
@@ -31,10 +47,6 @@ final class FulfillmentCredit
                 }
                 if (!in_array((string) $record['state'], ['claimed', 'reconciling'], true)) {
                     return 'invalid_state';
-                }
-                $payment = \Faoxima\Payments\Fulfillment\Store::lockPayment($pdo, $orderId);
-                if ($payment === null) {
-                    return 'missing';
                 }
                 if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentAllowed($payment, $now)) {
                     return 'cron_window_elapsed';
@@ -55,8 +67,9 @@ final class FulfillmentCredit
                     "INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description, id_order, fulfillment_key) VALUES (?, 'credit', ?, ?, ?, ?, ?, ?)"
                 );
                 $ledger->execute([(string) $userId, $amount, $balanceAfter === false ? null : (int) $balanceAfter, $category, $description, $orderId, $orderId]);
-                $paid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0");
-                $paid->execute([$orderId]);
+                $paid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid', direct_payment_done = 1 WHERE id_order = ? AND COALESCE(direct_payment_done, 0) = 0"
+                    . ($bound ? ' AND id = ?' : ''));
+                $paid->execute($bound ? [$orderId, $payment['id']] : [$orderId]);
                 if ($paid->rowCount() < 1) {
                     throw new RuntimeException('wallet_payment_finalize_failed');
                 }

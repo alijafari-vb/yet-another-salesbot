@@ -126,7 +126,7 @@ export async function buy(view) {
                     <div class="buy-hero-copy"><span class="buy-hero-kicker">${step === 4 ? 'بررسی و تأیید سفارش' : 'انتخاب ' + escapeHtml(STEPS[step].label)}</span><h1>${detail.title}</h1><p>${detail.text}</p></div>
                     <div class="buy-orbit" aria-hidden="true"><span class="buy-orbit-ring"></span><span class="buy-orbit-core">${icon(detail.ico)}</span><span class="buy-orbit-spark">${icon('check')}</span></div>
                 </section>
-                ${draft.panel ? `<div class="buy-selection" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}${draft.product ? `<span>${icon('box')} ${escapeHtml(fmtGb(draft.product.traffic_gb))}</span>` : ''}</div>` : ''}
+                ${draft.panel ? `<div class="buy-selection" role="group" aria-label="انتخاب‌های شما"><span>${icon('pin')} ${escapeHtml(draft.panel.name)}</span>${draft.timeDay ? `<span>${icon('calendar')} ${escapeHtml(fmtDays(draft.timeDay))}</span>` : ''}${draft.product ? `<span>${icon('box')} ${escapeHtml(fmtGb(draft.product.traffic_gb))}</span>` : ''}</div>` : ''}
                 <div id="buy-step-host" class="buy-content" data-step="${STEPS[step].key}"></div>
             </article>
         `;
@@ -443,12 +443,14 @@ export async function buy(view) {
                 target.innerHTML = `
                     <div class="card" style="padding:16px">
                         <div class="range-row">
-                            <label>حجم (گیگابایت) <span class="v" id="t-val">${fmtNumber(trafficVal)}</span></label>
+                            <label for="t-range">حجم (گیگابایت) <span class="v" id="t-val" aria-hidden="true">${fmtNumber(trafficVal)}</span></label>
                             <input id="t-range" class="range-input" type="range" min="${tMin}" max="${tMax}" step="1" value="${trafficVal}" />
                             <div class="muted" style="font-size:11px">حداقل ${fmtGb(tMin)}، حداکثر ${fmtGb(tMax)}</div>
                         </div>
                         <div class="range-row mt-md">
-                            <label>مدت زمان (روز) <span class="v" id="d-val">${fmtNumber(timeVal)}</span></label>
+                            ${obj.duration_pricing
+                                ? `<span class="range-label">مدت زمان (روز) <span class="v" id="d-val">${fmtNumber(timeVal)}</span></span>`
+                                : `<label for="d-range">مدت زمان (روز) <span class="v" id="d-val" aria-hidden="true">${fmtNumber(timeVal)}</span></label>`}
                             ${obj.duration_pricing ? durationCardsHtml(obj.duration_tariffs, timeVal) : `<input id="d-range" class="range-input" type="range" min="${dMin}" max="${dMax}" step="1" value="${timeVal}" />`}
                             <div class="muted mono" style="font-size:11px">حداقل: ${fmtNumber(dMin)} روز · حداکثر: ${fmtNumber(dMax)} روز</div>
                         </div>

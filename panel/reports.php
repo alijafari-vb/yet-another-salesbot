@@ -103,13 +103,13 @@ $peak = $trend === [] ? 1 : max(1, max(array_column($trend, 'count')));
         </header>
         <nav class="aw-tabs" aria-label="نوع گزارش">
             <?php foreach (PanelReport::TABS as $key => $label): ?>
-                <a href="<?= $escape($reportLink(['tab' => $key])) ?>"<?= $filter['tab'] === $key ? ' aria-current="page"' : '' ?>><?= $label ?></a>
+                <a class="aw-tabs__link" href="<?= $escape($reportLink(['tab' => $key])) ?>"<?= $filter['tab'] === $key ? ' aria-current="page"' : '' ?>><?= $label ?></a>
             <?php endforeach; ?>
         </nav>
         <?php if ($filter['tab'] === 'sales'): ?>
             <nav class="aw-tabs" aria-label="تفکیک فروش">
                 <?php foreach (['panel' => 'بر اساس موقعیت', 'product' => 'بر اساس پلن'] as $groupBy => $groupLabel): ?>
-                    <a href="<?= $escape($reportLink(['group_by' => $groupBy, 'dimension' => ''] + $activeFilters)) ?>"<?= $filter['group_by'] === $groupBy ? ' aria-current="page"' : '' ?>><?= $groupLabel ?></a>
+                    <a class="aw-tabs__link" href="<?= $escape($reportLink(['group_by' => $groupBy, 'dimension' => ''] + $activeFilters)) ?>"<?= $filter['group_by'] === $groupBy ? ' aria-current="page"' : '' ?>><?= $groupLabel ?></a>
                 <?php endforeach; ?>
             </nav>
         <?php endif; ?>

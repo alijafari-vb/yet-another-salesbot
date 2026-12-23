@@ -1,0 +1,871 @@
+{
+  "criterion": "R9-04",
+  "checkpoint": "R0.111",
+  "environment": "private_codex_cloud_synthetic",
+  "tested_ref": "4058bcba3bf1980b32845ba785120f0853b17d60",
+  "cloud_limits": {
+    "cpu_cores": 4,
+    "memory_gib": 16
+  },
+  "service_profile": {
+    "php_fpm": "Rebecca",
+    "fpm_max_children": 6,
+    "database_connection": "private_unix_socket",
+    "checkout_transport": "local_fastcgi",
+    "rialit_gateway": "loopback_fixture",
+    "rialit_rate_limit_storage": "local_file",
+    "rialit_provider_read_requests_per_second": 5
+  },
+  "observations": {
+    "final_request_count": 3066,
+    "total_distinct_seller_payments": 204,
+    "total_distinct_wallet_credits": 204,
+    "total_completed_rialit_events": 255,
+    "critical_product_failures": 0
+  },
+  "adjacent_regressions": {
+    "checkout-seller-credit.php": "passed",
+    "rialit-webhook-backpressure.php": "passed",
+    "rialit-webhook-order-binding.php": "passed"
+  },
+  "scope": {
+    "r8_03_repeated": false,
+    "fixture_gateway_real_external_payments": false
+  },
+  "initial_checkout_and_rialit_without_report_batch": {
+    "candidate": "d7ffca194540848704469bfe0d73ead43aec0d3b",
+    "database": "11.4.14-MariaDB-ubu2404",
+    "php": "8.4.27",
+    "limits": {
+      "p95_ingress_ms": 500,
+      "p95_checkout_ms": 500,
+      "max_queue_age_seconds": 300,
+      "queue_recovery_seconds": 60,
+      "http_errors": 0,
+      "financial_mismatches": 0
+    },
+    "tiers": [
+      {
+        "customers": 1000,
+        "historical_orders_per_surface": 1000,
+        "active_orders_per_surface": 24,
+        "clients": 1,
+        "whole_order_replays": 6,
+        "requests": 343,
+        "request_seconds": 2.307,
+        "status_counts": {
+          "rialit_ingress: 200": 72,
+          "checkout_quote: 200": 60,
+          "checkout_invoice: 200": 60,
+          "checkout_payment: 200": 60,
+          "checkout_read: 200": 30,
+          "checkout_read: 404": 60,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 7.324,
+            "p95": 9.692,
+            "min": 5.806,
+            "max": 14.528
+          },
+          "checkout_quote": {
+            "p50": 6.71,
+            "p95": 10.954,
+            "min": 5.171,
+            "max": 11.827
+          },
+          "checkout_invoice": {
+            "p50": 7.306,
+            "p95": 10.673,
+            "min": 4.614,
+            "max": 19.165
+          },
+          "checkout_payment": {
+            "p50": 5.358,
+            "p95": 8.519,
+            "min": 3.709,
+            "max": 12.226
+          },
+          "checkout_read": {
+            "p50": 4.647,
+            "p95": 7.705,
+            "min": 3.813,
+            "max": 8.872
+          },
+          "panel_after_load": {
+            "p50": 13.264,
+            "p95": 13.264,
+            "min": 13.264,
+            "max": 13.264
+          }
+        },
+        "database_statements": {
+          "request_batch": 812,
+          "worker_and_observer": 1014
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 0.35,
+              "peak_combined_rss_mib": 196.0
+            },
+            "php": {
+              "observed_cpu_seconds": 1.66,
+              "peak_combined_rss_mib": 72.27
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 0.44,
+              "peak_combined_rss_mib": 197.62
+            },
+            "php": {
+              "observed_cpu_seconds": 0.31,
+              "peak_combined_rss_mib": 99.64
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 4,
+          "batch_ms": {
+            "p50": 1610.873,
+            "p95": 4388.141,
+            "min": 1017.455,
+            "max": 4388.141
+          },
+          "worker": {
+            "processed": 30,
+            "completed": 30,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 24,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 10,
+          "recovery_seconds": 10.036
+        },
+        "financial_totals": {
+          "checkout_drafts": 24,
+          "seller_payments": 24,
+          "seller_toman": 60000,
+          "ready_and_correct_tenant": 24,
+          "completed_queue_events": 30,
+          "paid_wallet_orders": 24,
+          "completed_fulfillments": 24,
+          "wallet_entries": 24,
+          "unique_wallet_orders": 24,
+          "wallet_toman": 1440000,
+          "wallet_balance_toman": 1440000
+        },
+        "checks": {
+          "p95_ingress_ms": 9.692,
+          "p95_checkout_ms": 10.954,
+          "max_queue_age_seconds": 10,
+          "queue_recovery_seconds": 10.036,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      },
+      {
+        "customers": 10000,
+        "historical_orders_per_surface": 10000,
+        "active_orders_per_surface": 60,
+        "clients": 6,
+        "whole_order_replays": 15,
+        "requests": 856,
+        "request_seconds": 1.627,
+        "status_counts": {
+          "rialit_ingress: 200": 180,
+          "checkout_quote: 200": 150,
+          "checkout_invoice: 200": 150,
+          "checkout_payment: 200": 150,
+          "checkout_read: 200": 75,
+          "checkout_read: 404": 150,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 12.142,
+            "p95": 19.687,
+            "min": 5.965,
+            "max": 30.317
+          },
+          "checkout_quote": {
+            "p50": 11.362,
+            "p95": 17.424,
+            "min": 6.351,
+            "max": 28.796
+          },
+          "checkout_invoice": {
+            "p50": 11.87,
+            "p95": 20.985,
+            "min": 5.898,
+            "max": 32.55
+          },
+          "checkout_payment": {
+            "p50": 9.444,
+            "p95": 16.284,
+            "min": 4.245,
+            "max": 18.831
+          },
+          "checkout_read": {
+            "p50": 7.894,
+            "p95": 12.954,
+            "min": 4.178,
+            "max": 18.723
+          },
+          "panel_after_load": {
+            "p50": 16.037,
+            "p95": 16.037,
+            "min": 16.037,
+            "max": 16.037
+          }
+        },
+        "database_statements": {
+          "request_batch": 2025,
+          "worker_and_observer": 2425
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 0.76,
+              "peak_combined_rss_mib": 245.75
+            },
+            "php": {
+              "observed_cpu_seconds": 4.57,
+              "peak_combined_rss_mib": 123.12
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 0.92,
+              "peak_combined_rss_mib": 247.0
+            },
+            "php": {
+              "observed_cpu_seconds": 0.59,
+              "peak_combined_rss_mib": 150.86
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 6,
+          "batch_ms": {
+            "p50": 3826.653,
+            "p95": 4392.557,
+            "min": 1014.184,
+            "max": 4392.557
+          },
+          "worker": {
+            "processed": 75,
+            "completed": 75,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 60,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 18,
+          "recovery_seconds": 19.966
+        },
+        "financial_totals": {
+          "checkout_drafts": 60,
+          "seller_payments": 60,
+          "seller_toman": 150000,
+          "ready_and_correct_tenant": 60,
+          "completed_queue_events": 75,
+          "paid_wallet_orders": 60,
+          "completed_fulfillments": 60,
+          "wallet_entries": 60,
+          "unique_wallet_orders": 60,
+          "wallet_toman": 3600000,
+          "wallet_balance_toman": 3600000
+        },
+        "checks": {
+          "p95_ingress_ms": 19.687,
+          "p95_checkout_ms": 20.985,
+          "max_queue_age_seconds": 18,
+          "queue_recovery_seconds": 19.966,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      },
+      {
+        "customers": 100000,
+        "historical_orders_per_surface": 100000,
+        "active_orders_per_surface": 120,
+        "clients": 12,
+        "whole_order_replays": 30,
+        "requests": 1711,
+        "request_seconds": 3.475,
+        "status_counts": {
+          "rialit_ingress: 200": 360,
+          "checkout_quote: 200": 300,
+          "checkout_invoice: 200": 300,
+          "checkout_payment: 200": 300,
+          "checkout_read: 200": 150,
+          "checkout_read: 404": 300,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 24.886,
+            "p95": 39.089,
+            "min": 11.501,
+            "max": 56.334
+          },
+          "checkout_quote": {
+            "p50": 25.542,
+            "p95": 37.238,
+            "min": 9.087,
+            "max": 52.7
+          },
+          "checkout_invoice": {
+            "p50": 26.424,
+            "p95": 40.264,
+            "min": 7.619,
+            "max": 65.859
+          },
+          "checkout_payment": {
+            "p50": 20.437,
+            "p95": 32.864,
+            "min": 5.913,
+            "max": 46.572
+          },
+          "checkout_read": {
+            "p50": 18.001,
+            "p95": 28.385,
+            "min": 4.29,
+            "max": 39.059
+          },
+          "panel_after_load": {
+            "p50": 16.754,
+            "p95": 16.754,
+            "min": 16.754,
+            "max": 16.754
+          }
+        },
+        "database_statements": {
+          "request_batch": 4056,
+          "worker_and_observer": 4791
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 1.69,
+              "peak_combined_rss_mib": 342.5
+            },
+            "php": {
+              "observed_cpu_seconds": 9.86,
+              "peak_combined_rss_mib": 123.02
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 2.34,
+              "peak_combined_rss_mib": 343.38
+            },
+            "php": {
+              "observed_cpu_seconds": 1.22,
+              "peak_combined_rss_mib": 150.54
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 10,
+          "batch_ms": {
+            "p50": 4420.256,
+            "p95": 4622.716,
+            "min": 1013.149,
+            "max": 4622.716
+          },
+          "worker": {
+            "processed": 150,
+            "completed": 150,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 120,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 37,
+          "recovery_seconds": 38.108
+        },
+        "financial_totals": {
+          "checkout_drafts": 120,
+          "seller_payments": 120,
+          "seller_toman": 300000,
+          "ready_and_correct_tenant": 120,
+          "completed_queue_events": 150,
+          "paid_wallet_orders": 120,
+          "completed_fulfillments": 120,
+          "wallet_entries": 120,
+          "unique_wallet_orders": 120,
+          "wallet_toman": 7200000,
+          "wallet_balance_toman": 7200000
+        },
+        "checks": {
+          "p95_ingress_ms": 39.089,
+          "p95_checkout_ms": 40.264,
+          "max_queue_age_seconds": 37,
+          "queue_recovery_seconds": 38.108,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "acceptance_with_seller_reports": {
+    "candidate": "4058bcba3bf1980b32845ba785120f0853b17d60",
+    "database": "11.4.14-MariaDB-ubu2404",
+    "php": "8.4.27",
+    "limits": {
+      "p95_ingress_ms": 500,
+      "p95_checkout_ms": 500,
+      "max_queue_age_seconds": 300,
+      "queue_recovery_seconds": 60,
+      "http_errors": 0,
+      "financial_mismatches": 0
+    },
+    "tiers": [
+      {
+        "customers": 1000,
+        "historical_orders_per_surface": 1000,
+        "active_orders_per_surface": 24,
+        "clients": 1,
+        "whole_order_replays": 6,
+        "requests": 361,
+        "request_seconds": 2.579,
+        "status_counts": {
+          "rialit_ingress: 200": 72,
+          "checkout_quote: 200": 60,
+          "checkout_invoice: 200": 60,
+          "checkout_payment: 200": 60,
+          "checkout_read: 200": 30,
+          "checkout_read: 404": 60,
+          "checkout_seller_report: 200": 12,
+          "checkout_seller_report: 404": 6,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 7.716,
+            "p95": 15.04,
+            "min": 5.945,
+            "max": 51.393
+          },
+          "checkout_quote": {
+            "p50": 6.843,
+            "p95": 11.634,
+            "min": 5.454,
+            "max": 15.343
+          },
+          "checkout_invoice": {
+            "p50": 7.562,
+            "p95": 14.889,
+            "min": 5.0,
+            "max": 21.977
+          },
+          "checkout_payment": {
+            "p50": 5.195,
+            "p95": 8.547,
+            "min": 4.044,
+            "max": 9.559
+          },
+          "checkout_read": {
+            "p50": 4.883,
+            "p95": 8.016,
+            "min": 4.053,
+            "max": 13.327
+          },
+          "checkout_seller_report": {
+            "p50": 6.001,
+            "p95": 12.855,
+            "min": 3.925,
+            "max": 12.855
+          },
+          "panel_after_load": {
+            "p50": 12.154,
+            "p95": 12.154,
+            "min": 12.154,
+            "max": 12.154
+          }
+        },
+        "database_statements": {
+          "request_batch": 836,
+          "worker_and_observer": 1016
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 0.42,
+              "peak_combined_rss_mib": 354.5
+            },
+            "php": {
+              "observed_cpu_seconds": 1.81,
+              "peak_combined_rss_mib": 71.79
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 0.48,
+              "peak_combined_rss_mib": 354.5
+            },
+            "php": {
+              "observed_cpu_seconds": 0.38,
+              "peak_combined_rss_mib": 99.27
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 4,
+          "batch_ms": {
+            "p50": 1627.77,
+            "p95": 4482.568,
+            "min": 1014.999,
+            "max": 4482.568
+          },
+          "worker": {
+            "processed": 30,
+            "completed": 30,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 24,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 11,
+          "recovery_seconds": 10.174
+        },
+        "financial_totals": {
+          "checkout_drafts": 24,
+          "seller_payments": 24,
+          "seller_toman": 60000,
+          "ready_and_correct_tenant": 24,
+          "completed_queue_events": 30,
+          "paid_wallet_orders": 24,
+          "completed_fulfillments": 24,
+          "wallet_entries": 24,
+          "unique_wallet_orders": 24,
+          "wallet_toman": 1440000,
+          "wallet_balance_toman": 1440000
+        },
+        "checks": {
+          "p95_ingress_ms": 15.04,
+          "p95_checkout_ms": 14.889,
+          "max_queue_age_seconds": 11,
+          "queue_recovery_seconds": 10.174,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      },
+      {
+        "customers": 10000,
+        "historical_orders_per_surface": 10000,
+        "active_orders_per_surface": 60,
+        "clients": 6,
+        "whole_order_replays": 15,
+        "requests": 904,
+        "request_seconds": 1.789,
+        "status_counts": {
+          "rialit_ingress: 200": 180,
+          "checkout_quote: 200": 150,
+          "checkout_invoice: 200": 150,
+          "checkout_payment: 200": 150,
+          "checkout_read: 200": 75,
+          "checkout_read: 404": 150,
+          "checkout_seller_report: 200": 32,
+          "checkout_seller_report: 404": 16,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 12.018,
+            "p95": 20.892,
+            "min": 5.64,
+            "max": 29.216
+          },
+          "checkout_quote": {
+            "p50": 11.53,
+            "p95": 18.382,
+            "min": 5.429,
+            "max": 24.365
+          },
+          "checkout_invoice": {
+            "p50": 12.447,
+            "p95": 21.062,
+            "min": 5.375,
+            "max": 31.252
+          },
+          "checkout_payment": {
+            "p50": 9.888,
+            "p95": 18.101,
+            "min": 4.492,
+            "max": 32.199
+          },
+          "checkout_read": {
+            "p50": 7.553,
+            "p95": 15.027,
+            "min": 4.082,
+            "max": 26.61
+          },
+          "checkout_seller_report": {
+            "p50": 12.403,
+            "p95": 22.089,
+            "min": 4.956,
+            "max": 32.822
+          },
+          "panel_after_load": {
+            "p50": 18.224,
+            "p95": 18.224,
+            "min": 18.224,
+            "max": 18.224
+          }
+        },
+        "database_statements": {
+          "request_batch": 2091,
+          "worker_and_observer": 2428
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 0.94,
+              "peak_combined_rss_mib": 366.38
+            },
+            "php": {
+              "observed_cpu_seconds": 4.79,
+              "peak_combined_rss_mib": 124.3
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 1.03,
+              "peak_combined_rss_mib": 366.38
+            },
+            "php": {
+              "observed_cpu_seconds": 0.67,
+              "peak_combined_rss_mib": 151.75
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 6,
+          "batch_ms": {
+            "p50": 3864.8,
+            "p95": 4493.096,
+            "min": 1018.436,
+            "max": 4493.096
+          },
+          "worker": {
+            "processed": 75,
+            "completed": 75,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 60,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 23,
+          "recovery_seconds": 20.61
+        },
+        "financial_totals": {
+          "checkout_drafts": 60,
+          "seller_payments": 60,
+          "seller_toman": 150000,
+          "ready_and_correct_tenant": 60,
+          "completed_queue_events": 75,
+          "paid_wallet_orders": 60,
+          "completed_fulfillments": 60,
+          "wallet_entries": 60,
+          "unique_wallet_orders": 60,
+          "wallet_toman": 3600000,
+          "wallet_balance_toman": 3600000
+        },
+        "checks": {
+          "p95_ingress_ms": 20.892,
+          "p95_checkout_ms": 22.089,
+          "max_queue_age_seconds": 23,
+          "queue_recovery_seconds": 20.61,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      },
+      {
+        "customers": 100000,
+        "historical_orders_per_surface": 100000,
+        "active_orders_per_surface": 120,
+        "clients": 12,
+        "whole_order_replays": 30,
+        "requests": 1801,
+        "request_seconds": 4.693,
+        "status_counts": {
+          "rialit_ingress: 200": 360,
+          "checkout_quote: 200": 300,
+          "checkout_invoice: 200": 300,
+          "checkout_payment: 200": 300,
+          "checkout_read: 200": 150,
+          "checkout_read: 404": 300,
+          "checkout_seller_report: 200": 60,
+          "checkout_seller_report: 404": 30,
+          "panel_after_load: 200": 1
+        },
+        "error_counts": {},
+        "request_ms": {
+          "rialit_ingress": {
+            "p50": 27.592,
+            "p95": 49.302,
+            "min": 8.996,
+            "max": 111.638
+          },
+          "checkout_quote": {
+            "p50": 28.056,
+            "p95": 46.969,
+            "min": 15.601,
+            "max": 126.433
+          },
+          "checkout_invoice": {
+            "p50": 29.515,
+            "p95": 75.191,
+            "min": 7.843,
+            "max": 122.59
+          },
+          "checkout_payment": {
+            "p50": 23.844,
+            "p95": 36.555,
+            "min": 4.799,
+            "max": 96.804
+          },
+          "checkout_read": {
+            "p50": 21.18,
+            "p95": 36.664,
+            "min": 5.245,
+            "max": 86.482
+          },
+          "checkout_seller_report": {
+            "p50": 87.019,
+            "p95": 149.748,
+            "min": 4.467,
+            "max": 225.525
+          },
+          "panel_after_load": {
+            "p50": 21.928,
+            "p95": 21.928,
+            "min": 21.928,
+            "max": 21.928
+          }
+        },
+        "database_statements": {
+          "request_batch": 4174,
+          "worker_and_observer": 4790
+        },
+        "sampled_process_resources": {
+          "request_batch": {
+            "database": {
+              "observed_cpu_seconds": 5.12,
+              "peak_combined_rss_mib": 397.0
+            },
+            "php": {
+              "observed_cpu_seconds": 10.58,
+              "peak_combined_rss_mib": 124.33
+            }
+          },
+          "worker": {
+            "database": {
+              "observed_cpu_seconds": 2.32,
+              "peak_combined_rss_mib": 397.0
+            },
+            "php": {
+              "observed_cpu_seconds": 1.09,
+              "peak_combined_rss_mib": 151.81
+            }
+          }
+        },
+        "queue": {
+          "blocked_preserved_queue": true,
+          "worker_batches": 10,
+          "batch_ms": {
+            "p50": 4448.53,
+            "p95": 4659.679,
+            "min": 1014.532,
+            "max": 4659.679
+          },
+          "worker": {
+            "processed": 150,
+            "completed": 150,
+            "retry": 0,
+            "failed": 0,
+            "deferred": 2
+          },
+          "notifications": 120,
+          "after": {
+            "open": 0,
+            "oldest_age_seconds": 0,
+            "attempts": 0
+          },
+          "max_observed_age_seconds": 40,
+          "recovery_seconds": 38.139
+        },
+        "financial_totals": {
+          "checkout_drafts": 120,
+          "seller_payments": 120,
+          "seller_toman": 300000,
+          "ready_and_correct_tenant": 120,
+          "completed_queue_events": 150,
+          "paid_wallet_orders": 120,
+          "completed_fulfillments": 120,
+          "wallet_entries": 120,
+          "unique_wallet_orders": 120,
+          "wallet_toman": 7200000,
+          "wallet_balance_toman": 7200000
+        },
+        "checks": {
+          "p95_ingress_ms": 49.302,
+          "p95_checkout_ms": 149.748,
+          "max_queue_age_seconds": 40,
+          "queue_recovery_seconds": 38.139,
+          "http_errors": 0,
+          "financial_mismatches": 0
+        },
+        "passed": true
+      }
+    ],
+    "passed": true
+  }
+}

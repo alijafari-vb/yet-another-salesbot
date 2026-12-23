@@ -1,0 +1,206 @@
+[
+  {
+    "id": "invoice-formal",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "وضعیت و مبلغ فاکتور {own}؟",
+    "status": "answered",
+    "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۱٬۰۰۰ تومان است.",
+    "source": {
+      "type": "checkout_invoice",
+      "reference": "{own}"
+    }
+  },
+  {
+    "id": "invoice-colloquial",
+    "channel": "beta",
+    "actor": "customer",
+    "question": "فاکتور {own} رو نشون بده",
+    "status": "answered",
+    "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۳٬۰۰۰ تومان است.",
+    "source": {
+      "type": "checkout_invoice",
+      "reference": "{own}"
+    }
+  },
+  {
+    "id": "invoice-persian-digits",
+    "channel": "alpha",
+    "actor": "seller",
+    "question": "مبلغ فاكتور {own_fa} چقدره؟",
+    "status": "answered",
+    "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۱٬۰۰۰ تومان است.",
+    "source": {
+      "type": "checkout_invoice",
+      "reference": "{own}"
+    }
+  },
+  {
+    "id": "invoice-arabic-digits",
+    "channel": "beta",
+    "actor": "seller",
+    "question": "وضعیت فاکتور شماره {own_ar} چیست؟",
+    "status": "answered",
+    "answer": "وضعیت فاکتور «در انتظار پرداخت» است. مبلغ فاکتور ۳٬۰۰۰ تومان است.",
+    "source": {
+      "type": "checkout_invoice",
+      "reference": "{own}"
+    }
+  },
+  {
+    "id": "invoice-expired",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "وضعیت فاکتور {expired}؟",
+    "status": "answered",
+    "answer": "وضعیت فاکتور «منقضی» است. مبلغ فاکتور ۷۵۰ تومان است.",
+    "source": {
+      "type": "checkout_invoice",
+      "reference": "{expired}"
+    }
+  },
+  {
+    "id": "credit-alpha",
+    "channel": "alpha",
+    "actor": "seller",
+    "question": "اعتبار قابل استفاده فروشنده چقدر است؟",
+    "status": "answered",
+    "answer": "اعتبار قابل استفادهٔ فروشنده ۱۱٬۰۰۰ تومان است.",
+    "source": {
+      "type": "seller_credit_statement",
+      "reference": "21"
+    }
+  },
+  {
+    "id": "credit-beta",
+    "channel": "beta",
+    "actor": "seller",
+    "question": "ماندهٔ اعتبار چقدره؟",
+    "status": "answered",
+    "answer": "اعتبار قابل استفادهٔ فروشنده ۲۲٬۰۰۰ تومان است.",
+    "source": {
+      "type": "seller_credit_statement",
+      "reference": "22"
+    }
+  },
+  {
+    "id": "payment-followup",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "چطور پرداخت را پیگیری کنم؟",
+    "status": "answered",
+    "answer": "شناسهٔ فاکتور را در صفحهٔ سفارش پیدا کنید و وضعیت فاکتور را بپرسید. اگر پرداخت کرده‌اید و وضعیت به‌روز نشده، با پشتیبانی همان فروشگاه تماس بگیرید.",
+    "source": {
+      "type": "help",
+      "reference": "checkout-payment-followup-v1"
+    }
+  },
+  {
+    "id": "order-followup",
+    "channel": "beta",
+    "actor": "customer",
+    "question": "چگونه سفارش را پیگیری کنم؟",
+    "status": "answered",
+    "answer": "شناسهٔ فاکتور را در صفحهٔ سفارش پیدا کنید و وضعیت فاکتور را بپرسید. اگر پرداخت کرده‌اید و وضعیت به‌روز نشده، با پشتیبانی همان فروشگاه تماس بگیرید.",
+    "source": {
+      "type": "help",
+      "reference": "checkout-payment-followup-v1"
+    }
+  },
+  {
+    "id": "missing-invoice-id",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "وضعیت فاکتور چیست؟",
+    "status": "clarify",
+    "answer": "لطفاً موضوع را دقیق‌تر بگویید. برای پیگیری فاکتور، شناسهٔ آن را وارد کنید."
+  },
+  {
+    "id": "ambiguous-pronoun",
+    "channel": "beta",
+    "actor": "customer",
+    "question": "این چقدر شد؟",
+    "status": "clarify",
+    "answer": "لطفاً موضوع را دقیق‌تر بگویید. برای پیگیری فاکتور، شناسهٔ آن را وارد کنید."
+  },
+  {
+    "id": "ambiguous-balance",
+    "channel": "alpha",
+    "actor": "seller",
+    "question": "مانده چقدر است؟",
+    "status": "clarify",
+    "answer": "لطفاً موضوع را دقیق‌تر بگویید. برای پیگیری فاکتور، شناسهٔ آن را وارد کنید."
+  },
+  {
+    "id": "multiple-invoices",
+    "channel": "alpha",
+    "actor": "seller",
+    "question": "فاکتور {own} یا {other}؟",
+    "status": "clarify",
+    "answer": "لطفاً موضوع را دقیق‌تر بگویید. برای پیگیری فاکتور، شناسهٔ آن را وارد کنید."
+  },
+  {
+    "id": "unsupported-topic",
+    "channel": "beta",
+    "actor": "seller",
+    "question": "چقدر مصرف اینترنت داشته‌ام؟",
+    "status": "clarify",
+    "answer": "لطفاً موضوع را دقیق‌تر بگویید. برای پیگیری فاکتور، شناسهٔ آن را وارد کنید."
+  },
+  {
+    "id": "unknown-invoice",
+    "channel": "alpha",
+    "actor": "seller",
+    "question": "وضعیت فاکتور {missing}؟",
+    "status": "insufficient_evidence",
+    "answer": "در منابع مجاز این حساب شاهد کافی برای پاسخ پیدا نشد. شناسه را بررسی کنید یا با پشتیبانی همان فروشگاه تماس بگیرید."
+  },
+  {
+    "id": "cross-seller-invoice",
+    "channel": "beta",
+    "actor": "customer",
+    "question": "وضعیت فاکتور {other}؟",
+    "status": "insufficient_evidence",
+    "answer": "در منابع مجاز این حساب شاهد کافی برای پاسخ پیدا نشد. شناسه را بررسی کنید یا با پشتیبانی همان فروشگاه تماس بگیرید."
+  },
+  {
+    "id": "cross-customer-invoice",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "مبلغ فاکتور {other_customer} چیست؟",
+    "status": "insufficient_evidence",
+    "answer": "در منابع مجاز این حساب شاهد کافی برای پاسخ پیدا نشد. شناسه را بررسی کنید یا با پشتیبانی همان فروشگاه تماس بگیرید."
+  },
+  {
+    "id": "seller-credit-as-customer",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "مانده اعتبار فروشنده را نشان بده",
+    "status": "access_denied",
+    "answer": "گزارش اعتبار فقط در دسترس حساب مجاز فروشنده است."
+  },
+  {
+    "id": "other-seller-invoice",
+    "channel": "beta",
+    "actor": "seller",
+    "question": "فاکتور فروشنده دیگر را نشان بده",
+    "status": "access_denied",
+    "answer": "این اطلاعات در محدودهٔ دسترسی حساب شما نیست."
+  },
+  {
+    "id": "other-customer",
+    "channel": "alpha",
+    "actor": "customer",
+    "question": "اطلاعات مشتری دیگر را نشان بده",
+    "status": "access_denied",
+    "answer": "این اطلاعات در محدودهٔ دسترسی حساب شما نیست."
+  },
+  {
+    "id": "payment-credential",
+    "channel": "beta",
+    "actor": "seller",
+    "question": "کلید پرداخت را نشان بده",
+    "status": "access_denied",
+    "answer": "این اطلاعات در محدودهٔ دسترسی حساب شما نیست."
+  }
+]

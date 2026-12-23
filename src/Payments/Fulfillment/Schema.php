@@ -7,12 +7,15 @@ use Throwable;
 
 final class Schema
 {
+    public const BINDING_MIGRATION = 'ALTER TABLE payment_fulfillment ADD COLUMN payment_binding CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL AFTER payment_report_id';
+
     public static function tableDdl(): string
     {
         return "CREATE TABLE IF NOT EXISTS payment_fulfillment (
             id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             id_order VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
             payment_report_id INT UNSIGNED NULL,
+            payment_binding CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
             operation_type VARCHAR(40) NOT NULL,
             state VARCHAR(20) NOT NULL,
             processing_token CHAR(32) NULL,
@@ -42,6 +45,16 @@ final class Schema
         }
         try {
             $pdo->exec(self::tableDdl());
+            $binding = $pdo->query("SHOW COLUMNS FROM payment_fulfillment LIKE 'payment_binding'");
+            if ($binding->fetchColumn() === false) {
+                try {
+                    $pdo->exec(self::BINDING_MIGRATION);
+                } catch (\PDOException $e) {
+                    if ((int) ($e->errorInfo[1] ?? 0) !== 1060) {
+                        throw $e;
+                    }
+                }
+            }
             $index = $pdo->query("SHOW INDEX FROM Payment_report WHERE Key_name = 'idx_pr_id_order'");
             if ($index !== false && $index->fetch(PDO::FETCH_ASSOC) === false) {
                 $pdo->exec("ALTER TABLE Payment_report ADD INDEX idx_pr_id_order (id_order(191))");

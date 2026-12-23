@@ -120,6 +120,9 @@ final class ReceiptRetention
                 if (!in_array((string) $deposit['state'], ['unmatched', 'ambiguous', 'late'], true)) {
                     return ['ok' => false, 'reason' => 'deposit_state_' . (string) $deposit['state']];
                 }
+                if ($deposit['state'] === 'ambiguous' || DepositMatching::reviewOwner($pdo, $depositId) !== null) {
+                    return ['ok' => false, 'reason' => 'review_pending'];
+                }
                 $linkedOrder = trim((string) ($deposit['id_order'] ?? ''));
                 if ($linkedOrder !== '') {
                     return ['ok' => false, 'reason' => 'deposit_linked'];

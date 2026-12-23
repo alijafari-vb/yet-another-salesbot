@@ -24,6 +24,7 @@ final class PanelNavigation
                 ['invoice.php', 'سفارش‌های خرید', 'receipt', 'پیگیری خرید، شمارهٔ سفارش و وضعیت تحویل'],
                 ['service.php', 'عملیات اشتراک', 'sliders', 'پیگیری تغییرات و عملیات تمدید یا خرید حجم'],
                 ['manual_sales.php', 'فروش دستی مدیریت', 'cart-check', 'ساخت یا اتصال اشتراک و ثبت تمدید و تسویهٔ دستی'],
+                ['manual_sales_people.php', 'پرونده مشتریان', 'users', 'مشاهده مانده سفارش‌ها و اشتراک‌های فعلی مشتری'],
             ],
             'کاتالوگ و موجودی' => [
                 ['product.php', 'پلن‌ها و قیمت‌گذاری', 'cart-shopping', 'محصولات، پلن‌ها و قیمت سطوح کاربری'],
@@ -142,7 +143,12 @@ final class PanelNavigation
         }
         $tokens = array_unique(explode(' ', $query));
         $matches = [];
-        foreach (self::groups($admin, $owner) as [$group, , $items]) {
+        foreach (self::areas($admin, $owner) as $key => [$group, , $sections]) {
+            $items = array_merge(...array_values($sections));
+            if ($key === 'settings' && PanelAccess::allows($admin, 'settings.php', 'GET', $owner)) {
+                $items[] = ['settings.php?section=schedule#cleanup-settings', 'مهلت حذف خودکار اشتراک', 'clock',
+                    'پاک‌سازی، پاک سازی پس از انقضا یا اتمام حجم'];
+            }
             foreach ($items as [$url, $title, , $description]) {
                 $name = self::searchText($title);
                 $haystack = self::searchText("$group $title $description $url");
@@ -163,7 +169,7 @@ final class PanelNavigation
 
     private static function searchText(string $value): string
     {
-        $value = strtr(strtolower($value), ['ي' => 'ی', 'ك' => 'ک', '‌' => '', 'ٔ' => '']);
+        $value = strtr(strtolower($value), ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک', 'أ' => 'ا', 'إ' => 'ا', '‌' => '', 'ٔ' => '']);
         return trim(preg_replace('/\s+/u', ' ', $value) ?? '');
     }
 

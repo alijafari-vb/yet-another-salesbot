@@ -5,34 +5,10 @@ namespace Faoxima\Payments\Gateways\Rialit;
 use PDO;
 use Throwable;
 use Exception;
+use Faoxima\Payments\Fulfillment\PaymentBinding;
 
 final class Recovery
 {
-    public static function reopenCancelledForConfirmation($runtimePdo, $orderId): bool
-    {
-        $pdo = $runtimePdo;
-        if (!($pdo instanceof PDO)) {
-            return false;
-        }
-        try {
-            $stmt = $pdo->prepare(
-                "UPDATE Payment_report
-                    SET payment_Status = 'expire', rialit_local_state = 'late_confirmation'
-                  WHERE id_order = ?
-                    AND Payment_Method = 'rialit'
-                    AND payment_Status = 'cancelled'"
-            );
-            $stmt->execute([(string) $orderId]);
-            if ($stmt->rowCount() > 0 && method_exists(\Faoxima\Core\Database\SelectCache::class, 'clearSelectCacheRow')) {
-                \Faoxima\Core\Database\SelectCache::clearSelectCacheRow('Payment_report', 'id_order', (string) $orderId);
-            }
-            return $stmt->rowCount() > 0;
-        } catch (Throwable $e) {
-            \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_REOPEN_CANCELLED_FAILED', $e->getMessage(), ['order_id' => (string) $orderId]);
-            return false;
-        }
-    }
-
     public static function verifyPayment($runtimePdo, $runtimeSetting, $orderId, array $options = []): array
     {
         $pdo = $runtimePdo;
@@ -40,34 +16,33 @@ final class Recovery
         if ($orderId === '' || !($pdo instanceof PDO)) {
             return ['state' => 'error', 'reason' => 'unavailable'];
         }
-        $report = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::fetchReport($runtimePdo, $orderId);
-        if ($report === null) {
-            return ['state' => 'not_found', 'reason' => 'order_not_found'];
-        }
-        if ((string) ($report['Payment_Method'] ?? '') !== 'rialit') {
-            return ['state' => 'mismatch', 'reason' => 'payment_method'];
-        }
-        $token = trim((string) ($report['rialit_token'] ?? ''));
-        $expectedPayer = (int) ($report['rialit_payer_id'] ?? 0);
-        if ($expectedPayer <= 0) {
-            $expectedPayer = (int) ($report['id_user'] ?? 0);
-        }
-        $expectedAmount = (int) ($report['price'] ?? 0);
-        if ($expectedAmount <= 0) {
-            return ['state' => 'error', 'reason' => 'amount_missing'];
-        }
-
+        $webhookEventId = $options['webhook_event_id'] ?? null;
         $lockName = 'rialit_verify_' . substr(md5($orderId), 0, 24);
-        $lock = null;
+        $locked = false;
         try {
             $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
             $lock->execute([$lockName]);
             if ((int) $lock->fetchColumn() !== 1) {
                 return ['state' => 'busy', 'reason' => 'locked'];
             }
-            $report = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::fetchReport($runtimePdo, $orderId);
+            $locked = true;
+            $report = $webhookEventId === null ? PaymentOrders::fetchReport($pdo, $orderId) : PaymentOrders::fetchWebhookReport($pdo, $orderId);
             if ($report === null) {
-                return ['state' => 'retry', 'reason' => 'report_unavailable'];
+                return $webhookEventId === null
+                    ? ['state' => 'not_found', 'reason' => 'order_not_found']
+                    : ['state' => 'mismatch', 'reason' => 'webhook_order_unresolved'];
+            }
+            $paymentId = (int) $report['id'];
+            if ($webhookEventId !== null && !WebhookQueue::matchesPayment($pdo, $webhookEventId, $orderId, $report)) {
+                return ['state' => 'mismatch', 'reason' => 'webhook_order_changed'];
+            }
+            $expectedPayer = (int) ($report['rialit_payer_id'] ?? 0);
+            if ($expectedPayer <= 0) {
+                $expectedPayer = (int) ($report['id_user'] ?? 0);
+            }
+            $expectedAmount = (int) ($report['price'] ?? 0);
+            if ($expectedAmount <= 0) {
+                return ['state' => 'error', 'reason' => 'amount_missing'];
             }
             $token = trim((string) ($report['rialit_token'] ?? ''));
             $eventToken = trim((string) ($options['token'] ?? ''));
@@ -80,8 +55,8 @@ final class Recovery
             }
             if ($token === '') {
                 $created = \Faoxima\Payments\Gateways\Rialit\Client::createPayment($runtimePdo, $orderId, $expectedAmount, $expectedPayer);
-                if (empty($created['success']) || !\Faoxima\Payments\Gateways\Rialit\PaymentOrders::storePayment($runtimePdo, $orderId, $created)) {
-                    return ['state' => 'retry', 'reason' => 'creation_recovery_failed'];
+                if (empty($created['success']) || !PaymentOrders::storePayment($runtimePdo, $orderId, $created, $paymentId)) {
+                    return ['state' => 'retry', 'reason' => !empty($created['rate_limited']) ? 'rate_limit_exceeded' : 'creation_recovery_failed'];
                 }
                 $token = (string) $created['token'];
             }
@@ -92,6 +67,16 @@ final class Recovery
                 return ['state' => 'mismatch', 'reason' => 'webhook_token'];
             }
             $check = \Faoxima\Payments\Gateways\Rialit\Client::checkPayment($runtimePdo, $token);
+            if ($webhookEventId !== null) {
+                $current = PaymentOrders::fetchWebhookReport($pdo, $orderId);
+                if ($current === null || (string) $current['id'] !== (string) $report['id']
+                    || (string) $current['id_user'] !== (string) $report['id_user']
+                    || (int) $current['price'] !== $expectedAmount
+                    || (int) ($current['rialit_payer_id'] ?? 0) !== (int) ($report['rialit_payer_id'] ?? 0)
+                    || trim((string) ($current['rialit_token'] ?? '')) !== trim((string) ($report['rialit_token'] ?? ''))) {
+                    return ['state' => 'mismatch', 'reason' => 'webhook_order_changed'];
+                }
+            }
             if (!is_array($check) || (isset($check['success']) && $check['success'] === false)) {
                 $code = is_array($check) ? (string) ($check['error_code'] ?? 'ERROR') : 'ERROR';
                 if ($code === 'AUTH_FAILED') {
@@ -158,7 +143,7 @@ final class Recovery
                 'status' => $remoteStatus,
                 'payer_amount' => $payerAmount,
                 'payer_fee' => $payerFee,
-            ])) {
+            ], $paymentId)) {
                 return ['state' => 'retry', 'reason' => 'token_persistence_failed'];
             }
 
@@ -193,13 +178,9 @@ final class Recovery
                 return ['state' => $remoteStatus !== '' ? $remoteStatus : 'pending', 'reason' => 'not_paid'];
             }
 
-            $columns['rialit_local_state'] = 'paid_verified';
-            \Faoxima\Payments\Gateways\Rialit\PaymentOrders::updateColumns($runtimePdo, $orderId, $columns);
-
             $previousStatus = strtolower(trim((string) ($report['payment_Status'] ?? '')));
-            if ($previousStatus === 'cancelled') {
-                self::reopenCancelledForConfirmation($runtimePdo, $orderId);
-            }
+            $report['rialit_token'] = $remoteToken;
+            $binding = PaymentBinding::fingerprint($report);
             if (!method_exists(\Faoxima\Payments\Settlement\ConfirmationFunctions::class, 'payment_confirm_paid')) {
                 require_once dirname(__DIR__, 4) . '/src/bootstrap.php';
             }
@@ -220,20 +201,21 @@ final class Recovery
                 'method' => \Faoxima\Payments\Gateways\Rialit\Client::displayName(),
                 'thread_id' => is_array($threadRow) ? ($threadRow['idreport'] ?? null) : null,
                 'extra_lines' => $lines,
-            ]);
+            ], $binding, $previousStatus === 'cancelled');
             $fulfilled = !empty($result['ok']);
             $confirmReason = (string) ($result['reason'] ?? '');
-            \Faoxima\Payments\Gateways\Rialit\PaymentOrders::updateColumns($runtimePdo, $orderId, [
-                'rialit_local_state' => $fulfilled ? 'completed' : 'paid_pending_fulfillment',
-            ]);
-            $confirmedReport = \Faoxima\Payments\Gateways\Rialit\PaymentOrders::fetchReport($runtimePdo, $orderId);
-            if ($confirmedReport === null || strtolower((string) ($confirmedReport['payment_Status'] ?? '')) !== 'paid') {
+            if ($confirmReason === 'payment_binding_changed') {
+                return ['state' => 'mismatch', 'reason' => 'payment_binding_changed'];
+            }
+            if (empty($result['verified'])) {
                 \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_CONFIRM_BLOCKED', 'Rialit paid verification could not be applied to the local payment', [
                     'order_id' => $orderId,
                     'reason' => $confirmReason,
                 ]);
                 return ['state' => 'retry', 'reason' => $confirmReason !== '' ? $confirmReason : 'confirmation_not_persisted'];
             }
+            $columns['rialit_local_state'] = $fulfilled ? 'completed' : 'paid_pending_fulfillment';
+            PaymentOrders::updateColumns($runtimePdo, $orderId, $columns, false, $paymentId);
             return [
                 'state' => 'paid',
                 'reason' => '',
@@ -245,7 +227,7 @@ final class Recovery
             \Faoxima\Payments\Gateways\Rialit\Client::logEvent('RIALIT_VERIFY_FAILED', $e->getMessage(), ['order_id' => $orderId]);
             return ['state' => 'error', 'reason' => 'exception'];
         } finally {
-            if ($lock !== null) {
+            if ($locked) {
                 try {
                     $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
                     $release->execute([$lockName]);

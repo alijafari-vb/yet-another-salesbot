@@ -101,11 +101,33 @@ final class ManualSales
         return $query->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    public static function usesReceipts(array $order): bool
+    {
+        return isset($order['received_amount']);
+    }
+
+    public static function collected(array $order): int
+    {
+        return (int) ($order['received_amount'] ?? $order['collected'] ?? ($order['paid_at'] === null ? 0 : $order['amount']));
+    }
+
+    // Shared expression for unconverted orders and orders using individual receipts.
+    public static function collectedSql(PDO $pdo): string
+    {
+        $legacy = 'CASE WHEN m.paid_at IS NOT NULL THEN m.amount ELSE 0 END';
+        return Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount')
+            ? "COALESCE(m.received_amount, $legacy)" : "($legacy)";
+    }
+
     public static function subscription(PDO $pdo, string $id): ?array
     {
+        $received = self::collectedSql($pdo);
+        $hasReceipts = Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount')
+            ? 'MAX(m.received_amount IS NOT NULL)' : '0';
         $query = $pdo->prepare("SELECT x.*, COALESCE(SUM(m.amount),0) AS booked,
-            COALESCE(SUM(CASE WHEN m.paid_at IS NOT NULL THEN m.amount ELSE 0 END),0) AS collected,
-            COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount ELSE 0 END),0) AS debt,
+            $hasReceipts AS has_receipt_orders,
+            COALESCE(SUM($received),0) AS collected,
+            COALESCE(SUM(CAST(m.amount AS DECIMAL(20,0)) - $received),0) AS debt,
             COUNT(m.id) AS orders FROM admin_manual_subscription x LEFT JOIN admin_manual_sale m
             ON m.subscription_id=x.id AND m.state='delivered' WHERE x.id=? GROUP BY x.id, x.panel_code,
             x.panel_name, x.username, x.source_invoice, x.link, x.link_hash, x.identity_hash, x.provider_id, x.snapshot, x.created_at");
@@ -133,8 +155,9 @@ final class ManualSales
         };
         $offset = self::offset($page);
         $having = $debtOnly ? ' HAVING debt > 0' : '';
+        $received = self::collectedSql($pdo);
         $stmt = $pdo->prepare("SELECT x.id, x.username, x.panel_name, x.provider_id, x.snapshot, COUNT(m.id) AS orders,
-            COALESCE(SUM(CASE WHEN m.paid_at IS NULL THEN m.amount ELSE 0 END),0) AS debt,
+            COALESCE(SUM(CAST(m.amount AS DECIMAL(20,0)) - $received),0) AS debt,
             COALESCE(MAX(m.created_at), x.created_at) AS latest, $expires AS quota_expires, $traffic AS quota_traffic
             FROM admin_manual_subscription x LEFT JOIN admin_manual_sale m ON m.subscription_id=x.id AND m.state='delivered'
             WHERE ($where) AND " . self::visibleSubscription() . " GROUP BY x.id, x.username, x.panel_name, x.provider_id, x.snapshot, x.created_at $having
@@ -243,6 +266,9 @@ final class ManualSales
 
     public static function status(array $order): string
     {
+        if ($order['state'] === 'delivered' && $order['paid_at'] === null && self::collected($order) > 0) {
+            return 'دریافت جزئی';
+        }
         return $order['state'] === 'delivered'
             ? ($order['paid_at'] === null ? 'پرداخت‌نشده' : ((int) $order['amount'] === 0 ? 'رایگان' : 'پرداخت‌شده'))
             : (self::ORDER_STATES[$order['state']] ?? 'نامشخص');
@@ -251,7 +277,7 @@ final class ManualSales
     public static function statusIcon(array $order): string
     {
         return match ($order['state']) {
-            'delivered' => $order['paid_at'] === null ? '❌' : '✅',
+            'delivered' => $order['paid_at'] !== null ? '✅' : (self::collected($order) > 0 ? '◐' : '❌'),
             'failed' => '⚠️',
             default => '⏳',
         };
@@ -351,6 +377,9 @@ final class ManualSales
         if (!$row || $row['state'] !== 'delivered') {
             throw new InvalidArgumentException('اصلاح مالی پس از تأیید تحویل امکان‌پذیر است.');
         }
+        if (self::usesReceipts($row)) {
+            throw new InvalidArgumentException('دریافت و ابطال این سفارش از بخش دریافت‌های سفارش در پنل وب انجام می‌شود.');
+        }
         if ($revision !== (int) $row['payment_revision']) {
             throw new InvalidArgumentException('سفارش تغییر کرده است. جزئیات را دوباره باز کنید.');
         }
@@ -373,6 +402,9 @@ final class ManualSales
             if ($order === null || (int) $order['payment_revision'] !== $revision) {
                 throw new InvalidArgumentException('سفارش تغییر کرده است. جزئیات را دوباره باز کنید.');
             }
+            if (self::usesReceipts($order)) {
+                throw new InvalidArgumentException('سفارش دارای دفتر دریافت جداگانه است و در این مسیر حذف نمی‌شود.');
+            }
             if (in_array($order['state'], ['provisioning', 'review'], true)) {
                 throw new InvalidArgumentException('ابتدا نتیجهٔ سفارش را از پنل بررسی کنید.');
             }
@@ -386,6 +418,13 @@ final class ManualSales
         $check->execute([$id]);
         if ($check->fetchColumn() !== false) {
             throw new InvalidArgumentException('ابتدا سفارش‌های نیازمند بررسی این اشتراک را تعیین تکلیف کنید.');
+        }
+        if (Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount')) {
+            $check = $pdo->prepare("SELECT 1 FROM admin_manual_sale WHERE subscription_id=? AND received_amount IS NOT NULL LIMIT 1");
+            $check->execute([$id]);
+            if ($check->fetchColumn() !== false) {
+                throw new InvalidArgumentException('این اشتراک سفارش‌های دارای دفتر دریافت جداگانه دارد.');
+            }
         }
     }
 
@@ -410,21 +449,33 @@ final class ManualSales
             state='deleted' WHERE $column=? AND state<>'deleted'")->execute([$id]);
     }
 
-    public static function writePayment(PDO $pdo, string $id, string $admin, int $revision, int $amount, int $now, bool $paid, string $reason): void
+    public static function writePayment(PDO $pdo, string $id, string $admin, int $revision, int $amount, int $now, bool $paid, string $reason,
+        ?int $receivedAmount = null, ?bool $fullyPaid = null): void
     {
         $pdo->prepare('INSERT INTO admin_manual_sale_payment (sale_id, revision, actor_id, occurred_at, action, amount, reason)
             VALUES (?,?,?,?,?,?,?)')->execute([$id, $revision, $admin, $now, $paid ? 'received' : 'reversed', $paid ? $amount : -$amount, $reason]);
-        $pdo->prepare('UPDATE admin_manual_sale SET paid_at=?, payment_revision=? WHERE id=?')->execute([$paid ? $now : null, $revision, $id]);
+        $paidAt = ($fullyPaid ?? $paid) ? $now : null;
+        if ($receivedAmount === null) {
+            $pdo->prepare('UPDATE admin_manual_sale SET paid_at=?, payment_revision=? WHERE id=?')->execute([$paidAt, $revision, $id]);
+        } else {
+            $pdo->prepare('UPDATE admin_manual_sale SET paid_at=?, payment_revision=?, received_amount=? WHERE id=?')
+                ->execute([$paidAt, $revision, $receivedAmount, $id]);
+        }
     }
 
-    public static function history(PDO $pdo, string $id, int $page = 0): array
+    public static function history(PDO $pdo, string $id, int $page = 0, bool $withReceipts = false): array
     {
         $offset = self::offset($page);
+        $metadata = $withReceipts ? ", r.method, r.reverses_revision, CASE WHEN r.command_key IS NOT NULL AND p.amount>0
+            AND NOT EXISTS (SELECT 1 FROM admin_manual_sale_receipt x WHERE x.sale_id=p.sale_id AND x.reverses_revision=p.revision)
+            THEN 1 ELSE 0 END AS reversible" : "";
+        $join = $withReceipts ? "LEFT JOIN admin_manual_sale_receipt r USING(sale_id,revision)" : "";
+        $empty = $withReceipts ? ", NULL, NULL, 0" : "";
         $query = $pdo->prepare("SELECT * FROM (
-            SELECT revision, actor_id, occurred_at, action, amount, reason, NULL AS old_amount, NULL AS new_amount
-                FROM admin_manual_sale_payment WHERE sale_id=?
+            SELECT p.revision, p.actor_id, p.occurred_at, p.action, p.amount, p.reason, NULL AS old_amount, NULL AS new_amount $metadata
+                FROM admin_manual_sale_payment p $join WHERE p.sale_id=?
             UNION ALL
-            SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS SIGNED)-CAST(old_amount AS SIGNED), reason, old_amount, new_amount
+            SELECT revision, actor_id, occurred_at, 'price', CAST(new_amount AS SIGNED)-CAST(old_amount AS SIGNED), reason, old_amount, new_amount $empty
                 FROM admin_manual_sale_price WHERE sale_id=?
             ) events ORDER BY revision DESC LIMIT 9 OFFSET $offset");
         $query->execute([$id, $id]);

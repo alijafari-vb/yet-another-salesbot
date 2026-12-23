@@ -1,0 +1,35 @@
+# مقایسهٔ عملی رقبا · R0.59
+
+این گزارش واحد پژوهشی **R0-08** را در دامنهٔ بررسی مسیرهای ورودی و اجرای UX با دادهٔ ساختگی می‌بندد. چهار محصول در Chromium با عرض‌های ۳۲۰ و ۳۹۰ پیکسل اجرا شدند. ورودی تلگرام، پاسخ‌های API مرورگر، پلن و مشتری ساختگی بودند. آزمون مرورگر فقط مبدأ آزمایشی را باز گذاشت و شبکهٔ عمومی بات‌ها، پنل مالک و درگاه‌ها در آزمایش استفاده نشدند. آزمون‌های MariaDB و Go پس از آماده‌شدن ابزارها در شبکهٔ جدا اجرا شدند.
+
+## نتیجهٔ مقایسه
+
+| محصول و مرجع | شاهد اجرایی | تصمیم برای YASB |
+| --- | --- | --- |
+| AmoBot `0.12.1`، پین و HEAD `c24cfe97400b451e460636694529b1330a3dad81` | ساخت Mini App با Vite موفق شد. ۷۱۱ آزمون Vitest در ۵۳ فایل پاس شدند. بایگانی GitHub سه fixture را کنار می‌گذارد و اجرای اولیه به این دلیل ۱۳ شکست داشت. هر سه فایل از همان SHA خوانده شدند. در مرورگر، Mini App از ورودی ساختگی تلگرام به API فروشگاه ثبت‌شده رسید و پلن و قیمت را نشان داد. | از نشانی ثابت فروشگاه و نگه‌داری مبلغ در همان سفارش استفاده شود. نمایش دلیل تخفیف در برنامهٔ قیمت‌گذاری بماند. این آزمایش مبنایی برای تغییر پشتهٔ PHP/PDO ایجاد نکرد. [API](https://github.com/amir-aghajani/amo-bot/blob/c24cfe97400b451e460636694529b1330a3dad81/routes/api.php) · [تصویر](screens/r0.59/amo.png) |
+| ShopVPN `10.4.0`، پین `0963918c6c2fb62113d6f16a2f461a9bfb605d35` و HEAD `8cf8a258cfa08893c1153a23f251cbba62655cb2` | ۲۱ آزمون حسابداری، کاتالوگ و شخصی‌سازی در هر نسخه پاس شدند. مسیر واقعی FastAPI در دو دیتابیس ساختگی برای فروشگاه اصلی پلن خودش را با ۲۰۰ برگرداند و برای نماینده ۴۰۴ داد. در مرورگر HEAD، پلن و قیمت پیش از ورود دیده شدند و اقدام خرید به ورود هدایت شد. | برای فروشگاه آینده، دیدن پلن و مبلغ پیش از ورود را بررسی کنیم و شرط ورود را هنگام شروع خرید حفظ کنیم. ساخت فروشگاه مستقل هر نماینده در رودمپ وابسته به جداسازی داده است. [مسیر کاتالوگ](https://github.com/mehdirafatpanah/Shopvpn/blob/8cf8a258cfa08893c1153a23f251cbba62655cb2/web_store/routes.py#L154) · [تصویر](screens/r0.59/shop.png) |
+| Faoxima `v1.3.6`، پین و HEAD `57d3a74eb61192f68f0279355149e96fc93c0a54` | کد واقعی Mini App در مرورگر، پس از انتخاب موقعیت به مرحلهٔ دسته‌بندی رفت. آزمون رگرسیون YASB روی `8b0e4b9` نیز خرید، پیگیری پرداخت و تکرار انتقال پس از بارگذاری را پاس کرد. این رگرسیون مربوط به YASB است. | عبور مستقیم از انتخاب موقعیت، مراحل آشنای خرید و بازیابی همان سفارش حفظ شوند. [ورودی خرید](https://github.com/Mmd-Amir/Faoxima/blob/57d3a74eb61192f68f0279355149e96fc93c0a54/app/assets/v1.3.5/pages/buy.js#L160) · [تصویر](screens/r0.59/faoxima.png) |
+| میرزا `0.9.5`، پین `e4b7f8f9c6f9c5ac89dbb4f791a8825429c714b7` و HEAD `f26865bfb31cbf1112aad48a096ade3ec04b7236` | هر دو بستهٔ Mini App برای عبور به دسته‌بندی پس از انتخاب کشور دکمهٔ «ادامه» داشتند. روی MariaDB هر دو اجرا پیوند پرداخت باز به خرید را ساختند و سفارش فعال قبلی ثابت ماند. با دو اجرای مهاجرت، فقط یک ردیف حجم اضافه ثبت شد. هر دو کلید خارجی ایجاد شدند. HEAD تغییراتی در تنظیمات پرداخت و cron دارد. | پیوند نسخه‌دار پرداخت به سفارش و آزمون اجرای مجدد ارزش انتقال دارند. همان انتخاب موقعیت در YASB با اقدام کمتر حفظ شود. [مهاجرت پیوند](https://github.com/mahdiMGF2/mirzabot/blob/f26865bfb31cbf1112aad48a096ade3ec04b7236/db/migrations/014_id_payment_legacy_backfill.php) · [تصویر](screens/r0.59/mirza.png) |
+| ربکا، پین و HEAD `d36787338ee967404052a1a3435e9603623286f3` | ۶ آزمون Go پاس شدند. این آزمون‌ها مرتب‌سازی فهرست کاربران روی SQLite، رد نسخهٔ ناسازگار شِما، سند پیش‌فرض External Apps و تشخیص نصب AmoBot و به‌روزرسانی میرزا را پوشش دادند. | قرارداد نصب External Apps و آزمون سازگاری migration را به‌عنوان مرجع نگه داریم. تطبیق این نسخه با نصب هدف در R0-07 باز است. [آزمون کاربر](https://github.com/alijafari-vb/Rebecca/blob/d36787338ee967404052a1a3435e9603623286f3/internal/app/user/users_order_test.go) · [آزمون External Apps](https://github.com/alijafari-vb/Rebecca/tree/d36787338ee967404052a1a3435e9603623286f3/internal/app/externalapps) |
+
+## موجودی مسیرها
+
+ماتریس ۵۱ شناسه، نتیجهٔ مشاهدهٔ سورس و مرز قابلیت‌های نامعلوم در [ماتریس محصول](CAPABILITIES.md) و [ممیزی رقبا](AUDIT.md) آمده‌اند. این دور ورودی‌های نسخه‌شدهٔ زیر را برای بازبینی دوباره ثبت کرد. شمارها تعداد اعلان در فایل مشخص‌اند و روش روتینگ هر محصول متفاوت است.
+
+- **AmoBot** دارای ۴۲۷ اعلان HTTP/گروه در `routes/api.php`، ۵۰ ثبت command/callback و موارد مشابه در `routes/bot.php` و ۳۰ اعلان مسیر در `resources/panel/src/apps/app/app.tsx` است. این‌ها ورودی‌های پنل، بات و Mini App را برای بررسی خرید، حساب، تیکت و پرداخت نشان می‌دهند.
+- **ShopVPN HEAD** دارای ۲۳ decorator در `web_store/routes.py`، ۲۷۲ در `miniapp/server.py` و ۵۳۰ در `admin_panel/server.py` است. کاتالوگ عمومی، Mini App و مدیریت از ورودی‌های جدا عبور می‌کنند. در پین و HEAD، کاتالوگ و آزمون حسابداری نتیجهٔ یکسان داشتند.
+- **Faoxima** دارای ۶۹ عمل ثبت‌شده در `src/Api/Runtime/MiniApp.php` و ۱۴ اعلان کلید مسیر در `app/assets/v1.3.5/router.js` است. انتخاب پلن، پرداخت، پیگیری و عملیات اشتراک در همان dispatcher قابل ردیابی‌اند.
+- **میرزا** در هر دو SHA، ۹ شاخهٔ نام‌دار در dispatcher `api/miniapp.php` دارد. ورودی HTML در `app/index.php` و گردش‌های خرید، اشتراک و حساب در بسته‌های مجزای `app/assets` هستند.
+- **ربکا** در OpenAPI مرجع، ۱۴۹ مسیر ثبت‌شده دارد. وظیفهٔ آن در این مقایسه، پنل و سازگاری نصب و شِماست.
+
+## تکرار آزمون‌ها
+
+- مرورگر با `YASB_COMPETITOR_FIXTURES=/absolute/fixture node docs/recovery/benchmark/competitors/browser.cjs` اجرا می‌شود. در پوشهٔ fixture برای هر محصول یک زیرپوشهٔ نام محصول و سپس SHA داشته باشید. برای AmoBot در همان درخت `pnpm install --frozen-lockfile --ignore-scripts`، `pnpm exec vite build --mode app` و `pnpm test` اجرا شدند. fixtureهای حذف‌شده از archive را از درخت همان کامیت در `tests/Fixtures` قرار دهید. آزمون مرورگر، Chromium محلی و Playwright می‌خواهد.
+- ShopVPN در هر دو SHA با `python -m unittest test_accounting_ledger test_web_store_custom test_web_catalog_tree` اجرا شد. [آزمون HTTP](benchmark/competitors/shop-http.py) را از ریشهٔ همان checkout با `BOT_TOKEN=123456:offline_fixture OWNER_ID=1` و وابستگی‌های `requirements.txt` اجرا کنید. استفاده از نام بات و توکن ساختگی برای import لازم است.
+- [آزمون میرزا](benchmark/competitors/mirza-migration.php) چهار جدول نسخهٔ بررسی‌شده را در دو schema خالی `r059_mirza_pin` و `r059_mirza_head` روی MySQL socket با کاربر fixture اجرا می‌کند. مسیر checkout و نام schema را به فایل بدهید. از MariaDB 11.4.14 و PHP 8.3.6 استفاده شد.
+- در ربکا `go test -v ./internal/app/user ./internal/app/migrations ./internal/app/externalapps -run '^(TestUsersOrderSQLMapsTableSortKeys|TestUsersListRunsTableSortKeysOnSQLite|TestRunMigrationsRefusesDatabaseNewerThanBuild|TestAmoBotPHPAccepted|TestExternalAppDefaultDocumentSettings|TestExternalAppsResponseMarksMirzaBotUpdate)$'` با Go 1.25 اجرا شد.
+- رگرسیون YASB با `CHROMIUM_BIN=/usr/bin/chromium node scripts/tests/miniapp-subscriptions.cjs` روی `8b0e4b9` پاس شد.
+
+## معیارهای باز
+
+**R0-07** برای منشأ دقیق درخت و شِمای نصب هدف باز است. خلاصهٔ آرشیو و کاتالوگ بازیابی قبلاً ثبت شده و در این دور دوباره تهیه نشد. **R0-10** به چرخهٔ نصب و پذیرش انسانی در staging مجاز وابسته است. پرداخت واقعی، Telegram WebView روی دستگاه و رفتار بار در هیچ‌یک از آزمایش‌های مرورگر این دور سنجیده نشد. [شواهد و تصمیم HOLD آلفا](https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7822047219)

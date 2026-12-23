@@ -69,12 +69,12 @@ final class PaymentPolicy
         return $date !== false && $date->format('Y-m-d H:i:s') === $normalized ? $date->getTimestamp() : null;
     }
 
-    public static function cronWindowSql(string $alias = 'Payment_report', ?int $seconds = null): string
+    public static function cronWindowSql(string $alias = 'Payment_report', ?int $seconds = null, ?int $now = null): string
     {
         if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $alias)) {
             throw new InvalidArgumentException('Invalid payment table alias');
         }
-        $now = time();
+        $now ??= time();
         $span = $seconds !== null && $seconds > 0 ? $seconds : (method_exists(\Faoxima\Cron\Runtime\TaskState::class, 'rx_cron_catchup_seconds') ? \Faoxima\Cron\Runtime\TaskState::rx_cron_catchup_seconds() : 3600);
         $zone = new DateTimeZone('Asia/Tehran');
         $until = (new DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d H:i:s');

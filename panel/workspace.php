@@ -61,17 +61,19 @@ if ($key === 'finance' && $area !== null) {
 <body><div id="container">
 <?php require __DIR__ . '/header.php'; ?>
 <main id="main-content"><div class="wrapper panel-directory">
-    <header class="panel-directory__head">
-        <?php if ($area !== null || $invalid): ?><a href="workspace.php" class="text-link"><?= Icons::icon('arrow-right') ?> همهٔ ابزارها</a><?php endif; ?>
-        <div class="panel-directory__toolbar">
-            <h1><?= Icons::icon($area[1] ?? 'grid') ?> <?= $escape($title) ?></h1>
-            <?php if (!$invalid && $area === null): ?>
-                <label class="panel-tool-filter" hidden>
-                    <?= Icons::icon('filter') ?>
-                    <input type="search" data-tool-filter aria-label="فیلتر ابزارها" placeholder="فیلتر بر اساس نام یا کاربرد ابزار" autocomplete="off">
-                </label>
-            <?php endif; ?>
+    <header class="aw-page-title panel-workspace-intro panel-directory__head">
+        <div class="panel-workspace-intro__identity">
+            <span class="panel-workspace-intro__icon"><?= Icons::icon($area[1] ?? 'grid') ?></span>
+            <div><h1><?= $escape($title) ?></h1></div>
         </div>
+        <?php if ($area !== null || $invalid): ?>
+            <a href="workspace.php" class="btn btn-outline"><?= Icons::icon('arrow-right') ?> همهٔ ابزارها</a>
+        <?php elseif (!$invalid): ?>
+            <label class="panel-tool-filter" hidden>
+                <?= Icons::icon('search') ?>
+                <input type="search" data-tool-filter aria-label="فیلتر ابزارها" placeholder="جست‌وجو با نام یا کاربرد ابزار" autocomplete="off">
+            </label>
+        <?php endif; ?>
     </header>
     <?php if ($invalid): ?>
         <p class="card" role="status">این بخش در دسترس نیست.</p>
@@ -89,9 +91,9 @@ if ($key === 'finance' && $area !== null) {
                         <?= Icons::icon('chevron-left', 'svg-icon panel-directory__arrow') ?>
                     </a></h2>
                     <ul>
-                        <?php foreach ($items as $index => [$toolUrl, $label, , $description]): ?>
+                        <?php foreach ($items as $index => [$toolUrl, $label, $toolIcon, $description]): ?>
                             <li class="panel-tool-row" data-tool-text="<?= $escape($label . ' ' . $description) ?>"<?= $index >= 3 ? ' hidden' : '' ?>>
-                                <a href="<?= $escape($toolUrl) ?>"><?= $escape($label) ?></a>
+                                <a href="<?= $escape($toolUrl) ?>"><?= Icons::icon($toolIcon) ?><span><?= $escape($label) ?></span></a>
                                 <?= $favoriteButton($toolUrl, $label) ?>
                             </li>
                         <?php endforeach; ?>

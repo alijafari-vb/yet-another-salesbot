@@ -23,7 +23,8 @@ final class Cashback
         }
 
         $cashbackAmount = (int) floor(((int) ($report['price'] ?? 0) * (int) $cashbackPercent) / 100);
+        $paymentId = ($report['Payment_Method'] ?? '') === 'rialit' ? (int) $report['id'] : null;
         return \Faoxima\Cashback\Credits::creditOnce($runtimePdo, $report['id_order'], $balanceUser['id'], $cashbackAmount,
-            $cashbackKey, 'هدیه بازگشت وجه ' . $cashbackKey) === 'credited' ? $cashbackAmount : 0;
+            $cashbackKey, 'هدیه بازگشت وجه ' . $cashbackKey, $paymentId) === 'credited' ? $cashbackAmount : 0;
     }
 }

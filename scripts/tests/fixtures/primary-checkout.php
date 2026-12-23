@@ -1,0 +1,392 @@
+<?php
+
+declare(strict_types=1);
+
+function check(bool $valid, string $message): void
+{
+    if (!$valid) {
+        throw new RuntimeException($message);
+    }
+}
+
+$app = realpath($argv[1] ?? '');
+$upgrade = isset($argv[2]) ? realpath($argv[2]) : null;
+$database = getenv('YASB_PRIMARY_FIXTURE_DB');
+check($app !== false && !is_dir("$app/.git") && is_file("$app/table.php")
+    && is_string($database) && preg_match('/\Ayasb_primary_[a-z0-9_]+\z/', $database), 'Use a disposable archive and fixture database');
+$lab = dirname($app);
+if ($upgrade !== null) {
+    check($upgrade !== false && $upgrade !== $app && dirname($upgrade) === $lab
+        && !is_dir("$upgrade/.git") && is_file("$upgrade/table.php"), 'Use a second disposable archive for the upgrade');
+}
+require "$app/src/bootstrap.php";
+$host = '127.0.0.1';
+$username = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
+$password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
+$pdo = new PDO("mysql:host=$host;dbname=$database;charset=utf8mb4", $username, $password);
+check($pdo->query('SHOW TABLES')->fetchColumn() === false, 'Fixture database must be empty');
+$botKey = '123:' . bin2hex(random_bytes(24));
+$webhookSecret = hash('sha256', $botKey . '_faoxima_webhook_secret');
+$forappKey = bin2hex(random_bytes(32));
+$webSubjectKey = bin2hex(random_bytes(32));
+$vars = ['dbname' => $database, 'usernamedb' => $username, 'passworddb' => $password, 'dbhost' => $host, 'APIKEY' => $botKey,
+    'adminnumber' => '9100', 'domainhosts' => 'fixture.invalid', 'usernamebot' => 'PrimaryFixtureBot'];
+$config = file_get_contents("$app/config.php");
+foreach ($vars as $name => $value) {
+    $config = preg_replace_callback('/^(\$' . $name . '\s*=\s*)\'\';/m',
+        static fn (array $match): string => $match[1] . var_export($value, true) . ';', $config, 1, $changes);
+    check($changes === 1, 'Expected empty configuration for ' . $name);
+}
+file_put_contents("$app/config.php", $config);
+
+$servers = [];
+function server(string $cwd, string $name, array $args = [], ?string $router = null): string
+{
+    global $servers, $lab;
+    $log = "$lab/$name.log";
+    $command = [PHP_BINARY, ...$args, '-S', '127.0.0.1:0'];
+    if ($router !== null) {
+        $command[] = $router;
+    }
+    $process = proc_open($command, [2 => ['file', $log, 'a']], $pipes, $cwd);
+    check(is_resource($process), "Could not start $name");
+    $servers[$name] = $process;
+    for ($i = 0; $i < 100; $i++) {
+        if (preg_match('~http://127\.0\.0\.1:\d+~', file_get_contents($log) ?: '', $address)) {
+            return $address[0];
+        }
+        usleep(25000);
+    }
+    throw new RuntimeException("No listener for $name");
+}
+function cli(string ...$args): array
+{
+    global $app, $lab;
+    $process = proc_open([PHP_BINARY, ...$args], [1 => ['pipe', 'w'], 2 => ['file', "$lab/cli.log", 'a']], $pipes, $app);
+    check(is_resource($process), 'Could not start installer or delivery CLI');
+    $out = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    return [proc_close($process), $out];
+}
+
+try {
+    mkdir("$lab/telegram", 0700);
+    $relayScript = <<<'PHP'
+<?php
+$method = strtolower($_GET['method'] ?? '');
+if ($method === 'sendmessage' && is_file(__DIR__ . '/fail-next-send')) {
+    unlink(__DIR__ . '/fail-next-send');
+    http_response_code(500);
+    echo '{"ok":false,"description":"Fixture failure before send"}';
+    exit;
+}
+file_put_contents(__DIR__ . '/calls.jsonl', json_encode([$method, $_POST], JSON_THROW_ON_ERROR) . PHP_EOL, FILE_APPEND | LOCK_EX);
+header('Content-Type: application/json');
+echo json_encode(['ok' => true, 'result' => ['message_id' => 999, 'id' => 123, 'username' => 'PrimaryFixtureBot']]);
+PHP;
+    file_put_contents("$lab/telegram/index.php", $relayScript);
+    putenv('YASB_PRIMARY_RELAY=' . server("$lab/telegram", 'telegram'));
+    putenv("YASB_PRIMARY_WEB_LOGIN=$webSubjectKey");
+    file_put_contents("$lab/prepend.php", <<<'PHP'
+<?php
+$_SERVER['HTTPS'] = 'on';
+if (hash_equals(getenv('YASB_PRIMARY_WEB_LOGIN'), $_SERVER['HTTP_X_FIXTURE_LOGIN'] ?? '')) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'browser-only-fixture';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
+}
+function faoxima_apply_curl_proxy(CurlHandle $handle, string $service): void {
+    $url = curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+    if ($service === 'telegram' && preg_match('~\Ahttps://api\.telegram\.org/bot[^/]+/([A-Za-z]+)\z~', $url, $parts)) {
+        curl_setopt($handle, CURLOPT_URL, getenv('YASB_PRIMARY_RELAY') . '/?method=' . $parts[1]);
+    }
+}
+PHP);
+    $channels = ['primary' => ['sellerId' => 21, 'botToken' => $botKey, 'forappAccount' => 'primary',
+        'forappKey' => $forappKey, 'paymentInstructions' => 'راهنمای پرداخت آزمایشی فروشگاه',
+        'brand' => ['name' => 'فروشگاه آزمایشی', 'mark' => 'آ', 'accent' => '#155e75'],
+        'offers' => ['standard' => ['target' => 'standard', 'label' => 'اشتراک ۳۰ روزه', 'finalPrice' => 89000,
+            'wholesalePrice' => 54000, 'renewalPrice' => 45000, 'renewalWholesalePrice' => 28000]]]];
+    $routes = [21 => ['standard' => ['driver' => 'rebecca', 'panelCode' => 'alpha', 'rebeccaAdminId' => 51,
+        'serviceId' => 71, 'durationDays' => 30, 'dataLimitBytes' => 10737418240]]];
+    putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
+    putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+    putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . json_encode($routes, JSON_THROW_ON_ERROR));
+    [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
+    check($code === 0, 'Install fixture failed');
+    \Faoxima\Orders\Checkout\SellerCredit::configure($pdo, 21, 1000000, false);
+    $statePath = "$lab/rebecca.json";
+    file_put_contents($statePath, json_encode(['alpha' => ['accounts' => [], 'creates' => 0, 'readUnavailable' => false, 'loseRenewalReply' => true], 'beta' => ['accounts' => []]]));
+    file_put_contents("$statePath.release", '');
+    putenv("FAOXIMA_MARZBAN_FIXTURE_STATE=$statePath");
+    $provider = server($app, 'rebecca', router: "$app/scripts/tests/fixtures/checkout-rebecca.php");
+    $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
+        version_panel,conecton,api_key,on_hold_test) VALUES ('alpha','rebecca','active',?,'alpha','0','offconecton','fixture-alpha','0')")->execute([$provider]);
+    putenv('FAOXIMA_STOREFRONT_WEB_ISSUER=primary-fixture');
+    // PHP in the fixture sees TLS from the private ingress. The synthetic HTTPS origin is the browser's Origin header.
+    putenv('FAOXIMA_STOREFRONT_WEB_ORIGIN=https://store-fixture.invalid');
+    $base = server($app, 'http', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
+    $base = str_replace('127.0.0.1', 'localhost', $base);
+    $browser = curl_init();
+    $sessionCookie = null;
+    $request = static function (string $path, int $status, ?array $body = null, array $headers = [], ?CurlHandle $client = null) use (&$base, $browser, &$sessionCookie): array {
+        if ($client === $browser && $sessionCookie !== null) {
+            $headers[] = 'Cookie: ' . $sessionCookie;
+        }
+        $client ??= curl_init();
+        curl_setopt_array($client, [CURLOPT_URL => $base . $path, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+            CURLOPT_NOPROXY => 'localhost,127.0.0.1',
+            CURLOPT_HTTPHEADER => ['Host: store-fixture.invalid', 'Content-Type: application/json', ...$headers], CURLOPT_CUSTOMREQUEST => $body === null ? 'GET' : 'POST']);
+        if ($client === $browser) {
+            // The local PHP ingress emulates TLS. Check the cookie's policy, then forward it over loopback.
+            curl_setopt($client, CURLOPT_HEADERFUNCTION, static function (CurlHandle $client, string $line) use (&$sessionCookie): int {
+                if (preg_match('/\ASet-Cookie: (__Host-yasb_storefront_[0-9a-f]{32}=[^;\r\n]+).*/i', $line, $match)
+                    && stripos($line, '; secure') !== false && stripos($line, '; HttpOnly') !== false
+                    && stripos($line, '; SameSite=Strict') !== false) {
+                    $sessionCookie = $match[1];
+                }
+                return strlen($line);
+            });
+        }
+        if ($body !== null) {
+            curl_setopt($client, CURLOPT_POSTFIELDS, json_encode($body, JSON_THROW_ON_ERROR));
+        } else {
+            curl_setopt($client, CURLOPT_POSTFIELDS, null);
+        }
+        $raw = curl_exec($client);
+        $actual = curl_getinfo($client, CURLINFO_RESPONSE_CODE);
+        check($actual === $status, "Expected $status from $path, got $actual " . curl_error($client));
+        return json_decode((string) $raw, true) ?? [];
+    };
+    $id = 420001;
+    $proof = static function (int $id) use ($botKey): string {
+        $fields = ['auth_date' => time(), 'user' => json_encode(['id' => $id])];
+        $key = hash_hmac('sha256', $botKey, 'WebAppData', true);
+        $fields['hash'] = hash_hmac('sha256', "auth_date={$fields['auth_date']}\nuser={$fields['user']}", $key);
+        return 'X-Telegram-Init-Data: ' . http_build_query($fields, '', '&', PHP_QUERY_RFC3986);
+    };
+    $updates = 4100;
+    $makeUpdate = static function (int $customer, string $input, string $type = 'private') use (&$updates): array {
+        $update = ++$updates;
+        $from = ['id' => $customer, 'is_bot' => false, 'first_name' => 'Fixture', 'language_code' => 'fa'];
+        $base = ['message_id' => 999, 'chat' => ['id' => $customer, 'type' => $type], 'date' => time()];
+        return (str_starts_with($input, 'ys:') || $input === 'acceptrule')
+            ? ['update_id' => $update, 'callback_query' => ['id' => (string) $update, 'from' => $from,
+                'message' => $base + ['text' => 'Fixture message'], 'chat_instance' => 'fixture', 'data' => $input]]
+            : ['update_id' => $update, 'message' => $base + ['from' => $from, 'text' => $input]];
+    };
+    $postUpdate = static function (array $update, int $status = 200, ?string $secret = null) use ($request, $webhookSecret): void {
+        $request('/index.php', $status, $update, ['X-Telegram-Bot-Api-Secret-Token: ' . ($secret ?? $webhookSecret)]);
+    };
+    $messages = static function () use ($lab): array {
+        $rows = is_file("$lab/telegram/calls.jsonl") ? file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES) : [];
+        return array_values(array_map(static fn ($row) => $row[1], array_filter(array_map(
+            static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR), $rows),
+            static fn ($row) => $row[0] === 'sendmessage')));
+    };
+    $last = static fn () => array_slice($messages(), -1)[0] ?? [];
+    $button = static function (array $message, string $action): string {
+        $rows = json_decode($message['reply_markup'] ?? '{}', true)['inline_keyboard'] ?? [];
+        foreach ($rows as $row) {
+            foreach ($row as $item) {
+                if (str_starts_with($item['callback_data'] ?? '', "ys:$action:")) {
+                    return $item['callback_data'];
+                }
+            }
+        }
+        throw new RuntimeException("No checkout button for $action in the last response");
+    };
+    $invoice = static function (array $message): string {
+        check(preg_match('/\b[0-9a-f]{32}\b/', $message['text'] ?? '', $id) === 1, 'Bot did not return an invoice');
+        return $id[0];
+    };
+    $mini = '/api/checkout-draft.php?channel=primary';
+    $web = '/api/storefront.php?channel=primary';
+    $origin = 'Origin: https://store-fixture.invalid';
+    $session = $request("$web&session=start", 200, [], [$origin, 'X-Fixture-Login: ' . $webSubjectKey], $browser);
+    check(($session['status'] ?? false) === true && $sessionCookie !== null, 'Web login did not issue a secure session');
+    $webOffers = $request("$web&view=offers", 200, null, [], $browser)['obj'];
+
+    $postUpdate($makeUpdate($id, '/shop'), 403, 'invalid');
+    $postUpdate($makeUpdate($id, 'acceptrule'));
+    $postUpdate($makeUpdate($id, '/shop'));
+    check(str_contains($last()['text'] ?? '', 'فروشگاه آزمایشی'), 'Main webhook did not show the catalog. Last text: ' . ($last()['text'] ?? '(none)'));
+
+    $catalog = $last();
+    $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];
+    check($webOffers === $miniOffers && $miniOffers[0]['finalPrice'] === 89000, 'Catalog mismatch');
+    $sources = $pdo->query('SELECT source FROM checkout_funnel_entry WHERE tenant_id = 21 AND viewed_at IS NOT NULL ORDER BY source')
+        ->fetchAll(PDO::FETCH_COLUMN);
+    check($sources === ['web', 'telegram'], 'Independent web account and native first touch must retain their sources after Mini App access');
+    $request("$web&export=seller-funnel", 404, null, [], $browser);
+    $request("$web&export=seller-cohorts", 404, null, [], $browser);
+    $postUpdate($makeUpdate($id, $button($catalog, 'q')));
+    $buyQuote = $last();
+    check(str_contains($buyQuote['text'], '89,000'), 'Bot purchase price mismatch');
+    $payButton = $button($buyQuote, 'p');
+    $click = $makeUpdate($id, $payButton);
+    touch("$lab/telegram/fail-next-send");
+    $postUpdate($click, 503);
+    check((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 1,
+        'Bot API failure lost the durable invoice');
+    $postUpdate($click);
+    $buyInvoice = $last();
+    $bought = $invoice($buyInvoice);
+    $num = count($messages());
+    $postUpdate($click);
+    check(count($messages()) === $num, 'Repeated webhook produced a second response');
+    $draft = substr($payButton, strlen('ys:p:'));
+    check($request($mini, 200, ['draftId' => $draft], [$proof($id)])['obj']['invoiceId'] === $bought,
+        'Mini App must resume the same bot invoice');
+    $request("$mini&invoiceId=$bought", 404, null, [$proof($id + 1)]);
+    $request("$web&invoiceId=$bought", 404, null, [], $browser);
+    $postUpdate($makeUpdate($id + 1, 'acceptrule'));
+    $postUpdate($makeUpdate($id + 1, 'ys:o:' . $bought));
+    check(!str_contains($last()['text'] ?? '', $bought), 'Bot exposed another customer invoice');
+
+    $settle = static function (string $invoice, int $amount, string $event, ?callable $cutover = null) use ($request, $forappKey): void {
+        usleep(1050000);
+        $body = ['id' => $event, 'amount' => $amount, 'unit' => 'toman', 'test' => false, 'is_deposit' => true,
+            'sender' => 'Fixture bank', 'body' => "Synthetic receipt $event", 'received_at_ms' => (int) (microtime(true) * 1000)];
+        $pay = static fn () => $request('/payment/forapp.php?account=primary', 200, $body,
+            ['X-API-Key: ' . $forappKey, 'Idempotency-Key: ' . $event])['payment'];
+        $matched = $pay();
+        check($matched === ['status' => 'ready_for_delivery', 'invoice_id' => $invoice],
+            'Forapp did not match the invoice for ' . $event . ' ' . ($matched['status'] ?? '') . ' ' . ($matched['reason'] ?? ''));
+        if ($cutover !== null) {
+            $cutover($invoice);
+            check($pay() === $matched, 'The same verified payment did not resume after the upgrade');
+        }
+        [$first, $detail] = cli('scripts/checkout-delivery.php', '21', $invoice);
+        if ($first === 3) {
+            check((json_decode($detail, true)['status'] ?? '') === 'retry', 'Expected a controlled provider retry');
+        }
+        [$code, $out] = cli('scripts/checkout-delivery.php', '21', $invoice);
+        check($code === 0 && (json_decode($out, true)['status'] ?? '') === 'delivered', 'Delivery failed');
+        check($pay() === ['status' => 'delivered', 'invoice_id' => $invoice], 'Forapp replay was not idempotent');
+    };
+    $cutover = null;
+    if ($upgrade !== null) {
+        $cutover = static function (string $invoice) use (&$app, &$base, &$servers, $upgrade, $config, $lab,
+            $request, $mini, $web, $proof, $id, $browser, $webOffers, $pdo): void {
+            $paid = $request("$mini&invoiceId=$invoice", 200, null, [$proof($id)])['obj'];
+            check($paid['status'] === 'ready_for_delivery' && $paid['finalPrice'] === 89000,
+                'Cutover requires a paid invoice waiting for its delivery worker');
+            proc_terminate($servers['http']);
+            proc_close($servers['http']);
+            unset($servers['http']);
+            $app = $upgrade;
+            file_put_contents("$app/config.php", $config);
+            [$code] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
+            check($code === 0, 'Upgrade installer failed');
+            $base = str_replace('127.0.0.1', 'localhost', server($app, 'http-upgraded', [
+                '-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0',
+            ]));
+            $resumed = $request("$mini&invoiceId=$invoice", 200, null, [$proof($id)])['obj'];
+            check($resumed === $paid && (int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 1,
+                'The paid order or unique payment changed while the worker was stopped');
+            check($request("$web&view=offers", 200, null, [], $browser)['obj'] === $webOffers,
+                'The existing storefront session or catalog did not survive the upgrade');
+            $request("$mini&invoiceId=$invoice", 404, null, [$proof($id + 1)]);
+        };
+    }
+    $settle($bought, 89000, 'bot-buy', $cutover);
+    $postUpdate($makeUpdate($id, 'ys:o:' . $bought));
+    $delivered = $last();
+    check(str_contains($delivered['text'], 'سرویس تحویل شد.'), 'The native bot did not display delivery');
+    $postUpdate($makeUpdate($id, $button($delivered, 'r')));
+    $renewQuote = $last();
+    check(str_contains($renewQuote['text'], '45,000'), 'Bot renewal price mismatch');
+    $postUpdate($makeUpdate($id, $button($renewQuote, 'p')));
+    $renewed = $invoice($last());
+    $before = json_decode(file_get_contents($statePath), true)['alpha']['accounts'][$bought];
+    $settle($renewed, 45000, 'bot-renew');
+    $postUpdate($makeUpdate($id, 'ys:o:' . $renewed));
+    $renewDelivery = $last();
+    $miniRenew = $request("$mini&invoiceId=$renewed", 200, null, [$proof($id)])['obj'];
+    check($miniRenew['renewalOf'] === $bought && $miniRenew['status'] === 'delivered' && $miniRenew['finalPrice'] === 45000,
+        'Mini App renewal differs from bot');
+    $after = json_decode(file_get_contents($statePath), true)['alpha']['accounts'][$bought];
+    check($after['id'] === $before['id'] && $after['data_limit'] === $before['data_limit']
+        && $after['expire'] - $before['expire'] === 30 * 86400, 'Bot renewal changed the provider account or applied twice');
+
+    $webIssue = static function (array $quote, int $amount) use ($request, $origin, $web, $browser): string {
+        $draft = $request($web, 200, $quote, [$origin], $browser)['obj'];
+        check($draft['finalPrice'] === $amount, 'Web quote price differs from bot');
+        return $request($web, 200, ['draftId' => $draft['draftId']], [$origin], $browser)['obj']['invoiceId'];
+    };
+    $webBuy = $webIssue(['requestReference' => 'web-buy', 'offer' => 'standard'], 89000);
+    usleep(1050000);
+    $collision = $request('/payment/forapp.php?account=primary', 200, ['id' => 'collision', 'amount' => 89000,
+        'unit' => 'toman', 'test' => false, 'is_deposit' => true, 'sender' => 'Fixture bank', 'body' => 'Synthetic ambiguous receipt',
+        'received_at_ms' => (int) (microtime(true) * 1000)], ['X-API-Key: ' . $forappKey, 'Idempotency-Key: collision']);
+    check($collision['payment'] === ['status' => 'review', 'reason' => 'ambiguous_amount'], 'Ambiguous receipt was not held');
+    // Advance the observation window for the prior synthetic bot invoices before testing overlapping prices.
+    $expire = $pdo->prepare('UPDATE checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
+        SET d.expires_at = ? WHERE i.id IN (UNHEX(?), UNHEX(?))');
+    $expire->execute([time() - 1, $bought, $renewed]);
+    $settle($webBuy, 89000, 'web-buy');
+    $webBefore = json_decode(file_get_contents($statePath), true)['alpha']['accounts'][$webBuy];
+    $webRenew = $webIssue(['requestReference' => 'web-renew', 'offer' => 'standard', 'renewalOf' => $webBuy], 45000);
+    $settle($webRenew, 45000, 'web-renew');
+    $webResult = $request("$web&invoiceId=$webRenew", 200, null, [], $browser)['obj'];
+    check($webResult['finalPrice'] === $miniRenew['finalPrice'] && $webResult['status'] === $miniRenew['status']
+        && $webResult['renewalOf'] === $webBuy, 'Web fulfillment diverges from Mini App or native bot');
+    $state = json_decode(file_get_contents($statePath), true)['alpha'];
+    $webAfter = $state['accounts'][$webBuy];
+    check($webAfter['id'] === $webBefore['id'] && $webAfter['expire'] - $webBefore['expire'] === 30 * 86400, 'Web renewal diverges');
+    check($state['creates'] === 2 && $state['renewals'] === 2, 'Unexpected provider effect count');
+    check((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn() === 4, 'Money was lost or counted twice');
+    $credit = \Faoxima\Orders\Checkout\SellerCredit::statement($pdo, 21);
+    check($credit['outstandingToman'] === 164000 && $credit['reservedToman'] === 0 && $credit['reconciled'],
+        'Wholesale ledger did not match the four invoices');
+    $from = (int) $pdo->query('SELECT MIN(entered_at) FROM checkout_funnel_entry WHERE tenant_id = 21')->fetchColumn();
+    $asOf = time() + 1;
+    $funnel = \Faoxima\Orders\Checkout\CheckoutFunnel::report($pdo, 21, $from, $asOf, $asOf, null);
+    check(array_column($funnel['stages'], 'count') === [2, 2, 2, 2, 2, 2]
+        && $funnel['events'] === ['quotes' => 4, 'invoices' => 4, 'verifiedPayments' => 4, 'deliveries' => 4],
+        'Each real renewal must advance its original channel actor once in the funnel');
+
+    if (($evidence = getenv('YASB_PRIMARY_EVIDENCE')) !== false) {
+        $proofMessages = [];
+        foreach ([$catalog, $buyInvoice, $delivered, $renewQuote, $renewDelivery] as $entry) {
+            $text = preg_replace('~https?://[^\s]+~', 'اشتراک آزمایشی', $entry['text']);
+            $text = preg_replace('/\b[0-9a-f]{32}\b/', 'نمونه آزمایشی', $text);
+            $keyboard = json_decode($entry['reply_markup'], true)['inline_keyboard'];
+            $proofMessages[] = ['text' => $text, 'buttons' => array_column(array_merge(...$keyboard), 'text')];
+        }
+        file_put_contents($evidence, json_encode($proofMessages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+    if (($evidence = getenv('YASB_PRIMARY_PARITY_RESULT')) !== false) {
+        file_put_contents($evidence, json_encode([
+            'cutover' => $upgrade !== null,
+            'projection' => [
+                'purchase_toman' => $miniOffers[0]['finalPrice'],
+                'renewal_toman' => $webResult['finalPrice'],
+                'payment_count' => (int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn(),
+                'retail_collected_toman' => (int) $pdo->query('SELECT SUM(amount_toman) FROM checkout_seller_payment')->fetchColumn(),
+                'wholesale_outstanding_toman' => $credit['outstandingToman'],
+                'wholesale_reserved_toman' => $credit['reservedToman'],
+                'provider_creates' => $state['creates'],
+                'provider_renewals' => $state['renewals'],
+                'retained_term_days' => intdiv($webAfter['expire'] - $webBefore['expire'], 86400),
+                'checkout_events' => $funnel['events'],
+            ],
+        ], JSON_THROW_ON_ERROR));
+    }
+    echo "Primary checkout parity passed: native Telegram webhook, Mini App, independent web, two buys, two renewals, four Forapp receipts, 164000 toman reconciled.\n";
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    foreach (["$lab/http.log", "$lab/http-upgraded.log", "$lab/cli.log", "$app/error_log", "$lab/telegram.log"] as $file) {
+        if (is_file($file)) {
+            fwrite(STDERR, implode('', array_slice(file($file), -10)));
+        }
+    }
+    $failed = true;
+} finally {
+    foreach ($servers as $process) {
+        proc_terminate($process);
+        proc_close($process);
+    }
+}
+
+exit(empty($failed) ? 0 : 1);

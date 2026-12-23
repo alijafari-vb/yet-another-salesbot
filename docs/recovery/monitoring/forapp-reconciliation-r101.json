@@ -1,0 +1,49 @@
+{
+  "candidate": "c3032b84eb09d3a55e92147b0de4ecdfacda0917",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "php": "8.3.6",
+  "detection": "unmatched",
+  "expected_rial": 606460,
+  "received_rial": 604460,
+  "difference_rial": 2000,
+  "deposit_state": "reviewed_rejected",
+  "payment_state": "reject",
+  "deposit_rows": 1,
+  "wallet_credits": 0,
+  "wallet_balance_toman": 0,
+  "cleanup_blocked": true,
+  "second_admin_blocked": true,
+  "webhook_replay": "duplicate",
+  "decision_replay": "original_preserved",
+  "audit": [
+    {
+      "action": "deposit_review_assigned",
+      "actor": "fixture-reviewer",
+      "outcome": "assigned",
+      "expected_rial": 0,
+      "received_rial": 604460,
+      "reason": "no_matching_payment",
+      "utc_epoch": 1797683006
+    },
+    {
+      "action": "admin_link",
+      "actor": "fixture-reviewer",
+      "outcome": "linked",
+      "expected_rial": 606460,
+      "received_rial": 604460,
+      "reason": "",
+      "utc_epoch": 1797683006
+    },
+    {
+      "action": "admin_reject",
+      "actor": "fixture-reviewer",
+      "outcome": "rejected",
+      "expected_rial": 606460,
+      "received_rial": 604460,
+      "reason": "فاکتور و واریز تطبیق داده شد. مبلغ واریز ۲۰۰ تومان کمتر است.",
+      "utc_epoch": 1797683006
+    }
+  ],
+  "environment": "Codex Cloud private staging",
+  "fixtures": "synthetic only"
+}

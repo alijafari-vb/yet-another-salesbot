@@ -2,6 +2,9 @@
 
 namespace Faoxima\Core\Cache;
 
+use PDO;
+use PDOException;
+
 final class RedisCache
 {
     public static function &rx_redis_state()
@@ -67,7 +70,7 @@ final class RedisCache
         $state['client']       = null;
     }
 
-    public static function rx_redis_admin_enabled()
+    public static function rx_redis_admin_enabled(?PDO $pdo = null)
     {
         $state =& self::rx_redis_state();
         if ($state['admin_cached'] !== null) {
@@ -76,13 +79,22 @@ final class RedisCache
         if ($state['resolving']) {
             return false;
         }
-        if (!\Faoxima\Core\Database\Db::runtimeReady()) {
+        if ($pdo === null && !\Faoxima\Core\Database\Db::runtimeReady()) {
             return false;
         }
         $state['resolving'] = true;
-        $setting = \Faoxima\Core\Database\Db::select('setting', 'redis_enabled', null, null, 'select', ['cache' => false]);
-        $state['resolving'] = false;
-        $value = is_array($setting) ? (string) ($setting['redis_enabled'] ?? '0') : '0';
+        try {
+            if ($pdo !== null) {
+                $value = (string) $pdo->query('SELECT redis_enabled FROM setting LIMIT 1')->fetchColumn();
+            } else {
+                $setting = \Faoxima\Core\Database\Db::select('setting', 'redis_enabled', null, null, 'select', ['cache' => false]);
+                $value = is_array($setting) ? (string) ($setting['redis_enabled'] ?? '0') : '0';
+            }
+        } catch (PDOException) {
+            $value = '0';
+        } finally {
+            $state['resolving'] = false;
+        }
         return $state['admin_cached'] = ($value === '1');
     }
 
@@ -234,7 +246,7 @@ final class RedisCache
         return $written !== false;
     }
 
-    public static function getRedisConnection()
+    public static function getRedisConnection(?PDO $pdo = null)
     {
         static $inProgress = false;
 
@@ -256,12 +268,12 @@ final class RedisCache
             return null;
         }
 
-        if (!\Faoxima\Core\Database\Db::runtimeReady()) {
+        if ($pdo === null && !\Faoxima\Core\Database\Db::runtimeReady()) {
             $inProgress = false;
             return null;
         }
 
-        if (!self::rx_redis_admin_enabled()) {
+        if (!self::rx_redis_admin_enabled($pdo)) {
             $state['resolved'] = true;
             $state['client'] = null;
             $inProgress = false;
@@ -308,9 +320,9 @@ final class RedisCache
         return self::getRedisConnection() !== null;
     }
 
-    public static function rx_redis_get($key)
+    public static function rx_redis_get($key, ?PDO $pdo = null)
     {
-        $client = self::getRedisConnection();
+        $client = self::getRedisConnection($pdo);
         if ($client === null) {
             return null;
         }
@@ -323,9 +335,9 @@ final class RedisCache
         }
     }
 
-    public static function rx_redis_set($key, $value, $ttlSeconds = 0)
+    public static function rx_redis_set($key, $value, $ttlSeconds = 0, ?PDO $pdo = null)
     {
-        $client = self::getRedisConnection();
+        $client = self::getRedisConnection($pdo);
         if ($client === null) {
             return false;
         }

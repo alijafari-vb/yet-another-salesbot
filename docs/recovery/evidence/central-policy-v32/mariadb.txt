@@ -1,0 +1,21 @@
+c9fd0dad7548cfae6e4b4d8bf1310045b1495984
+PHP 8.4.27 (cli) (built: Oct 21 2026 07:53:46) (NTS)
+Chromium 156.0.8078.79 built on Debian GNU/Linux 13 (trixie)
+VERSION()
+11.8.9-MariaDB-0+deb13u1 from Debian
+no table OK
+case mismatch OK
+trailing space OK
+wrong channel OK
+read OK
+reseller scoped 3 pending of 5 OK
+primary-only 0 OK
+web-only 1 OK
+telegram-only 2 OK
+local-only 2 OK
+other admin OK
+demotion OK
+demotion and re-grant OK
+replay OK
+lock OK
+ISSUANCE PASS

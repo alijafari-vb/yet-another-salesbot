@@ -39,7 +39,7 @@ $__area = $__current === 'workspace.php' && is_string($_GET['area'] ?? null)
 if ($__current === 'workspace.php' && isset($__areas[$__area])) {
     $__title = $__areas[$__area][0];
 }
-if (method_exists(\Faoxima\Admin\Web\Support\Schema::class, 'faoxima_schema_ready') && isset($pdo) && $pdo instanceof PDO) {
+if (($panelHeaderSchemaSetup ?? true) && method_exists(\Faoxima\Admin\Web\Support\Schema::class, 'faoxima_schema_ready') && isset($pdo) && $pdo instanceof PDO) {
     try { \Faoxima\Admin\Web\Support\Schema::faoxima_schema_ready($pdo); } catch (\Throwable $e) { error_log('[header] schema_ready failed: ' . $e->getMessage()); }
 }
 
@@ -61,7 +61,8 @@ if (isset($pdo) && $pdo instanceof PDO) {
 $__hdr_open_tickets = 0;
 $__hdr_ticket_latest = 0;
 $__hdr_ticket_seen = 0;
-if (isset($pdo) && $pdo instanceof PDO) {
+if (isset($pdo) && $pdo instanceof PDO
+    && \Faoxima\Admin\Web\Support\PanelAccess::allows($__header_admin, 'tickets.php', 'GET', $__owner)) {
     try {
         [$__hdr_open_tickets, $__hdr_ticket_latest] = array_map('intval', $pdo->query(
             'SELECT COUNT(*), COALESCE(MAX(id),0) FROM support_message WHERE id IN (' . \Faoxima\Admin\Web\Pages\TicketsRequestHelpers::LATEST
@@ -363,7 +364,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
         <div class="hdr-search" id="hdrSearch">
             <?php echo \Faoxima\Admin\Web\Support\Icons::icon('search', 'svg-icon'); ?>
-            <input type="search" id="hdrSearchInput" placeholder="جستجو در پنل…" aria-label="جستجو" autocomplete="off" spellcheck="false"
+            <input type="search" id="hdrSearchInput" placeholder="جستجو در پنل…" aria-label="جستجو" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" spellcheck="false"
                 data-search-csrf="<?= htmlspecialchars(\Faoxima\Admin\Web\Support\Csrf::fx_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
             <div class="hdr-search__dd">
                 <div class="hdr-search__quick">
@@ -444,9 +445,12 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 </header>
 
 <aside class="app-sidebar" id="panel-sidebar">
-    <div class="panel-nav-mobile-head">
-        <strong>منوی مدیریت</strong>
+    <div class="panel-rail-brand">
         <button type="button" class="btn-icon" data-close-menu aria-label="بستن منو"><?= Icons::icon('xmark') ?></button>
+        <a href="index.php" class="panel-rail-brand__link">
+            <img src="logo/faoxima.jpg" width="38" height="38" alt="">
+            <span><strong>فاکسیما</strong><small>پنل مدیریت</small></span>
+        </a>
     </div>
     <nav class="sidebar-scroll" aria-label="منوی پنل مدیریت">
         <ul class="sidebar-menu">
@@ -495,21 +499,17 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
         </div>
     </nav>
 
-    <div class="sidebar-version" style="padding:14px 16px; border-top:1px solid var(--border-soft); display:flex; align-items:center;">
-        <span class="version-pill">
-            <span class="logo" title="فاکسیما">
-                <img src="logo/faoxima.jpg" alt="faoxima" loading="lazy" width="34" height="34">
-            </span>
-            <span class="version-pill__label">Version</span>
-            <span class="version-pill__num"><?php echo htmlspecialchars($__panelVersionRaw, ENT_QUOTES, 'UTF-8'); ?></span>
-        </span>
+    <div class="panel-rail-footer">
+        <span>نسخه پنل</span>
+        <bdi><?php echo htmlspecialchars($__panelVersionRaw, ENT_QUOTES, 'UTF-8'); ?></bdi>
     </div>
 </aside>
 
 <div class="sidebar-overlay"></div>
 
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
-<link rel="stylesheet" href="css/panel-directory.css?v=5">
+<link rel="stylesheet" href="css/panel-directory.css?v=6">
+<link rel="stylesheet" href="css/panel-shell.css?v=1">
 <script src="js/panel-navigation.js?v=3" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
 <div id="fxAdModalHost" data-endpoint="ad_api.php" hidden></div>
@@ -661,6 +661,16 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 
         input.addEventListener('focus', openSearch);
         input.addEventListener('click', openSearch);
+        document.addEventListener('keydown', function (ev) {
+            if (ev.defaultPrevented || ev.altKey || ev.shiftKey || !(ev.ctrlKey || ev.metaKey) || ev.code !== 'KeyK') return;
+            ev.preventDefault();
+            if (mob && mob.offsetWidth > 0 && !wrap.classList.contains('is-mobile-open')) {
+                mob.click();
+                return;
+            }
+            input.focus({preventScroll: true});
+            openSearch();
+        });
         wrap.addEventListener('focusout', function (ev) {
             if (!wrap.contains(ev.relatedTarget) && ev.relatedTarget !== mob) closeSearch();
         });

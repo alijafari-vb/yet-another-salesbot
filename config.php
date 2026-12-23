@@ -277,7 +277,7 @@ if ($dbname !== '' && $usernamedb !== '') {
         @mysqli_report(MYSQLI_REPORT_OFF);
     }
     $rxInstallerDir = __DIR__ . DIRECTORY_SEPARATOR . 'installer';
-    if (is_dir($rxInstallerDir) && !defined('RX_INSTALLER_RUNNING')) {
+    if (is_dir($rxInstallerDir) && !defined('RX_INSTALLER_RUNNING') && !defined('FAOXIMA_SKIP_INSTALLER_CLEANUP')) {
         rx_cleanup_installer($rxInstallerDir, 'config_bootstrap');
     }
     $dbhostResolved = $dbhost !== '' ? $dbhost : 'localhost';

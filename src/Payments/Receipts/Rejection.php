@@ -125,7 +125,7 @@ final class Rejection
                 $deposit = null;
                 $depositId = $expectedDepositId !== null ? $expectedDepositId : $depositHint;
                 $depositLoaded = false;
-                $loadDeposit = function () use ($pdo, &$deposit, &$depositId, &$depositLoaded, $orderId, $fail) {
+                $loadDeposit = function () use ($pdo, &$deposit, &$depositId, &$depositLoaded, $orderId, $actor, $fail) {
                     if ($depositId === null) {
                         return;
                     }
@@ -137,6 +137,10 @@ final class Rejection
                         if ($deposit === false) {
                             $fail('deposit_not_found');
                         }
+                    }
+                    $owner = DepositMatching::reviewOwner($pdo, $depositId);
+                    if ($owner !== null && $owner !== $actor) {
+                        $fail('review_assigned');
                     }
                     $depositState = (string) $deposit['state'];
                     if ((int) $deposit['is_test'] === 1 || (int) $deposit['is_deposit'] !== 1 || $deposit['amount_rial'] === null) {

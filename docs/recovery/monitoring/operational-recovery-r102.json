@@ -1,0 +1,143 @@
+{
+  "candidate": "c9a7fe4a573f201f4c4009931cf8db95cc9e2446",
+  "database": "11.4.14-MariaDB-ubu2404",
+  "php": "8.3.6",
+  "targets": {
+    "rto_seconds": 60,
+    "rpo_seconds": 30,
+    "unrecovered_events": 0
+  },
+  "trials": [
+    {
+      "rto_seconds": 1.233,
+      "rpo_seconds": 1.215,
+      "unrecovered_events": 0,
+      "snapshot_utc": "2026-12-19T12:33:01.610+00:00",
+      "outage_utc": "2026-12-19T12:33:02.826+00:00",
+      "healthy_utc": "2026-12-19T12:33:04.059+00:00",
+      "snapshot_bytes": 471941,
+      "snapshot_sha256": "1c500de712d87abe36ace9530a5dbf61f3a78f5d2aa85bf18eb8d1fe4e8b4454",
+      "restored_snapshot_sha256": "1c500de712d87abe36ace9530a5dbf61f3a78f5d2aa85bf18eb8d1fe4e8b4454",
+      "export_seconds": 0.166,
+      "import_seconds": 0.265,
+      "panel_and_probe_seconds": 0.941,
+      "panel_status": 200,
+      "old_listener_refused": true,
+      "retained_queue_events": 3,
+      "retained_pending_events": 2,
+      "gap_events_before_replay": 1,
+      "replayed_events": 1,
+      "completed_queue_events": 4,
+      "remaining_queue_events": 0,
+      "wallet_credits": 4,
+      "wallet_balance_toman": 240000,
+      "worker": {
+        "worker": {
+          "processed": 3,
+          "completed": 3,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "replay": {
+          "processed": 0,
+          "completed": 0,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "notifications": 3
+      }
+    },
+    {
+      "rto_seconds": 1.352,
+      "rpo_seconds": 1.336,
+      "unrecovered_events": 0,
+      "snapshot_utc": "2026-12-19T12:33:06.050+00:00",
+      "outage_utc": "2026-12-19T12:33:07.386+00:00",
+      "healthy_utc": "2026-12-19T12:33:08.738+00:00",
+      "snapshot_bytes": 471941,
+      "snapshot_sha256": "c7d530995f80851d88f559b7107b6e520cff8c8ebca6478e7340d3f690960beb",
+      "restored_snapshot_sha256": "c7d530995f80851d88f559b7107b6e520cff8c8ebca6478e7340d3f690960beb",
+      "export_seconds": 0.269,
+      "import_seconds": 0.215,
+      "panel_and_probe_seconds": 1.098,
+      "panel_status": 200,
+      "old_listener_refused": true,
+      "retained_queue_events": 3,
+      "retained_pending_events": 2,
+      "gap_events_before_replay": 1,
+      "replayed_events": 1,
+      "completed_queue_events": 4,
+      "remaining_queue_events": 0,
+      "wallet_credits": 4,
+      "wallet_balance_toman": 240000,
+      "worker": {
+        "worker": {
+          "processed": 3,
+          "completed": 3,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "replay": {
+          "processed": 0,
+          "completed": 0,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "notifications": 3
+      }
+    },
+    {
+      "rto_seconds": 1.23,
+      "rpo_seconds": 1.212,
+      "unrecovered_events": 0,
+      "snapshot_utc": "2026-12-19T12:33:10.864+00:00",
+      "outage_utc": "2026-12-19T12:33:12.075+00:00",
+      "healthy_utc": "2026-12-19T12:33:13.305+00:00",
+      "snapshot_bytes": 471941,
+      "snapshot_sha256": "2e8c12cafe4319435ae3c3dc3265891cf0df819588dec1674d0232fcbaa05d2c",
+      "restored_snapshot_sha256": "2e8c12cafe4319435ae3c3dc3265891cf0df819588dec1674d0232fcbaa05d2c",
+      "export_seconds": 0.165,
+      "import_seconds": 0.214,
+      "panel_and_probe_seconds": 0.987,
+      "panel_status": 200,
+      "old_listener_refused": true,
+      "retained_queue_events": 3,
+      "retained_pending_events": 2,
+      "gap_events_before_replay": 1,
+      "replayed_events": 1,
+      "completed_queue_events": 4,
+      "remaining_queue_events": 0,
+      "wallet_credits": 4,
+      "wallet_balance_toman": 240000,
+      "worker": {
+        "worker": {
+          "processed": 3,
+          "completed": 3,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "replay": {
+          "processed": 0,
+          "completed": 0,
+          "retry": 0,
+          "failed": 0,
+          "deferred": 0
+        },
+        "notifications": 3
+      }
+    }
+  ],
+  "maximum_observed": {
+    "rto_seconds": 1.352,
+    "rpo_seconds": 1.336,
+    "unrecovered_events": 0
+  },
+  "environment": "Codex Cloud private staging",
+  "scope": "PHP web process, Rialit SQL queue, and recovery into a new schema on an existing disposable MariaDB instance",
+  "fixtures": "synthetic only"
+}

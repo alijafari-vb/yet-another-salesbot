@@ -6,6 +6,7 @@ namespace Faoxima\Admin\Web\Support;
 
 use Faoxima\Admin\Activity\ActivityActor;
 use Faoxima\Admin\Security\WebAccess;
+use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
 
 final class PanelAccess
@@ -24,9 +25,26 @@ final class PanelAccess
     {
         $read = in_array($method, ['GET', 'HEAD'], true);
         $write = $method === 'POST';
+        if ($page === 'tickets.php' && WebAccess::allowsRole($admin, ['seller'])
+            && !WebAccess::allowsRole($admin, ['administrator'], $owner) && self::hasSharedStorefronts()) {
+            return false;
+        }
         return ($read || $write) && (WebAccess::allowsRole($admin, ['administrator'], $owner)
             || (WebAccess::allowsRole($admin, self::STAFF_ROLES)
                 && ($read ? in_array($page, self::STAFF_PAGES, true) : self::staffCanWrite($page, $action))));
+    }
+
+    private static function hasSharedStorefronts(): bool
+    {
+        $registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        if ($registration === false || $registration === '') {
+            return false;
+        }
+        try {
+            return count(array_unique(array_column(CheckoutChannels::parse($registration), 'sellerId'))) > 1;
+        } catch (\InvalidArgumentException | \JsonException) {
+            return true;
+        }
     }
 
     private static function staffCanWrite(string $page, mixed $action): bool
@@ -161,6 +179,15 @@ final class PanelAccess
         if (!preg_match('/^[a-z][a-z0-9_]*\.php$/D', $page) || in_array($page, ['logout.php', 'login.php'], true)) return '';
         $keys = ['id', 'owner', 't', 'p', 'section', 'tab', 'type', 'status', 'area'];
         if ($page === 'user.php') $keys[] = 'profile_view';
+        if ($page === 'manual_sales_people.php') {
+            if (is_string($query['person'] ?? null) && preg_match('/\A[a-f0-9]{16}\z/', $query['person'])) {
+                $keys[] = 'person';
+            }
+            if (in_array($query['assign'] ?? null, ['debtor', 'owner'], true)
+                && is_string($query['id'] ?? null) && preg_match('/\A[a-f0-9]{16}\z/', $query['id'])) {
+                $keys[] = 'assign';
+            }
+        }
         $safe = array_filter(array_intersect_key($query, array_flip($keys)),
             static fn ($value): bool => is_string($value) && strlen($value) <= 200 && !str_contains($value, '://'));
         $query = http_build_query($safe);

@@ -288,6 +288,10 @@ final class Webhook
         ) !== true) {
             return;
         }
+        if ($pdo instanceof \PDO && is_array($update)
+            && PrimaryCheckout::handle($pdo, $update, (string) ($GLOBALS['APIKEY'] ?? ''))) {
+            return;
+        }
         if (\Faoxima\Telegram\Routing\AccountAndServices::handle(
             ManagePanel: $ManagePanel ?? null,
             Percent: $Percent ?? null,

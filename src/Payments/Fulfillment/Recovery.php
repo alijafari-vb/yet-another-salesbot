@@ -22,11 +22,21 @@ final class Recovery
         if (!in_array($status, ['processing', 'reconciling'], true) && !$paidUndelivered) {
             return ['status' => 'skip'];
         }
+        $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
+        if (!PaymentBinding::matches($pdo, $payment, $record)) {
+            if (!in_array($record['state'], ['completed', 'manual_review'], true)) {
+                $pdo->prepare("UPDATE payment_fulfillment SET state = 'manual_review', processing_token = NULL,
+                    lease_expires_at = NULL, last_error = 'payment_binding_changed', updated_at = ? WHERE id = ?")
+                    ->execute([$now, $record['id']]);
+                $alert = 'payment_binding_changed';
+            }
+            return ['status' => 'manual_review', 'reason' => 'payment_binding_changed'];
+        }
+        $paymentId = ($record['payment_binding'] ?? null) !== null ? (int) $payment['id'] : null;
         if ((int) ($payment['direct_payment_done'] ?? 0) === 1) {
-            \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
+            Store::markPaidDone($pdo, $orderId, $paymentId);
             return ['status' => 'finalized', 'report' => $payment];
         }
-        $record = \Faoxima\Payments\Fulfillment\Store::lockRecord($pdo, $orderId);
         if ($record === null && $paidUndelivered && defined('RX_CRON_INIT_LOADED')) {
             if (!\Faoxima\Payments\Fulfillment\PaymentPolicy::cronPaymentRecent($payment, $now)) {
                 return ['status' => 'not_eligible', 'reason' => 'cron_window_elapsed'];
@@ -74,11 +84,11 @@ final class Recovery
         }
         $state = (string) $record['state'];
         if ($state === 'completed') {
-            \Faoxima\Payments\Fulfillment\Store::markPaidDone($pdo, $orderId);
+            Store::markPaidDone($pdo, $orderId, $paymentId);
             return ['status' => 'finalized', 'report' => $payment];
         }
         if ($state === 'manual_review') {
-            \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, 'manual_review', ['processing', 'reconciling']);
+            Store::setPaymentStatus($pdo, $orderId, 'manual_review', ['processing', 'reconciling'], paymentId: $paymentId);
             return ['status' => 'manual_review'];
         }
         if ((int) ($record['lease_expires_at'] ?? 0) > $now && in_array($state, ['claimed', 'applying', 'reconciling'], true)) {
@@ -90,7 +100,7 @@ final class Recovery
                 \Faoxima\Payments\Fulfillment\Claims::writeClaim($pdo, $record, $orderId, $payment, 'claimed', $token, $now, true);
                 return ['status' => 'claimed', 'token' => $token, 'report' => $payment];
             }
-            \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, 'waiting', ['processing', 'reconciling']);
+            Store::setPaymentStatus($pdo, $orderId, 'waiting', ['processing', 'reconciling'], paymentId: $paymentId);
             return ['status' => 'released'];
         }
         if ($state === 'failed') {
@@ -101,7 +111,7 @@ final class Recovery
                 $alert = 'paid_fulfillment_failed';
                 return ['status' => 'manual_review'];
             }
-            \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, 'reject', ['processing', 'reconciling'], $reason !== '' ? $reason : 'fulfillment_failed');
+            Store::setPaymentStatus($pdo, $orderId, 'reject', ['processing', 'reconciling'], $reason !== '' ? $reason : 'fulfillment_failed', $paymentId);
             return ['status' => 'rejected'];
         }
         $token = \Faoxima\Payments\Fulfillment\Claims::newToken();
@@ -112,12 +122,12 @@ final class Recovery
         if ((int) ($record['attempt_count'] ?? 0) >= RX_PF_MAX_ATTEMPTS) {
             $stmt = $pdo->prepare("UPDATE payment_fulfillment SET state = 'manual_review', last_error = ?, lease_expires_at = NULL, updated_at = ? WHERE id_order = ?");
             $stmt->execute(['max_attempts_exceeded', $now, $orderId]);
-            \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, 'manual_review', ['processing', 'reconciling']);
+            Store::setPaymentStatus($pdo, $orderId, 'manual_review', ['processing', 'reconciling'], paymentId: $paymentId);
             $alert = 'max_attempts_exceeded';
             return ['status' => 'manual_review'];
         }
         \Faoxima\Payments\Fulfillment\Claims::writeClaim($pdo, $record, $orderId, $payment, 'reconciling', $token, $now, false);
-        \Faoxima\Payments\Fulfillment\Store::setPaymentStatus($pdo, $orderId, 'reconciling', ['processing']);
+        Store::setPaymentStatus($pdo, $orderId, 'reconciling', ['processing'], paymentId: $paymentId);
         return ['status' => 'reconcile', 'token' => $token, 'report' => $payment];
     }
 

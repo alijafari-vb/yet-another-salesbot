@@ -1,0 +1,17 @@
+c9fd0dad7548cfae6e4b4d8bf1310045b1495984 — local fixtures
+Same account across native bot, Mini App gateway, web and installed PWA passed.
+Central reseller policy passed: signed roles, expiry, replay, invalidation, rollback and old destination.
+Card policy passed: owner preview, supersession, replay and distinct invoice destinations.
+Late review passed: lost response, same invoice, no second debit or delivery.
+Two active owners: isolated policy, challenge and receipt scope passed.
+Owner policy passed: source account, PWA, stale version, pending invoice, suspension and replay.
+Customer UI passed: two isolated shops, password signup and seller-scoped change, re-entry, invoice recovery, simulated Forapp and single delivery.
+revision	card_mode	administrator
+0	on	0
+1	off	9100
+2	on	9100
+open_central_reviews
+0
+tenant_id	revision	card_mode
+22	1	off
+22	2	inherit

@@ -124,6 +124,7 @@ unset($adminWebPage);
     <title>پنل مدیریت ربات فاکسیما</title>
     <link rel="stylesheet" href="css/theme.css?v=contrast1">
     <link rel="stylesheet" href="css/admin-workspace.css?v=contrast1">
+    <link rel="stylesheet" href="css/dashboard-workspace.css?v=1">
     <script src="js/theme.js?v=contrast1" defer>
 
 </script>
@@ -133,26 +134,27 @@ unset($adminWebPage);
 <section id="container">
     <?php include("header.php"); ?>
 
-    <section id="main-content">
-        <div class="wrapper">
+    <main id="main-content">
+        <div class="wrapper dashboard-workspace">
 
-            <div class="page-head">
-                <div>
-                    <div class="page-head__title">
-                        <?php echo \Faoxima\Admin\Web\Support\Icons::icon('grid', 'svg-icon svg-lg'); ?>
-                        داشبورد
+            <header class="aw-page-title panel-workspace-intro dashboard-intro">
+                <div class="panel-workspace-intro__identity">
+                    <span class="panel-workspace-intro__icon"><?= \Faoxima\Admin\Web\Support\Icons::icon('grid') ?></span>
+                    <div>
+                        <h1>نمای کلی مدیریت</h1>
+                        <p><time datetime="<?= date('Y-m-d') ?>"><?= function_exists('jdate') ? jdate('l، j F Y') : date('Y/m/d') ?></time></p>
                     </div>
-                    <div class="page-head__sub"><?php echo function_exists('jdate') ? jdate('l، j F Y') : date('Y/m/d'); ?></div>
                 </div>
-                <div class="chip-row">
-                    <a href="workspace.php" class="chip"><?= \Faoxima\Admin\Web\Support\Icons::icon('grid', 'svg-icon svg-sm') ?><span>ابزارهای مدیریت</span></a>
-                    <a href="reports.php" class="chip"><?php echo \Faoxima\Admin\Web\Support\Icons::icon('chart-bar', 'svg-icon svg-sm'); ?><span>گزارش‌ها</span></a>
+                <div class="dashboard-intro__actions">
+                    <a href="workspace.php" class="btn btn-primary"><?= \Faoxima\Admin\Web\Support\Icons::icon('grid') ?> ابزارهای مدیریت</a>
+                    <a href="reports.php" class="btn btn-outline"><?= \Faoxima\Admin\Web\Support\Icons::icon('chart-bar') ?> گزارش‌ها</a>
                 </div>
+            </header>
+
+            <div class="dashboard-overview">
+                <?php require __DIR__ . '/lib/dashboard_queue.php'; ?>
+                <?php require __DIR__ . '/lib/dashboard_today.php'; ?>
             </div>
-
-            <?php require __DIR__ . '/lib/dashboard_queue.php'; ?>
-
-            <?php require __DIR__ . '/lib/dashboard_today.php'; ?>
 
             <div class="dash-row dash-analytics">
                 <div class="panel observe-in revenue-panel">
@@ -287,7 +289,7 @@ unset($adminWebPage);
             </div>
 
         </div>
-    </section>
+    </main>
 </section>
 
 <script src="js/chart.min.js?v=flat3"></script>

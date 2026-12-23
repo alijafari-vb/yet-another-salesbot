@@ -1,0 +1,896 @@
+{
+  "criterion": "R9-03",
+  "checkpoint": "R0.110",
+  "environment": "private_codex_cloud_synthetic",
+  "baseline": "1407ba2b67d830105101962d4583b4861a072c93",
+  "candidate": "9adf57506586a1e5ce1b131f22e24b9e05a54fc3",
+  "versions": {
+    "chromium": "156.0.8078.79",
+    "axe": "4.11.1",
+    "php": "8.4.27",
+    "mariadb": "11.4.14"
+  },
+  "widths_css_px": [
+    320,
+    390,
+    768,
+    1440
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "axe_definite_violations": 0,
+  "baseline_miniapp": {
+    "scanned_cases": 16,
+    "cases_with_contrast_violations": 14,
+    "subscriptions_at_390px": [
+      {
+        "theme": "light",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": [
+              {
+                "target": [
+                  "a[href$=\"#/services\"] > span"
+                ],
+                "contrast": {
+                  "fgColor": "#ffffff",
+                  "bgColor": "#7c5cff",
+                  "contrastRatio": 4.34,
+                  "fontSize": "9.0pt (12px)",
+                  "fontWeight": "bold",
+                  "messageKey": null,
+                  "expectedContrastRatio": "4.5:1"
+                }
+              },
+              {
+                "target": [
+                  "a[href$=\"#/account\"] > span"
+                ],
+                "contrast": {
+                  "fgColor": "#8a8fa3",
+                  "bgColor": "#f4f7fa",
+                  "contrastRatio": 2.98,
+                  "fontSize": "9.0pt (12px)",
+                  "fontWeight": "bold",
+                  "messageKey": null,
+                  "expectedContrastRatio": "4.5:1"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "theme": "dark",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": [
+              {
+                "target": [
+                  "a[href$=\"#/services\"] > span"
+                ],
+                "contrast": {
+                  "fgColor": "#ffffff",
+                  "bgColor": "#7c5cff",
+                  "contrastRatio": 4.34,
+                  "fontSize": "9.0pt (12px)",
+                  "fontWeight": "bold",
+                  "messageKey": null,
+                  "expectedContrastRatio": "4.5:1"
+                }
+              },
+              {
+                "target": [
+                  "a[href$=\"#/account\"] > span"
+                ],
+                "contrast": {
+                  "fgColor": "#7b8194",
+                  "bgColor": "#1c1c1d",
+                  "contrastRatio": 4.38,
+                  "fontSize": "9.0pt (12px)",
+                  "fontWeight": "bold",
+                  "messageKey": null,
+                  "expectedContrastRatio": "4.5:1"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "login_error_contrast": {
+    "light": 5.32,
+    "dark": 5.61
+  },
+  "passed_regressions": [
+    "admin-accessibility.cjs",
+    "admin-navigation.cjs",
+    "miniapp-subscriptions.cjs",
+    "miniapp-identity.cjs",
+    "customer-identity-browser.cjs",
+    "storefront-p0.cjs",
+    "seller-bots.cjs"
+  ],
+  "pwa": {
+    "chromium_installations": 2,
+    "cold_warm_activations": 40,
+    "offline_upgrade_and_rollback": true,
+    "loopback_ms": {
+      "alpha": {
+        "web": {
+          "samples": 5,
+          "coldMs": {
+            "p50": 608,
+            "p95": 699
+          },
+          "warmMs": {
+            "p50": 825,
+            "p95": 939
+          }
+        },
+        "webview": {
+          "samples": 5,
+          "coldMs": {
+            "p50": 524,
+            "p95": 642
+          },
+          "warmMs": {
+            "p50": 839,
+            "p95": 899
+          }
+        }
+      },
+      "beta": {
+        "web": {
+          "samples": 5,
+          "coldMs": {
+            "p50": 419,
+            "p95": 1243
+          },
+          "warmMs": {
+            "p50": 935,
+            "p95": 1142
+          }
+        },
+        "webview": {
+          "samples": 5,
+          "coldMs": {
+            "p50": 766,
+            "p95": 1031
+          },
+          "warmMs": {
+            "p50": 749,
+            "p95": 888
+          }
+        }
+      }
+    }
+  },
+  "scope": {
+    "official_telegram_client_tested": false,
+    "screen_reader_tested": false,
+    "r8_03_repeated": false
+  },
+  "runs": {
+    "panel": {
+      "axe": "4.11.1",
+      "cases": [
+        {
+          "state": "login",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "login",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "login",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "login",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "login-error",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "login-error",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": []
+        },
+        {
+          "state": "dashboard",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 15
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 25
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 28
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 38
+            }
+          ]
+        },
+        {
+          "state": "login",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "login",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "login",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "login",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "login-error",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "login-error",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 5
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 15
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 25
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 28
+            }
+          ]
+        },
+        {
+          "state": "dashboard",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 38
+            }
+          ]
+        }
+      ]
+    },
+    "miniapp": {
+      "axe": "4.11.1",
+      "cases": [
+        {
+          "state": "subscriptions",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 12
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 12
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 11
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 12
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 12
+            }
+          ]
+        },
+        {
+          "state": "subscriptions",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 9
+            }
+          ]
+        },
+        {
+          "state": "purchase",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        },
+        {
+          "state": "custom-plan",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 13
+            }
+          ]
+        }
+      ]
+    },
+    "storefront": {
+      "axe": "4.11.1",
+      "cases": [
+        {
+          "state": "catalog",
+          "width": 320,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 390,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 768,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 1440,
+          "theme": "light",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 320,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 390,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 768,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        },
+        {
+          "state": "catalog",
+          "width": 1440,
+          "theme": "dark",
+          "rtl": true,
+          "overflow": 0,
+          "violations": [],
+          "review": [
+            {
+              "id": "color-contrast",
+              "elements": 2
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

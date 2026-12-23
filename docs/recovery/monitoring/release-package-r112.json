@@ -1,0 +1,328 @@
+{
+  "checkpoint": "R0.112",
+  "criterion": "R9-05",
+  "environment": "private_codex_cloud_synthetic",
+  "package": {
+    "release": "2.7-rc1",
+    "legacy_runtime_version": "1.3.5",
+    "candidate": "fdf4eb3785790c59f45ed2717248847bc8994185",
+    "prefix": "yasb-2.7-rc1",
+    "filename": "yasb-2.7-rc1.tar.gz",
+    "bytes": 17178965,
+    "files": 2490,
+    "sha256": "2fa9ab7d0564b19b958e7b3a4d797d25d047c97f1511354d609695b1f61f1896",
+    "reproduced_from_git": true
+  },
+  "upgrade_and_rollback_baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+  "checks": {
+    "docker_compose_config": true,
+    "modified_archive_rejected": true,
+    "financial_projections_match_between_engines": true,
+    "r8_03_repeated": false
+  },
+  "engines": {
+    "mariadb": {
+      "provisioned_package": {
+        "docker_config_entrypoint": true,
+        "database": {
+          "version": "11.4.14-MariaDB-ubu2404",
+          "lower_case_table_names": 0,
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci",
+          "catalog_rows": 1969,
+          "catalog_sha256": "5e585c03b25250dcc6bf5785b67f47d4c7c2ff36e9bd093139d7494fe376a77c"
+        },
+        "catalog": {
+          "rows": 1969,
+          "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+        },
+        "web": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.4.27",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        }
+      },
+      "migration_and_rollback": {
+        "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+        "candidate": "fdf4eb3785790c59f45ed2717248847bc8994185",
+        "database": "11.4.14-MariaDB-ubu2404",
+        "php": "8.4.27",
+        "snapshots": {
+          "before_migration": {
+            "bytes": 478016,
+            "sha256": "fef6275993721e1bb873cee3567117faf750934e102300ceb40d2976abc2354d",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+            }
+          },
+          "migrated_before_writes": {
+            "bytes": 478100,
+            "sha256": "eb3bc49f8e3be76f2e50e256dfa5ae85d008b09e991fd39354b0b8b6de64dc8b",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+            }
+          },
+          "after_late_writes": {
+            "bytes": 478372,
+            "sha256": "4f335bfe65cc66f5c14ed250d5d836807ae370cfd7c40176bcaf21f06740f09c",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "45f433626d693208b4f731a754b1d9dd7a17ea1243e8f802cd59de47dd6dd677"
+            }
+          }
+        },
+        "restore_ms": {
+          "pre_migration_copy": 1720.017,
+          "latest_rollback_copy": 2195.039
+        },
+        "migration_added_empty_defaults_only": [
+          "brand_logo",
+          "brand_mark",
+          "brand_name",
+          "miniapp_short_name"
+        ],
+        "clean_and_upgrade_installer_replay_equal": true,
+        "both_restores_snapshot_equal": true,
+        "rollback_replay_snapshot_equal": true,
+        "early_snapshot_replay_projection_equal": true,
+        "web": {
+          "migrated": {
+            "route": "/panel/login.php",
+            "status": 200,
+            "php": "8.4.27",
+            "rebecca_profile": {
+              "revision": "d36787338ee967404052a1a3435e9603623286f3",
+              "https_session": true,
+              "anonymous_redirect": 303
+            }
+          },
+          "rollback": {
+            "route": "/panel/login.php",
+            "status": 200,
+            "php": "8.4.27",
+            "rebecca_profile": {
+              "revision": "d36787338ee967404052a1a3435e9603623286f3",
+              "https_session": true,
+              "anonymous_redirect": 303
+            }
+          }
+        },
+        "before_late_writes": {
+          "late_payment_count": 0,
+          "manual_receipt": {
+            "paused": true,
+            "order_booked": 780000,
+            "order_revision": 3,
+            "collected": 300000,
+            "order_outstanding": 480000,
+            "person_outstanding": 535000
+          }
+        },
+        "after_late_writes": {
+          "wallet_toman": 432100,
+          "preserved_webhook": "pending",
+          "manual_receipt": {
+            "paused": true,
+            "order_booked": 780000,
+            "order_revision": 4,
+            "collected": 340000,
+            "order_outstanding": 440000,
+            "person_outstanding": 495000
+          },
+          "seller_finance": {
+            "alpha": {
+              "capturedToman": 1600,
+              "settledToman": 1600,
+              "refundedWholesaleToman": 800,
+              "prepaidToman": 800,
+              "outstandingToman": 0,
+              "reservedToman": 0,
+              "availableToman": 6000,
+              "suspended": true,
+              "reconciled": true,
+              "refundedRetailToman": 1250,
+              "receiptReplay": "replayed"
+            },
+            "beta": {
+              "capturedToman": 1100,
+              "settledToman": 0,
+              "refundedWholesaleToman": 1100,
+              "prepaidToman": 0,
+              "outstandingToman": 0,
+              "reservedToman": 0,
+              "availableToman": 6000,
+              "suspended": false,
+              "reconciled": true,
+              "refundedRetailToman": 2500,
+              "receiptReplay": "replayed"
+            }
+          },
+          "late_payment": {
+            "count": 1,
+            "amount_toman": 60000
+          }
+        }
+      },
+      "candidate_restart_preserved_snapshot": true
+    },
+    "mysql": {
+      "provisioned_package": {
+        "docker_config_entrypoint": true,
+        "database": {
+          "version": "8.0.46",
+          "lower_case_table_names": 0,
+          "charset": "utf8mb4",
+          "collation": "utf8mb4_unicode_ci",
+          "catalog_rows": 1969,
+          "catalog_sha256": "470d35566e777fc61f4e8824c418e220f8a2a4eb0d30e787d593dd5c17c58a20"
+        },
+        "catalog": {
+          "rows": 1969,
+          "sha256": "e6b76c79d8d8a5205cf29ee09be869579301c2813f90691087b901c74928d8be"
+        },
+        "web": {
+          "route": "/panel/login.php",
+          "status": 200,
+          "php": "8.4.27",
+          "rebecca_profile": {
+            "revision": "d36787338ee967404052a1a3435e9603623286f3",
+            "https_session": true,
+            "anonymous_redirect": 303
+          }
+        }
+      },
+      "migration_and_rollback": {
+        "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+        "candidate": "fdf4eb3785790c59f45ed2717248847bc8994185",
+        "database": "8.0.46",
+        "php": "8.4.27",
+        "snapshots": {
+          "before_migration": {
+            "bytes": 497883,
+            "sha256": "3a28eab3e1077b26e700950856a0320ca5dbc51519074d16bedf1dfcec39f6a3",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "e6b76c79d8d8a5205cf29ee09be869579301c2813f90691087b901c74928d8be"
+            }
+          },
+          "migrated_before_writes": {
+            "bytes": 513429,
+            "sha256": "63d663eb852404d1aec1f5d60e33baa0ba6020360e38b711b902d4071c08af06",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "e6b76c79d8d8a5205cf29ee09be869579301c2813f90691087b901c74928d8be"
+            }
+          },
+          "after_late_writes": {
+            "bytes": 498232,
+            "sha256": "24aa7534baf63960ab33c64e010a8ac32260af60d9192657250ae5be2ea6005a",
+            "catalog": {
+              "rows": 1969,
+              "sha256": "e6b76c79d8d8a5205cf29ee09be869579301c2813f90691087b901c74928d8be"
+            }
+          }
+        },
+        "restore_ms": {
+          "pre_migration_copy": 4788.365,
+          "latest_rollback_copy": 3684.78
+        },
+        "migration_added_empty_defaults_only": [
+          "brand_logo",
+          "brand_mark",
+          "brand_name",
+          "miniapp_short_name"
+        ],
+        "clean_and_upgrade_installer_replay_equal": true,
+        "both_restores_snapshot_equal": true,
+        "rollback_replay_snapshot_equal": true,
+        "early_snapshot_replay_projection_equal": true,
+        "web": {
+          "migrated": {
+            "route": "/panel/login.php",
+            "status": 200,
+            "php": "8.4.27",
+            "rebecca_profile": {
+              "revision": "d36787338ee967404052a1a3435e9603623286f3",
+              "https_session": true,
+              "anonymous_redirect": 303
+            }
+          },
+          "rollback": {
+            "route": "/panel/login.php",
+            "status": 200,
+            "php": "8.4.27",
+            "rebecca_profile": {
+              "revision": "d36787338ee967404052a1a3435e9603623286f3",
+              "https_session": true,
+              "anonymous_redirect": 303
+            }
+          }
+        },
+        "before_late_writes": {
+          "late_payment_count": 0,
+          "manual_receipt": {
+            "paused": true,
+            "order_booked": 780000,
+            "order_revision": 3,
+            "collected": 300000,
+            "order_outstanding": 480000,
+            "person_outstanding": 535000
+          }
+        },
+        "after_late_writes": {
+          "wallet_toman": 432100,
+          "preserved_webhook": "pending",
+          "manual_receipt": {
+            "paused": true,
+            "order_booked": 780000,
+            "order_revision": 4,
+            "collected": 340000,
+            "order_outstanding": 440000,
+            "person_outstanding": 495000
+          },
+          "seller_finance": {
+            "alpha": {
+              "capturedToman": 1600,
+              "settledToman": 1600,
+              "refundedWholesaleToman": 800,
+              "prepaidToman": 800,
+              "outstandingToman": 0,
+              "reservedToman": 0,
+              "availableToman": 6000,
+              "suspended": true,
+              "reconciled": true,
+              "refundedRetailToman": 1250,
+              "receiptReplay": "replayed"
+            },
+            "beta": {
+              "capturedToman": 1100,
+              "settledToman": 0,
+              "refundedWholesaleToman": 1100,
+              "prepaidToman": 0,
+              "outstandingToman": 0,
+              "reservedToman": 0,
+              "availableToman": 6000,
+              "suspended": false,
+              "reconciled": true,
+              "refundedRetailToman": 2500,
+              "receiptReplay": "replayed"
+            }
+          },
+          "late_payment": {
+            "count": 1,
+            "amount_toman": 60000
+          }
+        }
+      },
+      "candidate_restart_preserved_snapshot": true
+    }
+  },
+  "publication_status_at_checkpoint": "awaiting_explicit_owner_authorization"
+}

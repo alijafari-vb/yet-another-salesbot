@@ -1,0 +1,46 @@
+{
+  "checkpoint": "R0.115",
+  "criterion": "A06",
+  "candidate": "ac0c794e782d4a0a0ce0619f98e30db47e33be5f",
+  "upgrade_baseline": "fdf4eb3785790c59f45ed2717248847bc8994185",
+  "environment": "private_codex_cloud_synthetic",
+  "synthetic_sellers": 2,
+  "shared_customer_and_ticket_reference": true,
+  "same_reference_attachments_distinct": true,
+  "engines": {
+    "mariadb": {
+      "database": "11.4.14-MariaDB-ubu2404",
+      "php": "8.4.27",
+      "redis": "8.0.2",
+      "phpredis": "6.2.0",
+      "catalog_rows": 1998,
+      "catalog_sha256": "f129aec5812520cf3001ccffead5ea4fde81d635ce40ef4f50d39c40aca9f2c6",
+      "install_upgrade_replay_health": {
+        "clean": 200,
+        "upgrade": 200,
+        "replay": 200
+      },
+      "ticket_attachment_scope": "passed",
+      "report_cache_delivery_queue_scope": "passed",
+      "legacy_ticket_lifecycle_and_shared_panel_boundary": "passed"
+    },
+    "mysql": {
+      "database": "8.0.46",
+      "php": "8.4.27",
+      "redis": "8.0.2",
+      "phpredis": "6.2.0",
+      "catalog_rows": 1998,
+      "catalog_sha256": "a810cf838002ccc64665405e119407aa23466a11fefaa8575178cdd782fc672a",
+      "install_upgrade_replay_health": {
+        "clean": 200,
+        "upgrade": 200,
+        "replay": 200
+      },
+      "ticket_attachment_scope": "passed",
+      "report_cache_delivery_queue_scope": "passed",
+      "legacy_ticket_lifecycle_and_shared_panel_boundary": "passed"
+    }
+  },
+  "r8_03_repeated": false,
+  "production_deployment": false
+}

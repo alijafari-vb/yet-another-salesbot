@@ -1,0 +1,475 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Faoxima\Api\Endpoints;
+
+use Faoxima\Api\Runtime\Auth;
+use Faoxima\Api\Runtime\Response;
+use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutDraftCache;
+use Faoxima\Orders\Checkout\CheckoutFunnel;
+use Faoxima\Orders\Checkout\CheckoutInvoices;
+use Faoxima\Orders\Checkout\CheckoutOffers;
+use Faoxima\Orders\Checkout\CheckoutRenewals;
+use Faoxima\Orders\Checkout\SellerCampaigns;
+use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Orders\Checkout\SellerCreditConflict;
+use Faoxima\Orders\Checkout\SellerLoyalty;
+use Faoxima\Orders\Checkout\StorefrontIdentityLink;
+use Faoxima\Support\StorefrontTickets;
+use DomainException;
+use InvalidArgumentException;
+use JsonException;
+use PDO;
+use RuntimeException;
+use Throwable;
+
+final class CheckoutDraft
+{
+    public static function run(
+        string $channelConfig,
+        callable $connect,
+        ?callable $webCustomer = null,
+        ?string $gatewayBody = null,
+        ?string $gatewayChannel = null,
+    ): void
+    {
+        if (!in_array($_SERVER['HTTPS'] ?? '', ['on', '1'], true)) {
+            Response::forbidden();
+        }
+        $method = $_SERVER['REQUEST_METHOD'] ?? '';
+        if ($method !== 'GET' && $method !== 'POST') {
+            header('Allow: GET, POST');
+            Response::methodNotAllowed('GET or POST');
+        }
+
+        try {
+            $channels = CheckoutChannels::parse($channelConfig);
+            $name = $_GET['channel'] ?? null;
+            if (!is_string($name) || !isset($channels[$name])) {
+                Response::notFound();
+            }
+            $channel = $channels[$name];
+            if (($_GET['event'] ?? null) === 'payment') {
+                self::acceptPayment($method, $name, $channel, $connect);
+                return;
+            }
+            if (in_array($_GET['export'] ?? null, ['seller-invoices', 'seller-credit', 'seller-funnel', 'seller-cohorts', 'seller-loyalty'], true)) {
+                self::sendSellerExport($method, $connect, $channel);
+                return;
+            }
+            header('X-YASB-Checkout-Version: 1');
+            if (($_SERVER['HTTP_X_YASB_CHECKOUT_VERSION'] ?? '1') !== '1') {
+                Response::badRequest('Unsupported checkout contract version');
+            }
+            $sellerId = $channel['sellerId'];
+            if (array_key_exists('tickets', $_GET)) {
+                $role = $_GET['tickets'];
+                if (!isset($channel['supportKey']) || $gatewayChannel !== null
+                    || !in_array($role, ['customer', 'seller'], true)) {
+                    Response::notFound();
+                }
+                if ($role === 'seller') {
+                    if ($webCustomer !== null) {
+                        Response::notFound();
+                    }
+                    $proof = Auth::extractBearerToken();
+                    if ($proof === null || !hash_equals($channel['supportKey'], $proof)) {
+                        Response::unauthorized('Invalid seller support credential');
+                    }
+                    $customer = null;
+                } else {
+                    $customer = $webCustomer === null
+                        ? self::authenticateCustomer($channel['botToken']) : $webCustomer($name, $channel);
+                }
+                StorefrontTicketRequest::serve(new StorefrontTickets($connect(), $sellerId, $customer), $method, $role === 'seller');
+                return;
+            }
+            $customerId = $webCustomer === null
+                ? self::authenticateCustomer($channel['botToken'])
+                : $webCustomer($name, $channel);
+
+            if (array_key_exists('preference', $_GET)) {
+                if ($webCustomer !== null || $gatewayChannel !== null || $_GET['preference'] !== 'campaign' || count($_GET) !== 2) {
+                    Response::notFound();
+                }
+                self::campaignPreference($method, $connect, $sellerId, strstr($channel['botToken'], ':', true), (int) $customerId);
+                return;
+            }
+
+            if ($method === 'GET') {
+                if (($_GET['view'] ?? null) === 'loyalty') {
+                    if (count($_GET) !== 2) {
+                        Response::badRequest('Unexpected query fields');
+                    }
+                    Response::ok(SellerLoyalty::summary($connect(), $sellerId, $customerId));
+                    return;
+                }
+                if (in_array($_GET['view'] ?? null, ['brand', 'offers'], true)) {
+                    if (count($_GET) !== 2) {
+                        Response::badRequest('Unexpected query fields');
+                    }
+                    $result = $_GET['view'] === 'brand' ? CheckoutChannels::brand($channel) : CheckoutChannels::catalog($channel);
+                    if ($result === null) {
+                        Response::notFound();
+                    }
+                    CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
+                        $_GET['view'] === 'offers');
+                    Response::ok($result);
+                    return;
+                }
+                if (array_key_exists('export', $_GET)) {
+                    $after = self::exportCursor('invoices');
+                    $pdo = $connect();
+                    $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
+                    self::sendExportPage(CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false);
+                    return;
+                }
+                if (array_key_exists('invoiceId', $_GET)) {
+                    $invoiceId = $_GET['invoiceId'];
+                    if (count($_GET) !== 2 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)) {
+                        Response::badRequest('An invoice ID is required');
+                    }
+                    $pdo = $connect();
+                    $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
+                    $invoice = CheckoutInvoices::find($pdo, $sellerId, $customerId, $invoiceId, $linked);
+                    $owner = $invoice['customer_id'] ?? null;
+                    $link = ($invoice['state'] ?? null) === 'delivered'
+                        ? CheckoutInvoices::subscriptionUrl($pdo, $sellerId, $owner, $invoiceId) : null;
+                    $renewal = $invoice !== null && $invoice['state'] === 'delivered' && $owner === $customerId
+                        ? CheckoutOffers::renewal($pdo, $sellerId, $customerId, $invoiceId, $channel) : null;
+                    self::sendInvoice($invoice, $channel['paymentInstructions'] ?? null, $link, $renewal['summary'] ?? null);
+                    return;
+                }
+                $id = filter_var($_GET['draftId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if (count($_GET) !== 2 || $id === false) {
+                    Response::badRequest('A draft ID is required');
+                }
+                $draft = CheckoutDraftCache::find($connect(), $sellerId, $customerId, $id);
+                if ($draft === null) {
+                    Response::notFound();
+                }
+            } else {
+                if (count($_GET) !== 1) {
+                    Response::badRequest('Unexpected query fields');
+                }
+                $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
+                if (array_key_exists('draftId', $payload)) {
+                    $draftId = $payload['draftId'];
+                    if (count($payload) !== 1 || (!is_string($draftId) && !is_int($draftId))
+                        || ($id = filter_var($draftId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
+                        Response::badRequest('Only a draft ID is accepted');
+                    }
+                    self::sendInvoice(CheckoutInvoices::issue($connect(), $sellerId, $customerId, $id, time(), $gatewayChannel),
+                        $channel['paymentInstructions'] ?? null);
+                    return;
+                }
+                [$reference, $offerName, $source] = self::quoteRequest($payload);
+                if (!isset($channel['offers'][$offerName])) {
+                    Response::notFound();
+                }
+                $quote = CheckoutOffers::quote($connect(), $channel, $customerId, $reference, $offerName, $source, time());
+                if ($quote['status'] === 'not_found') {
+                    Response::notFound();
+                }
+                if ($quote['status'] === 'unavailable') {
+                    Response::fail(503, 'Delivery is unavailable for this offer');
+                }
+                if ($quote['status'] === 'conflict') {
+                    Response::fail(409, 'Request reference already belongs to a different quote');
+                }
+                $draft = $quote['draft'];
+            }
+
+            Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
+                'expiresAt' => (int) $draft['expires_at']]);
+        } catch (DomainException $error) {
+            Response::fail(409, 'Renewal unavailable for this subscription');
+        } catch (SellerCreditConflict $error) {
+            Response::fail(503, 'Seller credit is unavailable for this invoice', ['reason' => $error->getMessage()]);
+        } catch (Throwable $error) {
+            error_log('[checkout-draft] ' . $error::class . ' ' . $error->getCode());
+            Response::fail(503, 'Checkout drafts unavailable');
+        }
+    }
+
+    private static function campaignPreference(string $method, callable $connect, int $seller, string $bot, int $chat): void
+    {
+        if ($method === 'GET') {
+            Response::ok(SellerCampaigns::preference($connect(), $seller, $bot, $chat));
+            return;
+        }
+        $payload = self::decodePayload(self::readPostBody());
+        $subscribe = $payload['subscribed'] ?? null;
+        $revision = $payload['revision'] ?? null;
+        if (count($payload) !== 2 || !is_bool($subscribe) || !is_int($revision) || $revision < 0) {
+            Response::badRequest('A subscription choice and preference revision are required');
+        }
+        try {
+            Response::ok(SellerCampaigns::setPreference($connect(), $seller, $bot, $chat, $subscribe, $revision));
+        } catch (DomainException) {
+            Response::fail(409, 'Read the latest campaign preference before changing it');
+        }
+    }
+
+    private static function acceptPayment(string $method, string $name, array $channel, callable $connect): void
+    {
+        $key = $channel['paymentSigningKey'] ?? null;
+        if ($key === null) {
+            Response::notFound();
+        }
+        if ($method !== 'POST') {
+            header('Allow: POST');
+            Response::methodNotAllowed('POST');
+        }
+        if (count($_GET) !== 2) {
+            Response::badRequest('Unexpected query fields');
+        }
+
+        $raw = self::readPostBody();
+        $signature = $_SERVER['HTTP_X_CHECKOUT_PAYMENT_SIGNATURE'] ?? '';
+        $expected = hash_hmac('sha256', "yasb.checkout.payment.v1\n$name\n" . $raw, hex2bin($key));
+        if (!hash_equals($expected, $signature)) {
+            Response::unauthorized('Invalid payment signature');
+        }
+
+        $payload = self::decodePayload($raw);
+        $invoiceId = $payload['invoiceId'] ?? null;
+        $paymentId = $payload['paymentId'] ?? null;
+        $amount = $payload['amountToman'] ?? null;
+        if (count($payload) !== 3 || !is_string($invoiceId) || !preg_match('/\A[0-9a-f]{32}\z/', $invoiceId)
+            || !is_string($paymentId) || (!preg_match('/\A[A-Za-z0-9._:-]{1,128}\z/', $paymentId) || str_starts_with($paymentId, 'forapp:'))
+            || !is_int($amount) || $amount <= 0) {
+            Response::badRequest('An invoice, payment reference and exact amount in toman are required');
+        }
+
+        $result = CheckoutInvoices::acceptVerifiedPayment($connect(), $channel['sellerId'], $invoiceId, $paymentId, $amount);
+        if ($result === 'not_found') {
+            Response::notFound();
+        }
+        if ($result === 'conflict') {
+            Response::fail(409, 'Payment does not match an active invoice or its recorded payment');
+        }
+        Response::ok(['invoiceId' => $invoiceId, 'status' => $result]);
+    }
+
+    private static function sendInvoice(?array $invoice, ?string $payment, ?string $link = null, ?array $renewal = null): void
+    {
+        if ($invoice === null) {
+            Response::notFound();
+        }
+        $body = self::invoiceSummary($invoice, time());
+        if ($body['status'] === 'awaiting_payment' && $payment !== null) {
+            $body['paymentInstructions'] = $payment;
+        }
+        if ($renewal !== null) {
+            $body['renewalOffer'] = $renewal;
+        }
+        if ($link !== null) {
+            $body['subscriptionUrl'] = $link;
+        }
+        Response::ok($body);
+    }
+
+    private static function linkedCustomer(PDO $pdo, string $name, array $channel, string $customerId): ?string
+    {
+        return isset($channel['identityApp'])
+            ? (new StorefrontIdentityLink($pdo, $channel['sellerId'], $name, $channel['botToken']))->linkedCustomer($customerId) : null;
+    }
+
+    private static function sendSellerExport(string $method, callable $connect, array $channel): void
+    {
+        $key = $channel['reportKey'] ?? null;
+        if ($key === null) {
+            Response::notFound();
+        }
+        if ($method !== 'GET') {
+            header('Allow: GET');
+            Response::methodNotAllowed('GET');
+        }
+        $proof = Auth::extractBearerToken();
+        if ($proof === null || !hash_equals($key, $proof)) {
+            Response::unauthorized('Invalid seller report credential');
+        }
+        if (in_array($_GET['export'], ['seller-funnel', 'seller-cohorts'], true)) {
+            self::sendSellerAnalytics($connect, $channel['sellerId'], $_GET['export']);
+            return;
+        }
+        if ($_GET['export'] === 'seller-loyalty') {
+            $invoice = $_GET['invoiceId'] ?? null;
+            if (count($_GET) !== ($invoice === null ? 2 : 3)
+                || ($invoice !== null && (!is_string($invoice) || !preg_match('/\A[0-9a-f]{32}\z/', $invoice)))) {
+                Response::badRequest('A loyalty export with an optional invoice ID is required');
+            }
+            $pdo = $connect();
+            if ($invoice !== null && CheckoutInvoices::findSellerSale($pdo, $channel['sellerId'], $invoice) === null) {
+                Response::notFound();
+            }
+            Response::ok(SellerLoyalty::summary($pdo, $channel['sellerId'], invoice: $invoice));
+            return;
+        }
+        if ($_GET['export'] === 'seller-credit') {
+            if (count($_GET) !== 2) {
+                Response::badRequest('Unexpected query fields');
+            }
+            $statement = SellerCredit::statement($connect(), $channel['sellerId']);
+            if ($statement === null) {
+                Response::notFound();
+            }
+            Response::ok($statement);
+        }
+        if (array_key_exists('invoiceId', $_GET)) {
+            $id = $_GET['invoiceId'];
+            if (count($_GET) !== 3 || !is_string($id) || !preg_match('/\A[0-9a-f]{32}\z/', $id)) {
+                Response::badRequest('An invoice ID is required');
+            }
+            $sale = CheckoutInvoices::findSellerSale($connect(), $channel['sellerId'], $id);
+            if ($sale === null) {
+                Response::notFound();
+            }
+            $hasPayment = $sale['payment_id'] !== null;
+            $difference = $hasPayment ? (string) $sale['price_difference_toman'] : null;
+            $net = (string) $sale['net_toman'];
+            $awaiting = $sale['state'] === 'awaiting_payment';
+            $reconciliation = 'review';
+            if ($hasPayment && !$awaiting && $difference === '0' && !str_starts_with($net, '-')) {
+                $reconciliation = 'matched';
+            } elseif (!$hasPayment && $awaiting && $net === '0') {
+                $reconciliation = 'unpaid';
+            }
+            Response::ok(self::invoiceSummary($sale, time()) + [
+                'issuedAt' => (int) $sale['issued_at'],
+                'customerId' => $sale['customer_id'],
+                'payment' => !$hasPayment ? null : [
+                    'reference' => $sale['payment_id'], 'amountToman' => (int) $sale['amount_toman'], 'receivedAt' => (int) $sale['received_at'],
+                ],
+                'reconciliation' => [
+                    'unit' => 'whole_toman', 'status' => $reconciliation,
+                    'wholesalePriceToman' => $sale['wholesale_toman'] === null ? null : (string) $sale['wholesale_toman'],
+                    'priceDifferenceToman' => $difference, 'netToman' => $net,
+                ],
+            ]);
+        }
+        $after = self::exportCursor('seller-invoices');
+        self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
+    }
+
+    private static function sendSellerAnalytics(callable $connect, int $seller, string $export): void
+    {
+        $source = $_GET['source'] ?? null;
+        $int = ['options' => ['min_range' => 1]];
+        $from = filter_var($_GET['from'] ?? null, FILTER_VALIDATE_INT, $int);
+        $until = filter_var($_GET['until'] ?? null, FILTER_VALIDATE_INT, $int);
+        $asOf = filter_var($_GET['asOf'] ?? null, FILTER_VALIDATE_INT, $int);
+        if (count($_GET) !== ($source === null ? 5 : 6) || $from === false || $until === false || $asOf === false
+            || $from >= $until || $until > $asOf || $asOf > time()
+            || ($source !== null && !in_array($source, CheckoutFunnel::SOURCES, true))) {
+            Response::badRequest('A valid cohort window and observation cutoff are required');
+        }
+        $pdo = $connect();
+        Response::ok($export === 'seller-cohorts'
+            ? CheckoutFunnel::cohorts($pdo, $seller, $from, $until, $asOf, $source)
+            : CheckoutFunnel::report($pdo, $seller, $from, $until, $asOf, $source));
+    }
+
+    private static function exportCursor(string $type): ?string
+    {
+        $after = $_GET['after'] ?? null;
+        if ($_GET['export'] !== $type || count($_GET) !== ($after === null ? 2 : 3)
+            || ($after !== null && (!is_string($after) || !preg_match('/\A[0-9a-f]{32}\z/', $after)))) {
+            Response::badRequest('An invoice export with an optional invoice cursor is required');
+        }
+        return $after;
+    }
+
+    private static function sendExportPage(?array $page, bool $includeCustomer): void
+    {
+        if ($page === null) {
+            Response::notFound();
+        }
+        $now = time();
+        $invoices = [];
+        foreach ($page['invoices'] as $invoice) {
+            $summary = self::invoiceSummary($invoice, $now) + ['issuedAt' => (int) $invoice['issued_at']];
+            if ($includeCustomer) {
+                $summary['customerId'] = $invoice['customer_id'];
+            }
+            $invoices[] = $summary;
+        }
+        Response::ok(['invoices' => $invoices, 'next' => $page['next']]);
+    }
+
+    private static function invoiceSummary(array $invoice, int $now): array
+    {
+        $status = $invoice['state'];
+        if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now)) {
+            $status = 'expired';
+        }
+        $amount = (int) $invoice['final_price'];
+        $summary = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
+            'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
+        if (str_starts_with($invoice['operation_key'], CheckoutRenewals::KEY)) {
+            $summary['renewalOf'] = substr($invoice['operation_key'], strlen(CheckoutRenewals::KEY));
+        }
+        $refunded = (int) $invoice['refunded_toman'];
+        if ($refunded > 0) {
+            $summary['refund'] = ['status' => $refunded === $amount ? 'full' : 'partial', 'amountToman' => $refunded];
+        }
+        return $summary;
+    }
+
+    private static function authenticateCustomer(string $botToken): string
+    {
+        $proof = $_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? '';
+        try {
+            $id = Auth::validateInitData($proof, $botToken)['id'];
+        } catch (InvalidArgumentException | RuntimeException) {
+            Response::unauthorized('Invalid Telegram session');
+        }
+        if (!is_int($id) || $id <= 0) {
+            Response::unauthorized('Invalid Telegram customer');
+        }
+        return (string) $id;
+    }
+
+    private static function readPostBody(): string
+    {
+        $contentType = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0]));
+        if ($contentType !== 'application/json') {
+            Response::fail(415, 'Use application/json');
+        }
+        $raw = file_get_contents('php://input', false, null, 0, 2049);
+        if ($raw === false || strlen($raw) > 2048) {
+            Response::fail(413, 'Checkout request too large');
+        }
+        return $raw;
+    }
+
+    private static function decodePayload(string $raw): array
+    {
+        try {
+            $payload = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            Response::badRequest('Invalid JSON');
+        }
+        if (!is_array($payload)) {
+            Response::badRequest('An object is required');
+        }
+        return $payload;
+    }
+
+    private static function quoteRequest(array $payload): array
+    {
+        $reference = $payload['requestReference'] ?? null;
+        $offer = $payload['offer'] ?? null;
+        $renew = array_key_exists('renewalOf', $payload);
+        $source = $payload['renewalOf'] ?? null;
+        if (count($payload) !== ($renew ? 3 : 2) || !is_string($reference) || $reference === ''
+            || strlen($reference) > 128 || !is_string($offer) || $offer === ''
+            || ($renew && (!is_string($source) || !preg_match('/\A[0-9a-f]{32}\z/', $source)))) {
+            Response::badRequest('A request reference and offer, with an optional subscription invoice, are required');
+        }
+        return [$reference, $offer, $source];
+    }
+}

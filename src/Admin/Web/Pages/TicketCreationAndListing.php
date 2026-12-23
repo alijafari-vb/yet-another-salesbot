@@ -134,7 +134,7 @@ final class TicketCreationAndListing
                 $__mark = $pdo->prepare("UPDATE admin SET last_ticket_seen = (SELECT COALESCE(MAX(id),0) FROM support_message) WHERE username = ?");
                 $__mark->execute([$_SESSION['user'] ?? '']);
             } catch (\Throwable $e) {}
-            $tkQ = \Faoxima\Admin\Web\Support\SearchFilter::fx_search_current();
+            $tkQ = is_string($_GET['q'] ?? null) ? \Faoxima\Admin\Web\Support\SearchFilter::fx_search_current() : '';
             $tkWhereSql = '1=1';
             $tkParams = [];
             if (($ownerRef = \Faoxima\Services\Subscriptions\ServiceSearch::ownerReference($tkQ)) !== null) {
@@ -153,10 +153,11 @@ final class TicketCreationAndListing
                 $tkWhereSql .= ' AND Tracking IN (SELECT Tracking FROM (SELECT Tracking, MAX(time) tk_last FROM support_message GROUP BY Tracking) tkl WHERE 1=1' . $tkDateSql . ')';
             }
             $tkStatusOptions = [
-                'unanswered' => 'پاسخ‌نداده',
+                'unanswered' => 'در انتظار پاسخ',
                 'answered'   => 'پاسخ‌داده',
-                'open'       => 'باز',
+                'open'       => 'در جریان',
                 'close'      => 'بسته',
+                'all'        => 'همهٔ تیکت‌ها',
             ];
             $tkStatusSql = [
                 'unanswered' => TicketsRequestHelpers::UNANSWERED,
@@ -164,16 +165,18 @@ final class TicketCreationAndListing
                 'open'       => "NOT IN ('close','Unseen','Customerresponse','Answered')",
                 'close'      => "= 'close'",
             ];
-            $tkStatus = \Faoxima\Admin\Web\Support\StatusFilter::fx_status_filter_current();
-            if ($tkStatus === '') $tkStatus = 'unanswered';
-            $tkStatusActive = $tkStatus !== '' && isset($tkStatusOptions[$tkStatus]);
+            $tkStatus = is_string($_GET['status'] ?? null) ? \Faoxima\Admin\Web\Support\StatusFilter::fx_status_filter_current() : '';
+            if (!isset($tkStatusOptions[$tkStatus])) {
+                $tkStatus = 'unanswered';
+            }
+            $tkStatusActive = isset($tkStatusSql[$tkStatus]);
             if ($tkStatusActive) {
                 $tkWhereSql .= ' AND Tracking IN (SELECT Tracking FROM support_message WHERE id IN (' . TicketsRequestHelpers::LATEST . ') AND status ' . $tkStatusSql[$tkStatus] . ')';
             }
 
             $tkFilterActive = $tkQ !== '' || $tkDf['active'] || $tkStatusActive;
             $tkDateKeep = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_date_params('', $tkDf['active']);
-            $tkFilterParams = array_merge(['q' => $tkQ !== '' ? $tkQ : null, 'status' => $tkStatusActive ? $tkStatus : null], $tkDateKeep);
+            $tkFilterParams = array_merge(['q' => $tkQ !== '' ? $tkQ : null, 'status' => $tkStatus], $tkDateKeep);
             $tkFilterCriteria = \Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_criteria($tkStatusActive ? $tkStatusOptions[$tkStatus] : '', $tkDf, $tkQ);
             if (\Faoxima\Admin\Web\Support\BulkDelete::fx_filter_delete_requested()) {
                 \Faoxima\Admin\Web\Support\Csrf::fx_admin_require_access($pdo, ['administrator'], $GLOBALS['adminnumber'] ?? null);

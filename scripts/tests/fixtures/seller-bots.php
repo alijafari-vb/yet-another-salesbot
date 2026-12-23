@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+$root = dirname(__DIR__, 3);
+if (PHP_SAPI === 'cli') {
+    require $root . '/src/bootstrap.php';
+    $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable fixture database'),
+        getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));
+    if ($argv[1] === 'setup') {
+        $db->exec(\Faoxima\Orders\Checkout\CheckoutDrafts::tableDdl());
+        foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sql) {
+            $db->exec($sql);
+        }
+        $limit = getenv('YASB_TEST_GATEWAY_CREDIT') ? 1000000 : 250000;
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 21, $limit, false);
+        \Faoxima\Orders\Checkout\SellerCredit::configure($db, 22, $limit, false);
+        foreach (\Faoxima\Payments\Receipts\Settings::ddl() as $sql) {
+            $db->exec($sql);
+        }
+        $db->exec('CREATE TABLE PaySetting (NamePay VARCHAR(100) PRIMARY KEY, ValuePay TEXT NOT NULL)');
+        \Faoxima\Payments\Receipts\Settings::settingSet($db, 'sbv_api_key', getenv('YASB_LEGACY_FORAPP_KEY'));
+        $db->exec(\Faoxima\Telegram\Runtime\SellerBot::schema());
+        exit;
+    }
+    if ($argv[1] === 'identity-fixture') {
+        $db->exec('CREATE TABLE user (id VARCHAR(32) PRIMARY KEY, Balance BIGINT UNSIGNED NOT NULL)');
+        $db->exec("INSERT INTO user (id, Balance) VALUES ('710000010002', 321000), ('710000010003', 7000)");
+        exit;
+    }
+    if ($argv[1] === 'expire-identity') {
+        $db->exec('UPDATE checkout_identity_request SET expires_at = 1');
+        exit;
+    }
+    if ($argv[1] === 'financial-snapshot') {
+        $queries = [
+            'wallet' => 'SELECT id, Balance FROM user ORDER BY id',
+            'quotes' => 'SELECT * FROM checkout_draft ORDER BY id',
+            'invoice' => 'SELECT HEX(id), draft_id, issued_at FROM checkout_seller_invoice ORDER BY id',
+            'payment' => 'SELECT tenant_id, payment_id, HEX(invoice_id), amount_toman FROM checkout_seller_payment ORDER BY tenant_id, payment_id',
+            'delivery' => 'SELECT HEX(invoice_id), state FROM checkout_seller_delivery ORDER BY invoice_id',
+            'credit' => 'SELECT * FROM checkout_seller_credit ORDER BY tenant_id',
+            'hold' => 'SELECT tenant_id, HEX(invoice_id), amount_toman, state FROM checkout_seller_credit_hold ORDER BY tenant_id, invoice_id',
+        ];
+        $snapshot = [];
+        foreach ($queries as $name => $query) {
+            $snapshot[$name] = $db->query($query)->fetchAll(PDO::FETCH_ASSOC);
+        }
+        echo json_encode($snapshot, JSON_THROW_ON_ERROR);
+        exit;
+    }
+    if ($argv[1] === 'fault-on') {
+        $db->exec("CREATE TRIGGER reject_forapp_checkout BEFORE UPDATE ON checkout_seller_delivery
+            FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture payment error'");
+        exit;
+    }
+    if ($argv[1] === 'fault-off') {
+        $db->exec('DROP TRIGGER reject_forapp_checkout');
+        exit;
+    }
+    if ($argv[1] === 'expire') {
+        $db->prepare('UPDATE checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
+            SET d.expires_at = ? WHERE i.id = UNHEX(?)')->execute([time() - 1, $argv[2]]);
+        exit;
+    }
+    if ($argv[1] === 'panels') {
+        $db->exec('CREATE TABLE marzban_panel (id INT AUTO_INCREMENT PRIMARY KEY, code_panel VARCHAR(64),
+            type VARCHAR(20), status VARCHAR(16), url_panel VARCHAR(2000), username_panel VARCHAR(200), password_panel VARCHAR(200),
+            version_panel VARCHAR(60), conecton VARCHAR(100), proxies TEXT, inbounds TEXT, api_key VARCHAR(200))');
+        $insert = $db->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
+            version_panel,conecton,api_key) VALUES (?,'rebecca','active',?,?,'0','offconecton',?)");
+        foreach (['alpha', 'beta'] as $name) {
+            $insert->execute([$name, $argv[2], $name, 'fixture-' . $name]);
+        }
+        exit;
+    }
+    $snapshot = $db->query('SELECT d.tenant_id, d.customer_id, d.request_reference, d.operation_key, d.final_price,
+        f.state, LOWER(HEX(i.id)) AS invoiceId
+        FROM checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id = d.id
+        JOIN checkout_seller_delivery f ON i.id = f.invoice_id ORDER BY d.tenant_id')->fetchAll(PDO::FETCH_ASSOC);
+    $forapp = $db->query("SELECT p.tenant_id, s.checkout_account, s.amount_rial, p.amount_toman, LOWER(HEX(p.invoice_id)) AS invoiceId
+        FROM checkout_seller_payment p JOIN card_sms_deposit s ON p.payment_id = CONCAT('forapp:',s.id)
+        AND p.tenant_id = s.checkout_tenant_id WHERE s.state = 'checkout_paid' ORDER BY p.tenant_id")->fetchAll(PDO::FETCH_ASSOC);
+    echo json_encode(['invoices' => $snapshot,
+        'forapp' => $forapp,
+        'payments' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_payment')->fetchColumn(),
+        'botUpdates' => (int) $db->query('SELECT COUNT(*) FROM seller_bot_updates')->fetchColumn()], JSON_THROW_ON_ERROR);
+    exit;
+}
+
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$_SERVER['HTTPS'] = 'on';
+putenv('FAOXIMA_SELLER_MINIAPP_URL=' . (getenv('YASB_TEST_LINK_ORIGIN') ?: 'https://seller-fixture.example.test') . '/app/seller.php');
+$lab = getenv('YASB_SELLER_FIXTURE_PATH');
+$login = $_SERVER['HTTP_X_FIXTURE_WEB_LOGIN'] ?? '';
+$fixtureKey = getenv('YASB_STOREFRONT_FIXTURE_KEY');
+if ($fixtureKey && hash_equals('alpha:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
+} elseif ($fixtureKey && hash_equals('alpha-other:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'another-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '21';
+} elseif ($fixtureKey && hash_equals('beta:' . $fixtureKey, $login)) {
+    $_SERVER['FAOXIMA_AUTHENTICATED_SUBJECT'] = 'fixture-browser-customer';
+    $_SERVER['FAOXIMA_AUTHENTICATED_SELLER'] = '22';
+}
+if (is_file($lab . '/channels.json')) {
+    putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . file_get_contents($lab . '/channels.json'));
+}
+if (is_file($lab . '/routes.json')) {
+    putenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES=' . file_get_contents($lab . '/routes.json'));
+}
+if (in_array($path, ['/api/seller-bot.php', '/api/checkout-draft.php', '/api/storefront.php', '/api/storefront-identity.php', '/api/checkout-gateway.php', '/payment/forapp.php'], true)) {
+    if (!is_dir($lab . '/api')) {
+        mkdir($lab . '/api', 0700);
+        mkdir($lab . '/payment', 0700);
+        symlink($root . '/src', $lab . '/src');
+        touch($lab . '/botapi.php');
+        touch($lab . '/function.php');
+    }
+    file_put_contents($lab . '/config.php', <<<'PHP'
+    <?php
+    $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));
+    $connect = null;
+    PHP);
+    $file = $root . $path;
+    if (!is_file($file)) {
+        http_response_code(404);
+        exit;
+    }
+    copy($file, $lab . $path);
+    if ($path === '/payment/forapp.php') {
+        chdir($lab);
+    }
+    require $lab . $path;
+    return true;
+}
+return false;

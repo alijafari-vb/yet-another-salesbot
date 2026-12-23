@@ -1,0 +1,101 @@
+{
+  "criterion": "R9-01",
+  "environment": "private_codex_cloud_synthetic",
+  "baseline": "131bf89eff3b46ab5a309f75b8859a204b28abc0",
+  "candidate": "c2c98c806a6c513b396971b68fab737dd7a258fb",
+  "php": "8.3.38",
+  "databases": {
+    "mariadb": "11.4.14-MariaDB-ubu2404",
+    "mysql": "8.0.46"
+  },
+  "control_and_upgrade_equal_on_both_engines": true,
+  "checkout": {
+    "purchase_toman": 89000,
+    "renewal_toman": 45000,
+    "payment_count": 4,
+    "retail_collected_toman": 268000,
+    "wholesale_outstanding_toman": 164000,
+    "wholesale_reserved_toman": 0,
+    "provider_creates": 2,
+    "provider_renewals": 2,
+    "retained_term_days": 30,
+    "checkout_events": {
+      "quotes": 4,
+      "invoices": 4,
+      "verifiedPayments": 4,
+      "deliveries": 4
+    }
+  },
+  "manual_receipts": {
+    "snapshot": {
+      "paused": true,
+      "order_booked": 780000,
+      "order_revision": 3,
+      "collected": 300000,
+      "order_outstanding": 480000,
+      "person_outstanding": 535000
+    },
+    "audit": {
+      "unit": "whole_toman",
+      "pages": 3,
+      "checked": 3,
+      "eligible": 1,
+      "managed": 1,
+      "managed_verified": 1,
+      "blocked_total": 1,
+      "blocked_reasons": {
+        "legacy_settlement_without_receipt": 1
+      },
+      "managed_totals": {
+        "booked": "780000",
+        "collected": "300000",
+        "outstanding": "480000"
+      },
+      "eligible_totals": {
+        "booked": "55000",
+        "legacy_collected": "0",
+        "journal_collected": "0",
+        "outstanding": "55000"
+      }
+    },
+    "paused_write_rejected": true,
+    "stale_form_rejected": true,
+    "replay_effects": 1,
+    "after": {
+      "paused": false,
+      "order_booked": 780000,
+      "order_revision": 4,
+      "collected": 340000,
+      "order_outstanding": 440000,
+      "person_outstanding": 495000
+    }
+  },
+  "seller_finance": {
+    "alpha": {
+      "capturedToman": 1600,
+      "settledToman": 1600,
+      "refundedWholesaleToman": 800,
+      "prepaidToman": 800,
+      "outstandingToman": 0,
+      "reservedToman": 0,
+      "availableToman": 6000,
+      "suspended": true,
+      "reconciled": true,
+      "refundedRetailToman": 1250,
+      "receiptReplay": "replayed"
+    },
+    "beta": {
+      "capturedToman": 1100,
+      "settledToman": 0,
+      "refundedWholesaleToman": 1100,
+      "prepaidToman": 0,
+      "outstandingToman": 0,
+      "reservedToman": 0,
+      "availableToman": 6000,
+      "suspended": false,
+      "reconciled": true,
+      "refundedRetailToman": 2500,
+      "receiptReplay": "replayed"
+    }
+  }
+}

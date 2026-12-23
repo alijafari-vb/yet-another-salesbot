@@ -95,6 +95,8 @@ final class Settings
                 attempt INT UNSIGNED NULL,
                 received_at_raw VARCHAR(64) NULL,
                 received_at_ms BIGINT UNSIGNED NULL,
+                checkout_account VARBINARY(64) NULL,
+                checkout_tenant_id BIGINT UNSIGNED NULL,
                 stored_at INT UNSIGNED NOT NULL,
                 state VARCHAR(20) NOT NULL,
                 id_order VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
