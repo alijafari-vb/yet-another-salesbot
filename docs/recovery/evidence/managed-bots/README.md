@@ -24,6 +24,14 @@ php scripts/checkout-managed-bot.php prepare-staging "$YASB_PRIVATE_STAGING_DIR/
 
 محل خروجی متعلق به کاربر اجرا، بیرون از مسیر سرو وب و با مجوز `0700` باشد. فرمان از مدیر تنظیم‌شدهٔ `primary` توکن همان بات رزروشده را می‌گیرد و شناسه، نام کاربری و نبود وب‌هوک موجود را از Telegram بازخوانی می‌کند. خروجی تازه و `0600` است و فقط وصلهٔ کانال `seller` را در `coreChannel` و `workerChannel` دارد. هنگام واردکردن به تنظیمات محرمانهٔ همان staging، کلید `seller` در هر طرف مدنظر است. تنظیمات بات اصلی و سایر کانال‌ها حفظ می‌شوند.
 
+برای ساخت تنظیم Worker از همان خروجی، گزینهٔ `--managed-seller` را به سازندهٔ تنظیم اختصاصی staging بدهید. سازنده هویت رزرو، توکن و کلید دریافت را با وصلهٔ هسته تطبیق می‌دهد و حضور همان مالک را در `STAGING_TESTER_IDS` لازم می‌داند. تنظیم بات اصلی و peer از ورودی امن فعلی گرفته می‌شود.
+
+```sh
+python3 gateway/operator/prepare_staging_worker.py \
+  --managed-seller "$YASB_PRIVATE_STAGING_DIR/managed-seller.json" \
+  --output "$YASB_PRIVATE_STAGING_DIR/worker.json"
+```
+
 قبل از فعال‌سازی، رزرو، هر دو تنظیم محرمانه، نسخهٔ Worker و مسیر broker را تطبیق دهید. آماده‌سازی، ثبت وب‌هوک یا انتشار انجام نمی‌دهد. برای باتی که broker از polling آن استفاده می‌کند، مسیر دریافت فعلی را نگه دارید. راه‌اندازی مستقیم وب‌هوک روی بات مستقل به بازخوانی ورودی، callback و بازشدن مینی‌اپ با همان مالک نیاز دارد. تست `scripts/tests/managed-bot-provisioning.php` حالت‌های رد را پوشش می‌دهد و اجرای چهار ورودی از خروجی همین فرمان تا Worker و مینی‌اپ را روی سرویس آزمایشی بازخوانی می‌کند.
 
 با متغیرهای دیتابیس تست FAOXIMA_TEST_DSN و FAOXIMA_TEST_DB_USER و در صورت نیاز FAOXIMA_TEST_DB_PASSWORD در محیط ایزوله اجرا کنید.

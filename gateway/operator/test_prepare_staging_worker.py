@@ -67,6 +67,59 @@ class TestStagingBuilder(unittest.TestCase):
             self.assertEqual(json.loads(output.read_text()), config)
             with self.assertRaises(FileExistsError):
                 write_config(output, config)
+
+    def test_managed_seller_import_keeps_both_runtimes_in_sync(self):
+        channels = fixture()
+        seller = channels["seller"]
+        seller["storeUrl"] += "?channel=seller"
+        bundle = {
+            "reservation": {"channel": "seller", "owner_id": 42, "bot_id": 202, "tenant_id": 22,
+                            "username": "FixtureSellerBot"},
+            "coreChannel": {"seller": {"registrationOwner": 42, "sellerId": 22, "agentSetup": True,
+                                       "identityApp": "FixtureSellerBot", "botToken": seller["botToken"],
+                                       "webhookSecret": seller["webhookSecret"]}},
+            "workerChannel": {"seller": seller},
+        }
+        primary = channels["primary"]
+        answers = ["fixture", "c"*64, "https://fixture.invalid/api/checkout-gateway.php", "d"*64,
+                   primary["botToken"], primary["webhookSecret"], primary["storeUrl"]]
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "managed.json"
+            output = Path(d) / "worker.json"
+            write_config(source, bundle)
+            argv = ["prepare_staging_worker.py", "--managed-seller", str(source), "--output", str(output)]
+            report = StringIO()
+            with patch("sys.argv", argv), redirect_stdout(report):
+                with patch("getpass.getpass", side_effect=answers + ["[43]"]):
+                    self.assertEqual(main(), 1)
+                self.assertFalse(output.exists())
+                with patch("getpass.getpass", side_effect=answers + ["[42, 43]"]) as prompts:
+                    self.assertEqual(main(), 0)
+                    self.assertEqual(prompts.call_count, len(answers) + 1)
+                self.assertEqual(json.loads(json.loads(output.read_text())["GATEWAY_CHANNELS"]), channels)
+                self.assertNotIn(seller["botToken"], report.getvalue())
+                self.assertNotIn(seller["webhookSecret"], report.getvalue())
+                output.unlink()
+
+                bundle["coreChannel"]["seller"]["webhookSecret"] = "e"*64
+                source.write_text(json.dumps(bundle))
+                with patch("getpass.getpass") as prompts:
+                    self.assertEqual(main(), 1)
+                    prompts.assert_not_called()
+                bundle["coreChannel"]["seller"]["webhookSecret"] = seller["webhookSecret"]
+                source.write_text(json.dumps(bundle))
+                source.chmod(0o644)
+                with patch("getpass.getpass") as prompts:
+                    self.assertEqual(main(), 1)
+                    prompts.assert_not_called()
+                source.unlink()
+                write_config(Path(d) / "elsewhere.json", bundle)
+                source.symlink_to(Path(d) / "elsewhere.json")
+                with patch("getpass.getpass") as prompts:
+                    self.assertEqual(main(), 1)
+                    prompts.assert_not_called()
+                self.assertFalse(output.exists())
+
     def test_reject_wrong_endpoint(self):
         with self.assertRaises(ValueError):
             self.build(url="https://fixture.invalid/other")

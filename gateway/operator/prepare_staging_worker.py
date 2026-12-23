@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Owner-input-only configuration builder for the dedicated staging Worker."""
+"""Build the dedicated staging Worker configuration from approved staging inputs."""
 import argparse
 import getpass
 import json
 import os
 import re
 import secrets
+import stat
 import warnings
 from urllib.parse import urlsplit
 
@@ -69,6 +70,32 @@ def new_staging_peer():
     }
 
 
+def read_managed_seller(path):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    with os.fdopen(fd, encoding="utf-8") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("Invalid managed seller artifact permissions")
+        bundle = json.load(file)
+    reservation = bundle["reservation"]
+    core = bundle["coreChannel"]
+    worker = bundle["workerChannel"]
+    if set(core) != {"seller"} or set(worker) != {"seller"} or reservation["channel"] != "seller":
+        raise ValueError("Invalid managed seller channel")
+    core, worker = core["seller"], worker["seller"]
+    owner, bot, tenant = (reservation[field] for field in ("owner_id", "bot_id", "tenant_id"))
+    token = worker["botToken"]
+    if (any(type(value) is not int or value < 1 for value in (owner, bot, tenant))
+            or core["registrationOwner"] != owner or core["sellerId"] != tenant or core["agentSetup"] is not True
+            or core["identityApp"] != reservation["username"] or core["botToken"] != token
+            or not isinstance(token, str) or not token.startswith(f"{bot}:")
+            or core["webhookSecret"] != worker["webhookSecret"]
+            or urlsplit(worker["storeUrl"]).query != "channel=seller"):
+        raise ValueError("Managed seller core and Worker settings disagree")
+    return worker, owner
+
+
 def write_config(path, config):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -82,6 +109,7 @@ def main():
     parser.add_argument("--output", required=True, help="New private file; never overwritten")
     parser.add_argument("--new-peer", action="store_true", help="Generate a fresh staging peer, not an existing credential")
     parser.add_argument("--core-peer-output", help="New private core peer fragment; required with --new-peer")
+    parser.add_argument("--managed-seller", help="Private artifact from checkout-managed-bot.php prepare-staging")
     args = parser.parse_args()
     if args.new_peer != bool(args.core_peer_output):
         parser.error("--new-peer and --core-peer-output must be used together")
@@ -89,8 +117,8 @@ def main():
         parser.error("Output paths must differ")
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
-        # All values are supplied by the owner from an approved staging source.
-        # This utility never reads the existing runtime, environment, or bot config.
+        # Sources are supplied explicitly. Never read the current runtime configuration.
+        managed = read_managed_seller(args.managed_seller) if args.managed_seller else None
         if args.new_peer:
             if os.path.lexists(args.output) or os.path.lexists(args.core_peer_output):
                 raise FileExistsError()
@@ -102,6 +130,9 @@ def main():
         ingress_password = getpass.getpass("Staging core ingress password: ")
         channels = {}
         for role in ROLES:
+            if role == "seller" and managed is not None:
+                channels[role] = managed[0]
+                continue
             channels[role] = {
                 "botToken": getpass.getpass(role + " test bot token: "),
                 "webhookSecret": getpass.getpass(role + " staging webhook secret: "),
@@ -109,6 +140,8 @@ def main():
             }
         ids = json.loads(getpass.getpass("Approved tester IDs (JSON integer array): "))
         config = build_config(peer, key, core, channels, ids, ingress_password=ingress_password)
+        if managed is not None and managed[1] not in ids:
+            raise ValueError("Managed seller owner must be authorized in the staging Worker")
         if args.new_peer:
             write_config(args.core_peer_output, core_peer)
         try:
