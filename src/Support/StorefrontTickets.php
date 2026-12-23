@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Faoxima\Support;
 
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Orders\Checkout\SellerMembership;
 use PDO;
 
 final class StorefrontTickets
 {
     /** A null customer denotes a support operator authenticated for this seller. */
-    public function __construct(private PDO $pdo, private int $seller, private ?string $customer)
+    public function __construct(private PDO $pdo, private int $seller, private ?string $customer, private ?string $linked = null,
+        private ?string $operator = null)
     {
     }
 
@@ -43,29 +45,37 @@ final class StorefrontTickets
         ];
     }
 
-    public function listing(string $after): array
+    public function listing(string $after, int $size = 50): array
     {
+        if ($size < 1 || $size > 50) throw new \InvalidArgumentException('Invalid ticket page size');
         [$scope, $params] = $this->scope();
         $rows = $this->query("SELECT id, subject, closed FROM storefront_ticket
-            WHERE $scope AND id > ? ORDER BY id LIMIT 51", [...$params, $after])->fetchAll(PDO::FETCH_ASSOC);
-        $items = array_slice($rows, 0, 50);
-        return ['items' => array_map(self::view(...), $items), 'next' => count($rows) > 50 ? $items[49]['id'] : null];
+            WHERE $scope AND id > ? ORDER BY id LIMIT " . ($size + 1), [...$params, $after])->fetchAll(PDO::FETCH_ASSOC);
+        $items = array_slice($rows, 0, $size);
+        return ['items' => array_map(self::view(...), $items), 'next' => count($rows) > $size ? $items[$size - 1]['id'] : null];
     }
 
-    public function thread(string $id, string $after): ?array
+    public function thread(string $id, string $after, bool $newestFirst = false): ?array
     {
         $ticket = $this->ticket($id);
         if ($ticket === null) {
             return null;
         }
-        $rows = $this->query('SELECT position, id, author, body, attachment_type FROM storefront_ticket_message
-            WHERE tenant_id = ? AND ticket_id = ? AND position > ? ORDER BY position LIMIT 51',
-            [$this->seller, $id, $after])->fetchAll(PDO::FETCH_ASSOC);
-        $items = array_slice($rows, 0, 50);
+        $params = [$this->seller, $id];
+        $cursor = '';
+        if ($after !== '0') {
+            $cursor = $newestFirst ? ' AND position < ?' : ' AND position > ?';
+            $params[] = $after;
+        }
+        $order = $newestFirst ? 'DESC LIMIT 2' : 'ASC LIMIT 51';
+        $size = $newestFirst ? 1 : 50;
+        $rows = $this->query("SELECT position, id, author, body, attachment_type FROM storefront_ticket_message
+            WHERE tenant_id = ? AND ticket_id = ? $cursor ORDER BY position $order", $params)->fetchAll(PDO::FETCH_ASSOC);
+        $items = array_slice($rows, 0, $size);
         return self::view($ticket) + ['messages' => array_map(static fn (array $row): array => [
             'id' => $row['id'], 'author' => $row['author'], 'body' => $row['body'],
             'attachmentType' => $row['attachment_type'],
-        ], $items), 'next' => count($rows) > 50 ? (string) $items[49]['position'] : null];
+        ], $items), 'next' => count($rows) > $size ? (string) $items[$size - 1]['position'] : null];
     }
 
     public function attachment(string $id, string $messageId): ?array
@@ -94,12 +104,21 @@ final class StorefrontTickets
         });
     }
 
+    // A handoff can commit between authenticating the request and writing a reply.
+    private function canWrite(): bool
+    {
+        if ($this->customer !== null) return true;
+        $role = SellerMembership::tenant($this->pdo, $this->seller, true)['support'] ?? 'seller';
+        return $role === ($this->operator ?? 'seller');
+    }
+
     public function reply(string $id, string $messageId, string $body, ?array $attachment): string
     {
         if ($id === $messageId) {
             return 'conflict';
         }
         return Store::tx($this->pdo, function () use ($id, $messageId, $body, $attachment): string {
+            if (!$this->canWrite()) return 'missing';
             $ticket = $this->ticket($id, true);
             return $ticket === null ? 'missing' : $this->record($id, $messageId, $body, $attachment, (bool) $ticket['closed']);
         });
@@ -109,7 +128,7 @@ final class StorefrontTickets
     {
         [$scope, $params] = $this->scope();
         return Store::tx($this->pdo, function () use ($id, $scope, $params): string {
-            if ($this->ticket($id, true) === null) {
+            if (!$this->canWrite() || $this->ticket($id, true) === null) {
                 return 'missing';
             }
             $this->query("UPDATE storefront_ticket SET closed = 1 WHERE $scope AND id = ?", [...$params, $id]);
@@ -148,7 +167,7 @@ final class StorefrontTickets
     private function scope(string $prefix = ''): array
     {
         return $this->customer === null ? ["{$prefix}tenant_id = ?", [$this->seller]]
-            : ["{$prefix}tenant_id = ? AND {$prefix}customer_id = ?", [$this->seller, $this->customer]];
+            : ["{$prefix}tenant_id = ? AND {$prefix}customer_id IN (?, ?)", [$this->seller, $this->customer, $this->linked ?? $this->customer]];
     }
 
     private function query(string $sql, array $params): \PDOStatement

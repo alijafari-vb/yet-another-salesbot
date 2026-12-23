@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Faoxima\Api\Endpoints;
 
 use DomainException;
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\CustomerIdentityLink;
 use Faoxima\Api\Runtime\Response;
 use Faoxima\Api\Runtime\StorefrontSession;
+use Faoxima\Api\Runtime\StorefrontAccounts;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\StorefrontIdentityLink;
 use InvalidArgumentException;
@@ -37,6 +39,10 @@ final class StorefrontIdentity
             if (!isset($channel['identityApp'])) {
                 Response::notFound();
             }
+            if (isset($channel['registrationOwner'])
+                && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $name, $channel)) {
+                Response::notFound();
+            }
             $raw = file_get_contents('php://input', false, null, 0, 8193);
             if ($raw === false || strlen($raw) > 8192) {
                 Response::fail(413, 'Invalid request size');
@@ -44,6 +50,9 @@ final class StorefrontIdentity
             $input = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
             $action = $input['action'] ?? null;
             $telegram = in_array($action, ['review', 'confirm', 'telegram-status', 'telegram-disconnect'], true);
+            if (!$telegram && !StorefrontDomain::allows($name, $channel['sellerId'])) {
+                Response::notFound();
+            }
             $issuer = getenv('FAOXIMA_STOREFRONT_WEB_ISSUER', true);
             $origin = $telegram ? self::miniAppOrigin() : getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true);
             if (!$origin || !preg_match('~\Ahttps://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\z~', $origin)
@@ -53,11 +62,29 @@ final class StorefrontIdentity
             if ($telegram) {
                 Response::ok(self::telegramAction(new StorefrontIdentityLink($connect(), $channel['sellerId'], $name, $channel['botToken']), $input, $channel['botToken']));
             }
+            if (is_array($input) && array_key_exists('initData', $input)) {
+                Response::forbidden();
+            }
             if (!$issuer) {
                 Response::notFound();
             }
-            $result = StorefrontSession::withLinkSession($origin, $issuer, $name, $channel['sellerId'],
+            $result = StorefrontSession::withLinkSession($connect, $origin, $issuer, $name, $channel['sellerId'],
                 static function (string $web, string $browser) use ($connect, $channel, $name, $action, $input): array {
+                    if ($action === 'begin' && !isset($_SESSION['account']) && ($_SESSION['legacyUntil'] ?? 0) <= time()) {
+                        Response::forbidden();
+                    }
+                    $direct = $action === 'begin' && ($input['direct'] ?? null) === true;
+                    if (($direct || $action === 'complete' || $action === 'resume')
+                        && !hash_equals(hash('sha256', 'storefront-view:' . session_id()), $_SERVER['HTTP_X_STORE_VIEW'] ?? '')) {
+                        Response::forbidden();
+                    }
+                    if ($action === 'begin' && isset($_SESSION['account'])) {
+                        if (!$direct || array_key_exists('password', $input)) {
+                            StorefrontAccounts::reauthenticate($connect(), $_SESSION['account'], $channel['sellerId'], $input['password'] ?? null);
+                        } elseif (($_SESSION['authenticatedAt'] ?? 0) <= time() - 300) {
+                            Response::fail(428, 'Recent authentication required');
+                        }
+                    }
                     $link = new StorefrontIdentityLink($connect(), $channel['sellerId'], $name, $channel['botToken']);
                     return self::browserAction($link, $web, $browser, $action, $input, $channel['identityApp']);
                 });
@@ -128,28 +155,95 @@ final class StorefrontIdentity
     private static function browserAction(StorefrontIdentityLink $link, string $web, string $browser, mixed $action, array $input, string $app): array
     {
         switch ($action) {
+            case 'later':
+            case 'dismiss':
+            case 'reminder':
+                return ['state' => $link->reminder($web, $action)];
             case 'status':
                 $telegram = $link->linkedCustomer($web);
-                return $telegram === null ? ['state' => 'unlinked'] : ['state' => 'linked', 'telegramId' => $telegram];
+                return $telegram === null ? ['state' => 'unlinked'] : ['state' => 'linked', 'telegramId' => $telegram, 'authEnabled' => $link->allowsLogin($web)];
             case 'begin':
-                $id = $input['telegramId'] ?? null;
-                if (!is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id) || (int) $id > 9007199254740991) {
+                unset($_SESSION['linkPreview'], $_SESSION['directLink']);
+                $id = $input['telegramId'] ?? '';
+                if ($id !== '' && (!is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id) || (int) $id > 9007199254740991)) {
                     throw new InvalidArgumentException('A Telegram account ID is required');
                 }
-                $challenge = $link->begin($web, $browser, $id);
-                return ['challenge' => $challenge, 'matchCode' => CustomerIdentityLink::matchCode($challenge),
-                    'telegramUrl' => 'https://t.me/' . $app . '?startapp=' . StorefrontIdentityLink::PREFIX . $challenge];
+                $consent = ($input['direct'] ?? null) === true && ($input['authConsent'] ?? null) === true && isset($_SESSION['account']);
+                $challenge = $link->begin($web, $browser, $id ?: '0', $consent);
+                $request = ['challenge' => $challenge, 'matchCode' => CustomerIdentityLink::matchCode($challenge),
+                    'telegramUrl' => self::telegramUrl($app, $challenge)];
+                // Consent originates in this authenticated browser, never in the deep link.
+                if (($input['direct'] ?? null) === true) {
+                    $_SESSION['directLink'] = $request + ['until' => time() + 300,
+                        'authConsent' => $consent];
+                }
+                return $request;
+            case 'resume':
+                $profile = ['username' => $_SESSION['account']['username'] ?? null];
+                if ($link->linkedCustomer($web) !== null) {
+                    unset($_SESSION['directLink']);
+                    return $profile + ['state' => 'linked', 'authEnabled' => $link->allowsLogin($web)];
+                }
+                if (($_SESSION['directLink']['until'] ?? 0) <= time()) {
+                    unset($_SESSION['directLink']);
+                    return $profile + ['state' => 'unlinked'];
+                }
+                $saved = $_SESSION['directLink'];
+                $saved['telegramUrl'] = self::telegramUrl($app, $saved['challenge']);
+                return $profile + ['state' => 'pending'] + $saved;
+            case 'complete':
+                $challenge = self::challenge($input['challenge'] ?? null);
+                $saved = $_SESSION['directLink'] ?? null;
+                if (!$saved || $saved['until'] <= time() || !hash_equals($saved['challenge'], $challenge)) {
+                    throw new DomainException('No matching web consent');
+                }
+                try {
+                    $approved = $link->approved($web, $browser, $challenge);
+                } catch (DomainException $error) {
+                    unset($_SESSION['directLink']);
+                    throw $error;
+                }
+                if (!$approved) {
+                    return ['state' => 'pending'];
+                }
+                // Consume before writing. A changed history or ambiguous result needs a fresh action.
+                unset($_SESSION['directLink'], $_SESSION['linkPreview']);
+                $preview = $link->preview($web, $browser, $challenge);
+                $link->redeem($web, $browser, $challenge, $preview['digest'],
+                    !empty($saved['authConsent']) ? $_SESSION['account'] : null);
+                return ['state' => 'linked'];
+            case 'preview':
+                $preview = $link->preview($web, $browser, self::challenge($input['challenge'] ?? null));
+                $_SESSION['linkPreview'] = ['digest' => $preview['digest'], 'nonce' => bin2hex(random_bytes(16))];
+                $preview['digest'] = $_SESSION['linkPreview']['nonce'];
+                return $preview;
             case 'redeem':
-                return ['state' => 'linked', 'telegramId' => $link->redeem($web, $browser, self::challenge($input['challenge'] ?? null))];
+                $saved = $_SESSION['linkPreview'] ?? null;
+                unset($_SESSION['linkPreview']);
+                if (!is_array($saved) || ($input['digest'] ?? null) !== $saved['nonce'] || ($input['approved'] ?? null) !== true) {
+                    throw new DomainException('Review both histories first');
+                }
+                return ['state' => 'linked', 'telegramId' => $link->redeem($web, $browser,
+                    self::challenge($input['challenge'] ?? null), $saved['digest'])];
             case 'cancel':
+                if (isset($input['challenge']) && ($_SESSION['directLink']['challenge'] ?? null) !== $input['challenge']) {
+                    throw new DomainException('Request changed');
+                }
+                unset($_SESSION['directLink'], $_SESSION['linkPreview']);
                 $link->cancel($web, $browser);
                 return ['state' => 'unlinked'];
             case 'disconnect':
+                unset($_SESSION['directLink'], $_SESSION['linkPreview']);
                 $link->disconnect($web);
                 return ['state' => 'unlinked'];
             default:
                 throw new InvalidArgumentException('A link action is required');
         }
+    }
+
+    private static function telegramUrl(string $app, string $challenge): string
+    {
+        return 'https://t.me/' . explode('/', $app, 2)[0] . '?start=' . StorefrontIdentityLink::PREFIX . $challenge;
     }
 
     private static function challenge(mixed $value): string

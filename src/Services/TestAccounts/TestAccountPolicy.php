@@ -405,6 +405,7 @@ final class TestAccountPolicy
 
     public static function rx_test_feature_enabled()
     {
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows(null,'trial')) return false;
         $setting = self::rx_test_setting();
         return method_exists(\Faoxima\Telegram\Support\Transport::class, 'check_active_btn') && \Faoxima\Telegram\Support\Transport::check_active_btn($setting['keyboardmain'] ?? '', 'text_usertest');
     }

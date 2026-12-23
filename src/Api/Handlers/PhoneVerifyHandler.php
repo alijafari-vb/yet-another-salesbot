@@ -89,6 +89,7 @@ final class PhoneVerifyHandler
         }
 
         \Faoxima\Core\Database\Db::update('user', 'number', $phone, 'id', $userId);
+        \Faoxima\Orders\Checkout\PolicyEntry::contact(\Faoxima\Api\Runtime\Db::pdo(),(string)$userId);
         if (($setting['verifystart'] ?? '') === 'onverify') {
             \Faoxima\Core\Database\Db::update('user', 'verify', '1', 'id', $userId);
         }

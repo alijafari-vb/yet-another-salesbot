@@ -34,6 +34,9 @@ final class WalletExtensions
             if ($blockingOperation !== null) {
                 throw new RuntimeException($blockingOperation === $order['operation_id'] ? 'operation_already_recorded' : 'operation_pending');
             }
+            if ($type !== 'wallet_renewal' && !\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'extra')) {
+                throw new RuntimeException('extra_disabled');
+            }
             $charge = SellDiscounts::chargeServiceWallet(
                 $pdo, $order['discount_code'], $user, $price, $agent, $order['operation_id'],
                 useResellerPurchaseCredit: true

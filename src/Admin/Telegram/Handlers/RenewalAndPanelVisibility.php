@@ -106,10 +106,13 @@ final class RenewalAndPanelVisibility
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ امکان حذف ادمین اصلی وجود ندارد", null, 'HTML');
                 return;
             }
-            $stmt = $pdo->prepare("DELETE FROM admin WHERE TRIM(id_admin) = :id_admin");
-            $stmt->bindParam(':id_admin', $idadmin, PDO::PARAM_STR);
-            $stmt->execute();
-            if ($stmt->rowCount() === 0) {
+            $deleted = \Faoxima\Payments\Fulfillment\Store::tx($pdo, static function () use ($pdo, $idadmin): int {
+                $stmt = $pdo->prepare("DELETE FROM admin WHERE TRIM(id_admin) = :id_admin");
+                $stmt->execute(['id_admin' => $idadmin]);
+                \Faoxima\Orders\Checkout\ResellerCardPolicy::invalidate($pdo, (string)$idadmin);
+                return $stmt->rowCount();
+            });
+            if ($deleted === 0) {
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "⚠️ ادمینی با این شناسه یافت نشد.", null, 'HTML');
                 return;
             }

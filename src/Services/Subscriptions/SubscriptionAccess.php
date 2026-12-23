@@ -34,6 +34,9 @@ final class SubscriptionAccess
 
     public static function rotate(PDO $pdo, object $provider, array $invoice, array $panel): array
     {
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'rotate')) {
+            return ['status'=>'Unsuccessful','msg'=>'تعویض لینک برای این اشتراک در دسترس نیست.'];
+        }
         $id = (string) $invoice['id_invoice'];
         if (!SubscriptionInvoice::holdChange($pdo, $id) || SubscriptionInvoice::hasOpenTransfer($pdo, $id)) {
             return ['status' => 'Unsuccessful', 'msg' => 'عملیات دیگری روی این اشتراک در حال انجام است.'];

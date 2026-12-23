@@ -68,6 +68,9 @@ final class CryptoInvoiceInitHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::collection(\Faoxima\Api\Runtime\Db::pdo(),'digitaltron',$ck === null)) {
+            \Faoxima\Api\Runtime\Response::fail(409, 'این قابلیت در حال حاضر در دسترس نیست.');
+        }
         if ($amount <= 0) {
             \Faoxima\Api\Runtime\Response::badRequest('amount must be > 0');
         }

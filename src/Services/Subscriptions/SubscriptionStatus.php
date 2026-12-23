@@ -14,6 +14,9 @@ final class SubscriptionStatus
     public static function change(PDO $pdo, object $provider, array $invoice, string $desired, bool $asAdmin = false): array
     {
         $id = (string) $invoice['id_invoice'];
+        if (!$asAdmin && !\Faoxima\Orders\Checkout\PrimaryPolicy::allows($pdo,'pause')) {
+            return ['code'=>409,'message'=>'تغییر وضعیت این اشتراک در دسترس نیست.'];
+        }
         if (!in_array($desired, ['active', 'disabled'], true)) {
             return ['code' => 409, 'message' => 'وضعیت موردنظر معتبر نیست.'];
         }

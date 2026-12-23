@@ -1,3 +1,15 @@
+location /${URL_PATH}/s/ {
+    rewrite ^/${URL_PATH}/s/worker[.]js$ /${URL_PATH}/app/storefront-worker.php last;
+    rewrite "^/${URL_PATH}/s/([a-f0-9]{12}(?:[a-f0-9]{4})?)$" /${URL_PATH}/app/storefront.php?shop=$1? last;
+    return 404;
+}
+
+location /${URL_PATH}/shop/ {
+    rewrite ^/${URL_PATH}/shop/worker[.]js$ /${URL_PATH}/app/storefront-worker.php last;
+    rewrite "^/${URL_PATH}/shop/([a-z][a-z0-9-]{0,63})$" /${URL_PATH}/app/storefront.php?channel=$1? last;
+    return 404;
+}
+
 location ~* ^/${URL_PATH}/(?:\..*|.*/\..*) {
     deny all;
     return 404;

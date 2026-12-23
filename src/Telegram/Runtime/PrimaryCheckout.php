@@ -15,7 +15,10 @@ final class PrimaryCheckout
             return false;
         }
         $data = $update['callback_query']['data'] ?? null;
-        return ($update['message']['text'] ?? null) === '/shop'
+        return in_array($update['message']['text'] ?? null, ['/shop', '/services', '/storewallet'], true)
+            || str_starts_with((string) ($update['message']['text'] ?? ''), '/verifycard ')
+            || TicketConversation::action($update) !== null
+            || StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, $data) !== null
             || (is_string($data) && str_starts_with($data, 'ys:'));
     }
 
@@ -35,28 +38,67 @@ final class PrimaryCheckout
             return false;
         }
         $data = $callback['data'] ?? null;
-        if ($callback === null && ($message['text'] ?? null) === '/shop') {
-            $data = 'ys:c:0';
+        if ($callback === null) {
+            $data = match ($message['text'] ?? null) {
+                '/shop' => 'ys:c:0',
+                '/services' => 'ys:v:0',
+                '/storewallet' => 'ys:w:0',
+                default => null,
+            };
         }
+        $rotation = $callback === null
+            ? preg_match('/\A\/verifycard ([a-f0-9]{32})\z/', (string) ($message['text'] ?? ''), $match)
+            : preg_match('/\Ays:(cardyes|cardno):([a-f0-9]{32})\z/', (string) $data, $match);
         $action = CheckoutConversation::action($data);
-        if ($action === null) {
+        $challenge = StorefrontLinkPrompt::challenge($callback === null ? ($message['text'] ?? null) : null, $data);
+        $ticket = TicketConversation::action($update);
+        if (!$rotation && $ticket === null && $action === null && $challenge === null) {
             return false;
         }
         $updateId = $update['update_id'] ?? null;
         if (!is_int($updateId) || $updateId <= 0) {
             return false;
         }
-        $channel = CheckoutChannels::parse($config)[$name] ?? null;
-        if ($channel === null || !hash_equals($mainToken, $channel['botToken'])) {
+        $channels = CheckoutChannels::parse($config);
+        $channel = $channels[$name] ?? null;
+        if (!isset($channel['botToken']) || !hash_equals($mainToken, $channel['botToken'])) {
             return false;
         }
 
-        [$text, $buttons] = CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId);
+        if ($challenge !== null && !isset($channel['identityApp'])) {
+            return false;
+        }
+        $link = null;
+        $appUrl = getenv('FAOXIMA_SELLER_MINIAPP_URL', true);
+        if ($appUrl && isset($channel['brand'])) {
+            try {
+                $link = CheckoutConversation::miniAppLink($appUrl, $name);
+            } catch (\InvalidArgumentException) {
+                // A missing storefront must not interrupt a native purchase.
+            }
+        }
+        if ($rotation) {
+            try {
+                [$text, $markup] = \Faoxima\Orders\Checkout\TransferDestination::respond($pdo, $channels, $customer,
+                    $callback ? $match[1] : 'preview', $callback ? $match[2] : $match[1]);
+            } catch (\DomainException) {
+                $text = 'درخواست معتبر نیست یا پایان یافته است. وضعیت کارت را در فروشگاه بررسی کنید.';
+                $markup = null;
+            }
+        } elseif ($ticket !== null) {
+            [$text, $markup] = TicketConversation::respond($pdo, $name, $channel, $update, $ticket);
+        } else {
+            [$text, $buttons] = $challenge !== null
+                ? StorefrontLinkPrompt::respond($pdo, $name, $channel, $customer, $challenge, $callback !== null)
+                : CheckoutConversation::respond($pdo, $channel, (string) $customer, $action, $updateId, null, $link);
+            $markup = ['inline_keyboard' => $buttons];
+        }
         $sent = \telegram('sendMessage', [
             'chat_id' => $customer,
             'text' => $text,
             '_rx_no_network_retry' => true,
-            'reply_markup' => json_encode(['inline_keyboard' => $buttons], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            '_rx_already_transformed' => $ticket !== null,
+            ...($markup ? ['reply_markup' => json_encode($markup, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)] : []),
             'link_preview_options' => json_encode(['is_disabled' => true], JSON_THROW_ON_ERROR),
         ]);
         if (($sent['ok'] ?? false) !== true) {

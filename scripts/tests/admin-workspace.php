@@ -145,6 +145,17 @@ $pdo->exec("INSERT INTO PaySetting VALUES ('cartstatus', 'oncard'), ('cardnumber
     ('minbalancecart','25000'), ('maxbalancecart','80000'), ('minbalance','20000'), ('maxbalance','1000000'), ('sbv_status','off')");
 $pdo->exec("INSERT INTO PaySetting VALUES ('digistatus','offdigi'), ('minbalancedigitaltron','50000'), ('maxbalancedigitaltron','80000'),
     ('api_nowpayment',' NONE '), ('marchent_tronseller','legacy-fixture-key')");
+foreach (['expiry warning' => 'settings.php?section=schedule#setting-daywarn',
+    'موضوع خرید' => 'settings.php?section=topics#setting-buyreport',
+    'card transfer' => 'finance.php?section=cards#setting-Cartstatus',
+    'کف شارژ نماینده' => 'finance.php?section=limits#setting-minbalance-n',
+    'nowpayments api key' => 'finance.php?section=keys#setting-api_nowpayment'] as $term => $url) {
+    $items = PanelNavigation::search($admin, '101', $term, $pdo);
+    check(in_array($url, array_column($items, 'url'), true), 'Installed field missing: ' . $term);
+    check(!in_array($url, array_column(PanelNavigation::search($staff, '101', $term, $pdo), 'url'), true), 'Admin field exposed');
+}
+check(!in_array('settings.php?section=bot#setting-Bot_Status',
+    array_column(PanelNavigation::search($admin, '101', 'bot status', $pdo), 'url'), true), 'Absent setting listed');
 $pdo->exec("CREATE TABLE crypto_wallets (id INT AUTO_INCREMENT PRIMARY KEY, currency VARCHAR(20) UNIQUE,
     network VARCHAR(20), wallet_address VARCHAR(255) NOT NULL, label VARCHAR(255), enabled TINYINT NOT NULL,
     wallet_memo VARCHAR(255), verification_mode ENUM('automated','manual'), min_irt BIGINT DEFAULT 20000,

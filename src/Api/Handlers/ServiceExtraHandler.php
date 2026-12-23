@@ -83,6 +83,9 @@ final class ServiceExtraHandler extends \Faoxima\Api\Handlers\BaseHandler
 
     private function handleConfirm(): void
     {
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows(null,'extra')) {
+            \Faoxima\Api\Runtime\Response::fail(409, 'این قابلیت در حال حاضر در دسترس نیست.');
+        }
         [$invoice, $panel, $kind, $pricePerUnit, $bounds, $fxKind] = $this->resolveContext();
 
         $amount = $this->amount(true);

@@ -593,6 +593,7 @@ final class ServiceSearch
             ? (int) $info['data_limit'] : null;
         $used = is_numeric($info['used_traffic'] ?? null) ? max(0, (int) $info['used_traffic']) : null;
         return [
+            'used_bytes' => isset($info['used_traffic']) && is_numeric($info['used_traffic']) && $info['used_traffic'] >= 0 ? $used : null,
             'expires_at' => $expires,
             'days_remaining' => $expired ? 0 : ($expires === null ? null : ($expires === 0 ? -1 : (int) ceil(max(0, $expires - $now) / 86400))),
             'remaining_bytes' => $depleted ? 0 : ($limit === 0 ? -1 : ($limit > 0 && $used !== null ? max(0, $limit - $used) : null)),
@@ -686,6 +687,7 @@ final class ServiceSearch
                 foreach (Rebecca::rebeccaListUsers($panel, usernames: $usernames) as $user) {
                     $account = ['panel_user_id' => self::numericId($user['id'] ?? null)];
                     if ($includeUsage) {
+                        $account['panel_observed_at'] = time();
                         $account['panel_usage'] = array_intersect_key($user, array_flip(['expire', 'data_limit', 'used_traffic', 'status']));
                     }
                     $accounts[$panel][(string) ($user['username'] ?? '')] = $account;

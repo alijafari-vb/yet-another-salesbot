@@ -395,6 +395,9 @@ final class Checkout
                     $ck['status'] = 'expired';
                     return ['ok' => false, 'code' => 'expired', 'checkout' => $ck];
                 }
+                if ($choice === 'use' && !PrimaryPolicy::allows($pdo,'wallet','spend')) {
+                    return ['ok'=>false,'code'=>'wallet_disabled','checkout'=>$ck];
+                }
                 if ($choice === 'none') {
                     if (($expectedWallet !== null && $expectedWallet !== 0) || ($expectedExternal !== null && $expectedExternal !== $final)) {
                         return ['ok' => false, 'code' => 'refresh_required', 'checkout' => $ck, 'preview' => self::preview($runtimePdo, $ck)];

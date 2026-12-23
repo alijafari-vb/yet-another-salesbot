@@ -112,3 +112,5 @@ $record->execute(['pay-10', 10, 'getconfigafterpay', 'completed', 'invalid snaps
 $record->execute(['pay-11', 11, 'getconfigafterpay', 'completed', $completed]);
 check(PaymentRequest::purchaseLinks($pdo, $page) === [2 => 'demo-order-a'], 'Only exact, completed purchases for the matching owner and current page link to an order');
 echo "Admin financial decisions, archive, wallet directory, settings conflicts, freshness and verified orders passed.\n";
+
+require __DIR__ . '/fixtures/main-agent-enrollment.php';

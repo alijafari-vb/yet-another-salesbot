@@ -135,7 +135,7 @@ final class PanelNavigation
         return array_replace(array_intersect_key(array_flip($links), $items), $items);
     }
 
-    public static function search(array $admin, int|string|null $owner, string $query): array
+    public static function search(array $admin, int|string|null $owner, string $query, ?\PDO $db = null): array
     {
         $query = self::searchText($query);
         if ($query === '') {
@@ -143,15 +143,22 @@ final class PanelNavigation
         }
         $tokens = array_unique(explode(' ', $query));
         $matches = [];
+        $stores = [];
         foreach (self::areas($admin, $owner) as $key => [$group, , $sections]) {
             $items = array_merge(...array_values($sections));
             if ($key === 'settings' && PanelAccess::allows($admin, 'settings.php', 'GET', $owner)) {
                 $items[] = ['settings.php?section=schedule#cleanup-settings', 'مهلت حذف خودکار اشتراک', 'clock',
                     'پاک‌سازی، پاک سازی پس از انقضا یا اتمام حجم'];
             }
-            foreach ($items as [$url, $title, , $description]) {
+            if ($key === 'settings') {
+                foreach (SettingSearch::items($admin, $owner) as $entry) $items[] = $entry;
+            }
+            foreach ($items as $item) {
+                [$url, $title, , $description] = $item;
+                $section = $item[4] ?? $group;
                 $name = self::searchText($title);
-                $haystack = self::searchText("$group $title $description $url");
+                $haystack = self::searchText("$group $section $title $description " . (isset($item[4]) ? '' : $url));
+                $aliases = isset($item[4]) ? explode(' | ', self::searchText($description)) : [];
                 $score = 0;
                 foreach ($tokens as $token) {
                     if (!str_contains($haystack, $token)) {
@@ -159,7 +166,14 @@ final class PanelNavigation
                     }
                     $score += str_contains($name, $token) ? 2 : 1;
                 }
-                $matches[] = ['title' => $title, 'sub' => $group, 'url' => $url,
+                if ($db && isset($item[5])) {
+                    $store = $item[5];
+                    $stores[$store] ??= SettingSearch::available($db, $store);
+                    if (!isset($stores[$store][$item[6]])) continue;
+                }
+                if (in_array($query, $aliases, true)) $score += 16;
+                if (in_array($query, ['حذف', 'پاکسازی', 'پاک سازی', 'انقضا'], true) && str_ends_with($url, '#cleanup-settings')) $score += 25;
+                $matches[] = ['title' => $title, 'sub' => $section, 'url' => $url,
                     'score' => $score + ($name === $query ? 20 : (str_contains($name, $query) ? 6 : 0))];
             }
         }
@@ -170,7 +184,7 @@ final class PanelNavigation
     private static function searchText(string $value): string
     {
         $value = strtr(strtolower($value), ['ي' => 'ی', 'ى' => 'ی', 'ك' => 'ک', 'أ' => 'ا', 'إ' => 'ا', '‌' => '', 'ٔ' => '']);
-        return trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+        return trim(preg_replace('/[\s_\-]+/u', ' ', preg_replace('/[\x{064B}-\x{065F}\x{0640}]/u', '', $value) ?? '') ?? '');
     }
 
     public static function selected(string $page, string $link): bool

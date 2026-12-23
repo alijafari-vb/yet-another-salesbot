@@ -62,6 +62,9 @@ final class MiniApp
     public static function rx_miniapp_routes(): array
     {
         return [
+            'agent_status'           => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
+            'agent_services'         => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
+            'agent_apply'            => \Faoxima\Api\Handlers\AgentEnrollmentHandler::class,
             'user_info'              => \Faoxima\Api\Handlers\UserInfoHandler::class,
             'invoices'               => \Faoxima\Api\Handlers\InvoicesHandler::class,
             'service'                => \Faoxima\Api\Handlers\ServiceHandler::class,

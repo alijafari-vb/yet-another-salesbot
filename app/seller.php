@@ -4,12 +4,19 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../src/bootstrap.php';
 
+use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\StorefrontAssets;
+use Faoxima\Api\Runtime\SellerPublication;
+use Faoxima\Api\Runtime\SellerManagementWorkspace;
+use Faoxima\Api\Runtime\SellerPlanWorkspace;
+use Faoxima\Api\Runtime\SellerReceiptWorkspace;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
-$channel = $_GET['channel'] ?? '';
+$short = defined('YASB_STOREFRONT_WEB') && isset($_GET['shop']);
+$privateSlug = null;
+$channel = $short ? 'pending' : ($_GET['channel'] ?? '');
 $web = defined('YASB_STOREFRONT_WEB');
 $registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
 if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
@@ -18,13 +25,50 @@ if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
     http_response_code(404);
     exit;
 }
-$identityEnabled = false;
+$identityEnabled = $supportEnabled = $pointsEnabled = false;
+$publicBrand = null;
 try {
-    $identityEnabled = isset(CheckoutChannels::parse($registration)[$channel]['identityApp']);
+    $channels = CheckoutChannels::parse($registration);
+    $db = null;
+    if ($short) {
+        $code = $_GET['shop'];
+        if (!is_string($code) || !preg_match('/\A[a-f0-9]{12}(?:[a-f0-9]{4})?\z/', $code)
+            || !($route = SellerPublication::resolve($db = SellerPublication::database(), 's-' . $code, $channels))) {
+            http_response_code(404);
+            exit('این پیش‌نویس در دسترس نیست');
+        }
+        [$channel, $privateSlug] = $route;
+    }
+    $store = $channels[$channel] ?? [];
+    if ($web && isset($store['publicationSource'])) {
+        $store = SellerPublication::storefront($db ?? SellerPublication::database(), $channel, $channels);
+        if (!$store) {
+            http_response_code(404);
+            exit;
+        }
+    }
+    if ($web && !StorefrontDomain::allows($channel, $store['sellerId'] ?? 0)) {
+        http_response_code(404);
+        exit;
+    }
+    if (!$web && ($store['webOnly'] ?? false)) {
+        http_response_code(404);
+        exit;
+    }
+    $identityEnabled = isset($store['identityApp']);
+    $supportEnabled = isset($store['supportKey']) && !CheckoutChannels::directSupport($store);
+    foreach ($store['offers'] ?? [] as $offer) {
+        if (!empty($offer['loyaltyPoints']) || !empty($offer['renewalLoyaltyPoints'])) $pointsEnabled = true;
+    }
+    if ($web) $publicBrand = CheckoutChannels::brand($store);
 } catch (InvalidArgumentException | JsonException) {
+    if ($short || ($web && getenv('YASB_DOMAIN_REGISTRY', true) !== false)) {
+        http_response_code(404);
+        exit;
+    }
     // Checkout will report an unavailable registration through its API.
 }
-$asset = static fn (string $file): string => htmlspecialchars(StorefrontAssets::url($file), ENT_QUOTES);
+$asset = static fn (string $file): string => htmlspecialchars('../app/' . StorefrontAssets::url($file), ENT_QUOTES);
 $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICONS), PHP_URL_QUERY);
 ?>
 <!doctype html>
@@ -35,37 +79,67 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <meta name="theme-color" content="#1b1b1d">
     <title>فروشگاه اشتراک</title>
     <?php if ($web): ?>
-    <link rel="manifest" href="./storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
+    <link rel="manifest" crossorigin="use-credentials" href="../app/storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
     <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
     <?php endif; ?>
+    <?php
+    $workspace = $_GET['workspace'] ?? '';
+    $sellerWorkspace = !$web && in_array($workspace, [SellerManagementWorkspace::ROUTE,
+        SellerManagementWorkspace::SETTINGS, SellerReceiptWorkspace::INBOX, SellerPlanWorkspace::PRODUCTS,
+        'owner/creditHub', 'owner/agencyFund'], true);
+    $migratedWorkspace = $sellerWorkspace || in_array($workspace, ['owner/bank','owner/localPolicy','admin/rules'], true);
+    $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
+    if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy']) && ($customerView
+        || getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
+    <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
+    <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
+    <?php if (!$web): ?>
+    <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
+    <?php endif; ?>
+    <?php foreach (['admin', 'owner', 'web', 'dealer', 'dialogs', 'states'] as $surface): ?>
+    <link rel="alternate" type="application/json" data-layout="<?= $surface ?>" href="<?= $asset("assets/v1.3.5/design-$surface.json") ?>">
+    <?php endforeach; ?>
+    <?php foreach (['views', 'store', 'auth', 'workspace', 'screens'] as $entry): ?>
+    <script defer src="<?= $asset("assets/v1.3.5/design-$entry.js") ?>"></script>
+    <?php endforeach; ?>
+</head>
+<body data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"
+    data-primary="<?= $channel === (getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary') ? '1' : '0' ?>"
+    <?= $supportEnabled ? 'data-support' : '' ?>
+    data-brand="<?= htmlspecialchars($publicBrand['name'] ?? '', ENT_QUOTES) ?>">
+<div id="app"></div><dialog id="dialog" aria-label="گزینه‌ها و جزئیات"></dialog><div id="toast" role="status" hidden></div>
+</body>
+</html>
+<?php return; endif; ?>
     <link rel="stylesheet" href="<?= $asset('assets/css/app.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/css/seller-store.css') ?>">
     <?php if (!$web): ?>
-    <script src="<?= $asset('js/telegram-web-app.js') ?>"></script>
+    <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
     <?php endif; ?>
     <script type="module" src="<?= $asset('assets/v1.3.5/seller-store.js') ?>"></script>
 </head>
 <body>
-    <main class="app-shell seller-store" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
+    <main id="app" class="app-shell seller-store"
+        <?= $supportEnabled ? 'data-support' : '' ?> <?= $pointsEnabled ? 'data-points' : '' ?>
+        <?php if ($privateSlug): ?>data-private-shop="<?= htmlspecialchars($privateSlug, ENT_QUOTES) ?>"<?php endif; ?>
+        data-brand="<?= htmlspecialchars(json_encode($publicBrand, JSON_THROW_ON_ERROR), ENT_QUOTES) ?>" data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"<?= $identityEnabled ? ' data-identity-enabled' : '' ?>>
         <header class="home-header home-header-v2" id="seller-brand" hidden>
             <div class="home-header-main">
                 <div class="home-identity">
                     <div class="home-brand">
                         <div class="home-brand-avatar"><span class="brand-mark" aria-hidden="true"></span></div>
-                        <div class="home-brand-copy"><h1 class="brand-title"></h1><small>فروشگاه اشتراک</small></div>
+                        <div class="home-brand-copy"><h1 class="brand-title"></h1><small>پنل کاربری</small></div>
                     </div>
                 </div>
-                <?php if ($web): ?><button type="button" class="btn btn-secondary seller-logout" data-session="end">خروج</button><?php endif; ?>
+                <div class="header-actions">
+                    <button type="button" class="icon-btn" data-section="account" aria-label="پروفایل"></button>
+                    <button type="button" class="icon-btn" data-retry aria-label="به‌روزرسانی"></button>
+                </div>
             </div>
         </header>
-        <nav class="seller-nav" aria-label="فروشگاه" hidden>
-            <button type="button" class="btn" data-section="shop" aria-pressed="true">خرید اشتراک</button>
-            <button type="button" class="btn" data-section="orders" aria-pressed="false">سفارش‌های من</button>
-            <?php if ($identityEnabled): ?><button type="button" class="btn" data-section="identity" aria-pressed="false">پیوند حساب</button><?php endif; ?>
-            <?php if (!$web): ?><button type="button" class="btn" data-section="campaigns" aria-pressed="false">پیام‌های فروشگاه</button><?php endif; ?>
-        </nav>
         <section id="seller-content" aria-busy="true"><p role="status" class="muted">در حال دریافت اطلاعات فروشگاه…</p></section>
         <p id="seller-feedback" role="status" class="muted" hidden></p>
+        <nav class="seller-nav" aria-label="ناوبری اصلی" hidden></nav>
     </main>
 </body>
 </html>

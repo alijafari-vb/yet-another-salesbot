@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Orders\Checkout\CheckoutDrafts;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Support\StorefrontTickets;
+use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 
 $root = dirname(__DIR__, 2);
 $rebecca = defined('YASB_TEST_REBECCA_CHECKOUT');
@@ -32,6 +33,57 @@ $pdo->exec(CheckoutDrafts::tableDdl());
 foreach (CheckoutInvoices::schema() as $statement) {
     $pdo->exec($statement);
 }
+(function (PDO $pdo): void {
+    $now = time();
+    $pdo->beginTransaction();
+    try {
+        $info = ['status' => 'active', 'used_traffic' => 3, 'data_limit' => 10, 'expire' => $now + 3600];
+        for ($i = 1; $i <= 27; ++$i) {
+            $id = sprintf('%032x', $i);
+            CheckoutSubscriptions::import($pdo, 901, 'buyer', $id, $info, $now);
+            CheckoutSubscriptions::import($pdo, 901, 'buyer', $id, ['status' => 'disabled'], $now - 1);
+            CheckoutSubscriptions::import($pdo, 902, 'buyer', $id, [], null);
+        }
+        $first = CheckoutSubscriptions::page($pdo, 901, 'buyer', null, null);
+        $next = CheckoutSubscriptions::page($pdo, 901, 'linked', 'buyer', $first['next']);
+        $items = array_merge($first['items'], $next['items']);
+        verifyDraftApi(count($first['items']) === 25 && $next['next'] === null
+            && count(array_unique(array_column($items, 'service_id'))) === 27, 'Stable service cursor');
+        foreach ($items as $item) {
+            verifyDraftApi($item['invoice_id'] === null && $item['status'] === 'active'
+                && $item['used_bytes'] === 3 && $item['remaining_bytes'] === 7 && $item['observed_at'] === $now,
+                'Older observation replaced current data or wrong seller');
+        }
+        $conversation = \Faoxima\Telegram\Runtime\CheckoutConversation::class;
+        $cursor = '0';
+        $seen = [];
+        for ($page = 0; $page < 5; ++$page) {
+            [$text, $buttons] = $conversation::respond($pdo, ['sellerId' => 901], 'buyer', ['v', $cursor], 100);
+            preg_match_all('/^([a-f0-9]{8}) · /m', $text, $matches);
+            array_push($seen, ...$matches[1]);
+            $cursor = null;
+            foreach ($buttons as $row) {
+                $data = $row[0]['callback_data'];
+                verifyDraftApi(strlen($data) <= 64 && !str_starts_with($data, 'ys:o:'), 'Invalid imported service action');
+                if (str_starts_with($data, 'ys:v:') && $data !== 'ys:v:0') {
+                    $cursor = $conversation::action($data)[1];
+                }
+            }
+            verifyDraftApi(($cursor !== null) === ($page < 4), 'Unexpected native page boundary');
+        }
+        verifyDraftApi($seen === array_map(static fn ($row) => substr($row['service_id'], -8), $items),
+            'Chat and Mini App subscription lists differ');
+        $unknown = CheckoutSubscriptions::page($pdo, 902, 'buyer', null, null)['items'][0];
+        verifyDraftApi($unknown['observed_at'] === null && $unknown['used_bytes'] === null
+            && $unknown['status'] === '' && $unknown['remaining_bytes'] === null, 'Unknown service reported as active or zero');
+        verifyDraftApi(CheckoutSubscriptions::page($pdo, 901, 'other', null, $first['next'])['items'] === [],
+            'Foreign service cursor granted access');
+        verifyDraftApi((int) $pdo->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn() === 0,
+            'Import created a financial invoice');
+    } finally {
+        $pdo->rollBack();
+    }
+})($pdo);
 foreach (StorefrontTickets::schema() as $statement) {
     $pdo->exec($statement);
 }
@@ -57,12 +109,12 @@ $betaSupportKey = bin2hex(random_bytes(32));
 $alphaBrand = ['name' => 'آلفا نت', 'mark' => 'آ', 'accent' => '#4263eb'];
 $betaBrand = ['name' => 'بتا ارتباط', 'mark' => 'ب', 'accent' => '#19805e'];
 $channels = [
-    'alpha' => ['sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
+    'alpha' => ['independentStore' => true, 'sellerId' => 21, 'botToken' => $alphaToken, 'paymentSigningKey' => $alphaPaymentKey, 'reportKey' => $alphaReportKey,
         'supportKey' => $alphaSupportKey, 'brand' => $alphaBrand, 'offers' => [
         'standard' => ['target' => 'alpha-standard', 'finalPrice' => 1000],
         'premium' => ['target' => 'alpha-premium', 'finalPrice' => 2000],
     ]],
-    'beta' => ['sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
+    'beta' => ['independentStore' => true, 'sellerId' => 22, 'botToken' => $betaToken, 'paymentSigningKey' => $betaPaymentKey, 'reportKey' => $betaReportKey,
         'supportKey' => $betaSupportKey, 'brand' => $betaBrand, 'offers' => [
         'standard' => ['target' => 'beta-standard', 'finalPrice' => 3000],
         'beta-only' => ['target' => 'beta-special', 'finalPrice' => 4000],
@@ -111,10 +163,12 @@ try {
         $channels['beta']['offers']['standard']['wholesalePrice'] = 1800;
         putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
     }
-    if (in_array($fixtureMode, ['duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
+    if (in_array($fixtureMode, ['duplicate-seller', 'duplicate-bot', 'shared-payment-key', 'unsigned-channel', 'shared-report-key',
         'report-as-payment', 'no-report-key', 'unbranded-channel', 'invalid-brand'], true)) {
         $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS'), true, 8, JSON_THROW_ON_ERROR);
-        if ($fixtureMode === 'duplicate-bot') {
+        if ($fixtureMode === 'duplicate-seller') {
+            $channels['beta']['sellerId'] = $channels['alpha']['sellerId'];
+        } elseif ($fixtureMode === 'duplicate-bot') {
             $channels['beta']['botToken'] = $channels['alpha']['botToken'];
         } elseif ($fixtureMode === 'shared-payment-key') {
             $channels['beta']['paymentSigningKey'] = $channels['alpha']['paymentSigningKey'];
@@ -188,6 +242,7 @@ try {
     $request('alpha', $alphaProof, 404, $quote, 'disabled');
     $request('alpha', $alphaProof, 403, $quote, 'plaintext');
     $request('alpha', $alphaProof, 503, $quote, 'duplicate-bot');
+    $request('alpha', $alphaProof, 503, $quote, 'duplicate-seller');
     verifyDraftApi($request('alpha&view=brand', $alphaProof, 200) === $alphaBrand
         && $request('beta&view=brand', $betaProof, 200) === $betaBrand,
         'Each bot should receive exactly its configured seller brand');

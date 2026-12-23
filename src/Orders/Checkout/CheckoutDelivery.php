@@ -6,6 +6,8 @@ namespace Faoxima\Orders\Checkout;
 
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
+use PDOException;
+use RuntimeException;
 use Throwable;
 
 final class CheckoutDelivery
@@ -50,22 +52,31 @@ final class CheckoutDelivery
     public static function runBatch(PDO $pdo, int $sellerId, CheckoutDeliveryDriver $driver): array
     {
         $select = $pdo->prepare("SELECT LOWER(HEX(j.invoice_id))
-            FROM checkout_seller_payment AS p
-            JOIN checkout_seller_invoice AS i ON i.id = p.invoice_id
-            JOIN checkout_draft AS d ON d.id = i.draft_id AND d.tenant_id = p.tenant_id AND d.final_price = p.amount_toman
-            JOIN checkout_seller_delivery AS j ON j.invoice_id = i.id
-            LEFT JOIN checkout_seller_delivery_lease AS lease ON lease.invoice_id = j.invoice_id
-            WHERE p.tenant_id = ? AND j.state IN ('ready_for_delivery', 'delivering')
+            FROM checkout_draft d JOIN checkout_seller_invoice i ON i.draft_id=d.id
+            JOIN checkout_seller_delivery j ON j.invoice_id=i.id
+            LEFT JOIN checkout_seller_payment p ON p.invoice_id=i.id AND p.tenant_id=d.tenant_id AND p.amount_toman=d.final_price
+            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.tenant_id=d.tenant_id AND o.draft_id=d.id
+            LEFT JOIN checkout_seller_delivery_lease AS lease ON lease.invoice_id=j.invoice_id
+            WHERE d.tenant_id=? AND j.state IN ('ready_for_delivery','delivering')
+                AND (p.invoice_id IS NOT NULL OR o.item_id IS NOT NULL)
                 AND (lease.invoice_id IS NULL OR lease.expires_at <= ?)
-            ORDER BY (lease.invoice_id IS NOT NULL), lease.expires_at, p.received_at, i.id LIMIT 5");
+            ORDER BY (lease.invoice_id IS NOT NULL), lease.expires_at, COALESCE(p.received_at,i.issued_at), i.id LIMIT 5");
         $select->execute([$sellerId, time()]);
         $results = ['selected' => 0, 'delivered' => 0, 'retry' => 0, 'busy' => 0,
             'superseded' => 0, 'not_ready' => 0, 'not_found' => 0, 'review_required' => 0];
+        $failure = null;
         foreach ($select->fetchAll(PDO::FETCH_COLUMN) as $invoiceId) {
             $results['selected']++;
-            $result = self::process($pdo, $sellerId, $invoiceId, $driver, self::RETRY_DELAY_SECONDS);
-            $results[$result]++;
+            try {
+                $result = self::process($pdo, $sellerId, $invoiceId, $driver, self::RETRY_DELAY_SECONDS);
+                $results[$result]++;
+            } catch (PDOException $error) {
+                // A rolled-back item keeps its lease. Finish independent jobs, then alert the worker.
+                if ($pdo->inTransaction()) throw $error;
+                $failure ??= $error;
+            }
         }
+        if ($failure !== null) throw $failure;
         return $results;
     }
 
@@ -81,6 +92,10 @@ final class CheckoutDelivery
 
         $link = null;
         try {
+            if ($claim['owner_id'] !== null && (!$driver instanceof CheckoutDeliveryLinkDriver
+                || !OwnerOrder::active($pdo, $sellerId, (int) $claim['owner_id']))) {
+                throw new RuntimeException('Owner connection unavailable');
+            }
             // A lease takeover and a retry after a lost response reuse the invoice's key at the provider.
             if ($driver instanceof CheckoutDeliveryLinkDriver) {
                 $link = $driver->deliverWithLink($sellerId, $claim['customer'], $claim['target'], 'checkout-' . $invoiceId);
@@ -105,7 +120,12 @@ final class CheckoutDelivery
             if ($job['state'] === 'delivered') {
                 return ['status' => 'delivered'];
             }
-            if ($job['paid'] === null || !in_array($job['state'], ['ready_for_delivery', 'delivering', 'review_required'], true)) {
+            $owner = $job['owner_id'] !== null;
+            if ($owner && ($job['customer_id'] !== 'owner:' . $job['owner_id'] || $job['paid'] !== null
+                || $job['wholesale_toman'] === null || $job['reserved_cost'] !== $job['wholesale_toman'])) {
+                return ['status' => 'not_ready'];
+            }
+            if ((!$owner && $job['paid'] === null) || !in_array($job['state'], ['ready_for_delivery', 'delivering', 'review_required'], true)) {
                 return ['status' => 'not_ready'];
             }
             [$operation, $target] = Checkout::keyParts($job['operation_key']);
@@ -124,7 +144,7 @@ final class CheckoutDelivery
             $pdo->prepare('INSERT INTO checkout_seller_delivery_lease (invoice_id, token, expires_at) VALUES (UNHEX(?), UNHEX(?), ?)
                 ON DUPLICATE KEY UPDATE token = UNHEX(?), expires_at = ?')->execute([$invoiceId, $token, $expires, $token, $expires]);
             $pdo->prepare("UPDATE checkout_seller_delivery SET state = 'delivering' WHERE invoice_id = UNHEX(?)")->execute([$invoiceId]);
-            return ['status' => 'claimed', 'token' => $token, 'customer' => $job['customer_id'], 'target' => $target];
+            return ['status' => 'claimed', 'token' => $token, 'owner_id' => $job['owner_id'], 'customer' => $job['customer_id'], 'target' => $target];
         });
     }
 
@@ -154,6 +174,14 @@ final class CheckoutDelivery
             if ($deliveredAt !== null && $job['wholesale_toman'] !== null) {
                 SellerCredit::capture($pdo, $sellerId, $invoiceId, $deliveredAt);
             }
+            if ($deliveredAt !== null && $job['owner_id'] !== null) {
+                if ($link === null || $link === '') throw new RuntimeException('Missing owner delivery link');
+                $price = (int) $job['final_price'];
+                $cost = (int) $job['wholesale_toman'];
+                $pdo->prepare('INSERT INTO checkout_owner_sale
+                    (invoice_id,tenant_id,sale_toman,cost_toman,profit_toman,delivered_at)
+                    VALUES (UNHEX(?),?,?,?,?,?)')->execute([$invoiceId, $sellerId, $price, $cost, $price - $cost, $deliveredAt]);
+            }
             if ($deliveredAt !== null && $job['paid'] !== null) {
                 SellerLoyalty::award($pdo, $sellerId, $job['customer_id'], $invoiceId, (int) $job['loyalty_points'], $deliveredAt);
             }
@@ -165,12 +193,15 @@ final class CheckoutDelivery
 
     private static function lockJob(PDO $pdo, int $sellerId, string $invoiceId): ?array
     {
-        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, d.wholesale_toman, d.loyalty_points, p.invoice_id AS paid
+        $statement = $pdo->prepare('SELECT j.state, d.customer_id, d.operation_key, d.final_price, o.owner_id, h.amount_toman AS reserved_cost, d.wholesale_toman, d.loyalty_points, p.invoice_id AS paid
             FROM checkout_seller_delivery AS j
             JOIN checkout_seller_invoice AS i ON i.id = j.invoice_id
             JOIN checkout_draft AS d ON d.id = i.draft_id
             LEFT JOIN checkout_seller_payment AS p ON p.invoice_id = i.id AND p.tenant_id = d.tenant_id
                 AND p.amount_toman = d.final_price
+            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.draft_id=d.id AND o.tenant_id=d.tenant_id AND (o.reserved=1
+                OR EXISTS (SELECT 1 FROM checkout_seller_renewal r WHERE r.invoice_id=i.id))
+            LEFT JOIN checkout_seller_credit_hold h ON h.invoice_id=o.item_id AND h.tenant_id=o.tenant_id AND h.state=\'reserved\'
             WHERE j.invoice_id = UNHEX(?) AND d.tenant_id = ? FOR UPDATE');
         $statement->execute([$invoiceId, $sellerId]);
         return $statement->fetch(PDO::FETCH_ASSOC) ?: null;

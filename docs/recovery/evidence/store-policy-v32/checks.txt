@@ -1,0 +1,41 @@
+07cbea3cde4ba118d45829c6751cdfddd1136942
+Same account across native bot, Mini App gateway, web and installed PWA passed.
+Central reseller policy passed: signed roles, expiry, replay, invalidation, rollback and old destination.
+Browser policy: 17 + 9 saved and restored, two tenants, inherited lock and reopening passed.
+Late review passed: lost response, same invoice, no second debit or delivery.
+Two active owners: isolated policy, challenge and receipt scope passed.
+Owner policy passed: source account, PWA, stale version, pending invoice, suspension and replay.
+Customer UI passed: two isolated shops, password signup and seller-scoped change, re-entry, invoice recovery, simulated Forapp and single delivery.
+Owner delivery passed: concurrent confirmation, partial response loss, sale rollback, 15 accounts and captures, no retail receipts.
+Owner renewal passed: 5+1, concurrent confirmation, overlapping stale quote and lost reply.
+Transfer passed: expired, cancelled, declined, wrong shop and recipient, lost response, replay, unchanged ledger.
+Checkout HTTP: two-seller brands, authorization, data, queue and reports passed.
+317 registered layouts mounted (synthetic summary and list)
+320 web web OK
+390 dealer telegram OK
+760 web telegram OK
+1440 dealer web OK
+217 criteria match both maps. 317 offline routes opened.
+YASB v1.4 | 30.40% / 69.60% | 71/217
+Ran 19 tests in 0.984s
+OK
+PASS local bulk blocked
+PASS reservation blocked
+{"status":false,"msg":"این قابلیت در حال حاضر در دسترس نیست.","obj":[]}
+revision	card_mode
+0	on
+1	off
+2	on
+3	off
+4	on
+5	on
+6	on
+tenant_id	revision	card_mode
+22	1	off
+22	2	inherit
+22	3	off
+22	4	inherit
+committed_documents
+10
+central_pending
+0

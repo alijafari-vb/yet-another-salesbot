@@ -9,6 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium, expect } = require('playwright/test');
 const { exerciseStorefrontPwa } = require('./fixtures/storefront-pwa.cjs');
+const { storefrontNoticeFixture } = require('./fixtures/storefront-rename.cjs');
 const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const checkout = path.resolve(__dirname, '../..');
@@ -19,10 +20,10 @@ const screenshotDir = process.env.YASB_STOREFRONT_SCREENSHOTS;
 const accessibility = accessibilitySuite('storefront');
 const token = () => randomBytes(32).toString('hex');
 const shops = Object.fromEntries(['alpha', 'beta'].map((name, i) => [name, {
-    sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
+    independentStore: true, sellerId: 21 + i, botToken: `${101 + i}:${token()}`, reportKey: token(),
     identityApp: `${name}_fixture_bot/shop`, paymentSigningKey: token(),
     forappKey: token(), forappAccount: `${name}-web-collection`,
-    paymentInstructions: 'مبلغ فاکتور را طبق اطلاعات پرداخت فروشنده واریز کنید.',
+    paymentInstructions: `مبلغ فاکتور را به مقصد آزمایشی TEST-${name} واریز کنید.`,
     brand: { name: i === 0 ? 'فروشگاه اصلی' : 'فروشگاه نماینده', mark: i === 0 ? 'ا' : 'ن', accent: i === 0 ? '#64a8e8' : '#7fc987' },
     offers: { standard: { target: 'standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000,
         loyaltyPoints: i === 0 ? 11 : 13, renewalPrice: 45000, renewalWholesalePrice: 28000, renewalLoyaltyPoints: i === 0 ? 7 : 5 } },
@@ -31,6 +32,7 @@ const routes = Object.fromEntries(['alpha', 'beta'].map((name, i) => [21 + i, { 
     panelCode: name, rebeccaAdminId: 51 + i, serviceId: 71 + i, durationDays: 30, dataLimitBytes: 10737418240 } }]));
 const routeFile = 'scripts/tests/fixtures/seller-bots.php';
 const key = token();
+const noticePeer = { name: 'storefront-fixture', key: token() };
 const customer = 710000010002;
 
 async function startPhp(env, router) {
@@ -92,10 +94,19 @@ function miniAppUrl(origin, channel, proof) {
 
     const upstreams = new Map();
     let unavailableAsset = false;
+    let requireAssetCookie = false;
     const gateway = https.createServer({ key: fs.readFileSync(path.join(lab, 'key.pem')), cert: fs.readFileSync(path.join(lab, 'cert.pem')) }, (req, res) => {
         const upstream = upstreams.get(req.headers.host);
         if (!upstream) return res.writeHead(421).end();
+        if (requireAssetCookie && ['/app/assets/css/seller-store.css?', '/app/storefront-manifest.php?']
+            .some(prefix => req.url.startsWith(prefix))
+            && !req.headers.cookie?.split('; ').includes('fixture_asset_gate=allowed')) {
+            return res.writeHead(303, { Location: '/fixture-gate-login' }).end();
+        }
         if (unavailableAsset && req.url.startsWith('/app/assets/css/seller-store.css?')) return res.writeHead(503).end();
+        if (req.url === '/alpha/' || req.url === '/beta/') {
+            return res.writeHead(302, { Location: '/app/storefront.php?channel=' + req.url.split('/')[1] }).end();
+        }
         const upstreamRequest = http.request(upstream + req.url, { method: req.method, headers: req.headers }, response => {
             res.writeHead(response.statusCode, response.headers);
             response.pipe(res);
@@ -106,26 +117,179 @@ function miniAppUrl(origin, channel, proof) {
     const port = await listen(gateway);
     const origin = `https://127.0.0.1:${port}`;
     const alternateOrigin = `https://localhost:${port}`;
-    const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
+    const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', YASB_INDIVIDUAL_GATEWAY: '1', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(shops),
+        FAOXIMA_CHECKOUT_GATEWAY_PEERS: JSON.stringify({ [noticePeer.name]: { key: noticePeer.key, channels: Object.keys(shops) } }),
         FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(routes), FAOXIMA_STOREFRONT_WEB_ORIGIN: origin, FAOXIMA_STOREFRONT_WEB_ISSUER: 'fixture-local',
         FAOXIMA_SELLER_BOT_FIXTURE_API: bot, YASB_SELLER_FIXTURE_PATH: lab,
         YASB_STOREFRONT_FIXTURE_KEY: key, YASB_LEGACY_FORAPP_KEY: token(), YASB_TEST_LINK_ORIGIN: origin };
+    if (!process.env.YASB_WEB_CUSTOMER) {
+        env.YASB_WEB_LOGIN_SOCKET = path.join(lab, 'legacy.sock');
+        shops.alpha.webhookSecret = token();
+        shops.alpha.supportKey = token();
+        env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify(shops);
+    }
     let browser, app, alternateApp, provider;
+    const customerTest = require('./fixtures/storefront-customer.cjs');
     try {
         runPhp(env, [routeFile, 'setup']);
+        if (process.env.YASB_TEST_DESIGN === '1') {
+            env.YASB_STOREFRONT_UI = 'design';
+            env.YASB_INDIVIDUAL_GATEWAY = '0';
+            env.FAOXIMA_PRIMARY_CHECKOUT_CHANNEL = 'alpha';
+            runPhp(env, [routeFile, 'enable-migration']);
+        }
+        if (process.env.YASB_WEB_CUSTOMER) {
+            for (const shop of Object.values(shops)) shop.supportKey = token();
+            shops.alpha.registrationOwner = 710000010002;
+            shops.alpha.webhookSecret = token();
+            shops.beta.platformSupportKey = token();
+            delete shops.beta.botToken;
+            delete shops.beta.identityApp;
+            shops.beta.webOnly = true;
+            const slot = { ...shops.beta, sellerId: 23, publicationSource: 'alpha',
+                forappKey: token(), forappAccount: 'slot-collection', paymentSigningKey: token(),
+                supportKey: token(), platformSupportKey: token(), reportKey: token(),
+                brand: { ...shops.beta.brand, name: 'جایگاه وب' } };
+            env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify({ ...shops, slot });
+            env.FAOXIMA_CHECKOUT_DELIVERY_ROUTES = JSON.stringify({ ...routes,
+                23: { standard: { ...routes[22].standard, panelCode: 'gamma', rebeccaAdminId: 53, serviceId: 73 } } });
+            env.YASB_INDIVIDUAL_GATEWAY = '0';
+            env.YASB_FREE_SELLER_AUTO = JSON.stringify({ origin, channel: 'alpha', seller: 21, wholesaleToman: 54000 });
+            delete env.YASB_WEB_LOGIN_SOCKET;
+            runPhp(env, [routeFile, 'web-admin']);
+            const enrollment = 'scripts/tests/fixtures/seller-enrollment.php';
+            const owner = token().slice(0, 32);
+            runPhp(env, [enrollment, 'setup', owner]);
+            const apply = () => require('node:util').promisify(require('node:child_process').execFile)(
+                php, [enrollment, 'apply', owner], { cwd: root, env });
+            const applications = await Promise.all([apply(), apply()]);
+            assert.match(applications[0].stdout, /^[A-F0-9]{32}$/);
+            assert.equal(applications[0].stdout, applications[1].stdout);
+            runPhp(env, [enrollment, 'verify', owner]);
+            await require('./fixtures/seller-review.cjs')(php, root, env);
+            console.log('Seller application: same reference, one membership, one draft, stale writes and revoked access rejected.');
+            // Only the disposable panel copy uses a simulated administrator and a minimal shell.
+            fs.writeFileSync(path.join(root, 'config.php'), `<?php
+                $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv('FAOXIMA_TEST_DB_PASSWORD'));`);
+            fs.writeFileSync(path.join(root, 'panel/header.php'), '');
+            fs.writeFileSync(path.join(root, 'panel/lib/ad_boot.php'), `<?php
+                if (!hash_equals(getenv('YASB_STOREFRONT_FIXTURE_KEY'), $_SERVER['HTTP_X_FIXTURE_ADMIN'] ?? '')) {
+                    http_response_code(403);
+                    exit;
+                }
+                $_SESSION['user'] = 'fixture-admin';`);
+        }
         app = await startPhp(env, routeFile);
         upstreams.set(new URL(origin).host, app.url);
-        alternateApp = await startPhp({ ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin }, routeFile);
+        const alternateEnv = { ...env, FAOXIMA_STOREFRONT_WEB_ORIGIN: alternateOrigin };
+        if (process.env.YASB_WEB_CUSTOMER) {
+            delete alternateEnv.YASB_FREE_SELLER_AUTO;
+            alternateEnv.YASB_MANUAL_SELLER = JSON.stringify({ origin: alternateOrigin, channel: 'alpha', seller: 21,
+                wholesaleToman: 54000, feeToman: 1200 });
+            alternateEnv.YASB_SELLER_REVIEWERS = JSON.stringify(['fixture-admin']);
+            // The router writes config.php and copies the endpoint on every request.
+            // Race the same unique key in SQL, never truncate another PHP worker's files.
+            alternateEnv.YASB_SELLER_FIXTURE_PATH = fs.mkdtempSync(path.join(lab, 'alternate-'));
+        }
+        alternateApp = await startPhp(alternateEnv, routeFile);
         upstreams.set(new URL(alternateOrigin).host, alternateApp.url);
         const statePath = path.join(lab, 'rebecca.json');
-        fs.writeFileSync(statePath, JSON.stringify(Object.fromEntries(['alpha', 'beta'].map(name =>
+        const fixturePanels = process.env.YASB_WEB_CUSTOMER ? ['alpha', 'beta', 'gamma'] : ['alpha', 'beta'];
+        fs.writeFileSync(statePath, JSON.stringify(Object.fromEntries(fixturePanels.map(name =>
             [name, { accounts: {}, creates: 0, readUnavailable: false, loseRenewalReply: true }]))));
         fs.writeFileSync(statePath + '.release', '');
         provider = await startPhp({ ...env, FAOXIMA_MARZBAN_FIXTURE_STATE: statePath }, 'scripts/tests/fixtures/checkout-rebecca.php');
-        runPhp(env, [routeFile, 'panels', provider.url]);
+        runPhp(env, [routeFile, 'panels', provider.url, ...fixturePanels]);
         const bin = process.env.CHROMIUM_BIN;
         browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
             args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
+        if (process.env.YASB_TEST_DESIGN === '1') {
+            await require('./v3-auth-smoke.cjs')({ browser, origin, root,
+                mini: miniAppUrl(origin, 'alpha', initData(shops.alpha.botToken)) });
+            return;
+        }
+        const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
+        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
+        fs.mkdirSync(path.dirname(worker), { recursive: true });
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
+        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
+        const setUsage = (name, invoice) => {
+            const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+            state[name].accounts[invoice].used_traffic = 3221225472;
+            fs.writeFileSync(statePath, JSON.stringify(state));
+        };
+        if (process.env.YASB_WEB_CUSTOMER) {
+            const bank = await browser.newContext({ ignoreHTTPSErrors: true });
+            // Simulate only the bank/Forapp boundary. No payment API credentials enter the storefront.
+            const settle = async (name, invoiceId, renewal = false) => {
+                const shop = shops[name];
+                const reference = name + (renewal ? '-web-renew' : '-web-bank');
+                if (name === 'alpha') {
+                    const review = async (action, data) => {
+                        const reply = await bank.request.post(origin + '/api/checkout-draft.php?channel=alpha&card=' + action, {
+                            headers: { 'X-Telegram-Init-Data': initData(shop.botToken, null, shop.registrationOwner) }, data,
+                        });
+                        assert.equal(reply.status(), 200, action);
+                        return (await reply.json()).obj;
+                    };
+                    if (!invoiceId) return review('register', { card: '4111111111111111' });
+                    const [item] = (await review('inbox', {})).items;
+                    assert.equal(item.invoice, invoiceId);
+                    await review('approve', { receipt: item.receipt, amount: String(item.amount), tracking: renewal ? '34567890' : '12345678' });
+                } else {
+                    // A receipt in the invoice's own second must stay in review, never be credited automatically.
+                    const issued = Number(runPhp(env, [routeFile, 'issued-at', invoiceId])) * 1000;
+                    assert.ok(issued > 0);
+                    const notify = (reference, observed) => bank.request.post(origin + '/payment/forapp.php?account=' + shop.forappAccount, {
+                        headers: { 'X-API-Key': shop.forappKey, 'Idempotency-Key': reference },
+                        data: { id: reference, amount: renewal ? 450000 : 890000, unit: 'rial', test: false, is_deposit: true,
+                            sender: 'Fixture Bank', body: 'Fixture SMS ' + reference, received_at_ms: observed },
+                    });
+                    const boundary = await notify(reference + '-boundary', issued);
+                    assert.deepEqual((await boundary.json()).payment, { status: 'review', reason: 'no_matching_invoice' });
+                    await new Promise(resolve => setTimeout(resolve, Math.max(0, issued + 1001 - Date.now())));
+                    const observed = Date.now();
+                    const first = await notify(reference, observed);
+                    assert.equal(first.status(), 200);
+                    assert.equal((await first.json()).payment.invoice_id, invoiceId);
+                    assert.equal((await notify(reference, observed)).status(), 200);
+                }
+                const command = [worker, String(shop.sellerId), invoiceId];
+                if (renewal || name === 'alpha') assert.equal(JSON.parse(runPhp(env, command, 3)).status, 'retry');
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    assert.equal(JSON.parse(runPhp(env, command)).status, 'delivered');
+                }
+                assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].creates, 1);
+                const capture = JSON.parse(runPhp(env, [credit, 'journal', name, 'capture', invoiceId]));
+                const expected = renewal ? '28000' : '54000';
+                assert.deepEqual(capture.lines.map(line => line.amountToman), [expected, expected]);
+                if (renewal) assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8'))[name].renewals, 1);
+            };
+
+            await require('./fixtures/seller-review-ui.cjs')({ browser, origin: alternateOrigin, key,
+                shop: shops.beta,
+                bridge: mode => {
+                    const flag = path.join(alternateEnv.YASB_SELLER_FIXTURE_PATH, 'main-agent');
+                    if (!mode) return fs.unlinkSync(flag);
+                    if (mode === 'approve') runPhp(alternateEnv, [routeFile, 'main-agent-link']);
+                    fs.writeFileSync(flag, '');
+                },
+                bind: ref => JSON.parse(runPhp(alternateEnv, ['scripts/checkout-seller-credit.php', 'bind-membership', 'beta', ref])),
+                fund: username => runPhp(env, [routeFile, 'application-credit', username]) });
+            await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
+                setUsage,
+                deliverPublished: invoiceId => {
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        assert.equal(JSON.parse(runPhp(env, [worker, '23', invoiceId])).status, 'delivered');
+                    }
+                    assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).gamma.creates, 1);
+                },
+                addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
+                snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
+            await bank.close();
+            console.log('Customer UI passed: two isolated shops, password signup and seller-scoped change, re-entry, invoice recovery, simulated Forapp and single delivery.');
+            return;
+        }
         const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 900 } });
         const foreignRequests = [];
         await context.route('**/*', route => {
@@ -161,19 +325,15 @@ function miniAppUrl(origin, channel, proof) {
         }]));
         const repricedEnv = { ...env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(repriced) };
         const priceFile = path.join(lab, 'channels.json');
-        const withRepricedCatalog = async check => {
-            fs.writeFileSync(priceFile, JSON.stringify(repriced));
+        const withCatalog = async (catalog, check) => {
+            fs.writeFileSync(priceFile, JSON.stringify(catalog));
             try {
                 return await check();
             } finally {
                 fs.rmSync(priceFile);
             }
         };
-        const worker = path.join(lab, 'scripts', 'checkout-delivery.php');
-        const credit = path.join(lab, 'scripts', 'checkout-seller-credit.php');
-        fs.mkdirSync(path.dirname(worker), { recursive: true });
-        fs.copyFileSync(path.join(root, 'scripts', 'checkout-delivery.php'), worker);
-        fs.copyFileSync(path.join(root, 'scripts', 'checkout-seller-credit.php'), credit);
+        const withRepricedCatalog = check => withCatalog(repriced, check);
         const sales = [];
         let firstCookie;
         const renewals = [];
@@ -196,6 +356,7 @@ function miniAppUrl(origin, channel, proof) {
             }));
             await page.getByRole('button', { name: 'ورود به فروشگاه' }).click();
             await expect(page.getByRole('heading', { name: shop.brand.name })).toBeVisible();
+            await expect(page.locator('.seller-nav')).toBeVisible();
             if (accessibility && index === 0) {
                 for (const theme of themes) {
                     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
@@ -203,6 +364,8 @@ function miniAppUrl(origin, channel, proof) {
                         await page.setViewportSize({ width, height: 900 });
                         await page.reload();
                         await expect(page.locator('#seller-content')).toHaveAttribute('aria-busy', 'false');
+                        await accessibility.scan(page, 'home', theme);
+                        await page.getByRole('link', { name: /خرید اشتراک/ }).click();
                         await expect(page.getByRole('button', { name: /اشتراک ۳۰ روزه/ })).toBeVisible();
                         await accessibility.scan(page, 'catalog', theme);
                     }
@@ -231,7 +394,9 @@ function miniAppUrl(origin, channel, proof) {
             })).json();
             assert.deepEqual(offers.obj, botOffers.obj);
 
+            await page.getByRole('link', { name: /خرید اشتراک/ }).click();
             await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await page.getByRole('button', { name: 'تأیید و صدور فاکتور' }).click();
             const invoice = page.locator('[data-invoice-id]');
             await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
             const purchased = await invoice.getAttribute('data-invoice-id');
@@ -310,6 +475,7 @@ function miniAppUrl(origin, channel, proof) {
             await page.getByRole('button', { name: 'بررسی وضعیت سفارش' }).click();
             await expect(page.getByRole('button', { name: /تمدید ۳۰ روزه/ })).toBeVisible();
             await page.getByRole('button', { name: /تمدید ۳۰ روزه/ }).click();
+            await page.getByRole('button', { name: 'تأیید و صدور فاکتور' }).click();
             await expect(invoice).not.toHaveAttribute('data-invoice-id', purchased);
             const renewed = await invoice.getAttribute('data-invoice-id');
             const quoteRequest = { requestReference: 'another-attempt', offer: 'standard', renewalOf: purchased };
@@ -451,6 +617,11 @@ function miniAppUrl(origin, channel, proof) {
                 }
                 const reversed = index === 0 ? 11 : 14;
                 assert.deepEqual(await buyerPoints(name), pointsBalance(18, reversed, 2, 2));
+                const history = (await (await api(name, 'view=loyalty-history')).json()).obj;
+                assert.equal(history.items.length, 2);
+                assert.equal(history.items.reduce((sum, item) => sum + Number(item.earned), 0), 18);
+                assert.equal(history.items.reduce((sum, item) => sum + Number(item.reversed), 0), Number(reversed));
+                assert.equal((await api(name, 'view=loyalty-history&before=0')).status(), 400);
             }
         });
         const otherSellerPoints = await context.request.get(`${origin}/api/checkout-draft.php?channel=alpha&export=seller-loyalty&invoiceId=${sales[1]}`, {
@@ -464,6 +635,7 @@ function miniAppUrl(origin, channel, proof) {
         console.log('Seller loyalty: two purchases and two renewals keep their original award, with zero before delivery, no repeated award and balances of seven and four points after refunds.');
         console.log('Seller price reconciliation: two purchases and two renewals keep issued retail and wholesale amounts after repricing; exact rial/toman collection, wrong and fractional receipts, partial/full refunds, and matched net amounts passed.');
         runPhp(env, [routeFile, 'identity-fixture']);
+        const notices = await storefrontNoticeFixture({ origin, shops, peer: noticePeer, request: context.request });
         const tgOrder = {};
         const tgApi = (name, query, options = {}) => context.request.fetch(
             `${origin}/api/checkout-draft.php?channel=${name}${query ? '&' + query : ''}`, {
@@ -472,10 +644,11 @@ function miniAppUrl(origin, channel, proof) {
         for (const [name, shop] of Object.entries(shops)) {
             const quote = await tgApi(name, '', { method: 'POST', data: { requestReference: `telegram-history-${name}`, offer: 'standard' } });
             assert.equal(quote.status(), 200);
-            const issued = await tgApi(name, '', { method: 'POST', data: { draftId: (await quote.json()).obj.draftId } });
-            assert.equal(issued.status(), 200);
+            const issued = await notices.issue(name, initData(shop.botToken), (await quote.json()).obj.draftId);
+            assert.equal(issued.status, 200);
             const invoiceId = (await issued.json()).obj.invoiceId;
             tgOrder[name] = invoiceId;
+            assert.equal((await notices.notify(name, invoiceId)).status, 409, 'Delivery is still pending');
             const body = JSON.stringify({ invoiceId, paymentId: `telegram-history-${name}`, amountToman: 89000 });
             const signature = createHmac('sha256', Buffer.from(shop.paymentSigningKey, 'hex'))
                 .update(`yasb.checkout.payment.v1\n${name}\n${body}`).digest('hex');
@@ -494,7 +667,7 @@ function miniAppUrl(origin, channel, proof) {
             });
         const webTabs = {};
         const miniTabs = {};
-        const linkedAt = {};
+        const redeemed = {};
         for (const [index, [name, shop]] of Object.entries(shops).entries()) {
             const other = name === 'alpha' ? 'beta' : 'alpha';
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 404);
@@ -504,20 +677,40 @@ function miniAppUrl(origin, channel, proof) {
             await webTab.setViewportSize({ width: index === 0 ? 390 : 768, height: 844 });
             await webTab.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
             await webTab.goto(`${origin}/app/storefront.php?channel=${name}`);
-            await webTab.getByRole('button', { name: 'پیوند حساب', exact: true }).click();
-            await webTab.getByLabel('شناسهٔ حساب تلگرام').fill(index === 0 ? '۷۱۰۰۰۰۰۱۰۰۰۲' : String(customer));
+            await webTab.getByRole('button', { name: 'حساب', exact: true }).click();
+            await expect(webTab.locator('[name=telegramId]')).toHaveCount(0);
+            await webTab.addInitScript(() => { window.open = () => null; });
+            await webTab.evaluate(() => { window.open = () => null; });
+            if (index === 0) {
+                // Older API clients may still pin an ID. A different signed account must fail.
+                const pinned = (await (await linkApi(context.request, name, 'begin', { telegramId: String(customer) })).json()).obj;
+                const wrong = initData(shop.botToken, new URL(pinned.telegramUrl).searchParams.get('start'), customer + 1);
+                assert.equal((await linkApi(context.request, name, 'confirm', { initData: wrong, approved: true })).status(), 409);
+            }
             const startResponse = webTab.waitForResponse(response => response.url().includes('/api/storefront-identity.php') && response.status() === 201);
-            await webTab.getByRole('button', { name: 'ساخت درخواست پیوند' }).click();
+            await webTab.getByRole('button', { name: 'اتصال به تلگرام' }).click();
             const { obj: requested } = await (await startResponse).json();
-            const param = new URL(requested.telegramUrl).searchParams.get('startapp');
+            const param = new URL(requested.telegramUrl).searchParams.get('start');
             assert.equal(await webTab.getByRole('link', { name: 'باز کردن تلگرام' }).getAttribute('href'), requested.telegramUrl);
             await expect(webTab.locator('.seller-match')).toHaveText(requested.matchCode);
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                mask: [webTab.locator('.seller-match')], path: path.join(process.env.YASB_LINK_PROOF, 'link-' + name + '.png') });
+            // Keep the initiating request for the replay check without a stranded
+            // response waiter masking a prior UI failure during browser teardown.
+            let completed;
+            webTab.on('response', response => {
+                if (response.url().includes('/api/storefront-identity.php') && response.status() === 200
+                    && response.request().postDataJSON()?.action === 'complete') completed = response.request();
+            });
             if (index === 0) {
                 const expected = { challenge: requested.challenge };
                 assert.equal((await linkApi(context.request, name, 'redeem', expected)).status(), 409);
                 assert.equal((await linkApi(context.request, other, 'review', { initData: initData(shops[other].botToken, param) })).status(), 409);
                 assert.equal((await linkApi(context.request, name, 'review', { initData: initData(shops[other].botToken, param) })).status(), 401);
-                assert.equal((await linkApi(context.request, name, 'confirm', { initData: initData(shop.botToken, param, customer + 1), approved: true })).status(), 409);
+                const view = (await api(name, 'view=brand')).headers()['x-store-view'];
+                assert.equal((await linkApi(context.request, name, 'complete', expected)).status(), 403);
+                const waiting = await linkApi(context.request, name, 'complete', expected, { 'X-Store-View': view });
+                assert.equal((await waiting.json()).obj.state, 'pending');
                 assert.equal((await linkApi(context.request, name, 'review', { initData: initData(shop.botToken, param) }, { Origin: 'https://other.invalid' })).status(), 403);
                 const wrongBrowser = await browser.newContext({ ignoreHTTPSErrors: true });
                 try {
@@ -536,9 +729,9 @@ function miniAppUrl(origin, channel, proof) {
                         await webTab.screenshot({ path: path.join(screenshotDir, 'storefront-link-web.png'), animations: 'disabled', fullPage: true });
                         await mini.screenshot({ path: path.join(screenshotDir, 'storefront-link-miniapp.png'), animations: 'disabled', fullPage: true });
                     }
-                    await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
-                    await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
-                    assert.equal((await linkApi(wrongBrowser.request, name, 'redeem', expected)).status(), 409);
+                    await mini.getByRole('button', { name: 'تأیید اتصال' }).click();
+                    await expect(mini.getByText('تأیید شد. به فروشگاه برگردید.')).toBeVisible();
+                    assert.equal((await linkApi(wrongBrowser.request, name, 'preview', expected)).status(), 409);
                 } finally {
                     await wrongBrowser.close();
                 }
@@ -547,36 +740,50 @@ function miniAppUrl(origin, channel, proof) {
                 miniTabs[name] = mini;
                 await mini.goto(miniAppUrl(origin, name, initData(shop.botToken, param)));
                 await expect(mini.locator('.seller-match')).toHaveText(requested.matchCode);
-                await mini.getByRole('button', { name: 'تأیید پیوند' }).click();
-                await expect(mini.getByText('تأیید شد. به مرورگر برگردید و پیوند را کامل کنید.')).toBeVisible();
+                await mini.getByRole('button', { name: 'تأیید اتصال' }).click();
+                await expect(mini.getByText('تأیید شد. به فروشگاه برگردید.')).toBeVisible();
             }
-            await webTab.getByRole('button', { name: 'تکمیل پیوند' }).click();
-            await expect(webTab.getByText('به همین فروشگاه پیوند خورده است.')).toBeVisible();
-            linkedAt[name] = requested.challenge;
-            assert.equal((await linkApi(context.request, name, 'redeem', { challenge: requested.challenge })).status(), 409);
+            await webTab.bringToFront();
+            await expect(webTab.getByText('تلگرام متصل است')).toBeVisible({ timeout: 12000 });
+            assert.ok(completed, 'The same browser must complete the link automatically');
+            redeemed[name] = completed.postDataJSON();
+            assert.equal(redeemed[name].challenge, requested.challenge);
+            assert.equal((await linkApi(context.request, name, 'complete', redeemed[name], {
+                'X-Store-View': completed.headers()['x-store-view'],
+            })).status(), 409);
+            if (process.env.YASB_LINK_PROOF) await webTab.locator('#seller-content').screenshot({
+                path: path.join(process.env.YASB_LINK_PROOF, 'connected-' + name + '.png') });
             assert.equal((await api(name, `invoiceId=${tgOrder[name]}`)).status(), 200);
             const oldWebOrder = await tgApi(name, `invoiceId=${sales[index]}`);
             assert.equal(oldWebOrder.status(), 200);
-            assert.equal((await oldWebOrder.json()).obj.renewalOffer, undefined);
+            assert.equal((await oldWebOrder.json()).obj.renewalOffer.finalPrice, 45000);
             assert.equal((await api(name, `invoiceId=${tgOrder[other]}`)).status(), 404);
+            for (const fetchPage of [api, tgApi]) {
+                const services = (await (await fetchPage(name, 'view=subscriptions')).json()).obj.items;
+                const ids = services.map(item => item.invoice_id);
+                assert.ok(ids.includes(sales[index]) && ids.includes(tgOrder[name]) && !ids.includes(tgOrder[other]));
+            }
             const visible = (await (await api(name, 'export=invoices')).json()).obj.invoices.map(order => order.invoiceId);
             assert.ok(visible.includes(sales[index]) && visible.includes(tgOrder[name]) && !visible.includes(tgOrder[other]));
-            await miniTabs[name].getByRole('button', { name: 'سفارش‌های من' }).click();
+            await miniTabs[name].locator('.seller-nav [data-section=account]').click();
+            await miniTabs[name].locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(miniTabs[name].locator(`button[data-invoice="${sales[index]}"]`)).toBeVisible();
         }
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);
         const competitor = await browser.newContext({ ignoreHTTPSErrors: true });
+        let pendingProof;
         try {
             const start = () => competitor.request.post(`${origin}/api/storefront.php?channel=alpha&session=start`, {
                 headers: { Origin: origin, 'X-Fixture-Web-Login': `alpha-other:${key}` }, data: {},
             });
             assert.equal((await start()).status(), 200);
             const challenge = (await (await linkApi(competitor.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
-            const startParam = new URL(challenge.telegramUrl).searchParams.get('startapp');
+            const startParam = new URL(challenge.telegramUrl).searchParams.get('start');
+            pendingProof = initData(shops.alpha.botToken, startParam);
             assert.equal((await linkApi(context.request, 'alpha', 'confirm', {
-                initData: initData(shops.alpha.botToken, startParam), approved: true,
-            })).status(), 200);
-            assert.equal((await linkApi(competitor.request, 'alpha', 'redeem', { challenge: challenge.challenge })).status(), 409);
+                initData: pendingProof, approved: true,
+            })).status(), 409);
+            assert.equal((await linkApi(competitor.request, 'alpha', 'preview', { challenge: challenge.challenge })).status(), 409);
             assert.equal((await api('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 200);
         } finally {
             await competitor.close();
@@ -594,31 +801,42 @@ function miniAppUrl(origin, channel, proof) {
             initData: initData(shops.alpha.botToken), approved: true,
         });
         assert.equal(tgDisconnect.status(), 200);
+        // The outstanding request in the other web session must not become eligible after unlink.
+        assert.equal((await linkApi(context.request, 'alpha', 'confirm', {
+            initData: pendingProof, approved: true,
+        })).status(), 409);
         assert.equal((await api('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 404);
         assert.equal((await api('alpha', `invoiceId=${sales[0]}`)).status(), 200);
         assert.equal((await tgApi('alpha', `invoiceId=${tgOrder.alpha}`)).status(), 200);
         assert.equal((await api('beta', `invoiceId=${tgOrder.beta}`)).status(), 200);
-        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: linkedAt.alpha })).status(), 409);
+        assert.equal((await linkApi(context.request, 'alpha', 'complete', redeemed.alpha, {
+            'X-Store-View': (await api('alpha', 'view=brand')).headers()['x-store-view'],
+        })).status(), 409);
         const pending = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         runPhp(env, [routeFile, 'expire-identity']);
-        const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('startapp'));
+        const expiredProof = initData(shops.alpha.botToken, new URL(pending.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'review', { initData: expiredProof })).status(), 409);
         const cancel = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
         assert.equal((await linkApi(context.request, 'alpha', 'cancel')).status(), 200);
-        const canceledProof = initData(shops.alpha.botToken, new URL(cancel.telegramUrl).searchParams.get('startapp'));
+        const canceledProof = initData(shops.alpha.botToken, new URL(cancel.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'confirm', { initData: canceledProof, approved: true })).status(), 409);
         const sessionLink = (await (await linkApi(context.request, 'alpha', 'begin', { telegramId: String(customer) })).json()).obj;
-        const sessionProof = initData(shops.alpha.botToken, new URL(sessionLink.telegramUrl).searchParams.get('startapp'));
+        const sessionProof = initData(shops.alpha.botToken, new URL(sessionLink.telegramUrl).searchParams.get('start'));
         assert.equal((await linkApi(context.request, 'alpha', 'confirm', { initData: sessionProof, approved: true })).status(), 200);
+        const approvedPreview = await linkApi(context.request, 'alpha', 'preview', { challenge: sessionLink.challenge });
+        assert.equal(approvedPreview.status(), 200);
+        const { digest } = (await approvedPreview.json()).obj;
+        assert.ok(digest);
         assert.equal((await api('alpha', 'session=end', { method: 'POST', headers: { Origin: origin }, data: {} })).status(), 200);
         assert.equal((await api('alpha', 'session=start', {
             method: 'POST', headers: { Origin: origin, 'X-Fixture-Web-Login': `alpha:${key}` }, data: {},
         })).status(), 200);
-        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: sessionLink.challenge })).status(), 409);
+        assert.equal((await linkApi(context.request, 'alpha', 'redeem', { challenge: sessionLink.challenge, approved: true, digest })).status(), 409);
         assert.equal((await api('alpha', `invoiceId=${sales[0]}`)).status(), 200);
         assert.equal(runPhp(env, [routeFile, 'financial-snapshot']), financialBefore);
         await Promise.all([...Object.values(webTabs), ...Object.values(miniTabs)].map(tab => tab.close()));
         console.log('Seller account linking: two verified web sessions, signed Telegram approvals, historical orders and all financial records preserved, cross-seller access/replay/expiry/cancellation rejected.');
+        await page.getByRole('button', { name: 'حساب', exact: true }).click();
         await page.getByRole('button', { name: 'خروج' }).click();
         await expect(page.getByRole('button', { name: 'ورود به فروشگاه' })).toBeVisible();
         assert.equal((await api('beta', `invoiceId=${sales[1]}`)).status(), 401);
@@ -636,10 +854,42 @@ function miniAppUrl(origin, channel, proof) {
             }
         }
         await alphaTab.close();
+        const gatedContext = await browser.newContext({ ignoreHTTPSErrors: true });
+        try {
+            requireAssetCookie = true;
+            const denied = await gatedContext.request.get(origin + '/app/assets/css/seller-store.css?v=gate', { maxRedirects: 0 });
+            assert.equal(denied.status(), 303);
+            await gatedContext.addCookies([{ name: 'fixture_asset_gate', value: 'allowed', url: origin, secure: true, httpOnly: true }]);
+            const gatedPage = await gatedContext.newPage();
+            assert.equal((await gatedPage.goto(`${origin}/app/storefront.php?channel=alpha`)).status(), 200);
+            await gatedPage.waitForFunction(() => !!navigator.serviceWorker.controller);
+            const devtools = await gatedContext.newCDPSession(gatedPage);
+            const manifest = await devtools.send('Page.getAppManifest');
+            assert.deepEqual(manifest.errors, []);
+            assert.equal(JSON.parse(manifest.data).name, shops.alpha.brand.name);
+            await devtools.detach();
+        } finally {
+            requireAssetCookie = false;
+            await gatedContext.close();
+        }
+        console.log('Storefront PWA: worker activates and Chromium parses the manifest behind a same-origin cookie gate.');
         await exerciseStorefrontPwa({
-            browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
+            browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl, withCatalog, notices,
             setAssetUnavailable: value => { unavailableAsset = value; },
         });
+        // Renewal must refresh the Telegram service to 3 GiB while web services stay at 2 GiB.
+        setUsage('alpha', tgOrder.alpha);
+        await require('./fixtures/storefront-migration.cjs')({
+            browser, origin, key, shop: shops.alpha, customer, tgApi, invoice: sales[0], telegramInvoice: tgOrder.alpha,
+            provider: () => JSON.parse(fs.readFileSync(statePath, 'utf8')).alpha,
+            deliver: id => {
+                const args = [worker, '21', id];
+                if (JSON.parse(runPhp(env, args, 3)).status === 'retry') runPhp(env, args);
+            },
+            linkApi, fixture: action => runPhp(env, [routeFile, action]), botPort,
+        });
+        runPhp(env, [routeFile, 'enable-email']);
+        await require('./fixtures/storefront-legacy-email.cjs')({ browser, origin, socket: env.YASB_WEB_LOGIN_SOCKET });
         accessibility?.finish();
         console.log('Storefront browser sessions: two sellers on one hostname and one seller on two HTTPS hostnames, scoped cookies, origin binding, independent logout, and no-store passed.');
         console.log('Storefront P0: 2 independent web shops, 2 purchases and 2 single-effect renewals, 4 verified payments, 0 foreign browser requests with Bot API offline; provider account replacement held for review without a mutation.');

@@ -2,7 +2,14 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Api\Runtime\SellerEnrollment;
+use Faoxima\Api\Runtime\SellerReview;
+use Faoxima\Api\Runtime\StorefrontAccounts;
+use Faoxima\Api\Runtime\StorefrontLogin;
+use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
+use Faoxima\Telegram\Runtime\SellerBotRegistry;
+use Faoxima\Orders\Checkout\SellerMembership;
 
 /**
  * Handler stage. Inherited by value: $pdo.
@@ -11,49 +18,8 @@ use PDO;
  */
 final class ShopsettingsRequest
 {
-    public static function handle(
-        &$SHOP_GROUPS,
-        &$_csrf,
-        $pdo,
-        &$query,
-        &$r,
-        &$row,
-        &$savedNum,
-        &$shopRows,
-        &$showSaved,
-        &$tableMissing
-    ) {
-        $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
-        $query->bindValue(":username", $_SESSION["user"] ?? '', PDO::PARAM_STR);
-        $query->execute();
-        $adminRow = $query->fetch(PDO::FETCH_ASSOC);
-        if (!isset($_SESSION["user"]) || !$adminRow) {
-            header('Location: login.php');
-            exit;
-        }
-
-        if (empty($_SESSION['csrf_token'])) {
-            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-        }
-        $_csrf = $_SESSION['csrf_token'];
-        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $incoming = $_POST['_csrf'] ?? '';
-            if (!hash_equals($_SESSION['csrf_token'], $incoming)) {
-                http_response_code(403);
-                exit('درخواست نامعتبر — توکن CSRF اشتباه است');
-            }
-        }
-
-
-        $tableMissing = false;
-        try {
-            $check = $pdo->query("SHOW TABLES LIKE 'shopSetting'");
-            if ($check && $check->fetchColumn() === false) $tableMissing = true;
-        } catch (\Throwable $e) {
-            $tableMissing = true;
-        }
-
-
+    public static function groups(array $channels): array
+    {
         $SHOP_GROUPS = [
             'capabilities' => [
                 'title' => 'قابلیت‌های فروشگاه',
@@ -71,8 +37,175 @@ final class ShopsettingsRequest
             ],
 
         ];
+        foreach ($channels as $channel => $config) {
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontAccounts::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با نام کاربری و رمز برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
+            if (!getenv('YASB_WEB_LOGIN_SOCKET', true)) {
+                continue;
+            }
+            $SHOP_GROUPS['capabilities']['fields'][] = [
+                'type' => 'toggle', 'name' => StorefrontLogin::setting($channel, $config['sellerId']),
+                'label' => 'ورود وب با کد ایمیلی برای ' . ($config['brand']['name'] ?? $channel) . ' (' . $channel . ')',
+                'on' => 'on', 'off' => 'off',
+            ];
+        }
+        return $SHOP_GROUPS;
+    }
+
+    public static function handle(
+        &$SHOP_GROUPS,
+        &$_csrf,
+        $pdo,
+        &$query,
+        &$r,
+        &$row,
+        &$savedNum,
+        &$shopRows,
+        &$showSaved,
+        &$tableMissing,
+        &$sellerReviews = null,
+        &$sellerMemberships = null,
+        &$botRegistrations = null
+    ) {
+        $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
+        $query->bindValue(":username", $_SESSION["user"] ?? '', PDO::PARAM_STR);
+        $query->execute();
+        $adminRow = $query->fetch(PDO::FETCH_ASSOC);
+        if (!isset($_SESSION["user"]) || !$adminRow) {
+            header('Location: login.php');
+            exit;
+        }
+
+        if (empty($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+        $_csrf = $_SESSION['csrf_token'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $incoming = $_POST['_csrf'] ?? '';
+            if (!is_string($incoming) || !hash_equals($_SESSION['csrf_token'], $incoming)) {
+                http_response_code(403);
+                exit('درخواست نامعتبر — توکن CSRF اشتباه است');
+            }
+        }
 
 
+        $tableMissing = false;
+        try {
+            $check = $pdo->query("SHOW TABLES LIKE 'shopSetting'");
+            if ($check && $check->fetchColumn() === false) $tableMissing = true;
+        } catch (\Throwable $e) {
+            $tableMissing = true;
+        }
+
+
+        try {
+            $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+        } catch (\InvalidArgumentException | \JsonException) {
+            error_log('[shopsettings] Web login requires valid checkout channels');
+            $channels = [];
+        }
+        $sellerReviews = [];
+        $sellerMemberships = [];
+        $memberSource = $reviewSource = null;
+        $admin = (string) $adminRow['username'];
+        $botRegistrations = [];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['register_bot']) || isset($_POST['revoke_bot']))) {
+            $name = $_POST['register_bot'] ?? $_POST['revoke_bot'];
+            try {
+                if (!is_string($name) || !isset($channels[$name]) || count($_POST) !== 2) throw new \DomainException();
+                if (isset($_POST['revoke_bot'])) {
+                    if (!SellerBotRegistry::revoke($pdo, $name, $channels[$name], $admin)) throw new \DomainException();
+                    unset($_SESSION['bot_command']);
+                } else {
+                    $command = SellerBotRegistry::issue($pdo, $name, $channels[$name], $admin);
+                    $_SESSION['bot_command'] = [$name, $command, time() + 300];
+                }
+            } catch (\DomainException | \PDOException) {
+                $_SESSION['shop_save_error'] = 'درخواست انجام نشد. شناسه و مالک را بررسی کنید. پس از قطع اتصال، توکن و کلید وب‌هوک هر دو باید تازه باشند.';
+            }
+            header('Location: shopsettings.php#seller-bots', true, 303);
+            exit;
+        }
+        $pending = $_SESSION['bot_command'] ?? null;
+        unset($_SESSION['bot_command']);
+        foreach ($channels as $name => $config) {
+            if (!isset($config['registrationOwner'])) continue;
+            header('Cache-Control: private, no-store');
+            try {
+                $status = SellerBotRegistry::status($pdo, $name, $config);
+                $active = $status === 'active';
+                $botRegistrations[$name] = [
+                    'name' => $config['brand']['name'], 'id' => strstr($config['botToken'], ':', true),
+                    'changed' => $status === 'changed', 'active' => $active, 'command' => !$active && $pending && $pending[0] === $name
+                        && $pending[2] > time() ? $pending[1] : null,
+                ];
+            } catch (\PDOException) {
+                $botRegistrations = [];
+                $_SESSION['shop_save_error'] = 'جدول ثبت ربات‌ها در دسترس نیست.';
+                break;
+            }
+        }
+        if (SellerReview::authorized($admin)) {
+            foreach ($channels as $channel => $config) {
+                $policy = SellerEnrollment::policy(getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '', $channel, $config['sellerId']);
+                if ($policy !== null) {
+                    $memberSource = $policy['source'];
+                    if (!empty($policy['manual'])) $reviewSource = $memberSource;
+                    break;
+                }
+            }
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['seller_membership'])) {
+            if (!$memberSource) {
+                http_response_code(403);
+                exit;
+            }
+            foreach (['seller_membership', 'revision', 'operation', 'reason'] as $field) {
+                if (!is_string($_POST[$field] ?? null)) {
+                    http_response_code(400);
+                    exit;
+                }
+            }
+            try {
+                if (!preg_match('/^[1-9][0-9]{0,17}$/D', $_POST['revision'])) throw new \DomainException();
+                SellerMembership::change($pdo, $memberSource, $_POST['seller_membership'], (int) $_POST['revision'],
+                    $_POST['operation'], $_POST['reason'], $admin);
+            } catch (\DomainException) {
+                $_SESSION['shop_save_error'] = 'عضویت تغییر نکرد. وضعیت فعلی و دلیل تغییر را بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-memberships', true, 303);
+            exit;
+        }
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['seller_review'])) {
+            if (!$reviewSource) {
+                http_response_code(403);
+                exit;
+            }
+            foreach (['seller_review', 'decision', 'reason'] as $field) {
+                if (!is_string($_POST[$field] ?? null)) {
+                    http_response_code(400);
+                    exit;
+                }
+            }
+            try {
+                SellerReview::decide($pdo, $reviewSource, $_POST['seller_review'], $_POST['decision'], $_POST['reason'], $admin);
+            } catch (\DomainException) {
+                $_SESSION['shop_save_error'] = 'درخواست تغییر کرده یا دلیل تصمیم معتبر نیست. صف را دوباره بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-reviews', true, 303);
+            exit;
+        }
+        if ($memberSource) {
+            header('Cache-Control: private, no-store');
+            $sellerMemberships = SellerMembership::listing($pdo, $memberSource);
+        }
+        if ($reviewSource) {
+            $sellerReviews = SellerReview::queue($pdo, $reviewSource);
+        }
+        $SHOP_GROUPS = self::groups($channels);
         $shopRows = [];
         if (!$tableMissing) {
             try {

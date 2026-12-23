@@ -4,6 +4,9 @@ Options -Indexes
 # (The public entries - index.php, admin.php, webhooks.php, api/, app/, payment/, panel/, sub/, installer/ - stay reachable.)
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    RewriteRule ^(?:s|shop)/worker\.js$ app/storefront-worker.php [L]
+    RewriteRule ^s/([0-9a-f]{12}(?:[0-9a-f]{4})?)$ app/storefront.php?shop=$1 [L]
+    RewriteRule ^shop/([a-z][a-z0-9-]{0,63})$ app/storefront.php?channel=$1 [L]
     RewriteRule ^(?:src|vendor|tests|docker|scripts|lib|graphify-out)(?:/|$) - [F,L]
     RewriteRule ^panel/lib(?:/|$) - [F,L]
     RewriteRule (?:^|/)\.(?!well-known(?:/|$)) - [F,L]

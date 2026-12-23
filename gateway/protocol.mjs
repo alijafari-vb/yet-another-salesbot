@@ -1,7 +1,7 @@
 const bytes = new TextEncoder();
 const hex = /^[0-9a-f]{64}$/;
 const routeName = /^[a-z][a-z0-9-]{0,63}$/;
-const packetLimit = 132000;
+const packetLimit = kind => ['seller-receipt', 'chat-receipt'].includes(kind) ? 1470000 : kind === 'telegram-update' ? 132000 : 24000;
 const toBytes = value => Uint8Array.from(value.match(/../g), octet => parseInt(octet, 16));
 
 async function signingKey(secret, usages) {
@@ -15,7 +15,7 @@ function authenticatedBytes(peer, destination, packet) {
 
 export async function seal(peer, destination, kind, channel, data) {
     const packet = JSON.stringify({ version: 1, time: Math.floor(Date.now() / 1000), nonce: crypto.randomUUID(), kind, channel, data });
-    if (bytes.encode(packet).byteLength > (kind === 'telegram-update' ? packetLimit : 24000)) {
+    if (bytes.encode(packet).byteLength > packetLimit(kind)) {
         throw new Error('Gateway packet too large');
     }
     const key = await signingKey(peer.key, ['sign']);
@@ -25,14 +25,14 @@ export async function seal(peer, destination, kind, channel, data) {
 }
 
 export async function open(peer, destination, envelope) {
-    if (!envelope || envelope.peer !== peer.name || typeof envelope.packet !== 'string' || bytes.encode(envelope.packet).byteLength > packetLimit
+    if (!envelope || envelope.peer !== peer.name || typeof envelope.packet !== 'string' || bytes.encode(envelope.packet).byteLength > packetLimit('seller-receipt')
         || typeof envelope.mac !== 'string' || !hex.test(envelope.mac)) throw new Error('Invalid envelope');
     const key = await signingKey(peer.key, ['verify']);
     if (!await crypto.subtle.verify('HMAC', key, toBytes(envelope.mac),
         authenticatedBytes(peer.name, destination, envelope.packet))) throw new Error('Invalid signature');
     const packet = JSON.parse(envelope.packet);
     if (packet.version !== 1 || !Number.isInteger(packet.time) || Math.abs(Date.now() / 1000 - packet.time) > 61
-        || (packet.kind !== 'telegram-update' && bytes.encode(envelope.packet).byteLength > 24000)
+        || bytes.encode(envelope.packet).byteLength > packetLimit(packet.kind)
         || !routeName.test(packet.channel) || !/^[0-9a-f-]{36}$/.test(packet.nonce ?? '')) throw new Error('Invalid packet');
     return packet;
 }

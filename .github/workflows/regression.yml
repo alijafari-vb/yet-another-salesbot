@@ -1,22 +1,63 @@
 name: Faoxima regression
+run-name: Regression PR ${{ github.event.pull_request.number || github.ref }} base ${{ github.event.pull_request.base.sha || github.sha }}
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
+    # These branches publish through long-running PRs #310 and #329.
+    branches-ignore: ['recovery/next', 'stabilization/309-web']
+    tags: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Only supersede stale work for the same draft. Never cancel a release, tag or manual check.
+concurrency:
+  group: regression-${{ github.event.pull_request.draft && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check roadmap, evidence, and staging groups
+        working-directory: docs/recovery/post-2.7/roadmap
+        run: |
+          python3 score.py --check
+          python3 -m unittest test_score
+      - name: Test change selection
+        run: python3 -m unittest discover -s .github/ci -p 'test_*.py'
+      - name: Validate the branch-specific UI audit and evidence links
+        run: python3 docs/recovery/UI-UX/check_audit.py
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/scope.py
+
   php:
+    needs: plan
+    # Keep both required matrix names even on a documentation-only push.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
         php: ['8.2', '8.4']
     services:
-      mariadb: &mariadb-fixture
+      mariadb:
         # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
-        image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+        image: ${{ needs.plan.outputs.mode == 'full' && 'mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0' || '' }}
         env:
           MARIADB_ROOT_PASSWORD: ci-local-password
         ports:
@@ -30,18 +71,33 @@ jobs:
       FAOXIMA_TEST_USER: root
       FAOXIMA_TEST_PASSWORD: ci-local-password
     steps:
-      - uses: actions/checkout@v5
-      - uses: shivammathur/setup-php@v2
+      - name: Enforce roadmap validation and explain scope
+        env:
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          test "$PLAN" = success
+          case "$MODE" in
+            full) echo "Running PHP regression" ;;
+            docs|ui) echo "PHP unchanged. Scope $MODE validated against a passing draft baseline." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+      - if: needs.plan.outputs.mode == 'full'
+        uses: actions/checkout@v5
+      - if: needs.plan.outputs.mode == 'full'
+        uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           extensions: &php-test-extensions mysqli, pdo_mysql, curl, mbstring, intl, gd, zip
           coverage: none
-      - name: Check project syntax
+      - if: needs.plan.outputs.mode == 'full'
+        name: Check project syntax
         run: |
           git ls-files -z '*.php' ':!:vendor/**' | xargs -0 -n 1 php -l
           bash -n install.sh
           bash -n docker/entrypoint.sh
-      - name: Run fixture-backed regressions
+      - if: needs.plan.outputs.mode == 'full'
+        name: Run fixture-backed regressions
         env:
           MYSQL_PWD: ci-local-password
         shell: bash
@@ -64,6 +120,10 @@ jobs:
           for test in scripts/tests/*.php; do
             name=${test##*/}
             name=${name%.php}
+            # Bank funding uses its own disposable schema. Rollback takes two versioned source trees.
+            if [[ "$name" == 'bank-funding' || "$name" == 'funding-rollback' ]]; then
+              continue
+            fi
             if [[ "$name" == 'market-rates' ]]; then
               for mode in primary partial swapwallet wallex unavailable; do
                 php "$test" "$mode"
@@ -78,6 +138,8 @@ jobs:
           done
 
   activity-mysql:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-latest
     services:
       mysql: &mysql-fixture
@@ -110,10 +172,21 @@ jobs:
         run: *php-fixture-regressions
 
   release-preflight:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
-      mariadb: *mariadb-fixture
+      mariadb: &mariadb-fixture
+        # Official MariaDB 11.4 mirrored by Google. Pin the upstream digest so retries use the same image.
+        image: mirror.gcr.io/library/mariadb@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+        env:
+          MARIADB_ROOT_PASSWORD: ci-local-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=3s --health-retries=20
       redis: &redis-fixture
         image: mirror.gcr.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
@@ -203,6 +276,16 @@ jobs:
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_credit CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           php scripts/tests/checkout-seller-credit.php
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_bank_funding CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_bank_funding;charset=utf8mb4' php scripts/tests/bank-funding.php
+      - name: Require fresh owner confirmation after seller bot token rotation
+        env:
+          FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_bot_rotation;charset=utf8mb4
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_bot_rotation CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/seller-bot-registry.php
       - name: Verify the read-only assistant for two sellers and their customers
         env:
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_read_only_assistant;charset=utf8mb4
@@ -210,6 +293,7 @@ jobs:
           FAOXIMA_TEST_DB_PASSWORD: ci-local-password
         run: |
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_read_only_assistant CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          php scripts/tests/collaborator-report-keys.php
           php scripts/tests/read-only-assistant.php > "$RUNNER_TEMP/yasb-read-only-assistant.json"
       - name: Exercise the Mini App, staff panel and bot webhook on the same ticket
         env:
@@ -270,6 +354,8 @@ jobs:
             ${{ runner.temp }}/yasb-assistant-recovery.json
 
   release-preflight-mysql:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
@@ -282,6 +368,8 @@ jobs:
     steps: *release-preflight-steps
 
   miniapp:
+    needs: plan
+    if: needs.plan.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     services:
       mariadb: *mariadb-fixture
@@ -299,6 +387,26 @@ jobs:
           coverage: none
       - run: npm install --no-package-lock --no-save playwright@1.65.1
       - run: npx playwright install --with-deps chromium
+      # Fail early on the isolated TLS rehearsal before the long storefront suite.
+      - name: Rehearse customer identity on the candidate TLS gateway
+        timeout-minutes: 5
+        run: bash scripts/tests/customer-identity-gateway.sh
+      - name: Check one agent account across native bot, Mini App, web and installed PWA
+        env:
+          MYSQL_PWD: ci-local-password
+          YASB_FOUR_ENTRY: '1'
+          YASB_PRIMARY_FIXTURE_DB: yasb_primary_agent
+          FAOXIMA_TEST_DB_USER: root
+          FAOXIMA_TEST_DB_PASSWORD: ci-local-password
+        run: |
+          export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
+          export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_primary_agent CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          lab=$(mktemp -d "$RUNNER_TEMP/yasb-primary.XXXXXXXX")
+          trap 'rm -rf -- "$lab"' EXIT
+          mkdir "$lab/app"
+          git archive HEAD | tar -xf - -C "$lab/app"
+          php scripts/tests/fixtures/primary-checkout.php "$lab/app"
       - run: node scripts/tests/miniapp-subscriptions.cjs
       - run: node scripts/tests/miniapp-identity.cjs
       - run: node scripts/tests/customer-identity-browser.cjs
@@ -321,7 +429,24 @@ jobs:
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
           export no_proxy=127.0.0.1,localhost NO_PROXY=127.0.0.1,localhost
           mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_storefront CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export YASB_LINK_PROOF="$RUNNER_TEMP/yasb-link-proof"
+          mkdir -p "$YASB_LINK_PROOF"
           node scripts/tests/storefront-p0.cjs
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_password CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_password;charset=utf8mb4'
+          YASB_WEB_CUSTOMER=1 node scripts/tests/storefront-p0.cjs
+          python3 scripts/design-v3.py --check
+          node scripts/tests/design-v3.cjs
+          mysql -h127.0.0.1 -uroot -e 'CREATE DATABASE yasb_seller_design CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          export FAOXIMA_TEST_DSN='mysql:host=127.0.0.1;dbname=yasb_seller_design;charset=utf8mb4'
+          YASB_TEST_DESIGN=1 node scripts/tests/storefront-p0.cjs
+      - name: Save masked storefront link screens from the isolated browser
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: storefront-link-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/yasb-link-proof/*.png
+          retention-days: 7
+          if-no-files-found: error
       - name: Exercise Worker and bidirectional VPS checkout and notifications
         env:
           MYSQL_PWD: ci-local-password
@@ -329,6 +454,7 @@ jobs:
           FAOXIMA_TEST_DB_PASSWORD: ci-local-password
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_gateway;charset=utf8mb4
         run: |
+          python3 -B -m unittest discover -s gateway/operator -p 'test_*.py'
           npm ci --prefix gateway --no-audit --no-fund
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
           export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1
@@ -336,6 +462,3 @@ jobs:
           node --test gateway/staging-recipient-policy.test.mjs
           node scripts/tests/gateway-p1.mjs
           node scripts/tests/gateway-runtime.mjs
-      - name: Rehearse customer identity on the candidate TLS gateway
-        timeout-minutes: 5
-        run: bash scripts/tests/customer-identity-gateway.sh

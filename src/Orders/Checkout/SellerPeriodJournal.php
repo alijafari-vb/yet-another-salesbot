@@ -13,6 +13,8 @@ final class SellerPeriodJournal
 {
     private const ACCOUNTS = [
         'capture' => ['seller_receivable', 'wholesale_sales'],
+        // The wholesale control account carries net debt less prepaid, including older postings.
+        'deposit' => ['settlement_clearing', 'seller_receivable'],
         'settlement' => ['settlement_clearing', 'seller_receivable'],
         'refund' => ['wholesale_returns', 'seller_receivable'],
         'retail_receipt' => ['retail_funds', 'retail_receipts_clearing'],
@@ -21,7 +23,7 @@ final class SellerPeriodJournal
         'opening_wholesale' => ['seller_receivable', 'wholesale_opening_balance'],
     ];
 
-    private const FUND_MOVEMENTS = ['retail_receipt', 'retail_refund', 'settlement'];
+    private const FUND_MOVEMENTS = ['retail_receipt', 'retail_refund', 'settlement', 'deposit'];
 
     public static function lines(string $kind, string $amount): array
     {
@@ -91,7 +93,8 @@ final class SellerPeriodJournal
             'movementDifferences' => $movementDifferences,
             'reconciled' => $movementDifferences === [] && array_diff($checks, ['0']) === [],
             'documents' => $documents,
-        ];
+        ] + ((string) $summary['wholesale_deposits'] !== '0'
+            ? ['wholesaleDepositsToman' => (string) $summary['wholesale_deposits']] : []);
     }
 
     private static function statementMovements(int $seller, array $statement): array
@@ -168,14 +171,19 @@ final class SellerPeriodJournal
                 SELECT 'settlement', LOWER(HEX(t.receipt_reference)), NULL, t.recorded_at, t.amount_toman
                 FROM checkout_seller_credit_settlement t JOIN scope s ON t.tenant_id = s.seller
                 WHERE t.recorded_at < s.until_at
+                UNION ALL
+                SELECT 'deposit', LOWER(HEX(d.receipt_reference)), NULL, d.recorded_at, d.amount_toman
+                FROM checkout_seller_credit_deposit d JOIN scope s ON d.tenant_id = s.seller
+                WHERE d.recorded_at < s.until_at
             ), totals AS (
                 SELECT COALESCE(SUM(CASE WHEN kind = 'retail_receipt' THEN amount ELSE 0 END), 0) AS retail_receipts,
                     COALESCE(SUM(CASE WHEN kind = 'retail_refund' THEN amount ELSE 0 END), 0) AS retail_refunds,
                     COALESCE(SUM(CASE WHEN kind = 'settlement' AND occurred_at >= from_at THEN amount ELSE 0 END), 0) AS wholesale_settlements,
+                    COALESCE(SUM(CASE WHEN kind = 'deposit' AND occurred_at >= from_at THEN amount ELSE 0 END), 0) AS wholesale_deposits,
                     COALESCE(SUM(CASE WHEN kind = 'capture' AND occurred_at < from_at THEN CAST(amount AS DECIMAL(32,0))
-                        WHEN kind IN ('settlement','refund') AND occurred_at < from_at THEN -CAST(amount AS DECIMAL(32,0)) ELSE 0 END), 0) AS opening_wholesale,
+                        WHEN kind IN ('settlement','refund','deposit') AND occurred_at < from_at THEN -CAST(amount AS DECIMAL(32,0)) ELSE 0 END), 0) AS opening_wholesale,
                     COALESCE(SUM(CASE WHEN kind = 'capture' THEN CAST(amount AS DECIMAL(32,0))
-                        WHEN kind IN ('settlement','refund') THEN -CAST(amount AS DECIMAL(32,0)) ELSE 0 END), 0) AS closing_wholesale
+                        WHEN kind IN ('settlement','refund','deposit') THEN -CAST(amount AS DECIMAL(32,0)) ELSE 0 END), 0) AS closing_wholesale
                 FROM movements CROSS JOIN scope
             )
             SELECT totals.*, s.opening_retail + totals.retail_receipts - totals.retail_refunds AS closing_retail,

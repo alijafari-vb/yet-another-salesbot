@@ -8,6 +8,7 @@ use Faoxima\Cashback\RenewalReward;
 use Faoxima\Orders\Checkout\Checkout;
 use Faoxima\Services\Subscriptions\ServiceSearch;
 use Faoxima\Services\Subscriptions\SubscriptionAccess;
+use Faoxima\Services\Subscriptions\SubscriptionIdentity;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use Faoxima\Services\Subscriptions\SubscriptionStatus;
 use Faoxima\Services\Subscriptions\SubscriptionTransfer;
@@ -28,6 +29,7 @@ function check(bool $condition, string $message): void
     }
 }
 
+$pdo->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', SubscriptionIdentity::schema()));
 $pdo->exec("CREATE TEMPORARY TABLE setting (redis_enabled VARCHAR(10))");
 $pdo->exec("INSERT INTO setting VALUES ('off')");
 $pdo->exec("CREATE TEMPORARY TABLE Payment_report (
@@ -89,7 +91,12 @@ check(RenewalReward::amount($pdo, ['id' => '10', 'agent' => 'n2'], 100000, 10000
 $provider = new class {
     public string $status = 'active';
     public bool $apply = true;
-    public bool $revoke = false;
+    public int $rotations = 0;
+    public bool $observed = false;
+    public function rotationFingerprint(string $panel, string $name, string $id): string
+    {
+        return hash('sha256', $this->observed ? 'rotated' : 'original');
+    }
     public int $changes = 0;
     public function DataUser(...$args): array
     {
@@ -106,7 +113,8 @@ $provider = new class {
     }
     public function Revoke_sub(string $panel, string $username): array
     {
-        return ['status' => $this->revoke ? 'successful' : 'Unsuccessful'];
+        ++$this->rotations;
+        throw new RuntimeException('Lost reply after rotation');
     }
 };
 
@@ -124,8 +132,15 @@ check(SubscriptionStatus::change($pdo, $provider, $invoice, 'active', asAdmin: t
 check(SubscriptionAccess::lookup($pdo, $id, ServiceSearch::VISIBLE_STATUS) !== null, 'Existing links resolve before transfer');
 check(SubscriptionTransfer::toUser($pdo, $provider, $invoice, '10', '20') !== ''
     && SubscriptionInvoice::find($pdo, '10', 'alice', $id) !== null, 'An unconfirmed Rebecca rotation keeps the original owner');
-$provider->revoke = true;
+check(SubscriptionTransfer::toUser($pdo, $provider, $invoice, '10', '20') !== ''
+    && $provider->rotations === 1, 'No repeated change while provider state is uncertain');
+$provider->observed = true;
 check(SubscriptionTransfer::toUser($pdo, $provider, $invoice, '10', '20') === '', 'Transfer rotates access and preserves the internal order');
+check($provider->rotations === 1 && SubscriptionInvoice::find($pdo, '10', 'alice', $id) === null,
+    'Lost rotation reply is reconciled without a second write or access by the former owner');
+$saleOwner = $pdo->prepare('SELECT id_user, price_product FROM ' . Statistics::rx_stats_sales_source($pdo) . ' s WHERE id_invoice = ?');
+$saleOwner->execute([$id]);
+check($saleOwner->fetch(PDO::FETCH_NUM) === ['10', '100000'], 'Original sale owner and amount remain unchanged');
 $new = SubscriptionInvoice::find($pdo, '20', 'alice', $id);
 check($new !== null && !empty($new['subscription_token'])
     && SubscriptionAccess::lookup($pdo, $id, ServiceSearch::VISIBLE_STATUS) === null

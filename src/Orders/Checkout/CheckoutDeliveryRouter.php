@@ -71,6 +71,34 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         return [$routes, $rebeccaOwners];
     }
 
+    /** Check the quoted destination without provisioning or extending an account. */
+    public function ready(array $draft): bool
+    {
+        $seller = (int) $draft['tenant_id'];
+        $customer = $draft['customer_id'];
+        $sold = json_decode($draft['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+        [$operation, $target] = Checkout::keyParts($draft['operation_key']);
+        if ($operation === 'getextenduser') {
+            $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $target);
+            if (!$source || ($sold['driver'] ?? null) !== 'rebecca') return false;
+            $source['source_id'] = $target;
+            $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        } elseif ($operation !== 'getconfigafterpay') {
+            return false;
+        }
+        $plan = $this->routes[$seller][$target] ?? null;
+        if (!$plan || !is_array($sold)) return false;
+        foreach (['driver', 'panelCode', 'rebeccaAdminId', 'serviceId'] as $binding) {
+            if (($sold[$binding] ?? null) !== ($plan[$binding] ?? null)) return false;
+        }
+        if ($sold['driver'] === 'rebecca') {
+            $this->rebecca->checkConnection($seller, $customer, $sold, $source ?? null);
+        } else {
+            $this->marzban->checkConnection($plan['panelCode']);
+        }
+        return true;
+    }
+
     public function hasSeller(int $sellerId): bool
     {
         return isset($this->routes[$sellerId]);
@@ -81,20 +109,52 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
         $this->deliverWithLink($sellerId, $customerId, $target, $idempotencyKey);
     }
 
+    public function transfer(int $seller, string $customer, string $id, string $old, ?callable $claim): string
+    {
+        $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $id);
+        if (empty($source['panel_name'])) throw new RuntimeException('Missing owner subscription');
+        $plan = json_decode($source['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
+        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        $route = $this->routes[$seller][$target] ?? [];
+        if (($plan['driver'] ?? null) !== 'rebecca' || ($route['driver'] ?? null) !== 'rebecca'
+            || $route['panelCode'] !== $plan['panelCode'] || $route['rebeccaAdminId'] !== $plan['rebeccaAdminId']) {
+            throw new RuntimeException('Seller connection changed');
+        }
+        return $this->rebecca->transfer($seller, $customer, $id, $source, $plan, $old, $claim);
+    }
+
+    public function refresh(int $seller, string $customer, string $invoice): bool
+    {
+        $source = CheckoutRenewals::source($this->pdo, $seller, $customer, $invoice);
+        if ($source === null) {
+            return false;
+        }
+        $target = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
+        $route = $this->routes[$seller][$target] ?? [];
+        $sold = json_decode($source['delivery_terms'] ?? 'null', true, 6, JSON_THROW_ON_ERROR);
+        if (($sold['driver'] ?? null) !== 'rebecca' || ($route['driver'] ?? null) !== 'rebecca'
+            || $route['panelCode'] !== $sold['panelCode'] || $route['rebeccaAdminId'] !== $sold['rebeccaAdminId']) {
+            return false;
+        }
+        $this->rebecca->refresh($seller, $customer, $invoice, $source, $sold);
+        return true;
+    }
+
     public function deliverWithLink(int $sellerId, string $customerId, string $target, string $idempotencyKey): string
     {
         if (!preg_match('/\Acheckout-([0-9a-f]{32})\z/', $idempotencyKey, $invoice)) {
             throw new RuntimeException('Delivery destination is not registered for this seller');
         }
-        $read = $this->pdo->prepare('SELECT d.delivery_terms, d.operation_key, intent.invoice_id AS bound
+        $read = $this->pdo->prepare('SELECT d.delivery_terms, d.operation_key, intent.invoice_id AS bound, o.panel_name
             FROM checkout_seller_invoice AS i JOIN checkout_draft AS d ON d.id = i.draft_id
+            LEFT JOIN checkout_owner_item o ON o.item_id=i.id AND o.draft_id=d.id AND o.tenant_id=d.tenant_id
             LEFT JOIN checkout_seller_delivery_intent AS intent ON intent.invoice_id = i.id
             WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.customer_id = ?');
         $read->execute([$invoice[1], $sellerId, $customerId]);
         $purchase = $read->fetch(PDO::FETCH_ASSOC);
         if (($purchase['operation_key'] ?? '') === CheckoutRenewals::KEY . $target) {
             $source = CheckoutRenewals::source($this->pdo, $sellerId, $customerId, $target);
-            if ($source === null) {
+            if ($source === null || $purchase['panel_name'] !== $source['panel_name']) {
                 throw new CheckoutRenewalReview('The owned subscription could not be verified');
             }
             $originalTarget = substr($source['operation_key'], strlen(CheckoutChannels::PURCHASE_KEY));
@@ -121,6 +181,6 @@ final class CheckoutDeliveryRouter implements CheckoutDeliveryLinkDriver
             $plan = $sold;
         }
         $driver = $plan['driver'] === 'rebecca' ? $this->rebecca : $this->marzban;
-        return $driver->deliver($sellerId, $customerId, $target, $invoice[1], $plan);
+        return $driver->deliver($sellerId, $customerId, $target, $invoice[1], $plan, $purchase['panel_name']);
     }
 }

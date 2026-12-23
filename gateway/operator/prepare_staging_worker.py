@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Owner-input-only configuration builder for the dedicated staging Worker."""
+"""Build the dedicated staging Worker configuration from approved staging inputs."""
 import argparse
 import getpass
 import json
 import os
 import re
 import secrets
+import stat
 import warnings
 from urllib.parse import urlsplit
 
@@ -21,18 +22,19 @@ def https_url(value, *, core=False):
         raise ValueError("Invalid core gateway endpoint")
     return value
 
-def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password):
+def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password, pending_seller=False):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", peer):
         raise ValueError("Invalid staging peer")
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         raise ValueError("Invalid staging peer key")
     if not re.fullmatch(r"[0-9a-f]{64}", ingress_password) or ingress_password == key:
         raise ValueError("Invalid independent staging ingress password")
-    if set(channels) != set(ROLES):
-        raise ValueError("Both staging roles are required")
+    roles = ("primary",) if pending_seller else ROLES
+    if set(channels) != set(roles):
+        raise ValueError("Invalid roles for the staging setup phase")
     tokens = set()
     secrets = set()
-    for role in ROLES:
+    for role in roles:
         entry = channels[role]
         if set(entry) != {"botToken", "webhookSecret", "storeUrl"}:
             raise ValueError("Invalid channel fields")
@@ -52,7 +54,7 @@ def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password)
             or any(type(i) is not int or not 0 < i <= 9007199254740991 for i in tester_ids)
             or len(set(tester_ids)) != len(tester_ids)):
         raise ValueError("Invalid staging tester allowlist")
-    return {
+    config = {
         "GATEWAY_PEER": peer,
         "GATEWAY_KEY": key,
         "GATEWAY_CHANNELS": json.dumps(channels, separators=(",", ":")),
@@ -60,6 +62,9 @@ def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password)
         "CORE_GATEWAY_PASSWORD": ingress_password,
         "STAGING_TESTER_IDS": json.dumps(tester_ids, separators=(",", ":")),
     }
+    if pending_seller:
+        config.update(STAGING_MANAGED_SELLER_PENDING="1", ENABLE_TELEGRAM_UPDATES="1")
+    return config
 
 def new_staging_peer():
     """Generate an independent staging identity; no existing settings are read."""
@@ -67,6 +72,32 @@ def new_staging_peer():
     return NEW_STAGING_PEER, key, {
         NEW_STAGING_PEER: {"key": key, "channels": list(ROLES)}
     }
+
+
+def read_managed_seller(path):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    with os.fdopen(fd, encoding="utf-8") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("Invalid managed seller artifact permissions")
+        bundle = json.load(file)
+    reservation = bundle["reservation"]
+    core = bundle["coreChannel"]
+    worker = bundle["workerChannel"]
+    if set(core) != {"seller"} or set(worker) != {"seller"} or reservation["channel"] != "seller":
+        raise ValueError("Invalid managed seller channel")
+    core, worker = core["seller"], worker["seller"]
+    owner, bot, tenant = (reservation[field] for field in ("owner_id", "bot_id", "tenant_id"))
+    token = worker["botToken"]
+    if (any(type(value) is not int or value < 1 for value in (owner, bot, tenant))
+            or core["registrationOwner"] != owner or core["sellerId"] != tenant or core["agentSetup"] is not True
+            or core["identityApp"] != reservation["username"] or core["botToken"] != token
+            or not isinstance(token, str) or not token.startswith(f"{bot}:")
+            or core["webhookSecret"] != worker["webhookSecret"]
+            or urlsplit(worker["storeUrl"]).query != "channel=seller"):
+        raise ValueError("Managed seller core and Worker settings disagree")
+    return worker, owner
 
 
 def write_config(path, config):
@@ -82,6 +113,9 @@ def main():
     parser.add_argument("--output", required=True, help="New private file; never overwritten")
     parser.add_argument("--new-peer", action="store_true", help="Generate a fresh staging peer, not an existing credential")
     parser.add_argument("--core-peer-output", help="New private core peer fragment; required with --new-peer")
+    setup = parser.add_mutually_exclusive_group()
+    setup.add_argument("--pending-seller", action="store_true", help="Start the staging Worker with only the manager bot")
+    setup.add_argument("--managed-seller", help="Private artifact from checkout-managed-bot.php prepare-staging")
     args = parser.parse_args()
     if args.new_peer != bool(args.core_peer_output):
         parser.error("--new-peer and --core-peer-output must be used together")
@@ -89,8 +123,8 @@ def main():
         parser.error("Output paths must differ")
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
-        # All values are supplied by the owner from an approved staging source.
-        # This utility never reads the existing runtime, environment, or bot config.
+        # Sources are supplied explicitly. Never read the current runtime configuration.
+        managed = read_managed_seller(args.managed_seller) if args.managed_seller else None
         if args.new_peer:
             if os.path.lexists(args.output) or os.path.lexists(args.core_peer_output):
                 raise FileExistsError()
@@ -101,14 +135,23 @@ def main():
         core = getpass.getpass("Approved staging HTTPS core URL: ")
         ingress_password = getpass.getpass("Staging core ingress password: ")
         channels = {}
-        for role in ROLES:
+        for role in (("primary",) if args.pending_seller else ROLES):
+            if role == "seller" and managed is not None:
+                channels[role] = managed[0]
+                continue
             channels[role] = {
                 "botToken": getpass.getpass(role + " test bot token: "),
                 "webhookSecret": getpass.getpass(role + " staging webhook secret: "),
                 "storeUrl": getpass.getpass(role + " staging store URL: "),
             }
         ids = json.loads(getpass.getpass("Approved tester IDs (JSON integer array): "))
-        config = build_config(peer, key, core, channels, ids, ingress_password=ingress_password)
+        config = build_config(peer, key, core, channels, ids, ingress_password=ingress_password,
+                              pending_seller=args.pending_seller)
+        if managed is not None and managed[1] not in ids:
+            raise ValueError("Managed seller owner must be authorized in the staging Worker")
+        if managed is not None:
+            # Replace the pending setting when applying the two-channel configuration.
+            config.update(STAGING_MANAGED_SELLER_PENDING="0", ENABLE_TELEGRAM_UPDATES="1")
         if args.new_peer:
             write_config(args.core_peer_output, core_peer)
         try:

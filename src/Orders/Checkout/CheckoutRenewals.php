@@ -28,13 +28,23 @@ final class CheckoutRenewals
     /** Only a delivered purchase with a verified provider account can be renewed. */
     public static function source(PDO $pdo, int $seller, string $customer, string $invoice, bool $lock = false): ?array
     {
-        $read = $pdo->prepare("SELECT d.operation_key, d.delivery_terms, intent.provider_user_id,
+        $owner = str_starts_with($customer, 'owner:');
+        $name = $owner ? 'o.panel_name' : 'NULL AS panel_name';
+        $settlement = $owner ? "JOIN checkout_owner_item o ON o.item_id=i.id AND o.tenant_id=d.tenant_id
+                AND o.draft_id=d.id AND o.reserved=1 AND d.customer_id=CONCAT('owner:',o.owner_id)
+            JOIN checkout_owner_sale s ON s.invoice_id=i.id AND s.tenant_id=d.tenant_id
+                AND s.sale_toman=d.final_price AND s.cost_toman=d.wholesale_toman
+                AND s.profit_toman=CAST(s.sale_toman AS SIGNED)-CAST(s.cost_toman AS SIGNED)
+            JOIN checkout_seller_credit_hold h ON h.invoice_id=i.id AND h.tenant_id=d.tenant_id
+                AND h.state='captured' AND h.amount_toman=s.cost_toman"
+            : 'JOIN checkout_seller_payment AS p ON p.invoice_id = i.id AND p.tenant_id = d.tenant_id AND p.amount_toman = d.final_price';
+        $read = $pdo->prepare("SELECT $name, d.operation_key, d.delivery_terms, intent.provider_user_id,
             LOWER(HEX(intent.binding)) AS binding
             FROM checkout_seller_invoice AS i
             JOIN checkout_draft AS d ON d.id = i.draft_id
             JOIN checkout_seller_delivery AS j ON j.invoice_id = i.id AND j.state = 'delivered'
             JOIN checkout_seller_delivery_intent AS intent ON intent.invoice_id = i.id AND intent.provider_user_id IS NOT NULL
-            JOIN checkout_seller_payment AS p ON p.invoice_id = i.id AND p.tenant_id = d.tenant_id AND p.amount_toman = d.final_price
+            $settlement
             WHERE i.id = UNHEX(?) AND d.tenant_id = ? AND d.customer_id = ?
             AND d.operation_key LIKE 'getconfigafterpay|%'" . ($lock ? ' FOR UPDATE' : ''));
         $read->execute([$invoice, $seller, $customer]);

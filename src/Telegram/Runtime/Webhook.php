@@ -267,6 +267,12 @@ final class Webhook
         ) !== true) {
             return;
         }
+        // A linking challenge must never enter referral attribution or be stored as an invite.
+        // Keep all onboarding gates, then dispatch the original authenticated update.
+        if (getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)
+            && StorefrontLinkPrompt::challenge($update['message']['text'] ?? null, null) !== null) {
+            $text = '/shop';
+        }
         if (\Faoxima\Telegram\Conversation\Onboarding::handle(
             Chat_type: $Chat_type ?? null,
             admin_ids: $admin_ids ?? null,

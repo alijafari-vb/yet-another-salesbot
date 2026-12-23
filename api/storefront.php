@@ -23,11 +23,18 @@ if (array_key_exists('event', $_GET)
     Response::notFound();
 }
 
-CheckoutDraft::run($channels, static function (): PDO {
+$connect = static function (): PDO {
+    static $database;
+    if ($database instanceof PDO) {
+        return $database;
+    }
     define('FAOXIMA_LAZY_MYSQLI', true);
     require __DIR__ . '/../config.php';
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('Storefront database unavailable');
     }
-    return $pdo;
-}, static fn (string $channel, array $config): string => StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId']));
+    return $database = $pdo;
+};
+CheckoutDraft::run($channels, $connect, static function (string $channel, array $config, ?array &$owner = null) use ($origin, $issuer, $connect): string {
+    return StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $connect, $config, $owner);
+});

@@ -4,12 +4,19 @@ const reply = (status, obj = {}, headers = {}) => Response.json({ status: status
     status, headers: { 'Cache-Control': 'no-store', ...headers },
 });
 const noticeCopy = Object.freeze({
+    agent: 'درخواست نمایندگی جدید دارید. در پنل اصلی، بخش «درخواست‌های نمایندگی» را بررسی کنید.',
+    receipt: 'رسید کارت‌به‌کارت جدید برای بررسی دارید. پیش از تأیید، واریز را در حساب بانکی بررسی کنید.',
     welcome: 'به فروشگاه اشتراک خوش آمدید.',
     purchase: 'اشتراک شما آماده شد. لینک را در سفارش‌های من ببینید.',
     renewal: 'تمدید اشتراک شما انجام شد.',
 });
 
-async function checkout(request, url) {
+const cardFields = Object.freeze({
+    register: ['card', 'holder'], rotate: ['card', 'holder'], inbox: [], upload: ['invoice', 'photo'], photo: ['receipt'],
+    reject: ['receipt'], approve: ['receipt', 'amount', 'tracking'],
+});
+
+async function checkout(request, url, sellerSupport, sellerCards, sellerPlans) {
     const proof = request.headers.get('X-Telegram-Init-Data');
     if (!proof || proof.length > 8192) return null;
     const version = request.headers.get('X-YASB-Checkout-Version');
@@ -17,12 +24,30 @@ async function checkout(request, url) {
     const fields = [...url.searchParams].filter(([key]) => key !== 'channel');
     const selector = Object.fromEntries(fields);
     if (Object.keys(selector).length !== fields.length) return null;
-    if (request.method === 'POST' && fields.length === 0) {
+    if (request.method === 'POST') {
         if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
-        return { method: 'POST', selector, proof, body: await readJson(request, 2048) };
+        if (sellerCards && fields.length === 1 && selector.workspace === '1') {
+            const body = await readJson(request, 2048);
+            const routes = ['owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings',
+                'owner/inbox','owner/receipt','owner/receiptDesk'];
+            if (sellerPlans) routes.push('owner/products','owner/editor');
+            if (!routes.includes(body.route)) return null;
+            return { method: 'POST', selector, proof, body };
+        }
+        if (sellerCards && fields.length === 1 && Object.hasOwn(selector, 'card')) {
+            if (!Object.hasOwn(cardFields, selector.card)) return null;
+            const keys = cardFields[selector.card];
+            const body = await readJson(request, selector.card === 'upload' ? 1450000 : 2048);
+            if (Object.keys(body).length !== keys.length || keys.some(key => typeof body[key] !== 'string')) return null;
+            return { method: 'POST', selector, proof, body };
+        }
+        if (fields.length && (!sellerSupport || fields.length !== 1 || selector.support !== 'direct')) return null;
+        const body = await readJson(request, 2048);
+        if (fields.length && (Object.keys(body).length !== 1 || typeof body.username !== 'string')) return null;
+        return { method: 'POST', selector, proof, body };
     }
     if (request.method !== 'GET' || fields.length !== 1
-        || !('invoiceId' in selector || ['brand', 'offers', 'loyalty'].includes(selector.view))) return null;
+        || !('invoiceId' in selector || ['brand', 'offers', 'loyalty', 'guide'].includes(selector.view))) return null;
     return { method: 'GET', selector, proof };
 }
 
@@ -35,7 +60,7 @@ function privateStart(update) {
     return { chatId: chat.id, updateId };
 }
 
-function privateTelegramSender(update) {
+function privateTelegramSender(update, channel) {
     const { message, callback_query: callback } = update;
     if (Object.keys(update).length !== 2 || Boolean(message) === Boolean(callback)) return null;
     const event = message ?? callback;
@@ -44,8 +69,14 @@ function privateTelegramSender(update) {
     const chat = (message ?? callback.message)?.chat;
     if (chat?.type !== 'private' || chat.id !== sender.id) return null;
     if (message) {
+        if (Object.hasOwn(message, 'managed_bot_created')) {
+            const bot = message.managed_bot_created?.bot;
+            return channel === 'primary' && bot?.is_bot === true && Number.isSafeInteger(bot.id) && bot.id > 0
+                && Object.keys(message).every(key => ['message_id', 'date', 'from', 'chat', 'managed_bot_created'].includes(key))
+                ? sender.id : null;
+        }
         if (typeof message.text !== 'string' || !message.text || Array.from(message.text).length > 4096
-            || ['successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
+            || ['contact', 'photo', 'successful_payment', 'refunded_payment', 'web_app_data', 'passport_data',
                 'forward_origin', 'via_bot', 'business_connection_id'].some(field => Object.hasOwn(message, field))) return null;
     } else if (typeof callback.id !== 'string' || !/^[0-9]{1,32}$/.test(callback.id)
         || Object.hasOwn(callback, 'inline_message_id') || typeof callback.data !== 'string'
@@ -62,6 +93,9 @@ function telegramUserId(proof) {
 }
 
 const primaryMiniAppActions = new Map([
+    ['agent_status', 'GET'],
+    ['agent_apply', 'POST'],
+    ['agent_services', 'POST'],
     ['countries', 'GET'],
     ['categories', 'GET'],
     ['time_ranges', 'GET'],
@@ -107,7 +141,7 @@ function coreResponse(result) {
     return new Response(result.body, { status: result.status, headers });
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false }) {
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false, enableSellerPlans = false, chatReceipt }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
@@ -119,10 +153,12 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
         }
         const { channel, data } = request;
         if (request.kind !== 'notice' || !Object.hasOwn(channels, channel) || typeof data?.id !== 'string') return reply(400);
+        const agent = data.id.startsWith('agent:');
+        if (agent && (channel !== 'primary' || !enablePrimaryMiniApp)) return reply(404);
         const claim = await call('notice-claim', channel, { id: data.id });
         if (!claim.ok) return reply(claim.status);
         const { obj } = await claim.json();
-        if (!Number.isSafeInteger(obj?.chatId) || !Object.hasOwn(noticeCopy, obj.kind)) return reply(502);
+        if (!Number.isSafeInteger(obj?.chatId) || !Object.hasOwn(noticeCopy, obj.kind) || agent !== (obj.kind === 'agent')) return reply(502);
         let outcome = 'review';
         try {
             if (await sendBot(channel, obj.chatId, noticeCopy[obj.kind], obj.kind)) outcome = 'sent';
@@ -150,7 +186,10 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
         try {
             if (url.pathname === '/api/checkout-draft.php') {
                 kind = 'checkout';
-                payload = await checkout(request, url);
+                const stagingSeller = channel === 'seller' && !!allowTester;
+                payload = await checkout(request, url, stagingSeller && enableSellerSupport, stagingSeller && enableSellerCards,
+                    stagingSeller && enableSellerPlans);
+                if (payload?.selector.card === 'upload') kind = 'seller-receipt';
                 if (!payload) return reply(400);
                 // The core still authenticates the complete signed Telegram payload.
                 if (allowTester && !allowTester(channel, telegramUserId(payload.proof))) return reply(403);
@@ -160,7 +199,14 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 const update = await readJson(request, 65536);
                 if (enableTelegramUpdates) {
                     if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
-                    const sender = privateTelegramSender(update);
+                    if (chatReceipt && enableSellerCards && channel === 'seller' && update.message?.photo) {
+                        try {
+                            return reply(await chatReceipt(update, channels.seller.botToken, allowTester, call, sendBot));
+                        } catch {
+                            return reply(503);
+                        }
+                    }
+                    const sender = privateTelegramSender(update, channel);
                     if (sender === null || !allowTester?.(channel, sender)) return reply(200);
                     kind = 'telegram-update';
                     payload = { update: JSON.stringify(update) };
@@ -194,10 +240,14 @@ export function botSender(channels) {
         const { botToken, storeUrl } = channels[channel];
         if (!/^[1-9][0-9]*:[A-Za-z0-9_-]+$/.test(botToken ?? '')) return false;
         const body = { chat_id: chatId, text };
-        if (kind === 'welcome' && storeUrl) {
+        if ((kind === 'welcome' || kind === 'receipt') && storeUrl) {
             const url = new URL(storeUrl);
             if (url.protocol !== 'https:' || url.username || url.password) return false;
-            body.reply_markup = { inline_keyboard: [[{ text: 'باز کردن فروشگاه', web_app: { url: url.href } }]] };
+            if (kind === 'receipt') {
+                url.searchParams.set('section', 'transfer');
+                url.searchParams.set('workspace', 'owner/inbox');
+            }
+            body.reply_markup = { inline_keyboard: [[{ text: kind === 'receipt' ? 'بررسی رسیدها' : 'باز کردن فروشگاه', web_app: { url: url.href } }]] };
         }
         const result = await fetch('https://api.telegram.org/bot' + botToken + '/sendMessage', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },

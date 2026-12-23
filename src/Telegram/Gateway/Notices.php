@@ -46,6 +46,24 @@ final class Notices
         });
     }
 
+    /** Receipt photos remain in the core. Resolve the active owner again when claiming. */
+    public static function pendingReceipts(PDO $db, int $shop): array
+    {
+        $q = $db->prepare("SELECT CONCAT('receipt:',LOWER(HEX(receipt_id))) FROM checkout_card_receipt
+            WHERE tenant_id=? AND state='pending' AND notice_state='pending' ORDER BY submitted_at LIMIT 20");
+        $q->execute([$shop]);
+        return $q->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    public static function claimReceipt(PDO $db, int $shop, string $id, int $owner): ?array
+    {
+        $claim = bin2hex(random_bytes(16));
+        $q = $db->prepare("UPDATE checkout_card_receipt SET notice_state='sending',notice_token=UNHEX(?)
+            WHERE tenant_id=? AND receipt_id=UNHEX(?) AND state='pending' AND notice_state='pending'");
+        $q->execute([$claim, $shop, substr($id, 8)]);
+        return $q->rowCount() === 1 ? ['claim' => $claim, 'chatId' => $owner, 'kind' => 'receipt'] : null;
+    }
+
     public static function pending(PDO $pdo, string $channel, int $seller): array
     {
         $stmt = $pdo->prepare("SELECT n.notice_id FROM checkout_gateway_notice AS n
@@ -79,6 +97,12 @@ final class Notices
 
     public static function ack(PDO $pdo, string $channel, int $seller, string $id, string $grant, string $outcome): bool
     {
+        if (str_starts_with($id, 'receipt:')) {
+            $stmt = $pdo->prepare("UPDATE checkout_card_receipt SET notice_state=?,notice_token=NULL
+                WHERE tenant_id=? AND receipt_id=UNHEX(?) AND notice_state='sending' AND notice_token=UNHEX(?)");
+            $stmt->execute([$outcome, $seller, substr($id, 8), $grant]);
+            return $stmt->rowCount() === 1;
+        }
         $stmt = $pdo->prepare("UPDATE checkout_gateway_notice SET state = ?, updated_at = ?
             WHERE channel = ? AND notice_id = ? AND tenant_id = ? AND state = 'sending' AND grant_token = UNHEX(?)");
         $stmt->execute([$outcome, time(), $channel, $id, $seller, $grant]);

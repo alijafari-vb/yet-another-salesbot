@@ -195,7 +195,7 @@ final class ReservationOrders
             'snapshot' => is_array($snapshot) ? $snapshot : [],
             'mutation' => 'none',
         ];
-        if ($ctx['admin_blocked'] || (is_array($snapshot) && ($snapshot['status'] ?? '') === 'disabled')) {
+        if (!\Faoxima\Orders\Checkout\PrimaryPolicy::allows($runtimePdo,'reserve') || $ctx['admin_blocked'] || (is_array($snapshot) && ($snapshot['status'] ?? '') === 'disabled')) {
             \Faoxima\Services\Renewal\RenewalLog::rx_renewal_log($stage, 'admin_blocked', $logCtx + ['admin_blocked' => !empty($ctx['admin_blocked'])]);
             return array_merge($base, ['ok' => false, 'blocked' => true, 'reason' => 'admin_blocked', 'text' => \Faoxima\Services\Renewal\RenewalText::rxRenewalReasonText('admin_blocked')]);
         }

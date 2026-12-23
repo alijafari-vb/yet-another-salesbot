@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { expect } = require('playwright/test');
+const { exerciseBotRename } = require('./storefront-rename.cjs');
 
 const cachePrefix = 'yasb-storefront:';
 const screens = process.env.YASB_PWA_SCREENSHOTS;
@@ -58,7 +59,8 @@ async function updateState(page) {
     });
 }
 
-async function exerciseStorefrontPwa({ browser, origin, shops, key, root, initData, sales, tgOrder, miniAppUrl, setAssetUnavailable }) {
+async function exerciseStorefrontPwa({ browser, origin, shops, key, root, customer, initData, sales, tgOrder, miniAppUrl,
+    setAssetUnavailable, withCatalog, notices }) {
     const webUrl = seller => origin + '/app/storefront.php?channel=' + seller;
     const brand = seller => shops[seller].brand.name;
     const contextOptions = { ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
@@ -98,39 +100,44 @@ async function exerciseStorefrontPwa({ browser, origin, shops, key, root, initDa
     }
 
     const installer = await browser.newBrowserCDPSession();
-    for (const seller of Object.keys(shops)) {
-        const manifestId = webUrl(seller);
-        const inspection = await browser.newContext(contextOptions);
-        try {
-            const page = await inspection.newPage();
-            await page.goto(manifestId);
-            await controller(page);
-            const devtools = await inspection.newCDPSession(page);
-            const manifest = await devtools.send('Page.getAppManifest');
-            assert.deepEqual(manifest.errors, []);
-            assert.equal(manifest.parsed?.scope, origin + '/app/storefront.php');
-            const { installabilityErrors } = await devtools.send('Page.getInstallabilityErrors');
-            assert.deepEqual(installabilityErrors.filter(error => error.errorId !== 'in-incognito'), []);
-            await devtools.detach();
-        } finally {
-            await inspection.close();
-        }
-        await installer.send('PWA.install', { manifestId, installUrlOrBundleUrl: manifestId });
-        try {
+    const installed = [];
+    const launchInstalled = async () => {
+        for (const manifestId of installed) {
             const { targetId } = await installer.send('PWA.launch', { manifestId });
-            await expect.poll(async () => (await installer.send('Target.getTargetInfo', { targetId })).targetInfo.url)
-                .toBe(manifestId);
-            await installer.send('Target.closeTarget', { targetId });
-        } finally {
-            await installer.send('PWA.uninstall', { manifestId });
+            try {
+                await expect.poll(async () => (await installer.send('Target.getTargetInfo', { targetId })).targetInfo.url)
+                    .toBe(manifestId);
+            } finally {
+                await installer.send('Target.closeTarget', { targetId });
+            }
         }
-    }
-    await installer.detach();
+    };
 
     const context = await browser.newContext(contextOptions);
     const asset = path.join(root, 'app/assets/css/seller-store.css');
     const original = fs.readFileSync(asset);
     try {
+        for (const seller of Object.keys(shops)) {
+            const manifestId = webUrl(seller);
+            const inspection = await browser.newContext(contextOptions);
+            try {
+                const page = await inspection.newPage();
+                await page.goto(manifestId);
+                await controller(page);
+                const devtools = await inspection.newCDPSession(page);
+                const manifest = await devtools.send('Page.getAppManifest');
+                assert.deepEqual(manifest.errors, []);
+                assert.equal(manifest.parsed?.scope, origin + '/app/storefront.php');
+                const { installabilityErrors } = await devtools.send('Page.getInstallabilityErrors');
+                assert.deepEqual(installabilityErrors.filter(error => error.errorId !== 'in-incognito'), []);
+                await devtools.detach();
+            } finally {
+                await inspection.close();
+            }
+            await installer.send('PWA.install', { manifestId, installUrlOrBundleUrl: manifestId });
+            installed.push(manifestId);
+        }
+        await launchInstalled();
         await login(context, 'alpha');
         await login(context, 'beta');
         let page = await context.newPage();
@@ -151,10 +158,10 @@ async function exerciseStorefrontPwa({ browser, origin, shops, key, root, initDa
                 await page.setViewportSize({ width, height: 844 });
                 await ready(page, webUrl(seller), brand(seller));
                 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-                const orders = page.getByRole('button', { name: 'سفارش‌های من' });
+                const orders = page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]');
                 assert.ok((await orders.boundingBox()).height >= 44);
             }
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await page.locator('button[data-invoice="' + sales[index] + '"]').click();
             await expect(page.getByRole('button', { name: 'کپی لینک اشتراک' })).toBeVisible();
             const privateLink = await page.locator('input[readonly]').inputValue();
@@ -220,10 +227,17 @@ async function exerciseStorefrontPwa({ browser, origin, shops, key, root, initDa
         await ready(page, webUrl('beta'), brand('beta'));
         await expect.poll(() => cacheInventory(page)).toEqual([initial]);
         assert.equal(await page.evaluate(async () => (await caches.keys()).includes('fixture-unrelated')), true);
+        await exerciseBotRename({ page, context, origin, shops, customer, initData, sales, tgOrder, webUrl, miniAppUrl,
+            cacheInventory, withCatalog, notices, launchInstalled });
     } finally {
         setAssetUnavailable(false);
         fs.writeFileSync(asset, original);
         await context.close();
+        try {
+            for (const manifestId of installed) await installer.send('PWA.uninstall', { manifestId });
+        } finally {
+            await installer.detach();
+        }
     }
     console.log('Storefront PWA: two Chromium installations and launches, public-only cache, offline recovery, failed install, upgrade and rollback passed.');
     console.log('Storefront mobile readiness, Chromium loopback HTTPS (no throttling): ' + JSON.stringify(observations));

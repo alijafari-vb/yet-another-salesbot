@@ -61,7 +61,24 @@ assert.equal((await hook('primary', 'primary-fixture', {
 })).status, 200);
 assert.equal((await hook('primary', 'primary-fixture', { ...message, callback_query: callback.callback_query })).status, 200);
 assert.equal(exchanges.length, 1);
-for (const [channel, update] of [['primary', message], ['seller', callback]]) {
+// Acknowledgement does not imply delivery of unsupported Telegram media.
+for (const channel of ['primary', 'seller']) {
+    for (const media of [{ photo: [{ file_id: 'fixture' }] }, { contact: { user_id: testerId } }]) {
+        for (const text of [undefined, '/start']) {
+            const response = await hook(channel, channel + '-fixture', {
+                update_id: 33, message: { from: sender, chat, text, ...media },
+            });
+            assert.equal(response.status, 200);
+            assert.equal(exchanges.length, 1);
+        }
+    }
+}
+const ticketReply = { update_id: 31, message: { from: sender, chat, text: 'پاسخ آزمایشی',
+    reply_to_message: { from: { id: 101, is_bot: true }, chat, message_id: 29, text: 'درخواست پاسخ' } } };
+const olderMessage = { update_id: 32, callback_query: { ...callback.callback_query,
+    data: 'ys:t:view:' + 'b'.repeat(32) + ':' + '1'.repeat(19) } };
+for (const [channel, update] of [['primary', message], ['seller', callback],
+    ['primary', ticketReply], ['seller', ticketReply], ['primary', olderMessage], ['seller', olderMessage]]) {
     const delivered = await hook(channel, channel + '-fixture', update);
     assert.equal(delivered.status, 200);
     assert.equal(delivered.headers.get('X-YASB-Telegram-Ingress'), 'core');
@@ -71,6 +88,17 @@ for (const [channel, update] of [['primary', message], ['seller', callback]]) {
     assert.equal(last.channel, channel);
     assert.deepEqual(JSON.parse(last.data.update), update);
 }
+const created = { update_id: 8, message: { from: sender, chat, managed_bot_created: { bot: { id: 802, is_bot: true } } } };
+const beforeCreation = exchanges.length;
+for (const unsafe of [{ ...created.message, forward_origin: {} }, { ...created.message, text: '/start' },
+    { ...created.message, managed_bot_created: { bot: sender } }]) {
+    await hook('primary', 'primary-fixture', { ...created, message: unsafe });
+}
+await hook('seller', 'seller-fixture', created);
+assert.equal(exchanges.length, beforeCreation);
+await hook('primary', 'primary-fixture', created);
+assert.equal(exchanges.length, beforeCreation + 1);
+assert.deepEqual(JSON.parse(exchanges.at(-1).data.update), created);
 upstream = 503;
 assert.equal((await hook('seller', 'seller-fixture', callback)).status, 503);
 upstream = 302;
@@ -79,3 +107,5 @@ assert.equal((await hook('primary', 'primary-fixture', {
     ...message, message: { ...message.message, text: 'ا'.repeat(32768) },
 })).status, 400);
 console.log('Gateway envelope, fixed checkout routes, Telegram message/callback, channel isolation, and retry passed.');
+
+await import('./gateway-reconnect.mjs');

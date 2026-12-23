@@ -1,0 +1,18 @@
+diff --git a/telegram_guard.py b/telegram_guard.py
+--- a/telegram_guard.py
++++ b/telegram_guard.py
+@@ -128,6 +128,14 @@
+         if set(update) == {'update_id', 'message'}:
+             message = update['message']
+             self.private_actor(message)
++            if 'managed_bot_created' in message:
++                require(self.identities[alias].role == 'primary' and message['from'].get('is_bot') is False)
++                require(set(message) <= {'message_id', 'date', 'from', 'chat', 'managed_bot_created'})
++                event = message['managed_bot_created']
++                bot = event.get('bot') if isinstance(event, dict) else None
++                require(isinstance(bot, dict) and bot.get('is_bot') is True)
++                require(type(bot.get('id')) is int and 0 < bot['id'] <= 9007199254740991)
++                return positive(message['chat']['id'])
+             require(isinstance(message.get('text'), str) and 0 < len(message['text']) <= 4096)
+             require(not any(k in message for k in ('successful_payment','refunded_payment','web_app_data','passport_data','forward_origin','via_bot','business_connection_id')))
+             return positive(message['chat']['id'])

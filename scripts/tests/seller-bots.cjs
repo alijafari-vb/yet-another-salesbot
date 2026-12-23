@@ -15,13 +15,13 @@ const lab = fs.mkdtempSync(path.join(os.tmpdir(), 'yasb-seller-'));
 const customer = 710000000001;
 const idempotentUpdate = { update_id: 18001, message: { text: '/start', chat: { id: customer, type: 'private' }, from: { id: customer } } };
 const freshSecret = () => randomBytes(32).toString('hex');
-const alpha = { sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const alpha = { independentStore: true, sellerId: 21, botToken: `101:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'alpha-collection', forappKey: freshSecret(),
     brand: { name: 'آلفا نت', mark: 'آ', accent: '#64a8e8' }, offers: {
         standard: { target: 'alpha-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 54000 },
         plus: { target: 'alpha-plus', label: 'اشتراک ۶۰ روزه', finalPrice: 158000, wholesalePrice: 95000 },
     } };
-const beta = { sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
+const beta = { independentStore: true, sellerId: 22, botToken: `202:${freshSecret()}`, webhookSecret: freshSecret(), supportKey: freshSecret(), paymentSigningKey: freshSecret(), reportKey: freshSecret(),
     forappAccount: 'beta-collection', forappKey: freshSecret(),
     brand: { name: 'بتا ارتباط', mark: 'ب', accent: '#7fc987' }, offers: {
         standard: { target: 'beta-standard', label: 'اشتراک ۳۰ روزه', finalPrice: 89000, wholesalePrice: 60000 },
@@ -111,7 +111,7 @@ async function setHostTheme(page, light) {
     let browser, server, provider;
     try {
         assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
-        const env = { ...process.env, FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
+        const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
             FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(boughtRoutes),
             YASB_LEGACY_FORAPP_KEY: legacyCollector,
             FAOXIMA_SELLER_BOT_FIXTURE_API: `http://127.0.0.1:${mockBotApi.address().port}`, YASB_SELLER_FIXTURE_PATH: lab };
@@ -155,6 +155,21 @@ async function setHostTheme(page, light) {
             const ordersLink = new URL(sent[index].message.reply_markup.inline_keyboard[0][1].web_app.url);
             const width = index === 0 ? 390 : 360;
             await page.setViewportSize({ width, height: 844 });
+            const menu = sent[index].message.reply_markup.inline_keyboard.flat();
+            assert.ok(menu.some(button => button.callback_data === 'ys:v:0'));
+            assert.ok(!menu.some(button => ['requestagent', 'agentpanel', 'admin'].includes(button.callback_data)));
+            for (const section of ['services', 'account', 'tickets', 'campaigns']) {
+                const target = new URL(menu.find(button => button.web_app?.url.endsWith('&section=' + section)).web_app.url);
+                assert.equal(target.searchParams.get('channel'), channel);
+                await page.goto(launchUrl(origin + target.pathname + target.search, initData(config.botToken)));
+                await page.locator('#seller-content[aria-busy="false"]').waitFor();
+                if (section === 'account') {
+                    await expect(page.locator('#seller-content [data-section="tickets"]')).toBeVisible();
+                } else {
+                    const title = { services: 'اشتراک‌های من', tickets: 'پشتیبانی', campaigns: 'پیام‌های فروشگاه' }[section];
+                    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+                }
+            }
             let catalogAttempts = 0;
             const failCatalog = route => {
                 if (new URL(route.request().url()).searchParams.get('view') !== 'offers') return route.fallback();
@@ -164,8 +179,9 @@ async function setHostTheme(page, light) {
             const checkoutRoute = '**/api/checkout-draft.php?*';
             await page.route(checkoutRoute, failCatalog);
             await page.goto(launchUrl(origin + ordersLink.pathname + ordersLink.search, initData(config.botToken)));
+            await page.locator('#seller-content[aria-busy="false"]').waitFor();
             await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
-            await expect(page.getByRole('button', { name: 'سفارش‌های من' })).toHaveAttribute('aria-pressed', 'true');
+            await expect(page.locator('.seller-nav [data-section=account]')).toHaveAttribute('aria-current', 'location');
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
             assert.equal(catalogAttempts, 0, 'Opening orders must not depend on the catalog');
             await page.unroute(checkoutRoute, failCatalog);
@@ -177,17 +193,25 @@ async function setHostTheme(page, light) {
             await inViewport(page, 320);
             await page.setViewportSize({ width, height: 844 });
             await inViewport(page, width);
+            await expect(page.locator('.home-action-grid a')).toHaveCount(4);
             await setHostTheme(page, false);
             await capture(`${channel}-mobile-dark`);
             await setHostTheme(page, true);
             await page.keyboard.press('Tab');
-            await expect(page.getByRole('button', { name: 'خرید اشتراک' })).toBeFocused();
+            await expect(page.getByRole('button', { name: 'پروفایل' })).toBeFocused();
+            await page.keyboard.press('Tab');
+            await page.keyboard.press('Tab');
+            await expect(page.getByRole('link', { name: /خرید اشتراک/ })).toBeFocused();
             await capture(`${channel}-mobile-light`);
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            if (index === 0) await require('./fixtures/design-navigation.cjs')(page, setHostTheme, screenshots);
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByText('هنوز سفارشی ثبت نکرده‌اید.')).toBeVisible();
             await page.getByRole('button', { name: 'خرید اشتراک' }).click();
             await page.evaluate(({ channel, customer }) =>
                 sessionStorage.setItem(`checkout.request.${channel}.${customer}.standard`, 'shared-purchase'), { channel, customer });
+            await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await expect(page.getByRole('heading', { name: 'مرور سفارش' })).toBeVisible();
+            const confirm = page.getByRole('button', { name: 'تأیید و صدور فاکتور' });
             if (index === 0) {
                 const lostResponse = async route => {
                     const body = route.request().postDataJSON();
@@ -197,18 +221,19 @@ async function setHostTheme(page, light) {
                     await page.unroute('**/api/checkout-draft.php?*', lostResponse);
                 };
                 await page.route('**/api/checkout-draft.php?*', lostResponse);
-                await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+                await confirm.click();
                 await expect(page.getByRole('status')).toContainText('دوباره تلاش کنید');
                 await capture('alpha-retry-mobile');
             }
-            await page.getByRole('button', { name: /اشتراک ۳۰ روزه/ }).click();
+            await confirm.click();
             await expect(page.getByRole('heading', { name: 'سفارش ثبت شد' })).toBeVisible();
             await expect(page.getByText('در انتظار پرداخت', { exact: true })).toBeVisible();
             const invoiceId = await page.locator('[data-invoice-id]').getAttribute('data-invoice-id');
             assert.match(invoiceId, /^[0-9a-f]{32}$/);
             invoiceIds.push(invoiceId);
             if (channel === 'beta') await capture('beta-order-mobile');
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('.seller-nav [data-section=account]').click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByText(invoiceId, { exact: true })).toBeVisible();
             if (index !== 0) await expect(page.getByText(invoiceIds[0], { exact: true })).toHaveCount(0);
         }
@@ -299,6 +324,28 @@ async function setHostTheme(page, light) {
             await expect(page.getByRole('heading', { name: 'سفارش‌های من' })).toBeVisible();
             await page.getByRole('button', { name: /آمادهٔ استفاده/ }).click();
             await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toHaveValue(`${providerFixture.origin}/${name}/sub/${invoiceIds[index]}`);
+            await page.getByText('راهنمای اتصال', { exact: true }).click();
+            await expect(page.getByText(/در برنامهٔ اتصال/)).toBeVisible();
+            await page.getByRole('button', { name: 'پشتیبانی این سفارش' }).click();
+            await page.getByLabel('موضوع').fill('اتصال ' + name);
+            await page.getByLabel('متن پیام').fill('سرویس را چطور راه‌اندازی کنم؟');
+            await page.getByRole('button', { name: 'ارسال تیکت' }).click();
+            await expect(page.getByText(/سرویس را چطور/)).toBeVisible();
+            await page.getByRole('button', { name: 'خانه' }).click();
+            await expect(page.locator('.home-action-grid')).toBeVisible();
+            await expect(page.locator('[data-invoice]')).toHaveCount(1);
+            await capture(name + '-after-delivery');
+            await page.getByRole('link', { name: /پشتیبانی/ }).click();
+            await expect(page.getByText('اتصال ' + name)).toBeVisible();
+            await expect(page.locator('[data-thread]')).toHaveCount(1);
+            await page.getByRole('button', { name: 'اشتراک‌ها', exact: true }).click();
+            const subscription = page.locator('.service-preview[data-invoice]');
+            await expect(subscription).toContainText('ربکا');
+            await expect(subscription).toContainText('2 GB');
+            await expect(subscription).toContainText(index === 0 ? '8 GB' : '18 GB');
+            await capture(name + '-subscriptions');
+            await page.locator('[data-invoice]').click();
+            await expect(page.getByRole('textbox', { name: 'لینک اشتراک' })).toBeVisible();
             if (index === 1) {
                 await page.setViewportSize({ width: 1024, height: 800 });
                 await inViewport(page, 1024);
@@ -342,7 +389,7 @@ async function setHostTheme(page, light) {
         await expect(page.getByRole('heading', { name: beta.brand.name })).toBeVisible();
         await page.goBack();
         await expect(page.getByRole('heading', { name: alpha.brand.name })).toBeVisible();
-        await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+        await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
         await expect(page.getByText(invoiceIds[0], { exact: true })).toBeVisible();
 
         const campaignScreen = name => launchUrl(`${origin}/app/seller.php?channel=${name}&section=campaigns`, initData(channels[name].botToken));
@@ -394,7 +441,7 @@ async function setHostTheme(page, light) {
             await page.goto(launchUrl(refundView, initData(config.botToken)));
             await expect(page.getByRole('heading', { name: config.brand.name })).toBeVisible();
             await setHostTheme(page, index !== 0);
-            await page.getByRole('button', { name: 'سفارش‌های من' }).click();
+            await page.locator('button[data-section="orders"], .home-action-grid a[href="#/orders"]').click();
             await expect(page.getByRole('button', { name: new RegExp(label) })).toBeVisible();
             await page.getByRole('button', { name: new RegExp(label) }).click();
             await expect(page.getByRole('heading', { name: 'جزئیات سفارش' })).toBeFocused();
@@ -440,6 +487,27 @@ async function setHostTheme(page, light) {
         const nativeIds = [];
         for (const [name, config] of Object.entries(channels)) {
             const native = async (update, status = 200) => assert.equal((await hook(name, config.webhookSecret, update)).status, status);
+            const prior = [sent.length, acknowledgements.length];
+            await native(nativeUpdate(19100, 'درخواست نمایندگی'));
+            await native(nativeUpdate(19101, '/start requestagent'));
+            await native(nativeUpdate(19102, 'requestagent', true));
+            await native(nativeUpdate(19103, 'agentpanel', true));
+            await native(nativeUpdate(19104, 'admin', true));
+            await native(nativeUpdate(19105, 'ys:v:bad', true));
+            assert.deepEqual([sent.length, acknowledgements.length], prior);
+            await native(nativeUpdate(19106, '/services'));
+            const services = sent.at(-1).message;
+            assert.match(services.text, /سرویس‌های من/);
+            assert.ok(callbacks(services).includes('ys:o:' + invoiceIds[nativeIds.length]));
+            assert.ok(!callbacks(services).includes('ys:o:' + invoiceIds[1 - nativeIds.length]));
+            await native(nativeUpdate(19107, 'ys:v:0', true, customer + 1));
+            assert.ok(!callbacks(sent.at(-1).message).some(value => value.startsWith('ys:o:')));
+            await native(nativeUpdate(19108, '/account'));
+            assert.ok(sent.at(-1).message.text.includes(String(customer)));
+            await native(nativeUpdate(19109, '/support'));
+            assert.ok(sent.at(-1).message.text.includes('پشتیبانی'));
+            await native(nativeUpdate(19110, '/help'));
+            assert.ok(sent.at(-1).message.text.includes('/services'));
             await native(nativeUpdate(19001, '/shop'));
             assert.match(sent.at(-1).message.text, new RegExp(config.brand.name));
             const quoteButton = callbacks(sent.at(-1).message).find(value => value.startsWith('ys:q:'));
@@ -460,6 +528,16 @@ async function setHostTheme(page, light) {
             assert.ok(acknowledgements.some(entry => entry.channel === name && entry.message.callback_query_id === '19003'));
             const id = sent.at(-1).message.text.match(/\b[0-9a-f]{32}\b/)[0];
             nativeIds.push(id);
+            const direct = new URL(sent.at(-1).message.reply_markup.inline_keyboard.flat()
+                .find(button => button.web_app?.url.includes('&invoice=')).web_app.url);
+            assert.equal(direct.searchParams.get('channel'), name);
+            assert.equal(direct.searchParams.get('invoice'), id);
+            await page.goto(launchUrl(origin + direct.pathname + direct.search, initData(config.botToken)));
+            await expect(page.locator('[data-invoice-id]')).toHaveAttribute('data-invoice-id', id);
+            direct.searchParams.set('invoice', invoiceIds[1 - (nativeIds.length - 1)]);
+            await page.goto(launchUrl(origin + direct.pathname + direct.search, initData(config.botToken)));
+            await expect(page.getByRole('heading', { name: 'سفارش در دسترس نیست' })).toBeVisible();
+            await expect(page.locator('[data-invoice-id]')).toHaveCount(0);
             await native(nativeUpdate(19004, '/orders'));
             assert.ok(callbacks(sent.at(-1).message).includes('ys:o:' + id));
             await native(nativeUpdate(19005, 'ys:o:' + id, true, customer + 1));

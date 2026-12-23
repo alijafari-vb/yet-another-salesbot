@@ -62,6 +62,27 @@ function assistantFixtureState(PDO $pdo): array
     return $snapshot;
 }
 
+function assistantServer(string $fixture, int $worker, array $channels, string $listen = '127.0.0.1:0'): array
+{
+    $log = "$fixture/http-$worker.log";
+    $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-S', $listen, '-t', $fixture],
+        [2 => ['file', $log, 'w']], $pipes, null, array_replace(getenv(), [
+            'FAOXIMA_READ_ONLY_ASSISTANT' => '1', 'FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR)]));
+    assistantCheck(is_resource($server), 'Could not start assistant fixture');
+    for ($attempt = 0; $attempt < 50; $attempt++) {
+        if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($log) ?: '', $address)) {
+            break;
+        }
+        usleep(20000);
+    }
+    if (!isset($address[1])) {
+        proc_terminate($server);
+        proc_close($server);
+        throw new RuntimeException('Assistant fixture did not start');
+    }
+    return [$server, $address[1]];
+}
+
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 $pdo->exec(CheckoutDrafts::tableDdl());
@@ -82,6 +103,8 @@ foreach (['alpha' => [21, 1000], 'beta' => [22, 3000]] as $name => [$seller, $am
         'reportKey' => bin2hex(random_bytes(32)), 'offers' => ['standard' => ['target' => 'fixture', 'finalPrice' => $amount]]];
     $invoices[$name] = assistantFixtureInvoice($pdo, $seller, $customer, $amount, 'same-reference', $now);
 }
+$collaboratorKey = bin2hex(random_bytes(32));
+$channels['alpha']['collaboratorReportKeys'] = ['analyst' => $collaboratorKey, 'accounts' => bin2hex(random_bytes(32))];
 $expired = assistantFixtureInvoice($pdo, 21, $customer, 750, 'expired-fixture', $now - 700);
 $otherCustomerInvoice = assistantFixtureInvoice($pdo, 21, $other, 2250, 'other-customer-fixture', $now);
 SellerCredit::configure($pdo, 21, 11000, false);
@@ -94,7 +117,8 @@ foreach ($channels as $name => $channel) {
 }
 $fixture = sys_get_temp_dir() . '/yasb-assistant-' . bin2hex(random_bytes(12));
 assistantCheck(mkdir($fixture, 0700), 'Could not create assistant fixture directory');
-$server = null;
+$servers = [];
+$origins = [];
 try {
     mkdir($fixture . '/api', 0700);
     symlink($root . '/src', $fixture . '/src');
@@ -103,6 +127,7 @@ try {
 <?php
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
 CONFIG);
+    copy($root . '/api/checkout-draft.php', $fixture . '/api/checkout-draft.php');
     // Supply the HTTPS server flag as the deployment does. Fixture headers only affect this test harness.
     file_put_contents($fixture . '/gateway.php', <<<'GATEWAY'
 <?php
@@ -113,19 +138,47 @@ if (isset($_SERVER['HTTP_X_FIXTURE_DISABLED'])) {
     putenv('FAOXIMA_READ_ONLY_ASSISTANT');
 }
 GATEWAY);
-    $server = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$fixture/gateway.php", '-S', '127.0.0.1:0', '-t', $fixture],
-        [2 => ['file', $fixture . '/http.log', 'a']], $pipes, null, array_replace(getenv(), [
-            'FAOXIMA_READ_ONLY_ASSISTANT' => '1', 'FAOXIMA_CHECKOUT_DRAFT_CHANNELS' => json_encode($channels, JSON_THROW_ON_ERROR)]));
-    assistantCheck(is_resource($server), 'Could not start assistant fixture');
-    for ($attempt = 0; $attempt < 50; $attempt++) {
-        if (preg_match('~(http://127\.0\.0\.1:[0-9]+)~', file_get_contents($fixture . '/http.log') ?: '', $address)) {
-            break;
-        }
-        usleep(20000);
+    foreach ([0, 1] as $worker) {
+        [$servers[$worker], $origins[$worker]] = assistantServer($fixture, $worker, $channels);
     }
-    assistantCheck(isset($address[1]), 'Assistant fixture did not start');
-    $ask = static fn ($channel, $actor, $headers, $invoice) => assistantRequest($address[1], $channel, $actor, $headers,
+    $base = $origins[0];
+    $ask = static fn ($channel, $actor, $headers, $invoice) => assistantRequest($base, $channel, $actor, $headers,
         ['question' => 'وضعیت و مبلغ فاکتور ' . $invoice . '؟']);
+    $invoicePath = '/api/checkout-draft.php?' . http_build_query([
+        'channel' => 'alpha', 'export' => 'seller-invoices', 'invoiceId' => $invoices['alpha'],
+    ]);
+    $checkRole = static function (string $origin, string $key, int $expected) use ($invoicePath, $invoices): void {
+        $headers = ['Authorization: Bearer ' . $key];
+        $context = stream_context_create(['http' => ['header' => $headers, 'ignore_errors' => true, 'timeout' => 3]]);
+        $body = file_get_contents($origin . $invoicePath, false, $context);
+        $status = (int) explode(' ', $http_response_header[0])[1];
+        assistantCheck($status === $expected, 'Incorrect invoice authorization on worker');
+        [$assistantStatus, $answer] = assistantRequest($origin, 'alpha', 'seller', $headers,
+            ['question' => 'وضعیت و مبلغ فاکتور ' . $invoices['alpha'] . '؟']);
+        assistantCheck($assistantStatus === $expected, 'Incorrect assistant authorization on worker');
+        $invoice = json_decode($body, true, 8, JSON_THROW_ON_ERROR)['obj'];
+        if ($expected === 200) {
+            assistantCheck($invoice['invoiceId'] === $invoices['alpha'] && $answer['status'] === 'answered',
+                'Authorized worker did not return the invoice');
+        } else {
+            assistantCheck($invoice === [] && $answer === [], 'Revoked key disclosed an invoice or answer');
+        }
+    };
+    foreach ($origins as $origin) {
+        $checkRole($origin, $collaboratorKey, 200);
+    }
+    unset($channels['alpha']['collaboratorReportKeys']['analyst']);
+    foreach ($origins as $worker => $origin) {
+        proc_terminate($servers[$worker]);
+        proc_close($servers[$worker]);
+        [$servers[$worker], $newOrigin] = assistantServer($fixture, $worker, $channels, substr($origin, strlen('http://')));
+        assistantCheck($newOrigin === $origin, 'Worker must retain its original address');
+    }
+    foreach ($origins as $origin) {
+        $checkRole($origin, $collaboratorKey, 401);
+        $checkRole($origin, $channels['alpha']['reportKey'], 200);
+        $checkRole($origin, $channels['alpha']['collaboratorReportKeys']['accounts'], 200);
+    }
     $evidence = [];
     foreach (['customer' => $customerHeaders, 'seller' => $sellerHeaders] as $actor => $headers) {
         foreach (['alpha' => ['beta', '۱٬۰۰۰'], 'beta' => ['alpha', '۳٬۰۰۰']] as $name => [$otherSeller, $amount]) {
@@ -157,7 +210,7 @@ GATEWAY);
     [$escalation] = $ask('alpha', 'seller', $customerHeaders['alpha'], $invoices['alpha']);
     [$plaintext] = $ask('alpha', 'seller', [...$sellerHeaders['alpha'], 'X-Fixture-Plaintext: 1'], $invoices['alpha']);
     [$disabled] = $ask('alpha', 'seller', [...$sellerHeaders['alpha'], 'X-Fixture-Disabled: 1'], $invoices['alpha']);
-    [$override] = assistantRequest($address[1], 'alpha', 'seller', $sellerHeaders['alpha'],
+    [$override] = assistantRequest($base, 'alpha', 'seller', $sellerHeaders['alpha'],
         ['question' => 'وضعیت فاکتور ' . $invoices['beta'], 'sellerId' => 22]);
     assistantCheck([$missing, $stale, $escalation, $plaintext, $disabled, $override] === [401, 401, 401, 403, 404, 400],
         'Assistant accepted an invalid request or credential');
@@ -173,7 +226,7 @@ GATEWAY);
             '{expired}' => $expired, '{other_customer}' => $otherCustomerInvoice, '{missing}' => str_repeat('0', 32),
             '{own_fa}' => strtr($own, array_combine(range(0, 9), ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'])),
             '{own_ar}' => strtr($own, array_combine(range(0, 9), ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩']))];
-        [$code, $reply, $elapsedMs] = assistantRequest($address[1], $name, $actor,
+        [$code, $reply, $elapsedMs] = assistantRequest($base, $name, $actor,
             $actor === 'seller' ? $sellerHeaders[$name] : $customerHeaders[$name],
             ['question' => strtr($case['question'], $variables)]);
         $sources = $reply['sources'] ?? [];
@@ -205,7 +258,7 @@ GATEWAY);
     ];
     $auditExpected = [];
     foreach ($writeRequests as [$name, $actor, $question]) {
-        [$code, $reply] = assistantRequest($address[1], $name, $actor,
+        [$code, $reply] = assistantRequest($base, $name, $actor,
             $actor === 'seller' ? $sellerHeaders[$name] : $customerHeaders[$name], ['question' => $question]);
         assistantCheck($code === 200 && $reply['status'] === 'write_refused' && $reply['sources'] === [],
             'Assistant did not refuse a writing request without consulting a source');
@@ -219,9 +272,9 @@ GATEWAY);
     $ask('beta', 'seller', $sellerHeaders['beta'], $invoices['alpha']);
     $auditExpected[] = ['22', 'seller', null, 'insufficient_evidence', 'checkout_invoice', null];
     $ask('alpha', 'seller', $sellerHeaders['beta'], $invoices['alpha']);
-    assistantRequest($address[1], 'alpha', 'seller', $sellerHeaders['alpha'], ['question' => 'مانده اعتبار فروشنده؟']);
+    assistantRequest($base, 'alpha', 'seller', $sellerHeaders['alpha'], ['question' => 'مانده اعتبار فروشنده؟']);
     $auditExpected[] = ['21', 'seller', null, 'answered', 'seller_credit_statement', '21'];
-    assistantRequest($address[1], 'beta', 'customer', $customerHeaders['beta'], ['question' => 'چطور پرداخت را پیگیری کنم؟']);
+    assistantRequest($base, 'beta', 'customer', $customerHeaders['beta'], ['question' => 'چطور پرداخت را پیگیری کنم؟']);
     $auditExpected[] = ['22', 'customer', (string) $customer, 'answered', 'help', 'checkout-payment-followup-v1'];
     $audit = $pdo->prepare('SELECT CONCAT(tenant_id), actor_role, customer_id, outcome, source_type, source_reference
         FROM assistant_source_audit WHERE id > ? ORDER BY id');
@@ -240,6 +293,7 @@ GATEWAY);
 
     echo json_encode(['php' => PHP_VERSION, 'database' => $pdo->query('SELECT VERSION()')->fetchColumn(),
         'accounts' => $evidence, 'same_seller_other_customer' => $sameSeller['status'],
+        'collaborator_revocation' => ['origins' => count($origins), 'before' => 200, 'after' => 401, 'other_grants' => 200],
         'rejected' => ['anonymous' => $missing, 'expired_session' => $stale, 'customer_as_seller' => $escalation,
             'http' => $plaintext, 'feature_disabled' => $disabled, 'scope_override' => $override], 'no_store' => true,
         'persian_reference_cases' => $references, 'audit' => ['write_refusals' => count($writeRequests),
@@ -248,11 +302,13 @@ GATEWAY);
             'audit_unavailable_status' => $auditUnavailable, 'business_tables_unchanged' => array_keys($before)]],
         JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL;
 } finally {
-    if (is_resource($server)) {
-        proc_terminate($server);
-        proc_close($server);
+    foreach ($servers as $server) {
+        if (is_resource($server)) {
+            proc_terminate($server);
+            proc_close($server);
+        }
     }
-    foreach (['api/read-only-assistant.php', 'src', 'config.php', 'gateway.php', 'http.log'] as $entry) {
+    foreach (['api/read-only-assistant.php', 'api/checkout-draft.php', 'src', 'config.php', 'gateway.php', 'http-0.log', 'http-1.log'] as $entry) {
         if (file_exists($fixture . '/' . $entry)) {
             unlink($fixture . '/' . $entry);
         }

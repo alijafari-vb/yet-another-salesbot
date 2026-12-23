@@ -100,11 +100,6 @@ final class AgentAndUserMessages
             \Faoxima\Telegram\Navigation\Steps::step("home", $from_id);
             break;
         case 'agent_start':
-            if ($user['Balance'] < $setting['agentreqprice']) {
-                $priceagent = number_format($setting['agentreqprice']);
-                sendmessage($from_id, sprintf($textbotlang['users']['agenttext']['insufficientbalanceagent'], $priceagent), $backuser, 'HTML');
-                return;
-            }
             $existingAgentRequest = \Faoxima\Core\Database\Db::select("Requestagent", "*", "id", $from_id, "select", ['cache' => false]);
             if ($existingAgentRequest) {
                 // فقط درخواستی که هنوز در حال بررسی (waiting) است مانع ثبت درخواست جدید می‌شود.
@@ -114,7 +109,34 @@ final class AgentAndUserMessages
                 }
             }
             if ($user['agent'] != "f") {
-                sendmessage($from_id, $textbotlang['users']['agenttext']['isagent'], null, 'html');
+                $message = $textbotlang['users']['agenttext']['isagent'];
+                $buttons = null;
+                $chat = $update['callback_query']['message']['chat'] ?? $update['message']['chat'] ?? [];
+                if (($chat['type'] ?? '') === 'private' && (string) ($chat['id'] ?? '') === (string) $from_id
+                    && getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true)) {
+                    try {
+                        $summary = \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn ($db) =>
+                            \Faoxima\Orders\Checkout\AgentServices::run($db, (string) $from_id, ['operation' => 'list']));
+                        $message .= "\n" . \Faoxima\Wallet\Balance\ResellerCredit::LEVELS[$summary['level']];
+                        $message .= "\nاعتبار آزاد · " . ($summary['available'] === null ? 'نامحدود' : number_format($summary['available']) . ' تومان');
+                        $message .= "\nرزرو تا تحویل · " . number_format($summary['reserved']) . ' تومان';
+                        if (isset($summary['recharge'])) {
+                            $buttons = json_encode(['inline_keyboard' => [
+                                [['text' => 'خرید عمده و سرویس‌های من', 'url' => str_replace('agent_recharge', 'agent_services', $summary['recharge'])]],
+                                [['text' => 'شارژ کیف اصلی', 'url' => $summary['recharge']]],
+                            ]], JSON_THROW_ON_ERROR);
+                        }
+                    } catch (\Throwable $error) {
+                        $message .= "\nاعتبار نمایندگی در دسترس نیست.";
+                    }
+                }
+                sendmessage($from_id, $message, $buttons, 'html');
+                return;
+            }
+            // Only a new application needs funds. The existing fee may have used the entire balance.
+            if ($user['Balance'] < $setting['agentreqprice']) {
+                $priceagent = number_format($setting['agentreqprice']);
+                sendmessage($from_id, sprintf($textbotlang['users']['agenttext']['insufficientbalanceagent'], $priceagent), $backuser, 'HTML');
                 return;
             }
             if ($datain == "requestagent") {

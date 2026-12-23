@@ -342,6 +342,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
     .app-header .hdr-bell:focus-visible,
     .app-header .profile-trigger:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
 }
+[id^="setting-"]:target { scroll-margin-block: 100px; outline: 2px solid var(--accent); outline-offset: 3px; }
 </style>
 
 <header class="app-header">
@@ -510,7 +511,7 @@ $__hdr_notif_total = $__hdr_new_orders + $__hdr_open_tickets;
 <?php if (isset($_SESSION['user']) && $_SESSION['user'] !== ''): ?>
 <link rel="stylesheet" href="css/panel-directory.css?v=6">
 <link rel="stylesheet" href="css/panel-shell.css?v=1">
-<script src="js/panel-navigation.js?v=3" defer></script>
+<script src="js/panel-navigation.js?v=4" defer></script>
 <link rel="stylesheet" href="css/ads.css?v=adtheme112">
 <div id="fxAdModalHost" data-endpoint="ad_api.php" hidden></div>
 <script src="js/ads.js?v=ad1" defer></script>

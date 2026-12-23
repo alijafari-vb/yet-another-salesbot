@@ -49,7 +49,7 @@ function startTicketServer(array $args, string $cwd, string $log): array
     throw new RuntimeException('Ticket fixture server did not start');
 }
 
-$relay = $server = null;
+$relay = $server = $replica = null;
 try {
     mkdir("$fixture/telegram", 0700);
     file_put_contents("$fixture/telegram/index.php", <<<'PHP'
@@ -79,6 +79,10 @@ try {
     $staff = $pdo->prepare("INSERT INTO admin (id_admin, rule, username, password, password_hash) VALUES (?, ?, ?, '', ?)");
     $staff->execute(['9101', 'support', 'ticket-support', password_hash($staffPassword, PASSWORD_DEFAULT)]);
     $staff->execute(['9102', 'seller', 'ticket-seller', password_hash($staffPassword, PASSWORD_DEFAULT)]);
+    $pdo->prepare("INSERT INTO admin (id_admin, rule, username, password, password_hash) VALUES
+        ('9100','administrator','ticket-owner','',?) ON DUPLICATE KEY UPDATE
+        rule='administrator',username='ticket-owner',password='',password_hash=VALUES(password_hash)")
+        ->execute([password_hash($staffPassword, PASSWORD_DEFAULT)]);
 
     $offer = ['offers' => ['fixture' => ['target' => 'fixture', 'finalPrice' => 1]]];
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode([
@@ -87,9 +91,9 @@ try {
     ], JSON_THROW_ON_ERROR));
     [$server, $base] = startTicketServer(['-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0'],
         $app, "$fixture/http.log");
-    $request = static function (string $path, int $status, ?string $body = null, array $headers = [], ?CurlHandle $client = null) use ($base): string {
+    $request = static function (string $path, int $status, ?string $body = null, array $headers = [], ?CurlHandle $client = null, ?string $origin = null) use ($base): string {
         $client ??= curl_init();
-        curl_setopt_array($client, [CURLOPT_URL => $base . $path, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+        curl_setopt_array($client, [CURLOPT_URL => ($origin ?? $base) . $path, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => $headers]);
         if ($body === null) {
             curl_setopt($client, CURLOPT_HTTPGET, true);
@@ -216,8 +220,45 @@ try {
         && $noticeCount('توسط پشتیبانی بسته شد') === 1 && $noticeCount('دوباره باز شد') === 1,
         'Each panel change must send one notice to the ticket owner');
     echo "Ticket flow passed: Mini App creation, staff-only reply, signed bot webhook, duplicate update, customer isolation and close/reopen.\n";
+
+    [$replica, $secondOrigin] = startTicketServer(['-d', "auto_prepend_file=$fixture/gateway.php", '-d', 'display_errors=0'],
+        $app, "$fixture/http-replica.log");
+    $secondSupport = $login('ticket-support');
+    $ownerPanel = $login('ticket-owner');
+    $operatorPath = '/panel/operators.php';
+    $ownerToken = $tokenFromForm($request($operatorPath, 200, null, [], $ownerPanel));
+    $supportToken = $tokenFromForm($request($operatorPath, 200, null, [], $support));
+    $disable = static fn (string $csrf, string $id): string =>
+        http_build_query(['_csrf' => $csrf, 'action' => 'disable', 'id' => $id]);
+    $request($operatorPath, 422, $disable($supportToken, '9102'), $form, $support);
+
+    $searchPath = '/panel/index.php?ajax=search';
+    $searches = [];
+    foreach ([[$support, $base], [$secondSupport, $secondOrigin]] as [$client, $origin]) {
+        $retained = $request($panel, 200, null, [], $client, $origin);
+        checkTicket(str_contains($retained, 'Initial ticket message'), 'Authorized colleague could not open the retained link');
+        $home = $request('/panel/index.php', 200, null, [], $client, $origin);
+        checkTicket(preg_match('/data-search-csrf="([^"]+)"/', $home, $match) === 1, 'Search token is missing');
+        $query = http_build_query(['_csrf' => $match[1], 'q' => 'Initial ticket message']);
+        $search = json_decode($request($searchPath, 200, $query, $form, $client, $origin), true, 16, JSON_THROW_ON_ERROR);
+        checkTicket(in_array('tickets', array_column($search['groups'], 'type'), true)
+            && str_contains(json_encode($search, JSON_THROW_ON_ERROR), $tracking), 'Authorized search did not return this ticket');
+        $searches[] = [$client, $origin, $query];
+    }
+
+    $request($operatorPath, 303, $disable($ownerToken, '9101'), $form, $ownerPanel);
+    $oldPage = $request($panel, 303, null, [], $secondSupport, $secondOrigin);
+    checkTicket(!str_contains($oldPage, 'Initial ticket message'), 'Retained link disclosed the ticket to a revoked session');
+    foreach ($searches as [$client, $origin, $query]) {
+        $denied = json_decode($request($searchPath, 401, $query, $form, $client, $origin), true, 16, JSON_THROW_ON_ERROR);
+        checkTicket($denied === ['ok' => false, 'error' => 'auth'], 'Revoked session disclosed search data');
+    }
+    $request($panel, 303, null, [], $support, $base);
+    $request('/panel/index.php', 200, null, [], $seller, $secondOrigin);
+    $request($panel, 200, null, [], $ownerPanel, $secondOrigin);
+    echo "Panel revocation passed: owner action, retained link and search rejected on two HTTP workers, other sessions preserved.\n";
 } finally {
-    foreach ([$server, $relay] as $process) {
+    foreach ([$server, $replica, $relay] as $process) {
         if (is_resource($process)) {
             proc_terminate($process);
             proc_close($process);

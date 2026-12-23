@@ -37,10 +37,17 @@ final class ReadOnlyAssistant
             $customer = null;
             if ($actor === 'seller') {
                 $proof = Auth::extractBearerToken();
-                if (!isset($channel['reportKey']) || $proof === null || !hash_equals($channel['reportKey'], $proof)) {
+                if (!CheckoutChannels::acceptsReportKey($channel, $proof)) {
                     Response::unauthorized('Invalid seller report credential');
                 }
             } else {
+                if (!isset($channel['botToken'])) {
+                    Response::notFound();
+                }
+                if (isset($channel['registrationOwner'])
+                    && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($connect(), $name, $channel)) {
+                    Response::notFound();
+                }
                 $customer = self::customer($channel['botToken']);
             }
 

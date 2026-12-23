@@ -92,6 +92,9 @@ final class PanelOperators
                 $pdo->prepare("UPDATE admin SET username = ?, rule = ?, iplogin = ?, password = '', password_hash = ? WHERE id_admin = ?")
                     ->execute([$username, $role, $ip, $hash, $id]);
             }
+            if (($old['rule'] ?? null) !== $role) {
+                \Faoxima\Orders\Checkout\ResellerCardPolicy::invalidate($pdo, (string)$id);
+            }
             $audit = [];
             foreach (['username' => [$username,'نام ورود'], 'rule' => [$role,'نقش'], 'iplogin' => [$ip,'محدودیت IP']] as $key => [$value, $label]) {
                 if ($value !== ($old[$key] ?? null)) {

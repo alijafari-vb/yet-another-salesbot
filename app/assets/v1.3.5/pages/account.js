@@ -23,6 +23,86 @@ function renderPendingBanner(pendingList) {
     `).join('');
 }
 
+function attachAgentPanel(body) {
+    const panel = document.createElement('details');
+    panel.className = 'account-details account-agent';
+    panel.innerHTML = `<summary>نمایندگی من</summary><div aria-live="polite"></div>`;
+    const content = panel.querySelector('div');
+    let busy = false;
+
+    async function refresh(application) {
+        if (busy) return;
+        busy = true;
+        content.setAttribute('aria-busy', 'true');
+        content.textContent = application ? 'در حال ثبت درخواست…' : 'در حال دریافت وضعیت…';
+        try {
+            const { obj } = application
+                ? await call('agent_apply', { method: 'POST', body: application, retry: false })
+                : await call('agent_status');
+            if (obj.state === 'agent-member') {
+                content.textContent = (obj.level === 'n2' ? 'نمایندهٔ پیشرفته' : 'نمایندهٔ عادی')
+                    + (obj.expired ? ' · منقضی' : ' · فعال');
+                if (!obj.expired) {
+                    const host = document.createElement('div');
+                    content.append(host);
+                    const { agentServices } = await import('../agent-services.js?v=4');
+                    await agentServices(host, async body => (await call('agent_services', { method: 'POST', body, retry: false })).obj, true);
+                }
+            } else if (obj.state === 'agent-pending') {
+                content.textContent = 'درخواست شما در انتظار بررسی است.';
+                if (application && body.querySelector('.wallet-hero-amount')) {
+                    // Another channel may have submitted first. Never subtract the fee locally.
+                    const info = await call('user_info').catch(() => null);
+                    const amount = body.querySelector('.wallet-hero-amount');
+                    if (info?.obj && amount) {
+                        setUser(info.obj);
+                        amount.textContent = fmtPrice(info.obj.balance);
+                    }
+                }
+            } else if (obj.state === 'agent-review') {
+                content.textContent = 'درخواست پیشین را در حساب وب اصلی یا با پشتیبانی بررسی کنید. هزینهٔ تازه‌ای کسر نشده است.';
+            } else if (obj.state === 'agent-closed') {
+                content.textContent = 'پذیرش درخواست جدید فعلاً بسته است.';
+            } else if (obj.state === 'agent-eligible') {
+                const cost = obj.fee ? escapeHtml(fmtPrice(obj.fee)) : 'رایگان';
+                content.innerHTML = `<form>
+                    ${obj.rejected ? '<p>درخواست قبلی رد شد.</p>' : ''}
+                    <p>برای نمایندگی نیازی به ساخت فروشگاه ندارید.</p>
+                    <strong>هزینهٔ درخواست · ${cost}</strong>
+                    ${obj.fee ? '<p>هزینه از کیف پول اصلی کسر می‌شود و در صورت رد درخواست برمی‌گردد.</p>' : ''}
+                    ${obj.sufficient ? `<label>توضیحات درخواست
+                        <textarea name="description" rows="3" maxlength="500" required></textarea></label>
+                        <button class="btn btn-primary" type="submit">ثبت درخواست نمایندگی</button>`
+                        : '<p>موجودی کیف پول کافی نیست.</p><a href="#/recharge">افزایش موجودی</a>'}
+                </form>`;
+                content.querySelector('form').onsubmit = event => {
+                    event.preventDefault();
+                    const field = event.currentTarget.elements.description;
+                    if (!field) return;
+                    if (!field.value.trim()) { field.value = ''; field.reportValidity(); return; }
+                    refresh({ description: field.value.trim(), fee: String(obj.fee), terms: obj.terms });
+                };
+                return;
+            } else throw new Error('Unknown application status');
+        } catch {
+            content.textContent = 'وضعیت درخواست مشخص نیست. پیش از ثبت دوباره، وضعیت را بررسی کنید.';
+        } finally {
+            busy = false;
+            content.removeAttribute('aria-busy');
+        }
+        const check = document.createElement('button');
+        check.className = 'btn btn-ghost';
+        check.type = 'button';
+        check.textContent = 'بررسی دوبارهٔ وضعیت';
+        check.onclick = () => refresh();
+        content.append(check);
+    }
+    panel.ontoggle = () => { if (panel.open && !content.hasChildNodes()) refresh(); };
+    const shortcuts = body.querySelector('.account-shortcuts');
+    body.insertBefore(panel, shortcuts);
+    if (getInitDataUnsafe()?.start_param === 'agent_services') panel.open = true;
+}
+
 export async function account(view) {
     view.innerHTML = `
         <article class="account-page" aria-label="حساب کاربری">
@@ -52,6 +132,7 @@ export async function account(view) {
                 <p class="muted">${escapeHtml(err.message || '')}</p>
             </div>
         `;
+        attachAgentPanel($body);
         return;
     }
 
@@ -62,6 +143,7 @@ export async function account(view) {
                 <h3>اطلاعاتی یافت نشد</h3>
             </div>
         `;
+        attachAgentPanel($body);
         return;
     }
 
@@ -72,7 +154,7 @@ export async function account(view) {
 
     $body.innerHTML = `
         <div class="account-page-heading">
-            <div><p class="account-eyebrow">فضای شخصی شما</p><h1>حساب کاربری</h1></div>
+            <div><h1>حساب کاربری</h1></div>
             <a href="#/tickets" class="account-help" aria-label="پشتیبانی" title="پشتیبانی">${icon('shield')}</a>
         </div>
         <section class="account-profile" aria-label="پروفایل">
@@ -140,22 +222,23 @@ export async function account(view) {
         <nav class="account-shortcuts" aria-label="خدمات حساب">
             <a href="#/buy" class="account-shortcut account-shortcut-buy">
                 <span class="account-shortcut-icon">${icon('cart')}</span>
-                <span class="account-shortcut-copy"><b>خرید اشتراک</b><small>انتخاب پلن و شروع یک اتصال تازه</small></span>
+                <span class="account-shortcut-copy"><b>خرید اشتراک</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
             <a href="#/services" class="account-shortcut account-shortcut-services">
                 <span class="account-shortcut-icon">${icon('fileText')}</span>
-                <span class="account-shortcut-copy"><b>اشتراک‌های من</b><small>مشاهده، مدیریت و تمدید</small></span>
+                <span class="account-shortcut-copy"><b>اشتراک‌های من</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
             <a href="#/tickets" class="account-shortcut account-shortcut-support">
                 <span class="account-shortcut-icon">${icon('shield')}</span>
-                <span class="account-shortcut-copy"><b>پشتیبانی</b><small>ارسال تیکت و پیگیری درخواست‌ها</small></span>
+                <span class="account-shortcut-copy"><b>پشتیبانی</b></span>
                 ${icon('chevronLeft', 'class="ico account-shortcut-arrow"')}
             </a>
         </nav>
     `;
 
+    attachAgentPanel($body);
     try {
         if (user.photo_url && new URL(user.photo_url).protocol === 'https:') {
             const avatar = $body.querySelector('.account-avatar');
@@ -168,4 +251,3 @@ export async function account(view) {
         }
     } catch (_) { }
 }
-

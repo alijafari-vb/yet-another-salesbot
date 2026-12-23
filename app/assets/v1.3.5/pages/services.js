@@ -1,5 +1,6 @@
+import { serviceCard } from '../service-card.js?v=1';
 import { call } from '../api.js?v=0.0.53';
-import { escapeHtml, skeletonList, fmtNumber, fmtBytes, serviceStatusBadge } from '../utils.js?v=0.0.53';
+import { escapeHtml, skeletonList, fmtNumber } from '../utils.js?v=0.0.53';
 import { icon } from '../icons.js?v=0.0.52';
 
 export async function services(view) {
@@ -134,7 +135,7 @@ export async function services(view) {
             $list.querySelector('#services-reset-filter')?.addEventListener('click', () => setFilter('all'));
             $list.querySelector('#services-reset-search')?.addEventListener('click', () => $searchClear.click());
         } else {
-            $list.innerHTML = items.map(renderItem).join('');
+            $list.innerHTML = items.map(item => serviceCard(item, { searchAll })).join('');
         }
     }
 
@@ -211,53 +212,6 @@ export async function services(view) {
                 $filters.forEach(btn => { btn.disabled = searchAll; });
             }
         }
-    }
-
-    function renderItem(it) {
-        const st = serviceStatusBadge(it.status || it.Status || '');
-        const badge = st.badge;
-        const badgeText = st.text;
-        const badgeIcon = st.icon;
-
-        const username = it.username || '—';
-        const displayUsername = it.display_username || username;
-        const productName = it.plan_label || it.name_product || '';
-        const location = it.Service_location || '';
-        const href = `#/services/${encodeURIComponent(username)}/${encodeURIComponent(it.id_invoice)}`;
-        const days = metric(it.days_remaining, value => value === 0 ? 'منقضی' : fmtNumber(value));
-        const traffic = metric(it.remaining_bytes, value => value === 0 ? 'تمام' : fmtBytes(value));
-        const expiry = it.expires_at == null ? '—' : Number(it.expires_at) === 0 ? '∞'
-            : new Intl.DateTimeFormat('fa-IR', { dateStyle: 'short', timeZone: 'Asia/Tehran' }).format(it.expires_at * 1000);
-        const tag = searchAll ? 'article' : 'a';
-        return `
-            <${tag} ${searchAll ? '' : `href="${href}"`} class="service-preview ${badge}">
-                <div class="service-preview-head">
-                    <span class="service-preview-icon">${icon('globe')}</span>
-                    <h2><bdi>${escapeHtml(displayUsername)}</bdi></h2>
-                    <span class="service-state">${icon(badgeIcon)} ${escapeHtml(badgeText)}</span>
-                </div>
-                <div class="service-preview-identity"><span>شناسهٔ اشتراک</span><bdi>${escapeHtml(it.panel_user_id || '—')}</bdi></div>
-                ${searchAll ? (it.panel_only
-                    ? '<div class="service-preview-identity"><span>فقط در پنل ربکا</span></div>'
-                    : `<div class="service-preview-identity"><span>شمارهٔ سفارش</span><bdi>${escapeHtml(it.id_invoice)}</bdi></div>`) : `
-                    <dl class="subscription-metrics">
-                        <div><dt>روز مانده</dt><dd>${escapeHtml(days)}</dd></div>
-                        <div><dt>حجم مانده</dt><dd>${escapeHtml(traffic)}</dd></div>
-                        <div><dt>انقضا</dt><dd>${escapeHtml(expiry)}</dd></div>
-                    </dl>`}
-                <div class="service-preview-footer">
-                    <div class="service-preview-tags">
-                        ${location ? `<span>${icon('globe')} ${escapeHtml(location)}</span>` : ''}
-                        ${productName ? `<span>${escapeHtml(productName)}</span>` : ''}
-                        ${it.has_queued_renewal ? `<span class="service-queued">${icon('clock')} رزرو اشتراک</span>` : ''}
-                    </div>
-                    ${searchAll ? '' : `<span class="service-details-link">جزئیات ${icon('arrowLeft')}</span>`}
-                </div>
-            </${tag}>`;
-    }
-
-    function metric(value, format) {
-        return value == null ? '—' : Number(value) === -1 ? '∞' : format(Number(value));
     }
 
     let searchTimer = null;

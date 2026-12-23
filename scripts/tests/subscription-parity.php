@@ -7,6 +7,7 @@ use Faoxima\Core\Support\Formatting;
 use Faoxima\Orders\Checkout\Checkout;
 use Faoxima\Services\Subscriptions\ExtraPurchase;
 use Faoxima\Services\Subscriptions\ServiceSearch;
+use Faoxima\Services\Subscriptions\SubscriptionIdentity;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
 use Faoxima\Services\Subscriptions\SubscriptionRelocation;
 use Faoxima\Services\Subscriptions\SubscriptionTransfer;
@@ -27,6 +28,7 @@ function expect(bool $condition, string $label): void
     }
 }
 
+$pdo->exec(str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', SubscriptionIdentity::schema()));
 $pdo->exec("CREATE TEMPORARY TABLE setting (redis_enabled VARCHAR(10))");
 $pdo->exec("INSERT INTO setting VALUES ('off')");
 $pdo->exec("CREATE TEMPORARY TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY, id_user VARCHAR(40), username VARCHAR(100),
@@ -152,6 +154,37 @@ expect(SubscriptionInvoice::find($pdo, '20', 'unique', 'unique')['Service_locati
 expect((int) $pdo->query("SELECT limitchangeloc FROM user WHERE id='20'")->fetchColumn() === 1,
     'Reconciliation consumes one move without a second debit');
 
+
+$pdo->exec("INSERT INTO marzban_panel VALUES ('east','rebecca')");
+$pdo->exec("UPDATE invoice SET user_info='{\"username\":\"unique\",\"panel_user_id\":\"51\"}' WHERE id_invoice='unique'");
+$renamed = new class {
+    public string $remoteId = '52';
+    public function DataUser(string $panel, string $username): array
+    {
+        return ['status'=>'active', 'username'=>$username, 'panel_user_id'=>$this->remoteId];
+    }
+};
+try {
+    SubscriptionIdentity::reconcileName($pdo, $renamed, 'unique', '20', 'unique', 'renamed');
+    throw new RuntimeException('Unexpected provider change');
+} catch (RuntimeException $error) {
+    expect($error->getMessage() === 'Provider identity mismatch', 'Reject a different provider account');
+}
+$renamed->remoteId = '51';
+$key = SubscriptionIdentity::reconcileName($pdo, $renamed, 'unique', '20', 'unique', 'renamed');
+expect(SubscriptionIdentity::reconcileName($pdo, $renamed, 'unique', '20', 'unique', 'renamed') === $key,
+    'Lost rename acknowledgement can be replayed');
+$history = $pdo->query("SELECT LOWER(HEX(service_key)), panel, account_name FROM subscription_identity_history
+    WHERE invoice_id='unique' ORDER BY sequence_id")->fetchAll(PDO::FETCH_NUM);
+expect(array_unique(array_column($history, 0)) === [$key] && $history[0][1] === 'west'
+    && end($history) === [$key,'east','renamed'] && count($history) === 4, 'One identity survives panel move and rename');
+$insert->execute(['reused', '20', 'unique', 'active', $now, 1000, 'east']);
+expect(SubscriptionInvoice::forPayment($pdo, '20', 'unique', [], $now) === null
+    && SubscriptionInvoice::forPayment($pdo, '20', 'unique', ['invoice_id'=>'unique']) === null,
+    'Recycling the previous name cannot redirect a legacy payment');
+expect(SubscriptionInvoice::forPayment($pdo, '20', 'renamed', ['invoice_id'=>'unique'])['id_invoice'] === 'unique'
+    && SubscriptionInvoice::forPayment($pdo, '20', 'unique', ['invoice_id'=>'reused'])['id_invoice'] === 'reused',
+    'Exact payment references resolve separately after name reuse');
 
 $pdo->exec("INSERT INTO support_message (Tracking,iduser,idsupport,name_departman,status) VALUES ('case-1','10','99','support','close')");
 expect(TicketReplies::record($pdo, 'case-1', '10', 'Late') === 'closed', 'Reply cannot reopen a closed ticket');

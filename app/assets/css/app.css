@@ -3676,6 +3676,12 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
     background:radial-gradient(ellipse at top left, color-mix(in srgb, var(--accent) 16%, var(--surface-2)), var(--surface-2) 75%) padding-box,
       radial-gradient(ellipse at top left, color-mix(in srgb, var(--accent) 50%, var(--surface-2)), var(--border) 75%) border-box;
 }
+.account-agent summary{ cursor:pointer; font-size:14px; font-weight:600; }
+.account-agent [aria-live], .account-agent form{ display:grid; gap:12px; font-size:13px; line-height:1.9; }
+.account-agent [aria-live]{ padding-top:14px; }
+.account-agent p{ margin:0; color:var(--text-muted); }
+.account-agent textarea{ display:block; box-sizing:border-box; width:100%; margin-top:6px; padding:10px;
+    background:var(--surface-2); color:inherit; border:1px solid var(--border); border-radius:12px; font:inherit; resize:vertical; }
 .account-details h2{ margin:0 0 10px; font-size:13px; }
 .account-detail-row{ display:flex; align-items:center; flex-wrap:wrap; gap:9px; padding:13px 0; }
 .account-detail-row + .account-detail-row{ border-top:1px solid var(--border); padding-bottom:0; }
@@ -5071,3 +5077,9 @@ div.card-body.info-card > div.info-card-body:nth-of-type(2) > div.info-stats:nth
 .identity-link__actions .btn:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 [data-theme="light"] .identity-link__actions .btn:focus-visible { outline-color: var(--accent-ink); }
 .identity-link [hidden] { display: none; }
+.service-preview .subscription-metrics:has(> div:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.service-observation { color: var(--text-muted); line-height: 1.8; font-size: 12px; }
+button.service-preview { width: 100%; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+@media (min-width: 660px) {
+    .service-preview .subscription-metrics:has(> div:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

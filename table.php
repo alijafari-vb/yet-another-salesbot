@@ -3907,14 +3907,30 @@ try {
     }
 
     try {
+        $connect->query(\Faoxima\Services\Subscriptions\SubscriptionIdentity::schema());
+    } catch (Throwable $e) {
+        error_log('[table.php] subscription identity create: ' . $e->getMessage());
+    }
+
+    try {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
             $connect->query($sellerCheckoutStatement);
         }
+        rxSafeAddColumn($connect, 'checkout_card_receipt', 'review_started_at', 'BIGINT UNSIGNED NULL');
+        rxSafeAddColumn($connect, 'checkout_receipt_review', 'reason', 'VARBINARY(24) NULL');
         rxSafeAddColumn($connect, 'checkout_seller_credit', 'prepaid_toman', 'DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0 AFTER suspended');
         rxSafeAddColumn($connect, 'checkout_seller_delivery', 'delivered_at', 'BIGINT UNSIGNED NULL AFTER state');
         rxSafeAddColumn($connect, 'checkout_seller_delivery_intent', 'provider_user_id', 'BIGINT UNSIGNED NULL AFTER service_expires_at');
     } catch (Throwable $e) {
         error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
+    }
+
+    try {
+        foreach (\Faoxima\Api\Runtime\StorefrontAccounts::schema() as $statement) {
+            $connect->query($statement);
+        }
+    } catch (Throwable $e) {
+        error_log('[table.php] storefront accounts create: ' . $e->getMessage());
     }
 
     try {
@@ -3933,6 +3949,18 @@ try {
 
     try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::credentialSchema());
+        rxSafeAddColumn($connect, 'seller_bot_registry', 'profile_confirmed', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
+        // A managed reservation may already contain an owner confirmation while its bot challenge is pending.
+        $connect->query("UPDATE seller_bot_registry r SET r.profile_confirmed=1
+            WHERE r.profile_confirmed=0 AND r.confirmed_at IS NOT NULL
+            AND r.requested_by IN ('agent-setup','managed-bot-setup')
+            AND EXISTS (SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id)");
+        $connect->query(\Faoxima\Telegram\Runtime\AgentShop::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\AgentShop::supportSchema());
+        $connect->query(\Faoxima\Orders\Checkout\SellerPlans::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\ManagedBotRequest::schema());
     } catch (Throwable $e) {
         error_log('[table.php] seller bot updates create: ' . $e->getMessage());
     }

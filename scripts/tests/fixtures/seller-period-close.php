@@ -94,13 +94,14 @@ function exerciseSellerPeriodClose(PDO $pdo, CheckoutDeliveryDriver $driver, arr
         $previous = $first['report'];
         $boundary = array_filter($report['documents'], static fn (array $doc): bool => $doc['kind'] === $boundaryKind
             && $doc['recordedAt'] === $cut && $doc['invoiceId'] === $boundaryInvoice);
+        $credit = SellerCredit::statement($pdo, $seller);
         checkCredit($close['status'] === 'closed' && $report['reconciled'] && count($boundary) === 1
             && count($report['documents']) === 7 && max(array_column($previous['documents'], 'recordedAt')) < $cut
             && $previous['closingRetailFundsToman'] === $report['openingRetailFundsToman']
             && $previous['closingWholesaleToman'] === $report['openingWholesaleToman']
             && $report['closingRetailFundsToman'] === $control['closingRetailFundsToman']
             && $report['closingWholesaleToman'] === $control['closingWholesaleToman']
-            && (string) SellerCredit::statement($pdo, $seller)['outstandingToman'] === $report['closingWholesaleToman'],
+            && (string) ($credit['outstandingToman'] - $credit['prepaidToman']) === $report['closingWholesaleToman'],
             'Boundary movements or closing balances did not carry to a reconciled second period');
         checkCredit(SellerPeriodClose::close($pdo, $seller, $control, $now + 5)
             === array_replace($close, ['status' => 'replayed']) && SellerPeriodClose::snapshot($pdo, $seller, $cut) === $first,

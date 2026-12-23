@@ -1,0 +1,80 @@
+key	sha	environment	url
+bot	89ce105df5a14de817abcfe0a1ca8d347748fc91	fixture	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7877154629
+stage	330a2cc75ecf5facbf49132ca3ec0f1e9a509fce	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7879435193
+web	01df50753afb0774744e940311750e7bebb020d1	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878148096
+home	c69806cc6b0effdabf81403f15f2fc318f012c95	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878448627
+new	330a2cc75ecf5facbf49132ca3ec0f1e9a509fce	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7878942433
+mini	4e6f587db9173a024a58391c931915e68070896d	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7876178042
+migration	4819cfec5824455a126e325c0468abfca51021f5	isolated backup	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7870599807
+worker	3992ea8029bdffdea65aecc40e72463c44e77195	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7876808391
+ci	330a2cc75ecf5facbf49132ca3ec0f1e9a509fce	CI	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50569441504
+iso	ac0c794e782d4a0a0ce0619f98e30db47e33be5f	Cloud MySQL+MariaDB+Redis	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/A06-ISOLATION-FA.md
+search	1b10679d883b860bb9a6f7cfbcc483d086525ec8	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L85
+rc-A02	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L19
+rc-A03	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L20
+rc-A05	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L22
+rc-A09	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L26
+rc-A10	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L27
+rc-B05	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L32
+rc-C01	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L35
+rc-C02	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L36
+rc-C04	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L38
+rc-C05	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L39
+rc-C06	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L40
+rc-C07	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L41
+rc-C08	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L42
+rc-D01	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L44
+rc-D04	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L47
+rc-D05	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L48
+rc-E01	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L53
+rc-E02	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L54
+rc-F02	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L59
+rc-F05	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L62
+rc-F06	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L63
+rc-M01	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L74
+rc-OPS01	fdf4eb3785790c59f45ed2717248847bc8994185	RC audit	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9a96cf5a0581b23c399aa9e4493b4726d1c515b/docs/recovery/post-2.7/P0-AUDIT-FA.md#L79
+u9	777de486c9ccee3c90dc68bb56642dea77e884ae	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7879632334
+owner-link	fe52f895159cc59961ce1638917754d1a620d08a	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/5d84dea320aef08ebecad7bcb4b04424f508cc43/docs/recovery/evidence/owner-link/README.md
+stg01r2	6da4d8d587871b7db51aa20cfcf9ad5535e16f3a	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/1187b14f85016cc2b8b18e444d9ea8b69e79dfc7/docs/recovery/evidence/stg01/README.md
+stg02-pilot	1eae61a56f16b1dd417680fcb44681169000c099	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50612062991/job/156170434759
+stg02r1	b949ce10013daf1776a986cd0db78ad67443ad2a	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/a96472cd0920d540e24a9432205d8fa027643185/docs/recovery/evidence/stg02/README.md
+stg02r2	1eae61a56f16b1dd417680fcb44681169000c099	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/f5ac5fc9736a88393e927af772f785e87a500832/docs/recovery/evidence/stg02/retest.md
+stg02r3	8662f490bf11a3de74f8c081efdbf1e07cc28969	staging	https://github.com/alijafari-vb/yet-another-salesbot/blob/f5ac5fc9736a88393e927af772f785e87a500832/docs/recovery/evidence/stg02/retest.md
+tg-account	e9bc4eb77161d12d14e00e440719e96fde2edf17	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/d003cd823ec794bcbd854256f4e1222c7905fd65/docs/recovery/evidence/telegram-account/README.md
+seller-draft	d485e8ce57ef0393150a4216572ea2a0ebb3f6bc	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/d485e8ce57ef0393150a4216572ea2a0ebb3f6bc/docs/recovery/evidence/seller-enrollment/README.md
+seller-review	ec42e4af1c63fc2aa898923f7b443ea6798253fe	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/ec42e4af1c63fc2aa898923f7b443ea6798253fe/docs/recovery/evidence/seller-review/README.md
+seller-membership	e9fe8c3f0dcce7b4bd9b86f296e1caf6860249bd	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/e9fe8c3f0dcce7b4bd9b86f296e1caf6860249bd/docs/recovery/evidence/seller-membership/README.md
+seller-setup	afac3c75e6693fe6472b8ffbae8a9b9839501fa7	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/afac3c75e6693fe6472b8ffbae8a9b9839501fa7/docs/recovery/evidence/seller-setup/README.md
+seller-publication	2331a96e6ac1b8a225cddb682d7966a77fec9ae0	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/2331a96e6ac1b8a225cddb682d7966a77fec9ae0/docs/recovery/evidence/seller-publication/README.md
+report-workers	eafa6da1a185274246110189d2fd8dc716a01607	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/eafa6da1a185274246110189d2fd8dc716a01607/scripts/tests/read-only-assistant.php
+seller-statement	88b04c6bd71efafa40e02ec011e338673eff9e44	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/88b04c6bd71efafa40e02ec011e338673eff9e44/scripts/tests/fixtures/storefront-customer.cjs
+seller-brand	4f100cee02f6aeb43e576fab46eb8f8e6a9310fd	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/4f100cee02f6aeb43e576fab46eb8f8e6a9310fd/docs/recovery/evidence/seller-brand/README.md
+brand-restore	439c7c4e9bf2dca4851d68997faba0f5c9abdcd9	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/439c7c4e9bf2dca4851d68997faba0f5c9abdcd9/docs/recovery/evidence/seller-brand/restore.md
+settings-search	8d4e1925102f41c709b5951e8ba38a7ca88bbf88	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/8d4e1925102f41c709b5951e8ba38a7ca88bbf88/docs/recovery/evidence/settings-search/README.md
+bot-registry	742c6b3d79e34d9b8a9084e67b269607df99f988	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/blob/742c6b3d79e34d9b8a9084e67b269607df99f988/docs/recovery/evidence/seller-bot-registration/README.md
+managed-bot	ac18cf265eaffc38d864a92db67da22adb5782ff	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/ac18cf265eaffc38d864a92db67da22adb5782ff/docs/recovery/evidence/managed-bots/README.md
+bot-rotation	071723c67fe3cdccbbf2d0504fbf4a5dcdca194e	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/071723c67fe3cdccbbf2d0504fbf4a5dcdca194e/docs/recovery/evidence/seller-bot-rotation/README.md
+bot-reconnect	aa978786438f7609e854295036aad74bddb32af0	MariaDB	https://github.com/alijafari-vb/yet-another-salesbot/blob/aa978786438f7609e854295036aad74bddb32af0/docs/recovery/evidence/seller-bot-reconnect/README.md
+domain-stg03	1064c3e47bebe9fde00a405527d76dc607da7e73	staging	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7893940009
+ownerQuote	b249814b89604011c69c52fd1fb6c38627584350	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/b249814b89604011c69c52fd1fb6c38627584350/docs/recovery/evidence/owner-quote/README.md
+ownerDelivery	5f160b449ccb76fb46fad9a17867e6b0c2d25cd0	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/5f160b449ccb76fb46fad9a17867e6b0c2d25cd0/docs/recovery/evidence/owner-delivery/README.md
+ownerRenewal	2d96ec8ce284d3403e9def5fc8ddebfa3c35467d	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/2d96ec8ce284d3403e9def5fc8ddebfa3c35467d/docs/recovery/evidence/owner-renewal/README.md
+subscriptionTransfer	7499034b0a302652b2d2f3ed4eecfb4cbaa307c0	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/7499034b0a302652b2d2f3ed4eecfb4cbaa307c0/docs/recovery/evidence/subscription-transfer/README.md
+agentServices	3e71bcc0ee859a766c7c939c7ccbc59fb507a559	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/3e71bcc0ee859a766c7c939c7ccbc59fb507a559/docs/recovery/evidence/agent-services/README.md
+agentPlans	b3ac60d4d7816b688f0475770d16141a0eb70362	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/b3ac60d4d7816b688f0475770d16141a0eb70362/docs/recovery/evidence/agent-plans/README.md
+cardPolicy	b44aa26905c6c27b99444b455a99c00061752a74	fixture	https://github.com/alijafari-vb/yet-another-salesbot/blob/b44aa26905c6c27b99444b455a99c00061752a74/docs/recovery/evidence/payment-policy/README.md
+fourEntry	7826b92ca1afc9c025da72398dddfeb549f33d3a	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/main-agent/README.md
+ownerBank	e5c67f53d48af3308129cbd5e2ca89839d29c9ca	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-v32/README.md
+policy32	07cbea3cde4ba118d45829c6751cdfddd1136942	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/store-policy-v32/README.md
+wallet32	4f39bfe76b4c33cc5d8b8ab7625fd2681a4fa770	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/weekly-funding-and-wallet.txt
+fund32	f863f97553c4f0ebbfe834d03d6bb030b6075d8a	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-v32.txt
+late32	ad38309f5719573da0619651bd36df19a5fafa7e	isolated	https://github.com/alijafari-vb/yet-another-salesbot/blob/43d6a73b8f4e6b03acbc1eb26a1ac87cf35fbfb0/docs/recovery/evidence/bank-funding-late-v32.md
+readback32	b7b3b25b91405edc796874caa8d104d54e6d5bea	isolated	https://github.com/alijafari-vb/yet-another-salesbot/issues/309#issuecomment-7948807923
+fourEntryUiWorker	10eda4e7313cf8c3a87db2f6b45f771e655d1664	Chromium and PHP isolated via staging Worker	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51057082266/job/157643732444
+report-access-recheck	7092a27d4db7b4486b36650b45312df504fe4f95	GitHub CI	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51084833569
+agent-shop-mobile	203eb5ac1d3d0f28b3e57adce1fabfcba713d095	Chromium	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51087454823/job/157748510101
+firstSaleTwoStores	bd4eeb7546295b6a181dd5a08ed40006c269b603	Chromium and PHP isolated, two seller accounts	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51165910039
+storefrontBotRename	2f34a6763889a6117d35faf813d962dc4c9e8e41	Chromium and PHP isolated, two installed PWAs	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51184875054
+sellerBrandGuide	f58a14dd7c0e9a0a9389e79da456886cc56249be	Chromium and PHP isolated, seller logo and central guide	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51189400779/job/158104409402
+sellerBrandReconnect	90241f4c77dd38fcbed8ed71ef82daa880b3d6cf	Isolated PHP, MariaDB and Chromium, seller rotation and published brand rollback	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51207089883/job/158164325833
+agentConnectForm	90241f4c77dd38fcbed8ed71ef82daa880b3d6cf	Isolated Chromium and PHP, three inputs and duplicate binding denied	https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/51207089883/job/158164325833

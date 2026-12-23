@@ -53,7 +53,8 @@ function exerciseSellerPeriodJournal(PDO $pdo, CheckoutDeliveryDriver $driver): 
             && SellerCredit::settle($pdo, $seller, 'bank-settlement', $settlement, $from + 11) === 'recorded', 'Period movements were not posted');
     }
     checkCredit(SellerCredit::statement($pdo, 31)['outstandingToman'] === 50000
-        && SellerCredit::statement($pdo, 32)['outstandingToman'] === 20500, 'Independent closing wholesale snapshots differ');
+        && SellerCredit::statement($pdo, 32)['outstandingToman'] === 21250
+        && SellerCredit::statement($pdo, 32)['prepaidToman'] === 750, 'Independent closing wholesale snapshots differ');
     $betaNext = periodSale($pdo, $driver, 32, 'at-next-cut', 1000, 1000, $until, false);
 
     // Independent normalized statement fixture. The amounts and references do not come from database queries.
