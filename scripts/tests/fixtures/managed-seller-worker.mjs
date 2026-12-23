@@ -55,7 +55,7 @@ if (pendingUpdate) {
     const { obj } = await dashboard.json();
     assert.equal(obj.route, 'owner/manage');
     assert.equal(obj.layout, 'v32');
-    assert.equal(obj.values.t1, 'مدیریت فروشگاه');
+    assert.equal(obj.values.t1, 'مدیریت فروشگاه آزمایشی');
     assert.equal(obj.values.t20, '۰');
     assert.equal(obj.values.t22, '۰');
     assert.equal(obj.actions.n27.section, 'transfer');

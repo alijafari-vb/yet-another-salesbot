@@ -297,7 +297,7 @@ async function run() {
                         req.method() === 'POST' && req.postDataJSON().route === route;
                 });
                 await ownerPage.locator('main [data-go=manage]').click();
-                await expect(dashboard).toHaveText('مدیریت فروشگاه');
+                await expect(dashboard).toHaveText('مدیریت فروشگاه آزمایشی');
                 await back.click();
                 await expect(ownerPage.locator('main [data-go=manage]')).toBeVisible();
 

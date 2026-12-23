@@ -9,8 +9,10 @@ async function run() {
         await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
             ? route.continue() : route.abort());
         const params = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
-        await page.goto(base + '/app/seller.php?channel=seller&section=transfer#' + params);
-        await page.locator('[data-credit-workspace]').click({timeout:5000});
+        await page.goto(base + '/app/seller.php?channel=seller&section=transfer&workspace=owner/manage&ui=design#' + params);
+        const dashboard = page.locator('#workspace3');
+        await expect(dashboard.locator('h1')).toHaveText('مدیریت فروشگاه آزمایشی');
+        await dashboard.locator('[data-intent=creditHub]').click({timeout:5000});
         const credit = page.locator('#workspace3');
         await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
         await expect(credit).toContainText('پیش‌پرداخت');
@@ -39,7 +41,8 @@ async function run() {
         await credit.locator('[data-intent=back]').click();
         await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
         await credit.locator('[data-intent=back]').click();
-        await page.locator('[data-policy]').click({timeout:5000});
+        await page.locator('.top .nav').getByRole('button', { name: 'تنظیمات' }).click();
+        await dashboard.locator('[data-intent=localPolicy]').click({timeout:5000});
         const policy = page.locator('#workspace3');
         const setting = policy.locator('[name=set3_card]');
         await expect(setting).toBeEnabled();
@@ -56,7 +59,7 @@ async function run() {
         await policy.locator('[data-intent=back]').click();
         await expect(setting).toHaveValue(original);
         await policy.locator('[data-intent=back]').click();
-        await page.locator('[data-bank]').click({timeout:5000});
+        await dashboard.locator('[data-intent=bank]').click({timeout:5000});
         const cardChange = page.locator('#workspace3');
         const form = cardChange.locator('form');
         await expect(form).toContainText('سفارش‌های قبلی');
@@ -88,7 +91,7 @@ async function run() {
         expect(/^\/verifycard [0-9a-f]{32}$/.test(command)).toBe(true);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await form.locator('[data-intent=back]').click();
-        await expect(page.locator('[data-bank]')).toBeVisible();
+        await expect(dashboard.locator('h1')).toHaveText('تنظیمات');
         process.stdout.write(command);
     } finally {
         await browser.close();

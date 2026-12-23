@@ -93,7 +93,7 @@ final class SellerManagementWorkspace
             if ($plans) $actions['n38'] = ['kind' => 'owner-legacy', 'section' => 'plans'];
 
             return ['route' => self::ROUTE, 'layout' => 'v32', 'states' => $states, 'actions' => $actions, 'values' => [
-                't1' => 'مدیریت فروشگاه',
+                't1' => 'مدیریت ' . $brand['name'],
                 't2' => $canSell ? 'فروش فعال' : 'توقف فروش',
                 't3' => 'اعتبار نمایندگی',
                 't4' => self::amount($creditAvailable),
