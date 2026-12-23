@@ -1,0 +1,31 @@
+{
+  "title": "YASB309 v1 · 00 · بررسی کانال",
+  "ops": [
+    {
+      "op": "add",
+      "ref": "brief",
+      "kind": "prompt",
+      "fields": {
+        "stepName": "ورودی قابل ویرایش",
+        "text": "YASB • SMOKE-00 • مسیر گزارش داخلی برقرار است. این یک یادداشت آزمایشی است و پاسخی نمی‌خواهد."
+      }
+    },
+    {
+      "op": "add",
+      "ref": "out1",
+      "kind": "output",
+      "fields": {
+        "stepName": "گزارش داخلی",
+        "target": "chat-channel",
+        "channelId": "$yasb309-reports"
+      }
+    },
+    {
+      "op": "connect",
+      "from": "brief",
+      "to": "out1",
+      "type": "text"
+    }
+  ],
+  "tidy": true
+}

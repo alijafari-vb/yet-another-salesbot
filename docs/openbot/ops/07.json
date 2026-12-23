@@ -1,0 +1,81 @@
+{
+  "title": "YASB309 v1 · 07 · پوشش A01.06",
+  "ops": [
+    {
+      "op": "add",
+      "ref": "input",
+      "kind": "prompt",
+      "fields": {
+        "text": "A01.06 | تمرین مبتنی بر شواهد کد f3dbea5. gateway/chat-receipt.mjs تابع chatReceipt بررسی آمادگی و ارسال تصویر را جدا می‌کند. src/Telegram/Runtime/ChatReceipt.php پذیرش در تراکنش دارد. SellerBot.php روی برخی لینک‌های قدیمی محدودیت می‌گذارد. agent-first-sale.php آپلود API دارد. در four-entry.php آزمون تمدید هست. اثبات اتصال همه این مراحل روی یک هویت و فاکتور، و منع زیرنمایندگی در چهار مسیر باید مستقلاً بررسی شود. این متن اثبات عبور سرتاسری نیست.",
+        "stepName": "شاهد مبنا"
+      }
+    },
+    {
+      "op": "add",
+      "ref": "bot",
+      "kind": "agent",
+      "fields": {
+        "agentId": "$YasbNavid",
+        "task": "فقط متن، بدون اجرا یا واگذاری. حداکثر ۱۱۰ کلمه. برچسب BOT. تنها از روی شاهد، فاصلهٔ آزمون عکس واقعی چت تا ادامه در مینی‌اپ و تمدید را تعیین کن."
+      }
+    },
+    {
+      "op": "add",
+      "ref": "access",
+      "kind": "agent",
+      "fields": {
+        "agentId": "$YasbParsa",
+        "task": "فقط متن، بدون اجرا یا واگذاری. حداکثر ۱۱۰ کلمه. برچسب ACL. آزمون منفی پیام، لینک، callback و API قدیمی برای منع زیرنمایندگی و نشت فروشگاه دوم را تعیین کن."
+      }
+    },
+    {
+      "op": "add",
+      "ref": "verify",
+      "kind": "agent",
+      "fields": {
+        "agentId": "$YasbAzadeh",
+        "task": "فقط متن، بدون اجرا یا واگذاری. حداکثر ۱۱۰ کلمه. هر دو ورودی BOT و ACL لازم است. کمبود یکی یعنی HOLD. یک طرح آزمون A01.06 با ترتیب رخداد، حالت قطع و مشاهدهٔ اثر پایدار بده. مدرک اجرا نداریم و نتیجه رسمی باز است."
+      }
+    },
+    {
+      "op": "add",
+      "ref": "report",
+      "kind": "output",
+      "fields": {
+        "target": "chat-channel",
+        "channelId": "$yasb309-reports"
+      }
+    },
+    {
+      "op": "connect",
+      "from": "input",
+      "to": "bot",
+      "type": "text"
+    },
+    {
+      "op": "connect",
+      "from": "input",
+      "to": "access",
+      "type": "text"
+    },
+    {
+      "op": "connect",
+      "from": "bot",
+      "to": "verify",
+      "type": "text"
+    },
+    {
+      "op": "connect",
+      "from": "access",
+      "to": "verify",
+      "type": "text"
+    },
+    {
+      "op": "connect",
+      "from": "verify",
+      "to": "report",
+      "type": "text"
+    }
+  ],
+  "tidy": true
+}
