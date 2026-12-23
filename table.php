@@ -3948,11 +3948,12 @@ try {
     try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
-        rxSafeAddColumn($connect, 'seller_bot_registry', 'profile_confirmed', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
-        // Legacy registrations recorded the owner-approved profile as the original setup actor.
-        $connect->query("UPDATE seller_bot_registry SET profile_confirmed=1
-            WHERE profile_confirmed=0 AND confirmed_at IS NOT NULL AND requested_by='agent-setup'");
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::credentialSchema());
+        rxSafeAddColumn($connect, 'seller_bot_registry', 'profile_confirmed', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
+        // A managed reservation may already contain an owner confirmation while its bot challenge is pending.
+        $connect->query("UPDATE seller_bot_registry r SET r.profile_confirmed=1
+            WHERE r.profile_confirmed=0 AND r.confirmed_at IS NOT NULL AND r.requested_by='agent-setup'
+            AND EXISTS (SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id)");
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::schema());
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::supportSchema());
         $connect->query(\Faoxima\Orders\Checkout\SellerPlans::schema());

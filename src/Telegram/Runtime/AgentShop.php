@@ -76,13 +76,18 @@ final class AgentShop
             if ($activate) throw new DomainException();
             return ['state' => 'active', 'url' => $url, 'manage' => $url . '?start=manage'];
         }
-        $lock = $db->prepare('SELECT bot_id, tenant_id, channel, owner_id, confirmed_at, requested_by FROM seller_bot_registry
-            WHERE bot_id=? OR tenant_id=? OR channel=?' . ($activate ? ' FOR UPDATE' : ''));
+        $lock = $db->prepare('SELECT r.bot_id, r.tenant_id, r.channel, r.owner_id, r.confirmed_at, r.requested_by,
+            r.profile_confirmed, EXISTS(SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id) AS previously_active
+            FROM seller_bot_registry r WHERE r.bot_id=? OR r.tenant_id=? OR r.channel=?' . ($activate ? ' FOR UPDATE' : ''));
         $lock->execute([$bot, $channel['sellerId'], $name]);
         foreach ($lock->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $pendingSetup = $row['confirmed_at'] === null && $row['requested_by'] === 'agent-setup';
+            // Managed Bots confirms ownership before the child bot has any checkout credential.
+            $firstManagedSetup = $row['confirmed_at'] !== null && !(int) $row['profile_confirmed']
+                && !(int) $row['previously_active'] && in_array($row['requested_by'], ['managed-bot', 'agent-setup'], true);
             if ((string) $row['bot_id'] !== $bot || (int) $row['tenant_id'] !== $channel['sellerId']
                 || $row['channel'] !== $name || (string) $row['owner_id'] !== $owner
-                || $row['confirmed_at'] !== null || $row['requested_by'] !== 'agent-setup') {
+                || (!$pendingSetup && !$firstManagedSetup)) {
                 if ($activate) throw new DomainException();
                 return ['state' => 'reserved'];
             }

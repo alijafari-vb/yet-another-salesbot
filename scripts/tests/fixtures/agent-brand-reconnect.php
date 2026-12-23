@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Faoxima\Orders\Checkout\SellerCredit;
+use Faoxima\Telegram\Runtime\AgentShop;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 
 // Rotate after the final use of the original fixture credentials.
@@ -44,6 +45,10 @@ check(isset($brandBefore['logo'], $secondBefore['logo']) && $brandBefore['name']
 
 $previousSeller = $bothShops['seller'];
 check(SellerBotRegistry::revoke($pdo, 'seller', $previousSeller, 'fixture-admin'), 'Expected an active agent bot to disconnect');
+$pdo->exec('UPDATE seller_bot_registry SET profile_confirmed=0 WHERE bot_id=124');
+check(AgentShop::setup($pdo, '420001', ['seller' => $previousSeller], ['operation' => 'list'])['state'] === 'reserved',
+    'A legacy profile marker must not reopen self-service after revocation');
+$pdo->exec('UPDATE seller_bot_registry SET profile_confirmed=1 WHERE bot_id=124');
 $freshSeller = $channels['seller'];
 $freshSeller['botToken'] = strstr($sellerBotKey, ':', true) . ':' . bin2hex(random_bytes(24));
 $freshSeller['webhookSecret'] = bin2hex(random_bytes(32));

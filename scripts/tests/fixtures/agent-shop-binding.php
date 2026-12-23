@@ -3,6 +3,39 @@
 declare(strict_types=1);
 
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
+use Faoxima\Telegram\Runtime\AgentShop;
+
+$originalBase = $base;
+$managedChannels = $channels;
+$managedChannels['seller'] = ['sellerId' => $channels['seller']['sellerId'], 'webOnly' => true,
+    'managedOwner' => 420001, 'offers' => $channels['seller']['offers']];
+putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($managedChannels, JSON_THROW_ON_ERROR));
+try {
+    $base = server($app, 'managed-setup', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
+    $edgeUpdate($makeUpdate(420001, '/createbot seller'));
+    $keyboard = json_decode($last()['reply_markup'] ?? '{}', true, 16, JSON_THROW_ON_ERROR);
+    check(isset($keyboard['keyboard'][0][0]['request_managed_bot']), 'Missing managed bot setup action');
+    $created = $makeUpdate(420001, '');
+    unset($created['message']['text']);
+    $created['message']['managed_bot_created'] = ['bot' => ['id' => 124, 'is_bot' => true]];
+    $edgeUpdate($created);
+    $confirmation = $button($last(), 'bind');
+    $edgeUpdate($makeUpdate(420001, $confirmation));
+    $edgeUpdate($makeUpdate(420001, $confirmation));
+    check((int) $scalar("SELECT COUNT(*) FROM seller_bot_registry WHERE bot_id=124 AND tenant_id=22 AND owner_id=420001
+        AND channel='seller' AND requested_by='managed-bot' AND confirmed_at IS NOT NULL") === 1,
+        'Expected one owner-confirmed managed reservation');
+} finally {
+    $base = $originalBase;
+    putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+}
+check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Managed reservation exposed an active bot');
+$configuredSeller = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels, JSON_THROW_ON_ERROR))['seller'];
+foreach ([['registrationOwner' => 420002], ['sellerId' => 26], ['botToken' => '126:' . bin2hex(random_bytes(24))]] as $mismatch) {
+    $different = $mismatch + $configuredSeller;
+    check(AgentShop::setup($pdo, (string) $different['registrationOwner'], ['seller' => $different],
+        ['operation' => 'list'])['state'] === 'reserved', 'Managed reservation accepted a mismatched configured assignment');
+}
 
 $agentApi = static fn ($params, $expected = 200) =>
     $gatewayRequest('POST', ['actions' => 'agent_services'] + $params, $buyerSession, $expected)['obj'] ?? [];
@@ -27,6 +60,9 @@ foreach (['primary', 'seller'] as $entry) {
     }
 }
 $oldCommand = $bindCommand($agentApi($setup));
+[$reinstall] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'table.php');
+check($reinstall === 0 && (int) $scalar('SELECT profile_confirmed FROM seller_bot_registry WHERE bot_id=124') === 0,
+    'Schema replay approved a managed profile before the child bot confirmed it');
 $newCommand = $bindCommand($agentApi($setup));
 $edgeUpdate($makeUpdate(420001, $oldCommand), 200, 'seller');
 $edgeUpdate($makeUpdate(420002, $newCommand), 200, 'seller');
@@ -99,4 +135,5 @@ try {
     $setHelp->execute([$helpSettings['keyboardmain'], $helpSettings['categoryhelp']]);
     $pdo->prepare('DELETE FROM help WHERE id IN (?, ?)')->execute([$guideId, $invalidGuide]);
 }
+echo "Managed reservation resumed by its owner through the existing seller form and private bot confirmation.\n";
 echo "Mobile seller setup and guide passed: three fields, shared brand and welcome, central topic edits, disabled state, and RTL.\n";
