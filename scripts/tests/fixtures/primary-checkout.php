@@ -80,6 +80,19 @@ try {
 <?php
 $method = strtolower($_GET['method'] ?? '');
 $payload = $_POST;
+if (isset($_GET['provision'])) {
+    $result = match ($_GET['provision']) {
+        '123:getMe' => ['id' => 123, 'is_bot' => true, 'can_manage_bots' => true],
+        '123:getManagedBotToken' => (int) (json_decode(file_get_contents('php://input'), true)['user_id'] ?? 0) === 124
+            ? getenv('YASB_FIXTURE_MANAGED_TOKEN') : null,
+        '124:getMe' => ['id' => 124, 'is_bot' => true, 'username' => 'FixtureAgentBot'],
+        '124:getWebhookInfo' => ['url' => '', 'pending_update_count' => 0],
+        default => null,
+    };
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => $result !== null, 'result' => $result], JSON_THROW_ON_ERROR);
+    exit;
+}
 if ($method === '' && preg_match('~\A/bot(124|125):[a-f0-9]+/(sendMessage|answerCallbackQuery)\z~', $_SERVER['REQUEST_URI'], $parts)) {
     $method = ($parts[1] === '124' ? 'seller:' : 'second:') . strtolower($parts[2]);
     $payload = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
@@ -99,6 +112,7 @@ header('Content-Type: application/json');
 echo json_encode(['ok' => true, 'result' => ['message_id' => 999, 'id' => 123, 'username' => 'PrimaryFixtureBot']]);
 PHP;
     file_put_contents("$lab/telegram/index.php", $relayScript);
+    putenv('YASB_FIXTURE_MANAGED_TOKEN=' . $sellerBotKey);
     $relay = server("$lab/telegram", 'telegram', router: "$lab/telegram/index.php");
     putenv('YASB_PRIMARY_RELAY=' . $relay);
     putenv('FAOXIMA_SELLER_BOT_FIXTURE_API=' . $relay);
@@ -115,7 +129,9 @@ if (hash_equals(getenv('YASB_PRIMARY_WEB_LOGIN'), $_SERVER['HTTP_X_FIXTURE_LOGIN
 }
 function faoxima_apply_curl_proxy(CurlHandle $handle, string $service): void {
     $url = curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
-    if ($service === 'telegram' && preg_match('~\Ahttps://api\.telegram\.org/bot[^/]+/([A-Za-z]+)\z~', $url, $parts)) {
+    if ($service === 'panel' && preg_match('~\Ahttps://api\.telegram\.org/bot(123|124):[a-f0-9]+/(getMe|getManagedBotToken|getWebhookInfo)\z~', $url, $parts)) {
+        curl_setopt($handle, CURLOPT_URL, getenv('YASB_PRIMARY_RELAY') . '/?provision=' . $parts[1] . ':' . $parts[2]);
+    } elseif ($service === 'telegram' && preg_match('~\Ahttps://api\.telegram\.org/bot[^/]+/([A-Za-z]+)\z~', $url, $parts)) {
         curl_setopt($handle, CURLOPT_URL, getenv('YASB_PRIMARY_RELAY') . '/?method=' . $parts[1]);
     }
 }

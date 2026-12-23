@@ -23,9 +23,10 @@ async function run() {
     const pin = createHash('sha256').update(execFileSync('openssl', ['pkey', '-pubin', '-outform', 'DER'], { input: pub })).digest('base64');
     let submissions = 0;
     let dropWalletReply = false;
+    let preparedPort;
     const tls = https.createServer({ key: fs.readFileSync('key.pem'), cert: fs.readFileSync('cert.pem') }, (req, res) => {
         if (req.headers.host !== host) return res.writeHead(404).end();
-        const port = ports[req.url.includes('session=seller-apply') ? submissions++ % 2 : 0];
+        const port = preparedPort ?? ports[req.url.includes('session=seller-apply') ? submissions++ % 2 : 0];
         const upstream = http.request({ hostname: '127.0.0.1', port, path: req.url, headers: req.headers, method: req.method },
             reply => {
                 if (dropWalletReply && req.method === 'POST' && req.url === '/api/storefront.php?channel=primary' && reply.statusCode === 200) {
@@ -191,7 +192,9 @@ async function run() {
             if (process.env.YASB_AGENT_SCREEN) await page.screenshot({ path: process.env.YASB_AGENT_SCREEN });
             console.log('approved');
 
-            const { token } = await read();
+            const setupInfo = await read();
+            const { token } = setupInfo;
+            preparedPort = setupInfo.preparedPort;
             const phone = await browser.newContext({
                 viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
                 storageState: await page.context().storageState(),

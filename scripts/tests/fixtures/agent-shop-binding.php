@@ -7,8 +7,9 @@ use Faoxima\Telegram\Runtime\AgentShop;
 
 $originalBase = $base;
 $managedChannels = $channels;
-$managedChannels['seller'] = ['sellerId' => $channels['seller']['sellerId'], 'webOnly' => true,
-    'managedOwner' => 420001, 'offers' => $channels['seller']['offers']];
+$managedChannels['seller'] = ['webOnly' => true, 'managedOwner' => 420001] + $channels['seller'];
+unset($managedChannels['seller']['registrationOwner'], $managedChannels['seller']['botToken'],
+    $managedChannels['seller']['identityApp'], $managedChannels['seller']['webhookSecret']);
 putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($managedChannels, JSON_THROW_ON_ERROR));
 try {
     $base = server($app, 'managed-setup', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
@@ -25,9 +26,41 @@ try {
     check((int) $scalar("SELECT COUNT(*) FROM seller_bot_registry WHERE bot_id=124 AND tenant_id=22 AND owner_id=420001
         AND channel='seller' AND requested_by='managed-bot' AND confirmed_at IS NOT NULL") === 1,
         'Expected one owner-confirmed managed reservation');
+    $directory = "$lab/managed-config";
+    mkdir($directory, 0700);
+    $insideApplication = "$app/managed-config";
+    mkdir($insideApplication, 0700);
+    [$unsafe] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging',
+        "$insideApplication/staging.json");
+    check($unsafe !== 0 && count(scandir($insideApplication)) === 2, 'Preparation accepted an output within the application');
+    $bundle = "$directory/staging.json";
+    [$code, $status] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging', $bundle);
+    check($code === 0 && !str_contains($status, $sellerBotKey) && !str_contains($status, $botKey)
+        && (fileperms($bundle) & 0777) === 0600,
+        'Expected a private bundle without a printed credential');
+    $secretConfig = file_get_contents($bundle);
+    [$duplicate] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging', $bundle);
+    check($duplicate !== 0 && file_get_contents($bundle) === $secretConfig && count(scandir($directory)) === 3,
+        'Preparation overwrote the first bundle or left an extra file');
+    $prepared = json_decode($secretConfig, true, 16, JSON_THROW_ON_ERROR);
+    check(($prepared['reservation']['bot_id'] ?? null) === 124 && $prepared['reservation']['owner_id'] === 420001,
+        'Preparation did not select the reserved bot and owner');
+    check(!str_contains($secretConfig, $botKey) && !str_contains($secretConfig, $webhookSecret)
+        && !str_contains($status, $prepared['workerChannel']['seller']['webhookSecret'])
+        && $prepared['workerChannel']['seller']['botToken'] === $sellerBotKey
+        && $prepared['workerChannel']['seller']['webhookSecret'] === $prepared['coreChannel']['seller']['webhookSecret']
+        && $prepared['workerChannel']['seller']['storeUrl'] === 'https://store-fixture.invalid/app/seller.php?channel=seller',
+        'Worker and core preparation must agree on bot, webhook credential and store route');
 } finally {
     $base = $originalBase;
     putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+}
+$channels['seller'] = $prepared['coreChannel']['seller'];
+$sellerWebhookSecret = $channels['seller']['webhookSecret'];
+putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($channels, JSON_THROW_ON_ERROR));
+$base = server($app, 'managed-provisioned', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
+foreach ([2 => 'managed-mini', 3 => 'managed-native'] as $index => $listener) {
+    $listeners[$index] = server($app, $listener, ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
 }
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Managed reservation exposed an active bot');
 $configuredSeller = \Faoxima\Orders\Checkout\CheckoutChannels::parse(json_encode($channels, JSON_THROW_ON_ERROR))['seller'];
@@ -74,13 +107,23 @@ $pdo->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE chan
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Stale binding');
 $beforeSetupBalance = $balance();
-fwrite($pipes[0], json_encode(['token' => $sellerBotKey], JSON_THROW_ON_ERROR) . PHP_EOL);
+fwrite($pipes[0], json_encode(['token' => $sellerBotKey, 'preparedPort' => parse_url($base, PHP_URL_PORT)], JSON_THROW_ON_ERROR) . PHP_EOL);
 $pendingUrl = trim((string) fgets($pipes[1]));
 $newCommand = $bindCommand(['shop' => ['url' => $pendingUrl]]);
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Browser request activated the bot without its owner');
-$edgeUpdate($makeUpdate(420002, $newCommand), 200, 'seller');
-check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Another customer confirmed the browser request');
-$edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
+$worker = proc_open(['node', __DIR__ . '/managed-seller-worker.mjs'], [0 => ['pipe', 'r']], $workerPipes);
+check(is_resource($worker), 'Cannot run the prepared staging Worker fixture');
+$callback = $makeUpdate(420001, 'ys:fixture');
+$callback['callback_query']['data'] = 'seller:help';
+fwrite($workerPipes[0], json_encode(['channels' => ['primary' => ['botToken' => $botKey, 'webhookSecret' => $webhookSecret]]
+    + $prepared['workerChannel'],
+    'port' => parse_url($base, PHP_URL_PORT), 'key' => bin2hex($gatewayKey),
+    'wrongOwner' => $makeUpdate(420002, $newCommand), 'owner' => $makeUpdate(420001, $newCommand),
+    'callback' => $callback, 'proof' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))],
+    JSON_THROW_ON_ERROR));
+fclose($workerPipes[0]);
+check(proc_close($worker) === 0, 'Managed activation through the prepared staging Worker failed');
+check(SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Prepared owner binding was not activated');
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 $edgeUpdate($makeUpdate(420002, '/start manage'), 200, 'seller');
 $shopMessages = array_values(array_filter(array_map(static fn ($row) => json_decode($row, true, 16, JSON_THROW_ON_ERROR),
@@ -135,5 +178,5 @@ try {
     $setHelp->execute([$helpSettings['keyboardmain'], $helpSettings['categoryhelp']]);
     $pdo->prepare('DELETE FROM help WHERE id IN (?, ?)')->execute([$guideId, $invalidGuide]);
 }
-echo "Managed reservation resumed by its owner through the existing seller form and private bot confirmation.\n";
+echo "Managed reservation prepared via Bot API, confirmed by its owner, and opened in the Mini App.\n";
 echo "Mobile seller setup and guide passed: three fields, shared brand and welcome, central topic edits, disabled state, and RTL.\n";
