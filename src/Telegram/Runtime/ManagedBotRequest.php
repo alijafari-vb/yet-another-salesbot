@@ -98,13 +98,15 @@ final class ManagedBotRequest
                 }
                 if (!$decision) {
                     // Creation sends managed_bot and a message with managed_bot_created as two updates.
-                    if ($row['bot_id'] !== null) return (int) $row['bot_id'] === $id ? [null, null] : $stale;
-                    // A token or owner change event for a registered bot never starts a second registration.
+                    if ($row['bot_id'] !== null && (int) $row['bot_id'] === $id) return [null, null];
+                    // A token or owner change event for a registered bot never starts or replaces a registration,
+                    // even while another bot waits for the owner confirmation.
                     if (array_key_exists('managed_bot', $update)) {
                         $known = $db->prepare('SELECT 1 FROM seller_bot_registry WHERE bot_id=?');
                         $known->execute([$id]);
                         if ($known->fetchColumn()) return [null, null];
                     }
+                    if ($row['bot_id'] !== null) return $stale;
                     $proof = bin2hex(random_bytes(16));
                     $db->prepare('UPDATE seller_bot_request SET bot_id=?,confirmation=UNHEX(?) WHERE owner_id=?')
                         ->execute([$id, $proof, $owner]);

@@ -149,6 +149,32 @@ if ($sent !== [] || (int) $db->query('SELECT COUNT(*) FROM seller_bot_registry')
     throw new RuntimeException('Token or owner change for a registered bot was not ignored');
 }
 $send('/cancelbot');
+// While a new bot waits for the owner confirmation, events of a registered bot stay silent.
+$send('/createbot third');
+[$sent, $keyboard] = $managedUpdate($managedEvent(42, 800007), 830);
+$pendingButtons = $keyboard['inline_keyboard'][0] ?? [];
+if (count($sent) !== 1 || count($pendingButtons) !== 2
+    || (int) $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 800007) {
+    throw new RuntimeException('New managed bot was not staged for confirmation');
+}
+[$sent] = $managedUpdate($managedEvent(42, 800002), 831);
+if ($sent !== []
+    || (int) $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 800007
+    || (int) $db->query('SELECT COUNT(*) FROM seller_bot_registry')->fetchColumn() !== 2) {
+    throw new RuntimeException('Registered bot event disturbed the pending confirmation');
+}
+[$sent] = $managedUpdate($managedEvent(42, 800008), 834);
+if (count($sent) !== 1 || !str_contains($sent[0][1], 'درخواست فعال نیست')
+    || (int) $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 800007) {
+    throw new RuntimeException('Conflicting pending confirmation accepted another bot');
+}
+[$sent] = $managedUpdate(['callback_query' => ['id' => '901', 'from' => ['id' => 42, 'is_bot' => false],
+    'message' => ['chat' => ['id' => 42, 'type' => 'private']], 'data' => $pendingButtons[0]['callback_data']]], 835);
+$row = $db->query('SELECT bot_id, tenant_id, channel, owner_id FROM seller_bot_registry WHERE bot_id=800007')->fetch(PDO::FETCH_NUM);
+if (count($sent) !== 1 || !str_contains($sent[0][1], 'ثبت شد') || $row === false
+    || array_map('strval', $row) !== ['800007', '25', 'third', '42']) {
+    throw new RuntimeException('Owner confirmation for the new bot failed after registered bot events');
+}
 $seq = 810;
 foreach ([
     ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => true], 'bot' => ['id' => 800005, 'is_bot' => true]]],
@@ -166,8 +192,8 @@ if (\Faoxima\Telegram\Gateway\TelegramUpdate::privateSender(['update_id' => $seq
     || \Faoxima\Telegram\Gateway\TelegramUpdate::privateSender(['update_id' => $seq + 2] + $managedEvent(42, 800006), true) !== 42) {
     throw new RuntimeException('Managed bot update sender scope');
 }
-$check(0, 2);
-echo "Managed bot link update passed: staged confirmation, paired silent event, owner binding, rotation ignored and malformed scope dropped.\n";
+$check(0, 3);
+echo "Managed bot link update passed: staged confirmation, paired silent event, owner binding, registered bot events silent during pending confirmation, rotation ignored and malformed scope dropped.\n";
 
 $ready = ['sellerId' => 21, 'registrationOwner' => 42, 'botToken' => '800001:' . bin2hex(random_bytes(32)),
     'webhookSecret' => bin2hex(random_bytes(32)), 'brand' => ['name' => 'Coast']];
