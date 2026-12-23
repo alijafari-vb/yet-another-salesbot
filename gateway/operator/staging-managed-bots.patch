@@ -1,7 +1,17 @@
 diff --git a/telegram_guard.py b/telegram_guard.py
 --- a/telegram_guard.py
 +++ b/telegram_guard.py
-@@ -128,6 +128,14 @@
+@@ -128,6 +128,24 @@
++        if set(update) == {'update_id', 'managed_bot'}:
++            require(self.identities[alias].role == 'primary')
++            event = update['managed_bot']
++            require(isinstance(event, dict))
++            user, bot = event.get('user'), event.get('bot')
++            require(isinstance(user, dict) and user.get('is_bot') is False)
++            require(type(user.get('id')) is int and 0 < user['id'] <= 9007199254740991)
++            require(isinstance(bot, dict) and bot.get('is_bot') is True)
++            require(type(bot.get('id')) is int and 0 < bot['id'] <= 9007199254740991)
++            return positive(user['id'])
          if set(update) == {'update_id', 'message'}:
              message = update['message']
              self.private_actor(message)

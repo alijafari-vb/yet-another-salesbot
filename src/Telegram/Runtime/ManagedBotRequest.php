@@ -31,11 +31,15 @@ final class ManagedBotRequest
         $start = is_string($text) && preg_match('/\A\/createbot ([a-z][a-z0-9-]{0,63})\z/', $text, $match);
         $cancel = $text === '/cancelbot';
         $created = $message['managed_bot_created']['bot'] ?? null;
+        $createdEvent = is_array($created);
+        $managedEvent = array_key_exists('managed_bot', $update);
         $choice = $callback['data'] ?? '';
         $decision = is_string($choice) && preg_match('/\Ays:(bind|abort):([0-9a-f]{32})\z/', $choice, $parts);
-        if (!$start && !$cancel && !$created && !$decision) return false;
+        if (!$start && !$cancel && !$createdEvent && !$decision && !$managedEvent) return false;
         $owner = TelegramUpdate::privateSender($update, true);
         if (!$owner || !is_int($update['update_id'] ?? null) || $update['update_id'] <= 0) return true;
+        $eventBotId = $createdEvent ? (int) $created['id']
+            : ($managedEvent ? (int) $update['managed_bot']['bot']['id'] : 0);
         try {
             $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
         } catch (\JsonException | \InvalidArgumentException $invalid) {
@@ -45,7 +49,7 @@ final class ManagedBotRequest
         $stale = ['درخواست فعال نیست. از فروشگاه خود دوباره شروع کنید.', $remove];
         try {
             [$reply, $keyboard] = Store::tx($db, static function () use (
-                $db, $owner, $channels, $start, $match, $cancel, $created, $decision, $parts, $update, $remove, $stale
+                $db, $owner, $channels, $start, $match, $cancel, $decision, $parts, $update, $remove, $stale, $eventBotId
             ): array {
                 if ($start) {
                     $name = $match[1];
@@ -70,7 +74,15 @@ final class ManagedBotRequest
                     FROM seller_bot_request WHERE owner_id=? AND expires_at>UTC_TIMESTAMP() FOR UPDATE');
                 $read->execute([$owner]);
                 $row = $read->fetch(PDO::FETCH_ASSOC);
-                if (!$row || $update['update_id'] <= (int) $row['started']) return $stale;
+                if (!$row || $update['update_id'] <= (int) $row['started']) {
+                    // A rotation or paired event for an already registered bot needs no reply.
+                    if ($eventBotId > 0) {
+                        $known = $db->prepare('SELECT 1 FROM seller_bot_registry WHERE bot_id=?');
+                        $known->execute([$eventBotId]);
+                        if ($known->fetchColumn()) return [null, null];
+                    }
+                    return $stale;
+                }
                 $name = $row['channel'];
                 $shop = $channels[$name] ?? [];
                 if (($shop['managedOwner'] ?? null) !== $owner || $shop['sellerId'] !== (int) $row['tenant_id']) return $stale;
@@ -80,12 +92,19 @@ final class ManagedBotRequest
                     $delete->execute([$owner]);
                     return ['درخواست اتصال لغو شد. ربات ساخته‌شده در تلگرام حذف نمی‌شود.', $remove];
                 }
-                $id = $decision ? (int) $row['bot_id'] : $created['id'];
+                $id = $decision ? (int) $row['bot_id'] : $eventBotId;
                 foreach ($channels as $channel) {
                     if (isset($channel['botToken']) && strstr($channel['botToken'], ':', true) === (string) $id) return $stale;
                 }
                 if (!$decision) {
-                    if ($row['bot_id'] !== null) return $stale;
+                    // Creation sends managed_bot and a message with managed_bot_created as two updates.
+                    if ($row['bot_id'] !== null) return (int) $row['bot_id'] === $id ? [null, null] : $stale;
+                    // A token or owner change event for a registered bot never starts a second registration.
+                    if (array_key_exists('managed_bot', $update)) {
+                        $known = $db->prepare('SELECT 1 FROM seller_bot_registry WHERE bot_id=?');
+                        $known->execute([$id]);
+                        if ($known->fetchColumn()) return [null, null];
+                    }
                     $proof = bin2hex(random_bytes(16));
                     $db->prepare('UPDATE seller_bot_request SET bot_id=?,confirmation=UNHEX(?) WHERE owner_id=?')
                         ->execute([$id, $proof, $owner]);
@@ -103,8 +122,10 @@ final class ManagedBotRequest
             if (($e->errorInfo[1] ?? null) !== 1062) throw $e;
             [$reply, $keyboard] = ['ربات یا فروشگاه قبلاً ثبت شده است.', $remove];
         }
-        if ($decision) telegram('answerCallbackQuery', ['callback_query_id' => $callback['id']]);
-        sendmessage($owner, $reply, json_encode($keyboard, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'HTML');
+        if ($reply !== null) {
+            if ($decision) telegram('answerCallbackQuery', ['callback_query_id' => $callback['id']]);
+            sendmessage($owner, $reply, json_encode($keyboard, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'HTML');
+        }
         return true;
     }
 }

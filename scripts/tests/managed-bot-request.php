@@ -16,6 +16,7 @@ $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', Ma
 function sendmessage($owner, $reply, $markup, $format): void
 {
     $GLOBALS['keyboard'] = json_decode($markup, true, 16, JSON_THROW_ON_ERROR);
+    $GLOBALS['sent'][] = [$owner, $reply];
 }
 
 function telegram($method, $args): void
@@ -37,6 +38,7 @@ $send = static function (string $input, int $owner = 42, string $type = 'private
         : ['message' => compact('chat', 'from') + ($input === 'created'
             ? ['managed_bot_created' => ['bot' => ['id' => 800001, 'is_bot' => true]]] : ['text' => $input])];
     $GLOBALS['keyboard'] = [];
+    $GLOBALS['sent'] = [];
     if (!ManagedBotRequest::handle($db, ['update_id' => $id] + $event)) throw new RuntimeException('Unhandled');
     return $GLOBALS['keyboard'];
 };
@@ -90,6 +92,82 @@ $check(1, 1);
 $send('/cancelbot');
 $check(0, 1);
 echo "Managed bot owner, private scope, order, cancellation, expiry, replay and confirmation passed.\n";
+
+$managedUpdate = static function (array $event, int $seq) use ($db): array {
+    $GLOBALS['keyboard'] = [];
+    $GLOBALS['sent'] = [];
+    if (!ManagedBotRequest::handle($db, ['update_id' => $seq] + $event)) throw new RuntimeException('Unhandled managed update');
+    return [$GLOBALS['sent'], $GLOBALS['keyboard']];
+};
+$managedEvent = static fn (int $owner, int $botId): array => ['managed_bot' => [
+    'user' => ['id' => $owner, 'is_bot' => false, 'first_name' => 'Owner'],
+    'bot' => ['id' => $botId, 'is_bot' => true, 'username' => 'LinkFixtureBot'],
+]];
+$createdEvent = static fn (int $owner, int $botId): array => ['message' => [
+    'from' => ['id' => $owner, 'is_bot' => false], 'chat' => ['id' => $owner, 'type' => 'private'],
+    'managed_bot_created' => ['bot' => ['id' => $botId, 'is_bot' => true]],
+]];
+putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode(['link' => ['sellerId' => 24] + $shop]));
+$send('/createbot link');
+[$sent, $keyboard] = $managedUpdate($managedEvent(42, 800002), 801);
+$linkButtons = $keyboard['inline_keyboard'][0] ?? [];
+if (count($sent) !== 1 || count($linkButtons) !== 2 || $linkButtons[0]['text'] !== 'تأیید ثبت'
+    || !str_starts_with($linkButtons[0]['callback_data'], 'ys:bind:')) {
+    throw new RuntimeException('managed_bot did not stage a pending confirmation');
+}
+if ((int) $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 800002
+    || (int) $db->query('SELECT COUNT(*) FROM seller_bot_registry')->fetchColumn() !== 1) {
+    throw new RuntimeException('managed_bot staged an unexpected reservation');
+}
+[$sent] = $managedUpdate($createdEvent(42, 800002), 802);
+[$again] = $managedUpdate($managedEvent(42, 800002), 803);
+if ($sent !== [] || $again !== []) throw new RuntimeException('Paired creation event was not silent');
+[$sent] = $managedUpdate($managedEvent(42, 800003), 804);
+if (count($sent) !== 1 || $sent[0][0] !== 42 || !str_contains($sent[0][1], 'درخواست فعال نیست')
+    || (int) $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 800002) {
+    throw new RuntimeException('Conflicting managed bot replaced the pending reservation');
+}
+[$sent] = $managedUpdate($managedEvent(43, 800004), 805);
+if (count($sent) !== 1 || $sent[0][0] !== 43
+    || (int) $db->query('SELECT COUNT(*) FROM seller_bot_request WHERE owner_id=42')->fetchColumn() !== 1) {
+    throw new RuntimeException('Foreign managed bot update changed the reservation');
+}
+[$sent] = $managedUpdate(['callback_query' => ['id' => '900', 'from' => ['id' => 42, 'is_bot' => false],
+    'message' => ['chat' => ['id' => 42, 'type' => 'private']], 'data' => $linkButtons[0]['callback_data']]], 806);
+$row = $db->query('SELECT bot_id, tenant_id, channel, owner_id FROM seller_bot_registry WHERE bot_id=800002')->fetch(PDO::FETCH_NUM);
+if (count($sent) !== 1 || !str_contains($sent[0][1], 'ثبت شد') || $row === false
+    || array_map('strval', $row) !== ['800002', '24', 'link', '42']) {
+    throw new RuntimeException('Owner confirmation for the linked bot failed');
+}
+// A token or owner change for a registered bot stays silent while a new reservation is active.
+putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode(['third' => ['sellerId' => 25] + $shop]));
+$send('/createbot third');
+[$sent] = $managedUpdate($managedEvent(42, 800002), 807);
+$pendingBot = $db->query('SELECT bot_id FROM seller_bot_request WHERE owner_id=42')->fetchColumn();
+if ($sent !== [] || (int) $db->query('SELECT COUNT(*) FROM seller_bot_registry')->fetchColumn() !== 2
+    || $pendingBot !== null) {
+    throw new RuntimeException('Token or owner change for a registered bot was not ignored');
+}
+$send('/cancelbot');
+$seq = 810;
+foreach ([
+    ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => true], 'bot' => ['id' => 800005, 'is_bot' => true]]],
+    ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => false], 'bot' => ['id' => 800005, 'is_bot' => false]]],
+    ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => false], 'bot' => ['id' => '800005', 'is_bot' => true]]],
+    ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => false]]],
+    ['managed_bot' => 'fixture'],
+    ['managed_bot' => ['user' => ['id' => 42, 'is_bot' => false], 'bot' => ['id' => 800005, 'is_bot' => true]],
+        'message' => $createdEvent(42, 800005)['message']],
+] as $invalid) {
+    [$sent] = $managedUpdate($invalid, ++$seq);
+    if ($sent !== []) throw new RuntimeException('Malformed managed_bot update produced a reply');
+}
+if (\Faoxima\Telegram\Gateway\TelegramUpdate::privateSender(['update_id' => $seq + 1] + $managedEvent(42, 800006), false) !== null
+    || \Faoxima\Telegram\Gateway\TelegramUpdate::privateSender(['update_id' => $seq + 2] + $managedEvent(42, 800006), true) !== 42) {
+    throw new RuntimeException('Managed bot update sender scope');
+}
+$check(0, 2);
+echo "Managed bot link update passed: staged confirmation, paired silent event, owner binding, rotation ignored and malformed scope dropped.\n";
 
 $ready = ['sellerId' => 21, 'registrationOwner' => 42, 'botToken' => '800001:' . bin2hex(random_bytes(32)),
     'webhookSecret' => bin2hex(random_bytes(32)), 'brand' => ['name' => 'Coast']];

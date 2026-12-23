@@ -80,6 +80,18 @@ test('a pending managed seller leaves only the manager ingress reachable', async
     assert.equal(calls[0].kind, 'telegram-update');
     assert.equal(calls[0].channel, 'primary');
     assert.equal(JSON.parse(calls[0].data.update).message.managed_bot_created.bot.id, 202);
+
+    const linked = (channel, owner, botId) => worker.fetch(new Request(`https://edge.fixture.invalid/webhook?channel=${channel}`, {
+        method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': 'primary-fixture' },
+        body: JSON.stringify({ update_id: 2, managed_bot: { user: { id: owner, is_bot: false }, bot: { id: botId, is_bot: true } } }),
+    }), initial);
+    assert.equal((await linked('seller', 101, 203)).status, 404);
+    assert.equal((await linked('primary', 303, 203)).headers.get('X-YASB-Telegram-Ingress'), null);
+    assert.equal(calls.length, 1);
+    const forwardedLink = await linked('primary', 101, 203);
+    assert.equal(forwardedLink.headers.get('X-YASB-Telegram-Ingress'), 'core');
+    assert.equal(calls.length, 2);
+    assert.equal(JSON.parse(calls[1].data.update).managed_bot.bot.id, 203);
 });
 
 test('the staging worker gates both channels and forwards only to the authenticated core', async t => {

@@ -8,6 +8,9 @@ final class TelegramUpdate
 {
     public static function privateSender(array $update, bool $allowCreation = false): ?int
     {
+        if (array_key_exists('managed_bot', $update)) {
+            return $allowCreation ? self::managedBotOwner($update) : null;
+        }
         $message = $update['message'] ?? null;
         $callback = $update['callback_query'] ?? null;
         if (count($update) !== 2 || is_array($message) === is_array($callback)) {
@@ -15,8 +18,7 @@ final class TelegramUpdate
         }
         $event = $message ?? $callback;
         $sender = $event['from']['id'] ?? null;
-        if (!is_int($sender) || $sender <= 0 || $sender > 9007199254740991
-            || ($event['from']['is_bot'] ?? null) !== false) {
+        if (!self::validId($sender) || ($event['from']['is_bot'] ?? null) !== false) {
             return null;
         }
         $chat = ($message ?? ($callback['message'] ?? []))['chat'] ?? [];
@@ -26,8 +28,7 @@ final class TelegramUpdate
         if ($message !== null) {
             if (array_key_exists('managed_bot_created', $message)) {
                 $bot = $message['managed_bot_created']['bot'] ?? null;
-                return $allowCreation && ($bot['is_bot'] ?? null) === true && is_int($bot['id'] ?? null)
-                    && $bot['id'] > 0 && $bot['id'] <= 9007199254740991
+                return $allowCreation && ($bot['is_bot'] ?? null) === true && self::validId($bot['id'] ?? null)
                     && !array_diff(array_keys($message), ['message_id', 'date', 'from', 'chat', 'managed_bot_created'])
                     ? $sender : null;
             }
@@ -43,5 +44,27 @@ final class TelegramUpdate
             return null;
         }
         return $sender;
+    }
+
+    /** Owner of the managed bot update sent to the manager bot on creation, token or owner change. */
+    public static function managedBotOwner(array $update): ?int
+    {
+        if (count($update) !== 2 || !array_key_exists('managed_bot', $update) || !is_array($update['managed_bot'])) {
+            return null;
+        }
+        $event = $update['managed_bot'];
+        $user = $event['user'] ?? null;
+        $bot = $event['bot'] ?? null;
+        if (!is_array($user) || !is_array($bot)
+            || ($user['is_bot'] ?? null) !== false || !self::validId($user['id'] ?? null)
+            || ($bot['is_bot'] ?? null) !== true || !self::validId($bot['id'] ?? null)) {
+            return null;
+        }
+        return $user['id'];
+    }
+
+    private static function validId(mixed $id): bool
+    {
+        return is_int($id) && $id > 0 && $id <= 9007199254740991;
     }
 }

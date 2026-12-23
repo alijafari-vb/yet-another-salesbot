@@ -59,6 +59,13 @@ function privateStart(update) {
 
 function privateTelegramSender(update, channel) {
     const { message, callback_query: callback } = update;
+    if (Object.hasOwn(update, 'managed_bot')) {
+        const { user, bot } = update.managed_bot ?? {};
+        return channel === 'primary' && Object.keys(update).length === 2
+            && user?.is_bot === false && Number.isSafeInteger(user.id) && user.id > 0
+            && bot?.is_bot === true && Number.isSafeInteger(bot.id) && bot.id > 0
+            ? user.id : null;
+    }
     if (Object.keys(update).length !== 2 || Boolean(message) === Boolean(callback)) return null;
     const event = message ?? callback;
     const sender = event?.from;

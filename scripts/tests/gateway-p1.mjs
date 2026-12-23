@@ -99,6 +99,24 @@ assert.equal(exchanges.length, beforeCreation);
 await hook('primary', 'primary-fixture', created);
 assert.equal(exchanges.length, beforeCreation + 1);
 assert.deepEqual(JSON.parse(exchanges.at(-1).data.update), created);
+const managed = { update_id: 9, managed_bot: { user: { ...sender, first_name: 'Owner' }, bot: { id: 803, is_bot: true } } };
+const beforeManaged = exchanges.length;
+for (const unsafe of [
+    { ...managed, managed_bot: { ...managed.managed_bot, user: { ...sender, is_bot: true } } },
+    { ...managed, managed_bot: { ...managed.managed_bot, bot: { id: 803, is_bot: false } } },
+    { ...managed, managed_bot: { ...managed.managed_bot, bot: { id: '803', is_bot: true } } },
+    { ...managed, managed_bot: { user: sender } },
+    { ...managed, managed_bot: 'fixture' },
+    { ...managed, message: message.message },
+    { ...managed, managed_bot: { user: { ...sender, id: testerId + 1 }, bot: { id: 803, is_bot: true } } },
+]) {
+    await hook('primary', 'primary-fixture', unsafe);
+}
+await hook('seller', 'seller-fixture', managed);
+assert.equal(exchanges.length, beforeManaged);
+await hook('primary', 'primary-fixture', managed);
+assert.equal(exchanges.length, beforeManaged + 1);
+assert.deepEqual(JSON.parse(exchanges.at(-1).data.update), managed);
 upstream = 503;
 assert.equal((await hook('seller', 'seller-fixture', callback)).status, 503);
 upstream = 302;
