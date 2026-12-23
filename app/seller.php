@@ -7,6 +7,9 @@ require_once __DIR__ . '/../src/bootstrap.php';
 use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\StorefrontAssets;
 use Faoxima\Api\Runtime\SellerPublication;
+use Faoxima\Api\Runtime\SellerManagementWorkspace;
+use Faoxima\Api\Runtime\SellerPlanWorkspace;
+use Faoxima\Api\Runtime\SellerReceiptWorkspace;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
@@ -80,9 +83,14 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <link rel="apple-touch-icon" href="<?= $asset(StorefrontAssets::ICON) ?>">
     <?php endif; ?>
     <?php
-    $migratedWorkspace = in_array($_GET['workspace'] ?? '', ['owner/bank','owner/localPolicy','admin/rules'], true);
-    if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy'])
-        && (getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
+    $workspace = $_GET['workspace'] ?? '';
+    $sellerWorkspace = !$web && in_array($workspace, [SellerManagementWorkspace::ROUTE,
+        SellerManagementWorkspace::SETTINGS, SellerReceiptWorkspace::INBOX, SellerPlanWorkspace::PRODUCTS,
+        'owner/creditHub', 'owner/agencyFund'], true);
+    $migratedWorkspace = $sellerWorkspace || in_array($workspace, ['owner/bank','owner/localPolicy','admin/rules'], true);
+    $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
+    if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy']) && ($customerView
+        || getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
     <?php if (!$web): ?>
