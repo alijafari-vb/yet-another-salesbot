@@ -95,8 +95,10 @@ if (invoice === null) {
         assert.equal(response.headers.get('cache-control'),'no-store');
         return (await response.json()).obj;
     };
-    assert.deepEqual(brand.workspace,['owner/creditHub','owner/agencyFund']);
-    assert.deepEqual((await call(owner,undefined,200,cards)).workspace,['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund']);
+    assert.deepEqual(brand.workspace,['owner/creditHub','owner/manage','owner/settings','owner/agencyFund']);
+    assert.deepEqual((await call(owner,undefined,200,cards)).workspace,[
+        'owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings','owner/agencyFund',
+    ]);
     assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
     const read = {route:'owner/bank',context:{},phase:'read'};
     await workspace(customer,read,403);

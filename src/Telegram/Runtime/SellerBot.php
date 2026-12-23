@@ -310,7 +310,8 @@ final class SellerBot
                 }
                 $label = AgentShop::enabled($channel) ? 'ورود به مدیریت' : 'کارت و رسیدهای فروشگاه';
                 if ($pending) $label .= " · بررسی رسیدها ($pending)";
-                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
+                $management = AgentShop::enabled($channel) ? '&workspace=owner/manage' : '';
+                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer' . $management]]];
             }
             $buttons[] = $helpRow;
             if (AgentShop::enabled($channel)) {

@@ -1501,7 +1501,28 @@ shell.addEventListener('click', async event => {
     }
 });
 
+let ownerBack;
+function returnToManage() {
+    if (busy || !ownerBack) return;
+    const url = new URL(location.href);
+    url.searchParams.delete('legacy');
+    url.searchParams.delete('ownerReturn');
+    url.searchParams.set('section','transfer');
+    url.searchParams.set('workspace','owner/manage');
+    url.searchParams.set('ui','design');
+    location.replace(url);
+}
+
+function removeOwnerBack() {
+    if (!ownerBack) return;
+    ownerBack.remove();
+    ownerBack = null;
+    telegram.BackButton?.offClick(returnToManage);
+    telegram.BackButton?.hide();
+}
+
 async function boot() {
+    removeOwnerBack();
     pendingReview = null;
     brandHeader.hidden = true;
     nav.hidden = true;
@@ -1532,6 +1553,19 @@ async function boot() {
         bankWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/bank');
         policyWorkspace = !web && Array.isArray(brand.workspace) && brand.workspace.includes('owner/localPolicy');
         ownerPurchase = !web && brand.ownerPurchase === true;
+        const fromManage = ownerPurchase && Array.isArray(brand.workspace) && brand.workspace.includes('owner/manage')
+            && new URLSearchParams(location.search).get('ownerReturn') === 'manage';
+        if (fromManage) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn btn-ghost';
+            button.textContent = 'بازگشت به مدیریت';
+            button.onclick = returnToManage;
+            ownerBack = button;
+            brandHeader.after(button);
+            telegram.BackButton?.onClick(returnToManage);
+            telegram.BackButton?.show();
+        }
         receiveTransfers = !web && !ownerPurchase && brand.handoff === true;
         offers = null;
         const mark = brandHeader.querySelector('.brand-mark');
@@ -1553,6 +1587,10 @@ async function boot() {
                 content.innerHTML = '<h2>این پیش‌نویس در دسترس نیست</h2>'
                     + '<button type="button" class="btn btn-ghost" data-section="account">حساب شخصی</button>';
             }
+        } else if (fromManage && section === 'plans' && managePlans) {
+            await planRequest('list');
+        } else if (fromManage && section === 'shop') {
+            await shop();
         } else if (!web && section === 'transfer') {
             await transferInbox();
         } else if (section === 'guide') {
@@ -1645,6 +1683,7 @@ async function boot() {
 
 telegram?.onEvent('themeChanged', renderTheme);
 function hidePrivateView() {
+    removeOwnerBack();
     stopChecking();
     offers = null;
     brandHeader.hidden = true;

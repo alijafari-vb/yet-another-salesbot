@@ -7,6 +7,7 @@ namespace Faoxima\Api\Endpoints;
 use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\BankFundingWorkspace;
 use Faoxima\Api\Runtime\SellerCreditWorkspace;
+use Faoxima\Api\Runtime\SellerManagementWorkspace;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
@@ -194,6 +195,20 @@ final class CheckoutDraft
                     return;
                 }
                 if (!$bankOwner && !$webOwner) Response::forbidden();
+                if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS], true)) {
+                    if (!$bankOwner) Response::forbidden();
+                    if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
+                        Response::badRequest();
+                    }
+                    // This is the same proof already validated above for this channel and owner.
+                    parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'], $session);
+                    $dashboard = SellerManagementWorkspace::read($connect(), $name, $channel, (int) $customerId,
+                        (int) $session['auth_date'], $payload['route'],
+                        $gatewayChannel === null || $gatewayPlans, in_array(BankFunding::AGENCY, $fundingRoutes, true));
+                    if (!$dashboard) Response::forbidden();
+                    Response::ok($dashboard);
+                    return;
+                }
                 if (($payload['route'] ?? null) === SellerCreditWorkspace::ROUTE) {
                     if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
                         Response::badRequest();
@@ -389,6 +404,11 @@ final class CheckoutDraft
                     if ($_GET['view'] === 'brand' && ($webOwner || $bankOwner)
                         && SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner, $bankOwner ? (int) $customerId : null)) {
                         $result['workspace'][] = SellerCreditWorkspace::ROUTE;
+                    }
+                    if ($_GET['view'] === 'brand' && $bankOwner
+                        && SellerManagementWorkspace::available($connect(), $name, $channel, (int) $customerId)) {
+                        $result['workspace'][] = SellerManagementWorkspace::ROUTE;
+                        $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
                     }
                     if ($_GET['view'] === 'brand' && $centralActor
                         && ResellerCardPolicy::handle($connect(), $customerId, $name, ['phase'=>'read'])) {

@@ -87,11 +87,15 @@ function forget(key) {
     try { sessionStorage.removeItem(key); } catch (_) { }
 }
 
-function designLegacy(section) {
+function designLegacy(section, fromManage = false) {
     const url = new URL(location.href);
     url.searchParams.delete('workspace');
     url.searchParams.set('legacy','1');
     url.searchParams.set('section',section);
+    if (fromManage) {
+        url.searchParams.set('ownerReturn','manage');
+        return location.assign(url);
+    }
     if (designWeb) url.hash = '/'+section;
     location.replace(url);
 }
@@ -151,6 +155,7 @@ function designShow(view, push = true) {
 
 function designContent() {
     switch (page) {
+        case 'denied': return card('<p role="alert">دسترسی ندارید.</p>');
         case 'ticket': return '<div class="workspace stack" id="tickets3"></div>';
         case 'wallet': return walletPage();
         case 'workspace': return '<div class="workspace stack" id="workspace3"></div>';
@@ -242,11 +247,17 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
-    const requested=query.get('workspace');
-    if (['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
+    const oldManage = section === 'transfer' && role === 'shop' && !query.has('workspace') && !query.has('legacy')
+        && Array.isArray(brand.workspace) && brand.workspace.includes('owner/manage');
+    const requested = oldManage ? 'owner/manage' : query.get('workspace');
+    const manage = requested === 'owner/manage' && role === 'shop' && Array.isArray(brand.workspace)
+        && brand.workspace.includes(requested);
+    if (requested === 'owner/manage' && !manage) return designShow('denied');
+    if (manage || ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
         if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
             throw new Error('Unavailable workspace');
         }
+        if (manage && brand.logo) brandRenderer = await import('./storefront-brand.js?v=1');
         workspace3 = {route:requested,context:{}};
         ready = true;
         return designShow('workspace',false);
@@ -254,8 +265,7 @@ async function designReady(brand, initial) {
     // The bot's "My account" link opens the customer's account for sellers too.
     // The separate management entry still carries the owner operations.
     const telegramAccount = role === 'shop' && section === 'account' && !query.has('workspace');
-    const needsLegacyManagement = !telegramAccount && (brand.ownerPurchase || brand.pendingReceipts)
-        && !brand.workspace?.includes('owner/manage');
+    const needsLegacyManagement = !telegramAccount && (brand.ownerPurchase || brand.pendingReceipts);
     if (needsLegacyManagement || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(), refreshHistory(), catalog(),
@@ -348,9 +358,11 @@ async function act(button) {
     const action = button.dataset.go;
     if (action === 'close') return $('#dialog').close();
     if (await designAuth(action,button)) return;
+    if (page === 'denied') return ownerEntry(false);
     if (!ready) return location.reload();
     const [key,arg] = action.split(':');
     if (page === 'home' && ['refresh3','toggle3'].includes(key)) d.selected = 0;
+    if (page === 'workspace' && workspace3.route === 'owner/manage' && key === 'account') return ownerEntry(false);
     if (workspaceAction(key)) return;
     const n = Number(arg), d = memo3(), l = fl();
     if (['renewFirst','copyFirst','qrFirst'].includes(key)) d.selected = 0;
@@ -550,6 +562,9 @@ document.addEventListener('DOMContentLoaded',()=>{
     const oldShop = designWeb && /^#shop\/s-([a-f0-9]{12}(?:[a-f0-9]{4})?)$/.exec(location.hash);
     if (oldShop) return location.replace(new URL('../s/'+oldShop[1],location.href));
     designAuth('boot');
+});
+window.addEventListener('pageshow',event=>{
+    if (event.persisted && !designWeb && page === 'workspace' && workspace3?.route === 'owner/manage') location.reload();
 });
 window.addEventListener('hashchange',()=>{
     if (designWeb && location.hash.startsWith('#shop/')) return location.reload();

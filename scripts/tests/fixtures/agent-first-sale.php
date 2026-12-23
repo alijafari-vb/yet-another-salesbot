@@ -8,6 +8,7 @@ $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,usern
     version_panel,conecton,api_key,on_hold_test) VALUES ('gamma','rebecca','active',?,'gamma','0','offconecton','fixture-gamma','0')")
     ->execute([$provider]);
 SellerCredit::configure($pdo, 24, 54000, false);
+$managementSession = time() - 1;
 $firstLedger = SellerCredit::statement($pdo, 22);
 $readSecond = static fn (string $invoice) => $request($secondApi . '&invoiceId=' . $invoice, 200, null, $secondBuyer)['obj'];
 $draft = $request($secondApi, 200, ['offer' => 'standard', 'requestReference' => 'second-first-sale'], $secondBuyer)['obj'];
@@ -48,4 +49,14 @@ check($deliveredSecond === 0 && $secondSale['status'] === 'delivered'
     && $secondLedger['outstandingToman'] === 54000 && $secondLedger['reservedToman'] === 0 && $secondLedger['reconciled']
     && SellerCredit::statement($pdo, 22) === $firstLedger && $refresh()['subscriptionUrl'] === $firstLink,
     'Second store delivery or wholesale capture did not reconcile independently');
+$managementRead = ['route' => 'owner/manage', 'phase' => 'read', 'context' => []];
+$secondDashboard = $request($secondApi . '&workspace=1', 200, $managementRead,
+    [$proof(420002, $secondToken, $managementSession)])['obj'];
+check($secondDashboard['values']['t20'] === '۸۹٬۰۰۰' && $secondDashboard['values']['t22'] === '۳۵٬۰۰۰'
+    && $secondDashboard['values']['t2'] === 'توقف فروش' && !isset($secondDashboard['actions']['n23']),
+    'Management totals must exclude other stores and insufficient credit must stop new sales');
+$futureDashboard = $request($secondApi . '&workspace=1', 200, $managementRead,
+    [$proof(420002, $secondToken, time() + 1)])['obj'];
+check($futureDashboard['values']['t20'] === '۰' && $futureDashboard['values']['t22'] === '۰',
+    'Pre-session payments must not appear in the session totals');
 echo "First sale in two stores passed: separate recipients and ledgers, bot and Mini App readback, once-only delivery.\n";

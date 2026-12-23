@@ -25,6 +25,7 @@ const YASBScreens = (() => {
         return tree;
     }
 
+    const ownerSections = new Map([['n23','shop'],['n27','transfer'],['n38','plans']]);
     const previews=new Map([
         ['owner/launch|view','dealer/home'],['owner/manage|view','dealer/home'],
         ['owner/settings|view','dealer/home'],['admin/rules|entry3','web/home']
@@ -84,7 +85,8 @@ const YASBScreens = (() => {
             if (a.label) el.setAttribute('aria-label',a.label);
             if (a.bar) el.style.width=Math.max(0,Math.min(100,Number(state.percent)||0))+'%';
             if (state.hidden ?? a.hidden) el.hidden=true;
-            if (state.tone==='gold' && ((model.route==='owner/localPolicy' && a.key==='n84') ||
+            if (state.tone==='gold' && ((model.route==='owner/manage' && a.key==='n7') ||
+                (model.route==='owner/localPolicy' && a.key==='n84') ||
                 (model.route==='admin/rules' && a.key==='n141'))) {
                 el.classList.replace('green','gold');
             }
@@ -134,6 +136,10 @@ const YASBScreens = (() => {
                 if(preview){
                     el.disabled=true;
                     el.type='button';
+                } else if (command?.kind==='owner-legacy' && (model.route!=='owner/manage' || model.dialog ||
+                    role!=='shop' || !allowed.includes('owner/manage') || !ownerSections.has(a.key) ||
+                    ownerSections.get(a.key)!==command.section)) {
+                    el.hidden=el.disabled=true;
                 } else if (command?.kind==='preview' && (model.dialog || !command.model || command.model.fixtureOnly ||
                     !command.route || previews.get(model.route+'|'+a.action)!==command.route)){
                     el.hidden=el.disabled=true;
@@ -336,7 +342,7 @@ const YASBScreens = (() => {
         return status;
     }
 
-    async function render(root,model,{allowed,back,open,send,source}) {
+    async function render(root,model,{allowed,back,open,send,source,ownerHeader}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
         const variant=model.variant?model.route+'#'+model.variant:model.route;
         const tree=await layout(model.dialog||variant,!!model.dialog);
@@ -347,18 +353,20 @@ const YASBScreens = (() => {
         const nav=document.createElement('nav');
         nav.className='workspace-nav';
         nav.setAttribute('aria-label','مسیرهای مجاز');
+        const menu=ownerHeader?.querySelector('.nav') || nav;
+        menu.replaceChildren();
         const entries=model.dialog?[]:actor==='admin'?admNav:actor==='owner'?ownerNav:[];
         for(const [key,label,icon] of entries) {
             const route=actor+'/'+key;
             if (!allowed.includes(route)) continue;
             const button=document.createElement('button');
             button.type='button';
-            button.className='btn slim'+(model.route===route?'':' alt');
+            button.className=ownerHeader ? (model.route===route?'sel':'') : 'btn slim'+(model.route===route?'':' alt');
             if (model.route===route) button.setAttribute('aria-current','page');
             button.innerHTML=ic(icon);
             button.append(label);
             button.onclick=()=>{if(!root.hasAttribute('aria-busy')&&model.route!==route)open(route,{})};
-            nav.append(button);
+            menu.append(button);
         }
         if(!model.dialog&&!form.querySelector('[data-intent="back"]:not([hidden])')) {
             const leave=document.createElement('button');
@@ -454,6 +462,7 @@ const YASBScreens = (() => {
             event.preventDefault();
             if(root.hasAttribute('aria-busy'))return;
             if(cmd.kind==='back')return back();
+            if(cmd.kind==='owner-legacy')return designLegacy(ownerSections.get(cmd.key),true);
             if(cmd.kind==='policyScope' && model.route==='admin/rules' && model.policy) {
                 if(cmd.id!==model.policy.scope) return open(model.route,{scope:cmd.id},false);
                 return;

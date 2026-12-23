@@ -10,6 +10,7 @@ async function run() {
             ? route.continue() : route.abort());
         const launch = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
         await page.goto(base + '/app/seller.php?channel=second&ui=design&section=transfer#' + launch);
+        await page.locator('#workspace3 [data-intent=inbox]').click();
         const cardForm = page.locator('[data-transfer=register]');
         await cardForm.getByLabel('شماره کارت').fill('۴۰۰۰ ۰۰۰۰ ۰۰۰۰ ۰۰۰۲');
         await cardForm.getByLabel('نام صاحب کارت').fill('فروشگاه دوم');

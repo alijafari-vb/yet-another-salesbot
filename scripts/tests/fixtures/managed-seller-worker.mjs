@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import worker from '../../../gateway/worker.staging.mjs';
 
-const { channels, port, key, pendingUpdate, wrongOwner, owner, callback, proof } = JSON.parse(readFileSync(0, 'utf8'));
+const { channels, port, key, pendingUpdate, wrongOwner, owner, callback, proof, ownerProof, cardsKey } = JSON.parse(readFileSync(0, 'utf8'));
 assert(Number.isInteger(port) && port > 0 && port < 65536);
 const env = {
     GATEWAY_CHANNELS: JSON.stringify(channels), GATEWAY_PEER: 'stage-peer', GATEWAY_KEY: key,
@@ -28,6 +28,11 @@ const update = (event, channel, secret = channels[channel].webhookSecret) =>
 const brand = () => worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&view=brand', {
     headers: { 'X-Telegram-Init-Data': proof },
 }), env);
+const workspace = (data, route, phase = 'read') =>
+    worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&workspace=1', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': data },
+        body: JSON.stringify({ route, phase, context: {} }),
+    }), env);
 
 if (pendingUpdate) {
     assert.equal((await update(pendingUpdate, 'seller', channels.primary.webhookSecret)).status, 404);
@@ -41,6 +46,28 @@ if (pendingUpdate) {
     assert.equal(result.status, 200);
     assert.equal(result.headers.get('Cache-Control'), 'no-store');
     assert.equal((await result.json()).obj.name, 'فروشگاه آزمایشی');
+    assert.equal((await workspace(ownerProof, 'owner/manage')).status, 404);
+    env.GATEWAY_PEER = 'cards-peer';
+    env.GATEWAY_KEY = cardsKey;
+    const dashboard = await workspace(ownerProof, 'owner/manage');
+    assert.equal(dashboard.status, 200);
+    assert.match(dashboard.headers.get('Cache-Control'), /no-store/);
+    const { obj } = await dashboard.json();
+    assert.equal(obj.route, 'owner/manage');
+    assert.equal(obj.layout, 'v32');
+    assert.equal(obj.values.t1, 'مدیریت فروشگاه');
+    assert.equal(obj.values.t20, '۰');
+    assert.equal(obj.values.t22, '۰');
+    assert.equal(obj.actions.n27.section, 'transfer');
+    assert.equal(obj.actions.n8.model.values.t1, 'فروشگاه آزمایشی');
+    assert.deepEqual(Object.keys(obj.actions.n8.model.values).sort(), ['t1', 't2']);
+    const settings = await workspace(ownerProof, 'owner/settings');
+    assert.equal(settings.status, 200);
+    assert.equal((await settings.json()).obj.actions.n26.route, 'owner/bank');
+    for (const route of ['owner/manage', 'owner/settings']) {
+        assert.ok([403, 404].includes((await workspace(proof, route)).status));
+        assert.equal((await workspace(ownerProof, route, 'commit')).status, 400);
+    }
     assert.equal((await update(callback, 'seller')).headers.get('X-YASB-Telegram-Ingress'), 'core');
     console.log('Prepared Worker passed webhook, owner confirmation, callback and authenticated Mini App readback.');
 }

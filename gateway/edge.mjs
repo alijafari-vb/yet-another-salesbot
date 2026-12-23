@@ -28,7 +28,7 @@ async function checkout(request, url, sellerSupport, sellerCards) {
         if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
         if (sellerCards && fields.length === 1 && selector.workspace === '1') {
             const body = await readJson(request, 2048);
-            if (!['owner/bank','owner/localPolicy','owner/creditHub'].includes(body.route)) return null;
+            if (!['owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings'].includes(body.route)) return null;
             return { method: 'POST', selector, proof, body };
         }
         if (sellerCards && fields.length === 1 && Object.hasOwn(selector, 'card')) {

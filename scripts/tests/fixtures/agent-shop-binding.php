@@ -145,6 +145,8 @@ fwrite($workerPipes[0], json_encode(['channels' => ['primary' => ['botToken' => 
     + $prepared['workerChannel'],
     'port' => parse_url($base, PHP_URL_PORT), 'key' => bin2hex($gatewayKey),
     'wrongOwner' => $managedForeignCallback, 'owner' => $managedConfirmCallback,
+    'ownerProof' => substr($proof(420001, $sellerBotKey), strlen('X-Telegram-Init-Data: ')),
+    'cardsKey' => $gatewayPeers['cards-peer']['key'],
     'callback' => $callback, 'proof' => substr($proof(420002, $sellerBotKey), strlen('X-Telegram-Init-Data: '))],
     JSON_THROW_ON_ERROR));
 fclose($workerPipes[0]);
@@ -170,7 +172,7 @@ $store = $links['باز کردن فروشگاه']['url'];
 $guide = $links['راهنمای اتصال']['url'];
 $managedAccountLink = $links['حساب من']['url'];
 check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
-    && $manage === "$store&section=transfer" && $guide === "$store&section=guide"
+    && $manage === "$store&section=transfer&workspace=owner/manage" && $guide === "$store&section=guide"
     && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
 

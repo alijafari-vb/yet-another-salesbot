@@ -123,7 +123,7 @@ const YASBWorkspace = (() => {
                 '<meter aria-label="'+safe(x.label)+'" min="0" max="'+max+'" value="'+
                 Math.abs(Number(x.value)||0)+'"></meter>').join('')):'');
     }
-    function mount(root,{route,allowed,request,context={},exit}) {
+    function mount(root,{route,allowed,request,context={},exit,ownerHeader}) {
         if (!title(route) || !allowed.includes(route)) throw Error('Unavailable route');
         const actor = route.split('/')[0];
         allowed=allowed.filter(key=>key.startsWith(actor+'/') && title(key));
@@ -226,7 +226,7 @@ const YASBWorkspace = (() => {
                         original.nextElementSibling.querySelector('[data-edit]').focus();
                     }
                 } else if (model.layout==='v32') {
-                    await YASBScreens.render(root,model,{allowed,back,open:transition,send});
+                    await YASBScreens.render(root,model,{allowed,back,open:transition,send,ownerHeader});
                     original=action=null;
                     current={model,rows:[],links:[]};
                 } else draw(model);
@@ -330,9 +330,26 @@ const YASBWorkspace = (() => {
 function workspaceEnabled(key) {
     return Array.isArray(designBrand.workspace) && designBrand.workspace.includes(surface(role)+'/'+key);
 }
+// Give direct owner launches and legacy round trips a real history entry.
+// Customer catalog and subscriptions load only when entering the customer account.
+function ownerEntry(manage) {
+    const url = new URL(location.href);
+    url.searchParams.delete('ownerReturn');
+    url.searchParams.delete('legacy');
+    url.searchParams.set('ui','design');
+    url.searchParams.set('section',manage ? 'transfer' : 'account');
+    if (manage) url.searchParams.set('workspace','owner/manage');
+    else url.searchParams.delete('workspace');
+    location.assign(url);
+}
+
 function workspaceAction(key) {
     const management = {'@admin':'admin/dash',manage:'owner/manage',rules:'admin/rules',localPolicy:'owner/localPolicy',creditHub:'owner/creditHub'}[key];
     if (typeof management==='string' && Array.isArray(designBrand.workspace) && designBrand.workspace.includes(management)) {
+        if (role === 'shop' && key === 'manage' && page === 'account') {
+            ownerEntry(true);
+            return true;
+        }
         workspace3={route:management,context:{}};
         designShow('workspace');
         return true;
@@ -356,6 +373,12 @@ function mountWorkspace() {
     const workspace = workspace3;
     const actor = workspace.route.split('/')[0];
     const root=$('#workspace3');
+    const ownerHeader = role === 'shop' && workspace.route === 'owner/manage' ? $('.top') : null;
+    if (ownerHeader) {
+        ownerHeader.querySelector('.brand').dataset.go='manage';
+        ownerHeader.querySelector('.nav').replaceChildren();
+        ownerHeader.querySelector('[data-go="alerts"]').remove();
+    }
     const host=!designWeb && designTelegram?.BackButton;
     if(host?.onClick && host.offClick){
         const back=()=>root.onworkspaceback?.();
@@ -370,7 +393,7 @@ function mountWorkspace() {
         cleanup.observe(document.getElementById('app'),{childList:true});
     }
     YASBWorkspace.mount(root,{
-        ...workspace,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
+        ...workspace,ownerHeader,allowed:designBrand.workspace.filter(r=>r.startsWith(actor+'/')),
         request:async payload=>{
             if (!fundingRoute(payload.route)) return designRequest({workspace:'1'},payload);
             const model=await designRequest({}, {...payload,funding:true});
@@ -391,8 +414,12 @@ function mountWorkspace() {
                     return flash('وضعیت سفارش دریافت نشد.');
                 }
             }
+            if (role === 'shop' && workspace.route === 'owner/manage') return ownerEntry(false);
             if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund'].includes(workspace.route)
-                && !designBrand.workspace.includes('owner/manage')) return designLegacy('transfer');
+                && !trail.length) {
+                if (designBrand.workspace.includes('owner/manage')) return ownerEntry(true);
+                return designLegacy('transfer');
+            }
             const previous=trail.pop()||'account';
             designShow(previous,false);
             if (workspace.route==='web/charge' && ['wallet','home'].includes(previous)) {

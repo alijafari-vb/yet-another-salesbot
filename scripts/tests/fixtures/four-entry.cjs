@@ -282,16 +282,89 @@ async function run() {
                 await ownerPage.goto(launch(managedAccount + '&ui=design', owner));
                 const managedAccountBrand = (await (await managedAccountBrandResponse).json()).obj;
                 expect(managedAccountBrand.ownerPurchase).toBe(true);
-                expect(managedAccountBrand.workspace || []).not.toContain('owner/manage');
+                expect(managedAccountBrand.workspace).toContain('owner/manage');
+                expect(managedAccountBrand.workspace).toContain('owner/settings');
                 await expect(ownerPage.locator('.top .brand')).toHaveText('فروشگاه آزمایشی');
                 await expect(ownerPage.locator('main')).toContainText('سفارش‌ها و شارژها');
                 expect(new URL(ownerPage.url()).searchParams.has('legacy')).toBe(false);
                 await expect(ownerPage.locator('.seller-store')).toHaveCount(0);
+                const dashboard = ownerPage.locator('#workspace3 h1[data-slot=n4]');
+                const slot = key => ownerPage.locator('#workspace3 > .screen-body [data-slot=' + key + ']');
+                const back = ownerPage.locator('#workspace3').getByRole('button', { name: 'بازگشت', exact: true });
+                const workspaceResponse = route => ownerPage.waitForResponse(response => {
+                    const req = response.request();
+                    return new URL(response.url()).searchParams.get('workspace') === '1' &&
+                        req.method() === 'POST' && req.postDataJSON().route === route;
+                });
+                await ownerPage.locator('main [data-go=manage]').click();
+                await expect(dashboard).toHaveText('مدیریت فروشگاه');
+                await back.click();
+                await expect(ownerPage.locator('main [data-go=manage]')).toBeVisible();
+
+                expect(new URL(manage).searchParams.get('workspace')).toBe('owner/manage');
+                const reads = [];
+                const record = req => {
+                    const q = new URL(req.url()).searchParams;
+                    if (q.has('export') || ['offers','subscriptions'].includes(q.get('view'))) reads.push(req.url());
+                };
+                ownerPage.on('request', record);
+                const loaded = workspaceResponse('owner/manage');
                 await ownerPage.goto(launch(manage + '&ui=design', owner));
+                const response = await loaded;
+                expect(response.status()).toBe(200);
+                expect(response.request().postDataJSON()).toEqual({ route: 'owner/manage', context: {}, phase: 'read' });
+                const model = (await response.json()).obj;
+                expect(model.layout).toBe('v32');
+                await expect(dashboard).toHaveText(model.values.t1);
+                await expect(slot('n7')).toHaveText(model.values.t2);
+                await expect(slot('n7')).toHaveClass(model.states?.n7?.tone === 'gold' ? /gold/ : /green/);
+                await expect(slot('n16')).toContainText(model.values.t4);
+                await expect(slot('n32')).toHaveText(model.values.t10);
+                await expect(ownerPage.locator('.top .brand canvas')).toBeVisible();
+                await expect(ownerPage.locator('.seller-store')).toHaveCount(0);
+                expect(await ownerPage.evaluate(() => innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+                if (process.env.YASB_OWNER_MANAGE_SCREEN) {
+                    await ownerPage.screenshot({path: process.env.YASB_OWNER_MANAGE_SCREEN, fullPage: true});
+                }
+                await slot('n8').click();
+                const preview = ownerPage.locator('dialog[open][data-screen="dealer/home"]');
+                await expect(preview).toBeVisible();
+                await expect(preview.locator('button:enabled')).toHaveCount(1);
+                await preview.locator('[data-intent=close]').click();
+                ownerPage.off('request', record);
+                expect(reads).toEqual([]);
+                if (managedAccountBrand.workspace.includes('owner/creditHub')) {
+                    await slot('n15').click();
+                    await expect(slot('n5')).toHaveText('اعتبار نمایندگی');
+                    await back.click();
+                    await expect(dashboard).toHaveText(model.values.t1);
+                }
+                await ownerPage.locator('.top .nav').getByRole('button', {name:'تنظیمات'}).click();
+                await expect(dashboard).toHaveText('تنظیمات');
+                for (const [route, key, heading] of [['owner/bank','n26','کارت و پشتیبانی'],
+                    ['owner/localPolicy','n11','اختیارهای فروشگاه']]) {
+                    if (!managedAccountBrand.workspace.includes(route)) continue;
+                    await slot(key).click();
+                    await expect(slot('n5')).toHaveText(heading);
+                    await back.click();
+                    await expect(dashboard).toHaveText('تنظیمات');
+                }
+                await back.click();
+                await expect(dashboard).toHaveText(model.values.t1);
+                if (model.actions.n38) {
+                    await slot('n38').click();
+                    await expect(ownerPage.locator('[data-plan=new]')).toBeVisible();
+                    await ownerPage.getByRole('button', { name: 'بازگشت به مدیریت' }).click();
+                    await expect(dashboard).toHaveText(model.values.t1);
+                }
+                await slot('n27').click();
                 await expect(ownerPage.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
                 await expect(ownerPage.locator('#seller-brand canvas')).toBeVisible();
                 await expect(ownerPage.locator('.transfer-inbox')).toBeVisible();
                 expect(new URL(ownerPage.url()).searchParams.get('legacy')).toBe('1');
+
+                await ownerPage.goBack();
+                await expect(dashboard).toHaveText(model.values.t1);
 
                 const visitor = await phone.newPage();
                 await visitor.goto(launch(store, customer));
@@ -300,8 +373,21 @@ async function run() {
                 const savedLogo = visitor.locator('#seller-brand canvas');
                 await expect(savedLogo).toBeVisible();
                 expect(await savedLogo.evaluate(image => image.toDataURL())).toBe(logoImage);
+                await visitor.goto(launch(manage + '&ui=design', customer));
+                await expect(visitor.locator('main [role=alert]')).toHaveText('دسترسی ندارید.');
+                await expect(visitor.locator('#workspace3')).toHaveCount(0);
+                const rejected = await visitor.evaluate(async () => {
+                    const channel = document.body.dataset.channel;
+                    const response = await fetch('/api/checkout-draft.php?' + new URLSearchParams({channel,workspace:'1'}), {
+                        method:'POST', headers:{'X-Telegram-Init-Data':window.Telegram.WebApp.initData,
+                            'X-YASB-Checkout-Version':'1','X-YASB-Design':'3','Content-Type':'application/json'},
+                        body:JSON.stringify({route:'owner/manage',context:{},phase:'read'}),
+                    });
+                    return response.status;
+                });
+                expect(rejected).toBe(403);
                 const denied = visitor.waitForResponse(response => response.url().includes('card=inbox'));
-                await visitor.goto(launch(manage, customer));
+                await visitor.goto(launch(store + '&section=transfer&legacy=1', customer));
                 expect((await denied).status()).toBe(403);
                 await expect(visitor.locator('.transfer-inbox')).toHaveCount(0);
                 await expect(visitor.locator('[data-transfer=register]')).toHaveCount(0);
