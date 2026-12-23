@@ -93,16 +93,17 @@ final class ManagedBotProvisioning
 
     private static function reservation(PDO $db, array $seller): array
     {
-        $stmt = $db->prepare("SELECT r.bot_id, r.tenant_id, r.owner_id, r.confirmed_at
-            FROM seller_bot_registry r JOIN user u ON u.id=CAST(r.owner_id AS CHAR)
+        $stmt = $db->prepare("SELECT r.bot_id, r.tenant_id, r.owner_id, r.confirmed_at, u.id AS user_id
+            FROM seller_bot_registry r JOIN user u ON u.id=?
             WHERE r.channel='seller' AND r.tenant_id=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL
             AND r.requested_by='managed-bot' AND r.profile_confirmed=0
             AND u.agent IN ('n','n2') AND LOWER(u.User_Status)<>'block'
             AND (u.expire IS NULL OR (u.expire REGEXP '^[0-9]+$' AND CAST(u.expire AS UNSIGNED)>?))
             AND NOT EXISTS (SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id)");
-        $stmt->execute([$seller['sellerId'], $seller['managedOwner'], time()]);
+        $owner = (string) $seller['managedOwner'];
+        $stmt->execute([$owner, $seller['sellerId'], $seller['managedOwner'], time()]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
-        if (!$row || (int) $row['bot_id'] < 1 || (int) $row['bot_id'] > 9007199254740991) {
+        if (!$row || $row['user_id'] !== $owner || (int) $row['bot_id'] < 1 || (int) $row['bot_id'] > 9007199254740991) {
             throw new DomainException('No confirmed first-time managed reservation for this staging seller.');
         }
         return ['bot_id' => (int) $row['bot_id'], 'tenant_id' => (int) $row['tenant_id'],

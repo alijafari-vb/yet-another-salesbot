@@ -9,9 +9,11 @@ require dirname(__DIR__, 2) . '/src/bootstrap.php';
 
 $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use an isolated fixture database'),
     getenv('FAOXIMA_TEST_DB_USER') ?: null, getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '');
+$db->exec('SET NAMES utf8mb4 COLLATE utf8mb4_general_ci');
 $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', SellerBotRegistry::schema()));
 $db->exec(str_replace('CREATE TABLE IF NOT EXISTS', 'CREATE TEMPORARY TABLE', SellerBotRegistry::credentialSchema()));
-$db->exec('CREATE TEMPORARY TABLE user (id VARCHAR(40) PRIMARY KEY, agent VARCHAR(5), User_Status VARCHAR(20), expire VARCHAR(40))');
+$db->exec('CREATE TEMPORARY TABLE user (id VARCHAR(40) PRIMARY KEY, agent VARCHAR(5), User_Status VARCHAR(20), expire VARCHAR(40))
+    DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
 $db->exec("INSERT INTO user VALUES ('42','n','active',NULL),('42-other','n','active',NULL)");
 $db->exec("INSERT INTO seller_bot_registry (bot_id, tenant_id, channel, owner_id, requested_by, confirmed_at)
     VALUES (124,22,'seller',42,'managed-bot',UTC_TIMESTAMP())");
@@ -88,6 +90,9 @@ $rejected(static fn () => $prepare($bad));
 $db->exec("UPDATE user SET expire='not-an-expiry' WHERE id='42'");
 $rejected($prepare);
 $db->exec("UPDATE user SET expire=NULL WHERE id='42'");
+$db->exec("UPDATE user SET id='42 ' WHERE id='42'");
+$rejected($prepare);
+$db->exec("UPDATE user SET id='42' WHERE id='42 '");
 $other = ['other' => ['sellerId' => 23, 'botToken' => '124:elsewhere'] + $offer] + $channels;
 $rejected(static fn () => $prepare($other));
 requireProvisioning($calls === []);
