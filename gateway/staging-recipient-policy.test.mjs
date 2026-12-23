@@ -45,6 +45,43 @@ test('staging entry requires the tester policy and a core ingress credential', a
     assert.equal((await worker.fetch(request, env)).status, 404);
 });
 
+test('a pending managed seller leaves only the manager ingress reachable', async t => {
+    const calls = [];
+    const peer = { name: env.GATEWAY_PEER, key: env.GATEWAY_KEY };
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url.href, env.CORE_GATEWAY_URL);
+        calls.push(await open(peer, 'core', JSON.parse(options.body)));
+        return Response.json({ status: true });
+    });
+    const initial = { ...env, STAGING_MANAGED_SELLER_PENDING: '1', ENABLE_TELEGRAM_UPDATES: '1',
+        GATEWAY_CHANNELS: JSON.stringify({ primary: { webhookSecret: 'primary-fixture' } }) };
+    const created = (channel, owner, secret = 'primary-fixture', settings = initial) => {
+        const update = { update_id: 1, message: { chat: { type: 'private', id: owner }, from: { id: owner, is_bot: false },
+            managed_bot_created: { bot: { id: 202, is_bot: true } } } };
+        return worker.fetch(new Request(`https://edge.fixture.invalid/webhook?channel=${channel}`, {
+            method: 'POST', headers: { 'X-Telegram-Bot-Api-Secret-Token': secret }, body: JSON.stringify(update),
+        }), settings);
+    };
+    assert.equal((await created('primary', 101, 'wrong')).status, 401);
+    assert.equal((await created('primary', 303)).headers.get('X-YASB-Telegram-Ingress'), null);
+    assert.equal((await created('seller', 101)).status, 404);
+    assert.equal((await created('primary', 101, 'primary-fixture', { ...initial, ENABLE_TELEGRAM_UPDATES: '0' })).status, 503);
+    assert.equal((await created('primary', 101, 'primary-fixture', { ...initial, STAGING_MANAGED_SELLER_PENDING: '0' })).status, 503);
+    assert.equal((await created('primary', 101, 'primary-fixture', { ...env, STAGING_MANAGED_SELLER_PENDING: '1',
+        ENABLE_TELEGRAM_UPDATES: '1' })).status, 503);
+    const sellerApp = new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&view=brand');
+    assert.equal((await worker.fetch(sellerApp, initial)).status, 404);
+    assert.equal(calls.length, 0);
+
+    const accepted = await created('primary', 101);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.headers.get('X-YASB-Telegram-Ingress'), 'core');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].kind, 'telegram-update');
+    assert.equal(calls[0].channel, 'primary');
+    assert.equal(JSON.parse(calls[0].data.update).message.managed_bot_created.bot.id, 202);
+});
+
 test('the staging worker gates both channels and forwards only to the authenticated core', async t => {
     const forwarded = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {

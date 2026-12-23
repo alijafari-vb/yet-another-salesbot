@@ -454,6 +454,7 @@ jobs:
           FAOXIMA_TEST_DB_PASSWORD: ci-local-password
           FAOXIMA_TEST_DSN: mysql:host=127.0.0.1;dbname=yasb_seller_gateway;charset=utf8mb4
         run: |
+          python3 -B -m unittest discover -s gateway/operator -p 'test_*.py'
           npm ci --prefix gateway --no-audit --no-fund
           export http_proxy=http://127.0.0.1:1 https_proxy=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1
           export no_proxy=127.0.0.1 NO_PROXY=127.0.0.1

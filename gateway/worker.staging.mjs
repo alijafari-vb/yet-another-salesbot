@@ -7,8 +7,11 @@ export default {
     async fetch(request, env) {
         try {
             const channels = JSON.parse(env.GATEWAY_CHANNELS);
+            const pendingSeller = env.STAGING_MANAGED_SELLER_PENDING === '1';
             if (!channels || typeof channels !== 'object' || Array.isArray(channels)
-                || Object.keys(channels).sort().join(',') !== 'primary,seller') {
+                || !Object.hasOwn(channels, 'primary') || Object.keys(channels).length !== (pendingSeller ? 1 : 2)
+                || (!pendingSeller && !Object.hasOwn(channels, 'seller'))
+                || (pendingSeller && env.ENABLE_TELEGRAM_UPDATES !== '1')) {
                 throw new Error('Invalid staging channel configuration');
             }
             const address = configuredUrl(env.CORE_GATEWAY_URL);

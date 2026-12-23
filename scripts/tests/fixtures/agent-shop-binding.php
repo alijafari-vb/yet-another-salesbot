@@ -13,16 +13,24 @@ unset($managedChannels['seller']['registrationOwner'], $managedChannels['seller'
 putenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS=' . json_encode($managedChannels, JSON_THROW_ON_ERROR));
 try {
     $base = server($app, 'managed-setup', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
-    $edgeUpdate($makeUpdate(420001, '/createbot seller'));
+    $pendingIngress = static function (array $update) use ($base, $webhookSecret, $gatewayKey): void {
+        $worker = proc_open(['node', __DIR__ . '/managed-seller-worker.mjs'], [0 => ['pipe', 'r']], $input);
+        check(is_resource($worker), 'Cannot run the manager-only staging Worker fixture');
+        fwrite($input[0], json_encode(['channels' => ['primary' => ['webhookSecret' => $webhookSecret]],
+            'port' => parse_url($base, PHP_URL_PORT), 'key' => bin2hex($gatewayKey), 'pendingUpdate' => $update], JSON_THROW_ON_ERROR));
+        fclose($input[0]);
+        check(proc_close($worker) === 0, 'Manager-only staging Worker did not accept the setup update');
+    };
+    $pendingIngress($makeUpdate(420001, '/createbot seller'));
     $keyboard = json_decode($last()['reply_markup'] ?? '{}', true, 16, JSON_THROW_ON_ERROR);
     check(isset($keyboard['keyboard'][0][0]['request_managed_bot']), 'Missing managed bot setup action');
     $created = $makeUpdate(420001, '');
     unset($created['message']['text']);
     $created['message']['managed_bot_created'] = ['bot' => ['id' => 124, 'is_bot' => true]];
-    $edgeUpdate($created);
+    $pendingIngress($created);
     $confirmation = $button($last(), 'bind');
-    $edgeUpdate($makeUpdate(420001, $confirmation));
-    $edgeUpdate($makeUpdate(420001, $confirmation));
+    $pendingIngress($makeUpdate(420001, $confirmation));
+    $pendingIngress($makeUpdate(420001, $confirmation));
     check((int) $scalar("SELECT COUNT(*) FROM seller_bot_registry WHERE bot_id=124 AND tenant_id=22 AND owner_id=420001
         AND channel='seller' AND requested_by='managed-bot' AND confirmed_at IS NOT NULL") === 1,
         'Expected one owner-confirmed managed reservation');

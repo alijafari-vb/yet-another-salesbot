@@ -96,7 +96,10 @@ class TestStagingBuilder(unittest.TestCase):
                 with patch("getpass.getpass", side_effect=answers + ["[42, 43]"]) as prompts:
                     self.assertEqual(main(), 0)
                     self.assertEqual(prompts.call_count, len(answers) + 1)
-                self.assertEqual(json.loads(json.loads(output.read_text())["GATEWAY_CHANNELS"]), channels)
+                config = json.loads(output.read_text())
+                self.assertEqual(json.loads(config["GATEWAY_CHANNELS"]), channels)
+                self.assertEqual(config["STAGING_MANAGED_SELLER_PENDING"], "0")
+                self.assertEqual(config["ENABLE_TELEGRAM_UPDATES"], "1")
                 self.assertNotIn(seller["botToken"], report.getvalue())
                 self.assertNotIn(seller["webhookSecret"], report.getvalue())
                 output.unlink()
@@ -119,6 +122,23 @@ class TestStagingBuilder(unittest.TestCase):
                     self.assertEqual(main(), 1)
                     prompts.assert_not_called()
                 self.assertFalse(output.exists())
+
+    def test_pending_seller_only_prompts_for_manager_credentials(self):
+        primary = fixture()["primary"]
+        answers = ["fixture", "c"*64, "https://fixture.invalid/api/checkout-gateway.php", "d"*64,
+                   primary["botToken"], primary["webhookSecret"], primary["storeUrl"], "[42]"]
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "worker.json"
+            argv = ["prepare_staging_worker.py", "--pending-seller", "--output", str(output)]
+            with patch("sys.argv", argv), patch("getpass.getpass", side_effect=answers) as prompts, redirect_stdout(StringIO()):
+                self.assertEqual(main(), 0)
+            self.assertEqual(prompts.call_count, len(answers))
+            config = json.loads(output.read_text())
+            self.assertEqual(json.loads(config["GATEWAY_CHANNELS"]), {"primary": primary})
+            self.assertEqual(config["STAGING_MANAGED_SELLER_PENDING"], "1")
+            self.assertEqual(config["ENABLE_TELEGRAM_UPDATES"], "1")
+        with self.assertRaises(ValueError):
+            self.build(channels={"primary": primary})
 
     def test_reject_wrong_endpoint(self):
         with self.assertRaises(ValueError):
