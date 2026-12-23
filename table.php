@@ -3952,7 +3952,8 @@ try {
         rxSafeAddColumn($connect, 'seller_bot_registry', 'profile_confirmed', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
         // A managed reservation may already contain an owner confirmation while its bot challenge is pending.
         $connect->query("UPDATE seller_bot_registry r SET r.profile_confirmed=1
-            WHERE r.profile_confirmed=0 AND r.confirmed_at IS NOT NULL AND r.requested_by='agent-setup'
+            WHERE r.profile_confirmed=0 AND r.confirmed_at IS NOT NULL
+            AND r.requested_by IN ('agent-setup','managed-bot-setup')
             AND EXISTS (SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id)");
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::schema());
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::supportSchema());

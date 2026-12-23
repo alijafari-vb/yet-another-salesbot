@@ -80,28 +80,40 @@ final class AgentShop
             r.profile_confirmed, EXISTS(SELECT 1 FROM seller_bot_credential c WHERE c.bot_id=r.bot_id) AS previously_active
             FROM seller_bot_registry r WHERE r.bot_id=? OR r.tenant_id=? OR r.channel=?' . ($activate ? ' FOR UPDATE' : ''));
         $lock->execute([$bot, $channel['sellerId'], $name]);
+        $managed = false;
         foreach ($lock->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $pendingSetup = $row['confirmed_at'] === null && $row['requested_by'] === 'agent-setup';
             // Managed Bots confirms ownership before the child bot has any checkout credential.
             $firstManagedSetup = $row['confirmed_at'] !== null && !(int) $row['profile_confirmed']
-                && !(int) $row['previously_active'] && in_array($row['requested_by'], ['managed-bot', 'agent-setup'], true);
+                && !(int) $row['previously_active']
+                && in_array($row['requested_by'], ['managed-bot', 'managed-bot-setup'], true);
+            // Earlier versions changed the reservation's provenance when issuing a challenge.
+            // Those in-flight requests still require their original proof.
+            $legacySetup = $row['confirmed_at'] !== null && $row['requested_by'] === 'agent-setup'
+                && !(int) $row['profile_confirmed'] && !(int) $row['previously_active'];
             if ((string) $row['bot_id'] !== $bot || (int) $row['tenant_id'] !== $channel['sellerId']
                 || $row['channel'] !== $name || (string) $row['owner_id'] !== $owner
-                || (!$pendingSetup && !$firstManagedSetup)) {
+                || (!$pendingSetup && !$firstManagedSetup && !$legacySetup)) {
                 if ($activate) throw new DomainException();
                 return ['state' => 'reserved'];
             }
+            $managed = $firstManagedSetup;
         }
-        if (!$activate) return ['state' => 'ready', 'suggestion' => $channel['brand']['name']];
+        if (!$activate) {
+            $shop = ['state' => 'ready', 'suggestion' => $channel['brand']['name']];
+            if ($managed) $shop['mode'] = 'managed';
+            return $shop;
+        }
         $title = $data['title'] ?? null;
         $logo = $data['logo'] ?? null;
         $proof = $data['proof'] ?? null;
-        if (count($data) !== 4 || !is_string($title) || !is_string($logo) || !is_string($proof)
+        $validProof = $managed ? count($data) === 3 : count($data) === 4 && is_string($proof)
+            && hash_equals(hash('sha256', $channel['botToken']), $proof);
+        if (!$validProof || !is_string($title) || !is_string($logo)
             || !preg_match('/\A[\p{L}\p{N}][\p{L}\p{M}\p{N} ._\x{200C}-]{1,39}\z/u', trim($title))
-            || !preg_match('/\A[A-Za-z0-9_-]{1536}\z/', $logo)
-            || !hash_equals(hash('sha256', $channel['botToken']), $proof)) throw new DomainException();
+            || !preg_match('/\A[A-Za-z0-9_-]{1536}\z/', $logo)) throw new DomainException();
         $pixels = base64_decode(strtr($logo, '-_', '+/'), true);
-        $command = SellerBotRegistry::issueLocked($db, $name, $channel, 'agent-setup');
+        $command = SellerBotRegistry::issueLocked($db, $name, $channel, $managed ? 'managed-bot-setup' : 'agent-setup');
         $db->prepare('INSERT INTO seller_bot_profile (bot_id,title,pixels) VALUES (?,?,?)
             ON DUPLICATE KEY UPDATE title=VALUES(title),pixels=VALUES(pixels)')->execute([$bot, trim($title), $pixels]);
         return ['state' => 'pending', 'url' => $url . '?start=' . substr($command, strlen('/start '))];

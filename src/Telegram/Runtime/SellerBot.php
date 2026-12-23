@@ -40,6 +40,19 @@ final class SellerBot
             if (!isset($channel['webhookSecret'])) {
                 Response::notFound();
             }
+            $transportToken = $channel['botToken'];
+            $relayAlias = getenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS', true);
+            if ($relayAlias !== false && $relayAlias !== '') {
+                // The staging broker owns the provider credential. Keep the actual token
+                // for validating Mini App sessions and the seller's recorded credentials.
+                $botPrefix = strstr($transportToken, ':', true);
+                if (!preg_match('~\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}\z~', $apiOrigin)
+                    || !preg_match('/\A[1-9][0-9]*:[A-Za-z0-9_-]{20,128}\z/', $relayAlias)
+                    || strstr($relayAlias, ':', true) !== $botPrefix || $relayAlias === $transportToken) {
+                    Response::fail(503, 'Seller bot relay unavailable');
+                }
+                $transportToken = $relayAlias;
+            }
             $channel['allowCardSetup'] = $gatewayUpdate === null || $gatewayCards;
             if (!$gatewayCards || !$gatewayUpdate) unset($channel['chatReceipts']);
             if (AgentShop::enabled($channel)) unset($channel['supportKey']);
@@ -195,7 +208,7 @@ final class SellerBot
                 self::release($pdo, $botId, $updateId);
                 throw $error;
             }
-            [$reply, $status] = self::send($apiOrigin, $channel['botToken'], $method, $payload);
+            [$reply, $status] = self::send($apiOrigin, $transportToken, $method, $payload);
             if (($reply['ok'] ?? null) !== true) {
                 if (($reply['ok'] ?? null) === false && $status === 429) {
                     self::release($pdo, $botId, $updateId);
@@ -204,7 +217,7 @@ final class SellerBot
                 // A missing response cannot establish delivery. Keep the claim to avoid a second message.
                 error_log('[seller-bot] outbound message was not confirmed');
             } elseif ($validCallback && !$help) {
-                self::send($apiOrigin, $channel['botToken'], 'answerCallbackQuery', ['callback_query_id' => $callbackId]);
+                self::send($apiOrigin, $transportToken, 'answerCallbackQuery', ['callback_query_id' => $callbackId]);
             }
             Response::ok();
         } catch (Throwable $error) {

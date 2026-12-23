@@ -80,10 +80,10 @@ foreach ([['registrationOwner' => 420002], ['sellerId' => 26], ['botToken' => '1
 
 $agentApi = static fn ($params, $expected = 200) =>
     $gatewayRequest('POST', ['actions' => 'agent_services'] + $params, $buyerSession, $expected)['obj'] ?? [];
-check($agentApi(['operation' => 'list'])['shop']['state'] === 'ready', 'Missing optional setup');
+$ready = $agentApi(['operation' => 'list'])['shop'];
+check($ready['state'] === 'ready' && ($ready['mode'] ?? null) === 'managed', 'Missing managed setup mode');
 $expectedShopLogo = base64_encode(str_repeat("\x54\x17", 24 * 24)); // RGB565 for the browser's #5181bb fixture.
-$setup = ['operation' => 'activate', 'title' => 'فروشگاه آزمایشی', 'logo' => strtr($expectedShopLogo, '+/', '-_'),
-    'proof' => hash('sha256', $sellerBotKey)];
+$setup = ['operation' => 'activate', 'title' => 'فروشگاه آزمایشی', 'logo' => strtr($expectedShopLogo, '+/', '-_')];
 foreach (['title' => '<b>', 'logo' => 'short', 'proof' => 'wrong', 'owner' => 'other'] as $key => $value) {
     $agentApi([$key => $value] + $setup, 409);
 }
@@ -115,7 +115,7 @@ $pdo->exec("UPDATE seller_bot_registry SET expires_at=UTC_TIMESTAMP() WHERE chan
 $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Stale binding');
 $beforeSetupBalance = $balance();
-fwrite($pipes[0], json_encode(['token' => $sellerBotKey, 'preparedPort' => parse_url($base, PHP_URL_PORT)], JSON_THROW_ON_ERROR) . PHP_EOL);
+fwrite($pipes[0], json_encode(['preparedPort' => parse_url($base, PHP_URL_PORT)], JSON_THROW_ON_ERROR) . PHP_EOL);
 $pendingUrl = trim((string) fgets($pipes[1]));
 $newCommand = $bindCommand(['shop' => ['url' => $pendingUrl]]);
 check(!SellerBotRegistry::active($pdo, 'seller', $channels['seller']), 'Browser request activated the bot without its owner');

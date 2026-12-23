@@ -104,10 +104,10 @@ final class SellerBotRegistry
                     || ($row['expire'] !== null && (int) $row['expire'] <= time())) return false;
             }
             $update = $db->prepare("UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL,
-                profile_confirmed=CASE WHEN requested_by='agent-setup' THEN 1 ELSE profile_confirmed END
+                profile_confirmed=CASE WHEN requested_by IN ('agent-setup','managed-bot-setup') THEN 1 ELSE profile_confirmed END
                 WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
                 AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?"
-                . (AgentShop::enabled($channel) ? '' : " AND requested_by <> 'agent-setup'"));
+                . (AgentShop::enabled($channel) ? '' : " AND requested_by NOT IN ('agent-setup','managed-bot-setup')"));
             $update->execute([...$binding, self::challenge($channel, $nonce)]);
             if (!$update->rowCount()) return false;
             $db->prepare('INSERT INTO seller_bot_credential (bot_id,token_hash,webhook_hash,activated_at)

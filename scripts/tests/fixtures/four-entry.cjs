@@ -182,6 +182,32 @@ async function run() {
             });
             await waitFor(() => document.querySelector('[data-shop-token]').value === ''
                 && !!document.querySelector('[data-shop-token]').closest('details').querySelector('[role=alert]').textContent);
+            const colorLogo = await page.evaluate(() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 24;
+                const image = canvas.getContext('2d');
+                image.fillStyle = '#5181bb';
+                image.fillRect(0, 0, 24, 24);
+                return canvas.toDataURL('image/png').split(',')[1];
+            });
+            const logoFile = { name: 'fixture-logo.png', mimeType: 'image/png', buffer: Buffer.from(colorLogo, 'base64') };
+            // Before the managed reservation, the existing-bot flow still requires a valid proof.
+            const legacy = page.locator('details').filter({ has: page.locator('[data-shop-token]') });
+            await expect(legacy.locator('input')).toHaveCount(3);
+            await legacy.locator('[data-shop-title]').fill('فروشگاه آزمایشی');
+            await legacy.locator('[data-shop-logo]').setInputFiles(logoFile);
+            await legacy.locator('[data-shop-token]').fill('invalid-fixture');
+            const rejected = page.waitForResponse(response => response.url().includes('session=seller-agent')
+                && response.request().postDataJSON()?.operation === 'activate');
+            await legacy.locator('[data-agent-op=activate]').click();
+            const failure = await rejected;
+            expect(failure.status()).toBe(409);
+            const attempt = failure.request().postDataJSON();
+            expect(Object.keys(attempt).sort()).toEqual(['logo', 'operation', 'proof', 'title']);
+            expect(attempt.proof).toBe(createHash('sha256').update('invalid-fixture').digest('hex'));
+            expect(JSON.stringify(attempt).includes('invalid-fixture')).toBe(false);
+            await page.getByRole('button', { name: 'بررسی وضعیت', exact: true }).click();
+            await expect(legacy).toBeVisible();
             await both(() => {
                 document.querySelector('[data-shop-token]').closest('details').open = false;
                 const button = document.querySelector('[data-agent-op=preview]');
@@ -193,7 +219,6 @@ async function run() {
             console.log('approved');
 
             const setupInfo = await read();
-            const { token } = setupInfo;
             preparedPort = setupInfo.preparedPort;
             const phone = await browser.newContext({
                 viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -207,20 +232,14 @@ async function run() {
                 await ownerPage.locator('[data-go=agency]').click();
                 await ownerPage.getByRole('button', { name: 'نمایندگی من', exact: true }).click();
                 await ownerPage.getByText('راه‌اندازی فروشگاه من', { exact: true }).click();
-                const setup = ownerPage.locator('details').filter({ has: ownerPage.locator('[data-shop-token]') });
-                await expect(setup.locator('input')).toHaveCount(3);
-                const colorLogo = await ownerPage.evaluate(() => {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = canvas.height = 24;
-                    const image = canvas.getContext('2d');
-                    image.fillStyle = '#5181bb';
-                    image.fillRect(0, 0, 24, 24);
-                    return canvas.toDataURL('image/png').split(',')[1];
-                });
+                const setup = ownerPage.locator('details[data-shop-managed]');
+                await expect(setup.locator('input')).toHaveCount(2);
+                await expect(setup.locator('[data-shop-token], input[type=password]')).toHaveCount(0);
+                await setup.getByRole('button', { name: 'ادامه و تأیید در بات' }).click();
+                await expect(setup.getByRole('alert')).toContainText('لوگو');
+                await expect(setup).not.toContainText('توکن');
                 await setup.getByLabel('نام فروشگاه').fill('فروشگاه آزمایشی');
-                await setup.getByLabel('لوگو تا ۲ مگابایت').setInputFiles({
-                    name: 'fixture-logo.png', mimeType: 'image/png', buffer: Buffer.from(colorLogo, 'base64'),
-                });
+                await setup.getByLabel('لوگو تا ۲ مگابایت').setInputFiles(logoFile);
                 const welcome = await setup.locator('[data-shop-welcome]').textContent();
                 expect(welcome).toBe('به فروشگاه آزمایشی خوش آمدید.');
                 const previewLogo = setup.locator('[data-shop-logo-preview] canvas');
@@ -228,7 +247,6 @@ async function run() {
                 const logoImage = await previewLogo.evaluate(image => image.toDataURL());
                 expect(await previewLogo.evaluate(image => Array.from(
                     image.getContext('2d').getImageData(0, 0, 1, 1).data))).toEqual([82, 130, 189, 255]);
-                await setup.getByLabel('توکن بات').fill(token);
                 expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 const activation = ownerPage.waitForResponse(response => response.url().includes('session=seller-agent')
                     && response.request().postDataJSON()?.operation === 'activate');
@@ -236,9 +254,8 @@ async function run() {
                 const activationResponse = await activation;
                 expect(activationResponse.status()).toBe(200);
                 const body = activationResponse.request().postDataJSON();
-                expect(Object.keys(body).sort()).toEqual(['logo', 'operation', 'proof', 'title']);
-                expect(body.proof === createHash('sha256').update(token).digest('hex')).toBe(true);
-                expect(JSON.stringify(body).includes(token)).toBe(false);
+                expect(Object.keys(body).sort()).toEqual(['logo', 'operation', 'title']);
+                expect(body.title).toBe('فروشگاه آزمایشی');
                 const confirmation = ownerPage.getByRole('link', { name: 'تأیید در بات' });
                 await expect(confirmation).toBeVisible();
                 const pending = await confirmation.getAttribute('href');

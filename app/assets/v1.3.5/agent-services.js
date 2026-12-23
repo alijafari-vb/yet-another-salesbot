@@ -13,8 +13,10 @@ function shopView(shop) {
     if (shop.state === 'pending') return `<p role="status">تا ۵ دقیقه با حساب مالک وارد بات شوید و شروع را بزنید.</p>
         ${link(shop.url, 'تأیید در بات')}${action('list', 'بررسی وضعیت')}`;
     if (shop.state !== 'ready') return '<p>برای بررسی اتصال بات با پشتیبانی تماس بگیرید.</p>';
-    return `<details class="card card-body"><summary>راه‌اندازی فروشگاه من</summary>
-        <p>اختیاری است. فقط بات اختصاص‌یافته به حساب خودتان را متصل کنید.</p>
+    const managed = shop.mode === 'managed';
+    return `<details class="card card-body"${managed ? ' data-shop-managed' : ''}><summary>راه‌اندازی فروشگاه من</summary>
+        <p>${managed ? 'نام و لوگوی فروشگاه را انتخاب کنید. اتصال را در بات خودتان تأیید می‌کنید.'
+            : 'اختیاری است. فقط بات اختصاص‌یافته به حساب خودتان را متصل کنید.'}</p>
         <label class="form-row">نام فروشگاه<input data-shop-title maxlength="40" value="${escapeHtml(shop.suggestion)}"></label>
         <label class="form-row">لوگو تا ۲ مگابایت<input data-shop-logo type="file" accept="image/png,image/jpeg,image/webp" style="max-width:100%"></label>
         <aside class="shop-intro" data-theme-name="classic">
@@ -22,8 +24,8 @@ function shopView(shop) {
             <div class="brand-mark" data-shop-logo-preview hidden></div>
             <p data-shop-welcome dir="auto">${escapeHtml(sellerWelcome(shop.suggestion))}</p>
         </aside>
-        <label class="form-row">توکن بات<input data-shop-token type="password" placeholder="BotFather" dir="ltr" autocomplete="off"></label>
-        <p>فقط اثر انگشت توکن ارسال می‌شود. لوگو از مرکز به شکل مربع برش می‌خورد.</p>
+        ${managed ? '' : '<label class="form-row">توکن بات<input data-shop-token type="password" placeholder="BotFather" dir="ltr" autocomplete="off"></label>'}
+        <p>${managed ? '' : 'فقط اثر انگشت توکن ارسال می‌شود. '}لوگو از مرکز به شکل مربع برش می‌خورد.</p>
         ${action('activate', 'ادامه و تأیید در بات', '', 'primary')}<p role="alert"></p></details>`;
 }
 
@@ -49,15 +51,18 @@ async function shopLogo(file) {
 }
 
 async function shopData(panel) {
-    const field = panel.querySelector('[data-shop-token]');
-    const token = field.value.trim();
-    field.value = '';
+    const managed = panel.hasAttribute('data-shop-managed');
+    const field = managed ? null : panel.querySelector('[data-shop-token]');
+    const token = field?.value.trim();
+    if (field) field.value = '';
     const title = panel.querySelector('[data-shop-title]').value.trim();
-    if (!token || title.length < 2) throw Error();
+    if ((!managed && !token) || title.length < 2) throw Error();
     const logo = await shopLogo(panel.querySelector('[data-shop-logo]').files[0]);
+    const data = { operation: 'activate', title, logo: logo.replaceAll('+','-').replaceAll('/','_') };
+    if (managed) return data;
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
     const proof = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-    return { operation: 'activate', title, logo: logo.replaceAll('+','-').replaceAll('/','_'), proof };
+    return { ...data, proof };
 }
 
 export function agentServices(host, request, mini = false) {
@@ -157,7 +162,9 @@ export function agentServices(host, request, mini = false) {
                 const data = await shopData(panel);
                 if (host.contains(panel)) await load(data);
             } catch {
-                panel.querySelector('[role="alert"]').textContent = 'نام، فایل لوگو و توکن بات را بررسی و دوباره وارد کنید.';
+                panel.querySelector('[role="alert"]').textContent = panel.hasAttribute('data-shop-managed')
+                    ? 'نام فروشگاه و فایل لوگو را بررسی کنید.'
+                    : 'نام، فایل لوگو و توکن بات را بررسی و دوباره وارد کنید.';
             } finally { button.disabled = false; }
             return;
         }

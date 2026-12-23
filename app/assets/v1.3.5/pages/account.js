@@ -45,7 +45,7 @@ function attachAgentPanel(body) {
                 if (!obj.expired) {
                     const host = document.createElement('div');
                     content.append(host);
-                    const { agentServices } = await import('../agent-services.js?v=3');
+                    const { agentServices } = await import('../agent-services.js?v=4');
                     await agentServices(host, async body => (await call('agent_services', { method: 'POST', body, retry: false })).obj, true);
                 }
             } else if (obj.state === 'agent-pending') {
