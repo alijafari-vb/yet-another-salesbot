@@ -58,7 +58,7 @@ if (pendingUpdate) {
     assert.equal(obj.values.t1, 'مدیریت فروشگاه آزمایشی');
     assert.equal(obj.values.t20, '۰');
     assert.equal(obj.values.t22, '۰');
-    assert.equal(obj.actions.n27.section, 'transfer');
+    assert.equal(obj.actions.n27.route, 'owner/inbox');
     assert.equal(obj.actions.n8.model.values.t1, 'فروشگاه آزمایشی');
     assert.deepEqual(Object.keys(obj.actions.n8.model.values).sort(), ['t1', 't2']);
     const settings = await workspace(ownerProof, 'owner/settings');

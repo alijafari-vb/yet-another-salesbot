@@ -20,7 +20,22 @@ $save = ['planAction' => 'save', 'version' => $initial['version'], 'id' => '', '
 foreach (['gb' => 11, 'days' => 0, 'price' => 53999, 'target' => 'standard', 'cost' => 1, 'priceOverride' => true] as $k => $v) {
     $planApi([$k => $v] + $save, 409);
 }
+$nativePlans = $sellerApi . '&workspace=1';
+$planRead = ['route'=>'owner/editor','phase'=>'read','context'=>['id'=>'']];
+$request($nativePlans, 403, $planRead, $buyerProof);
+$planForm = $request($nativePlans, 200, $planRead, $ownerProof)['obj'];
+check($planForm['actions']['n23']['id'] === $initial['version'], 'Native plan version');
+$planReview = ['phase'=>'review','slot'=>'n23','intent'=>'savePlan','id'=>$initial['version'],
+    'reference'=>'12345678-0000-4000-8000-0123456789ab','values'=>['vol'=>10,'days'=>30,'sale'=>75000]] + $planRead;
+$request($nativePlans, 409, ['values'=>['sale'=>53999]+$planReview['values']] + $planReview, $ownerProof);
+$checkedPlan = $request($nativePlans, 200, $planReview, $ownerProof)['obj'];
+$planCommit = ['phase'=>'commit','reference'=>$planReview['reference'],'token'=>$checkedPlan['token']] + $planRead;
+$request($nativePlans, 409, ['context'=>['id'=>'standard']] + $planCommit, $ownerProof);
+$request($nativePlans, 409, ['token'=>$planCommit['token'].'0'] + $planCommit, $ownerProof);
+$request($nativePlans, 403, $planCommit, $buyerProof);
+check($planApi($readPlans) === $initial, 'Review and invalid commits must leave the catalog unchanged');
 $added = $planApi($save);
+$request($nativePlans, 409, $planCommit, $ownerProof);
 $id = $added['items'][1]['id'];
 $planApi($save, 409);
 $public = $publicPlans();

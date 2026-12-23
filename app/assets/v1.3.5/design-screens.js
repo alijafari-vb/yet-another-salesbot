@@ -25,7 +25,7 @@ const YASBScreens = (() => {
         return tree;
     }
 
-    const ownerSections = new Map([['n23','shop'],['n27','transfer'],['n38','plans']]);
+    const ownerSections = new Map([['n23','shop'],['n27','transfer']]);
     const previews=new Map([
         ['owner/launch|view','dealer/home'],['owner/manage|view','dealer/home'],
         ['owner/settings|view','dealer/home'],['admin/rules|entry3','web/home']
@@ -89,6 +89,10 @@ const YASBScreens = (() => {
                 (model.route==='owner/localPolicy' && a.key==='n84') ||
                 (model.route==='admin/rules' && a.key==='n141'))) {
                 el.classList.replace('green','gold');
+            }
+            if (['owner/inbox','owner/receipt','owner/receiptDesk'].includes(model.route) &&
+                el.classList.contains('pill') && ['green','red'].includes(state.tone)) {
+                el.classList.replace('gold',state.tone);
             }
             for (const c of ['sel','on','active','marked']) if (state.active?.includes(c)) el.classList.add(c);
             if (a.field) {
@@ -342,12 +346,90 @@ const YASBScreens = (() => {
         return status;
     }
 
+    function planEditor(form,actions,model,read) {
+        const {item,rates}=model.plan;
+        const slot=n=>form.querySelector('[data-slot="n'+n+'"]');
+        if(!item)slot(5).textContent='پلن جدید';
+        else {
+            if(!item.enabled)slot(27).textContent='ازسرگیری عرضه';
+            if(model.actions.archive) {
+                const archive=document.createElement('button');
+                archive.type='button';
+                archive.className='link';
+                archive.dataset.intent='archive';
+                archive.textContent='بایگانی پلن';
+                actions.set(archive,{...model.actions.archive,key:'archive',action:'archive'});
+                slot(24).append(archive);
+            }
+        }
+        const update=()=>{
+            const {vol,days,sale}=read();
+            const rate=rates.find(r=>r.gb===vol&&r.days===days);
+            const priced=Number.isSafeInteger(sale)&&sale>0;
+            const valid=rate&&priced&&sale>=Math.max(rate.cost,rate.renew||0)&&sale<=99999999999;
+            slot(23).disabled=!valid;
+            slot(18).textContent=rate?fa(vol)+' گیگ · '+fa(days)+' روزه':'هزینه پس از تعیین حجم و مدت';
+            slot(19).hidden=!rate;
+            slot(21).textContent=rate?money(rate.cost):'';
+            const margin=cost=>(sale>=cost?'سود ':'زیان ')+money(Math.abs(sale-cost));
+            slot(22).className='notice '+(valid?'green':rate&&priced?'red':'gold');
+            slot(22).textContent=!rate ? (rates.length?'ترکیب‌های مجاز · '+rates.map(r=>fa(r.gb)+' گیگ / '+fa(r.days)+' روز').join('، '):'نرخ فعال موجود نیست.')
+                : !priced?'قیمت فروش را وارد کنید.':margin(rate.cost)+(rate.renew?' · تمدید با قیمت فروش جدید · '+margin(rate.renew):'');
+        };
+        form.addEventListener('input',update);
+        update();
+    }
+
+    function receiptScreen(form,model,open) {
+        const slot = key => form.querySelector('[data-slot="'+key+'"]');
+        if (model.route==='owner/inbox') {
+            if (model.receiptEmpty) slot('n12').innerHTML=note('موردی در این بخش وجود ندارد.','sky');
+            if (model.receiptNext) {
+                const next=document.createElement('button');
+                next.type='button';
+                next.className='btn alt';
+                next.textContent='صفحهٔ بعد';
+                next.onclick=()=>open(model.route,model.receiptNext);
+                slot('n6').append(next);
+            }
+            return;
+        }
+        const evidence=model.receiptEvidence;
+        if (!evidence || model.dialog) return;
+        if (/^[0-9a-f]{32}$/.test(evidence.invoice)) slot('n20').title=evidence.invoice;
+        if (['image/jpeg','image/png','image/webp'].includes(evidence.type) &&
+            typeof evidence.photo==='string' && evidence.photo.length<=1398104 && /^[A-Za-z0-9+/]+={0,2}$/.test(evidence.photo)) {
+            const image=document.createElement('img');
+            image.src='data:'+evidence.type+';base64,'+evidence.photo;
+            image.alt='تصویر رسید واریز';
+            image.style.cssText='display:block;width:100%;height:auto;max-height:180px;object-fit:contain;margin-top:12px;border-radius:8px';
+            slot('n9').append(image);
+        }
+        if (evidence.reason) slot('n24').insertAdjacentHTML('beforeend',line('پیام',safe(evidence.reason)));
+        slot('n42').placeholder='مرجع واریز ثبت‌شده در بانک';
+        slot('n42').inputMode='numeric';
+        slot('n42').autocomplete='off';
+        if (evidence.pending) {
+            if (evidence.expired) slot('n45').textContent='مهلت این سفارش پایان یافته است.';
+            return;
+        }
+        const box=slot('n39');
+        box.innerHTML=note(safe(evidence.message))+line('مرجع','<bdi>'+safe(evidence.reference||'—')+'</bdi>');
+        const inbox=document.createElement('button');
+        inbox.type='button';
+        inbox.className='link';
+        inbox.textContent='صف واریزها';
+        inbox.onclick=()=>open('owner/inbox',{},false);
+        box.append(inbox);
+    }
+
     async function render(root,model,{allowed,back,open,send,source,ownerHeader}) {
         if(model.fixtureOnly) throw Error('Fixture model rejected');
         const variant=model.variant?model.route+'#'+model.variant:model.route;
         const tree=await layout(model.dialog||variant,!!model.dialog);
         if (!root.isConnected) return;
         const {form,actions,fields}=build(tree,model,allowed);
+        if (!model.dialog && ['owner/inbox','owner/receipt','owner/receiptDesk'].includes(model.route)) receiptScreen(form,model,open);
         if(model.policy && ['admin/rules','owner/localPolicy'].includes(model.route))policyScreen(form,actions,fields,model);
         const actor=model.route.split('/')[0];
         const nav=document.createElement('nav');
@@ -449,9 +531,10 @@ const YASBScreens = (() => {
                     element.hidden=!!q&&!norm(element.textContent).includes(q);
             }
         };
+        if(model.route==='owner/editor' && model.plan)planEditor(form,actions,model,read);
         form.onsubmit=event=>{
             event.preventDefault();
-            const button=form.querySelector('button[data-intent="save"],button[data-intent="toCharge3"],button[data-intent="wcCreate"]');
+            const button=form.querySelector('button[data-intent="save"],button[data-intent="savePlan"],button[data-intent="toCharge3"],button[data-intent="wcCreate"],button[data-intent="approve3"]');
             if(button&&!form.hidden)button.click();
         };
         form.onclick=async event=>{
@@ -545,11 +628,12 @@ const YASBScreens = (() => {
                 return select(cmd.action,button);
             }
             if(!['query','review'].includes(cmd.kind))return fail('این عملیات در دسترس نیست.');
-            const values=read();
+            const planAction=model.route==='owner/editor' && cmd.action!=='savePlan';
+            const values=planAction||cmd.action==='hold3'?{}:read();
             if(cmd.requiresSelection&&!values.selection?.[cmd.requiresSelection]?.length)
                 return fail('ابتدا دست‌کم یک مورد را انتخاب کنید.');
             if(cmd.kind==='review'){
-                if(!form.reportValidity())return;
+                if(!planAction&&!form.reportValidity())return;
                 if(model.policy && cmd.action==='preview3' && Object.entries(values).every(([k,v])=>v===model.inputs[k]?.value))
                     return fail('هنوز تغییری نداده‌اید.');
                 if(cmd.action==='wcCreate'&&!method)return fail('روش پرداخت را انتخاب کنید.');

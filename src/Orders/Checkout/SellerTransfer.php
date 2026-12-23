@@ -10,6 +10,27 @@ use PDO;
 
 final class SellerTransfer
 {
+    public const REVIEW_REASONS = [
+        'unreadable' => 'تصویر ناخواناست',
+        'destination' => 'مقصد اشتباه',
+        'unmatched' => 'تطبیق ممکن نیست',
+        'amount' => 'مبلغ نادرست',
+    ];
+
+    public static function reviewProgress(PDO $db, int $shop, string $invoice): array
+    {
+        $read = $db->prepare('SELECT r.review_started_at, h.reason FROM checkout_card_receipt r
+            LEFT JOIN checkout_receipt_review h ON h.receipt_id=r.receipt_id AND h.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND r.invoice_id=UNHEX(?)');
+        $read->execute([$shop, $invoice]);
+        $row = $read->fetch(PDO::FETCH_ASSOC);
+        $progress = empty($row['review_started_at']) ? [] : ['receiptReviewStarted' => true];
+        if (isset(self::REVIEW_REASONS[$row['reason'] ?? ''])) {
+            $progress['receiptReason'] = self::REVIEW_REASONS[$row['reason']];
+        }
+        return $progress;
+    }
+
     public static function pending(PDO $db, int $shop): int
     {
         $q = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt WHERE tenant_id=? AND state='pending'");
@@ -131,16 +152,17 @@ final class SellerTransfer
             $db->prepare("INSERT INTO checkout_card_receipt
                 (invoice_id,tenant_id,receipt_id,photo,photo_hash,state,submitted_at)
                 VALUES (UNHEX(?),?,?,?,?,'pending',?) ON DUPLICATE KEY UPDATE receipt_id=?,photo=?,photo_hash=?,
-                state='pending',submitted_at=?,reviewed_at=NULL,reviewed_by=NULL,notice_state='pending',notice_token=NULL")
+                state='pending',submitted_at=?,reviewed_at=NULL,reviewed_by=NULL,review_started_at=NULL,notice_state='pending',notice_token=NULL")
                 ->execute([$invoice, $shop, $id, $bytes, $hash, time(), $id, $bytes, $hash, time()]);
         };
         if ($db->inTransaction()) $work();
         else Store::tx($db, $work);
     }
 
-    public static function owner(PDO $db, int $shop, string $actor, string $action, array $data, bool $named = false): array
+    public static function owner(PDO $db, int $shop, string $actor, string $action, array $data,
+        bool $named = false, ?string $reason = null): array
     {
-        $work = static function () use ($db, $shop, $actor, $action, $data, $named): array {
+        $work = static function () use ($db, $shop, $actor, $action, $data, $named, $reason): array {
             $member = SellerMembership::tenant($db, $shop, true);
             if ($member && $member['status'] !== 'active') throw new DomainException();
             if ($action === 'inbox') {
@@ -178,6 +200,13 @@ final class SellerTransfer
             if (!$row) throw new DomainException();
             if ($action === 'reject') {
                 if ($row['state'] === 'approved') throw new DomainException();
+                if ($reason !== null && !isset(self::REVIEW_REASONS[$reason])) throw new DomainException();
+                if ($reason !== null && $row['state'] === 'rejected') {
+                    $decision = $db->prepare('SELECT reason FROM checkout_receipt_review
+                        WHERE tenant_id=? AND receipt_id=UNHEX(?) FOR UPDATE');
+                    $decision->execute([$shop,$id]);
+                    if ($decision->fetchColumn() !== $reason) throw new DomainException();
+                }
                 $state = 'rejected';
             } elseif ($action === 'approve' && $row['state'] !== 'rejected') {
                 $amount = $data['amount'] ?? null;
@@ -190,10 +219,10 @@ final class SellerTransfer
             } else throw new DomainException();
             if ($row['state'] === 'pending') {
                 $db->prepare('INSERT INTO checkout_receipt_review
-                    (receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,decision,reviewed_by,reviewed_at)
-                    SELECT receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,?,?,?
+                    (receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,decision,reviewed_by,reviewed_at,reason)
+                    SELECT receipt_id,tenant_id,invoice_id,photo_hash,submitted_at,?,?,?,?
                     FROM checkout_card_receipt WHERE tenant_id=? AND receipt_id=UNHEX(?)')
-                    ->execute([$state,$actor,time(),$shop,$id]);
+                    ->execute([$state,$actor,time(),$reason,$shop,$id]);
             }
             $db->prepare("UPDATE checkout_card_receipt SET state=?, reviewed_by=?, reviewed_at=?,photo=NULL
                 WHERE receipt_id=UNHEX(?) AND state='pending'")->execute([$state, $actor, time(), $id]);

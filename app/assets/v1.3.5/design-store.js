@@ -197,14 +197,15 @@ async function collect(fields, key) {
 function receipt(item, q) {
     const state = item.status === 'delivered' ? 'done'
         : ['ready_for_delivery','delivering'].includes(item.status) ? 'hold'
-        : item.receiptState === 'pending' ? 'wait'
+        : item.receiptState === 'pending' ? (item.receiptReviewStarted ? 'check' : 'wait')
+        : item.receiptState === 'rejected' ? 'deny'
         : item.status === 'expired' ? 'void'
         : item.status !== 'awaiting_payment' ? 'check'
-        : item.receiptState === 'rejected' ? 'deny' : item.paymentBlocked ? 'check' : 'fresh';
+        : item.paymentBlocked ? 'check' : 'fresh';
     return {id:item.invoiceId, uid:0, state, channel:item.paymentMethod === 'manual_card' ? 'کارت‌به‌کارت' : '',
         q:q || makeQuote(item.renewalOf ? 'renew' : 'purchase',item.finalPrice,{name:'',g:null,days:null}),
         delivered:me().subs.filter(s => s.order === (item.renewalOf || item.invoiceId)),
-        reason:'دوباره واریز نکنید. عکس واضح‌تری از همان واریز بفرستید.'};
+        reason:[item.receiptReason,'دوباره واریز نکنید. رسید همان واریز را بفرستید.'].filter(Boolean).join(' · ')};
 }
 
 async function refreshServices() {
@@ -247,13 +248,19 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
+    const customerView = role === 'shop' && query.get('view') === 'customer' && !query.has('workspace')
+        && ['', 'guide'].includes(section);
     const oldManage = section === 'transfer' && role === 'shop' && !query.has('workspace') && !query.has('legacy')
         && Array.isArray(brand.workspace) && brand.workspace.includes('owner/manage');
     const requested = oldManage ? 'owner/manage' : query.get('workspace');
     const manage = requested === 'owner/manage' && role === 'shop' && Array.isArray(brand.workspace)
         && brand.workspace.includes(requested);
     if (requested === 'owner/manage' && !manage) return designShow('denied');
-    if (manage || ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
+    const ownerEntryRoutes = ['owner/settings','owner/inbox','owner/products'];
+    if (ownerEntryRoutes.includes(requested) && (role !== 'shop' || !brand.workspace?.includes(requested))) {
+        return designShow('denied');
+    }
+    if (manage || [...ownerEntryRoutes,'owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
         if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
             throw new Error('Unavailable workspace');
         }
@@ -265,7 +272,7 @@ async function designReady(brand, initial) {
     // The bot's "My account" link opens the customer's account for sellers too.
     // The separate management entry still carries the owner operations.
     const telegramAccount = role === 'shop' && section === 'account' && !query.has('workspace');
-    const needsLegacyManagement = !telegramAccount && (brand.ownerPurchase || brand.pendingReceipts);
+    const needsLegacyManagement = !telegramAccount && !customerView && (brand.ownerPurchase || brand.pendingReceipts);
     if (needsLegacyManagement || section === 'campaigns' ||
         new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(), refreshHistory(), catalog(),

@@ -81,7 +81,7 @@ final class SellerManagementWorkspace
             $states = $canSell ? [] : ['n7' => ['tone' => 'gold']];
             $actions = [
                 'n8' => $preview,
-                'n27' => ['kind' => 'owner-legacy', 'section' => 'transfer'],
+                'n27' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
             ];
             if ($credit) $actions['n15'] = ['kind' => 'open', 'route' => 'owner/creditHub'];
             if ($funding && $creditReady && !$credit['suspended']) {
@@ -90,7 +90,7 @@ final class SellerManagementWorkspace
             if ($canPurchase) {
                 $actions['n23'] = ['kind' => 'owner-legacy', 'section' => 'shop'];
             }
-            if ($plans) $actions['n38'] = ['kind' => 'owner-legacy', 'section' => 'plans'];
+            if ($plans) $actions['n38'] = ['kind' => 'open', 'route' => SellerPlanWorkspace::PRODUCTS];
 
             return ['route' => self::ROUTE, 'layout' => 'v32', 'states' => $states, 'actions' => $actions, 'values' => [
                 't1' => 'مدیریت ' . $brand['name'],

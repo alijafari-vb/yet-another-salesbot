@@ -10,7 +10,49 @@ async function run() {
         await page.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
             ? route.continue() : route.abort());
         const params = new URLSearchParams({ tgWebAppData: proof, tgWebAppPlatform: 'weba', tgWebAppVersion: '8.0' });
-        await page.goto(base + '/app/seller.php?channel=seller&section=transfer#' + params);
+        await page.goto(base + '/app/seller.php?channel=seller&ui=design&section=transfer&workspace=owner/manage#' + params);
+        const workspace = page.locator('#workspace3');
+        const intent = key => workspace.locator('button[data-intent="'+key+'"]:visible');
+        const plans = intent('edit');
+        await intent('products').click();
+        await expect(plans).toHaveCount(2);
+        await intent('create').click();
+        const field = name => workspace.locator('[name="'+name+'"]');
+        await field('vol').fill('۱۰');
+        await field('days').fill('۳۰');
+        await field('sale').fill('۵۰۰۰۰');
+        await expect(intent('savePlan')).toBeDisabled();
+        await expect(workspace).toContainText('زیان');
+        await field('sale').fill('۷۰۰۰۰');
+        await expect(workspace).toContainText('۱۶٬۰۰۰');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (process.env.YASB_NATIVE_PLAN_SCREEN) await page.screenshot({path: process.env.YASB_NATIVE_PLAN_SCREEN, fullPage:true});
+        const confirmPlan = async (action, count) => {
+            await action.click();
+            await workspace.locator('[data-confirm]').click();
+            await expect(plans).toHaveCount(count);
+        };
+        await confirmPlan(intent('savePlan'), 3);
+        await plans.last().click();
+        await field('sale').fill('۷۹۰۰۰');
+        await confirmPlan(intent('savePlan'), 3);
+        await expect(plans.last()).toContainText('۷۹٬۰۰۰');
+        await plans.last().click();
+        await confirmPlan(intent('reorder').first(), 3);
+        await expect(plans.nth(1)).toContainText('۷۹٬۰۰۰');
+        await plans.nth(1).click();
+        await confirmPlan(intent('stopPlan'), 3);
+        await expect(plans.nth(1)).toContainText('متوقف');
+        await plans.nth(1).click();
+        await confirmPlan(intent('clone'), 4);
+        await plans.last().click();
+        await confirmPlan(intent('archive'), 3);
+        await plans.nth(1).click();
+        await confirmPlan(intent('archive'), 2);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+        // Explicit recovery mode must still preserve the original operations.
+        await page.goto(base + '/app/seller.php?channel=seller&section=transfer&legacy=1#' + params);
         const click = action => page.locator('[data-plan="' + action + '"]').first().click();
         const editor = page.locator('[data-plan-editor]');
         const submit = editor.locator('button[type=submit]');

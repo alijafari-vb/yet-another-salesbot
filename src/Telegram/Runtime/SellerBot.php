@@ -88,6 +88,13 @@ final class SellerBot
                 Response::ok();
             }
             $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+            if ($validCallback && AgentShop::enabled($channel) && $sender === $owner) {
+                $command = match ($callback['data'] ?? null) {
+                    'seller:view' => 'view',
+                    'seller:owner' => 'menu',
+                    default => $command,
+                };
+            }
             $templates = $channel;
             $channel['allowPlans'] = AgentShop::enabled($channel) && ($gatewayUpdate === null || $gatewayPlans);
             $planAction = $channel['allowPlans'] && $owner === $sender && ($callback === null || $validCallback)
@@ -225,6 +232,10 @@ final class SellerBot
                     if ($buttons) {
                         $payload['reply_markup'] = ['inline_keyboard' => $buttons];
                     }
+                } elseif ($action === null && !$help && AgentShop::enabled($channel)) {
+                    [$text, $buttons] = SellerChatMenu::render($pdo, $channels, $name, $channel, $brand['name'], $link, $chatId, $command);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => $text, 'reply_markup' => ['inline_keyboard' => $buttons]];
                 } else {
                     [$method, $payload] = self::reply($pdo, $channel, $brand['name'], $link, $chatId, $updateId, $action,
                         $help ? $callbackId : null, $command, $gatewayUpdate !== null ? $name : null);
@@ -275,10 +286,8 @@ final class SellerBot
         } else {
             $text = match ($command) {
                 'account' => "$brand\nشناسهٔ مشتری: $chatId\nبرای مشاهدهٔ حساب، «حساب من» را باز کنید.",
-                'support' => isset($channel['directSupport'])
-                    ? ($channel['directSupport'] ? 'برای گفت‌وگو با نماینده روی پشتیبانی بزنید.' : 'آیدی پشتیبانی هنوز ثبت نشده است.')
-                    : (isset($channel['supportKey']) ? 'برای ثبت درخواست یا دیدن پاسخ‌ها «پشتیبانی» را باز کنید.'
-                    : 'پشتیبانی تیکتی این فروشگاه فعال نیست. وضعیت پرداخت را در سفارش‌های من بررسی کنید.'),
+                'support' => isset($channel['supportKey']) ? 'برای ثبت درخواست یا دیدن پاسخ‌ها «پشتیبانی» را باز کنید.'
+                    : 'پشتیبانی تیکتی این فروشگاه فعال نیست. وضعیت پرداخت را در سفارش‌های من بررسی کنید.',
                 'help' => "خرید اشتراک: /shop\nمصرف و تمدید: /services\nوضعیت پرداخت: /orders\nحساب من: /account\nپشتیبانی: /support",
                 default => "به $brand خوش آمدید.\nبرای بررسی مصرف یا تمدید، «سرویس‌های من» را انتخاب کنید.",
             };
@@ -293,30 +302,18 @@ final class SellerBot
                 $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
             }
             $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
-            if (!empty($channel['directSupport'])) {
-                $helpRow[] = ['text' => 'پشتیبانی', 'url' => 'https://t.me/' . $channel['directSupport']];
-            }
             if (isset($channel['supportKey'])) {
                 $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
                     ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
                 $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
             }
             if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
-                if ($channel['allowPlans']) $buttons[] = [['text' => 'مدیریت پلن‌ها', 'callback_data' => 'plans:list:0']];
                 $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
-                if (isset($channel['directSupport']) && in_array($command, ['help', 'support'], true)) {
-                    if ($channel['allowCardSetup']) $text .= "\nثبت یک‌باره کارت و نام صاحب حساب\n/setcard شماره‌کارت نام صاحب حساب";
-                    $text .= "\nتنظیم آیدی پشتیبانی\n/setsupport @username\nحذف آیدی\n/setsupport -";
-                }
-                $label = AgentShop::enabled($channel) ? 'ورود به مدیریت' : 'کارت و رسیدهای فروشگاه';
+                $label = 'کارت و رسیدهای فروشگاه';
                 if ($pending) $label .= " · بررسی رسیدها ($pending)";
-                $management = AgentShop::enabled($channel) ? '&workspace=owner/manage' : '';
-                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer' . $management]]];
+                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
             }
             $buttons[] = $helpRow;
-            if (AgentShop::enabled($channel)) {
-                $buttons[] = [['text' => 'راهنمای اتصال', 'web_app' => ['url' => $link . '&section=guide']]];
-            }
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],

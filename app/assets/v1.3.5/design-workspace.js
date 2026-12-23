@@ -225,6 +225,15 @@ const YASBWorkspace = (() => {
                             '<button class="btn out" data-edit>ویرایش</button>')));
                         original.nextElementSibling.querySelector('[data-edit]').focus();
                     }
+                } else if (route==='owner/editor' && payload.phase==='commit') {
+                    flash(model.message);
+                    queueMicrotask(back);
+                } else if (['owner/receipt','owner/receiptDesk'].includes(route) && payload.phase==='commit') {
+                    flash(model.message);
+                    queueMicrotask(()=>{
+                        if (trail.length) return back();
+                        transition('owner/inbox',{},false);
+                    });
                 } else if (model.layout==='v32') {
                     await YASBScreens.render(root,model,{allowed,back,open:transition,send,ownerHeader});
                     original=action=null;
@@ -246,12 +255,28 @@ const YASBWorkspace = (() => {
                     if(edit)edit.disabled=false;
                     return;
                 }
+                if (route==='owner/editor' && (payload.phase==='commit' || error.status===409)) {
+                    const uncertain=payload.phase==='commit' && error.status!==409;
+                    root.innerHTML='<div role="alert">'+(uncertain?'نتیجهٔ ثبت مشخص نیست. پیش از هر اقدامی فهرست را بررسی کنید.':
+                        'پلن یا نرخ تغییر کرده یا قابل ثبت نیست. فهرست را دوباره بررسی کنید.')+
+                        '<button class="btn out" data-exit>بازخوانی پلن‌ها</button></div>';
+                    root.querySelector('[data-exit]').focus();
+                    return;
+                }
                 if (route==='owner/bank' && error.status===409 && payload.phase!=='read') {
                     const review=payload.phase==='review';
                     target.insertAdjacentHTML('afterbegin','<div role="alert">'+(review?
                         'شماره کارت و نام صاحب کارت را بررسی کنید. مشخصات جدید باید با کارت فعلی تفاوت داشته باشد.':
                         'این درخواست دیگر معتبر نیست. وضعیت کارت را دوباره بررسی کنید.<button class="link" data-reload>بازخوانی</button>')+'</div>');
                     if(!review)target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
+                    return;
+                }
+                if (['owner/receipt','owner/receiptDesk'].includes(route) && [400,409].includes(error.status)) {
+                    const refresh=error.status===409;
+                    target.insertAdjacentHTML('afterbegin','<div role="alert">'+(refresh?
+                        'رسید یا مرجع قابل ثبت نیست. وضعیت واریز را دوباره بررسی کنید.<button class="link" data-reload>بازخوانی</button>':
+                        'مرجع مستقل و تأیید تطبیق الزامی است.')+'</div>');
+                    if (refresh) target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
                     return;
                 }
                 if (!current) {
@@ -373,11 +398,11 @@ function mountWorkspace() {
     const workspace = workspace3;
     const actor = workspace.route.split('/')[0];
     const root=$('#workspace3');
-    const ownerHeader = role === 'shop' && workspace.route === 'owner/manage' ? $('.top') : null;
+    const ownerHeader = role === 'shop' && actor === 'owner' && designBrand.workspace.includes('owner/manage') ? $('.top') : null;
     if (ownerHeader) {
         ownerHeader.querySelector('.brand').dataset.go='manage';
         ownerHeader.querySelector('.nav').replaceChildren();
-        ownerHeader.querySelector('[data-go="alerts"]').remove();
+        ownerHeader.querySelector('[data-go="alerts"]')?.remove();
     }
     const host=!designWeb && designTelegram?.BackButton;
     if(host?.onClick && host.offClick){
@@ -415,7 +440,8 @@ function mountWorkspace() {
                 }
             }
             if (role === 'shop' && workspace.route === 'owner/manage') return ownerEntry(false);
-            if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund'].includes(workspace.route)
+            if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','owner/settings',
+                'owner/inbox','owner/products'].includes(workspace.route)
                 && !trail.length) {
                 if (designBrand.workspace.includes('owner/manage')) return ownerEntry(true);
                 return designLegacy('transfer');

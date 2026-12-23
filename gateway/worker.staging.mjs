@@ -35,6 +35,7 @@ export default {
                 enablePrimaryMiniApp: true,
                 enableSellerSupport: true,
                 enableSellerCards: true,
+                enableSellerPlans: true,
                 chatReceipt,
                 enableTelegramUpdates: env.ENABLE_TELEGRAM_UPDATES === '1',
                 allowTester,

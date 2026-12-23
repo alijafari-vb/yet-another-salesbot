@@ -353,18 +353,24 @@ async function run() {
                 await expect(dashboard).toHaveText(model.values.t1);
                 if (model.actions.n38) {
                     await slot('n38').click();
-                    await expect(ownerPage.locator('[data-plan=new]')).toBeVisible();
-                    await ownerPage.getByRole('button', { name: 'بازگشت به مدیریت' }).click();
+                    await expect(ownerPage.locator('#workspace3 h1')).toHaveText('پلن‌ها');
+                    await expect(ownerPage.locator('.seller-store')).toHaveCount(0);
+                    await back.click();
                     await expect(dashboard).toHaveText(model.values.t1);
                 }
                 await slot('n27').click();
-                await expect(ownerPage.locator('#seller-brand .brand-title')).toHaveText('فروشگاه آزمایشی');
-                await expect(ownerPage.locator('#seller-brand canvas')).toBeVisible();
-                await expect(ownerPage.locator('.transfer-inbox')).toBeVisible();
-                expect(new URL(ownerPage.url()).searchParams.get('legacy')).toBe('1');
-
-                await ownerPage.goBack();
+                await expect(ownerPage.locator('#workspace3 h1')).toHaveText('صف واریزها');
+                for (const label of ['همه','نیازمند اقدام','شارژها','تکمیل‌شده']) {
+                    await expect(ownerPage.locator('#workspace3').getByRole('button',{name:label,exact:true})).toBeVisible();
+                }
+                await expect(ownerPage.locator('.transfer-inbox')).toHaveCount(0);
+                await back.click();
                 await expect(dashboard).toHaveText(model.values.t1);
+                const customerPreview = await phone.newPage();
+                await customerPreview.goto(launch(store + '&view=customer', owner));
+                await expect(customerPreview.locator('.seller-store')).toHaveCount(0);
+                await expect(customerPreview.locator('#workspace3')).toHaveCount(0);
+                await customerPreview.close();
 
                 const visitor = await phone.newPage();
                 await visitor.goto(launch(store, customer));

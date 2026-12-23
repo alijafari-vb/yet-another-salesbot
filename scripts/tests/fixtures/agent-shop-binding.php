@@ -159,22 +159,48 @@ $edgeUpdate($makeUpdate(420001, $newCommand), 200, 'seller');
 $edgeUpdate($makeUpdate(420002, '/start manage'), 200, 'seller');
 $shopMessages = array_values(array_filter($managedSellerSends(), static fn ($row) => str_contains($row[1]['text'], $setup['title'])));
 check(count($shopMessages) === 2, 'Binding should send exactly one owner menu');
-foreach ($shopMessages as $index => [, $message]) {
-    $menu = json_encode($message['reply_markup'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-    check(str_contains($message['text'], $setup['title'])
-        && str_contains($menu, 'ورود به مدیریت') === ($index === 0)
-        && str_contains($menu, 'section=transfer') === ($index === 0), 'Management entry or branding');
-}
-$menu = array_merge(...$shopMessages[0][1]['reply_markup']['inline_keyboard']);
-$links = array_column($menu, 'web_app', 'text');
-$manage = $links['ورود به مدیریت']['url'];
-$store = $links['باز کردن فروشگاه']['url'];
+$menuItems = static fn ($message) => array_merge(...$message[1]['reply_markup']['inline_keyboard']);
+$limitedMenu = $menuItems($shopMessages[0]);
+$buyerMenu = $menuItems($shopMessages[1]);
+check(array_column($limitedMenu, 'callback_data') === ['plans:list:0', 'seller:view']
+    && !array_column($limitedMenu, 'web_app'), 'Plan-only peer exposed financial controls');
+check(array_column($buyerMenu, 'text') === ['خرید اشتراک','اشتراک‌ها','حساب','راهنمای اتصال','سوابق','ورود به مینی‌اپ']
+    && array_column($buyerMenu, 'callback_data') === ['ys:c:0','ys:v:0','ys:s:0'],
+    'An ordinary customer received the wrong sellerBot/chat actions');
+$links = array_column($buyerMenu, 'web_app', 'text');
+$store = str_ends_with($links['ورود به مینی‌اپ']['url'], '&view=customer')
+    ? substr($links['ورود به مینی‌اپ']['url'], 0, -strlen('&view=customer')) : '';
 $guide = $links['راهنمای اتصال']['url'];
-$managedAccountLink = $links['حساب من']['url'];
+$managedAccountLink = $links['حساب']['url'];
+
+$menuCallback = static function (int $actor, string $choice) use ($makeUpdate, $edgeUpdate): void {
+    $event = $makeUpdate($actor, 'ys:fixture');
+    $event['callback_query']['data'] = $choice;
+    $edgeUpdate($event, 200, 'seller', 'cards-peer');
+};
+$beforeMenus = $managedSellerSends();
+$menuCallback(420002, 'seller:owner');
+$menuCallback(420002, 'seller:view');
+check($managedSellerSends() === $beforeMenus, 'A customer switched to an owner-only menu');
+$menuCallback(420001, 'seller:view');
+$allMenus = $managedSellerSends();
+$previewMenu = $menuItems(end($allMenus));
+check(array_pop($previewMenu)['callback_data'] === 'seller:owner' && $previewMenu === $buyerMenu,
+    'Owner preview must match the customer keyboard with a way back');
+$menuCallback(420001, 'seller:owner');
+$allMenus = $managedSellerSends();
+$ownerMenu = $menuItems(end($allMenus));
+$ownerLinks = array_column($ownerMenu, 'web_app', 'text');
+$manage = $ownerLinks['ورود به مدیریت']['url'];
 check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
-    && $manage === "$store&section=transfer&workspace=owner/manage" && $guide === "$store&section=guide"
+    && $manage === "$store&section=transfer&workspace=owner/manage" && $guide === "$store&section=guide&view=customer"
     && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
+check($ownerLinks['سفارش و واریز']['url'] === "$store&section=transfer&workspace=owner/inbox"
+    && $ownerLinks['تنظیمات']['url'] === "$store&section=transfer&workspace=owner/settings"
+    && array_column($ownerMenu, 'callback_data') === ['seller:view'] && !isset($ownerLinks['پلن‌ها']),
+    'Wrong ownerBot/chat destinations or unauthorized plan editor');
+echo "Private owner and buyer menus, limited peer, view switch, and forged role selection passed.\n";
 
 $helpSettings = $pdo->query('SELECT keyboardmain, categoryhelp FROM setting LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 $setHelp = $pdo->prepare('UPDATE setting SET keyboardmain=?, categoryhelp=?');

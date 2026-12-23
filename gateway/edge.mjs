@@ -16,7 +16,7 @@ const cardFields = Object.freeze({
     reject: ['receipt'], approve: ['receipt', 'amount', 'tracking'],
 });
 
-async function checkout(request, url, sellerSupport, sellerCards) {
+async function checkout(request, url, sellerSupport, sellerCards, sellerPlans) {
     const proof = request.headers.get('X-Telegram-Init-Data');
     if (!proof || proof.length > 8192) return null;
     const version = request.headers.get('X-YASB-Checkout-Version');
@@ -28,7 +28,10 @@ async function checkout(request, url, sellerSupport, sellerCards) {
         if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return null;
         if (sellerCards && fields.length === 1 && selector.workspace === '1') {
             const body = await readJson(request, 2048);
-            if (!['owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings'].includes(body.route)) return null;
+            const routes = ['owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings',
+                'owner/inbox','owner/receipt','owner/receiptDesk'];
+            if (sellerPlans) routes.push('owner/products','owner/editor');
+            if (!routes.includes(body.route)) return null;
             return { method: 'POST', selector, proof, body };
         }
         if (sellerCards && fields.length === 1 && Object.hasOwn(selector, 'card')) {
@@ -138,7 +141,7 @@ function coreResponse(result) {
     return new Response(result.body, { status: result.status, headers });
 }
 
-export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false, chatReceipt }) {
+export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false, enableSellerPlans = false, chatReceipt }) {
     const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
 
     async function notify(envelope) {
@@ -184,7 +187,8 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
             if (url.pathname === '/api/checkout-draft.php') {
                 kind = 'checkout';
                 const stagingSeller = channel === 'seller' && !!allowTester;
-                payload = await checkout(request, url, stagingSeller && enableSellerSupport, stagingSeller && enableSellerCards);
+                payload = await checkout(request, url, stagingSeller && enableSellerSupport, stagingSeller && enableSellerCards,
+                    stagingSeller && enableSellerPlans);
                 if (payload?.selector.card === 'upload') kind = 'seller-receipt';
                 if (!payload) return reply(400);
                 // The core still authenticates the complete signed Telegram payload.
@@ -239,7 +243,10 @@ export function botSender(channels) {
         if ((kind === 'welcome' || kind === 'receipt') && storeUrl) {
             const url = new URL(storeUrl);
             if (url.protocol !== 'https:' || url.username || url.password) return false;
-            if (kind === 'receipt') url.searchParams.set('section', 'transfer');
+            if (kind === 'receipt') {
+                url.searchParams.set('section', 'transfer');
+                url.searchParams.set('workspace', 'owner/inbox');
+            }
             body.reply_markup = { inline_keyboard: [[{ text: kind === 'receipt' ? 'بررسی رسیدها' : 'باز کردن فروشگاه', web_app: { url: url.href } }]] };
         }
         const result = await fetch('https://api.telegram.org/bot' + botToken + '/sendMessage', {

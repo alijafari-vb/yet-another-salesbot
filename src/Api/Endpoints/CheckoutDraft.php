@@ -8,6 +8,8 @@ use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\BankFundingWorkspace;
 use Faoxima\Api\Runtime\SellerCreditWorkspace;
 use Faoxima\Api\Runtime\SellerManagementWorkspace;
+use Faoxima\Api\Runtime\SellerPlanWorkspace;
+use Faoxima\Api\Runtime\SellerReceiptWorkspace;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use Faoxima\Api\Runtime\Auth;
 use Faoxima\Api\Runtime\Response;
@@ -195,6 +197,28 @@ final class CheckoutDraft
                     return;
                 }
                 if (!$bankOwner && !$webOwner) Response::forbidden();
+                if (in_array($payload['route'] ?? null, SellerReceiptWorkspace::ROUTES, true)) {
+                    if (!$bankOwner) Response::forbidden();
+                    try {
+                        Response::ok(SellerReceiptWorkspace::handle($connect(), $name, $channel, (int) $customerId, $payload));
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current receipt');
+                    } catch (InvalidArgumentException) {
+                        Response::badRequest();
+                    }
+                    return;
+                }
+                if (in_array($payload['route'] ?? null, [SellerPlanWorkspace::PRODUCTS, SellerPlanWorkspace::EDITOR], true)) {
+                    if (!$bankOwner || ($gatewayChannel !== null && !$gatewayPlans)) Response::forbidden();
+                    try {
+                        Response::ok(SellerPlanWorkspace::handle($connect(), $name, $templates, $customerId, $payload));
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current plan and pricing');
+                    } catch (InvalidArgumentException) {
+                        Response::badRequest();
+                    }
+                    return;
+                }
                 if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS], true)) {
                     if (!$bankOwner) Response::forbidden();
                     if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
@@ -409,6 +433,11 @@ final class CheckoutDraft
                         && SellerManagementWorkspace::available($connect(), $name, $channel, (int) $customerId)) {
                         $result['workspace'][] = SellerManagementWorkspace::ROUTE;
                         $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
+                        array_push($result['workspace'], ...SellerReceiptWorkspace::ROUTES);
+                        if (!empty($result['managePlans'])) {
+                            $result['workspace'][] = SellerPlanWorkspace::PRODUCTS;
+                            $result['workspace'][] = SellerPlanWorkspace::EDITOR;
+                        }
                     }
                     if ($_GET['view'] === 'brand' && $centralActor
                         && ResellerCardPolicy::handle($connect(), $customerId, $name, ['phase'=>'read'])) {
@@ -787,6 +816,9 @@ final class CheckoutDraft
                 }
             }
             $body['paymentInstructions'] = $payment;
+        }
+        if (in_array($body['receiptState'] ?? null, ['pending', 'rejected'], true)) {
+            $body += SellerTransfer::reviewProgress($db, $channel['sellerId'], $invoice['invoice_id']);
         }
         if ($renewal !== null) {
             $body['renewalOffer'] = $renewal;

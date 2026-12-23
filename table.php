@@ -3916,6 +3916,8 @@ try {
         foreach (\Faoxima\Orders\Checkout\CheckoutInvoices::schema() as $sellerCheckoutStatement) {
             $connect->query($sellerCheckoutStatement);
         }
+        rxSafeAddColumn($connect, 'checkout_card_receipt', 'review_started_at', 'BIGINT UNSIGNED NULL');
+        rxSafeAddColumn($connect, 'checkout_receipt_review', 'reason', 'VARBINARY(24) NULL');
         rxSafeAddColumn($connect, 'checkout_seller_credit', 'prepaid_toman', 'DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0 AFTER suspended');
         rxSafeAddColumn($connect, 'checkout_seller_delivery', 'delivered_at', 'BIGINT UNSIGNED NULL AFTER state');
         rxSafeAddColumn($connect, 'checkout_seller_delivery_intent', 'provider_user_id', 'BIGINT UNSIGNED NULL AFTER service_expires_at');

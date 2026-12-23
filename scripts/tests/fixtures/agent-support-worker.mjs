@@ -95,9 +95,10 @@ if (invoice === null) {
         assert.equal(response.headers.get('cache-control'),'no-store');
         return (await response.json()).obj;
     };
-    assert.deepEqual(brand.workspace,['owner/creditHub','owner/manage','owner/settings','owner/agencyFund']);
+    const nativeOwner = ['owner/manage','owner/settings','owner/inbox','owner/receipt','owner/receiptDesk'];
+    assert.deepEqual(brand.workspace,['owner/creditHub',...nativeOwner,'owner/agencyFund']);
     assert.deepEqual((await call(owner,undefined,200,cards)).workspace,[
-        'owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings','owner/agencyFund',
+        'owner/bank','owner/localPolicy','owner/creditHub',...nativeOwner,'owner/agencyFund',
     ]);
     assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
     const read = {route:'owner/bank',context:{},phase:'read'};
@@ -176,8 +177,34 @@ const inbox = await card(owner, 'inbox', {});
 assert.equal(inbox.items.length, 1);
 const first = { receipt: inbox.items[0].receipt };
 assert.equal(inbox.items[0].invoice, invoice);
+const workspace = async (proof, payload, expected=200) => {
+    const reply = await worker.fetch(new Request('https://edge.fixture.invalid/api/checkout-draft.php?channel=seller&workspace=1', {
+        method:'POST', headers:{'X-Telegram-Init-Data':proof,'Content-Type':'application/json'},
+        body:JSON.stringify(payload),
+    }),cards);
+    assert.equal(reply.status,expected,payload.route+' '+payload.phase);
+    assert.match(reply.headers.get('Cache-Control'),/no-store/);
+    return (await reply.json()).obj;
+};
+const queue = {route:'owner/inbox',context:{},phase:'read'};
+const desk = {route:'owner/receipt',context:{id:first.receipt},phase:'read'};
+const reference = '50c1d57d-1a1b-4bf1-9ae3-5fbd99b96061';
+assert.equal((await workspace(owner,queue)).repeat.n13[0].actions.n13.id,first.receipt);
+assert.equal((await workspace(owner,{...queue,intent:'inb3',id:2,slot:'n10',values:{}})).receiptEmpty,true);
+await workspace(customer,desk,403);
+assert.equal((await workspace(owner,desk)).receiptEvidence.photo,photo);
+await workspace(owner,{...desk,phase:'review',intent:'approve3',slot:'n46',reference,values:{ref:'12345678',checked:false}},400);
+const hold = await workspace(owner,{...desk,phase:'review',intent:'hold3',slot:'n49',values:{},reference});
+const holdCommit = {...desk,phase:'commit',reference,token:hold.token};
+assert.equal((await workspace(owner,holdCommit)).message,'در صف تطبیق قرار گرفت');
+assert.equal((await workspace(owner,desk)).values.t10,'در حال تطبیق');
+const reason = await workspace(owner,{...desk,phase:'review',intent:'reason3',slot:'n8',reference,
+    values:{denial3:'unreadable'},dialog:'owner/deny3',source:{intent:'deny3',slot:'n48'}});
+const rejection = {...desk,phase:'commit',reference,token:reason.token};
+assert.equal((await workspace(owner,rejection)).message,'درخواست اصلاح ثبت شد');
+assert.equal((await workspace(owner,desk)).receiptEvidence.reason,'تصویر ناخواناست');
+assert.equal((await workspace(owner,desk)).receiptEvidence.photo,null);
 await card(customer, 'photo', first, 403);
-assert((await card(owner, 'photo', first)).photo === photo);
 await card(customer, 'reject', first, 403);
 await card(owner, 'reject', first);
 await card(owner, 'photo', first, 409);
@@ -219,11 +246,18 @@ assert.equal(downloads, 2);
 const replacement = (await card(owner, 'inbox', {})).items[0];
 assert.notEqual(first.receipt, replacement.receipt);
 const approval = { receipt: replacement.receipt, amount: '89000', tracking: '12345678' };
+const replacementDesk = {...desk,context:{id:replacement.receipt}};
+await workspace(owner,{...rejection,context:replacementDesk.context},409);
 await card(customer, 'approve', approval, 403);
 await card(owner, 'approve', { ...approval, ...first }, 409);
 await card(owner, 'approve', { ...approval, amount: '88000' }, 409);
 assert.equal((await card(owner, 'inbox', {})).items.length, 1);
-await card(owner, 'approve', approval);
+const reviewed=await workspace(owner,{...replacementDesk,phase:'review',intent:'approve3',slot:'n46',reference,
+    values:{ref:'۱۲۳۴۵۶۷۸',checked:true}});
+const approved={...replacementDesk,phase:'commit',reference,token:reviewed.token};
+assert.equal((await workspace(owner,approved)).message,'واریز تأیید شد');
+assert.equal((await workspace(owner,approved)).message,'واریز تأیید شد');
+assert.equal((await workspace(owner,replacementDesk)).receiptEvidence.reference,'12345678');
 await card(owner, 'approve', approval);
 await card(owner, 'photo', { receipt: replacement.receipt }, 409);
 assert.equal((await card(owner, 'inbox', {})).items.length, 0);

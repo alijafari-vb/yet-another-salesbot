@@ -110,12 +110,13 @@ final class SellerPlans
         return compact('plans','revision','version','rates','items','offers');
     }
 
-    public static function handle(PDO $db, string $name, array $channel, string $actor, array $data): array
+    public static function handle(PDO $db, string $name, array $channel, string $actor, array $data, bool $workspace = false): array
     {
         if (!CheckoutChannels::directSupport($channel) || $actor !== (string) $channel['registrationOwner']) throw new DomainException();
-        return Store::tx($db, static function () use ($db, $name, $channel, $data): array {
+        return Store::tx($db, static function () use ($db, $name, $channel, $actor, $data, $workspace): array {
+            if ($workspace) TransferDestination::ownerScope($db,$name,$channel,(int)$actor);
             $state = self::snapshot($db, $channel, true);
-            if (SellerBotRegistry::status($db, $name, $channel, true) !== 'active') throw new DomainException();
+            if (!$workspace && SellerBotRegistry::status($db, $name, $channel, true) !== 'active') throw new DomainException();
             if ($data !== ['planAction' => 'list']) {
                 $plans = self::change($state, $data);
                 $db->prepare('INSERT INTO seller_plan_catalog (tenant_id,owner_id,revision,plans) VALUES (?,?,?,?)')
