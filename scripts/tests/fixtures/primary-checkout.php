@@ -375,6 +375,7 @@ PHP);
         require __DIR__ . '/four-entry.php';
         require __DIR__ . '/agent-services.php';
         require __DIR__ . '/bank-funding-agency.php';
+        require __DIR__ . '/agent-brand-reconnect.php';
         return;
     }
     $miniOffers = $request("$mini&view=offers", 200, null, [$proof($id)])['obj'];

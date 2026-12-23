@@ -20,7 +20,8 @@ final class SellerBotRegistry
             requested_by VARCHAR(255) NOT NULL,
             challenge_hash BINARY(32) NULL,
             expires_at DATETIME NULL,
-            confirmed_at DATETIME NULL
+            confirmed_at DATETIME NULL,
+            profile_confirmed TINYINT UNSIGNED NOT NULL DEFAULT 0
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
     }
 
@@ -102,9 +103,10 @@ final class SellerBotRegistry
                 if (!$row || !in_array($row['agent'], ['n','n2'], true) || strtolower($row['User_Status']) === 'block'
                     || ($row['expire'] !== null && (int) $row['expire'] <= time())) return false;
             }
-            $update = $db->prepare('UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL
+            $update = $db->prepare("UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL,
+                profile_confirmed=CASE WHEN requested_by='agent-setup' THEN 1 ELSE profile_confirmed END
                 WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
-                AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?'
+                AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?"
                 . (AgentShop::enabled($channel) ? '' : " AND requested_by <> 'agent-setup'"));
             $update->execute([...$binding, self::challenge($channel, $nonce)]);
             if (!$update->rowCount()) return false;

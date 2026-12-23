@@ -107,7 +107,7 @@ final class AgentShop
     {
         if (!self::enabled($channel)) return $brand;
         $q = $db->prepare("SELECT p.title,p.pixels,s.username FROM seller_bot_registry r
-            LEFT JOIN seller_bot_profile p ON p.bot_id=r.bot_id AND r.requested_by='agent-setup'
+            LEFT JOIN seller_bot_profile p ON p.bot_id=r.bot_id AND r.profile_confirmed=1
             LEFT JOIN seller_bot_support s ON s.bot_id=r.bot_id
             WHERE r.bot_id=? AND r.owner_id=? AND r.tenant_id=? AND r.confirmed_at IS NOT NULL");
         $q->execute([explode(':', $channel['botToken'], 2)[0], $channel['registrationOwner'], $channel['sellerId']]);

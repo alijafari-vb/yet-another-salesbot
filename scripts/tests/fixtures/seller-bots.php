@@ -176,7 +176,7 @@ if (PHP_SAPI === 'cli') {
             version_panel VARCHAR(60), conecton VARCHAR(100), proxies TEXT, inbounds TEXT, api_key VARCHAR(200))');
         $insert = $db->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
             version_panel,conecton,api_key) VALUES (?,'rebecca','active',?,?,'0','offconecton',?)");
-        foreach (['alpha', 'beta'] as $name) {
+        foreach (array_slice($argv, 3) ?: ['alpha', 'beta'] as $name) {
             $insert->execute([$name, $argv[2], $name, 'fixture-' . $name]);
         }
         exit;

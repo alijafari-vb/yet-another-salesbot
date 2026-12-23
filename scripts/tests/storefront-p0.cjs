@@ -152,7 +152,7 @@ function miniAppUrl(origin, channel, proof) {
                 brand: { ...shops.beta.brand, name: 'جایگاه وب' } };
             env.FAOXIMA_CHECKOUT_DRAFT_CHANNELS = JSON.stringify({ ...shops, slot });
             env.FAOXIMA_CHECKOUT_DELIVERY_ROUTES = JSON.stringify({ ...routes,
-                23: { standard: { ...routes[22].standard, panelCode: "slot", rebeccaAdminId: 53, serviceId: 73 } } });
+                23: { standard: { ...routes[22].standard, panelCode: 'gamma', rebeccaAdminId: 53, serviceId: 73 } } });
             env.YASB_INDIVIDUAL_GATEWAY = '0';
             env.YASB_FREE_SELLER_AUTO = JSON.stringify({ origin, channel: 'alpha', seller: 21, wholesaleToman: 54000 });
             delete env.YASB_WEB_LOGIN_SOCKET;
@@ -194,11 +194,12 @@ function miniAppUrl(origin, channel, proof) {
         alternateApp = await startPhp(alternateEnv, routeFile);
         upstreams.set(new URL(alternateOrigin).host, alternateApp.url);
         const statePath = path.join(lab, 'rebecca.json');
-        fs.writeFileSync(statePath, JSON.stringify(Object.fromEntries(['alpha', 'beta'].map(name =>
+        const fixturePanels = process.env.YASB_WEB_CUSTOMER ? ['alpha', 'beta', 'gamma'] : ['alpha', 'beta'];
+        fs.writeFileSync(statePath, JSON.stringify(Object.fromEntries(fixturePanels.map(name =>
             [name, { accounts: {}, creates: 0, readUnavailable: false, loseRenewalReply: true }]))));
         fs.writeFileSync(statePath + '.release', '');
         provider = await startPhp({ ...env, FAOXIMA_MARZBAN_FIXTURE_STATE: statePath }, 'scripts/tests/fixtures/checkout-rebecca.php');
-        runPhp(env, [routeFile, 'panels', provider.url]);
+        runPhp(env, [routeFile, 'panels', provider.url, ...fixturePanels]);
         const bin = process.env.CHROMIUM_BIN;
         browser = await chromium.launch({ executablePath: bin, channel: bin ? undefined : 'chromium',
             args: ['--no-sandbox', '--no-proxy-server', '--ignore-certificate-errors-spki-list=' + pin] });
@@ -277,6 +278,12 @@ function miniAppUrl(origin, channel, proof) {
                 fund: username => runPhp(env, [routeFile, 'application-credit', username]) });
             await customerTest.newCustomer({ browser, origin, alternateOrigin, shops, key, settle,
                 setUsage,
+                deliverPublished: invoiceId => {
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        assert.equal(JSON.parse(runPhp(env, [worker, '23', invoiceId])).status, 'delivered');
+                    }
+                    assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).gamma.creates, 1);
+                },
                 addImport: (seller, owner) => runPhp(env, [routeFile, 'import-service', String(seller), owner]),
                 snapshot: () => JSON.parse(runPhp(env, [routeFile, 'snapshot'])) });
             await bank.close();

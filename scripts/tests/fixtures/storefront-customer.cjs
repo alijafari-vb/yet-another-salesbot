@@ -3,7 +3,7 @@ const { expect } = require('playwright/test');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 
-async function newCustomer({ browser, origin, alternateOrigin, shops, key, snapshot, settle, addImport, setUsage }) {
+async function newCustomer({ browser, origin, alternateOrigin, shops, key, snapshot, settle, addImport, setUsage, deliverPublished }) {
     const admin = await browser.newPage({ ignoreHTTPSErrors: true });
     await admin.route('**/*', route => {
         if (new URL(route.request().url()).origin !== origin) return route.abort();
@@ -667,9 +667,30 @@ async function newCustomer({ browser, origin, alternateOrigin, shops, key, snaps
     await expect(owner.getByText('واریز این سفارش تأیید شد.')).toBeVisible();
     assert.equal((await approve(data)).status(), 200);
     assert.equal(snapshot().payments, before.payments + 1);
+    deliverPublished(id);
+    const readDelivered = async () => {
+        const response = await buyer.request.get(buyerApi + '&invoiceId=' + id);
+        assert.equal(response.status(), 200);
+        assert.match(response.headers()['cache-control'], /no-store/);
+        return (await response.json()).obj;
+    };
+    const delivered = await readDelivered();
+    assert.equal(delivered.status, 'delivered');
+    assert.match(delivered.subscriptionUrl, /\/gamma\/sub\//);
+    const charged = snapshot();
+    const latest = (await (await owner.request.post(ownerApi + '&session=seller', { headers, data: {} })).json()).obj;
+    const switchBack = await owner.request.post(ownerApi + '&session=seller-restore', { headers,
+        data: { revision: latest.revision, generation: latest.setup.history.generation } });
+    assert.equal(switchBack.status(), 200);
+    await buyer.reload();
+    await expect(buyer.getByRole('heading', { name: 'فروشگاه باران' })).toBeVisible();
+    assert.deepEqual(await readDelivered(), delivered);
+    assert.deepEqual(snapshot().invoices.find(row => row.invoiceId === id), charged.invoices.find(row => row.invoiceId === id));
+    assert.equal(snapshot().payments, charged.payments);
+    assert.deepEqual(await (await buyer.request.get(otherManifest)).json(), otherBefore);
     console.log('Published store owner manually confirmed one transfer at the original price.');
     await owner.close();
-    console.log('Brand restored, stale retry rejected, 91000 invoice and 99000 live offer retained, separate manifest and cache verified.');
+    console.log('Brand restored, open invoice and delivered link retained across rollback, distinct manifest and cache verified.');
     await buyer.context().setOffline(true);
     const offline = await buyer.reload();
     assert.equal(offline.status(), 503);
