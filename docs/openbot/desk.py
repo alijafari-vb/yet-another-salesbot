@@ -32,7 +32,7 @@ def queue():
     checks = rows(PLAN / "checks.tsv")
     by_id = {row["id"]: row for row in checks}
     need(len(by_id) == len(checks), "duplicate check")
-    need(order and len(set(order)) == len(order), "missing or duplicate queue")
+    need(len(set(order)) == len(order), "duplicate queue")
     need(set(order) == {i for i, row in by_id.items() if row["state"] != "PASS"},
          "roadmap out of sync: verify score.py --check")
     return order, by_id
