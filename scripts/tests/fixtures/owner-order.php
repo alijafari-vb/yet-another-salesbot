@@ -42,7 +42,8 @@ function exerciseOwnerOrder(PDO $db, array $batch, array $ten, array $expired, c
     $state = "$dir/panel.json";
     $missing = $batch['items'][2];
     file_put_contents($state, json_encode(['alpha' => ['accounts' => [], 'creates' => 0,
-        'readUnavailable' => false, 'loseCreateFor' => $missing['name']]], JSON_THROW_ON_ERROR));
+        'readUnavailable' => false, 'loseCreateFor' => $missing['name'],
+        'contract' => getenv('YASB_TEST_REBECCA_BY_ID') ? 'by-id' : 'legacy']], JSON_THROW_ON_ERROR));
     touch("$state.release");
     $server = proc_open([PHP_BINARY, '-S', '127.0.0.1:0', __DIR__ . '/checkout-rebecca.php'],
         [2 => ['file', "$dir/http.log", 'a']], $pipes, null, array_replace(getenv(), ['FAOXIMA_MARZBAN_FIXTURE_STATE' => $state]));

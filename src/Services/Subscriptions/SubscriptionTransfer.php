@@ -127,7 +127,7 @@ final class SubscriptionTransfer
                     // A lost response must never rotate a second time on retry.
                     $phase = 'rotation_unconfirmed';
                     if (!isset($entry['phase'])) {
-                        $provider->Revoke_sub($panel, $name);
+                        $provider->Revoke_sub($panel, $name, $panelId);
                         $after = $provider->rotationFingerprint($panel, $name, $panelId);
                         $before = $fingerprint;
                     } else {

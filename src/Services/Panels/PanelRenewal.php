@@ -522,7 +522,7 @@ trait PanelRenewal
                         return $this->rxRenewalUncertain($opId, $plan, $before, null, 'reset_request_persist_failed', $diag);
                     }
                     try {
-                        $reset = $this->ResetUserDataUsage($username, $panel['name_panel']);
+                        $reset = $this->ResetUserDataUsage($username, $panel['name_panel'], \Faoxima\Services\Subscriptions\ServiceSearch::numericId($data_user['panel_user_id'] ?? null));
                     } catch (Throwable $resetError) {
                         return $this->rxRenewalUncertain($opId, $plan, $before, null, 'reset_result_unknown: ' . $resetError->getMessage(), $diag);
                     }
@@ -860,7 +860,7 @@ trait PanelRenewal
                 $data['status'] = 'active';
             }
         }
-        $extend = $this->Modifyuser($username, $panel['name_panel'], $data);
+        $extend = $this->Modifyuser($username, $panel['name_panel'], $data, \Faoxima\Services\Subscriptions\ServiceSearch::numericId($data_user['panel_user_id'] ?? null));
         if (!is_array($extend) || empty($extend['status'])) {
             return array('status' => false, 'msg' => is_array($extend) ? ($extend['msg'] ?? '') : 'invalid panel response');
         }

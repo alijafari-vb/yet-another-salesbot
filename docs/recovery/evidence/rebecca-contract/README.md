@@ -1,0 +1,33 @@
+# F01.03 و F01.04 · قرارداد نسخه‌آگاه ربکا، تغییر نام تک‌اثره و خطای تایپ‌شده
+
+پایهٔ شاخه: `d2303c1` روی `openbot/309` · شاهد محلی با دادهٔ ساختگی و بدون Production
+
+## پیاده‌سازی
+
+- **تشخیص قرارداد و قابلیت** در `src/Services/Panels/Drivers/Rebecca.php`:
+  - `GET /api/system` و در صورت نبود/404/405 شاخص `version_panel` خوانده می‌شود. قرارداد `by_id` از فیلدهای `contract`/`api_contract`/`api_version`، آرایهٔ `capabilities`/`features`، مقدارهای بولی `by_id`/`supports_by_id` یا نسخه/کامیت حاوی `9a12b9`، `f23b634`، `by-id` یا `rename` تشخیص داده می‌شود. مقدار `version_panel` برابر `2`، `v2`، `new`، `by-id`/`by_id` یا `id` بدون فراخوانی HTTP جدید مستقیماً `by_id` است. نبود شاخص جدید یعنی `legacy`؛ مقدار ناشناس `contract`/`api_version` بزرگ‌تر از 2 `incompatible_version` می‌دهد. `/api/system` با HTTP 200 و بدنهٔ خالی/ناقص `incomplete_response` است. `404`/`405` مسیر به‌تنهایی «کاربر نیست» نیست: `405` یا `404` بدون جزئیات کاربر => `capability_missing`، و فقط `404` همراه با پیام صریح «User not found» => `not_found`.
+  - خطاها با `RebeccaException` و/یا آرایهٔ سازگار با فراخوان‌های قبلی (`status=false`, `msg`, `http_code`) همراه با کدهای پایدار `code`/`type`/`error_code` برمی‌گردند: `incomplete_response`، `incompatible_version`، `capability_missing`، `insufficient_role`، `not_found`، `conflict`، `identity_mismatch`، `reconciliation_required`، `unavailable`، `invalid_request`. قرارداد قبلی فراخوان‌ها (`status/msg/http_code`) حفظ شد.
+  - در `by_id` خواندن/تغییرات (GET/PUT/PATCH/DELETE، usage، reset، revoke_sub) با شناسهٔ عددی ثابت انجام می‌شود؛ اگر شناسه از قبل معلوم باشد (`provider_user_id`، localStorage یا پارامتر اختیاری) هیچ پیمایش نامی اضافه‌ای انجام نمی‌شود. در `legacy` مسیرهای نام‌محور با کنترل سخت‌گیرانهٔ نام/شناسه/مالک حفظ شدند. Reread مستقل با `GET /api/users/by-id/{id}` انجام می‌شود و خطای 2xx ناقص/نامعتبر در هر پاسخ موفق تشخیص داده می‌شود. `rebeccaVerifyReseller` فقط نقش `reseller` فعال را برای تحویل فروشنده می‌پذیرد و کلید `full_access` را با `insufficient_role` رد می‌کند.
+- **تحویل، تمدید، انتقال و چرخش**: `RebeccaCheckoutDelivery` قرارداد را یک‌بار در هر عملیات تشخیص می‌دهد و قرارداد را به فراخوانی‌های داخلی می‌دهد؛ حساب‌های `by_id` با `checkout_seller_delivery_intent.provider_user_id` خوانده/تمدید/چرخانده می‌شوند و لیست‌گیری نامی تکراری ندارند. `PanelLifecycle::rotationFingerprint` نیز خواندن by-id را به کار می‌برد. حالت قدیمی با PUT `/api/v2/users/{username}` و GET/DELETE `/api/user/{username}` پشتیبانی می‌شود و PATCH مسیر نامی قدیمی 405 است. فیکسچر `scripts/tests/fixtures/checkout-rebecca.php` هر دو نسخه، 2xx ناقص/خالی/اسکالر، نقش ناکافی، admin/ID اشتباه، rename تکراری/تلفیقی، پاسخ گم‌شده پس از rename، rename ناقص اعمال‌شده/نشده و بازخوانی محافظت‌شده را شبیه‌سازی می‌کند.
+- **تغییر نام تک‌اثره**: `Rebecca::rebeccaRenameUser` فقط در قرارداد `by_id` و با اعتبارسنجی نام ۳ تا ۳۲ نویسه و الگوی `^[A-Za-z0-9._@-]+$` اجرا می‌شود؛ pre-read با همان ID، یک PATCH `/api/users/by-id/{id}` با بدنهٔ فقط `{"username":"..."}`، سپس بازخوانی مستقل با همان ID و تطبیق `id`، `admin_id`، `service_id`، `note`، `used_traffic`، `expire`، `data_limit` و `status` انجام می‌شود. پاسخ گم‌شده/5xx پس از اعمال با بازخوانی همان ID تأیید و بدون PATCH دوم تکمیل می‌شود؛ پاسخ 2xx ناقص `incomplete_response` تایپ‌شده است و در صورت تأیید اثر، بدون حدس به بررسی/تطبیق می‌رود. هیچ rename دومی روی ابهام ارسال نمی‌شود.
+  - `SubscriptionIdentity::rename` با قفل موجود اشتراک (`holdChange`)، بررسی مالک/پنل ربکا/شناسهٔ کش‌شده/وضعیت مجاز/تعارض نام، ثبت هویت و تاریخچه با همان `service_key` و به‌روزرسانی اتمیک نام محلی اجرا می‌کند. در ابهام (پاسخ ناقص/گم‌شده و شکست بازخوانی) نام محلی تغییر نمی‌کند و نتیجه `review_required`/`reconciliation_required` است؛ تطبیق موجود `reconcileName` و `scripts/subscription-reconcile-name.php` بدون تغییر مسیر قابل استفاده است. `scripts/subscription-rename.php` دستور عملیاتی همین سرویس است. نام‌گذاری جایگزین هنگام تکرار نام در ساخت همچنان POST با نام جدید است و هیچ PATCH rename ارسال نمی‌کند.
+
+## آزمون‌ها و خروجی‌ها
+
+محیط محلی: PHP 8.2.12، MariaDB 10.4.32 روی `127.0.0.1:3307`، `ONLY_FULL_GROUP_BY` در نشست تست‌ها؛ پایگاه هر آزمون دورریختنی بود و پس از آن حذف شد. برای عبور از پروکسی محلی، متغیرهای `NO_PROXY=127.0.0.1,localhost` تنظیم شدند.
+
+- `php scripts/tests/rebecca-contract.php` با `utf8mb4_unicode_ci` و `utf8mb4_general_ci` و `ONLY_FULL_GROUP_BY` → `EXIT=0`:
+  `Rebecca contract: version detection, typed errors, by-id reads/mutations, verified rename, lost replies and checkout gate passed.`
+- `php scripts/tests/checkout-rebecca-api.php` (حالت legacy با `version_panel=0`) → `EXIT=0`:
+  `Checkout HTTP: two-seller brands, authorization, data, queue and reports passed.` و بخش‌های seller credit/campaign/cohort/funnel نیز سبز شدند.
+- `YASB_TEST_REBECCA_BY_ID=1 php scripts/tests/checkout-rebecca-api.php` (تحویل by-id برای آلفا و بتا) → `EXIT=0` با همان خروجی‌ها.
+- `php scripts/tests/checkout-seller-credit.php` در دو حالت legacy و `YASB_TEST_REBECCA_BY_ID=1` (شامل تحویل مالک، تمدید و انتقال/چرخش با پاسخ گم‌شده) → `EXIT=0`:
+  `Owner delivery passed...` · `Owner renewal passed...` · `Transfer passed: expired, cancelled, declined, wrong shop and recipient, lost response, replay, unchanged ledger.`
+- رگرسیون‌های PHP محلی: `subscription-parity.php` (و `locking`)، `subscription-audit-fixes.php`، `subscription-lifecycle.php`، `subscription-refunds.php`، `subscription-presentation.php`، `operation-recovery.php`، `subscription-paid-delivery.php`، `admin-web-subscriptions.php` (با سرور فیکسچر 43498)، `service-search.php` (با سرور فیکسچر 43497، ۱۲۰ بررسی)، `manual-sales-dossier.php` و `manual-sales-assignments.php` → همگی `EXIT=0`.
+- `manual-sales.php` به دلیل نبود افزونهٔ GD در PHP محلی برای ساخت QR در همان بخش متوقف شد (خطای محیط، نه کد)؛ روی CI با GD باید اجرا شود. آزمون‌های مرورگری CJS محلی نیز مثل قبل به دلیل محدودیت `symlink()` ویندوز اجرا نشدند. برای `checkout-rebecca-api.php` محلی روی ویندوز، کپی موقت آزمون با جایگزینی خط `symlink($root.'/src', ...)` به کپی پوشه اجرا شد؛ فایل مخزن تغییر تستی دیگری ندارد.
+- `docs/recovery/UI-UX/check_audit.py` → `Index checks passed.` (exit 0).
+
+## اثر سرعت/مصرف و محدودیت
+
+- تشخیص قرارداد یک فراخوانی کوچک `/api/system` به‌ازای هر عملیات سطح بالا دارد و در فراخوانی‌های داخلی همان نتیجه منتقل می‌شود؛ در `version_panel` صریحاً جدید هیچ پروب اضافه‌ای نیست. در مسیر by-id، وقتی `provider_user_id` یا شناسهٔ محلی معلوم است لیست `/api/users` صدا زده نمی‌شود. تغییر نام دقیقاً یک PATCH و دو GET by-id (پیش و پس از تغییر) دارد و هیچ حلقهٔ retry یا پیمایش صفحه‌ای ندارد. هیچ بنچمارک زمان/حافظه‌ای سنجیده نشد و عدد عملکردی ادعا نمی‌شود.
+- دادهٔ واقعی، تلگرام واقعی، پول واقعی و staging تغییر نکرد؛ Production HOLD است. پذیرش نهایی F01.03/F01.04 و وضعیت roadmap پس از بازبینی مستقل و CI لینوکس با GD/Chromium تعیین شود.

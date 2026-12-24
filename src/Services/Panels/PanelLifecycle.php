@@ -13,14 +13,14 @@ trait PanelLifecycle
     public function rotationFingerprint(string $panel, string $name, string $expectedId): ?string
     {
         $config = Drivers\Rebecca::getRebeccaPanelConfig($panel);
-        if (!$config['status']) {
+        if (($config['status'] ?? false) === false) {
             return null;
         }
-        $reply = Drivers\Rebecca::rebeccaDecodeResponse(Drivers\Rebecca::rebeccaApiRequest(
-            $config, 'GET', '/api/user/' . rawurlencode($name), redactUrl: true, verifyTls: true
-        ), true);
+        $config['verify_tls'] = true;
+        $reply = Drivers\Rebecca::rebeccaGetUser($config, $name, (int) $expectedId);
         $user = $reply['data'] ?? null;
-        if (!is_array($user) || ($user['username'] ?? '') !== $name || (string) ($user['id'] ?? '') !== $expectedId) {
+        if (($reply['status'] ?? false) === false || !is_array($user)
+            || ($user['username'] ?? '') !== $name || (int) ($user['id'] ?? 0) !== (int) $expectedId) {
             return null;
         }
         $url = Drivers\Rebecca::rebeccaSubscriptionUrl($user, $config['panel']['url_panel']);
@@ -28,7 +28,7 @@ trait PanelLifecycle
         return preg_match('~/sub/([A-Za-z0-9._=-]{12,})/?\z~', $path, $match) ? hash('sha256', $match[1]) : null;
     }
 
-    function Revoke_sub($name_panel, $username)
+    function Revoke_sub($name_panel, $username, ?int $expectedPanelId = null)
     {
         $Output = array();
         $ManagePanel = new ManagePanel();
@@ -144,11 +144,15 @@ trait PanelLifecycle
                 );
             }
         } elseif ($Get_Data_Panel['type'] == "rebecca") {
-            $revoke = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaRevokeSub($name_panel, $username);
+            $revoke = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaRevokeSub($name_panel, $username, $expectedPanelId);
             if ($revoke['status'] === false) {
                 $Output = array(
                     'status' => 'Unsuccessful',
-                    'msg' => $revoke['msg']
+                    'msg' => $revoke['msg'],
+                    'code' => $revoke['code'] ?? null,
+                    'type' => $revoke['type'] ?? ($revoke['code'] ?? null),
+                    'error_code' => $revoke['error_code'] ?? ($revoke['code'] ?? null),
+                    'http_code' => $revoke['http_code'] ?? null
                 );
             } else {
                 $Data_User = $ManagePanel->DataUser($name_panel, $username);
@@ -183,7 +187,7 @@ trait PanelLifecycle
     }
 
 
-    function RemoveUser($name_panel, $username)
+    function RemoveUser($name_panel, $username, ?int $expectedPanelId = null)
     {
         $Output = array();
         $Get_Data_Panel = $this->loadPanel($name_panel, "name_panel");
@@ -305,11 +309,14 @@ trait PanelLifecycle
                 );
             }
         } elseif ($Get_Data_Panel['type'] == "rebecca") {
-            $removeResponse = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaRemoveUser($Get_Data_Panel['name_panel'], $username);
+            $removeResponse = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaRemoveUser($Get_Data_Panel['name_panel'], $username, $expectedPanelId);
             if ($removeResponse['status'] === false) {
                 $Output = array(
                     'status' => 'Unsuccessful',
                     'msg' => $removeResponse['msg'],
+                    'code' => $removeResponse['code'] ?? null,
+                    'type' => $removeResponse['type'] ?? ($removeResponse['code'] ?? null),
+                    'error_code' => $removeResponse['error_code'] ?? ($removeResponse['code'] ?? null),
                     'http_code' => $removeResponse['http_code'] ?? null
                 );
             } else {
@@ -341,7 +348,7 @@ trait PanelLifecycle
     }
 
 
-    function Modifyuser($username, $name_panel, $config = array())
+    function Modifyuser($username, $name_panel, $config = array(), ?int $expectedPanelId = null)
     {
 
         $Output = array();
@@ -577,11 +584,15 @@ trait PanelLifecycle
                 'data' => $modify
             );
         } elseif ($Get_Data_Panel['type'] == "rebecca") {
-            $modify = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaUpdateUser($Get_Data_Panel['name_panel'], $username, $config);
+            $modify = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaUpdateUser($Get_Data_Panel['name_panel'], $username, $config, $expectedPanelId);
             if ($modify['status'] === false) {
                 return array(
                     'status' => false,
-                    'msg' => $modify['msg']
+                    'msg' => $modify['msg'],
+                    'code' => $modify['code'] ?? null,
+                    'type' => $modify['type'] ?? ($modify['code'] ?? null),
+                    'error_code' => $modify['error_code'] ?? ($modify['code'] ?? null),
+                    'http_code' => $modify['http_code'] ?? null
                 );
             }
             return array(
@@ -593,6 +604,17 @@ trait PanelLifecycle
         }
     }
 
+
+    /** Provider-verified subscription rename. A malformed or ambiguous reply never triggers a second PATCH. */
+    function RenameUser($name_panel, $username, $newName, ?int $expectedPanelId = null, ?int $adminId = null, ?array $baseline = null)
+    {
+        $panel = $this->loadPanel((string) $name_panel, 'name_panel');
+        if (!is_array($panel) || ($panel['type'] ?? '') !== 'rebecca') {
+            return \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaError('capability_missing', 'Rename is only supported on Rebecca panels');
+        }
+        $config = ['status' => true, 'panel' => $panel, 'api_key' => (string) ($panel['api_key'] ?? ''), 'verify_tls' => true];
+        return \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaRenameUser($config, (string) $username, (string) $newName, $expectedPanelId, $adminId, $baseline);
+    }
 
     function Change_status($username, $name_panel, ?bool $enable = null)
     {
@@ -684,11 +706,18 @@ trait PanelLifecycle
                 'msg' => null
             );
         } elseif ($Get_Data_Panel['type'] == "rebecca") {
-            $toggle = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaChangeStatus($Get_Data_Panel['name_panel'], $username, $wantEnable);
+            $toggle = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaChangeStatus(
+                $Get_Data_Panel['name_panel'], $username, $wantEnable,
+                \Faoxima\Services\Subscriptions\ServiceSearch::numericId($DataUserOut['panel_user_id'] ?? null), null, null, true
+            );
             if ($toggle['status'] === false) {
                 return array(
                     'status' => 'Unsuccessful',
-                    'msg' => $toggle['msg'] ?? 'Toggle failed'
+                    'msg' => $toggle['msg'] ?? 'Toggle failed',
+                    'code' => $toggle['code'] ?? null,
+                    'type' => $toggle['type'] ?? ($toggle['code'] ?? null),
+                    'error_code' => $toggle['error_code'] ?? ($toggle['code'] ?? null),
+                    'http_code' => $toggle['http_code'] ?? null
                 );
             }
             $Output = array(
@@ -718,7 +747,7 @@ trait PanelLifecycle
             || ($status === null && !is_bool($reset['status'] ?? null));
     }
 
-    function ResetUserDataUsage($username, $name_panel)
+    function ResetUserDataUsage($username, $name_panel, ?int $expectedPanelId = null)
     {
         $panel = $this->loadPanel($name_panel, "name_panel");
         if ($panel == false) {
@@ -913,11 +942,15 @@ trait PanelLifecycle
             }
             return array('status' => true);
         } elseif ($panel['type'] == "rebecca") {
-            $reset = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaResetUsage($panel['name_panel'], $username);
+            $reset = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaResetUsage($panel['name_panel'], $username, $expectedPanelId);
             if ($reset['status'] === false) {
                 return array(
                     'status' => false,
-                    'msg' => $reset['msg']
+                    'msg' => $reset['msg'],
+                    'code' => $reset['code'] ?? null,
+                    'type' => $reset['type'] ?? ($reset['code'] ?? null),
+                    'error_code' => $reset['error_code'] ?? ($reset['code'] ?? null),
+                    'http_code' => $reset['http_code'] ?? null
                 );
             }
             return array(

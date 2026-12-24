@@ -71,7 +71,77 @@ trait PanelInspection
     }
 
 
-    function DataUser($name_panel, $username, $client_type = 'links', ?string $invoiceId = null)
+    private function rebeccaDataUserPayload(array $panel, array $userData, string $username, $inoice = false): array
+    {
+        global $domainhosts;
+        $rebeccaStatus = strtolower((string) ($userData['status'] ?? 'active'));
+        if (!in_array($rebeccaStatus, ["active", "disabled", "expired", "limited", "on_hold", "deleted"], true)) {
+            $rebeccaStatus = "active";
+        }
+        $subscriptionUrl = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaSubscriptionUrl($userData, (string) ($panel['url_panel'] ?? ''));
+        if (method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaBuildDisplayLinks')) {
+            $links = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaBuildDisplayLinks($panel['name_panel'] ?? '', $userData, $username);
+            if (empty($links) && !empty($subscriptionUrl)) {
+                $links = [$subscriptionUrl];
+            }
+        } else {
+            $links = !empty($subscriptionUrl) ? [$subscriptionUrl] : [];
+        }
+        if ($inoice !== false && is_array($inoice)) {
+            $subscriptionUrl = "https://$domainhosts/sub/" . ($inoice['subscription_token'] ?? $inoice['id_invoice']);
+        }
+        return array(
+            'status' => $rebeccaStatus,
+            'panel_user_id' => \Faoxima\Services\Subscriptions\ServiceSearch::numericId($userData['id'] ?? null),
+            'username' => $userData['username'] ?? $username,
+            'data_limit' => intval($userData['data_limit'] ?? 0),
+            'expire' => intval($userData['expire'] ?? 0),
+            'online_at' => $userData['online_at'] ?? null,
+            'used_traffic' => intval($userData['used_traffic'] ?? 0),
+            'links' => $links,
+            'links_diagnostic' => array('panel_type' => 'rebecca', 'outcome' => empty($links) ? 'empty' : 'ok'),
+            'subscription_url' => \Faoxima\Services\Delivery\ServiceDelivery::rxNormalizeSubscriptionUrl($subscriptionUrl),
+            'sub_updated_at' => null,
+            'sub_last_user_agent' => null,
+            'uuid' => null,
+            'data_limit_reset' => $userData['data_limit_reset_strategy'] ?? null,
+            'data_limit_reset_strategy' => $userData['data_limit_reset_strategy'] ?? null,
+            'ip_limit' => intval($userData['ip_limit'] ?? 0),
+            'on_hold_expire_duration' => $userData['on_hold_expire_duration'] ?? null,
+            'admin_id' => \Faoxima\Services\Subscriptions\ServiceSearch::numericId($userData['admin_id'] ?? null),
+            'service_id' => \Faoxima\Services\Subscriptions\ServiceSearch::numericId($userData['service_id'] ?? null),
+            'note' => is_string($userData['note'] ?? null) ? $userData['note'] : null,
+        );
+    }
+
+    function DataUserById($name_panel, int $panelUserId, ?string $username = null, ?int $adminId = null)
+    {
+        $panel = $this->loadPanel((string) $name_panel, 'name_panel');
+        if (!is_array($panel) || ($panel['type'] ?? '') !== 'rebecca' || $panelUserId <= 0) {
+            return ['status' => 'Unsuccessful', 'msg' => 'Rebecca panel or user ID is unavailable', 'code' => 'invalid_request', 'type' => 'invalid_request', 'error_code' => 'invalid_request'];
+        }
+        $config = ['status' => true, 'panel' => $panel, 'api_key' => (string) ($panel['api_key'] ?? '')];
+        if ($config['api_key'] === '') {
+            return ['status' => 'Unsuccessful', 'msg' => 'API key is not configured for this Rebecca panel', 'code' => 'unavailable', 'type' => 'unavailable', 'error_code' => 'unavailable'];
+        }
+        $response = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaGetUserById($config, $panelUserId, $username, $adminId);
+        if ($response['status'] === false) {
+            return [
+                'status' => 'Unsuccessful',
+                'msg' => $response['msg'] ?? 'Rebecca user lookup failed',
+                'code' => $response['code'] ?? 'unavailable',
+                'type' => $response['type'] ?? ($response['code'] ?? 'unavailable'),
+                'error_code' => $response['error_code'] ?? ($response['code'] ?? 'unavailable'),
+                'http_code' => $response['http_code'] ?? null,
+            ];
+        }
+        $userData = $response['data'];
+        $output = $this->rebeccaDataUserPayload($panel, $userData, $username ?? (string) ($userData['username'] ?? ''));
+        $output['raw'] = $userData;
+        return $output;
+    }
+
+    function DataUser($name_panel, $username, $client_type = 'links', ?string $invoiceId = null, ?int $panelUserId = null)
     {
         $Output = array();
         global $pdo, $domainhosts;
@@ -680,11 +750,14 @@ trait PanelInspection
                 $Output = array('status' => 'Unsuccessful', 'msg' => 'remnawave exception');
             }
         } elseif ($Get_Data_Panel['type'] == "rebecca") {
-            $userResponse = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaGetUser($Get_Data_Panel['name_panel'], $username);
+            $userResponse = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaGetUser($Get_Data_Panel['name_panel'], $username, $panelUserId);
             if ($userResponse['status'] === false) {
                 return array(
                     'status' => 'Unsuccessful',
-                    'msg' => $userResponse['msg'],
+                    'msg' => $userResponse['msg'] ?? 'Rebecca user lookup failed',
+                    'code' => $userResponse['code'] ?? 'unavailable',
+                    'type' => $userResponse['type'] ?? ($userResponse['code'] ?? 'unavailable'),
+                    'error_code' => $userResponse['error_code'] ?? ($userResponse['code'] ?? 'unavailable'),
                     'http_code' => $userResponse['http_code'] ?? null
                 );
             }
@@ -692,43 +765,13 @@ trait PanelInspection
             if (!is_array($userData)) {
                 return array(
                     'status' => 'Unsuccessful',
-                    'msg' => 'User not found'
+                    'msg' => 'User not found',
+                    'code' => 'incomplete_response',
+                    'type' => 'incomplete_response',
+                    'error_code' => 'incomplete_response'
                 );
             }
-            $rebeccaStatus = strtolower((string) ($userData['status'] ?? 'active'));
-            if (!in_array($rebeccaStatus, ["active", "disabled", "expired", "limited", "on_hold", "deleted"], true)) {
-                $rebeccaStatus = "active";
-            }
-            $subscriptionUrl = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaSubscriptionUrl($userData, (string) ($Get_Data_Panel['url_panel'] ?? ''));
-            if (method_exists(\Faoxima\Services\Panels\Drivers\Rebecca::class, 'rebeccaBuildDisplayLinks')) {
-                $links = \Faoxima\Services\Panels\Drivers\Rebecca::rebeccaBuildDisplayLinks($Get_Data_Panel['name_panel'], $userData, $username);
-                if (empty($links) && !empty($subscriptionUrl)) {
-                    $links = [$subscriptionUrl];
-                }
-            } else {
-                $links = !empty($subscriptionUrl) ? [$subscriptionUrl] : [];
-            }
-            if ($inoice != false) {
-                $subscriptionUrl = "https://$domainhosts/sub/" . ($inoice['subscription_token'] ?? $inoice['id_invoice']);
-            }
-            $Output = array(
-                'status' => $rebeccaStatus,
-                'panel_user_id' => \Faoxima\Services\Subscriptions\ServiceSearch::numericId($userData['id'] ?? null),
-                'username' => $userData['username'] ?? $username,
-                'data_limit' => intval($userData['data_limit'] ?? 0),
-                'expire' => intval($userData['expire'] ?? 0),
-                'online_at' => $userData['online_at'] ?? null,
-                'used_traffic' => intval($userData['used_traffic'] ?? 0),
-                'links' => $links,
-                'links_diagnostic' => array('panel_type' => 'rebecca', 'outcome' => empty($links) ? 'empty' : 'ok'),
-                'subscription_url' => \Faoxima\Services\Delivery\ServiceDelivery::rxNormalizeSubscriptionUrl($subscriptionUrl),
-                'sub_updated_at' => null,
-                'sub_last_user_agent' => null,
-                'uuid' => null,
-                'data_limit_reset' => $userData['data_limit_reset_strategy'] ?? null,
-                'ip_limit' => intval($userData['ip_limit'] ?? 0),
-                'on_hold_expire_duration' => $userData['on_hold_expire_duration'] ?? null,
-            );
+            $Output = $this->rebeccaDataUserPayload($Get_Data_Panel, $userData, $username, $inoice);
         } elseif ($Get_Data_Panel['type'] == "jovadpanel") {
             $Output = \Faoxima\Services\Panels\Drivers\JovadPanel::jovadpanelDataUser($Get_Data_Panel, $username);
         } else {

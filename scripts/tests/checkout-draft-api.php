@@ -415,7 +415,8 @@ try {
     verifyDraftApi($beforeById[$valid['invoiceId']]['status'] === 'ready_for_delivery',
         'The export shows the current delivery state');
     $statePath = $fixture . '/marzban.json';
-    $emptyPanel = ['accounts' => [], 'creates' => 0, 'readUnavailable' => false];
+    $emptyPanel = ['accounts' => [], 'creates' => 0, 'readUnavailable' => false,
+        'contract' => getenv('YASB_TEST_REBECCA_BY_ID') ? 'by-id' : 'legacy'];
     file_put_contents($statePath, json_encode(['alpha' => $emptyPanel, 'beta' => $emptyPanel], JSON_THROW_ON_ERROR));
     $provider = proc_open([PHP_BINARY, '-S', '127.0.0.1:0', __DIR__ . '/fixtures/' . ($rebecca ? 'checkout-rebecca.php' : 'checkout-marzban.php')],
         [2 => ['file', $fixture . '/marzban.log', 'a']], $pipes, null,

@@ -6,6 +6,201 @@ use Faoxima\Core\Http\CurlRequest;
 
 final class Rebecca
 {
+    public const ERR_INCOMPLETE_RESPONSE = 'incomplete_response';
+    public const ERR_INCOMPATIBLE_VERSION = 'incompatible_version';
+    public const ERR_CAPABILITY_MISSING = 'capability_missing';
+    public const ERR_INSUFFICIENT_ROLE = 'insufficient_role';
+    public const ERR_NOT_FOUND = 'not_found';
+    public const ERR_CONFLICT = 'conflict';
+    public const ERR_IDENTITY_MISMATCH = 'identity_mismatch';
+    public const ERR_RECONCILIATION_REQUIRED = 'reconciliation_required';
+    public const ERR_UNAVAILABLE = 'unavailable';
+    public const ERR_INVALID_REQUEST = 'invalid_request';
+    public const CONTRACT_LEGACY = 'legacy';
+    public const CONTRACT_BY_ID = 'by_id';
+
+    public static function rebeccaError(string $code, string $message, ?int $httpCode = null, array $extra = []): array
+    {
+        $result = array_merge($extra, [
+            'status' => false,
+            'msg' => $message,
+            'code' => $code,
+            'type' => $code,
+            'error_code' => $code,
+            'http_code' => $httpCode,
+        ]);
+        return $result;
+    }
+
+    private static function rebeccaSuccess(mixed $data, array $extra = []): array
+    {
+        return array_merge(['status' => true, 'data' => $data], $extra);
+    }
+
+    private static function rebeccaConfig($namePanelOrConfig): array
+    {
+        if (!is_array($namePanelOrConfig)) {
+            return self::getRebeccaPanelConfig($namePanelOrConfig);
+        }
+        $config = $namePanelOrConfig;
+        if (!array_key_exists('status', $config)) {
+            $config['status'] = is_array($config['panel'] ?? null);
+        }
+        if (!isset($config['api_key']) && is_array($config['panel'] ?? null)) {
+            $config['api_key'] = (string) ($config['panel']['api_key'] ?? '');
+        }
+        return $config;
+    }
+
+    private static function rebeccaVersionMarkerNew(string $value): bool
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return false;
+        }
+        return (bool) preg_match('/\A(?:2|v2|new|byid|by[-_]?id|id)\z/i', $value)
+            || (bool) preg_match('/9a12b9|f23b634|feature\/user-id|by[-_]?id|rename/i', $value);
+    }
+
+    private static function rebeccaSystemContract(array $data): array
+    {
+        $capabilities = [];
+        $explicit = null;
+        $walk = static function ($value, string $key = '') use (&$walk, &$capabilities, &$explicit): void {
+            if (is_string($value)) {
+                $clean = trim($value);
+                if ($clean === '') {
+                    return;
+                }
+                $lowerKey = strtolower($key);
+                $lowerValue = strtolower($clean);
+                if (in_array($lowerKey, ['contract', 'api_contract', 'user_api_contract'], true)) {
+                    if (self::rebeccaVersionMarkerNew($clean) || in_array($lowerValue, ['username', 'legacy', 'old'], true)) {
+                        $explicit = self::rebeccaVersionMarkerNew($clean) ? self::CONTRACT_BY_ID : self::CONTRACT_LEGACY;
+                    } else {
+                        $explicit = 'incompatible';
+                    }
+                    return;
+                }
+                if (in_array($lowerKey, ['api_version', 'api_major'], true)) {
+                    if (preg_match('/\A[0-9]+\z/', $clean)) {
+                        $major = (int) $clean;
+                        if ($major >= 3) {
+                            $explicit = 'incompatible';
+                        } elseif ($major === 2 && $explicit === null) {
+                            $explicit = self::CONTRACT_BY_ID;
+                        }
+                    } elseif (preg_match('/\A(?:v?3|v?4|v[0-9]{2,})\b/i', $clean)) {
+                        $explicit = 'incompatible';
+                    }
+                    return;
+                }
+                if (in_array($lowerKey, ['version', 'build', 'commit', 'branch'], true)) {
+                    if (preg_match('/9a12b9|f23b634|feature\/user-id|by[-_]?id|rename/i', $clean)) {
+                        $explicit = self::CONTRACT_BY_ID;
+                    } elseif (preg_match('/d367873|\b(?:legacy|master|old)\b/i', $clean)) {
+                        $explicit = self::CONTRACT_LEGACY;
+                    }
+                    return;
+                }
+                if (str_contains($lowerValue, 'by-id') || str_contains($lowerValue, 'by_id')
+                    || str_contains($lowerValue, 'users.rename') || str_contains($lowerValue, 'user.rename')
+                    || str_contains($lowerValue, 'rename_username') || str_contains($lowerValue, 'rename-username')
+                    || in_array($lowerValue, ['users.by_id', 'users.by-id', 'by-id', 'by_id', 'user_by_id'], true)) {
+                    $capabilities[] = $lowerValue;
+                }
+                return;
+            }
+            if (is_bool($value)) {
+                $lowerKey = strtolower($key);
+                if (in_array($lowerKey, ['by_id', 'by-id', 'byid', 'supports_by_id', 'user_by_id', 'id_routes'], true)) {
+                    $explicit = $value ? self::CONTRACT_BY_ID : self::CONTRACT_LEGACY;
+                }
+                return;
+            }
+            if (is_array($value)) {
+                foreach ($value as $childKey => $childValue) {
+                    $walk($childValue, is_string($childKey) ? $childKey : '');
+                }
+            }
+        };
+        $walk($data);
+        if ($explicit === 'incompatible') {
+            return ['status' => false] + self::rebeccaError(self::ERR_INCOMPATIBLE_VERSION, 'Unsupported Rebecca API version');
+        }
+        if ($explicit === self::CONTRACT_BY_ID || $capabilities !== []) {
+            return ['status' => true, 'contract' => self::CONTRACT_BY_ID, 'source' => 'system'];
+        }
+        if ($explicit === self::CONTRACT_LEGACY) {
+            return ['status' => true, 'contract' => self::CONTRACT_LEGACY, 'source' => 'system'];
+        }
+        return ['status' => true, 'contract' => null, 'source' => 'system'];
+    }
+
+    /** Resolve the user API contract from /api/system and version_panel, never from a 404/405 user guess. */
+    public static function rebeccaDetectContract(array $panelConfig, bool $refresh = false): array
+    {
+        $panel = is_array($panelConfig['panel'] ?? null) ? $panelConfig['panel'] : [];
+        $baseUrl = self::rebeccaGetBaseUrl($panel['url_panel'] ?? null);
+        $apiKey = (string) ($panelConfig['api_key'] ?? ($panel['api_key'] ?? ''));
+        $versionPanel = trim((string) ($panel['version_panel'] ?? ''));
+        if ($baseUrl === '' || $apiKey === '') {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, 'Rebecca panel is not configured');
+        }
+        if (self::rebeccaVersionMarkerNew($versionPanel)) {
+            return ['status' => true, 'contract' => self::CONTRACT_BY_ID, 'source' => 'version_panel', 'version' => $versionPanel];
+        }
+        $response = self::rebeccaApiRequest($panelConfig, 'GET', '/api/system', null, true, true, 5, (bool) ($panelConfig['verify_tls'] ?? false));
+        $status = (int) ($response['status'] ?? 0);
+        if (!empty($response['error']) && $status === 0) {
+            $failure = self::rebeccaError(self::ERR_UNAVAILABLE, 'Rebecca system API is unavailable', null, ['curl_error' => (string) $response['error']]);
+            return $failure;
+        }
+        if ($status === 401 || $status === 403) {
+            return self::rebeccaError(self::ERR_INSUFFICIENT_ROLE, 'Rebecca API credentials were rejected', $status);
+        }
+        if ($status >= 200 && $status < 300) {
+            $decoded = self::rebeccaDecodeResponse($response, true);
+            if ($decoded['status'] === false) {
+                return $decoded;
+            }
+            $system = $decoded['data'];
+            if (!is_array($system) || $system === []) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Empty Rebecca system response', $status);
+            }
+            $detected = self::rebeccaSystemContract($system);
+            if (($detected['status'] ?? true) === false) {
+                return $detected;
+            }
+            if (($detected['contract'] ?? null) !== null) {
+                return [
+                    'status' => true,
+                    'contract' => $detected['contract'],
+                    'source' => $detected['source'] . ':' . (string) ($system['version'] ?? $system['api_version'] ?? 'unknown'),
+                    'version' => $system['version'] ?? $system['api_version'] ?? null,
+                ];
+            }
+        } elseif ($status !== 404 && $status !== 405) {
+            if ($status >= 500) {
+                return self::rebeccaError(self::ERR_UNAVAILABLE, 'Rebecca system API is unavailable', $status);
+            }
+        }
+        $contract = self::rebeccaVersionMarkerNew($versionPanel) ? self::CONTRACT_BY_ID : self::CONTRACT_LEGACY;
+        return ['status' => true, 'contract' => $contract, 'source' => $versionPanel === '' ? 'default' : 'version_panel', 'version' => $versionPanel ?: null];
+    }
+
+    private static function rebeccaResolveContract(array $panelConfig, bool $refresh = false): array
+    {
+        $result = self::rebeccaDetectContract($panelConfig, $refresh);
+        if (($result['status'] ?? false) === false) {
+            return $result;
+        }
+        if (!in_array($result['contract'] ?? '', [self::CONTRACT_LEGACY, self::CONTRACT_BY_ID], true)) {
+            return self::rebeccaError(self::ERR_INCOMPATIBLE_VERSION, 'Unsupported Rebecca API contract');
+        }
+        return $result;
+    }
+
     public static function rebeccaGetBaseUrl($panelUrl = null)
 {
     return rtrim((string) $panelUrl, '/');
@@ -95,18 +290,19 @@ final class Rebecca
 
     public static function rebeccaDecodeResponse(array $response, bool $strictJson = false)
 {
-    if (!empty($response['error'])) {
-        return [
-            'status' => false,
-            'msg' => $response['error']
-        ];
+    $statusCode = isset($response['status']) ? (int) $response['status'] : 0;
+    if (!empty($response['error']) && $statusCode === 0) {
+        return self::rebeccaError(self::ERR_UNAVAILABLE, (string) $response['error'], null, [
+            'curl_errno' => $response['errno'] ?? null,
+            'uncertain' => !empty($response['uncertain']),
+        ]);
     }
 
-    $statusCode = $response['status'] ?? null;
     $decodedBody = [];
     $jsonError = null;
-    if (!empty($response['body'])) {
-        $decoded = json_decode($response['body'], true);
+    $body = isset($response['body']) && is_string($response['body']) ? $response['body'] : '';
+    if (trim($body) !== '') {
+        $decoded = json_decode($body, true);
         if (json_last_error() === JSON_ERROR_NONE) {
             $decodedBody = $decoded;
         } else {
@@ -114,36 +310,58 @@ final class Rebecca
         }
     }
 
-    if ($statusCode !== null && $statusCode >= 400) {
+    if ($statusCode >= 400) {
+        $detail = null;
         $message = '';
         if (is_array($decodedBody) && isset($decodedBody['message'])) {
             $message = $decodedBody['message'];
         } elseif (is_array($decodedBody) && isset($decodedBody['detail'])) {
             $detail = $decodedBody['detail'];
-            $message = is_array($detail) ? json_encode($detail, JSON_UNESCAPED_UNICODE) : $detail;
+            $message = is_array($detail) ? json_encode($detail, JSON_UNESCAPED_UNICODE) : (string) $detail;
+        } elseif (!empty($response['error'])) {
+            $message = (string) $response['error'];
         } else {
-            $message = $statusCode;
+            $message = 'HTTP ' . $statusCode;
         }
-        return [
-            'status' => false,
-            'msg' => $message,
-            'http_code' => (int) $statusCode
-        ];
+        $code = match ($statusCode) {
+            401, 403 => self::ERR_INSUFFICIENT_ROLE,
+            404 => self::ERR_NOT_FOUND,
+            405 => self::ERR_CAPABILITY_MISSING,
+            409 => self::ERR_CONFLICT,
+            default => $statusCode >= 500 ? self::ERR_UNAVAILABLE : self::ERR_INVALID_REQUEST,
+        };
+        return self::rebeccaError($code, (string) $message, $statusCode, [
+            'detail' => $detail,
+            'uncertain' => !empty($response['uncertain']),
+        ]);
     }
 
-    if ($strictJson && ($jsonError !== null || empty($response['body']) || !is_array($decodedBody))) {
-        return [
-            'status' => false,
-            'msg' => $jsonError !== null ? 'Invalid JSON from panel: ' . $jsonError : 'Empty or non-object response from panel',
-            'http_code' => $statusCode !== null ? (int) $statusCode : null,
-            'invalid_response' => true
-        ];
+    if ($statusCode === 0) {
+        return self::rebeccaError(self::ERR_UNAVAILABLE, !empty($response['error']) ? (string) $response['error'] : 'Rebecca did not respond', null, [
+            'uncertain' => !empty($response['uncertain']),
+        ]);
+    }
+
+    if ($strictJson && (trim($body) === '' || $jsonError !== null || !is_array($decodedBody))) {
+        return self::rebeccaError(
+            self::ERR_INCOMPLETE_RESPONSE,
+            $jsonError !== null ? 'Invalid JSON from panel: ' . $jsonError : 'Empty or non-object response from panel',
+            $statusCode,
+            ['invalid_response' => true]
+        );
+    }
+    if (trim($body) !== '' && $jsonError !== null) {
+        return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Invalid JSON from panel: ' . $jsonError, $statusCode, ['invalid_response' => true]);
+    }
+    if (trim($body) !== '' && !is_array($decodedBody)) {
+        return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Non-object response from panel', $statusCode, ['invalid_response' => true]);
     }
 
     return [
         'status' => true,
         'data' => $decodedBody,
-        'raw' => $response
+        'raw' => $response,
+        'http_code' => $statusCode
     ];
 }
 
@@ -346,14 +564,23 @@ final class Rebecca
     return $timestamp;
 }
 
+    public static function rebeccaResolveUserId($namePanelOrConfig, string $username, ?int $adminId = null): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        return self::rebeccaFindUserId($config, $username, $adminId);
+    }
+
     public static function rebeccaCreateUser($namePanel, string $username, int $dataLimitBytes, int $expireTs, $serviceValue, $note = '', int $ipLimit = 0, ?int $onHoldExpireDurationSeconds = null, bool $strictJson = false)
 {
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    $config = self::rebeccaConfig($namePanel);
+    if (($config['status'] ?? false) === false) {
+        return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
     }
-    $serviceResult = self::rebeccaResolveServiceId($namePanel, $serviceValue);
-    if ($serviceResult['status'] === false) {
+    $serviceResult = self::rebeccaResolveServiceId($config, $serviceValue);
+    if (($serviceResult['status'] ?? false) === false) {
         return $serviceResult;
     }
     $payload = [
@@ -362,15 +589,24 @@ final class Rebecca
         "service_id" => $serviceResult['service_id'],
         "note" => (string) $note,
         "ip_limit" => max(0, $ipLimit),
+        "data_limit_reset_strategy" => "no_reset",
     ];
     if ($onHoldExpireDurationSeconds !== null && $onHoldExpireDurationSeconds > 0) {
         $payload["status"] = "on_hold";
         $payload["on_hold_expire_duration"] = $onHoldExpireDurationSeconds;
     } else {
+        $payload["status"] = "active";
         $payload["expire"] = self::rebeccaNormalizeExpire($expireTs);
     }
-    $response = self::rebeccaApiRequest($config, 'POST', '/api/v2/users', $payload);
-    return self::rebeccaDecodeResponse($response, $strictJson);
+    $result = self::rebeccaRequest($config, 'POST', '/api/v2/users', $payload, $strictJson, 8);
+    if ($result['status'] === false) {
+        return $result;
+    }
+    $data = $result['data'];
+    if (!is_array($data) || !is_string($data['username'] ?? null) || trim($data['username']) === '') {
+        return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca create response', $result['http_code'] ?? null);
+    }
+    return $result;
 }
 
     public static function rebeccaSubscriptionUrl(array $user, string $baseUrl): string
@@ -396,16 +632,205 @@ final class Rebecca
         return '';
     }
 
-    public static function rebeccaGetUser($namePanel, string $username)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    private static function rebeccaRequest(array $config, string $method, string $path, ?array $payload = null, bool $strictJson = false, ?int $timeout = 8): array
+    {
+        $response = self::rebeccaApiRequest($config, $method, $path, $payload, true, true, $timeout, (bool) ($config['verify_tls'] ?? false));
+        return self::rebeccaDecodeResponse($response, $strictJson);
     }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'GET', "/api/user/{$encodedUsername}");
-    return self::rebeccaDecodeResponse($response, true);
-}
+
+    private static function rebeccaUserNotFoundDetail(array $result): bool
+    {
+        $detail = $result['detail'] ?? ($result['msg'] ?? '');
+        if (is_array($detail)) {
+            $detail = json_encode($detail, JSON_UNESCAPED_UNICODE);
+        }
+        return is_string($detail) && (bool) preg_match('/user.{0,24}not\s*found|not\s*found.{0,24}user|کاربر.{0,20}(?:یافت نشد|وجود ندارد)/iu', $detail);
+    }
+
+    private static function rebeccaMapRouteFailure(array $result): array
+    {
+        $http = (int) ($result['http_code'] ?? 0);
+        if ($http === 405) {
+            return self::rebeccaError(self::ERR_CAPABILITY_MISSING, (string) ($result['msg'] ?? 'Rebecca capability is not available'), 405);
+        }
+        if ($http === 404 && !self::rebeccaUserNotFoundDetail($result)) {
+            return self::rebeccaError(self::ERR_CAPABILITY_MISSING, 'Rebecca route or capability is not available', 404);
+        }
+        return $result;
+    }
+
+    private static function rebeccaNum($value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_string($value) && preg_match('/\A[0-9]+\z/D', $value)) {
+            return (int) $value;
+        }
+        return null;
+    }
+
+    private static function rebeccaValidateUser(array $data, bool $requireId = false, ?int $expectedId = null, ?string $expectedUsername = null, ?int $adminId = null): ?array
+    {
+        $required = ['username', 'status', 'data_limit', 'used_traffic', 'expire'];
+        if ($requireId) {
+            $required = array_merge($required, ['id', 'admin_id', 'service_id', 'note']);
+        }
+        foreach ($required as $key) {
+            if (!array_key_exists($key, $data)) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: missing ' . $key);
+            }
+        }
+        if (!is_string($data['username'] ?? null) || trim($data['username']) === ''
+            || !is_string($data['status'] ?? null) || trim($data['status']) === '') {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: invalid username or status');
+        }
+        foreach (['data_limit', 'used_traffic'] as $key) {
+            if (self::rebeccaNum($data[$key] ?? null) === null || (int) self::rebeccaNum($data[$key]) < 0) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: invalid ' . $key);
+            }
+        }
+        if ($data['expire'] !== null && self::rebeccaNum($data['expire']) === null) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: invalid expire');
+        }
+        foreach (['admin_id', 'service_id'] as $key) {
+            if (array_key_exists($key, $data) && self::rebeccaNum($data[$key]) === null) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: invalid ' . $key);
+            }
+        }
+        if (array_key_exists('note', $data) && !is_string($data['note'])) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: invalid note');
+        }
+        $id = self::rebeccaNum($data['id'] ?? null);
+        if ($requireId && ($id === null || $id <= 0)) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response: missing numeric id');
+        }
+        if ($expectedId !== null && $id !== null && $id !== $expectedId) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca user ID does not match the expected identity');
+        }
+        if ($expectedUsername !== null && $data['username'] !== $expectedUsername) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca username does not match the expected identity');
+        }
+        if ($adminId !== null && array_key_exists('admin_id', $data) && self::rebeccaNum($data['admin_id']) !== $adminId) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca user owner does not match the expected admin');
+        }
+        return null;
+    }
+
+    private static function rebeccaFindUserId(array $config, string $username, ?int $adminId = null): array
+    {
+        $result = self::rebeccaRequest($config, 'GET', '/api/users?username=' . rawurlencode($username) . '&limit=2&links=false', null, true, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $users = $result['data']['users'] ?? null;
+        if (!is_array($users)) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user list response');
+        }
+        $matches = [];
+        foreach ($users as $user) {
+            if (!is_array($user) || ($user['username'] ?? null) !== $username) {
+                continue;
+            }
+            $id = self::rebeccaNum($user['id'] ?? null);
+            if ($id === null || $id <= 0) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Rebecca user list response is missing the numeric id');
+            }
+            if ($adminId !== null && self::rebeccaNum($user['admin_id'] ?? null) !== $adminId) {
+                continue;
+            }
+            $matches[] = $id;
+        }
+        $matches = array_values(array_unique($matches));
+        if ($matches === []) {
+            return self::rebeccaError(self::ERR_NOT_FOUND, 'User not found');
+        }
+        if (count($matches) !== 1) {
+            return self::rebeccaError(self::ERR_CONFLICT, 'Multiple Rebecca accounts match this username');
+        }
+        return self::rebeccaSuccess($matches[0], ['user_id' => $matches[0]]);
+    }
+
+    public static function rebeccaGetUserById($namePanelOrConfig, int $id, ?string $expectedUsername = null, ?int $adminId = null, ?array $contract = null): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        if ($id <= 0) {
+            return self::rebeccaError(self::ERR_INVALID_REQUEST, 'Invalid Rebecca user ID');
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        if (($contract['contract'] ?? '') !== self::CONTRACT_BY_ID) {
+            return self::rebeccaError(self::ERR_INCOMPATIBLE_VERSION, 'This Rebecca version does not expose by-id user routes');
+        }
+        $result = self::rebeccaRequest($config, 'GET', '/api/users/by-id/' . $id, null, true, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (!is_array($data)) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response');
+        }
+        $invalid = self::rebeccaValidateUser($data, true, $id, $expectedUsername, $adminId);
+        if ($invalid !== null) {
+            return $invalid;
+        }
+        return ['status' => true, 'data' => $data, 'contract' => self::CONTRACT_BY_ID, 'version' => $contract['version'] ?? null];
+    }
+
+    public static function rebeccaGetUser($namePanelOrConfig, string $username, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        if (($contract['contract'] ?? '') === self::CONTRACT_BY_ID) {
+            $id = $expectedId;
+            if ($id === null) {
+                $found = self::rebeccaFindUserId($config, $username, $adminId);
+                if ($found['status'] === false) {
+                    return $found;
+                }
+                $id = (int) $found['data'];
+            }
+            $result = self::rebeccaGetUserById($config, $id, $username, $adminId, $contract);
+            if ($result['status'] === false) {
+                return $result;
+            }
+            return $result;
+        }
+        $encodedUsername = rawurlencode($username);
+        $result = self::rebeccaRequest($config, 'GET', "/api/user/{$encodedUsername}", null, true, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (!is_array($data)) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca user response');
+        }
+        $invalid = self::rebeccaValidateUser($data, false, $expectedId, $username, $adminId);
+        if ($invalid !== null) {
+            return $invalid;
+        }
+        if ($expectedId !== null && self::rebeccaNum($data['id'] ?? null) === null) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            if ((int) $found['data'] !== $expectedId) {
+                return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca user ID does not match the expected identity');
+            }
+        }
+        return ['status' => true, 'data' => $data, 'contract' => self::CONTRACT_LEGACY, 'version' => $contract['version'] ?? null];
+    }
 
     public static function rebeccaListUsers(string $namePanel, array $usernames = [], ?string $search = null, bool $links = false): iterable
     {
@@ -457,69 +882,409 @@ final class Rebecca
     return ['status' => true, 'users' => $users];
 }
 
-    public static function rebeccaUpdateUser($namePanel, string $username, array $payload)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    public static function rebeccaGetAdmin($namePanelOrConfig): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $result = self::rebeccaRequest($config, 'GET', '/api/admin', null, true, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (!is_array($data) || self::rebeccaNum($data['id'] ?? null) === null
+            || !is_string($data['role'] ?? null) || trim($data['role']) === ''
+            || !is_string($data['status'] ?? null) || trim($data['status']) === '') {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca admin response');
+        }
+        return ['status' => true, 'data' => $data];
     }
-    if (isset($payload['expire'])) {
-        $payload['expire'] = self::rebeccaNormalizeExpire($payload['expire']);
-    }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'PUT', "/api/v2/users/{$encodedUsername}", $payload);
-    return self::rebeccaDecodeResponse($response);
-}
 
-    public static function rebeccaRemoveUser($namePanel, string $username)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    public static function rebeccaVerifyReseller($namePanelOrConfig, int $expectedAdminId): array
+    {
+        if ($expectedAdminId <= 0) {
+            return self::rebeccaError(self::ERR_INVALID_REQUEST, 'Invalid Rebecca reseller ID');
+        }
+        $admin = self::rebeccaGetAdmin($namePanelOrConfig);
+        if ($admin['status'] === false) {
+            return $admin;
+        }
+        $data = $admin['data'];
+        $actualId = self::rebeccaNum($data['id'] ?? null);
+        if ($actualId !== $expectedAdminId) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'The Rebecca key does not identify the registered seller account');
+        }
+        if (strtolower($data['role']) !== 'reseller' || strtolower($data['status']) !== 'active') {
+            return self::rebeccaError(self::ERR_INSUFFICIENT_ROLE, 'The Rebecca key does not have the required active reseller role');
+        }
+        return ['status' => true, 'data' => $data];
     }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'DELETE', "/api/user/{$encodedUsername}");
-    return self::rebeccaDecodeResponse($response);
-}
 
-    public static function rebeccaGetUserUsage($namePanel, string $username)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    private static function rebeccaGuardFields(): array
+    {
+        return ['id', 'admin_id', 'service_id', 'note', 'used_traffic', 'expire', 'data_limit', 'status'];
     }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'GET', "/api/user/{$encodedUsername}/usage");
-    return self::rebeccaDecodeResponse($response);
-}
 
-    public static function rebeccaResetUsage($namePanel, string $username)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    private static function rebeccaGuardsEqual(array $before, array $after): bool
+    {
+        foreach (self::rebeccaGuardFields() as $key) {
+            $a = $before[$key] ?? null;
+            $b = $after[$key] ?? null;
+            $aNum = self::rebeccaNum($a);
+            $bNum = self::rebeccaNum($b);
+            if ($aNum !== null || $bNum !== null) {
+                if ($aNum === null || $bNum === null || $aNum !== $bNum) {
+                    return false;
+                }
+                continue;
+            }
+            if ($a !== $b) {
+                return false;
+            }
+        }
+        return true;
     }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'POST', "/api/user/{$encodedUsername}/reset");
-    return self::rebeccaDecodeResponse($response);
-}
 
-    public static function rebeccaRevokeSub($namePanel, string $username)
-{
-    $config = self::getRebeccaPanelConfig($namePanel);
-    if ($config['status'] === false) {
-        return $config;
+    private static function rebeccaValidateUsername(string $name): bool
+    {
+        return strlen($name) >= 3 && strlen($name) <= 32 && (bool) preg_match('/\A[A-Za-z0-9._@-]+\z/D', $name);
     }
-    $encodedUsername = urlencode($username);
-    $response = self::rebeccaApiRequest($config, 'POST', "/api/user/{$encodedUsername}/revoke_sub");
-    return self::rebeccaDecodeResponse($response);
-}
 
-    public static function rebeccaChangeStatus($namePanel, string $username, bool $enable)
-{
-    $status = $enable ? 'active' : 'disabled';
-    return self::rebeccaUpdateUser($namePanel, $username, ['status' => $status]);
-}
+    /** Verify a caller-provided id still belongs to the expected username/owner before a mutation. */
+    private static function rebeccaTargetGuard(array $config, array $contract, bool $byId, int $id, string $username, ?int $adminId): ?array
+    {
+        $read = $byId
+            ? self::rebeccaGetUserById($config, $id, $username, $adminId, $contract)
+            : self::rebeccaGetUser($config, $username, $id, $adminId, $contract);
+        return $read['status'] === false ? $read : null;
+    }
+
+    public static function rebeccaRenameUser($namePanelOrConfig, string $currentUsername, string $newUsername,
+        ?int $expectedId = null, ?int $adminId = null, ?array $baseline = null, ?array $contract = null): array
+    {
+        if (!self::rebeccaValidateUsername($newUsername)) {
+            return self::rebeccaError(self::ERR_INVALID_REQUEST, 'Rebecca username must be 3-32 characters using letters, digits, dot, underscore, at or hyphen');
+        }
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        if (($contract['contract'] ?? '') !== self::CONTRACT_BY_ID) {
+            return self::rebeccaError(self::ERR_INCOMPATIBLE_VERSION, 'Rename requires Rebecca by-id user routes');
+        }
+        $id = $expectedId;
+        if ($id === null || $id <= 0) {
+            $found = self::rebeccaFindUserId($config, $currentUsername, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            $id = (int) $found['data'];
+        }
+        if ($baseline === null) {
+            $beforeResult = self::rebeccaGetUserById($config, $id, null, $adminId, $contract);
+            if ($beforeResult['status'] === false) {
+                return $beforeResult;
+            }
+            $before = $beforeResult['data'];
+        } else {
+            $before = $baseline;
+            $invalid = self::rebeccaValidateUser($before, true, $id, null, $adminId);
+            if ($invalid !== null) {
+                return $invalid;
+            }
+        }
+        $remoteName = (string) ($before['username'] ?? '');
+        $ownerAdmin = $adminId ?? self::rebeccaNum($before['admin_id'] ?? null);
+        if ($remoteName === $newUsername && $currentUsername !== '' && $remoteName !== $currentUsername) {
+            $invalid = self::rebeccaValidateUser($before, true, $id, $newUsername, $ownerAdmin);
+            return $invalid ?? ['status' => true, 'data' => $before, 'before' => $before, 'code' => 'already_renamed',
+                'renamed' => false, 'already' => true, 'applied' => true, 'readback_verified' => true, 'contract' => self::CONTRACT_BY_ID];
+        }
+        $invalid = self::rebeccaValidateUser($before, true, $id, $currentUsername, $ownerAdmin);
+        if ($invalid !== null) {
+            return $invalid;
+        }
+        if ($currentUsername === $newUsername) {
+            return ['status' => true, 'data' => $before, 'before' => $before, 'code' => 'unchanged',
+                'renamed' => false, 'applied' => false, 'readback_verified' => true, 'contract' => self::CONTRACT_BY_ID];
+        }
+
+        $path = '/api/users/by-id/' . $id;
+        $raw = self::rebeccaApiRequest($config, 'PATCH', $path, ['username' => $newUsername], true, true, 8, (bool) ($config['verify_tls'] ?? false));
+        $http = (int) ($raw['status'] ?? 0);
+        $transportFailure = $http === 0 || $http >= 500 || (!empty($raw['error']) && $http >= 500);
+        $patchFailure = null;
+        if (!$transportFailure && $http >= 400) {
+            $decoded = self::rebeccaDecodeResponse($raw, false);
+            $decoded = self::rebeccaMapRouteFailure($decoded);
+            return $decoded;
+        }
+        if (!$transportFailure) {
+            $decoded = self::rebeccaDecodeResponse($raw, true);
+            if ($decoded['status'] === false) {
+                $patchFailure = $decoded;
+            } else {
+                $body = $decoded['data'];
+                if (!is_array($body) || self::rebeccaNum($body['id'] ?? null) !== $id
+                    || !is_string($body['username'] ?? null) || !in_array($body['username'], [$currentUsername, $newUsername], true)) {
+                    $patchFailure = self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Incomplete Rebecca rename response', $http);
+                }
+            }
+        }
+
+        // Independent read-back by the same immutable provider ID, even when the mutation reply was lost or malformed.
+        $readback = self::rebeccaGetUserById($config, $id, null, $ownerAdmin, $contract);
+        if ($readback['status'] === false) {
+            return self::rebeccaError(self::ERR_RECONCILIATION_REQUIRED, 'Rename outcome requires reconciliation: independent read-back failed', $readback['http_code'] ?? null, [
+                'applied' => null, 'before' => $before, 'patch_code' => $patchFailure['code'] ?? ($transportFailure ? self::ERR_UNAVAILABLE : null),
+            ]);
+        }
+        $after = $readback['data'];
+        $guardsEqual = self::rebeccaGuardsEqual($before, $after);
+        $remoteAfter = (string) ($after['username'] ?? '');
+        if (!$guardsEqual) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca identity, usage, expiry or ownership changed during rename', null, [
+                'applied' => $remoteAfter === $newUsername, 'data' => $after, 'before' => $before,
+            ]);
+        }
+        if ($remoteAfter === $newUsername) {
+            if ($patchFailure !== null) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, (string) ($patchFailure['msg'] ?? 'Incomplete Rebecca rename response'), $http, [
+                    'applied' => true, 'renamed' => true, 'readback_verified' => true, 'response_incomplete' => true,
+                    'data' => $after, 'before' => $before, 'contract' => self::CONTRACT_BY_ID,
+                ]);
+            }
+            if ($transportFailure) {
+                return ['status' => true, 'data' => $after, 'before' => $before, 'code' => 'renamed',
+                    'renamed' => true, 'applied' => true, 'readback_verified' => true, 'response_lost' => true, 'contract' => self::CONTRACT_BY_ID];
+            }
+            return ['status' => true, 'data' => $after, 'before' => $before, 'code' => 'renamed',
+                'renamed' => true, 'applied' => true, 'readback_verified' => true, 'contract' => self::CONTRACT_BY_ID];
+        }
+        if ($remoteAfter === $currentUsername) {
+            if ($patchFailure !== null) {
+                return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, (string) ($patchFailure['msg'] ?? 'Incomplete Rebecca rename response'), $http, [
+                    'applied' => false, 'renamed' => false, 'readback_verified' => true, 'data' => $after, 'before' => $before,
+                ]);
+            }
+            if ($transportFailure) {
+                return self::rebeccaError(self::ERR_UNAVAILABLE, 'Rebecca rename reply was lost before the account changed', null, [
+                    'applied' => false, 'renamed' => false, 'readback_verified' => true, 'data' => $after, 'before' => $before,
+                ]);
+            }
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca reported a rename but the independent read-back kept the old name', $http, [
+                'applied' => false, 'renamed' => false, 'readback_verified' => true, 'data' => $after, 'before' => $before,
+            ]);
+        }
+        return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Unexpected username after Rebecca rename', null, [
+            'applied' => false, 'renamed' => false, 'readback_verified' => true, 'data' => $after, 'before' => $before,
+        ]);
+    }
+
+    public static function rebeccaUpdateUser($namePanelOrConfig, string $username, array $payload,
+        ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        if ($payload === []) {
+            return self::rebeccaError(self::ERR_INVALID_REQUEST, 'Empty Rebecca update payload');
+        }
+        if (array_key_exists('username', $payload)) {
+            if (array_keys($payload) !== ['username'] || !is_string($payload['username'])) {
+                return self::rebeccaError(self::ERR_INVALID_REQUEST, 'Rebecca rename payload must contain only username');
+            }
+            return self::rebeccaRenameUser($namePanelOrConfig, $username, $payload['username'], $expectedId, $adminId, null, $contract);
+        }
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        if (isset($payload['expire'])) {
+            $payload['expire'] = self::rebeccaNormalizeExpire($payload['expire']);
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        $byId = ($contract['contract'] ?? '') === self::CONTRACT_BY_ID;
+        $id = $expectedId;
+        if ($byId && ($id === null || $id <= 0)) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            $id = (int) $found['data'];
+        }
+        if ($expectedId !== null && !$verified) {
+            $guard = self::rebeccaTargetGuard($config, $contract, $byId, (int) $id, $username, $adminId);
+            if ($guard !== null) {
+                return $guard;
+            }
+        }
+        $path = $byId ? '/api/users/by-id/' . $id : '/api/v2/users/' . rawurlencode($username);
+        $result = self::rebeccaRequest($config, 'PUT', $path, $payload, false, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (!is_array($data) || $data === []) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Empty or non-object Rebecca update response', $result['http_code'] ?? null);
+        }
+        if (!is_string($data['username'] ?? null) || trim($data['username']) === '') {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Rebecca update response is missing the username', $result['http_code'] ?? null);
+        }
+        if ($data['username'] !== $username) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca update returned another username');
+        }
+        if ($byId && self::rebeccaNum($data['id'] ?? null) !== $id) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Rebecca update response is missing the matching ID', $result['http_code'] ?? null);
+        }
+        if ($expectedId !== null && !$byId && self::rebeccaNum($data['id'] ?? null) !== null && self::rebeccaNum($data['id']) !== $expectedId) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca update returned another ID');
+        }
+        if ($expectedId !== null && !$byId && self::rebeccaNum($data['id'] ?? null) === null) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            if ((int) $found['data'] !== $expectedId) {
+                return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca update target ID mismatch');
+            }
+        }
+        return ['status' => true, 'data' => $data, 'contract' => $contract['contract'], 'http_code' => $result['http_code'] ?? null];
+    }
+
+    public static function rebeccaRemoveUser($namePanelOrConfig, string $username, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        $byId = ($contract['contract'] ?? '') === self::CONTRACT_BY_ID;
+        $id = $expectedId;
+        if ($byId && ($id === null || $id <= 0)) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            $id = (int) $found['data'];
+        }
+        if ($expectedId !== null && !$verified) {
+            $guard = self::rebeccaTargetGuard($config, $contract, $byId, (int) $id, $username, $adminId);
+            if ($guard !== null) {
+                return $guard;
+            }
+        }
+        $path = $byId ? '/api/users/by-id/' . $id : '/api/user/' . rawurlencode($username);
+        $result = self::rebeccaRequest($config, 'DELETE', $path, null, false, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (is_array($data) && isset($data['id']) && self::rebeccaNum($data['id']) !== ($byId ? $id : self::rebeccaNum($data['id']))) {
+            return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca delete returned another ID');
+        }
+        return ['status' => true, 'data' => $data, 'contract' => $contract['contract']];
+    }
+
+    public static function rebeccaGetUserUsage($namePanelOrConfig, string $username, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        $byId = ($contract['contract'] ?? '') === self::CONTRACT_BY_ID;
+        $id = $expectedId;
+        if ($byId && ($id === null || $id <= 0)) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            $id = (int) $found['data'];
+        }
+        if ($expectedId !== null && !$verified) {
+            $guard = self::rebeccaTargetGuard($config, $contract, $byId, (int) $id, $username, $adminId);
+            if ($guard !== null) {
+                return $guard;
+            }
+        }
+        $path = $byId ? '/api/users/by-id/' . $id . '/usage' : '/api/user/' . rawurlencode($username) . '/usage';
+        $result = self::rebeccaRequest($config, 'GET', $path, null, true, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        $data = $result['data'];
+        if (!is_array($data) || $data === []) {
+            return self::rebeccaError(self::ERR_INCOMPLETE_RESPONSE, 'Empty or non-object Rebecca usage response', $result['http_code'] ?? null);
+        }
+        if ($byId) {
+            $returnedId = $data['id'] ?? ($data['user_id'] ?? ($data['user']['id'] ?? null));
+            if ($returnedId !== null && self::rebeccaNum($returnedId) !== $id) {
+                return self::rebeccaError(self::ERR_IDENTITY_MISMATCH, 'Rebecca usage response ID mismatch');
+            }
+        }
+        return ['status' => true, 'data' => $data, 'contract' => $contract['contract']];
+    }
+
+    private static function rebeccaSimpleMutation($namePanelOrConfig, string $username, string $action, ?int $expectedId, ?int $adminId, ?array $contract = null, bool $verified = false): array
+    {
+        $config = self::rebeccaConfig($namePanelOrConfig);
+        if (($config['status'] ?? false) === false) {
+            return self::rebeccaError(self::ERR_UNAVAILABLE, (string) ($config['msg'] ?? 'Rebecca panel not found'));
+        }
+        $contract ??= self::rebeccaResolveContract($config);
+        if (($contract['status'] ?? false) === false) {
+            return $contract;
+        }
+        $byId = ($contract['contract'] ?? '') === self::CONTRACT_BY_ID;
+        $id = $expectedId;
+        if ($byId && ($id === null || $id <= 0)) {
+            $found = self::rebeccaFindUserId($config, $username, $adminId);
+            if ($found['status'] === false) {
+                return $found;
+            }
+            $id = (int) $found['data'];
+        }
+        if ($expectedId !== null && !$verified) {
+            $guard = self::rebeccaTargetGuard($config, $contract, $byId, (int) $id, $username, $adminId);
+            if ($guard !== null) {
+                return $guard;
+            }
+        }
+        $path = $byId ? '/api/users/by-id/' . $id . '/' . $action : '/api/user/' . rawurlencode($username) . '/' . $action;
+        $result = self::rebeccaRequest($config, 'POST', $path, null, false, 8);
+        if ($result['status'] === false) {
+            return self::rebeccaMapRouteFailure($result);
+        }
+        return ['status' => true, 'data' => $result['data'], 'contract' => $contract['contract']];
+    }
+
+    public static function rebeccaResetUsage($namePanelOrConfig, string $username, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        return self::rebeccaSimpleMutation($namePanelOrConfig, $username, 'reset', $expectedId, $adminId, $contract, $verified);
+    }
+
+    public static function rebeccaRevokeSub($namePanelOrConfig, string $username, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        return self::rebeccaSimpleMutation($namePanelOrConfig, $username, 'revoke_sub', $expectedId, $adminId, $contract, $verified);
+    }
+
+    public static function rebeccaChangeStatus($namePanelOrConfig, string $username, bool $enable, ?int $expectedId = null, ?int $adminId = null, ?array $contract = null, bool $verified = false): array
+    {
+        $status = $enable ? 'active' : 'disabled';
+        return self::rebeccaUpdateUser($namePanelOrConfig, $username, ['status' => $status], $expectedId, $adminId, $contract, $verified);
+    }
 
     public static function rebeccaSystemStats($namePanel)
 {

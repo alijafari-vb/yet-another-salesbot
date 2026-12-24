@@ -137,7 +137,7 @@ trait PanelExtras
                     );
                 }
             } else {
-                $resetResult = $this->ResetUserDataUsage($username_account, $panel['name_panel']);
+                $resetResult = $this->ResetUserDataUsage($username_account, $panel['name_panel'], \Faoxima\Services\Subscriptions\ServiceSearch::numericId($user_info['panel_user_id'] ?? null));
                 if (isset($resetResult['status']) && $resetResult['status'] === false) {
                     return array(
                         'status' => false,
@@ -186,7 +186,7 @@ trait PanelExtras
                 'msg' => $extra_volume['msg'] ?? null
             );
         }
-        $extra_volume = $this->Modifyuser($username_account, $panel['name_panel'], $data);
+        $extra_volume = $this->Modifyuser($username_account, $panel['name_panel'], $data, \Faoxima\Services\Subscriptions\ServiceSearch::numericId($user_info['panel_user_id'] ?? null));
         if (empty($extra_volume['status'])) {
             return array(
                 'status' => false,
@@ -370,7 +370,7 @@ trait PanelExtras
                 'msg' => $extra_time['msg'] ?? null
             );
         }
-        $extra_time = $this->Modifyuser($username_account, $panel['name_panel'], $data);
+        $extra_time = $this->Modifyuser($username_account, $panel['name_panel'], $data, \Faoxima\Services\Subscriptions\ServiceSearch::numericId($user_info['panel_user_id'] ?? null));
         if (empty($extra_time['status'])) {
             return array(
                 'status' => false,
