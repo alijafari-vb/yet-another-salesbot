@@ -99,7 +99,9 @@ final class OwnerReportWorkspace
         $summary = 'خدمات فعال ' . self::amount((int) $services['active'])
             . ' · سفارش مشکل‌دار ' . self::amount((int) $orders['problemCount'])
             . ' · رسید مشکل‌دار ' . self::amount((int) $receipts['problemCount']);
-        $notices = array_merge([$summary], array_slice($data['gaps'], 0, 2));
+        $truncationGaps = array_values(array_filter($data['gaps'], static fn (string $gap): bool =>
+            str_starts_with($gap, 'ریز رسیدها') || str_starts_with($gap, 'ریز سفارش‌ها')));
+        $notices = array_merge([$summary], array_slice($data['gaps'], 0, 2), $truncationGaps);
         $actions = [
             'n9' => ['kind' => 'open', 'route' => 'owner/crm'],
             'n11' => ['kind' => 'query', 'id' => 0, 'selected' => $days === 0],

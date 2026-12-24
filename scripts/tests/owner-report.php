@@ -401,6 +401,9 @@ try {
         ['route' => 'owner/report', 'phase' => 'read', 'context' => ['days' => 7]], $sign(420001));
     checkReport($status === 200 && $httpReport['obj']['route'] === 'owner/report'
         && $httpReport['obj']['values']['t6'] === '۲۵۰٬۰۰۰', 'HTTP owner report failed');
+    checkReport(str_contains($httpReport['obj']['values']['t13'], 'ریز رسیدها')
+        && str_contains($httpReport['obj']['values']['t13'], 'ریز سفارش‌ها'),
+        'Owner-visible notices hid receipt/order truncation gaps');
     $httpRef = '70000000-0000-4000-8000-000000000001';
     [$status, $httpReview] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
         ['route' => 'owner/expense', 'phase' => 'review', 'context' => [],
