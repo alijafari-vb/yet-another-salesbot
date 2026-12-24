@@ -12,6 +12,8 @@ use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerTransfer;
+use Faoxima\Orders\Checkout\OwnerCustomers;
+use Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks;
 use Faoxima\Telegram\Keyboard\NativeWorkspace;
 use Faoxima\Telegram\Runtime\AgentShop;
 use Faoxima\Telegram\Runtime\SellerBot;
@@ -58,8 +60,8 @@ $destination = ['channel'=>'primary','destinationId'=>'centre-test','card'=>'411
     'holder'=>'مرکز آزمایشی','maxToman'=>1000000];
 putenv('FAOXIMA_BANK_FUNDING=' . json_encode($destination, JSON_THROW_ON_ERROR));
 
-foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), SellerBot::schema(), SellerBotRegistry::schema(),
-    SellerBotRegistry::credentialSchema(), \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::schema(),
+foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), ...OwnerCustomers::schema(), SellerBot::schema(),
+    SellerBotRegistry::schema(), SellerBotRegistry::credentialSchema(), NativeWorkspaceCallbacks::schema(),
     AgentShop::schema(), AgentShop::supportSchema(), \Faoxima\Orders\Checkout\SellerPlans::schema()] as $sql) {
     $db->exec($sql);
 }
@@ -80,6 +82,7 @@ $config = json_encode([
     'seller' => ['sellerId' => 22, 'botToken' => $botTwo,
         'webhookSecret' => hash('sha256', 'route-seller-hook'), 'agentSetup' => true,
         'registrationOwner' => 420001, 'identityApp' => 'FixtureShopBot', 'manualCardOnly' => true,
+        'allowCardSetup' => true, 'allowPlans' => true,
         'brand' => ['name' => 'فروشگاه آزمایشی', 'mark' => 'آ', 'accent' => '#155e75'],
         'offers' => ['standard' => ['target' => 'standard', 'finalPrice' => 89000, 'wholesalePrice' => 60000]]],
 ], JSON_THROW_ON_ERROR);
@@ -90,6 +93,7 @@ $command = SellerBotRegistry::issue($db, 'seller', $seller, 'fixture');
 checkRoute(SellerBotRegistry::confirm($db, 'seller', $seller, 420001, substr($command, -32)), 'Shop bot confirm');
 SellerTransfer::register($db, 22, '420001', '4111111111111111', 'نام آزمایشی');
 SellerCredit::configure($db, 22, 5000000, false);
+SellerCredit::configure($db, 21, 5000000, false);
 
 $now = time();
 // One real tenant order for the shared orders tab and role isolation.
@@ -263,22 +267,11 @@ try {
         ['route' => 'web/agencyFund', 'funding' => true, 'phase' => 'read', 'context' => []]) === null,
         'Unauthenticated web owner read agency funding');
 
-    // Eight bot destinations exist and owner chat exposes charge/status without exposing them to customers.
+    // Eight bot destinations exist and real menus issue their v3 tokens.
     $botPages = ['mainBot/agencyFund', 'mainBot/fundStatus', 'ownerBot/agencyFund', 'ownerBot/fundStatus',
         'ownerBot/creditHub', 'ownerBot/chat', 'ownerBot/payg', 'sellerBot/chat'];
-    $ownerTokens = [];
     foreach ($botPages as $page) {
         checkRoute(in_array($page, NativeWorkspace::routes(), true), 'Missing bot destination ' . $page);
-        $token = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, $page);
-        checkRoute(preg_match('/\Av3:[a-f0-9]{32}\z/', $token) === 1, 'Bot destination token format failed ' . $page);
-        $ownerTokens[$page] = $token;
-        if ($page !== 'sellerBot/chat') {
-            try {
-                \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420002, $page);
-                throw new RuntimeException('Customer was issued owner token for ' . $page);
-            } catch (DomainException) {
-            }
-        }
     }
     $menuChannel = $seller;
     $menuChannel['allowPlans'] = true;
@@ -290,13 +283,39 @@ try {
         && str_contains($ownerUrls['شارژ حساب نمایندگی']['url'], 'workspace=owner/agencyFund')
         && str_contains($ownerUrls['پیگیری شارژ نمایندگی']['url'], 'workspace=owner/fundStatus'),
         'Owner chat omitted charge or status destinations');
+    $buttonMap = static function (array $rows): array {
+        $map = [];
+        foreach ($rows as $row) {
+            foreach ($row as $button) {
+                if (isset($button['text'], $button['callback_data'])) $map[$button['text']] = $button['callback_data'];
+            }
+        }
+        return $map;
+    };
+    $ownerMap = $buttonMap($ownerButtons);
+    $ownerTokenByLabel = [
+        'خانهٔ مدیریت' => 'ownerBot/chat', 'اعتبار نمایندگی (بات)' => 'ownerBot/creditHub',
+        'شارژ حساب نمایندگی (بات)' => 'ownerBot/agencyFund', 'پیگیری شارژ (بات)' => 'ownerBot/fundStatus',
+        'مصرف و هزینه (بات)' => 'ownerBot/payg',
+    ];
+    $tokens = [];
+    foreach ($ownerTokenByLabel as $label => $route) {
+        $token = $ownerMap[$label] ?? null;
+        checkRoute(is_string($token) && preg_match('/\Av3:[a-f0-9]{32}\z/', $token) === 1,
+            'Real owner menu did not issue v3 token for ' . $route);
+        $tokens[$route] = $token;
+    }
     [$customerText, $customerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
         'https://store-fixture.invalid/app/seller.php?channel=seller', 420002, 'menu');
+    $customerMap = $buttonMap($customerButtons);
     $customerJson = json_encode($customerButtons, JSON_UNESCAPED_UNICODE);
     checkRoute(!str_contains($customerJson, 'owner/agencyFund') && !str_contains($customerJson, 'owner/fundStatus')
         && !str_contains($customerJson, 'owner/creditHub'), 'Customer chat exposed owner destinations');
+    $tokens['sellerBot/chat'] = $customerMap['خانهٔ فروشگاه'] ?? null;
+    checkRoute(is_string($tokens['sellerBot/chat'])
+        && preg_match('/\Av3:[a-f0-9]{32}\z/', $tokens['sellerBot/chat']) === 1,
+        'Real customer menu did not issue sellerBot/chat token');
 
-    // Real bot webhook callbacks: each rendered v3 token is consumed by the seller bot HTTP route.
     $telegramLog = tempnam(sys_get_temp_dir(), 'yasb-owner-credit-tg-');
     $proxy = [getenv('NO_PROXY'), getenv('no_proxy')];
     putenv('NO_PROXY=127.0.0.1,localhost');
@@ -308,6 +327,15 @@ try {
     $relayAlias = getenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS', true);
     putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS=');
     [$botServer, $botPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-bot-router.php', 'yasb-owner-credit-bot.log');
+    putenv('OWNER_TEST_WEBHOOK_SECRET=' . $channels['primary']['webhookSecret']);
+    putenv('OWNER_TEST_TG_API=http://127.0.0.1:' . $telegramPort);
+    putenv('OWNER_TEST_MAIN_OWNER=9100');
+    [$legacyServer, $legacyPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-legacy-router.php', 'yasb-owner-credit-legacy.log');
+    $botCalls = static function () use ($telegramLog): array {
+        $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
+        return array_map(static fn (string $line): array =>
+            json_decode(explode(' ', $line, 2)[1] ?? '{}', true), $lines);
+    };
     $sendBotCallback = static function (int $actor, string $data, int $updateId) use ($botPort, $seller): void {
         $from = ['id' => $actor, 'is_bot' => false, 'first_name' => 'Fixture'];
         $message = ['message_id' => 100 + $updateId, 'date' => time(),
@@ -321,60 +349,124 @@ try {
         $status = isset($http_response_header[0]) ? (int) explode(' ', $http_response_header[0])[1] : 0;
         checkRoute($status === 200, 'Bot callback HTTP route failed');
     };
-    $botCalls = static function () use ($telegramLog): array {
-        $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
-        return array_map(static fn (string $line): array =>
-            json_decode(explode(' ', $line, 2)[1] ?? '{}', true), $lines);
+    $sendLegacy = static function (array $update) use ($legacyPort, $channels): void {
+        $context = stream_context_create(['http' => ['method' => 'POST',
+            'header' => "Content-Type: application/json\r\nX-Telegram-Bot-Api-Secret-Token: " . $channels['primary']['webhookSecret'],
+            'content' => json_encode($update, JSON_THROW_ON_ERROR), 'ignore_errors' => true, 'timeout' => 8]]);
+        @file_get_contents('http://127.0.0.1:' . $legacyPort . '/index.php', false, $context);
+        $status = isset($http_response_header[0]) ? (int) explode(' ', $http_response_header[0])[1] : 0;
+        checkRoute($status === 200, 'Legacy main bot HTTP route failed');
+    };
+    $sendCallbackFor = static function (string $page, int $actor, string $data, int $updateId)
+        use ($sendBotCallback, $sendLegacy): void {
+        if (str_starts_with($page, 'mainBot/')) {
+            $from = ['id' => $actor, 'is_bot' => false, 'first_name' => 'Fixture'];
+            $message = ['message_id' => 200 + $updateId, 'date' => time(),
+                'chat' => ['id' => $actor, 'type' => 'private'], 'from' => $from, 'text' => 'old'];
+            $sendLegacy(['update_id' => $updateId, 'callback_query' => ['id' => (string) (9500 + $updateId),
+                'from' => $from, 'message' => $message, 'chat_instance' => 'fixture', 'data' => $data]]);
+        } else {
+            $sendBotCallback($actor, $data, $updateId);
+        }
     };
     try {
+        // MainBot menu command goes through the legacy webhook handler and issues real v3 tokens.
+        file_put_contents($telegramLog, '');
+        $sendLegacy(['update_id' => 7000, 'message' => ['message_id' => 7000, 'date' => time(),
+            'chat' => ['id' => 9100, 'type' => 'private'],
+            'from' => ['id' => 9100, 'is_bot' => false, 'first_name' => 'Owner'],
+            'text' => '/agencyfund']]);
+        $menuCall = $botCalls()[0] ?? [];
+        $mainMenu = $buttonMap($menuCall['reply_markup']['inline_keyboard'] ?? []);
+        $mainLabels = NativeWorkspace::definition('mainBot/agencyFund')['actions'];
+        $tokens['mainBot/agencyFund'] = $mainMenu[$mainLabels['wcAmount']] ?? null;
+        $tokens['mainBot/fundStatus'] = $mainMenu[$mainLabels['agency']] ?? null;
+        checkRoute(is_string($tokens['mainBot/agencyFund']) && is_string($tokens['mainBot/fundStatus'])
+            && str_starts_with($tokens['mainBot/agencyFund'], 'v3:')
+            && str_starts_with($tokens['mainBot/fundStatus'], 'v3:'),
+            'Legacy mainBot menu did not issue both mainBot v3 tokens');
+        $expectedData = [
+            'ownerBot/agencyFund' => 'تومان', 'ownerBot/fundStatus' => 'مقصد مرکزی',
+            'ownerBot/creditHub' => 'اعتبار قابل استفاده', 'ownerBot/chat' => 'مدیریت فروشگاه',
+            'ownerBot/payg' => 'اعتبار قابل استفاده', 'sellerBot/chat' => 'خوش آمدید',
+            'mainBot/agencyFund' => 'اعتبار قابل استفاده', 'mainBot/fundStatus' => 'درخواست شارژی',
+        ];
         $updateId = 7100;
         foreach ($botPages as $page) {
+            checkRoute(isset($tokens[$page]), 'No real menu token for ' . $page);
             file_put_contents($telegramLog, '');
-            $sendBotCallback(420001, $ownerTokens[$page], ++$updateId);
+            $actor = $page === 'sellerBot/chat' ? 420002 : (str_starts_with($page, 'mainBot/') ? 9100 : 420001);
+            $sendCallbackFor($page, $actor, $tokens[$page], ++$updateId);
             $call = $botCalls()[0] ?? [];
             $title = NativeWorkspace::definition($page)['title'];
-            checkRoute(str_contains($call['text'] ?? '', $title), 'Bot callback opened wrong destination ' . $page);
+            $buttons = $buttonMap($call['reply_markup']['inline_keyboard'] ?? []);
+            $titleOk = in_array($page, ['ownerBot/chat', 'sellerBot/chat'], true)
+                || str_contains($call['text'] ?? '', $title);
+            checkRoute($titleOk
+                && str_contains($call['text'] ?? '', $expectedData[$page])
+                && count($buttons) > 0
+                && count(array_filter($buttons, static fn (string $data): bool => str_starts_with($data, 'v3:'))) > 0,
+                'Bot callback did not return real data and operational buttons for ' . $page);
             // Replaying the same consumed token is refused without route data.
             file_put_contents($telegramLog, '');
-            $sendBotCallback(420001, $ownerTokens[$page], ++$updateId);
+            $sendCallbackFor($page, $actor, $tokens[$page], ++$updateId);
             $replay = $botCalls()[0] ?? [];
             checkRoute(!str_contains($replay['text'] ?? '', $title)
                 && str_contains($replay['text'] ?? '', 'معتبر یا مجاز نیست'),
                 'Bot callback allowed token replay for ' . $page);
         }
         // A customer cannot use an owner token or forge a token.
-        foreach (['ownerBot/creditHub', 'ownerBot/agencyFund', 'mainBot/agencyFund'] as $page) {
-            $token = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, $page);
-            file_put_contents($telegramLog, '');
-            $sendBotCallback(420002, $token, ++$updateId);
-            $denied = $botCalls()[0] ?? [];
-            $title = NativeWorkspace::definition($page)['title'];
-            checkRoute(!str_contains($denied['text'] ?? '', $title)
-                && str_contains($denied['text'] ?? '', 'معتبر یا مجاز نیست'),
-                'Customer bot callback reached owner destination ' . $page);
-        }
+        [$freshOwnerText, $freshOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
+            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
+        $freshOwner = $buttonMap($freshOwnerButtons);
+        $ownerToken = $freshOwner['شارژ حساب نمایندگی (بات)'] ?? '';
+        file_put_contents($telegramLog, '');
+        $sendBotCallback(420002, $ownerToken, ++$updateId);
+        $denied = $botCalls()[0] ?? [];
+        checkRoute(!str_contains($denied['text'] ?? '', NativeWorkspace::definition('ownerBot/agencyFund')['title'])
+            && str_contains($denied['text'] ?? '', 'معتبر یا مجاز نیست'),
+            'Customer bot callback reached owner destination');
         file_put_contents($telegramLog, '');
         $sendBotCallback(420001, 'v3:' . str_repeat('a', 32), ++$updateId);
         $forged = $botCalls()[0] ?? [];
         checkRoute(str_contains($forged['text'] ?? '', 'معتبر یا مجاز نیست'), 'Forged bot callback token was accepted');
-        // sellerBot/chat is allowed to a customer of the same shop.
-        $customerChat = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420002, 'sellerBot/chat');
+        // Tenant mismatch is refused even with a real menu token.
+        [$freshCustomerText, $freshCustomerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
+            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420002, 'menu');
+        $tenantToken = $buttonMap($freshCustomerButtons)['خانهٔ فروشگاه'] ?? '';
+        $db->prepare('UPDATE workspace_callback_token SET tenant_id=99 WHERE token_hash=UNHEX(?)')
+            ->execute([hash('sha256', substr($tenantToken, 3))]);
         file_put_contents($telegramLog, '');
-        $sendBotCallback(420002, $customerChat, ++$updateId);
-        $allowedChat = $botCalls()[0] ?? [];
-        checkRoute(str_contains($allowedChat['text'] ?? '', NativeWorkspace::definition('sellerBot/chat')['title']),
-            'Customer could not open sellerBot/chat with a valid token');
+        $sendBotCallback(420002, $tenantToken, ++$updateId);
+        $mismatch = $botCalls()[0] ?? [];
+        checkRoute(!str_contains($mismatch['text'] ?? '', 'خوش آمدید')
+            && str_contains($mismatch['text'] ?? '', 'معتبر یا مجاز نیست'),
+            'Callback token with mismatched tenant was accepted');
+        // A blocked customer gets a neutral reply even with a valid v3 token.
+        $db->prepare("INSERT INTO checkout_customer_control (tenant_id,customer_id,blocked,reason,revision,actor,request_id,updated_at)
+            VALUES (22,'420002',1,'آزمون مسدودی',1,'420001',UNHEX(?),?)")
+            ->execute([str_repeat('9', 32), time()]);
+        [$blockedText, $blockedButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
+            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420002, 'menu');
+        $blockedToken = $buttonMap($blockedButtons)['خانهٔ فروشگاه'] ?? '';
+        file_put_contents($telegramLog, '');
+        $sendBotCallback(420002, $blockedToken, ++$updateId);
+        $blocked = $botCalls()[0] ?? [];
+        checkRoute(!str_contains($blocked['text'] ?? '', 'خوش آمدید')
+            && !isset($blocked['reply_markup']['inline_keyboard'])
+            && str_contains($blocked['text'] ?? '', 'در دسترس نیست'),
+            'Blocked customer received data or menu from a valid v3 token');
         $stored = $db->query('SELECT COUNT(*) FROM workspace_callback_token')->fetchColumn();
         checkRoute((int) $stored >= count($botPages), 'Workspace callback tokens were not stored server-side');
     } finally {
         proc_terminate($botServer); proc_close($botServer);
+        proc_terminate($legacyServer); proc_close($legacyServer);
         proc_terminate($telegramServer); proc_close($telegramServer);
         putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS' . ($relayAlias === false ? '' : '=' . $relayAlias));
         putenv('NO_PROXY' . ($proxy[0] === false ? '' : '=' . $proxy[0]));
         putenv('no_proxy' . ($proxy[1] === false ? '' : '=' . $proxy[1]));
         @unlink($telegramLog);
     }
-
 } finally {
     proc_terminate($server);
     proc_close($server);

@@ -68,6 +68,18 @@ try {
             }
         });
     }
+    if (isset($lock) && is_array($update)) {
+        $legacyChannels = (string) getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
+        if ($legacyChannels !== '') {
+            $legacyName = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
+            $legacyParsed = \Faoxima\Orders\Checkout\CheckoutChannels::parse($legacyChannels);
+            $legacyOwner = is_array($admin_ids ?? null) ? (int) ($admin_ids[0] ?? 0) : 0;
+            if (\Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::handleLegacyUpdate(
+                $pdo, $legacyParsed, $legacyName, $update, null, $legacyOwner > 0 ? $legacyOwner : null)) {
+                return;
+            }
+        }
+    }
     if (isset($lock) && is_array($update) && \Faoxima\Telegram\Runtime\ManagedBotRequest::handle($pdo, $update)) {
         return;
     }

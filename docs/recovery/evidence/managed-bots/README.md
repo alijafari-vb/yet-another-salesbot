@@ -2,7 +2,7 @@
 
 [کد #329](https://github.com/alijafari-vb/yet-another-salesbot/commit/314cdc1ece021c2afdc404b0b761b2db1aadbf14) · [رگرسیون همان کد](https://github.com/alijafari-vb/yet-another-salesbot/actions/runs/50655003311) · [آزمون مستقل](../../../../scripts/tests/managed-bot-request.php)
 
-کارت A02.05 (پنج تب مدیریت، دید خریدار، هشت مقصد بات، شارژ مرکزی و گردش اعتبار مشترک) در [owner-credit-routes.md](owner-credit-routes.md) مستند شده است؛ آزمون‌های واقعی شامل `scripts/tests/owner-credit-routes.php` و رندر مرورگری `scripts/tests/owner-credit-render.cjs` هستند.
+کارت A02.05 (پنج تب مدیریت، دید خریدار، هشت مقصد بات، شارژ مرکزی و گردش اعتبار مشترک) در [owner-credit-routes.md](owner-credit-routes.md) مستند شده است؛ آزمون‌های واقعی شامل `scripts/tests/owner-credit-routes.php` و رندر مرورگری `scripts/tests/owner-credit-render.cjs` هستند. توکن‌های `v3:` از منوی واقعی صادر می‌شوند و callback هر هشت مقصد از وب‌هوک فروشگاه یا وب‌هوک قدیمی mainBot با داده و دکمهٔ عملی پاسخ می‌دهد.
 
 ## راه‌اندازی در نوبت نصب بستهٔ دوم
 

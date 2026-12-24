@@ -186,7 +186,12 @@ final class SellerBot
                 && $sender !== $shopOwner
                 && \Faoxima\Orders\Checkout\OwnerCustomers::blocked($pdo, (int) $channel['sellerId'], (string) $sender);
             try {
-                if ($nativeCallback) {
+                if ($blockedCustomer) {
+                    // Blocked customers get one neutral reply before any v3 destination, purchase or menu effect.
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => CheckoutConversation::UNAVAILABLE,
+                        'link_preview_options' => ['is_disabled' => true]];
+                } elseif ($nativeCallback) {
                     $nativeRoute = NativeWorkspaceCallbacks::consume(
                         $pdo, $name, $channel, (int) $sender, (string) $callback['data']);
                     $method = 'sendMessage';
@@ -194,14 +199,10 @@ final class SellerBot
                         $payload = ['chat_id' => $chatId, 'text' => 'این دکمه معتبر یا مجاز نیست.',
                             'link_preview_options' => ['is_disabled' => true]];
                     } else {
-                        $payload = NativeWorkspaceCallbacks::response($nativeRoute);
+                        $payload = NativeWorkspaceCallbacks::response(
+                            $pdo, $name, $channels, $channel, (int) $sender, $nativeRoute);
                         $payload['chat_id'] = $chatId;
                     }
-                } elseif ($blockedCustomer) {
-                    // Blocked customers get one neutral reply before any purchase, menu, quote or receipt effect.
-                    $method = 'sendMessage';
-                    $payload = ['chat_id' => $chatId, 'text' => CheckoutConversation::UNAVAILABLE,
-                        'link_preview_options' => ['is_disabled' => true]];
                 } elseif ($offerManagedConfirmation) {
                     $nonce = SellerBotRegistry::renewManaged($pdo, $name, $channel, $sender);
                     if ($nonce === null) Response::ok();

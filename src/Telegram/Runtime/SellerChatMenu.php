@@ -45,6 +45,7 @@ final class SellerChatMenu
             $buttons[2][] = ['text' => 'پشتیبانی', 'url' => 'https://t.me/' . $channel['directSupport']];
         }
         $buttons[] = [['text' => 'سوابق', 'callback_data' => 'ys:s:0']];
+        $buttons[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, 'sellerBot/chat')];
         $buttons[] = [self::app('ورود به مینی‌اپ', $link . '&view=customer')];
         if ($owner) $buttons[] = [['text' => 'بازگشت به مدیریت', 'callback_data' => 'seller:owner']];
         return [$text, $buttons];
@@ -80,6 +81,11 @@ final class SellerChatMenu
             }
         }
         $text .= "\nواریزهای منتظر بررسی: " . SellerTransfer::pending($db, $seller);
+        $buttons[] = [self::bot('خانهٔ مدیریت', $db, $name, $channel, $actor, 'ownerBot/chat'),
+            self::bot('اعتبار نمایندگی (بات)', $db, $name, $channel, $actor, 'ownerBot/creditHub')];
+        $buttons[] = [self::bot('شارژ حساب نمایندگی (بات)', $db, $name, $channel, $actor, 'ownerBot/agencyFund'),
+            self::bot('پیگیری شارژ (بات)', $db, $name, $channel, $actor, 'ownerBot/fundStatus')];
+        $buttons[] = [self::bot('مصرف و هزینه (بات)', $db, $name, $channel, $actor, 'ownerBot/payg')];
         $buttons[] = [self::app('سفارش و واریز', $workspace . 'inbox')];
         if (\Faoxima\Api\Runtime\OwnerCustomerWorkspace::available($db, $seller)) {
             $buttons[] = [self::app('مشتریان', $workspace . 'people')];
@@ -106,5 +112,10 @@ final class SellerChatMenu
     private static function app(string $text, string $url): array
     {
         return ['text' => $text, 'web_app' => ['url' => $url]];
+    }
+
+    private static function bot(string $text, PDO $db, string $name, array $channel, int $actor, string $route): array
+    {
+        return ['text' => $text, 'callback_data' => NativeWorkspaceCallbacks::issue($db, $name, $channel, $actor, $route)];
     }
 }
