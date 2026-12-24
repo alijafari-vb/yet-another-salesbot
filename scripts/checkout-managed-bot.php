@@ -5,8 +5,8 @@ declare(strict_types=1);
 use Faoxima\Core\Http\CurlRequest;
 use Faoxima\Telegram\Runtime\ManagedBotProvisioning;
 
-if (PHP_SAPI !== 'cli' || $argc !== 3 || $argv[1] !== 'prepare-staging') {
-    if (PHP_SAPI === 'cli') fwrite(STDERR, "Usage: php scripts/checkout-managed-bot.php prepare-staging <private-output.json>\n");
+if (PHP_SAPI !== 'cli' || $argc !== 3 || !in_array($argv[1], ['prepare-staging', 'connect-staging'], true)) {
+    if (PHP_SAPI === 'cli') fwrite(STDERR, "Usage: php scripts/checkout-managed-bot.php prepare-staging|connect-staging <private-output.json>\n");
     else http_response_code(404);
     exit(2);
 }
@@ -45,26 +45,37 @@ try {
         }
         return $body['result'] ?? null;
     };
-    $prepared = ManagedBotProvisioning::prepare($pdo, getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}',
-        getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '', getenv('FAOXIMA_SELLER_MINIAPP_URL', true) ?: '', $telegram);
-    $json = json_encode($prepared, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . PHP_EOL;
-    $mask = umask(0077);
-    try {
-        $name = $directory . '/.managed-' . bin2hex(random_bytes(16));
-        $stream = @fopen($name, 'x');
-    } finally {
-        umask($mask);
+    $channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}';
+    $origin = getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '';
+    $miniApp = getenv('FAOXIMA_SELLER_MINIAPP_URL', true) ?: '';
+    $publish = static function (array $prepared) use ($directory, $output, &$temporary): void {
+        $json = json_encode($prepared, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . PHP_EOL;
+        $mask = umask(0077);
+        try {
+            $name = $directory . '/.managed-' . bin2hex(random_bytes(8));
+            $stream = @fopen($name, 'x');
+        } finally {
+            umask($mask);
+        }
+        if ($stream === false) throw new RuntimeException('artifact_create_failed');
+        $temporary = $name;
+        $streamOwner = fstat($stream)['uid'] ?? null;
+        $directoryOwner = fileowner($directory);
+        $written = is_int($streamOwner) && $streamOwner === $directoryOwner ? fwrite($stream, $json) : false;
+        $closed = fclose($stream);
+        if ($written !== strlen($json) || !$closed || !@link($temporary, $output)) {
+            throw new RuntimeException('artifact_publish_failed');
+        }
+    };
+    if ($argv[1] === 'prepare-staging') {
+        $publish(ManagedBotProvisioning::prepare($pdo, $channels, $origin, $miniApp, $telegram));
+    } else {
+        ManagedBotProvisioning::connect($pdo, $channels, $origin, $miniApp,
+            getenv('FAOXIMA_STAGING_WORKER_ORIGIN', true) ?: '', $telegram, $publish);
     }
-    if ($stream === false) throw new RuntimeException('artifact_create_failed');
-    $temporary = $name;
-    $streamOwner = fstat($stream)['uid'] ?? null;
-    $directoryOwner = fileowner($directory);
-    $written = is_int($streamOwner) && $streamOwner === $directoryOwner ? fwrite($stream, $json) : false;
-    $closed = fclose($stream);
-    if ($written !== strlen($json) || !$closed || !@link($temporary, $output)) {
-        throw new RuntimeException('artifact_publish_failed');
-    }
-    fwrite(STDOUT, "Prepared the private staging configuration.\n");
+    fwrite(STDOUT, $argv[1] === 'connect-staging'
+        ? "Connected the managed bot and prepared the private staging configuration.\n"
+        : "Prepared the private staging configuration.\n");
 } catch (DomainException $error) {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);
     $exitCode = 3;

@@ -24,7 +24,8 @@ $pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a d
 $pdo->exec("CREATE TABLE Payment_report (id INT AUTO_INCREMENT PRIMARY KEY, id_order VARCHAR(191) UNIQUE,
     id_user VARCHAR(64), id_invoice VARCHAR(191), payment_Status VARCHAR(30), Payment_Method VARCHAR(20),
     direct_payment_done INT DEFAULT 0, dec_not_confirmed TEXT NULL, source VARCHAR(20) DEFAULT 'fixture',
-    report_message_id INT DEFAULT 0, private_receipt_targets TEXT NULL) ENGINE=InnoDB");
+    report_message_id INT DEFAULT 0, private_receipt_targets TEXT NULL) ENGINE=InnoDB
+    DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 checkCardHold(Settings::ensureSchema($pdo), 'Could not initialize receipt verification schema');
 $report = $pdo->prepare("INSERT INTO Payment_report (id_order,id_user,id_invoice,payment_Status,Payment_Method)
     VALUES (?,?,'cart-fixture','Unpaid','cart to cart')");

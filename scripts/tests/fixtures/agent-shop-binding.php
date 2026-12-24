@@ -38,21 +38,33 @@ try {
     mkdir($directory, 0700);
     $insideApplication = "$app/managed-config";
     mkdir($insideApplication, 0700);
-    [$unsafe] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging',
+    [$unsafe] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'connect-staging',
         "$insideApplication/staging.json");
     check($unsafe !== 0 && count(scandir($insideApplication)) === 2, 'Preparation accepted an output within the application');
     $bundle = "$directory/staging.json";
-    [$code, $status] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging', $bundle);
+    [$code, $status] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'connect-staging', $bundle);
     check($code === 0 && !str_contains($status, $sellerBotKey) && !str_contains($status, $botKey)
         && (fileperms($bundle) & 0777) === 0600,
         'Expected a private bundle without a printed credential');
     $secretConfig = file_get_contents($bundle);
-    [$duplicate] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'prepare-staging', $bundle);
+    [$duplicate] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'connect-staging', $bundle);
     check($duplicate !== 0 && file_get_contents($bundle) === $secretConfig && count(scandir($directory)) === 3,
         'Preparation overwrote the first bundle or left an extra file');
+    [$replay] = cli('-d', "auto_prepend_file=$lab/prepend.php", 'scripts/checkout-managed-bot.php', 'connect-staging',
+        "$directory/second.json");
+    check($replay !== 0 && count(scandir($directory)) === 3,
+        'Connection replay replaced an already registered managed bot');
     $prepared = json_decode($secretConfig, true, 16, JSON_THROW_ON_ERROR);
+    $relayState = json_decode(file_get_contents("$lab/telegram/managed-bot-state.json"), true, 16, JSON_THROW_ON_ERROR);
     check(($prepared['reservation']['bot_id'] ?? null) === 124 && $prepared['reservation']['owner_id'] === 420001,
         'Preparation did not select the reserved bot and owner');
+    check(($prepared['setup']['webhook']['url'] ?? null) === 'https://edge-fixture.invalid/webhook?channel=seller'
+        && ($prepared['setup']['menu']['url'] ?? null) === 'https://store-fixture.invalid/app/seller.php?channel=seller'
+        && ($relayState['124']['webhook']['url'] ?? null) === 'https://edge-fixture.invalid/webhook?channel=seller'
+        && ($relayState['124']['secret'] ?? null) === $prepared['workerChannel']['seller']['webhookSecret']
+        && ($relayState['124']['allowed'] ?? null) === ['message', 'callback_query']
+        && ($relayState['124']['menu']['web_app']['url'] ?? null) === 'https://store-fixture.invalid/app/seller.php?channel=seller',
+        'Managed connection did not register the webhook and Mini App menu on the reserved bot');
     check(!str_contains($secretConfig, $botKey) && !str_contains($secretConfig, $webhookSecret)
         && !str_contains($status, $prepared['workerChannel']['seller']['webhookSecret'])
         && $prepared['workerChannel']['seller']['botToken'] === $sellerBotKey

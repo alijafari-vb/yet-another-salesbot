@@ -81,12 +81,52 @@ try {
 $method = strtolower($_GET['method'] ?? '');
 $payload = $_POST;
 if (isset($_GET['provision'])) {
+    $fields = json_decode((string) file_get_contents('php://input'), true);
+    $fields = is_array($fields) ? $fields : [];
+    $statePath = __DIR__ . '/managed-bot-state.json';
+    $state = is_file($statePath) ? json_decode((string) file_get_contents($statePath), true) : [];
+    $id = strstr($_GET['provision'], ':', true) ?: '';
+    $state[$id] ??= ['webhook' => ['url' => '', 'pending_update_count' => 0], 'menu' => ['type' => 'default']];
+    $stored = $state[$id];
+    $save = static function () use (&$state, $statePath): void {
+        file_put_contents($statePath, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
+    };
     $result = match ($_GET['provision']) {
         '123:getMe' => ['id' => 123, 'is_bot' => true, 'can_manage_bots' => true],
-        '123:getManagedBotToken' => (int) (json_decode(file_get_contents('php://input'), true)['user_id'] ?? 0) === 124
+        '123:getManagedBotToken' => (int) ($fields['user_id'] ?? 0) === 124
             ? getenv('YASB_FIXTURE_MANAGED_TOKEN') : null,
         '124:getMe' => ['id' => 124, 'is_bot' => true, 'username' => 'FixtureAgentBot'],
-        '124:getWebhookInfo' => ['url' => '', 'pending_update_count' => 0],
+        '124:getWebhookInfo' => $stored['webhook'],
+        '124:setWebhook' => (static function (array $fields) use (&$state, $save): bool {
+            $url = $fields['url'] ?? null;
+            if (!is_string($url)) return false;
+            if ($url !== '') {
+                if (!preg_match('~\Ahttps://[^/]+/webhook\?channel=seller\z~', $url)
+                    || !is_string($fields['secret_token'] ?? null)
+                    || !preg_match('/\A[0-9a-f]{64}\z/', $fields['secret_token'])
+                    || ($fields['allowed_updates'] ?? null) !== ['message', 'callback_query']) return false;
+                $state['124']['webhook'] = ['url' => $url, 'pending_update_count' => 0];
+                $state['124']['secret'] = $fields['secret_token'];
+                $state['124']['allowed'] = $fields['allowed_updates'];
+            } else {
+                $state['124']['webhook'] = ['url' => '', 'pending_update_count' => 0];
+                unset($state['124']['secret'], $state['124']['allowed']);
+            }
+            $save();
+            return true;
+        })($fields),
+        '124:setChatMenuButton' => (static function (array $fields) use (&$state, $save): bool {
+            $menu = $fields['menu_button'] ?? null;
+            if (!is_array($menu) || !in_array($menu['type'] ?? null, ['default', 'commands', 'web_app'], true)) return false;
+            if (($menu['type'] ?? null) === 'web_app' && (($menu['text'] ?? null) !== 'باز کردن فروشگاه'
+                || ($menu['web_app']['url'] ?? null) !== 'https://store-fixture.invalid/app/seller.php?channel=seller')) {
+                return false;
+            }
+            $state['124']['menu'] = $menu;
+            $save();
+            return true;
+        })($fields),
+        '124:getChatMenuButton' => $stored['menu'],
         default => null,
     };
     header('Content-Type: application/json');
@@ -129,7 +169,7 @@ if (hash_equals(getenv('YASB_PRIMARY_WEB_LOGIN'), $_SERVER['HTTP_X_FIXTURE_LOGIN
 }
 function faoxima_apply_curl_proxy(CurlHandle $handle, string $service): void {
     $url = curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
-    if ($service === 'panel' && preg_match('~\Ahttps://api\.telegram\.org/bot(123|124):[a-f0-9]+/(getMe|getManagedBotToken|getWebhookInfo)\z~', $url, $parts)) {
+    if ($service === 'panel' && preg_match('~\Ahttps://api\.telegram\.org/bot(123|124):[a-f0-9]+/(getMe|getManagedBotToken|getWebhookInfo|setWebhook|setChatMenuButton|getChatMenuButton)\z~', $url, $parts)) {
         curl_setopt($handle, CURLOPT_URL, getenv('YASB_PRIMARY_RELAY') . '/?provision=' . $parts[1] . ':' . $parts[2]);
     } elseif ($service === 'telegram' && preg_match('~\Ahttps://api\.telegram\.org/bot[^/]+/([A-Za-z]+)\z~', $url, $parts)) {
         curl_setopt($handle, CURLOPT_URL, getenv('YASB_PRIMARY_RELAY') . '/?method=' . $parts[1]);
@@ -185,6 +225,7 @@ PHP);
     putenv('FAOXIMA_STOREFRONT_WEB_ISSUER=primary-fixture');
     // PHP in the fixture sees TLS from the private ingress. The synthetic HTTPS origin is the browser's Origin header.
     putenv('FAOXIMA_STOREFRONT_WEB_ORIGIN=https://store-fixture.invalid');
+    putenv('FAOXIMA_STAGING_WORKER_ORIGIN=https://edge-fixture.invalid');
     $fourEntry = $upgrade === null && getenv('YASB_FOUR_ENTRY') === '1';
     if ($fourEntry) {
         $bankSigningKey = bin2hex(random_bytes(32));

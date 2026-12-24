@@ -7,6 +7,7 @@ namespace Faoxima\Telegram\Runtime;
 use DomainException;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use PDO;
+use Throwable;
 
 /** Prepare the existing two-channel staging configuration for a first-time managed bot. */
 final class ManagedBotProvisioning
@@ -89,6 +90,79 @@ final class ManagedBotProvisioning
                 'seller' => ['botToken' => $seller['botToken'], 'webhookSecret' => $seller['webhookSecret'], 'storeUrl' => $sellerUrl],
             ],
         ];
+    }
+
+    /**
+     * Prepare the confirmed reservation and configure its own bot for the approved staging edge.
+     * Any partial Telegram change is compensated before the failure is reported.
+     */
+    public static function connect(PDO $db, string $config, string $origin, string $miniAppUrl, string $edgeOrigin,
+        callable $telegram, ?callable $commit = null): array
+    {
+        $webhookUrl = self::webhookUrl($edgeOrigin);
+        $prepared = self::prepare($db, $config, $origin, $miniAppUrl, $telegram);
+        $seller = $prepared['coreChannel']['seller'];
+        $transport = $prepared['workerChannel']['seller'];
+        $token = $seller['botToken'];
+        $webhookSecret = $transport['webhookSecret'];
+        $storeUrl = $transport['storeUrl'];
+        $allowedUpdates = ['message', 'callback_query'];
+        $menu = ['type' => 'web_app', 'text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $storeUrl]];
+        $webhookTouched = false;
+        $menuTouched = false;
+        try {
+            $webhookTouched = true;
+            if ($telegram($token, 'setWebhook', ['url' => $webhookUrl, 'secret_token' => $webhookSecret,
+                'allowed_updates' => $allowedUpdates]) !== true) {
+                throw new DomainException('Telegram did not register the managed bot webhook.');
+            }
+            $webhook = $telegram($token, 'getWebhookInfo', []);
+            if (!is_array($webhook) || ($webhook['url'] ?? null) !== $webhookUrl) {
+                throw new DomainException('The managed bot webhook did not match the approved Worker.');
+            }
+            $menuTouched = true;
+            if ($telegram($token, 'setChatMenuButton', ['menu_button' => $menu]) !== true) {
+                throw new DomainException('Telegram did not set the managed bot Mini App menu.');
+            }
+            $button = $telegram($token, 'getChatMenuButton', []);
+            if (!is_array($button) || ($button['type'] ?? null) !== 'web_app'
+                || ($button['text'] ?? null) !== $menu['text']
+                || ($button['web_app']['url'] ?? null) !== $storeUrl) {
+                throw new DomainException('The managed bot Mini App menu did not match the approved storefront.');
+            }
+            $result = $prepared + ['setup' => [
+                'webhook' => ['url' => $webhookUrl, 'allowedUpdates' => $allowedUpdates, 'verified' => true],
+                'menu' => ['type' => 'web_app', 'text' => $menu['text'], 'url' => $storeUrl, 'verified' => true],
+            ]];
+            if ($commit !== null) $commit($result);
+            return $result;
+        } catch (Throwable $error) {
+            if ($menuTouched) {
+                try {
+                    $telegram($token, 'setChatMenuButton', ['menu_button' => ['type' => 'default']]);
+                } catch (Throwable) {
+                }
+            }
+            if ($webhookTouched) {
+                try {
+                    $telegram($token, 'setWebhook', ['url' => '']);
+                } catch (Throwable) {
+                }
+            }
+            throw $error instanceof DomainException ? $error
+                : new DomainException('Could not configure the managed bot connection.', 0, $error);
+        }
+    }
+
+    private static function webhookUrl(string $edgeOrigin): string
+    {
+        $edgeOrigin = rtrim($edgeOrigin, '/');
+        $address = parse_url($edgeOrigin);
+        if (!filter_var($edgeOrigin, FILTER_VALIDATE_URL) || ($address['scheme'] ?? null) !== 'https'
+            || !isset($address['host']) || array_intersect(['user', 'pass', 'path', 'query', 'fragment'], array_keys($address))) {
+            throw new DomainException('Set the approved HTTPS staging Worker origin.');
+        }
+        return $edgeOrigin . '/webhook?channel=seller';
     }
 
     private static function reservation(PDO $db, array $seller): array
