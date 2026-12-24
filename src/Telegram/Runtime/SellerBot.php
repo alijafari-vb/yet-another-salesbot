@@ -179,8 +179,17 @@ final class SellerBot
             if (!$bindCallback && !self::claim($pdo, $botId, $updateId)) {
                 Response::ok();
             }
+            $shopOwner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
+            $blockedCustomer = $ownerAction === null && $ticket === null && !$bindCallback
+                && $sender !== $shopOwner
+                && \Faoxima\Orders\Checkout\OwnerCustomers::blocked($pdo, (int) $channel['sellerId'], (string) $sender);
             try {
-                if ($offerManagedConfirmation) {
+                if ($blockedCustomer) {
+                    // Blocked customers get one neutral reply before any purchase, menu, quote or receipt effect.
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId, 'text' => CheckoutConversation::UNAVAILABLE,
+                        'link_preview_options' => ['is_disabled' => true]];
+                } elseif ($offerManagedConfirmation) {
                     $nonce = SellerBotRegistry::renewManaged($pdo, $name, $channel, $sender);
                     if ($nonce === null) Response::ok();
                     $method = 'sendMessage';

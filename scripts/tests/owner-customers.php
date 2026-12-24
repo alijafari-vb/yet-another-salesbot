@@ -13,6 +13,9 @@ use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Payments\Fulfillment\Store;
 use Faoxima\Telegram\Runtime\AgentShop;
+use Faoxima\Telegram\Runtime\ChatReceipt;
+use Faoxima\Telegram\Runtime\CheckoutConversation;
+use Faoxima\Telegram\Runtime\SellerBot;
 use Faoxima\Telegram\Runtime\SellerBotRegistry;
 
 require dirname(__DIR__, 2) . '/src/bootstrap.php';
@@ -33,6 +36,39 @@ function refuseCustomers(callable $attempt): DomainException|InvalidArgumentExce
     throw new RuntimeException('Unexpected acceptance of an invalid customer action');
 }
 
+/** Start a PHP built-in router on a free localhost port, retrying ports the OS refuses to bind. */
+function serveCustomers(string $router, string $logName, array $env = []): array
+{
+    $log = sys_get_temp_dir() . '/' . $logName;
+    $previous = [];
+    foreach ($env as $key => $value) {
+        $previous[$key] = getenv($key);
+        putenv($key . '=' . $value);
+    }
+    for ($attempt = 0; $attempt < 25; $attempt++) {
+        $port = random_int(20000, 45000);
+        // Pass the environment through the inherited process block: an explicit env array can
+        // break Winsock binding in the PHP built-in server on Windows.
+        $process = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $router],
+            [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, dirname(__DIR__, 2));
+        if (!is_resource($process)) continue;
+        $ready = false;
+        for ($i = 0; $i < 40; $i++) {
+            $open = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+            if ($open) { fclose($open); $ready = true; break; }
+            if (!proc_get_status($process)['running']) break;
+            usleep(80000);
+        }
+        if ($ready) { usleep(80000); return [$process, $port]; }
+        proc_terminate($process);
+        proc_close($process);
+    }
+    foreach ($previous as $key => $value) {
+        putenv($value === false ? $key : $key . '=' . $value);
+    }
+    throw new RuntimeException('Cannot start customer test server ' . $logName);
+}
+
 $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
@@ -40,7 +76,7 @@ $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a di
 checkCustomers($db->query('SHOW TABLES')->fetchColumn() === false, 'Expected an empty customer test database');
 putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
 
-foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), SellerBotRegistry::schema(),
+foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), SellerBot::schema(), SellerBotRegistry::schema(),
     SellerBotRegistry::credentialSchema(), AgentShop::schema(), AgentShop::supportSchema(),
     \Faoxima\Orders\Checkout\SellerPlans::schema()] as $sql) {
     $db->exec($sql);
@@ -360,6 +396,74 @@ $bulkReplay = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'],
 ], $fake);
 checkCustomers($bulkReplay['message'] === 'این درخواست قبلاً ثبت شده است.' && count($sent) === 2, 'Bulk replay sent again');
 
+// Mid-request crash: the worker dies while sending the second recipient. The repeated request must
+// resume only that recipient after its short sender lease expires, never the already delivered one.
+$crashReference = '51000000-0000-4000-8000-000000000001';
+$crashReview = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'], 420001, [
+    'route' => 'owner/broadcast', 'phase' => 'review', 'context' => [],
+    'intent' => 'preview', 'slot' => 'n12', 'reference' => $crashReference,
+    'values' => ['audience' => 'active', 'msg' => 'پیام نیمه‌کاره'],
+]);
+$crashPayload = tempnam(sys_get_temp_dir(), 'yasb-crash-');
+file_put_contents($crashPayload, json_encode(['route' => 'owner/broadcast', 'phase' => 'commit', 'context' => [],
+    'reference' => $crashReference, 'token' => $crashReview['token']], JSON_THROW_ON_ERROR));
+$crashProcess = proc_open([PHP_BINARY, __DIR__ . '/fixtures/owner-customers-bulk-crash.php', $crashPayload],
+    [1 => ['file', sys_get_temp_dir() . '/yasb-owner-customers-crash.log', 'a'],
+        2 => ['file', sys_get_temp_dir() . '/yasb-owner-customers-crash.log', 'a']], $crashPipes);
+checkCustomers(is_resource($crashProcess), 'Cannot start the crash fixture');
+$crashExit = proc_close($crashProcess);
+unlink($crashPayload);
+checkCustomers($crashExit === 9, 'Crash fixture did not die mid-delivery');
+$crashId = str_replace('-', '', $crashReference);
+$afterCrash = OwnerCustomers::actions($db, 22, $crashId);
+checkCustomers(count($afterCrash) === 2 && $afterCrash[0]['customer'] === '420002' && $afterCrash[0]['state'] === 'done'
+    && $afterCrash[1]['customer'] === '420003' && $afterCrash[1]['state'] === 'skipped'
+    && str_starts_with($afterCrash[1]['detail'], 'sending:'), 'Mid-request crash state mismatch');
+checkCustomers((int) $db->query("SELECT COUNT(*) FROM checkout_customer_review WHERE tenant_id=22 AND request_id=UNHEX('$crashId')")->fetchColumn() === 1,
+    'A pending delivery lost its review draft');
+// While the sender lease is fresh a concurrent retry must not send anything.
+$sent = [];
+$crashBusy = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'], 420001, [
+    'route' => 'owner/broadcast', 'phase' => 'commit', 'context' => [],
+    'reference' => $crashReference, 'token' => $crashReview['token'],
+], $fake);
+checkCustomers($crashBusy['message'] === 'این درخواست قبلاً ثبت شده است.' && $sent === []
+    && OwnerCustomers::pendingExists($db, 22, $crashId), 'Fresh lease was double-sent');
+// A wrong token cannot use an expired-but-retained draft to resume someone else's delivery.
+$wrongToken = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'], 420001, [
+    'route' => 'owner/broadcast', 'phase' => 'commit', 'context' => [],
+    'reference' => $crashReference, 'token' => str_repeat('0', 48),
+], $fake);
+checkCustomers($wrongToken['message'] === 'این درخواست قبلاً ثبت شده است.' && $sent === [],
+    'A foreign token resumed a pending delivery');
+// Simulate the lease and review token expiring, as after a killed worker or an API timeout:
+// the retained draft lets only 420003 resume, and the already delivered 420002 is untouched.
+$db->prepare('UPDATE checkout_customer_action SET detail=? WHERE tenant_id=22 AND request_id=UNHEX(?) AND customer_id=?')
+    ->execute(['sending:1', $crashId, '420003']);
+$db->prepare('UPDATE checkout_customer_review SET expires_at=1 WHERE tenant_id=22 AND request_id=UNHEX(?)')->execute([$crashId]);
+$crashRetry = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'], 420001, [
+    'route' => 'owner/broadcast', 'phase' => 'commit', 'context' => [],
+    'reference' => $crashReference, 'token' => $crashReview['token'],
+], $fake);
+checkCustomers($crashRetry['message'] === '۲ پیام ارسال شد، ۰ ناموفق و ۰ بدون کانال تلگرام.'
+    && $sent === [['420003', 'پیام نیمه‌کاره', 'bulk_message']], 'Mid-request retry did not resume only the unfinished recipient');
+$crashFinal = OwnerCustomers::actions($db, 22, $crashId);
+checkCustomers(array_column($crashFinal, 'state') === ['done', 'done']
+    && !OwnerCustomers::pendingExists($db, 22, $crashId)
+    && (int) $db->query("SELECT COUNT(*) FROM checkout_customer_review WHERE tenant_id=22 AND request_id=UNHEX('$crashId')")->fetchColumn() === 0,
+    'Finished retry left pending rows or review draft');
+$crashReplay = OwnerCustomerWorkspace::handle($db, 'seller', $channels['seller'], 420001, [
+    'route' => 'owner/broadcast', 'phase' => 'commit', 'context' => [],
+    'reference' => $crashReference, 'token' => $crashReview['token'],
+], $fake);
+checkCustomers($crashReplay['message'] === 'این درخواست قبلاً ثبت شده است.' && count($sent) === 1,
+    'Completed crash retry sent again');
+// A blocked customer is never part of a broadcast, even with the all-audience option.
+OwnerCustomers::block($db, 22, '420003', 'tg/420001', '51000000000040008000000000000002', true, 'آزمون پیام همگانی');
+$reachable = OwnerCustomers::audience($db, 22, 'all');
+checkCustomers($reachable === ['420002'], 'Blocked customer stayed in the broadcast audience');
+OwnerCustomers::block($db, 22, '420003', 'tg/420001', '51000000000040008000000000000003', false, '');
+
 // Validation and authority guards.
 refuseCustomers(fn () => $read('owner/people', ['filter' => 'deleted']));
 refuseCustomers(fn () => $read('owner/customer', ['id' => str_repeat('9', 200)]));
@@ -392,22 +496,11 @@ refuseCustomers(fn () => OwnerCustomerWorkspace::handle($db, 'seller', $channels
     'route' => 'owner/people', 'phase' => 'read', 'context' => ['filter' => 'all'], 'extra' => true,
 ]));
 // HTTP entry through the real storefront endpoint: owner workspace, brand advertisement and customer block.
-$probe = stream_socket_server('tcp://127.0.0.1:0');
-$port = (int) substr(strrchr(stream_socket_get_name($probe, false), ':'), 1);
-fclose($probe);
 $router = __DIR__ . '/fixtures/owner-customers-router.php';
 putenv('FAOXIMA_TEST_DSN=' . getenv('FAOXIMA_TEST_DSN'));
 putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
-$server = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $router],
-    [1 => ['file', sys_get_temp_dir() . '/yasb-owner-customers.log', 'a'], 2 => ['file', sys_get_temp_dir() . '/yasb-owner-customers.log', 'a']],
-    $pipes, dirname(__DIR__, 2));
-checkCustomers(is_resource($server), 'Cannot start customer HTTP fixture');
+[$server, $port] = serveCustomers($router, 'yasb-owner-customers.log');
 $base = 'http://127.0.0.1:' . $port;
-for ($i = 0; $i < 80; $i++) {
-    $open = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.1);
-    if ($open) { fclose($open); break; }
-    usleep(50000);
-}
 $token = $seller['botToken'];
 $sign = static function (int $id) use ($token): string {
     $fields = ['auth_date' => (string) time(), 'user' => json_encode(['id' => $id], JSON_THROW_ON_ERROR)];
@@ -471,6 +564,126 @@ try {
         ['route' => 'owner/broadcast', 'context' => [], 'phase' => 'review', 'intent' => 'preview', 'slot' => 'n12',
             'reference' => '80000000-0000-4000-8000-000000000003', 'values' => ['audience' => 'active', 'msg' => '']], $sign(420001));
     checkCustomers($status === 400, 'HTTP broadcast accepted an empty message');
+    // Chat purchase path: a blocked customer gets a neutral reply and no chat effect (/shop, callbacks, receipts).
+    $telegramLog = tempnam(sys_get_temp_dir(), 'yasb-tg-');
+    [$telegramMock, $telegramPort] = serveCustomers(__DIR__ . '/fixtures/owner-customers-telegram.php', 'yasb-owner-customers-tg.log',
+        ['OWNER_TEST_TG_LOG' => $telegramLog]);
+    // One more ephemeral router for SellerBot with a known webhook secret and the local mock API origin.
+    $botSecret = $sellerHook;
+    [$botServer, $botPort] = serveCustomers(__DIR__ . '/fixtures/owner-customers-bot-router.php', 'yasb-owner-customers-bot.log', [
+        'OWNER_TEST_WEBHOOK_SECRET' => $botSecret,
+        'FAOXIMA_SELLER_BOT_FIXTURE_API' => 'http://127.0.0.1:' . $telegramPort,
+    ]);
+    $botUpdate = static function (int $actor, string $text, ?string $callback = null, int $updateId = 1) use ($botPort, $botSecret): array {
+        $from = ['id' => $actor, 'is_bot' => false, 'first_name' => 'Fixture'];
+        $chat = ['id' => $actor, 'type' => 'private'];
+        $message = ['message_id' => 100 + $updateId, 'date' => time(), 'chat' => $chat];
+        $update = $callback === null
+            ? ['update_id' => $updateId, 'message' => $message + ['from' => $from, 'text' => $text]]
+            : ['update_id' => $updateId, 'callback_query' => ['id' => (string) (900 + $updateId), 'from' => $from,
+                'message' => $message + ['text' => 'old'], 'chat_instance' => 'fixture', 'data' => $callback]];
+        return [$updateId, $update];
+    };
+    $sendBot = static function (array $update) use ($botPort, $botSecret): int {
+        $context = stream_context_create(['http' => ['method' => 'POST',
+            'header' => "Content-Type: application/json\r\nX-Telegram-Bot-Api-Secret-Token: $botSecret",
+            'content' => json_encode($update, JSON_THROW_ON_ERROR), 'ignore_errors' => true, 'timeout' => 8]]);
+        @file_get_contents('http://127.0.0.1:' . $botPort . '/?channel=seller', false, $context);
+        return isset($http_response_header[0]) ? (int) explode(' ', $http_response_header[0])[1] : 0;
+    };
+    $telegramCalls = static function () use ($telegramLog): array {
+        $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
+        return array_map(static fn (string $line): array => [
+            'path' => explode(' ', $line, 2)[0], 'payload' => json_decode(explode(' ', $line, 2)[1] ?? '{}', true)], $lines);
+    };
+    try {
+        // Block the customer through the existing owner HTTP flow first.
+        $blockRef2 = '80000000-0000-4000-8000-000000000004';
+        [$status, $reviewed] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
+            ['route' => 'owner/customer', 'context' => ['id' => '420002'], 'phase' => 'review',
+                'intent' => 'doBlock', 'slot' => 'n12', 'id' => 'block', 'reference' => $blockRef2,
+                'values' => ['blockWhy' => 'مسدودی مسیر چت'], 'dialog' => 'owner/block3',
+                'source' => ['intent' => 'block3', 'slot' => 'n51']], $sign(420001));
+        [$status, $committed] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
+            ['route' => 'owner/customer', 'context' => ['id' => '420002'], 'phase' => 'commit', 'reference' => $blockRef2,
+                'token' => $reviewed['obj']['token']], $sign(420001));
+        checkCustomers($status === 200 && OwnerCustomers::blocked($db, 22, '420002'), 'Chat gate setup block failed');
+        // Dashboard counters before the blocked chat attempts.
+        $before = [
+            'drafts' => (int) $db->query('SELECT COUNT(*) FROM checkout_draft WHERE tenant_id=22')->fetchColumn(),
+            'invoices' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn(),
+            'holds' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_credit_hold WHERE tenant_id=22')->fetchColumn(),
+            'reserved' => (int) $db->query('SELECT COALESCE(SUM(reserved_toman),0) FROM checkout_seller_credit WHERE tenant_id=22')->fetchColumn(),
+            'notices' => (int) $db->query('SELECT COUNT(*) FROM checkout_gateway_notice WHERE tenant_id=22')->fetchColumn(),
+        ];
+        $seq = 500;
+        $blockedReplies = [];
+        // /shop command, quote callback (ys:q:), issue callback (ys:p:), orders and services callbacks.
+        foreach ([[$botUpdate(420002, '/shop', null, ++$seq)], [$botUpdate(420002, '', 'ys:c:0', ++$seq)],
+            [$botUpdate(420002, '', 'ys:q:' . substr(hash('sha256', 'standard'), 0, 32), ++$seq)],
+            [$botUpdate(420002, '', 'ys:s:0', ++$seq)]] as [$entry]) {
+            [$id, $update] = $entry;
+            $countBefore = count($telegramCalls());
+            $httpStatus = $sendBot($update);
+            $new = array_slice($telegramCalls(), $countBefore);
+            $messages = array_values(array_filter($new, static fn (array $c): bool => str_contains($c['path'], '/sendMessage')));
+            checkCustomers($httpStatus === 200 && count($messages) === 1
+                && $messages[0]['payload']['text'] === CheckoutConversation::UNAVAILABLE
+                && !isset($messages[0]['payload']['reply_markup']), 'Blocked chat command was not neutrally refused');
+            checkCustomers(!str_contains(json_encode($messages), 'پلن') && !str_contains(json_encode($messages), 'فاکتور')
+                && !str_contains(json_encode($messages), 'مسدود'), 'Blocked reply leaked menu, invoice or block status');
+            $blockedReplies[] = $messages[0]['payload']['text'];
+        }
+        $after = [
+            'drafts' => (int) $db->query('SELECT COUNT(*) FROM checkout_draft WHERE tenant_id=22')->fetchColumn(),
+            'invoices' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_invoice')->fetchColumn(),
+            'holds' => (int) $db->query('SELECT COUNT(*) FROM checkout_seller_credit_hold WHERE tenant_id=22')->fetchColumn(),
+            'reserved' => (int) $db->query('SELECT COALESCE(SUM(reserved_toman),0) FROM checkout_seller_credit WHERE tenant_id=22')->fetchColumn(),
+            'notices' => (int) $db->query('SELECT COUNT(*) FROM checkout_gateway_notice WHERE tenant_id=22')->fetchColumn(),
+        ];
+        checkCustomers($after === $before, 'Blocked chat commands created drafts, invoices or holds');
+        // Chat receipt (photo reply) is refused too, and the primary bot path shares the same guard.
+        $chatDraft = $db->prepare('INSERT INTO checkout_draft (tenant_id,customer_id,request_reference,operation_key,final_price,created_at,expires_at)
+            VALUES (22,?,?,?,?,?,?)');
+        $chatDraft->execute(['420002', 'req-chat', 'getconfigafterpay|standard', 89000, time(), time() + 900]);
+        $chatInvoice = str_repeat('e', 32);
+        $db->prepare('INSERT INTO checkout_seller_invoice (id,draft_id,issued_at) VALUES (UNHEX(?),?,?)')
+            ->execute([$chatInvoice, (int) $db->lastInsertId(), time()]);
+        $openReceipt = ChatReceipt::accept($db, $channels['seller'],
+            ['chatId' => 420002, 'invoice' => $chatInvoice, 'botId' => '124', 'updateId' => 99001, 'photo' => 'AAAA'], true);
+        checkCustomers($openReceipt === false, 'Blocked customer could submit a chat receipt');
+        $openCheck = ChatReceipt::accept($db, $channels['seller'],
+            ['chatId' => 420002, 'invoice' => $chatInvoice, 'botId' => '124', 'updateId' => 99002, 'photo' => 'AAAA'], false);
+        checkCustomers($openCheck === false && (int) $db->query('SELECT COUNT(*) FROM seller_bot_updates WHERE update_id IN (99001,99002)')->fetchColumn() === 0,
+            'Blocked chat receipt check touched receipt state');
+        // Unblocked customer still gets the normal shop catalog on the same path.
+        $unblockRef2 = '80000000-0000-4000-8000-000000000005';
+        [$status, $reviewed] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
+            ['route' => 'owner/customer', 'context' => ['id' => '420002'], 'phase' => 'review',
+                'intent' => 'doBlock', 'slot' => 'n12', 'id' => 'unblock', 'reference' => $unblockRef2,
+                'values' => ['blockWhy' => ''], 'dialog' => 'owner/block3',
+                'source' => ['intent' => 'block3', 'slot' => 'n51']], $sign(420001));
+        [$status, $committed] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
+            ['route' => 'owner/customer', 'context' => ['id' => '420002'], 'phase' => 'commit', 'reference' => $unblockRef2,
+                'token' => $reviewed['obj']['token']], $sign(420001));
+        checkCustomers($status === 200 && !OwnerCustomers::blocked($db, 22, '420002'), 'Chat gate teardown unblock failed');
+        $countBefore = count($telegramCalls());
+        [$id, $update] = $botUpdate(420002, '/shop', null, ++$seq);
+        checkCustomers($sendBot($update) === 200, 'Unblocked chat command failed');
+        $new = array_slice($telegramCalls(), $countBefore);
+        $messages = array_values(array_filter($new, static fn (array $c): bool => str_contains($c['path'], '/sendMessage')));
+        checkCustomers(count($messages) === 1 && $messages[0]['payload']['text'] !== CheckoutConversation::UNAVAILABLE
+            && isset($messages[0]['payload']['reply_markup']), 'Unblocked customer lost the chat catalog');
+        // Authoritative cancel/retry check: after the crash retry no old pending rows remain.
+        checkCustomers((int) $db->query("SELECT COUNT(*) FROM checkout_customer_action WHERE state='skipped' AND detail LIKE 'sending:%'")->fetchColumn() === 0,
+            'Stale sender leases remained after delivery');
+    } finally {
+        proc_terminate($botServer);
+        proc_close($botServer);
+        proc_terminate($telegramMock);
+        proc_close($telegramMock);
+        @unlink($telegramLog);
+    }
 } finally {
     proc_terminate($server);
     proc_close($server);

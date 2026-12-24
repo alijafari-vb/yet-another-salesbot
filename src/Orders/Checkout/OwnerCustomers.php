@@ -16,6 +16,8 @@ use PDO;
 final class OwnerCustomers
 {
     public const KINDS = ['note', 'message', 'block', 'unblock', 'resend', 'bulk_message'];
+    /** Seconds a sender keeps an unfinished recipient reserved before another retry may take it. */
+    private const LEASE = 30;
 
     public static function schema(): array
     {
@@ -88,6 +90,10 @@ final class OwnerCustomers
             $sql .= ' AND COALESCE(k.blocked,0)=0';
         } elseif ($filter === 'blocked') {
             $sql .= ' AND COALESCE(k.blocked,0)=1';
+        }
+        // Broadcasts always respect a block, even when the owner picks the whole directory.
+        elseif ($filter === 'reachable') {
+            $sql .= ' AND COALESCE(k.blocked,0)=0';
         }
         $needle = trim($query);
         if ($needle !== '') {
@@ -267,25 +273,63 @@ final class OwnerCustomers
         }
     }
 
-    /** Atomically records an in-progress delivery so a retried request never sends twice. */
+    /** Atomically claims one in-progress delivery. A new request inserts a pending row. */
     public static function claim(PDO $db, int $shop, string $request, string $customer, string $kind, string $actor): void
     {
-        self::auditWrite($db, $shop, $request, $customer, $kind, $actor, 'skipped', 'pending');
+        if (!in_array($kind, self::KINDS, true) || !preg_match('/\A[a-f0-9]{32}\z/', $request)) {
+            throw new InvalidArgumentException('Invalid audit entry');
+        }
+        $db->prepare('INSERT IGNORE INTO checkout_customer_action
+            (tenant_id,request_id,customer_id,kind,actor,state,detail,created_at)
+            VALUES (?,UNHEX(?),?,?,?,\'skipped\',\'pending\',?)')
+            ->execute([$shop, $request, $customer, $kind, $actor, time()]);
+    }
+
+    /**
+     * Atomically takes a short lease on one unfinished recipient before any Telegram send.
+     * Only rows still waiting (pending) or whose sender lease expired are claimable, so a retried
+     * request can finish interrupted work without sending to a delivered or failed customer again.
+     */
+    public static function begin(PDO $db, int $shop, string $request, string $customer, string $kind, ?int $now = null): bool
+    {
+        $now ??= time();
+        $lease = 'sending:' . ($now + self::LEASE);
+        $take = $db->prepare('UPDATE checkout_customer_action SET detail=?
+            WHERE tenant_id=? AND request_id=UNHEX(?) AND customer_id=? AND kind=?
+              AND state=\'skipped\' AND (detail=\'pending\' OR (detail LIKE \'sending:%\' AND CAST(SUBSTRING(detail,9) AS UNSIGNED)<=?))');
+        $take->execute([$lease, $shop, $request, $customer, $kind, $now]);
+        return $take->rowCount() === 1;
     }
 
     public static function finish(PDO $db, int $shop, string $request, string $customer, string $kind, string $state, string $detail): void
     {
+        if (!in_array($state, ['done', 'failed', 'skipped'], true)) throw new InvalidArgumentException('Invalid delivery state');
         $db->prepare('UPDATE checkout_customer_action SET state=?, detail=? WHERE tenant_id=? AND request_id=UNHEX(?)
-            AND customer_id=? AND kind=? AND state=\'skipped\' AND detail=\'pending\'')
+            AND customer_id=? AND kind=? AND state=\'skipped\' AND detail LIKE \'sending:%\'')
             ->execute([$state, mb_substr($detail, 0, 1000), $shop, $request, $customer, $kind]);
     }
 
-    /** @return list<array{kind:string,state:string,detail:string}> */
-    public static function hasAction(PDO $db, int $shop, string $request): bool
+    /** True while any recipient of this request has not reached a final state. */
+    public static function pendingExists(PDO $db, int $shop, string $request): bool
     {
-        $read = $db->prepare('SELECT 1 FROM checkout_customer_action WHERE tenant_id=? AND request_id=UNHEX(?) LIMIT 1');
+        $read = $db->prepare('SELECT 1 FROM checkout_customer_action WHERE tenant_id=? AND request_id=UNHEX(?)
+            AND state=\'skipped\' AND (detail=\'pending\' OR detail LIKE \'sending:%\') LIMIT 1');
         $read->execute([$shop, $request]);
         return (bool) $read->fetchColumn();
+    }
+
+    /** @return list<array{customer:string,kind:string,state:string,detail:string}> audit rows for one request */
+    public static function actions(PDO $db, int $shop, string $request): array
+    {
+        $read = $db->prepare('SELECT customer_id, kind, state, detail FROM checkout_customer_action
+            WHERE tenant_id=? AND request_id=UNHEX(?) ORDER BY id ASC');
+        $read->execute([$shop, $request]);
+        $rows = [];
+        foreach ($read->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $rows[] = ['customer' => (string) $row['customer_id'], 'kind' => (string) $row['kind'],
+                'state' => (string) $row['state'], 'detail' => (string) $row['detail']];
+        }
+        return $rows;
     }
 
     /** Default Telegram delivery over the seller bot token. Returns the raw API result array. */
@@ -323,7 +367,7 @@ final class OwnerCustomers
     /** @return list<string> numeric Telegram customers that can receive a broadcast */
     public static function audience(PDO $db, int $shop, string $filter, array $selected = []): array
     {
-        $rows = self::search($db, $shop, '', $filter === 'active' ? 'active' : '');
+        $rows = self::search($db, $shop, '', $filter === 'active' ? 'active' : 'reachable');
         $ids = [];
         foreach ($rows as $row) {
             if ($selected !== [] && !in_array($row['customer'], $selected, true)) continue;

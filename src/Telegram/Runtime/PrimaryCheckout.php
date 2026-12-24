@@ -77,7 +77,11 @@ final class PrimaryCheckout
                 // A missing storefront must not interrupt a native purchase.
             }
         }
-        if ($rotation) {
+        $blocked = $ticket === null
+            && \Faoxima\Orders\Checkout\OwnerCustomers::blocked($pdo, (int) $channel['sellerId'], (string) $customer);
+        if ($blocked) {
+            [$text, $markup] = [CheckoutConversation::UNAVAILABLE, ['inline_keyboard' => []]];
+        } elseif ($rotation) {
             try {
                 [$text, $markup] = \Faoxima\Orders\Checkout\TransferDestination::respond($pdo, $channels, $customer,
                     $callback ? $match[1] : 'preview', $callback ? $match[2] : $match[1]);

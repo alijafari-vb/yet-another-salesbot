@@ -20,6 +20,8 @@ use PDO;
 final class CheckoutConversation
 {
     private const PAGE_SIZE = 6;
+    /** Neutral reply for a blocked customer; never reveals that the account was blocked. */
+    public const UNAVAILABLE = 'این بخش در حال حاضر برای حساب شما در دسترس نیست. برای ادامه با پشتیبانی فروشگاه تماس بگیرید.';
 
     public static function miniAppLink(string $url, string $channel): string
     {
@@ -45,6 +47,9 @@ final class CheckoutConversation
 
     public static function respond(PDO $pdo, array $channel, string $customer, array $action, int $updateId, ?string $notificationChannel = null, ?string $storefront = null): array
     {
+        if (\Faoxima\Orders\Checkout\OwnerCustomers::blocked($pdo, (int) $channel['sellerId'], $customer)) {
+            return [self::UNAVAILABLE, []];
+        }
         try {
             $reply = self::reply($pdo, $channel, $customer, $action[0], $action[1], $updateId, $notificationChannel);
             [$text, $buttons] = $reply;

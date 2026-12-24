@@ -57,6 +57,7 @@ final class OwnerCustomerWorkspace
             if ($phase === 'review') return ['model' => self::review($db, $shop, $route, $actor, $scope, $requestId, $request)];
             return self::commit($db, $shop, $route, $actor, $scope, $requestId, $request);
         });
+        $attempted = $sent = $failed = $skipped = 0;
         if (($result['deliveries'] ?? []) !== []) {
             if ($send === null) {
                 $token = (string) ($channel['botToken'] ?? '');
@@ -64,22 +65,33 @@ final class OwnerCustomerWorkspace
                 $send = \Faoxima\Orders\Checkout\OwnerCustomers::transport($token);
             }
             $shop = (int) $channel['sellerId'];
-            $sent = $failed = $skipped = 0;
             foreach ($result['deliveries'] as $delivery) {
+                // Claim each recipient atomically with a short lease so concurrent replays never double-send.
+                if (!\Faoxima\Orders\Checkout\OwnerCustomers::begin($db, $shop, $requestId, $delivery['customer'], $delivery['kind'])) {
+                    continue;
+                }
+                $attempted++;
                 $outcome = \Faoxima\Orders\Checkout\OwnerCustomers::deliver($send, $delivery['customer'], $delivery['body'], $delivery['kind']);
                 \Faoxima\Orders\Checkout\OwnerCustomers::finish($db, $shop, $requestId, $delivery['customer'], $delivery['kind'],
                     $outcome['state'], $outcome['detail']);
-                if ($outcome['state'] === 'done') $sent++;
-                elseif ($outcome['state'] === 'failed') $failed++;
-                else $skipped++;
+            }
+            foreach (\Faoxima\Orders\Checkout\OwnerCustomers::actions($db, $shop, $requestId) as $row) {
+                if ($row['state'] === 'done') $sent++;
+                elseif ($row['state'] === 'failed') $failed++;
+                elseif ($row['state'] === 'skipped'
+                    && !in_array($row['detail'], ['pending'], true) && !str_starts_with($row['detail'], 'sending:')) $skipped++;
             }
             $kind = $result['deliveries'][0]['kind'];
-            $result['model']['message'] = match ($kind) {
+            $result['model']['message'] = $attempted === 0 ? 'این درخواست قبلاً ثبت شده است.' : match ($kind) {
                 'message' => $skipped === 1 ? 'مشتری کانال تلگرام ندارد؛ پیام ارسال نشد.' : ($sent === 1 ? 'پیام ارسال شد.' : 'ارسال پیام ناموفق بود.'),
                 'resend' => $skipped === 1 ? 'مشتری کانال تلگرام ندارد؛ لینک ارسال نشد.' : ($sent === 1 ? 'لینک اشتراک دوباره ارسال شد.' : 'ارسال دوباره انجام نشد.'),
                 default => self::digits(sprintf('%d پیام ارسال شد، %d ناموفق و %d بدون کانال تلگرام.', $sent, $failed, $skipped)),
             };
             unset($result['deliveries']);
+            if (!\Faoxima\Orders\Checkout\OwnerCustomers::pendingExists($db, $shop, $requestId)) {
+                $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND request_id=UNHEX(?)')
+                    ->execute([$shop, $requestId]);
+            }
         }
         if ($phase === 'commit') {
             $message = (string) ($result['model']['message'] ?? '');
@@ -351,9 +363,13 @@ final class OwnerCustomerWorkspace
         }
         $payload = json_encode(['route' => $route, 'customer' => $customer, 'change' => $change], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $token = bin2hex(random_bytes(24));
-        $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND expires_at<=?')->execute([$shop, time()]);
-        $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND actor=? AND route=? AND customer_id=?')
-            ->execute([$shop, 'tg/' . $actor, $route, $customer]);
+        // Keep drafts that still have unfinished recipients so a crashed delivery can be resumed later.
+        $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND expires_at<=?
+            AND request_id NOT IN (SELECT request_id FROM checkout_customer_action WHERE tenant_id=? AND state=\'skipped\')')
+            ->execute([$shop, time(), $shop]);
+        $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND actor=? AND route=? AND customer_id=?
+            AND request_id NOT IN (SELECT request_id FROM checkout_customer_action WHERE tenant_id=? AND state=\'skipped\')')
+            ->execute([$shop, 'tg/' . $actor, $route, $customer, $shop]);
         $db->prepare('INSERT INTO checkout_customer_review
             (tenant_id,request_id,actor,route,customer_id,kind,draft,token_hash,expires_at)
             VALUES (?,UNHEX(?),?,?,?,?,?,?,?)')
@@ -376,10 +392,16 @@ final class OwnerCustomerWorkspace
         if (!$review) {
             $seen = $db->prepare('SELECT 1 FROM checkout_customer_action WHERE tenant_id=? AND request_id=UNHEX(?) LIMIT 1');
             $seen->execute([$shop, $requestId]);
-            if ($seen->fetchColumn()) {
-                return ['model' => ['route' => $route, 'message' => 'این درخواست قبلاً ثبت شده است.']];
-            }
-            throw new DomainException('Review expired or unknown');
+            if (!$seen->fetchColumn()) throw new DomainException('Review expired or unknown');
+            // Resume only when the original token holder repeats the request and recipients are unfinished.
+            $retained = $db->prepare('SELECT actor,route,customer_id FROM checkout_customer_review
+                WHERE tenant_id=? AND request_id=UNHEX(?) AND token_hash=? LIMIT 1');
+            $retained->execute([$shop, $requestId, hash('sha256', $token, true)]);
+            $holder = $retained->fetch(PDO::FETCH_ASSOC);
+            $scopeMatches = $holder && $holder['route'] === $route && $holder['actor'] === 'tg/' . $actor
+                && $holder['customer_id'] === $customer;
+            $pending = $scopeMatches ? self::pendingDeliveries($db, $shop, $route, $actor, $requestId) : [];
+            return ['model' => ['route' => $route, 'message' => 'این درخواست قبلاً ثبت شده است.'], 'deliveries' => $pending];
         }
         if ($review['route'] !== $route || $review['actor'] !== 'tg/' . $actor || $review['customer_id'] !== $customer) {
             throw new DomainException('Review scope mismatch');
@@ -402,12 +424,46 @@ final class OwnerCustomerWorkspace
                 OwnerCustomers::claim($db, $shop, $requestId, (string) $recipient, $kind, $admin);
                 $deliveries[] = ['customer' => (string) $recipient, 'body' => $body, 'kind' => $kind];
             }
+            if ($deliveries === []) {
+                // Nothing to send: keep the review until it expires so a retry stays a no-op
+                // without inventing an audit row for a recipient that does not exist.
+                return ['model' => ['route' => $route, 'message' => 'مشتری دارای کانال تلگرام برای این پیام پیدا نشد.'], 'deliveries' => []];
+            }
             $message = '';
+            // The review draft is retained until every recipient has a final state so an interrupted
+            // request (process death, API timeout) can resume only the unfinished recipients.
+            return ['model' => ['route' => $route, 'message' => $message], 'deliveries' => $deliveries];
         } else {
             throw new InvalidArgumentException();
         }
         $db->prepare('DELETE FROM checkout_customer_review WHERE tenant_id=? AND request_id=UNHEX(?)')->execute([$shop, $requestId]);
         return ['model' => ['route' => $route, 'message' => $message], 'deliveries' => $deliveries];
+    }
+
+    /** @return list<array{customer:string,body:string,kind:string}> unfinished recipients for a stored delivery request */
+    private static function pendingDeliveries(PDO $db, int $shop, string $route, int $actor, string $requestId): array
+    {
+        $pending = [];
+        foreach (OwnerCustomers::actions($db, $shop, $requestId) as $row) {
+            if ($row['state'] === 'skipped' && ($row['detail'] === 'pending' || str_starts_with($row['detail'], 'sending:'))) {
+                $pending[] = $row;
+            }
+        }
+        if ($pending === []) return [];
+        $read = $db->prepare('SELECT actor,route,draft FROM checkout_customer_review WHERE tenant_id=? AND request_id=UNHEX(?) LIMIT 1');
+        $read->execute([$shop, $requestId]);
+        $review = $read->fetch(PDO::FETCH_ASSOC);
+        if (!$review || $review['route'] !== $route || $review['actor'] !== 'tg/' . $actor) return [];
+        $change = json_decode((string) $review['draft'], true, 8, JSON_THROW_ON_ERROR)['change'];
+        $kind = (string) $change['kind'];
+        if (!in_array($kind, ['message', 'resend', 'bulk_message'], true)) return [];
+        $body = $kind === 'resend' ? (string) ($change['link'] ?? '') : (string) $change['text'];
+        $deliveries = [];
+        foreach ($pending as $row) {
+            if ($row['kind'] !== $kind) continue;
+            $deliveries[] = ['customer' => $row['customer'], 'body' => $body, 'kind' => $kind];
+        }
+        return $deliveries;
     }
 
     private static function statusLabel(string $status): string

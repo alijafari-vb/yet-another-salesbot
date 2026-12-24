@@ -22,6 +22,7 @@ final class ChatReceipt
             if ($seen->fetchColumn()) return false;
             $shop = $channel['sellerId'];
             $buyer = (string) $data['chatId'];
+            if (\Faoxima\Orders\Checkout\OwnerCustomers::blocked($db, $shop, $buyer)) return false;
             $invoice = $data['invoice'];
             $order = CheckoutInvoices::find($db, $shop, $buyer, $invoice);
             if (!$order || $order['state'] !== 'awaiting_payment'
