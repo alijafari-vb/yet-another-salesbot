@@ -7,6 +7,7 @@ namespace Faoxima\Api\Endpoints;
 use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\BankFundingWorkspace;
 use Faoxima\Api\Runtime\OwnerCustomerWorkspace;
+use Faoxima\Api\Runtime\OwnerReportWorkspace;
 use Faoxima\Api\Runtime\SellerCreditWorkspace;
 use Faoxima\Api\Runtime\SellerManagementWorkspace;
 use Faoxima\Api\Runtime\SellerPlanWorkspace;
@@ -211,6 +212,19 @@ final class CheckoutDraft
                         Response::badRequest();
                     } catch (DomainException) {
                         Response::fail(409, 'Review current customer');
+                    }
+                    return;
+                }
+                if (in_array($payload['route'] ?? null, OwnerReportWorkspace::ROUTES, true)) {
+                    if (!$bankOwner) Response::forbidden();
+                    parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? '', $ownerSession);
+                    $sessionStart = isset($ownerSession['auth_date']) ? (int) $ownerSession['auth_date'] : null;
+                    try {
+                        Response::ok(OwnerReportWorkspace::handle($connect(), $name, $channel, (int) $customerId, $payload, $sessionStart));
+                    } catch (InvalidArgumentException) {
+                        Response::badRequest();
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current report or expense');
                     }
                     return;
                 }
@@ -454,6 +468,7 @@ final class CheckoutDraft
                         if (OwnerCustomerWorkspace::available($connect(), (int) $sellerId)) {
                             array_push($result['workspace'], ...OwnerCustomerWorkspace::ROUTES);
                         }
+                        array_push($result['workspace'], ...OwnerReportWorkspace::ROUTES);
                         if (!empty($result['managePlans'])) {
                             $result['workspace'][] = SellerPlanWorkspace::PRODUCTS;
                             $result['workspace'][] = SellerPlanWorkspace::EDITOR;

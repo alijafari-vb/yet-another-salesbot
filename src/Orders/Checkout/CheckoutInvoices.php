@@ -111,6 +111,7 @@ final class CheckoutInvoices
             Notices::schema(),
             ...StorefrontIdentityLink::schema(),
             ...OwnerCustomers::schema(),
+            ...OwnerReport::schema(),
         ];
     }
 
