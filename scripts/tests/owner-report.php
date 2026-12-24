@@ -110,6 +110,21 @@ $db->prepare('INSERT INTO checkout_seller_refund
     (tenant_id,receipt_reference,invoice_id,payment_id,amount_toman,wholesale_toman,recorded_at)
     VALUES (22,?,UNHEX(?),?,?,?,?)')->execute(['refund/one', $invoiceA, 'card/one', 10000, 6000, $now - 500]);
 
+// Refund-only period later: this payment and cost capture happened before the refund window.
+$db->prepare('INSERT INTO checkout_draft (tenant_id,customer_id,request_reference,operation_key,final_price,wholesale_toman,created_at,expires_at)
+    VALUES (22,?,?,?,?,?,?,?)')->execute(['420002', 'r-d', 'getconfigafterpay|standard', 100000, 60000, $now - 6100, $now - 5000]);
+$draftD = (int) $db->lastInsertId();
+$invoiceD = str_repeat('6', 32);
+$db->prepare('INSERT INTO checkout_seller_invoice (id,draft_id,issued_at) VALUES (UNHEX(?),?,?)')->execute([$invoiceD, $draftD, $now - 6100]);
+$db->prepare("INSERT INTO checkout_seller_delivery (invoice_id,state,delivered_at) VALUES (UNHEX(?),'delivered',?)")->execute([$invoiceD, $now - 6000]);
+$db->prepare('INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at) VALUES (22,?,UNHEX(?),?,?)')
+    ->execute(['card/d', $invoiceD, 100000, $now - 6000]);
+$db->prepare("INSERT INTO checkout_seller_credit_hold (invoice_id,tenant_id,amount_toman,state,updated_at) VALUES (UNHEX(?),22,60000,'captured',?)")
+    ->execute([$invoiceD, $now - 6000]);
+$db->prepare('INSERT INTO checkout_seller_refund
+    (tenant_id,receipt_reference,invoice_id,payment_id,amount_toman,wholesale_toman,recorded_at)
+    VALUES (22,?,UNHEX(?),?,?,?,?)')->execute(['refund/d', $invoiceD, 'card/d', 10000, 6000, $now - 5000]);
+
 // Retail sale B: wallet payment and no captured hold, so its cost is estimated from the draft.
 $db->prepare('INSERT INTO checkout_draft (tenant_id,customer_id,request_reference,operation_key,final_price,wholesale_toman,created_at,expires_at)
     VALUES (22,?,?,?,?,?,?,?)')->execute(['420002', 'r-b', 'getconfigafterpay|standard', 20000, 15000, $now - 1500, $now + 900]);
@@ -169,7 +184,7 @@ $db->prepare("INSERT INTO checkout_seller_credit_hold (invoice_id,tenant_id,amou
 
 // Expenses of the session; fee 3000, other 7000.
 // Keep the wholesale control account consistent with the captured hold and wholesale refund.
-$db->exec('UPDATE checkout_seller_credit SET outstanding_toman=54000 WHERE tenant_id=22');
+$db->exec('UPDATE checkout_seller_credit SET outstanding_toman=108000 WHERE tenant_id=22');
 checkReport(OwnerReport::postExpense($db, 22, 'tg/420001', 'fee-1', 'fee', 3000, 'کارمزد درگاه', $now - 700) === 'recorded', 'Fee expense');
 checkReport(OwnerReport::postExpense($db, 22, 'tg/420001', 'node-1', 'node', 5000, 'سرور آزمایشی', $now - 650) === 'recorded', 'Node expense');
 checkReport(OwnerReport::postExpense($db, 22, 'tg/420001', 'sup-1', 'support', 2000, 'پشتیبانی آزمایشی', $now - 600) === 'recorded', 'Support expense');
@@ -277,6 +292,82 @@ refuseReport(fn () => OwnerReportWorkspace::handle($db, 'seller', $channels['sel
         'intent' => 'biCheck', 'slot' => 'n18', 'reference' => '60000000-0000-4000-8000-000000000003',
         'values' => ['biType' => 'support', 'biN' => '1500', 'biRef' => 'sup-2', 'biNote' => 'تکرار مرجع']], $sessionStart));
 
+// Refund-only period: gross zero, refund and wholesale cost reversal on the same document row.
+$refundOnly = OwnerReport::report($db, 22, $now - 5500, $now - 4500, 'all');
+checkReport($refundOnly['sales']['retailGrossToman'] === 0 && $refundOnly['sales']['refundsToman'] === 10000
+    && $refundOnly['sales']['retailNetToman'] === -10000 && $refundOnly['cost']['finalToman'] === -6000
+    && $refundOnly['marginToman'] === -4000, 'Refund-only period totals did not reconcile');
+checkReport(count($refundOnly['orderItems']) === 1
+    && $refundOnly['orderItems'][0]['invoice'] === $invoiceD
+    && $refundOnly['orderItems'][0]['grossToman'] === 0
+    && $refundOnly['orderItems'][0]['refundToman'] === 10000
+    && $refundOnly['orderItems'][0]['netToman'] === -10000
+    && $refundOnly['orderItems'][0]['costToman'] === -6000
+    && $refundOnly['orderItems'][0]['paymentInPeriod'] === false
+    && array_sum(array_column($refundOnly['orderItems'], 'netToman')) === $refundOnly['sales']['retailNetToman']
+    && array_sum(array_column($refundOnly['orderItems'], 'costToman')) === $refundOnly['cost']['totalToman'],
+    'Refund-only document detail did not match the period totals');
+
+// More than 500 expense documents must all be included, with allocation equal to the ledger total.
+for ($i = 0; $i < 501; $i++) {
+    checkReport(OwnerReport::postExpense($db, 22, 'tg/420001', sprintf('bulk-%03d', $i), 'node', 100,
+        'سند انبوه ' . $i, $now - 500 + $i) === 'recorded', 'Bulk expense ' . $i);
+}
+$overflow = $read()['report'];
+$allocated = array_sum(array_column($overflow['allocation']['shares'], 'allocatedToman'));
+checkReport($overflow['expenses']['totalToman'] === 61600
+    && count($overflow['expenses']['documents']) === 505
+    && $overflow['contributionToman'] === -600
+    && $overflow['allocation']['allocatedToman'] === 61600 && $allocated === 61600,
+    'Expense ledger or allocation silently capped documents');
+
+// Status filters must find matching rows beyond the old 200/300 row display limits.
+$lateStart = $now - 20000;
+$lateEnd = $now - 14000;
+$insertDraft = $db->prepare('INSERT INTO checkout_draft (tenant_id,customer_id,request_reference,operation_key,final_price,wholesale_toman,created_at,expires_at)
+    VALUES (22,?,?,?,?,?,?,?)');
+$insertInvoice = $db->prepare('INSERT INTO checkout_seller_invoice (id,draft_id,issued_at) VALUES (UNHEX(?),?,?)');
+$insertDelivery = $db->prepare("INSERT INTO checkout_seller_delivery (invoice_id,state,delivered_at) VALUES (UNHEX(?),'delivered',?)");
+$insertReceipt = $db->prepare("INSERT INTO checkout_card_receipt (invoice_id,tenant_id,receipt_id,photo_hash,state,submitted_at)
+    VALUES (UNHEX(?),22,UNHEX(?),UNHEX(?),'approved',?)");
+for ($i = 0; $i < 301; $i++) {
+    $invoiceId = sprintf('%032x', 0x800000 + $i);
+    $stamp = $lateStart + $i;
+    $insertDraft->execute(['420002', 'late-order-' . $i, 'getconfigafterpay|standard', 1000, 500, $stamp, $stamp + 900]);
+    $lateDraft = (int) $db->lastInsertId();
+    $insertInvoice->execute([$invoiceId, $lateDraft, $stamp]);
+    $insertDelivery->execute([$invoiceId, $stamp]);
+    if ($i < 201) {
+        $insertReceipt->execute([$invoiceId, sprintf('%032x', 0x900000 + $i), str_repeat('b', 64), $stamp]);
+    }
+}
+$pendingInvoice = sprintf('%032x', 0x800999);
+$pendingStamp = $lateEnd - 10;
+$insertDraft->execute(['420002', 'late-problem', 'getconfigafterpay|standard', 1000, 500, $pendingStamp, $pendingStamp + 900]);
+$pendingDraft = (int) $db->lastInsertId();
+$insertInvoice->execute([$pendingInvoice, $pendingDraft, $pendingStamp]);
+$db->prepare("INSERT INTO checkout_seller_delivery (invoice_id,state) VALUES (UNHEX(?),'ready_for_delivery')")->execute([$pendingInvoice]);
+$db->prepare("INSERT INTO checkout_card_receipt (invoice_id,tenant_id,receipt_id,photo_hash,state,submitted_at)
+    VALUES (UNHEX(?),22,UNHEX(?),UNHEX(?),'pending',?)")
+    ->execute([$pendingInvoice, sprintf('%032x', 0x900999), str_repeat('c', 64), $pendingStamp]);
+$latePending = OwnerReport::report($db, 22, $lateStart, $lateEnd, 'pending');
+checkReport($latePending['receipts']['matchedCount'] === 1 && count($latePending['receipts']['items']) === 1
+    && $latePending['receipts']['items'][0]['state'] === 'pending'
+    && $latePending['receipts']['items'][0]['invoice'] === $pendingInvoice,
+    'Status filter ran after the receipt display cap');
+$lateProblem = OwnerReport::report($db, 22, $lateStart, $lateEnd, 'problem');
+checkReport($lateProblem['orders']['matchedCount'] === 1 && count($lateProblem['orders']['items']) === 1
+    && $lateProblem['orders']['items'][0]['status'] === 'ready_for_delivery'
+    && $lateProblem['orders']['items'][0]['invoice'] === $pendingInvoice
+    && $lateProblem['receipts']['matchedCount'] === 1,
+    'Status filter ran after the order display cap');
+$lateAll = OwnerReport::report($db, 22, $lateStart, $lateEnd, 'all');
+checkReport(count($lateAll['orders']['items']) === 300 && $lateAll['orders']['truncated'] === true
+    && count($lateAll['receipts']['items']) === 200 && $lateAll['receipts']['truncated'] === true
+    && str_contains(implode(' ', $lateAll['gaps']), 'ریز سفارش‌ها')
+    && str_contains(implode(' ', $lateAll['gaps']), 'ریز رسیدها'),
+    'Truncated detail lists did not disclose the gap');
+
 // HTTP entry: brand advertisement, owner report read and expense commit.
 $router = __DIR__ . '/fixtures/owner-customers-router.php';
 putenv('FAOXIMA_TEST_DSN=' . getenv('FAOXIMA_TEST_DSN'));
@@ -309,7 +400,7 @@ try {
     [$status, $httpReport] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
         ['route' => 'owner/report', 'phase' => 'read', 'context' => ['days' => 7]], $sign(420001));
     checkReport($status === 200 && $httpReport['obj']['route'] === 'owner/report'
-        && $httpReport['obj']['values']['t6'] === '۱۶۰٬۰۰۰', 'HTTP owner report failed');
+        && $httpReport['obj']['values']['t6'] === '۲۵۰٬۰۰۰', 'HTTP owner report failed');
     $httpRef = '70000000-0000-4000-8000-000000000001';
     [$status, $httpReview] = $http('POST', '/api/checkout-draft.php?channel=seller&workspace=1',
         ['route' => 'owner/expense', 'phase' => 'review', 'context' => [],

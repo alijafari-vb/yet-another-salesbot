@@ -85,7 +85,7 @@ final class OwnerReport
     {
         $read = $db->prepare('SELECT reference,group_key,amount_toman,note,actor,recorded_at,reverses
             FROM checkout_owner_expense WHERE tenant_id=? AND recorded_at>=? AND recorded_at<?
-            ORDER BY recorded_at DESC, reference DESC LIMIT 500');
+            ORDER BY recorded_at DESC, reference DESC');
         $read->execute([$seller, $from, $until]);
         $rows = [];
         $totals = array_fill_keys(array_keys(self::GROUPS), 0);
@@ -121,13 +121,21 @@ final class OwnerReport
         $sharesBasis = [];
 
         foreach ($retail as $row) {
-            $retailGross += (int) $row['final_price'];
-            $net = max(0, (int) $row['final_price'] - (int) $row['refunded_period']);
+            $paidInPeriod = $row['paid_at'] !== null && (int) $row['paid_at'] >= $from && (int) $row['paid_at'] < $until;
+            $gross = $paidInPeriod ? (int) $row['final_price'] : 0;
+            $refund = (int) $row['refunded_period'];
+            $net = $gross - $refund;
+            $retailGross += $gross;
             $retailNet += $net;
             $cost = null;
             $kind = 'unknown';
-            if ($row['hold_state'] === 'captured' && $row['hold_amount'] !== null) {
-                $cost = max(0, (int) $row['hold_amount'] - (int) $row['wholesale_refunded_period']);
+            if (!$paidInPeriod) {
+                // A refund-only period carries the refund and its wholesale reversal on the same document row.
+                $cost = -(int) $row['wholesale_refunded_period'];
+                $kind = 'final';
+                $finalCost += $cost;
+            } elseif ($row['hold_state'] === 'captured' && $row['hold_amount'] !== null) {
+                $cost = (int) $row['hold_amount'] - (int) $row['wholesale_refunded_period'];
                 $kind = 'final';
                 $finalCost += $cost;
             } elseif ($row['draft_wholesale'] !== null) {
@@ -138,12 +146,15 @@ final class OwnerReport
                 $unknownCostInvoices++;
             }
             $order = ['invoice' => $row['invoice'], 'source' => 'retail', 'customer' => $row['customer_id'],
-                'issuedAt' => (int) $row['issued_at'], 'paidAt' => (int) $row['received_at'],
-                'grossToman' => (int) $row['final_price'], 'refundToman' => (int) $row['refunded_period'],
+                'issuedAt' => (int) $row['issued_at'], 'paidAt' => $row['paid_at'] === null ? null : (int) $row['paid_at'],
+                'paymentInPeriod' => $paidInPeriod,
+                'grossToman' => $gross, 'refundToman' => $refund,
                 'netToman' => $net, 'costToman' => $cost, 'costKind' => $kind,
                 'delivery' => $row['delivery_state'], 'payment' => $row['payment_id']];
             $orderItems[] = $order;
-            $sharesBasis[] = ['key' => $row['invoice'], 'weight' => $net, 'source' => 'retail'];
+            if ($net > 0) {
+                $sharesBasis[] = ['key' => $row['invoice'], 'weight' => $net, 'source' => 'retail'];
+            }
         }
         $adminSales = 0;
         $adminCost = 0;
@@ -212,6 +223,14 @@ final class OwnerReport
         if ($services['unknown'] > 0) {
             $gaps[] = self::digits((string) $services['unknown']) . ' سرویس بدون وضعیت مشاهده‌شده ثبت شده است.';
         }
+        if ($receipts['truncated']) {
+            $gaps[] = 'ریز رسیدها به ' . self::amount(count($receipts['items'])) . ' ردیف محدود است از مجموع '
+                . self::amount($receipts['matchedCount']) . ' ردیف منطبق؛ جمع وضعیت‌ها کامل است.';
+        }
+        if ($orders['truncated']) {
+            $gaps[] = 'ریز سفارش‌ها به ' . self::amount(count($orders['items'])) . ' ردیف محدود است از مجموع '
+                . self::amount($orders['matchedCount']) . ' ردیف منطبق؛ جمع وضعیت‌ها کامل است.';
+        }
 
         return [
             'sellerId' => $seller,
@@ -265,20 +284,24 @@ final class OwnerReport
     private static function retailSales(PDO $db, int $seller, int $from, int $until): array
     {
         $read = $db->prepare("SELECT LOWER(HEX(i.id)) AS invoice, d.customer_id, d.final_price, d.wholesale_toman AS draft_wholesale,
-            i.issued_at, p.received_at, p.payment_id, delivery.state AS delivery_state,
+            i.issued_at, p.received_at AS paid_at, p.payment_id, delivery.state AS delivery_state,
             h.state AS hold_state, h.amount_toman AS hold_amount,
             COALESCE((SELECT SUM(r.amount_toman) FROM checkout_seller_refund r
                 WHERE r.tenant_id=d.tenant_id AND r.invoice_id=i.id AND r.recorded_at>=? AND r.recorded_at<?),0) AS refunded_period,
             COALESCE((SELECT SUM(r.wholesale_toman) FROM checkout_seller_refund r
                 WHERE r.tenant_id=d.tenant_id AND r.invoice_id=i.id AND r.recorded_at>=? AND r.recorded_at<?),0) AS wholesale_refunded_period
-            FROM checkout_seller_payment p
-            JOIN checkout_seller_invoice i ON i.id=p.invoice_id
-            JOIN checkout_draft d ON d.id=i.draft_id AND d.tenant_id=p.tenant_id
+            FROM checkout_seller_invoice i
+            JOIN checkout_draft d ON d.id=i.draft_id
             JOIN checkout_seller_delivery delivery ON delivery.invoice_id=i.id
+            LEFT JOIN checkout_seller_payment p ON p.invoice_id=i.id AND p.tenant_id=d.tenant_id
             LEFT JOIN checkout_seller_credit_hold h ON h.invoice_id=i.id AND h.tenant_id=d.tenant_id
-            WHERE p.tenant_id=? AND p.received_at>=? AND p.received_at<?
-            ORDER BY p.received_at, i.id");
-        $read->execute([$from, $until, $from, $until, $seller, $from, $until]);
+            WHERE d.tenant_id=? AND (
+                (p.received_at>=? AND p.received_at<?)
+                OR EXISTS (SELECT 1 FROM checkout_seller_refund r
+                    WHERE r.tenant_id=d.tenant_id AND r.invoice_id=i.id AND r.recorded_at>=? AND r.recorded_at<?)
+            )
+            ORDER BY COALESCE(p.received_at, i.issued_at), i.id");
+        $read->execute([$from, $until, $from, $until, $seller, $from, $until, $from, $until]);
         return $read->fetchAll(PDO::FETCH_ASSOC);
     }
 
@@ -359,7 +382,7 @@ final class OwnerReport
     private static function services(PDO $db, int $seller, string $status): array
     {
         $read = $db->prepare('SELECT source, service_id, customer_id, observed_at, observation
-            FROM checkout_subscription_snapshot WHERE tenant_id=? LIMIT 500');
+            FROM checkout_subscription_snapshot WHERE tenant_id=?');
         $read->execute([$seller]);
         $counts = [];
         $items = [];
@@ -386,59 +409,90 @@ final class OwnerReport
 
     private static function receipts(PDO $db, int $seller, int $from, int $until, string $status): array
     {
+        $base = 'r.tenant_id=? AND r.submitted_at>=? AND r.submitted_at<?';
+        $countsRead = $db->prepare("SELECT r.state, COUNT(*) AS c FROM checkout_card_receipt r
+            WHERE $base GROUP BY r.state");
+        $countsRead->execute([$seller, $from, $until]);
+        $counts = [];
+        foreach ($countsRead->fetchAll(PDO::FETCH_ASSOC) as $row) $counts[(string) $row['state']] = (int) $row['c'];
+        $condition = '';
+        if ($status === 'problem') $condition = " AND r.state IN ('pending','rejected')";
+        elseif ($status !== 'all') $condition = ' AND r.state=?';
+        $matchedParams = [$seller, $from, $until];
+        if ($status !== 'all' && $status !== 'problem') $matchedParams[] = $status;
+        $matched = $db->prepare("SELECT COUNT(*) FROM checkout_card_receipt r WHERE $base$condition");
+        $matched->execute($matchedParams);
+        $matchedCount = (int) $matched->fetchColumn();
         $read = $db->prepare("SELECT LOWER(HEX(r.receipt_id)) AS receipt, LOWER(HEX(r.invoice_id)) AS invoice,
             r.state, r.submitted_at, r.reviewed_at, h.reason
             FROM checkout_card_receipt r
             LEFT JOIN checkout_receipt_review h ON h.receipt_id=r.receipt_id AND h.tenant_id=r.tenant_id
-            WHERE r.tenant_id=? AND r.submitted_at>=? AND r.submitted_at<?
-            ORDER BY r.submitted_at, r.receipt_id LIMIT 200");
-        $read->execute([$seller, $from, $until]);
-        $counts = [];
+            WHERE $base$condition
+            ORDER BY r.submitted_at, r.receipt_id LIMIT 201");
+        $read->execute($matchedParams);
+        $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+        $truncated = count($rows) > 200;
+        if ($truncated) array_pop($rows);
         $items = [];
-        foreach ($read->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        foreach ($rows as $row) {
             $state = (string) $row['state'];
-            $counts[$state] = ($counts[$state] ?? 0) + 1;
             $problem = in_array($state, ['pending', 'rejected'], true);
-            if ($status === 'problem' && !$problem) continue;
-            if ($status !== 'all' && $status !== 'problem' && $status !== $state) continue;
             $items[] = ['receipt' => $row['receipt'], 'invoice' => $row['invoice'], 'state' => $state,
                 'submittedAt' => (int) $row['submitted_at'],
                 'reviewedAt' => $row['reviewed_at'] === null ? null : (int) $row['reviewed_at'],
                 'reason' => $row['reason'] === null ? null : (string) $row['reason'], 'problem' => $problem];
         }
-        return ['counts' => $counts, 'problemCount' => ($counts['pending'] ?? 0) + ($counts['rejected'] ?? 0),
-            'items' => $items];
+        return ['counts' => $counts, 'total' => array_sum($counts),
+            'problemCount' => ($counts['pending'] ?? 0) + ($counts['rejected'] ?? 0),
+            'matchedCount' => $matchedCount, 'truncated' => $truncated, 'items' => $items];
     }
 
     private static function orders(PDO $db, int $seller, int $from, int $until, string $status): array
     {
-        $read = $db->prepare("SELECT LOWER(HEX(i.id)) AS invoice, d.customer_id, i.issued_at, d.final_price,
-            d.expired_at, delivery.state AS delivery_state, p.payment_id
-            FROM checkout_seller_invoice i
+        $base = 'd.tenant_id=? AND i.issued_at>=? AND i.issued_at<?';
+        $fromSql = 'FROM checkout_seller_invoice i
             JOIN checkout_draft d ON d.id=i.draft_id
-            JOIN checkout_seller_delivery delivery ON delivery.invoice_id=i.id
-            LEFT JOIN checkout_seller_payment p ON p.invoice_id=i.id AND p.tenant_id=d.tenant_id
-            WHERE d.tenant_id=? AND i.issued_at>=? AND i.issued_at<?
-            ORDER BY i.issued_at, i.id LIMIT 300");
-        $read->execute([$seller, $from, $until]);
+            JOIN checkout_seller_delivery delivery ON delivery.invoice_id=i.id';
+        $stateSql = "CASE WHEN delivery.state <> 'delivered' AND d.expired_at IS NOT NULL
+            THEN 'expired' ELSE delivery.state END";
+        $countsRead = $db->prepare("SELECT $stateSql AS state, COUNT(*) AS c $fromSql WHERE $base GROUP BY state");
+        $countsRead->execute([$seller, $from, $until]);
         $counts = [];
+        foreach ($countsRead->fetchAll(PDO::FETCH_ASSOC) as $row) $counts[(string) $row['state']] = (int) $row['c'];
+        $condition = '';
+        $matchedParams = [$seller, $from, $until];
+        if ($status === 'problem') {
+            $condition = " AND $stateSql <> 'delivered'";
+        } elseif ($status !== 'all') {
+            $condition = " AND $stateSql=?";
+            $matchedParams[] = $status;
+        }
+        $matched = $db->prepare("SELECT COUNT(*) $fromSql WHERE $base$condition");
+        $matched->execute($matchedParams);
+        $matchedCount = (int) $matched->fetchColumn();
+        $read = $db->prepare("SELECT LOWER(HEX(i.id)) AS invoice, d.customer_id, i.issued_at, d.final_price,
+            d.expired_at, $stateSql AS state, p.payment_id
+            $fromSql
+            LEFT JOIN checkout_seller_payment p ON p.invoice_id=i.id AND p.tenant_id=d.tenant_id
+            WHERE $base$condition
+            ORDER BY i.issued_at, i.id LIMIT 301");
+        $read->execute($matchedParams);
+        $rows = $read->fetchAll(PDO::FETCH_ASSOC);
+        $truncated = count($rows) > 300;
+        if ($truncated) array_pop($rows);
         $items = [];
-        $problemCount = 0;
-        foreach ($read->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $state = (string) $row['delivery_state'];
-            if ($state !== 'delivered' && $row['expired_at'] !== null) $state = 'expired';
-            $counts[$state] = ($counts[$state] ?? 0) + 1;
+        foreach ($rows as $row) {
+            $state = (string) $row['state'];
             $problem = $state !== 'delivered';
-            if ($problem) $problemCount++;
-            if ($status === 'problem' && !$problem) continue;
-            if ($status !== 'all' && $status !== 'problem' && $status !== $state) continue;
             $items[] = ['invoice' => $row['invoice'], 'customer' => (string) $row['customer_id'],
                 'status' => $state, 'issuedAt' => (int) $row['issued_at'],
                 'amountToman' => (int) $row['final_price'],
                 'expiredAt' => $row['expired_at'] === null ? null : (int) $row['expired_at'],
                 'paid' => $row['payment_id'] !== null, 'problem' => $problem];
         }
-        return ['counts' => $counts, 'problemCount' => $problemCount, 'items' => $items];
+        return ['counts' => $counts, 'total' => array_sum($counts),
+            'problemCount' => array_sum($counts) - ($counts['delivered'] ?? 0),
+            'matchedCount' => $matchedCount, 'truncated' => $truncated, 'items' => $items];
     }
 
     /** @param list<array{key:string,weight:int,source:string}> $entries */
