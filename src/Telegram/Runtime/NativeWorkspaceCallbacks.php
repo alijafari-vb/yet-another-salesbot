@@ -634,7 +634,14 @@ final class NativeWorkspaceCallbacks
         $state = (string) ($entry['state'] ?? '');
         if ($state === 'paid') return 'تأییدشده';
         if ($state === 'review') return 'در انتظار تأیید درخواست';
-        if (!empty($entry['held']) || (int) ($entry['receivedToman'] ?? 0) > 0) return 'وصول‌شده';
+        $amount = (int) ($entry['amountToman'] ?? 0);
+        $received = max(0, (int) ($entry['receivedToman'] ?? 0));
+        if ($received > 0 && $amount > 0 && $received < $amount) {
+            return 'دریافت جزئی · ' . number_format($received) . ' تومان دریافت‌شده · '
+                . number_format($amount - $received) . ' تومان مانده';
+        }
+        if ($received > 0 && $received >= $amount) return 'وصول کامل · در صف تأیید مرکز';
+        if (!empty($entry['held'])) return 'وصول کامل · در صف بررسی مرکز';
         if ((int) ($entry['expiresAt'] ?? 0) <= $now) return 'مهلت گذشته';
         return 'در انتظار وصول بانکی';
     }

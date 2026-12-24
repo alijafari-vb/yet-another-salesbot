@@ -597,7 +597,7 @@ try {
             $beneficiary = $page === 'mainBot/agencyFund' ? '21' : '22';
             $read = $db->prepare("SELECT LOWER(HEX(id)) AS id,state,tenant_id,requester,amount_toman,destination_id
                 FROM checkout_bank_funding WHERE tenant_id=21 AND purpose='agency' AND beneficiary=?
-                AND amount_toman=50000 ORDER BY id DESC LIMIT 1");
+                AND amount_toman=50000 AND state='review' ORDER BY expires_at DESC, id DESC LIMIT 1");
             $read->execute([$beneficiary]);
             $reviewRow = $read->fetch(PDO::FETCH_ASSOC);
             checkRoute($reviewRow && $reviewRow['state'] === 'review'
@@ -612,8 +612,9 @@ try {
                 && in_array('https://pay.centre-test.invalid/charge/agency',
                     array_column($pendingButtons, 'url'), true),
                 'Pending charge omitted full destination card or payment link on ' . $page);
-            $read->execute([$beneficiary]);
-            $pendingRow = $read->fetch(PDO::FETCH_ASSOC);
+            $pendingRead = $db->prepare('SELECT LOWER(HEX(id)) AS id,state FROM checkout_bank_funding WHERE id=UNHEX(?)');
+            $pendingRead->execute([$reviewRow['id']]);
+            $pendingRow = $pendingRead->fetch(PDO::FETCH_ASSOC);
             $creditAfter = SellerCredit::statement($db, (int) $beneficiary);
             checkRoute($pendingRow && $pendingRow['state'] === 'pending'
                 && $pendingRow['id'] === $reviewRow['id']
@@ -655,13 +656,69 @@ try {
         checkRoute(BankFunding::verify($db, 21, $pendingMainId, 'bank:mainbot-late', 'centre-test', 50000, time()) === 'held',
             'Late mainBot receipt was not held for central review');
         $heldStatus = $sendFundStatus();
-        checkRoute(str_contains($heldStatus['text'] ?? '', 'وصول‌شده'),
-            'MainBot fund status did not show the received-but-unverified state');
+        $heldLine = '';
+        foreach (explode("\n", (string) ($heldStatus['text'] ?? '')) as $line) {
+            if (str_contains($line, substr($pendingMainId, -8))) $heldLine = $line;
+        }
+        checkRoute(str_contains($heldLine, 'وصول کامل') && str_contains($heldLine, 'در صف بررسی مرکز')
+            && !str_contains($heldLine, 'دریافت جزئی'),
+            'MainBot fund status did not show the full held receipt state separately');
         checkRoute(BankFunding::verify($db, 21, $pendingMainId, 'bank:mainbot-late', 'centre-test', 50000, time(), true) === 'recorded',
             'Central verifier did not post the mainBot charge');
         $paidStatus = $sendFundStatus();
         checkRoute(str_contains($paidStatus['text'] ?? '', 'تأییدشده'),
             'MainBot fund status did not show the confirmed state');
+        // Partial receipt (10,000 of 50,000) on a fresh mainBot request: partial label, received/remaining, unchanged credit.
+        $chargeFlow('mainBot/agencyFund', 9100, $initialMainPage);
+        $partialMainId = $db->query("SELECT LOWER(HEX(id)) FROM checkout_bank_funding
+            WHERE tenant_id=21 AND purpose='agency' AND beneficiary='21' AND state='pending'
+            ORDER BY expires_at DESC, id DESC LIMIT 1")->fetchColumn();
+        checkRoute(is_string($partialMainId) && $partialMainId !== '', 'No pending mainBot request for partial receipt');
+        $creditBeforePartial = SellerCredit::statement($db, 21);
+        checkRoute(BankFunding::verify($db, 21, $partialMainId, 'bank:main-partial', 'centre-test', 10000, time(), false, true) === 'held',
+            'Partial mainBot receipt was not recorded as held');
+        $creditAfterPartial = SellerCredit::statement($db, 21);
+        checkRoute($creditAfterPartial['prepaidToman'] === $creditBeforePartial['prepaidToman']
+            && $creditAfterPartial['purchaseCapacityToman'] === $creditBeforePartial['purchaseCapacityToman']
+            && $creditAfterPartial['outstandingToman'] === $creditBeforePartial['outstandingToman'],
+            'Partial mainBot receipt changed shop credit before central settlement');
+        $partialStatus = $sendFundStatus();
+        $partialLine = '';
+        foreach (explode("\n", (string) ($partialStatus['text'] ?? '')) as $line) {
+            if (str_contains($line, substr($partialMainId, -8))) $partialLine = $line;
+        }
+        checkRoute(str_contains($partialLine, 'دریافت جزئی')
+            && str_contains($partialLine, '10,000')
+            && str_contains($partialLine, '40,000')
+            && !str_contains($partialLine, 'وصول کامل'),
+            'MainBot fund status did not separate partial receipt and remaining amount');
+        // Partial receipt on the ownerBot pending charge: same distinction and unchanged credit.
+        $ownerPartialId = $db->query("SELECT LOWER(HEX(id)) FROM checkout_bank_funding
+            WHERE tenant_id=21 AND purpose='agency' AND beneficiary='22' AND state='pending'
+            ORDER BY expires_at DESC, id DESC LIMIT 1")->fetchColumn();
+        checkRoute(is_string($ownerPartialId) && $ownerPartialId !== '', 'No pending ownerBot request for partial receipt');
+        $ownerCreditBefore = SellerCredit::statement($db, 22);
+        checkRoute(BankFunding::verify($db, 21, $ownerPartialId, 'bank:owner-partial', 'centre-test', 10000, time(), false, true) === 'held',
+            'Partial ownerBot receipt was not recorded as held');
+        $ownerCreditAfter = SellerCredit::statement($db, 22);
+        checkRoute($ownerCreditAfter['prepaidToman'] === $ownerCreditBefore['prepaidToman']
+            && $ownerCreditAfter['purchaseCapacityToman'] === $ownerCreditBefore['purchaseCapacityToman'],
+            'Partial ownerBot receipt changed shop credit before central settlement');
+        [, $statusOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
+            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
+        $statusOwnerToken = $buttonMap($statusOwnerButtons)['پیگیری شارژ (بات)'] ?? '';
+        checkRoute(is_string($statusOwnerToken) && str_starts_with($statusOwnerToken, 'v3:'),
+            'Owner menu missing fresh fund status token');
+        $ownerStatus = $botReply('ownerBot/fundStatus', 420001, $statusOwnerToken, $updateId);
+        $ownerPartialLine = '';
+        foreach (explode("\n", (string) ($ownerStatus['text'] ?? '')) as $line) {
+            if (str_contains($line, substr($ownerPartialId, -8))) $ownerPartialLine = $line;
+        }
+        checkRoute(str_contains($ownerPartialLine, 'دریافت جزئی')
+            && str_contains($ownerPartialLine, '۱۰٬۰۰۰')
+            && str_contains($ownerPartialLine, '۴۰٬۰۰۰')
+            && !str_contains($ownerPartialLine, 'وصول کامل'),
+            'OwnerBot fund status did not separate partial receipt and remaining amount');
         // A customer cannot use an owner token or forge a token.
         [$freshOwnerText, $freshOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
             'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');

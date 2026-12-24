@@ -111,15 +111,28 @@ final class BankFundingWorkspace
             'late_review'=>'وصول پس از مهلت در صف بررسی مرکز','partial_review'=>'دریافت جزئی در صف بررسی'];
         foreach ($history as $index => $entry) {
             $status = BankFunding::status($entry['state'],$entry['held'],$entry['expiresAt'],$entry['receivedToman'],$now);
-            if ($index === 0) $latest = ['status'=>$status] + $entry;
+            $label = $labels[$status] ?? $status;
+            $detail = date('Y-m-d H:i',$entry['expiresAt']) . ' · مقصد ' . $destination['holder'];
+            if ($status === 'partial_review') {
+                $received = max(0,(int)$entry['receivedToman']);
+                $remaining = max(0,(int)$entry['amountToman'] - $received);
+                if ((int)$entry['amountToman'] > 0 && $received >= (int)$entry['amountToman']) {
+                    $label = 'وصول کامل در صف بررسی';
+                } else {
+                    $label = 'دریافت جزئی در صف بررسی';
+                    $detail .= ' · دریافت‌شده ' . self::amount($received) . ' تومان · مانده '
+                        . self::amount($remaining) . ' تومان';
+                }
+            }
+            if ($index === 0) $latest = ['status'=>$status,'label'=>$label] + $entry;
             if (in_array($status,['pending','late_review','partial_review'],true)) $active = true;
             $rows[] = ['label' => ($status === 'paid' ? 'شارژ' : 'درخواست') . ' ' . substr($entry['id'],-8)
-                    . ' · ' . ($labels[$status] ?? $status),
-                'detail' => date('Y-m-d H:i',$entry['expiresAt']) . ' · مقصد ' . $destination['holder'],
+                    . ' · ' . $label,
+                'detail' => $detail,
                 'value' => self::amount($entry['amountToman']) . ' تومان'];
         }
         $message = $latest === null ? 'درخواستی ثبت نشده است.'
-            : 'آخرین درخواست: ' . ($labels[$latest['status']] ?? $latest['status']);
+            : 'آخرین درخواست: ' . ($latest['label'] ?? $latest['status']);
         $actions = [];
         if ($maximum > 0 && !$active) $actions['n11'] = ['kind'=>'open','route'=>$nextRoute];
         return ['route'=>$route,'layout'=>'v32','rows'=>$rows,'message'=>$message,
@@ -127,7 +140,7 @@ final class BankFundingWorkspace
             'values'=>[
                 't1'=>'پیگیری شارژ نمایندگی',
                 't2'=>$latest === null ? '—' : self::amount($latest['amountToman']) . ' تومان',
-                't3'=>$latest === null ? '—' : ($labels[$latest['status']] ?? $latest['status']),
+                't3'=>$latest === null ? '—' : ($latest['label'] ?? ($labels[$latest['status']] ?? $latest['status'])),
                 't4'=>'مقصد مرکزی ' . $destination['holder'],
                 't5'=>'از اعتبار مشترک همین فروشگاه',
             ], 'fundingStatus'=>['current'=>$latest,'history'=>$history,'next'=>$nextRoute]];
