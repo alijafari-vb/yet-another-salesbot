@@ -21,7 +21,9 @@ final class SellerBotRegistry
             challenge_hash BINARY(32) NULL,
             expires_at DATETIME NULL,
             confirmed_at DATETIME NULL,
-            profile_confirmed TINYINT UNSIGNED NOT NULL DEFAULT 0
+            profile_confirmed TINYINT UNSIGNED NOT NULL DEFAULT 0,
+            suspended_at DATETIME NULL,
+            suspended_by VARCHAR(255) NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4";
     }
 
@@ -127,6 +129,7 @@ final class SellerBotRegistry
         return Store::tx($db, static function () use ($db, $binding, $channel, $nonce): bool {
             if (AgentShop::enabled($channel) && !self::eligibleOwner($db, $binding[3])) return false;
             $update = $db->prepare("UPDATE seller_bot_registry SET confirmed_at=UTC_TIMESTAMP(),challenge_hash=NULL,expires_at=NULL,
+                suspended_at=NULL,suspended_by=NULL,
                 profile_confirmed=CASE WHEN requested_by IN ('agent-setup','managed-bot-setup') THEN 1 ELSE profile_confirmed END
                 WHERE bot_id=? AND tenant_id=? AND channel=? AND owner_id=?
                 AND expires_at>UTC_TIMESTAMP() AND challenge_hash=?"
@@ -150,19 +153,57 @@ final class SellerBotRegistry
             $update = $db->prepare('UPDATE seller_bot_credential SET revoked_at=UTC_TIMESTAMP(), revoked_by=?
                 WHERE bot_id=? AND revoked_at IS NULL');
             $update->execute([$actor, $binding[0]]);
+            if ($update->rowCount() !== 1) return false;
+            $db->prepare('UPDATE seller_bot_registry SET suspended_at=NULL, suspended_by=NULL WHERE bot_id=?')
+                ->execute([$binding[0]]);
+            return true;
+        });
+    }
+
+    public static function suspend(PDO $db, string $name, array $channel, string $actor): bool
+    {
+        $binding = self::binding($name, $channel);
+        return Store::tx($db, static function () use ($db, $binding, $channel, $actor): bool {
+            $lock = $db->prepare('SELECT r.suspended_at,c.token_hash,c.webhook_hash FROM seller_bot_registry r
+                JOIN seller_bot_credential c ON c.bot_id=r.bot_id AND c.revoked_at IS NULL
+                WHERE r.bot_id=? AND r.tenant_id=? AND r.channel=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL FOR UPDATE');
+            $lock->execute($binding);
+            $row = $lock->fetch(PDO::FETCH_NUM);
+            if (!$row || $row[0] !== null || [$row[1], $row[2]] !== self::fingerprints($channel)) return false;
+            $update = $db->prepare('UPDATE seller_bot_registry SET suspended_at=UTC_TIMESTAMP(), suspended_by=?
+                WHERE bot_id=? AND suspended_at IS NULL');
+            $update->execute([$actor, $binding[0]]);
+            return $update->rowCount() === 1;
+        });
+    }
+
+    public static function restore(PDO $db, string $name, array $channel, string $actor): bool
+    {
+        $binding = self::binding($name, $channel);
+        return Store::tx($db, static function () use ($db, $binding, $channel, $actor): bool {
+            $lock = $db->prepare('SELECT r.suspended_at,c.token_hash,c.webhook_hash FROM seller_bot_registry r
+                JOIN seller_bot_credential c ON c.bot_id=r.bot_id AND c.revoked_at IS NULL
+                WHERE r.bot_id=? AND r.tenant_id=? AND r.channel=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL FOR UPDATE');
+            $lock->execute($binding);
+            $row = $lock->fetch(PDO::FETCH_NUM);
+            if (!$row || $row[0] === null || [$row[1], $row[2]] !== self::fingerprints($channel)) return false;
+            $update = $db->prepare('UPDATE seller_bot_registry SET suspended_at=NULL, suspended_by=NULL
+                WHERE bot_id=? AND suspended_at IS NOT NULL');
+            $update->execute([$binding[0]]);
             return $update->rowCount() === 1;
         });
     }
 
     public static function status(PDO $db, string $name, array $channel, bool $lock = false): string
     {
-        $query = $db->prepare('SELECT c.token_hash,c.webhook_hash FROM seller_bot_registry r
+        $query = $db->prepare('SELECT r.suspended_at,c.token_hash,c.webhook_hash FROM seller_bot_registry r
             JOIN seller_bot_credential c ON c.bot_id=r.bot_id AND c.revoked_at IS NULL
             WHERE r.bot_id=? AND r.tenant_id=? AND r.channel=? AND r.owner_id=? AND r.confirmed_at IS NOT NULL' . ($lock ? ' FOR UPDATE' : ''));
         $query->execute(self::binding($name, $channel));
         $row = $query->fetch(PDO::FETCH_NUM);
         if (!$row) return 'inactive';
-        return $row === self::fingerprints($channel) ? 'active' : 'changed';
+        if ([$row[1], $row[2]] !== self::fingerprints($channel)) return 'changed';
+        return $row[0] === null ? 'active' : 'suspended';
     }
 
     public static function active(PDO $db, string $name, array $channel): bool

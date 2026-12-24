@@ -16,7 +16,7 @@ Csrf::fx_session_start();
 require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
 
-$admin = PanelAccess::current();
+$admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $sections = array_filter(PanelSettings::sections(), static fn (array $section): bool => $section[2] === 'payment');
 $selected = is_string($_GET['section'] ?? null) && isset($sections[$_GET['section']]) ? $_GET['section'] : 'cards';
 $section = $sections[$selected];

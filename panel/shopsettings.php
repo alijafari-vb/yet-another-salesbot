@@ -1,5 +1,7 @@
 <?php
 
+use Faoxima\Admin\Web\Support\Csrf;
+
 require_once __DIR__ . '/../src/bootstrap.php';
 $adminWebPage = 'shopsettings.php';
 
@@ -17,6 +19,7 @@ ini_set('session.cookie_httponly', '1');
 \Faoxima\Admin\Web\Support\Csrf::fx_session_start();
 require_once __DIR__ . '/../config.php';
 if (!@include_once __DIR__ . '/lib/ad_boot.php') { http_response_code(503); header('Retry-After: 3600'); exit; }
+Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 
 if (\Faoxima\Admin\Web\Pages\ShopsettingsRequest::handle(
         SHOP_GROUPS: $SHOP_GROUPS,
@@ -76,6 +79,10 @@ unset($adminWebPage);
                 </div>
             <?php endif; ?>
 
+            <?php if (isset($_SESSION['shop_save_notice'])): ?>
+                <p class="alert alert-success" role="status"><?= htmlspecialchars($_SESSION['shop_save_notice'], ENT_QUOTES, 'UTF-8') ?></p>
+                <?php unset($_SESSION['shop_save_notice']); ?>
+            <?php endif; ?>
             <?php if (isset($_SESSION['shop_save_error'])): ?>
                 <p class="alert alert-warning" role="alert"><?= htmlspecialchars($_SESSION['shop_save_error'], ENT_QUOTES, 'UTF-8') ?></p>
                 <?php unset($_SESSION['shop_save_error']); ?>
@@ -97,8 +104,13 @@ unset($adminWebPage);
                             <input type="hidden" name="_csrf" value="<?= htmlspecialchars($_csrf, ENT_QUOTES) ?>">
                             <h3><?= htmlspecialchars($bot['name'], ENT_QUOTES) ?> · <bdi><?= htmlspecialchars($channel) ?></bdi></h3>
                             <p>شناسهٔ ربات <bdi><?= htmlspecialchars($bot['id']) ?></bdi></p>
-                            <?php if ($bot['active'] || $bot['changed']): ?>
-                                <p role="status"><?= $bot['active'] ? 'ثبت و تأیید شد' : 'تنظیمات تغییر کرده است. ابتدا اتصال قبلی را قطع کنید.' ?></p>
+                            <?php if ($bot['active'] || $bot['changed'] || !empty($bot['suspended'])): ?>
+                                <p role="status"><?= $bot['active'] ? 'ثبت و تأیید شد' : (!empty($bot['suspended']) ? 'اتصال ربات معلق است و پیام‌های آن پردازش نمی‌شود.' : 'تنظیمات تغییر کرده است. ابتدا اتصال قبلی را قطع کنید.') ?></p>
+                                <?php if ($bot['active']): ?>
+                                    <p><a class="btn btn-outline" href="sensitive.php?action=suspend_bot&amp;channel=<?= rawurlencode($channel) ?>&amp;next=shopsettings.php">تعلیق اتصال (با احراز دوباره)</a></p>
+                                <?php elseif (!empty($bot['suspended'])): ?>
+                                    <p><a class="btn btn-primary" href="sensitive.php?action=restore_bot&amp;channel=<?= rawurlencode($channel) ?>&amp;next=shopsettings.php">بازیابی اتصال (با احراز دوباره)</a></p>
+                                <?php endif; ?>
                                 <details>
                                     <summary>تعویض توکن یا قطع اتصال</summary>
                                     <p>با قطع اتصال، دسترسی ربات و مینی‌اپ در این سامانه متوقف می‌شود. توکن قبلی را در تلگرام لغو کنید. برای اتصال دوباره، توکن و کلید وب‌هوک جدید را روی سرور و ورکر تنظیم کنید و از مالک تأیید بگیرید.</p>

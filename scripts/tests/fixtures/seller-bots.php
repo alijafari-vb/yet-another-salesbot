@@ -43,8 +43,8 @@ if (PHP_SAPI === 'cli') {
     }
     if ($argv[1] === 'web-admin') {
         \Faoxima\Orders\Checkout\SellerCredit::configure($db, 23, 250000, false);
-        $db->exec('CREATE TABLE admin (username VARCHAR(64) PRIMARY KEY)');
-        $db->exec("INSERT INTO admin VALUES ('fixture-admin')");
+        $db->exec('CREATE TABLE admin (id_admin VARCHAR(30) PRIMARY KEY, username VARCHAR(70), rule VARCHAR(40), password_hash VARCHAR(255), iplogin VARCHAR(200))');
+        $db->exec("INSERT INTO admin VALUES ('9100','fixture-admin','administrator','',NULL)");
         exit;
     }
     if ($argv[1] === 'setup') {

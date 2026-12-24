@@ -2,6 +2,8 @@
 
 namespace Faoxima\Admin\Web\Pages;
 
+use Faoxima\Admin\Security\WebAccess;
+use Faoxima\Admin\Web\Support\PanelSensitive;
 use Faoxima\Api\Runtime\SellerEnrollment;
 use Faoxima\Api\Runtime\SellerReview;
 use Faoxima\Api\Runtime\StorefrontAccounts;
@@ -78,6 +80,11 @@ final class ShopsettingsRequest
             header('Location: login.php');
             exit;
         }
+        if (!WebAccess::allowsRole($adminRow, ['administrator'], $GLOBALS['adminnumber'] ?? null)) {
+            http_response_code(403);
+            header('Content-Type: text/plain; charset=utf-8');
+            exit('دسترسی غیرمجاز');
+        }
 
         if (empty($_SESSION['csrf_token'])) {
             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
@@ -112,6 +119,34 @@ final class ShopsettingsRequest
         $memberSource = $reviewSource = null;
         $admin = (string) $adminRow['username'];
         $botRegistrations = [];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['reauth_action'])) {
+            $action = $_POST['reauth_action'] ?? '';
+            $channelName = $_POST['reauth_channel'] ?? '';
+            $proof = $_POST['reauth_proof'] ?? '';
+            $fields = array_keys($_POST);
+            sort($fields);
+            if (!is_string($action) || !in_array($action, ['suspend_bot', 'restore_bot'], true)
+                || !is_string($channelName) || !isset($channels[$channelName])
+                || $fields !== ['_csrf', 'reauth_action', 'reauth_channel', 'reauth_proof']
+                || !PanelSensitive::consume($pdo, $adminRow, session_id(), $action, 'bot:' . $channelName, $proof)) {
+                http_response_code(403);
+                header('Content-Type: text/plain; charset=utf-8');
+                exit('احراز دوباره لازم است یا درخواست منقضی شده است.');
+            }
+            try {
+                $changed = $action === 'suspend_bot'
+                    ? SellerBotRegistry::suspend($pdo, $channelName, $channels[$channelName], $admin)
+                    : SellerBotRegistry::restore($pdo, $channelName, $channels[$channelName], $admin);
+                if (!$changed) throw new \DomainException();
+                $_SESSION['shop_save_notice'] = $action === 'suspend_bot'
+                    ? 'اتصال ربات معلق شد و دریافت پیام‌های آن متوقف است.'
+                    : 'اتصال ربات بازیابی شد.';
+            } catch (\DomainException | \PDOException) {
+                $_SESSION['shop_save_error'] = 'وضعیت اتصال ربات تغییر نکرد. وضعیت فعلی و تنظیمات کانال را بررسی کنید.';
+            }
+            header('Location: shopsettings.php#seller-bots', true, 303);
+            exit;
+        }
         if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['register_bot']) || isset($_POST['revoke_bot']))) {
             $name = $_POST['register_bot'] ?? $_POST['revoke_bot'];
             try {
@@ -139,7 +174,8 @@ final class ShopsettingsRequest
                 $active = $status === 'active';
                 $botRegistrations[$name] = [
                     'name' => $config['brand']['name'], 'id' => strstr($config['botToken'], ':', true),
-                    'changed' => $status === 'changed', 'active' => $active, 'command' => !$active && $pending && $pending[0] === $name
+                    'changed' => $status === 'changed', 'active' => $active, 'suspended' => $status === 'suspended',
+                    'command' => $status === 'inactive' && $pending && $pending[0] === $name
                         && $pending[2] > time() ? $pending[1] : null,
                 ];
             } catch (\PDOException) {

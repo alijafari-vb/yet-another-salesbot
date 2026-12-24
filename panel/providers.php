@@ -16,7 +16,7 @@ Csrf::fx_session_start();
 require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
 
-$admin = PanelAccess::current();
+$admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
 $id = (int) (ServiceSearch::numericId($_GET['id'] ?? null) ?? '0');
 $creating = ($_GET['add'] ?? '') === 'rebecca';
 $_SESSION['panel_settings_key'] ??= bin2hex(random_bytes(32));

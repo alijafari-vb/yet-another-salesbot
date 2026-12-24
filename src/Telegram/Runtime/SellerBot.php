@@ -140,6 +140,7 @@ final class SellerBot
             $pdo ??= $connect();
             $offerManagedConfirmation = false;
             if (isset($channel['registrationOwner'])) {
+                if (SellerBotRegistry::status($pdo, $name, $channel) === 'suspended') Response::ok();
                 $bindLink = $callback === null && is_string($text) && preg_match('/\A\/start bind_([a-f0-9]{32})\z/', $text, $bind);
                 $bound = false;
                 if ($bindCallback || $bindLink) {

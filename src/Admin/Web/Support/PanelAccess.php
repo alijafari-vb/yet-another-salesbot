@@ -19,6 +19,9 @@ final class PanelAccess
     ];
     private const STAFF_POST = ['index.php', 'ad_api.php', 'logout.php', 'operators.php'];
     private const STAFF_ROLES = ['support', 'seller'];
+    private const SENSITIVE_PAGES = [
+        'providers.php', 'finance.php', 'payment.php', 'service_health.php', 'readiness.php', 'maintenance.php',
+    ];
     private static ?array $admin = null;
 
     public static function allows(array $admin, string $page, string $method = 'GET', int|string|null $owner = null, mixed $action = null): bool
@@ -88,7 +91,7 @@ final class PanelAccess
             && hash_equals(self::identity($admin), $identity);
     }
 
-    private static function identity(array $admin): string
+    public static function identity(array $admin): string
     {
         return hash('sha256', serialize([
             (string) ($admin['id_admin'] ?? ''), (string) ($admin['username'] ?? ''),
@@ -164,6 +167,9 @@ final class PanelAccess
         if (!self::allows($admin, $page, $method, $owner, $action)) {
             self::reject(403, 'forbidden');
         }
+        if (in_array($page, self::SENSITIVE_PAGES, true) && !PanelSensitive::valid($_SESSION, $admin, time())) {
+            self::requireSensitive($page);
+        }
         if ($method === 'POST') {
             Csrf::fx_csrf_guard();
             ActivityActor::identify($pdo, 'web', 'admin', (string) $admin['id_admin']);
@@ -236,6 +242,33 @@ final class PanelAccess
     {
         return isset($_GET['ajax']) || str_ends_with($page, '_api.php')
             || str_contains(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json');
+    }
+
+    private static function requireSensitive(string $page): never
+    {
+        http_response_code(403);
+        header('Cache-Control: no-store');
+        header('Referrer-Policy: same-origin');
+        header('X-Content-Type-Options: nosniff');
+        header('X-Frame-Options: DENY');
+        if (self::wantsJson($page)) {
+            header('Content-Type: application/json; charset=utf-8');
+            exit(json_encode(['ok' => false, 'error' => 'sensitive']));
+        }
+        header('Content-Type: text/html; charset=utf-8');
+        $escape = static fn (string $value): string => htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $next = $page;
+        $query = (string) ($_SERVER['QUERY_STRING'] ?? '');
+        if ($query !== '') $next .= '?' . $query;
+        echo '<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>احراز دوباره</title>'
+            . '<body style="font-family:sans-serif;padding:24px"><h1>احراز دوباره لازم است</h1>'
+            . '<p>برای دسترسی به این بخش، رمز عبور حساب مدیر کل را دوباره وارد کنید.</p>'
+            . '<form method="post" action="sensitive.php">'
+            . '<input type="hidden" name="_csrf" value="' . $escape(Csrf::fx_csrf_token()) . '">'
+            . '<input type="hidden" name="next" value="' . $escape($next) . '">'
+            . '<label>رمز عبور <input type="password" name="password" required autocomplete="current-password"></label> '
+            . '<button type="submit">تأیید هویت</button></form></body></html>';
+        exit;
     }
 
     private static function reject(int $status, string $code): never

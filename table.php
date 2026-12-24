@@ -3950,6 +3950,9 @@ try {
     try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
+        $connect->query(\Faoxima\Admin\Web\Support\PanelSensitive::schema());
+        rxSafeAddColumn($connect, 'seller_bot_registry', 'suspended_at', 'DATETIME NULL');
+        rxSafeAddColumn($connect, 'seller_bot_registry', 'suspended_by', 'VARCHAR(255) NULL');
         $connect->query(\Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::schema());
         rxSafeAddColumn($connect, 'workspace_callback_token', 'action', "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL");
         rxSafeAddColumn($connect, 'workspace_callback_token', 'payload', "VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL");
