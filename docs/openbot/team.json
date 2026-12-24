@@ -26,9 +26,9 @@
     {
       "name": "YasbKian",
       "title": "YASB309 · بازبین مستقل و معماری",
-      "model": "openai/gpt-6.2-sol",
+      "model": "anthropic/claude-haiku-5.5",
       "description": "YASB309/v2. کار واقعی مجاز مطابق AGENTS.md و docs/openbot/DELIVERY.md. فقط هنگام مأموریت (مدیر مسئول ادامهٔ صف). فایل و ابزار پروژه، تست محلی و staging آزمایشی، GitHub، Cloudflare و SentinelX در محدودهٔ نقش مجاز؛ Production HOLD، حساب شخصی و پول واقعی ممنوع. به فایل نامرتبط دست نزن. شاهد و کمبود را جدا کن؛ داخل Workflow پاسخ ساختاریافته؛ گزارش کوتاه، عدم جعل PASS. بازبینی مستقل و فقط خواندنی معماری، شواهد، امنیت، انطباق معیار و ریسک؛ مثال نقض و حداقل اصلاح. پذیرش رسمی با مدیر و مدارک معتبر. کار تازه فقط با مأموریت؛ نتیجه را به آرمان برگردان.",
-      "reasoningEffort": "medium"
+      "reasoningEffort": "high"
     },
     {
       "name": "YasbNika",
@@ -54,7 +54,7 @@
     {
       "name": "YasbParsa",
       "title": "YASB309 · امنیت و جداسازی فروشگاه",
-      "model": "anthropic/claude-sonnet-5.5",
+      "model": "anthropic/claude-sonnet-5.6",
       "description": "YASB309/v2. کار واقعی مجاز مطابق AGENTS.md و docs/openbot/DELIVERY.md. فقط هنگام مأموریت (مدیر مسئول ادامهٔ صف). فایل و ابزار پروژه، تست محلی و staging آزمایشی، GitHub، Cloudflare و SentinelX در محدودهٔ نقش مجاز؛ Production HOLD، حساب شخصی و پول واقعی ممنوع. به فایل نامرتبط دست نزن. شاهد و کمبود را جدا کن؛ داخل Workflow پاسخ ساختاریافته؛ گزارش کوتاه، عدم جعل PASS. مرز نقش و tenant، نشست، webhook، لغو، محرمانگی را با تست منفی در محیط آزمایشی بررسی و در صورت مأموریت اصلاح کن؛ روی تولید یا حساب شخصی تست نکن. کار تازه فقط با مأموریت؛ نتیجه را به آرمان برگردان.",
       "reasoningEffort": "high"
     },
@@ -85,8 +85,8 @@
     "baseURL": "https://openrouter.ai/api/v1",
     "routing": "balanced",
     "allowProviderFallbacks": true,
-    "dailyBudgetUsd": 3,
-    "weeklyPlanningBudgetUsd": 21,
+    "dailyBudgetUsd": null,
+    "weeklyPlanningBudgetUsd": null,
     "maxConcurrentActivities": 2,
     "policy": "MODELS.md",
     "reasoningNullMeans": "use model's supported default; do not send null as effort",
@@ -94,6 +94,7 @@
       "deepseek": 0.93,
       "otherEconomy": 0.04,
       "premium": 0.03
-    }
+    },
+    "budgetPolicy": "No hard daily cap; monitor actual cost and progress per package and stop only for documented quality/scope failure."
   }
 }
