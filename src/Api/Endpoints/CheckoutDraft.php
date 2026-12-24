@@ -253,7 +253,21 @@ final class CheckoutDraft
                 if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS,
                     SellerManagementWorkspace::OWNER_VIEW, SellerManagementWorkspace::ORDERS], true)) {
                     if (!$bankOwner) Response::forbidden();
-                    if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
+                    $orderStatus = 'all';
+                    if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== []) {
+                        Response::badRequest();
+                    }
+                    if (($payload['route'] ?? null) === SellerManagementWorkspace::ORDERS
+                        && isset($payload['intent'])) {
+                        $filters = ['all' => 'all', 'problem' => 'problem', 'delivered' => 'delivered'];
+                        if ($payload['intent'] !== 'inb3' || ($payload['values'] ?? null) !== []
+                            || !in_array($payload['slot'] ?? null, ['n7', 'n8', 'n10'], true)
+                            || !isset($filters[$payload['id'] ?? null])
+                            || array_diff(array_keys($payload), ['route', 'phase', 'context', 'intent', 'slot', 'id', 'values'])) {
+                            Response::badRequest();
+                        }
+                        $orderStatus = $filters[$payload['id']];
+                    } elseif (count($payload) !== 3) {
                         Response::badRequest();
                     }
                     // This is the same proof already validated above for this channel and owner.
@@ -262,7 +276,7 @@ final class CheckoutDraft
                         (int) $session['auth_date'], $payload['route'],
                         $gatewayChannel === null || $gatewayPlans,
                         in_array(BankFunding::AGENCY, $fundingRoutes, true)
-                            || in_array(BankFunding::AGENCY_WEB, $fundingRoutes, true));
+                            || in_array(BankFunding::AGENCY_WEB, $fundingRoutes, true), $orderStatus);
                     if (!$dashboard) Response::forbidden();
                     Response::ok($dashboard);
                     return;

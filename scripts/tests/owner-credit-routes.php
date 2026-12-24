@@ -101,6 +101,15 @@ $db->prepare('INSERT INTO checkout_seller_invoice (id,draft_id,issued_at) VALUES
 $db->prepare("INSERT INTO checkout_seller_delivery (invoice_id,state,delivered_at) VALUES (UNHEX(?),'delivered',?)")->execute([$invoiceOrder, $now - 80]);
 $db->prepare('INSERT INTO checkout_seller_payment (tenant_id,payment_id,invoice_id,amount_toman,received_at) VALUES (22,?,UNHEX(?),?,?)')
     ->execute(['card/route-order', $invoiceOrder, 50000, $now - 85]);
+// A second, still open order so the problem filter must actually change the list.
+$db->prepare('INSERT INTO checkout_draft (tenant_id,customer_id,request_reference,operation_key,final_price,wholesale_toman,created_at,expires_at)
+    VALUES (22,?,?,?,?,?,?,?)')->execute(['420002', 'route-order-open', 'getconfigafterpay|standard', 70000, 40000, $now - 70, $now + 900]);
+$draftOpen = (int) $db->lastInsertId();
+$invoiceOpen = str_repeat('7', 32);
+$db->prepare('INSERT INTO checkout_seller_invoice (id,draft_id,issued_at) VALUES (UNHEX(?),?,?)')
+    ->execute([$invoiceOpen, $draftOpen, $now - 60]);
+$db->prepare("INSERT INTO checkout_seller_delivery (invoice_id,state) VALUES (UNHEX(?),'ready_for_delivery')")
+    ->execute([$invoiceOpen]);
 
 // Owner's own personal subscription for owner/ownerView.
 CheckoutSubscriptions::import($db, 22, '420001', str_repeat('2', 32),
@@ -152,11 +161,27 @@ try {
         checkRoute($status === 200 && ($model['obj']['route'] ?? null) === $route, 'Owner route failed: ' . $route);
         if ($route === 'owner/ownerView') {
             checkRoute(($model['obj']['ownerView']['active'] ?? null) === 1, 'OwnerView did not scope own subscription');
+            checkRoute(($model['obj']['actions']['n13']['kind'] ?? null) === 'disabled'
+                && ($model['obj']['actions']['n15']['kind'] ?? null) === 'disabled'
+                && ($model['obj']['actions']['n16']['route'] ?? null) === 'owner/manage'
+                && str_contains($model['obj']['message'] ?? '', 'غیرفعال'),
+                'OwnerView buy/renew buttons did not disable or explain themselves');
         }
         if ($route === 'owner/orders') {
-            checkRoute(count($model['obj']['rows'] ?? []) === 1, 'Owner orders tab missed the tenant order');
+            checkRoute(count($model['obj']['rows'] ?? []) === 2, 'Owner orders tab missed a tenant order');
         }
     }
+    [$status, $filteredOrders] = $workspace(['route' => 'owner/orders', 'phase' => 'read', 'context' => [],
+        'intent' => 'inb3', 'slot' => 'n8', 'id' => 'problem', 'values' => []]);
+    checkRoute($status === 200 && ($filteredOrders['obj']['orders']['status'] ?? null) === 'problem'
+        && ($filteredOrders['obj']['orders']['matchedCount'] ?? null) === 1
+        && count($filteredOrders['obj']['rows'] ?? []) === 1
+        && ($filteredOrders['obj']['actions']['n8']['selected'] ?? false) === true
+        && str_contains($filteredOrders['obj']['rows'][0]['value'] ?? '', 'نیازمند بررسی'),
+        'Owner orders problem filter click did not return a filtered list');
+    [$status] = $workspace(['route' => 'owner/orders', 'phase' => 'read', 'context' => [],
+        'intent' => 'inb3', 'slot' => 'n8', 'id' => 'unknown', 'values' => []]);
+    checkRoute($status === 400, 'Owner orders accepted an unknown filter');
     [$status, $creditBefore] = $workspace(['route' => 'owner/creditHub', 'phase' => 'read', 'context' => []]);
     checkRoute($status === 200 && ($creditBefore['obj']['route'] ?? null) === 'owner/creditHub', 'Owner creditHub failed');
     [$status, $fundBefore] = $http('POST', '/api/checkout-draft.php?channel=seller',
@@ -244,7 +269,27 @@ try {
     foreach ($botPages as $page) {
         checkRoute(in_array($page, NativeWorkspace::routes(), true), 'Missing bot destination ' . $page);
         $definition = NativeWorkspace::definition($page);
-        checkRoute($definition['title'] !== '' && $definition['actions'] !== [], 'Bot destination empty ' . $page);
+        $buttons = [];
+        foreach ($definition['actions'] as $key => $label) {
+            $buttons[$key] = $key === 'wcMethod'
+                ? ['method' => 'manual', 'token' => 'route-' . count($buttons)]
+                : 'route-' . count($buttons);
+        }
+        $rendered = NativeWorkspace::message($page, ['facts' => [], 'actions' => $buttons]);
+        $tokenCount = 0;
+        foreach ($rendered['reply_markup']['inline_keyboard'] ?? [] as $row) {
+            foreach ($row as $button) {
+                checkRoute(str_starts_with($button['callback_data'] ?? '', 'v3:'), 'Bot destination button invalid ' . $page);
+                $tokenCount++;
+            }
+        }
+        $denied = NativeWorkspace::message($page, ['state' => 'denied', 'facts' => ['order' => 'secret'],
+            'actions' => $buttons]);
+        $deniedRows = $denied['reply_markup']['inline_keyboard'] ?? [];
+        checkRoute(str_contains($rendered['text'], $definition['title'])
+            && $definition['actions'] !== [] && $tokenCount === count($buttons)
+            && !str_contains($denied['text'], 'secret') && count($deniedRows) <= 1,
+            'Bot destination rendering or access denial failed ' . $page);
     }
     $menuChannel = $seller;
     $menuChannel['allowPlans'] = true;
@@ -261,6 +306,7 @@ try {
     $customerJson = json_encode($customerButtons, JSON_UNESCAPED_UNICODE);
     checkRoute(!str_contains($customerJson, 'owner/agencyFund') && !str_contains($customerJson, 'owner/fundStatus')
         && !str_contains($customerJson, 'owner/creditHub'), 'Customer chat exposed owner destinations');
+
 } finally {
     proc_terminate($server);
     proc_close($server);

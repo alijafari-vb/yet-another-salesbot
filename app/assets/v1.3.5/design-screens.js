@@ -140,6 +140,10 @@ const YASBScreens = (() => {
                 if(preview){
                     el.disabled=true;
                     el.type='button';
+                } else if (command?.kind==='disabled') {
+                    el.disabled=true;
+                    el.type='button';
+                    el.setAttribute('aria-disabled','true');
                 } else if (command?.kind==='owner-legacy' && (model.dialog ||
                     role!=='shop' || !allowed.includes('owner/manage') ||
                     ownerSections.get(model.route+'/'+a.key)!==command.section)) {
@@ -164,6 +168,25 @@ const YASBScreens = (() => {
             return el;
         }
         for(const spec of tree.slice(2))form.append(node(spec,model));
+        if (!model.dialog && Array.isArray(model.rows) && model.rows.length) {
+            const list=document.createElement('div');
+            list.className='list';
+            list.dataset.rows='1';
+            for (const row of model.rows) {
+                const item=document.createElement('div'), grow=document.createElement('span');
+                item.className='row';
+                grow.className='grow';
+                const label=document.createElement('b'), detail=document.createElement('small');
+                label.textContent=scalar(row?.label);
+                detail.textContent=scalar(row?.detail);
+                const value=document.createElement('bdi');
+                value.textContent=scalar(row?.value);
+                grow.append(label,detail);
+                item.append(grow,value);
+                list.append(item);
+            }
+            form.append(list);
+        }
         if (model.save===true&&fields.size) {
             const save=document.createElement('button');
             save.type='button';

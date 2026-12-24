@@ -49,10 +49,11 @@ final class SellerManagementWorkspace
         int $sessionStart,
         string $route,
         bool $plans,
-        bool $funding
+        bool $funding,
+        string $orderStatus = 'all'
     ): ?array {
         return Store::tx($db, static function () use (
-            $db, $name, $channel, $actor, $sessionStart, $route, $plans, $funding
+            $db, $name, $channel, $actor, $sessionStart, $route, $plans, $funding, $orderStatus
         ): ?array {
             if (!self::owns($db, $name, $channel, $actor)) return null;
 
@@ -76,11 +77,11 @@ final class SellerManagementWorkspace
                     $limit += (int) ($item['limit_bytes'] ?? 0);
                 }
                 return ['route' => self::OWNER_VIEW, 'layout' => 'v32',
+                    'message' => 'خرید و تمدید در دید خریدار مالک غیرفعال است؛ آن‌ها را از حساب خریدار همین فروشگاه انجام دهید.',
                     'actions' => [
-                        'n13' => ['kind' => 'open', 'route' => self::ROUTE],
-                        'n15' => ['kind' => 'open', 'route' => self::ROUTE],
+                        'n13' => ['kind' => 'disabled'],
+                        'n15' => ['kind' => 'disabled'],
                         'n16' => ['kind' => 'open', 'route' => self::ROUTE],
-                        'n8' => ['kind' => 'open', 'route' => self::ROUTE],
                     ],
                     'values' => [
                         't1' => 'دید خریدار مالک · اشتراک شخصی و خرید از همین فروشگاه',
@@ -90,7 +91,7 @@ final class SellerManagementWorkspace
                         'next' => $page['next'], 'restoreRoute' => self::ROUTE]];
             }
             if ($route === self::ORDERS) {
-                $list = OwnerReport::orderList($db, $seller);
+                $list = OwnerReport::orderList($db, $seller, $orderStatus);
                 $rows = [];
                 foreach ($list['items'] as $item) {
                     $rows[] = ['label' => substr($item['invoice'], -8) . ' · ' . self::statusLabel($item['status']),
@@ -106,15 +107,18 @@ final class SellerManagementWorkspace
                         't4' => 'همه', 't5' => 'نیازمند اقدام', 't6' => 'شارژها', 't7' => 'تکمیل‌شده',
                     ],
                     'actions' => [
-                        'n7' => ['kind' => 'query', 'id' => 'all', 'selected' => true],
-                        'n8' => ['kind' => 'query', 'id' => 'problem', 'selected' => false],
+                        'n7' => ['kind' => 'query', 'id' => 'all', 'selected' => $orderStatus === 'all'],
+                        'n8' => ['kind' => 'query', 'id' => 'problem', 'selected' => $orderStatus === 'problem'],
                         'n9' => ['kind' => 'open', 'route' => 'owner/creditHub'],
+                        'n10' => ['kind' => 'query', 'id' => 'delivered', 'selected' => $orderStatus === 'delivered'],
                         'n12' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
                         'n20' => ['kind' => 'open', 'route' => 'owner/report'],
                         'n25' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
                     ],
-                    'orders' => ['total' => $list['total'], 'problemCount' => $list['problemCount'],
-                        'counts' => $list['counts'], 'truncated' => $list['truncated']]];
+                    'orders' => ['status' => $orderStatus,
+                        'total' => $list['total'], 'problemCount' => $list['problemCount'],
+                        'matchedCount' => $list['matchedCount'], 'counts' => $list['counts'],
+                        'truncated' => $list['truncated']]];
             }
             if ($route === self::SETTINGS) {
                 $card = SellerTransfer::card($db, $seller);
