@@ -63,10 +63,13 @@ def bind(obj, ids):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("query", help="check | next | criterion e.g. A01.06 | channels | 00..07")
+    parser.add_argument("query", help="check | team | next | criterion e.g. A01.06 | channels | 00..07")
     parser.add_argument("--ids", action="store_true", help="read a JSON object of names to local IDs on stdin")
     arg = parser.parse_args()
-    team = json.loads(read(HERE / "team.json"))["agents"]
+    manifest = json.loads(read(HERE / "team.json"))
+    team = manifest["agents"]
+    if arg.query == "team":
+        return manifest
     names = [x["name"] for x in team]
     channels = json.loads(read(HERE / "channels.json"))
     objects = {"channels": channels}
