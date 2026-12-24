@@ -104,6 +104,7 @@ final class ManagedBotProvisioning
         $seller = $prepared['coreChannel']['seller'];
         $transport = $prepared['workerChannel']['seller'];
         $token = $seller['botToken'];
+        $ownerId = $prepared['reservation']['owner_id'];
         $webhookSecret = $transport['webhookSecret'];
         $storeUrl = $transport['storeUrl'];
         $allowedUpdates = ['message', 'callback_query'];
@@ -111,6 +112,11 @@ final class ManagedBotProvisioning
         $webhookTouched = false;
         $menuTouched = false;
         try {
+            // Repeat the read immediately before writing so a webhook registered after preparation is never replaced.
+            $fresh = $telegram($token, 'getWebhookInfo', []);
+            if (!is_array($fresh) || ($fresh['url'] ?? null) !== '') {
+                throw new DomainException('Choose a fresh managed bot with no existing webhook.');
+            }
             $webhookTouched = true;
             if ($telegram($token, 'setWebhook', ['url' => $webhookUrl, 'secret_token' => $webhookSecret,
                 'allowed_updates' => $allowedUpdates]) !== true) {
@@ -121,10 +127,10 @@ final class ManagedBotProvisioning
                 throw new DomainException('The managed bot webhook did not match the approved Worker.');
             }
             $menuTouched = true;
-            if ($telegram($token, 'setChatMenuButton', ['menu_button' => $menu]) !== true) {
+            if ($telegram($token, 'setChatMenuButton', ['chat_id' => $ownerId, 'menu_button' => $menu]) !== true) {
                 throw new DomainException('Telegram did not set the managed bot Mini App menu.');
             }
-            $button = $telegram($token, 'getChatMenuButton', []);
+            $button = $telegram($token, 'getChatMenuButton', ['chat_id' => $ownerId]);
             if (!is_array($button) || ($button['type'] ?? null) !== 'web_app'
                 || ($button['text'] ?? null) !== $menu['text']
                 || ($button['web_app']['url'] ?? null) !== $storeUrl) {
@@ -139,7 +145,8 @@ final class ManagedBotProvisioning
         } catch (Throwable $error) {
             if ($menuTouched) {
                 try {
-                    $telegram($token, 'setChatMenuButton', ['menu_button' => ['type' => 'default']]);
+                    $telegram($token, 'setChatMenuButton', ['chat_id' => $ownerId,
+                        'menu_button' => ['type' => 'default']]);
                 } catch (Throwable) {
                 }
             }

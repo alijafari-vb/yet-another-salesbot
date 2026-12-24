@@ -110,8 +110,9 @@ checkConnection(ManagedBotRequest::handle($db, $update($owner, '/createbot selle
     && (int) $db->query('SELECT COUNT(*) FROM seller_bot_registry')->fetchColumn() === 1,
     'Duplicate managed registration was not refused');
 
-$state = ['webhook' => ['url' => '', 'pending_update_count' => 0], 'secret' => null, 'allowed' => null,
-    'menu' => ['type' => 'default']];
+$freshState = static fn (): array => ['webhook' => ['url' => '', 'pending_update_count' => 0], 'secret' => null,
+    'allowed' => null, 'defaultMenu' => ['type' => 'default'], 'menus' => []];
+$state = $freshState();
 $calls = [];
 $behavior = [];
 $telegram = static function (string $token, string $method, array $fields) use (&$state, &$calls, &$behavior): mixed {
@@ -150,11 +151,22 @@ $telegram = static function (string $token, string $method, array $fields) use (
             $state['allowed'] = $fields['allowed_updates'] ?? null;
             return true;
         case 'setChatMenuButton':
+            if (!array_key_exists('chat_id', $fields) || !is_int($fields['chat_id']) || $fields['chat_id'] !== 420001
+                || array_diff(array_keys($fields), ['chat_id', 'menu_button'])) {
+                return false;
+            }
             $menu = $fields['menu_button'] ?? null;
-            $state['menu'] = is_array($menu) ? $menu : ['type' => 'default'];
+            if (!is_array($menu)) {
+                return false;
+            }
+            $state['menus'][(string) $fields['chat_id']] = $menu;
             return true;
         case 'getChatMenuButton':
-            return $state['menu'];
+            $chatId = $fields['chat_id'] ?? null;
+            if (!is_int($chatId)) {
+                return $state['defaultMenu'];
+            }
+            return $state['menus'][(string) $chatId] ?? $state['defaultMenu'];
     }
     return null;
 };
@@ -180,8 +192,7 @@ foreach (['', 'http://edge.fixture.test', 'https://user:pass@edge.fixture.test',
 
 // Every partial Telegram change is compensated and no credential is stored by preparation.
 for ($case = 0; $case < 6; $case++) {
-    $state = ['webhook' => ['url' => '', 'pending_update_count' => 0], 'secret' => null, 'allowed' => null,
-        'menu' => ['type' => 'default']];
+    $state = $freshState();
     $calls = [];
     $reads = 0;
     $menuReset = false;
@@ -189,7 +200,7 @@ for ($case = 0; $case < 6; $case++) {
         0 => ['setWebhook' => static fn () => false],
         1 => ['setWebhook' => static fn () => new RuntimeException('network')],
         2 => ['getWebhookInfo' => static function () use (&$reads) {
-            return ++$reads === 2 ? ['url' => 'https://other.fixture.test/webhook']
+            return ++$reads === 3 ? ['url' => 'https://other.fixture.test/webhook']
                 : ['url' => '', 'pending_update_count' => 0];
         }],
         3 => ['setChatMenuButton' => static fn () => false],
@@ -201,9 +212,13 @@ for ($case = 0; $case < 6; $case++) {
         $db, $config, $origin, $miniApp, $edgeOrigin, $telegram
     ));
     $behavior = [];
-    $menuReset = in_array(['child', 'setChatMenuButton', ['menu_button' => ['type' => 'default']]], $calls, true);
+    $menuReset = in_array(['child', 'setChatMenuButton', ['chat_id' => $owner,
+        'menu_button' => ['type' => 'default']]], $calls, true);
     checkConnection($calls[0][1] === 'getMe' && $state['webhook']['url'] === ''
-        && $state['menu'] === ['type' => 'default'], "Uncompensated Telegram state after case $case");
+        && $state['defaultMenu'] === ['type' => 'default']
+        && ($state['menus'][(string) $owner] ?? ['type' => 'default']) === ['type' => 'default']
+        && array_diff(array_keys($state['menus']), [(string) $owner]) === [],
+        "Uncompensated Telegram state after case $case");
     checkConnection($calls[count($calls) - 1] === ['child', 'setWebhook', ['url' => '']]
         && $menuReset === in_array($case, [3, 4, 5], true),
         "Wrong compensation calls after case $case");
@@ -211,10 +226,34 @@ for ($case = 0; $case < 6; $case++) {
         "Preparation stored a credential after case $case");
 }
 
+// A webhook registered between preparation and the write is caught by the immediate re-read,
+// is neither replaced nor cleared, and the global default menu is never touched.
+$state = $freshState();
+$calls = [];
+$reads = 0;
+$behavior = ['getWebhookInfo' => static function () use (&$reads, &$state) {
+    if (++$reads === 2) {
+        $state['webhook'] = ['url' => 'https://raced.fixture.test/webhook', 'pending_update_count' => 1];
+    }
+    return $state['webhook'];
+}];
+$error = $rejected(static fn () => ManagedBotProvisioning::connect(
+    $db, $config, $origin, $miniApp, $edgeOrigin, $telegram
+));
+$behavior = [];
+checkConnection($error->getMessage() === 'Choose a fresh managed bot with no existing webhook.'
+    && array_column($calls, 0) === ['manager', 'manager', 'child', 'child', 'child']
+    && array_column($calls, 1) === ['getMe', 'getManagedBotToken', 'getMe', 'getWebhookInfo', 'getWebhookInfo']
+    && $state['webhook'] === ['url' => 'https://raced.fixture.test/webhook', 'pending_update_count' => 1]
+    && $state['secret'] === null && $state['allowed'] === null && $state['menus'] === []
+    && $state['defaultMenu'] === ['type' => 'default'],
+    'A webhook registered after preparation was not detected immediately before the write');
+checkConnection((int) $db->query('SELECT COUNT(*) FROM seller_bot_credential')->fetchColumn() === 0,
+    'A raced webhook stored a credential');
+
 // A failed artifact commit also rolls the bot back to its original webhook and menu state.
 $committed = null;
-$state = ['webhook' => ['url' => '', 'pending_update_count' => 0], 'secret' => null, 'allowed' => null,
-    'menu' => ['type' => 'default']];
+$state = $freshState();
 $calls = [];
 $behavior = [];
 $error = $rejected(static function () use ($db, $config, $origin, $miniApp, $edgeOrigin, $telegram, &$committed): void {
@@ -225,7 +264,11 @@ $error = $rejected(static function () use ($db, $config, $origin, $miniApp, $edg
         });
 });
 checkConnection($error->getMessage() === 'Could not configure the managed bot connection.'
-    && is_array($committed) && $state['webhook']['url'] === '' && $state['menu'] === ['type' => 'default'],
+    && is_array($committed) && $state['webhook']['url'] === ''
+    && $state['defaultMenu'] === ['type' => 'default']
+    && $state['menus'] === [(string) $owner => ['type' => 'default']]
+    && in_array(['child', 'setChatMenuButton', ['chat_id' => $owner, 'menu_button' => ['type' => 'default']]],
+        $calls, true),
     'A failed artifact commit left Telegram configured');
 
 // Positive path: one fresh owner bot gets its own webhook and Mini App menu, verified by readback.
@@ -240,18 +283,23 @@ $worker = $bundle['workerChannel']['seller'];
 $storeUrl = $origin . '/app/seller.php?channel=seller';
 $webhookUrl = 'https://edge.fixture.test/webhook?channel=seller';
 checkConnection($committed === $bundle, 'Commit did not receive the verified bundle');
-checkConnection(array_column($calls, 0) === ['manager', 'manager', 'child', 'child', 'child', 'child', 'child', 'child']
-    && array_column($calls, 1) === ['getMe', 'getManagedBotToken', 'getMe', 'getWebhookInfo',
+checkConnection(array_column($calls, 0) === ['manager', 'manager', 'child', 'child', 'child', 'child', 'child',
+    'child', 'child']
+    && array_column($calls, 1) === ['getMe', 'getManagedBotToken', 'getMe', 'getWebhookInfo', 'getWebhookInfo',
         'setWebhook', 'getWebhookInfo', 'setChatMenuButton', 'getChatMenuButton'],
     'Unexpected managed bot connection call sequence');
-checkConnection($calls[4][2] === ['url' => $webhookUrl, 'secret_token' => $worker['webhookSecret'],
-    'allowed_updates' => ['message', 'callback_query']], 'Webhook payload mismatch');
-checkConnection($calls[6][2] === ['menu_button' => ['type' => 'web_app', 'text' => 'باز کردن فروشگاه',
-    'web_app' => ['url' => $storeUrl]]], 'Mini App menu payload mismatch');
+checkConnection($calls[4] === ['child', 'getWebhookInfo', []]
+    && $calls[5][2] === ['url' => $webhookUrl, 'secret_token' => $worker['webhookSecret'],
+        'allowed_updates' => ['message', 'callback_query']], 'Webhook guard or payload mismatch');
+checkConnection($calls[7][2] === ['chat_id' => $owner, 'menu_button' => ['type' => 'web_app',
+    'text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $storeUrl]]], 'Mini App menu payload mismatch');
+checkConnection($calls[8][2] === ['chat_id' => $owner], 'Mini App menu readback was not scoped to the owner chat');
 checkConnection($state['webhook']['url'] === $webhookUrl && $state['secret'] === $worker['webhookSecret']
     && strlen($state['secret']) === 64 && $state['allowed'] === ['message', 'callback_query'],
     'Stored webhook does not match the prepared channel');
-checkConnection($state['menu'] === $calls[6][2]['menu_button'], 'Stored Mini App menu does not match');
+checkConnection($state['menus'] === [(string) $owner => $calls[7][2]['menu_button']]
+    && $state['defaultMenu'] === ['type' => 'default'],
+    'Stored Mini App menu was not limited to the owner chat');
 checkConnection($core['registrationOwner'] === $owner && $core['sellerId'] === 22 && $core['agentSetup'] === true
     && $core['identityApp'] === 'FixtureAgentBot' && $core['botToken'] === '124:fixture_child_secret'
     && $core['webhookSecret'] === $worker['webhookSecret'] && $worker['botToken'] === $core['botToken']
@@ -318,6 +366,7 @@ $brand = AgentShop::brand($db, $parsed['seller'], $parsed['seller']['brand']);
 checkConnection($brand['name'] === $setup['title'] && $brand['logo'] === $logo
     && $brand['directSupport'] === '', 'Mini App brand readback mismatch');
 checkConnection($state['webhook']['url'] === $webhookUrl
-    && ($state['menu']['web_app']['url'] ?? null) === $storeUrl,
+    && ($state['menus'][(string) $owner]['web_app']['url'] ?? null) === $storeUrl
+    && $state['defaultMenu'] === ['type' => 'default'],
     'Owner activation changed the verified webhook or Mini App menu');
 echo "Managed bot connection passed: fresh owner reservation, duplicate refusal, webhook and Mini App menu setup, readback, rollback and owner activation.\n";

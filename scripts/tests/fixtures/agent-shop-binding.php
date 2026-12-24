@@ -63,8 +63,10 @@ try {
         && ($relayState['124']['webhook']['url'] ?? null) === 'https://edge-fixture.invalid/webhook?channel=seller'
         && ($relayState['124']['secret'] ?? null) === $prepared['workerChannel']['seller']['webhookSecret']
         && ($relayState['124']['allowed'] ?? null) === ['message', 'callback_query']
-        && ($relayState['124']['menu']['web_app']['url'] ?? null) === 'https://store-fixture.invalid/app/seller.php?channel=seller',
-        'Managed connection did not register the webhook and Mini App menu on the reserved bot');
+        && ($relayState['124']['menu']['web_app']['url'] ?? null) === 'https://store-fixture.invalid/app/seller.php?channel=seller'
+        && ($relayState['124']['menuChatId'] ?? null) === 420001
+        && ($relayState['124']['defaultMenu'] ?? null) === ['type' => 'default'],
+        'Managed connection did not register the webhook and owner-scoped Mini App menu on the reserved bot');
     check(!str_contains($secretConfig, $botKey) && !str_contains($secretConfig, $webhookSecret)
         && !str_contains($status, $prepared['workerChannel']['seller']['webhookSecret'])
         && $prepared['workerChannel']['seller']['botToken'] === $sellerBotKey

@@ -86,7 +86,8 @@ if (isset($_GET['provision'])) {
     $statePath = __DIR__ . '/managed-bot-state.json';
     $state = is_file($statePath) ? json_decode((string) file_get_contents($statePath), true) : [];
     $id = strstr($_GET['provision'], ':', true) ?: '';
-    $state[$id] ??= ['webhook' => ['url' => '', 'pending_update_count' => 0], 'menu' => ['type' => 'default']];
+    $state[$id] ??= ['webhook' => ['url' => '', 'pending_update_count' => 0], 'menu' => ['type' => 'default'],
+        'menuChatId' => null, 'defaultMenu' => ['type' => 'default']];
     $stored = $state[$id];
     $save = static function () use (&$state, $statePath): void {
         file_put_contents($statePath, json_encode($state, JSON_THROW_ON_ERROR), LOCK_EX);
@@ -116,6 +117,7 @@ if (isset($_GET['provision'])) {
             return true;
         })($fields),
         '124:setChatMenuButton' => (static function (array $fields) use (&$state, $save): bool {
+            if (($fields['chat_id'] ?? null) !== 420001) return false;
             $menu = $fields['menu_button'] ?? null;
             if (!is_array($menu) || !in_array($menu['type'] ?? null, ['default', 'commands', 'web_app'], true)) return false;
             if (($menu['type'] ?? null) === 'web_app' && (($menu['text'] ?? null) !== 'باز کردن فروشگاه'
@@ -123,10 +125,11 @@ if (isset($_GET['provision'])) {
                 return false;
             }
             $state['124']['menu'] = $menu;
+            $state['124']['menuChatId'] = $fields['chat_id'];
             $save();
             return true;
         })($fields),
-        '124:getChatMenuButton' => $stored['menu'],
+        '124:getChatMenuButton' => (($fields['chat_id'] ?? null) === 420001 ? $stored['menu'] : null),
         default => null,
     };
     header('Content-Type: application/json');
