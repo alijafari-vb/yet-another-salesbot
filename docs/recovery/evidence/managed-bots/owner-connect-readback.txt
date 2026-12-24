@@ -1,0 +1,16 @@
+A01.02 · زیرکار ۲ · اتصال خودکار بات و مینی‌اپ · c3739cbedc17d42665edb6c067b13509b67262d3
+
+در این نسخه، مسیر `ManagedBotProvisioning::connect` و فرمان `scripts/checkout-managed-bot.php connect-staging` اضافه شد تا از رزرو تأییدشدهٔ مالک شروع کند، توکن بات فرزند را فقط برای همان bot_id از `getManagedBotToken` بگیرد، شناسه و نام کاربری را با `getMe` تطبیق دهد و بدون کپی سورس، وصلهٔ هماهنگ کانال `seller` را برای هسته و Worker خصوصی (`0600`) آماده کند. پیش از هر تغییر، وب‌هوک خالی و انتساب مالک/فروشگاه/حساب دوباره کنترل می‌شوند. سپس وب‌هوک همان بات روی مسیر لبهٔ تأییدشدهٔ HTTPS (`/webhook?channel=seller`) با راز تازه و `allowed_updates` شامل `message` و `callback_query` ثبت و با `getWebhookInfo` بازخوانی می‌شود. دکمهٔ منوی مینی‌اپ همان بات با `setChatMenuButton` به نشانی فروشگاه همین کانال تنظیم و با `getChatMenuButton` بازخوانی می‌شود. اگر هر گام یا نوشتن فایل خصوصی نیمه‌کاره بماند، منو به حالت پیش‌فرض و وب‌هوک به حالت خالی برمی‌گردد و تکرار اتصال روی همان بات یا وب‌هوک موجود رد می‌شود. راز و توکن در خروجی ترمینال یا خلاصهٔ بازخوانی چاپ نمی‌شوند.
+
+آزمون جدید `scripts/tests/managed-bot-connection.php` با MariaDB موقت روی همین نسخه اجرا شد (کد خروج ۰). این آزمون از ثبت تازهٔ مالک در شبیه‌ساز بات اصلی (`/createbot seller`، رویداد `managed_bot_created`، تأیید مالک، رد مالک دیگر، گروه، لغو و تکرار) شروع می‌کند، اتصال و ثبت وب‌هوک و منوی مینی‌اپ را با تلگرام حالت‌دار شبیه‌سازی‌شده می‌سنجد، حالت‌های خطای وب‌هوک/منو/بازخوانی و شکست نوشتن فایل را با برگشت کامل کنترل می‌کند و سپس فرم فروشگاه مالک، تأیید مالک، ثبت اثرانگشت اعتبارنامه و بازخوانی برند مینی‌اپ را در همان حساب می‌آزماید.
+
+آزمون‌های مرتبط روی MariaDB موقت 10.4.32 و PHP 8.2.12 (کد خروج همه ۰):
+- `php scripts/tests/managed-bot-request.php` — رد مالک دیگر، دامنهٔ خصوصی، ترتیب، لغو، انقضا، بازپخش و تأیید.
+- `php scripts/tests/managed-bot-provisioning.php` — رزرو دقیق، مدیر و بات فرزند تأییدشده، وب‌هوک موجود و اتصال کهنه یا لغوشده رد شد.
+- `php scripts/tests/managed-bot-connection.php` — ثبت تازهٔ مالک، اتصال، وب‌هوک، منوی مینی‌اپ، بازخوانی، برگشت و فعال‌سازی مالک.
+- `php scripts/tests/seller-bot-registry.php` — اتصال فعال یکتا، انقضا، مالکیت، چرخش، لغو و بازیابی.
+- `php scripts/tests/card-reservation.php` — روی پایگاه با پیش‌فرض `utf8mb4_general_ci` هم PASS شد.
+
+اختلاف collation در `card-reservation`: محیط مرجع در `.github/workflows/regression.yml` هر پایگاه آزمون را با `CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci` می‌سازد و جدول‌های `src/Payments/Receipts/Settings.php` و ستون‌های `Payment_report` در `table.php` نیز `utf8mb4_unicode_ci` هستند. آزمون `scripts/tests/card-reservation.php` جدول موقت `Payment_report` را بدون collation می‌ساخت و روی پایگاه با پیش‌فرض `utf8mb4_general_ci` با جدول‌های `card_sms_*` ناسازگار می‌شد. اکنون همان جدول در آزمون هم `DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci` دارد و روی هر دو پیش‌فرض PASS می‌شود.
+
+محدودیت: در این نوبت Telegram واقعی، حساب شخصی یا توکن واقعی استفاده نشد و استقرار staging انجام نشد؛ شاهد، آزمون محلی با داده و تلگرام شبیه‌سازی‌شده است. اجرای کامل چهار ورودی به Chromium نصب‌شده نیاز دارد که در این محیط موجود نبود؛ Relay آزمون چهار ورودی و `agent-shop-binding.php` برای `connect-staging` به‌روز شدند و در CI اجرا می‌شوند. انتشار خروجی خصوصی در تنظیم محرمانهٔ هسته و Worker همچنان گام عملیاتی staging است. تولید HOLD است.
