@@ -1,6 +1,6 @@
 // Shared by the storefront and independently mounted operator shells.
 let tickets3, workspace3;
-const fundingRoute = route => ['web/charge','owner/agencyFund'].includes(route);
+const fundingRoute = route => ['web/charge','owner/agencyFund','web/agencyFund','owner/fundStatus','web/fundStatus'].includes(route);
 function walletPage() {
     return split(card(pair(box('Wallet'),pill(store()))+'<h2>موجودی کیف پول</h2><strong class="money">'+
         designBalance(true)+'</strong>'+(workspaceEnabled('charge') ? b('شارژ کیف پول','charge','Plus') : ''),'wallet3'),
@@ -440,8 +440,8 @@ function mountWorkspace() {
                 }
             }
             if (role === 'shop' && workspace.route === 'owner/manage') return ownerEntry(false);
-            if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','owner/settings',
-                'owner/inbox','owner/products'].includes(workspace.route)
+            if (!designWeb && ['owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','owner/fundStatus',
+                'owner/settings','owner/orders','owner/ownerView','owner/inbox','owner/products'].includes(workspace.route)
                 && !trail.length) {
                 if (designBrand.workspace.includes('owner/manage')) return ownerEntry(true);
                 return designLegacy('transfer');

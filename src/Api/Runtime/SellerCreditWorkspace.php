@@ -54,9 +54,24 @@ final class SellerCreditWorkspace
             }
             if ($funding && !$credit['suspended']) {
                 unset($model['states']['n18']);
-                $model['actions']['n19'] = ['kind'=>'open','route'=>'owner/agencyFund'];
+                $model['actions']['n19'] = ['kind'=>'open','route'=>$telegram === null ? 'web/agencyFund' : 'owner/agencyFund'];
+                $model['actions']['n20'] = ['kind'=>'open',
+                    'route'=>$telegram === null ? 'web/fundStatus' : 'owner/fundStatus'];
             }
-            return $model + ['values' => [
+            $rows = [];
+            foreach (SellerCredit::movements($db, $shop) as $entry) {
+                $label = match ($entry['kind']) {
+                    'deposit' => 'شارژ پیش‌پرداخت', 'capture' => 'برداشت بهای عمده',
+                    'settlement' => 'تسویهٔ بدهی', 'refund' => 'برگشت بهای عمده', default => 'گردش اعتبار',
+                };
+                $signed = $entry['kind'] === 'deposit' || $entry['kind'] === 'refund'
+                    ? '+' . self::amount($entry['amountToman']) : '-' . self::amount($entry['amountToman']);
+                $ref = $entry['invoiceId'] ?? $entry['reference'];
+                $rows[] = ['label' => $label,
+                    'detail' => substr((string) $ref, -12) . ' · ' . self::date($entry['recordedAt']),
+                    'value' => $signed . ' تومان'];
+            }
+            return $model + ['rows' => $rows, 'values' => [
                 't1' => 'اعتبار قابل استفاده',
                 't2' => $credit['suspended'] ? '۰' : self::amount($credit['purchaseCapacityToman']),
                 't3' => 'تومان',
@@ -66,6 +81,12 @@ final class SellerCreditWorkspace
                 't9' => self::amount($credit['reservedToman']) . ' تومان',
                 't10' => self::amount($credit['availableToman']) . ' تومان اعتبار بدهی',
                 't11' => self::amount($credit['limitToman']) . ' تومان سقف بدهی',
+                't12' => $credit['reconciled'] ? 'تطبیق‌شده' : 'نیازمند تطبیق',
+                't13' => self::amount($credit['prepaidToman']) . ' تومان پیش‌پرداخت',
+                't14' => self::amount($credit['outstandingToman']) . ' تومان بدهی',
+            ], 'credit' => [
+                'reconciled' => $credit['reconciled'], 'suspended' => $credit['suspended'],
+                'ledger' => SellerCredit::movements($db, $shop),
             ]];
         });
     }
@@ -74,5 +95,10 @@ final class SellerCreditWorkspace
     {
         $grouped = preg_replace('/\B(?=(?:[0-9]{3})+\b)/', '٬', (string) $toman);
         return strtr($grouped, ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+    }
+
+    private static function date(int $timestamp): string
+    {
+        return self::amount(date('Ymd', $timestamp));
     }
 }

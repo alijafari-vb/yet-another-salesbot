@@ -74,6 +74,9 @@ final class SellerChatMenu
             $routes = BankFundingWorkspace::routes($db, $name, $channels, (string) $actor, null, $actor);
             if ($credit['reconciled'] && !$credit['suspended'] && in_array(BankFunding::AGENCY, $routes, true)) {
                 $buttons[] = [self::app('شارژ حساب نمایندگی', $workspace . 'agencyFund')];
+                if (in_array(BankFunding::FUND_OWNER, $routes, true)) {
+                    $buttons[] = [self::app('پیگیری شارژ نمایندگی', $workspace . 'fundStatus')];
+                }
             }
         }
         $text .= "\nواریزهای منتظر بررسی: " . SellerTransfer::pending($db, $seller);

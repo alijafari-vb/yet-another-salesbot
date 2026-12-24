@@ -101,6 +101,15 @@ final class OwnerReport
             'totalToman' => array_sum($totals)];
     }
 
+    /** Shared owner orders tab. Status filters run before the display cap in the same way as the report. */
+    public static function orderList(PDO $db, int $seller, string $status = 'all'): array
+    {
+        if ($seller <= 0 || !in_array($status, self::STATUSES, true)) {
+            throw new InvalidArgumentException('Invalid order status');
+        }
+        return self::orders($db, $seller, 1, time() + 1, $status);
+    }
+
     /** @return array<string,mixed> */
     public static function report(PDO $db, int $seller, int $from, int $until, ?string $status = null): array
     {

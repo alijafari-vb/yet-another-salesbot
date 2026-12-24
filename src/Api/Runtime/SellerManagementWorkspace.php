@@ -6,6 +6,8 @@ namespace Faoxima\Api\Runtime;
 
 use DomainException;
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutSubscriptions;
+use Faoxima\Orders\Checkout\OwnerReport;
 use Faoxima\Orders\Checkout\SellerCredit;
 use Faoxima\Orders\Checkout\SellerTransfer;
 use Faoxima\Orders\Checkout\StorePolicy;
@@ -19,6 +21,10 @@ final class SellerManagementWorkspace
 {
     public const ROUTE = 'owner/manage';
     public const SETTINGS = 'owner/settings';
+    public const OWNER_VIEW = 'owner/ownerView';
+    public const ORDERS = 'owner/orders';
+    public const TABS = [self::ROUTE, self::ORDERS, 'owner/people', 'owner/products', self::SETTINGS];
+    public const EXTRA = [self::OWNER_VIEW];
 
     public static function available(PDO $db, string $name, array $channel, int $actor): bool
     {
@@ -57,6 +63,59 @@ final class SellerManagementWorkspace
                 'values' => ['t1' => $brand['name'], 't2' => 'فروشگاه اشتراک'],
                 'states' => ['n8' => ['hidden' => true]],
             ]];
+            if ($route === self::OWNER_VIEW) {
+                $customer = (string) $actor;
+                $page = CheckoutSubscriptions::page($db, $seller, $customer, null, null, 25,
+                    isset($channel['registrationOwner']) ? (int) $channel['registrationOwner'] : null);
+                $active = 0;
+                $used = 0;
+                $limit = 0;
+                foreach ($page['items'] as $item) {
+                    if (($item['status'] ?? '') === 'active') $active++;
+                    $used += (int) ($item['used_bytes'] ?? 0);
+                    $limit += (int) ($item['limit_bytes'] ?? 0);
+                }
+                return ['route' => self::OWNER_VIEW, 'layout' => 'v32',
+                    'actions' => [
+                        'n13' => ['kind' => 'open', 'route' => self::ROUTE],
+                        'n15' => ['kind' => 'open', 'route' => self::ROUTE],
+                        'n16' => ['kind' => 'open', 'route' => self::ROUTE],
+                        'n8' => ['kind' => 'open', 'route' => self::ROUTE],
+                    ],
+                    'values' => [
+                        't1' => 'دید خریدار مالک · اشتراک شخصی و خرید از همین فروشگاه',
+                        't2' => self::amount($used) . ' از ' . ($limit > 0 ? self::amount($limit) : 'نامحدود'),
+                    ],
+                    'ownerView' => ['subscriptions' => count($page['items']), 'active' => $active,
+                        'next' => $page['next'], 'restoreRoute' => self::ROUTE]];
+            }
+            if ($route === self::ORDERS) {
+                $list = OwnerReport::orderList($db, $seller);
+                $rows = [];
+                foreach ($list['items'] as $item) {
+                    $rows[] = ['label' => substr($item['invoice'], -8) . ' · ' . self::statusLabel($item['status']),
+                        'detail' => self::amount($item['amountToman']) . ' تومان · '
+                            . ($item['paid'] ? 'پرداخت‌شده' : 'بدون پرداخت') . ' · اسناد ' . $item['customer'],
+                        'value' => $item['problem'] ? 'نیازمند بررسی' : 'تکمیل‌شده'];
+                }
+                return ['route' => self::ORDERS, 'layout' => 'v32', 'rows' => $rows,
+                    'values' => [
+                        't1' => 'سفارش‌ها و واریزها',
+                        't2' => self::amount($list['total']) . ' سند در این فروشگاه',
+                        't3' => 'سفارش مشکل‌دار ' . self::amount($list['problemCount']),
+                        't4' => 'همه', 't5' => 'نیازمند اقدام', 't6' => 'شارژها', 't7' => 'تکمیل‌شده',
+                    ],
+                    'actions' => [
+                        'n7' => ['kind' => 'query', 'id' => 'all', 'selected' => true],
+                        'n8' => ['kind' => 'query', 'id' => 'problem', 'selected' => false],
+                        'n9' => ['kind' => 'open', 'route' => 'owner/creditHub'],
+                        'n12' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
+                        'n20' => ['kind' => 'open', 'route' => 'owner/report'],
+                        'n25' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
+                    ],
+                    'orders' => ['total' => $list['total'], 'problemCount' => $list['problemCount'],
+                        'counts' => $list['counts'], 'truncated' => $list['truncated']]];
+            }
             if ($route === self::SETTINGS) {
                 $card = SellerTransfer::card($db, $seller);
                 $cardReady = $card !== null && SellerTransfer::holder($db, $seller) !== null;
@@ -137,6 +196,16 @@ final class SellerManagementWorkspace
     }
 
     private const PERSIAN_DIGITS = ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹'];
+
+    private static function statusLabel(string $status): string
+    {
+        return match ($status) {
+            'delivered' => 'تحویل‌شده',
+            'expired' => 'منقضی',
+            'ready_for_delivery' => 'آمادهٔ تحویل',
+            default => $status === '' ? 'نامعلوم' : $status,
+        };
+    }
 
     private static function amount(int|string|null $toman): string
     {

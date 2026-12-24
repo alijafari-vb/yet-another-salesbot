@@ -15,6 +15,9 @@ final class BankFunding
 {
     public const WALLET = 'web/charge';
     public const AGENCY = 'owner/agencyFund';
+    public const AGENCY_WEB = 'web/agencyFund';
+    public const FUND_OWNER = 'owner/fundStatus';
+    public const FUND_WEB = 'web/fundStatus';
 
     public static function schema(): array
     {
@@ -111,7 +114,7 @@ final class BankFunding
 
     /** Caller authorizes the beneficiary inside the transaction before invoking this method. */
     public static function workspace(PDO $db, int $tenant, string $purpose, string $beneficiary, string $requester,
-        array $destination, array $input, int $balance, int $maximum, int $now): array
+        array $destination, array $input, int $balance, int $maximum, int $now, ?string $requestedRoute = null): array
     {
         if (!$db->inTransaction()) {
             throw new LogicException('A funding workspace requires a transaction');
@@ -125,7 +128,7 @@ final class BankFunding
         $activeId = $lock->fetchColumn();
         $row = $activeId ? self::find($db, 'id=UNHEX(?)', [$activeId]) : null;
         $maximum = min($maximum, $destination['maxToman']);
-        $route = $purpose === 'wallet' ? self::WALLET : self::AGENCY;
+        $route = $requestedRoute ?? ($purpose === 'wallet' ? self::WALLET : self::AGENCY);
 
         // Lock both tables so a prior wallet balance read cannot conceal a newly verified part.
         $read = $db->prepare("SELECT f.*,LOWER(HEX(f.id)) AS public_id FROM checkout_bank_funding f
@@ -195,6 +198,35 @@ final class BankFunding
             }
         }
         return self::model($route,$row,$destination,$balance,$maximum,$now);
+    }
+
+    /** Read-only funding status and recent history for the owner's agency account. */
+    public static function agencyHistory(PDO $db, int $tenant, string $beneficiary, int $limit = 20): array
+    {
+        $limit = max(1, min($limit, 50));
+        $read = $db->prepare("SELECT LOWER(HEX(f.id)) AS public_id, f.amount_toman, f.state, f.receipt,
+            f.expires_at, f.destination_id,
+            COALESCE((SELECT SUM(p.amount_toman) FROM checkout_bank_funding_part p WHERE p.funding_id=f.id),0) AS received_toman
+            FROM checkout_bank_funding f WHERE f.tenant_id=? AND f.purpose='agency' AND f.beneficiary=?
+            ORDER BY f.expires_at DESC, f.id DESC LIMIT " . $limit);
+        $read->execute([$tenant, $beneficiary]);
+        return array_map(static fn (array $row): array => [
+            'id' => (string) $row['public_id'], 'amountToman' => (int) $row['amount_toman'],
+            'state' => (string) $row['state'], 'held' => $row['receipt'] !== null,
+            'expiresAt' => (int) $row['expires_at'], 'receivedToman' => (int) $row['received_toman'],
+            'destinationId' => (string) $row['destination_id'],
+        ], $read->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    public static function status(string $state, bool $held, int $expiresAt, int $received, int $now): string
+    {
+        return match (true) {
+            $state === 'paid' => 'paid',
+            $received > 0 => 'partial_review',
+            $held => 'late_review',
+            $expiresAt <= $now => 'expired',
+            default => 'pending',
+        };
     }
 
     private static function sameDestination(array $row, array $destination): bool

@@ -22,19 +22,27 @@ final class BankFundingWorkspace
         $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
         $channel = $channels[$primary] ?? [];
         $destination = BankFunding::destination($primary,$channel);
-        if (!$destination || !in_array($payload['route'] ?? null,[BankFunding::WALLET,BankFunding::AGENCY],true)) {
+        $allowed = [BankFunding::WALLET,BankFunding::AGENCY,BankFunding::AGENCY_WEB,
+            BankFunding::FUND_OWNER,BankFunding::FUND_WEB];
+        if (!$destination || !in_array($payload['route'] ?? null,$allowed,true)) {
             return null;
         }
         $route = $payload['route'];
-        $input = self::input($payload,$route);
+        $statusRoute = in_array($route,[BankFunding::FUND_OWNER,BankFunding::FUND_WEB],true);
+        $input = $statusRoute ? self::statusInput($payload) : self::input($payload,$route);
         for ($attempt=1;;++$attempt) {
             try {
-                return Store::tx($db, static function () use ($db,$primary,$channel,$destination,$name,$channels,$customer,$owner,$telegram,$route,$input): ?array {
+                return Store::tx($db, static function () use ($db,$primary,$channel,$destination,$name,$channels,$customer,$owner,$telegram,$route,$input,$statusRoute): ?array {
                     $scope = self::scope($db,$primary,$channel,$name,$channels,$customer,$owner,$telegram,$route);
                     if (!$scope) return null;
                     [$beneficiary,$balance] = $scope;
+                    if ($statusRoute) {
+                        $next = $route === BankFunding::FUND_WEB ? BankFunding::AGENCY_WEB : BankFunding::AGENCY;
+                        return self::statusModel($db,$channel['sellerId'],$beneficiary,$route,$next,$destination,
+                            $balance,time());
+                    }
                     return BankFunding::workspace($db,$channel['sellerId'],$route === BankFunding::WALLET ? 'wallet':'agency',
-                        $beneficiary,$customer,$destination,$input,$balance,PHP_INT_MAX-$balance,time());
+                        $beneficiary,$customer,$destination,$input,$balance,PHP_INT_MAX-$balance,time(),$route);
                 });
             } catch (PDOException $error) {
                 if ($attempt >= 3 || $db->inTransaction() || !in_array($error->errorInfo[1] ?? null,[1020,1213],true)) {
@@ -51,8 +59,15 @@ final class BankFundingWorkspace
         if (!BankFunding::destination($primary,$channel)) return [];
         return Store::tx($db, static function () use ($db,$primary,$channel,$name,$channels,$customer,$owner,$telegram): array {
             $routes = [];
-            foreach ([BankFunding::WALLET,BankFunding::AGENCY] as $route) {
-                if (self::scope($db,$primary,$channel,$name,$channels,$customer,$owner,$telegram,$route)) $routes[] = $route;
+            if (self::scope($db,$primary,$channel,$name,$channels,$customer,$owner,$telegram,BankFunding::WALLET)) {
+                $routes[] = BankFunding::WALLET;
+            }
+            $web = $telegram === null && $owner !== null;
+            $agency = $web ? BankFunding::AGENCY_WEB : BankFunding::AGENCY;
+            $status = $web ? BankFunding::FUND_WEB : BankFunding::FUND_OWNER;
+            if (self::scope($db,$primary,$channel,$name,$channels,$customer,$owner,$telegram,$agency)) {
+                $routes[] = $agency;
+                $routes[] = $status;
             }
             return $routes;
         });
@@ -67,11 +82,60 @@ final class BankFundingWorkspace
             if (!$policy['wallet'] || !$policy['deposit']) return null;
             return [$customer,CustomerWallet::balance($db,$channel['sellerId'],$customer)];
         }
+        if (in_array($route,[BankFunding::AGENCY,BankFunding::FUND_OWNER],true) && $telegram === null) return null;
+        if (in_array($route,[BankFunding::AGENCY_WEB,BankFunding::FUND_WEB],true) && $telegram !== null) return null;
         $shop = SellerCreditWorkspace::shop($db,$name,$channels,$owner,$telegram);
         if ($shop === null || $shop === $channel['sellerId']) return null;
         $credit = SellerCredit::statement($db,$shop);
         if (!$credit || !$credit['reconciled'] || $credit['suspended']) return null;
         return [(string)$shop,(int)$credit['purchaseCapacityToman']];
+    }
+
+    private static function statusInput(array $payload): array
+    {
+        if (($payload['funding'] ?? null) !== true || ($payload['context'] ?? null) !== []
+            || ($payload['phase'] ?? null) !== 'read' || count($payload) !== 4) {
+            Response::badRequest('Invalid funding status scope');
+        }
+        return ['phase'=>'read'];
+    }
+
+    private static function statusModel(PDO $db, int $tenant, string $beneficiary, string $route, string $nextRoute,
+        array $destination, int $maximum, int $now): array
+    {
+        $history = BankFunding::agencyHistory($db,$tenant,$beneficiary);
+        $rows = [];
+        $latest = null;
+        $active = false;
+        $labels = ['paid'=>'وصول تأییدشده','expired'=>'مهلت گذشته','pending'=>'در انتظار تأیید وصول بانکی',
+            'late_review'=>'وصول پس از مهلت در صف بررسی مرکز','partial_review'=>'دریافت جزئی در صف بررسی'];
+        foreach ($history as $index => $entry) {
+            $status = BankFunding::status($entry['state'],$entry['held'],$entry['expiresAt'],$entry['receivedToman'],$now);
+            if ($index === 0) $latest = ['status'=>$status] + $entry;
+            if (in_array($status,['pending','late_review','partial_review'],true)) $active = true;
+            $rows[] = ['label' => ($status === 'paid' ? 'شارژ' : 'درخواست') . ' ' . substr($entry['id'],-8)
+                    . ' · ' . ($labels[$status] ?? $status),
+                'detail' => date('Y-m-d H:i',$entry['expiresAt']) . ' · مقصد ' . $destination['holder'],
+                'value' => self::amount($entry['amountToman']) . ' تومان'];
+        }
+        $message = $latest === null ? 'درخواستی ثبت نشده است.'
+            : 'آخرین درخواست: ' . ($labels[$latest['status']] ?? $latest['status']);
+        $actions = [];
+        if ($maximum > 0 && !$active) $actions['n11'] = ['kind'=>'open','route'=>$nextRoute];
+        return ['route'=>$route,'layout'=>'v32','rows'=>$rows,'message'=>$message,
+            'actions'=>$actions,
+            'values'=>[
+                't1'=>'پیگیری شارژ نمایندگی',
+                't2'=>$latest === null ? '—' : self::amount($latest['amountToman']) . ' تومان',
+                't3'=>$latest === null ? '—' : ($labels[$latest['status']] ?? $latest['status']),
+                't4'=>'مقصد مرکزی ' . $destination['holder'],
+                't5'=>'از اعتبار مشترک همین فروشگاه',
+            ], 'fundingStatus'=>['current'=>$latest,'history'=>$history,'next'=>$nextRoute]];
+    }
+
+    private static function amount(int $value): string
+    {
+        return strtr(number_format($value,0,'','٬'), ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
     }
 
     private static function input(array $payload, string $route): array

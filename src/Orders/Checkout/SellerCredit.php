@@ -179,6 +179,33 @@ final class SellerCredit
         return 'recorded';
     }
 
+    /** Chronological owner ledger shared by every funding and sale entry point. */
+    public static function movements(PDO $pdo, int $seller, int $limit = 50): array
+    {
+        $limit = max(1, min($limit, 100));
+        $read = $pdo->prepare("SELECT kind, reference, invoice, amount_toman, recorded_at FROM (
+                SELECT 'deposit' AS kind, receipt_reference AS reference, NULL AS invoice,
+                    amount_toman, recorded_at FROM checkout_seller_credit_deposit WHERE tenant_id = ?
+                UNION ALL
+                SELECT 'capture', LOWER(HEX(invoice_id)), LOWER(HEX(invoice_id)),
+                    amount_toman, updated_at FROM checkout_seller_credit_hold
+                    WHERE tenant_id = ? AND state = 'captured'
+                UNION ALL
+                SELECT 'settlement', receipt_reference, NULL,
+                    amount_toman, recorded_at FROM checkout_seller_credit_settlement WHERE tenant_id = ?
+                UNION ALL
+                SELECT 'refund', receipt_reference, LOWER(HEX(invoice_id)),
+                    wholesale_toman, recorded_at FROM checkout_seller_refund
+                    WHERE tenant_id = ? AND wholesale_toman > 0
+            ) movements ORDER BY recorded_at DESC, kind, reference LIMIT " . $limit);
+        $read->execute([$seller, $seller, $seller, $seller]);
+        return array_map(static fn (array $row): array => [
+            'kind' => (string) $row['kind'], 'reference' => (string) $row['reference'],
+            'invoiceId' => $row['invoice'] === null ? null : (string) $row['invoice'],
+            'amountToman' => (int) $row['amount_toman'], 'recordedAt' => (int) $row['recorded_at'],
+        ], $read->fetchAll(PDO::FETCH_ASSOC));
+    }
+
     public static function statement(PDO $pdo, int $seller): ?array
     {
         $row = self::statementRow($pdo, $seller);

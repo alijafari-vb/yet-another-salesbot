@@ -250,7 +250,8 @@ final class CheckoutDraft
                     }
                     return;
                 }
-                if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS], true)) {
+                if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS,
+                    SellerManagementWorkspace::OWNER_VIEW, SellerManagementWorkspace::ORDERS], true)) {
                     if (!$bankOwner) Response::forbidden();
                     if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
                         Response::badRequest();
@@ -259,7 +260,9 @@ final class CheckoutDraft
                     parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'], $session);
                     $dashboard = SellerManagementWorkspace::read($connect(), $name, $channel, (int) $customerId,
                         (int) $session['auth_date'], $payload['route'],
-                        $gatewayChannel === null || $gatewayPlans, in_array(BankFunding::AGENCY, $fundingRoutes, true));
+                        $gatewayChannel === null || $gatewayPlans,
+                        in_array(BankFunding::AGENCY, $fundingRoutes, true)
+                            || in_array(BankFunding::AGENCY_WEB, $fundingRoutes, true));
                     if (!$dashboard) Response::forbidden();
                     Response::ok($dashboard);
                     return;
@@ -464,6 +467,8 @@ final class CheckoutDraft
                         && SellerManagementWorkspace::available($connect(), $name, $channel, (int) $customerId)) {
                         $result['workspace'][] = SellerManagementWorkspace::ROUTE;
                         $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
+                        $result['workspace'][] = SellerManagementWorkspace::ORDERS;
+                        $result['workspace'][] = SellerManagementWorkspace::OWNER_VIEW;
                         array_push($result['workspace'], ...SellerReceiptWorkspace::ROUTES);
                         if (OwnerCustomerWorkspace::available($connect(), (int) $sellerId)) {
                             array_push($result['workspace'], ...OwnerCustomerWorkspace::ROUTES);

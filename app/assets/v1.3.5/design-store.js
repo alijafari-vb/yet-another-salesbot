@@ -256,11 +256,11 @@ async function designReady(brand, initial) {
     const manage = requested === 'owner/manage' && role === 'shop' && Array.isArray(brand.workspace)
         && brand.workspace.includes(requested);
     if (requested === 'owner/manage' && !manage) return designShow('denied');
-    const ownerEntryRoutes = ['owner/settings','owner/inbox','owner/products'];
+    const ownerEntryRoutes = ['owner/settings','owner/orders','owner/ownerView','owner/fundStatus','owner/inbox','owner/products'];
     if (ownerEntryRoutes.includes(requested) && (role !== 'shop' || !brand.workspace?.includes(requested))) {
         return designShow('denied');
     }
-    if (manage || [...ownerEntryRoutes,'owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','admin/rules'].includes(requested)) {
+    if (manage || [...ownerEntryRoutes,'owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','owner/report','owner/expense','web/agencyFund','web/fundStatus','admin/rules'].includes(requested)) {
         if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
             throw new Error('Unavailable workspace');
         }
