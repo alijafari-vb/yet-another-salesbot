@@ -13,7 +13,8 @@ $db = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER'), getenv
 [, $action, $owner, $ref, $arg, $barrier] = array_pad($argv, 6, '');
 $reviewers = json_decode(getenv('YASB_SELLER_REVIEWERS'), true, flags: JSON_THROW_ON_ERROR);
 if ($action === 'setup') {
-    $db->prepare('INSERT INTO admin (username) VALUES (?), (?)')->execute($reviewers);
+    $db->prepare('INSERT INTO admin (id_admin, username) VALUES (?, ?), (?, ?)')
+        ->execute(['9101', $reviewers[0], '9102', $reviewers[1]]);
     exit;
 }
 if ($action === 'fund') {
