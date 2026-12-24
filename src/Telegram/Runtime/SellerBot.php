@@ -192,15 +192,16 @@ final class SellerBot
                     $payload = ['chat_id' => $chatId, 'text' => CheckoutConversation::UNAVAILABLE,
                         'link_preview_options' => ['is_disabled' => true]];
                 } elseif ($nativeCallback) {
-                    $nativeRoute = NativeWorkspaceCallbacks::consume(
+                    $native = NativeWorkspaceCallbacks::consume(
                         $pdo, $name, $channel, (int) $sender, (string) $callback['data']);
                     $method = 'sendMessage';
-                    if ($nativeRoute === null) {
+                    if ($native === null) {
                         $payload = ['chat_id' => $chatId, 'text' => 'این دکمه معتبر یا مجاز نیست.',
                             'link_preview_options' => ['is_disabled' => true]];
                     } else {
                         $payload = NativeWorkspaceCallbacks::response(
-                            $pdo, $name, $channels, $channel, (int) $sender, $nativeRoute);
+                            $pdo, $name, $channels, $channel, (int) $sender,
+                            $native['route'], $native['action'], $native['payload']);
                         $payload['chat_id'] = $chatId;
                     }
                 } elseif ($offerManagedConfirmation) {

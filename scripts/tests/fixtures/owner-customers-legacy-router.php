@@ -22,8 +22,8 @@ $channels = CheckoutChannels::parse((string) getenv('FAOXIMA_CHECKOUT_DRAFT_CHAN
 $name = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
 $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root',
     getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [PDO::ATTR_EMULATE_PREPARES => false]);
-$ownerId = (int) (getenv('OWNER_TEST_MAIN_OWNER') ?: 0);
-NativeWorkspaceCallbacks::handleLegacyUpdate($pdo, $channels, $name, $update,
+$GLOBALS['pdo'] = $pdo;
+NativeWorkspaceCallbacks::handleLegacyWebhook($pdo, $update,
     static function (string $method, array $payload): void {
         $url = rtrim((string) getenv('OWNER_TEST_TG_API'), '/') . '/botfixture/' . $method;
         $curl = curl_init($url);
@@ -32,6 +32,6 @@ NativeWorkspaceCallbacks::handleLegacyUpdate($pdo, $channels, $name, $update,
             CURLOPT_POSTFIELDS => json_encode($payload, JSON_THROW_ON_ERROR), CURLOPT_TIMEOUT => 6]);
         curl_exec($curl);
         curl_close($curl);
-    }, $ownerId > 0 ? $ownerId : null);
+    });
 http_response_code(200);
 echo '{"ok":true}';

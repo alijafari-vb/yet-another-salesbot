@@ -11,6 +11,13 @@ use PDO;
  */
 final class User
 {
+    /** Same admin list source used by the webhook pipeline and legacy entry checks. */
+    public static function adminIds(): array
+    {
+        $adminIds = \Faoxima\Core\Database\Db::select("admin", "id_admin", null, null, "FETCH_COLUMN", ['cache' => false]);
+        return is_array($adminIds) ? $adminIds : [];
+    }
+
     public static function handle(
         &$Response,
         &$admin_ids,
@@ -110,10 +117,7 @@ final class User
         } else {
             $user['codeInvitation'] = \Faoxima\Services\Referrals\Referrals::ensureUserInvitationCode($from_id, $user['codeInvitation'] ?? null);
         }
-        $admin_ids = \Faoxima\Core\Database\Db::select("admin", "id_admin", null, null, "FETCH_COLUMN", ['cache' => false]);
-        if (!is_array($admin_ids)) {
-            $admin_ids = [];
-        }
+        $admin_ids = self::adminIds();
         $admin_ids_str = array_map('strval', $admin_ids);
 
         if (\Faoxima\Telegram\Conversation\MiniAppRedirect::forced($setting, $from_id, $admin_ids_str)) {

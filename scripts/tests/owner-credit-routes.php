@@ -67,6 +67,8 @@ foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), ...OwnerCus
 }
 $db->exec('CREATE TABLE user (id BIGINT PRIMARY KEY, agent VARCHAR(10), expire BIGINT, User_Status VARCHAR(32)) ENGINE=InnoDB');
 $db->exec("INSERT INTO user VALUES (420001,'n',NULL,'active'),(420002,'f',NULL,'active')");
+$db->exec('CREATE TABLE admin (id_admin VARCHAR(500) PRIMARY KEY) ENGINE=InnoDB');
+$db->exec("INSERT INTO admin VALUES ('9100')");
 $db->exec('CREATE TABLE shopSetting (Namevalue VARCHAR(64) PRIMARY KEY, value VARCHAR(20)) ENGINE=InnoDB');
 $db->exec('CREATE TABLE seller_application (id BINARY(16) PRIMARY KEY, account_id BINARY(16) NOT NULL, source_id BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE seller_shop_draft (application_id BINARY(16) PRIMARY KEY, brand TEXT NOT NULL) ENGINE=InnoDB');
@@ -329,7 +331,6 @@ try {
     [$botServer, $botPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-bot-router.php', 'yasb-owner-credit-bot.log');
     putenv('OWNER_TEST_WEBHOOK_SECRET=' . $channels['primary']['webhookSecret']);
     putenv('OWNER_TEST_TG_API=http://127.0.0.1:' . $telegramPort);
-    putenv('OWNER_TEST_MAIN_OWNER=9100');
     [$legacyServer, $legacyPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-legacy-router.php', 'yasb-owner-credit-legacy.log');
     $botCalls = static function () use ($telegramLog): array {
         $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
@@ -415,6 +416,112 @@ try {
                 && str_contains($replay['text'] ?? '', 'معتبر یا مجاز نیست'),
                 'Bot callback allowed token replay for ' . $page);
         }
+        // Both bots advance the real charge steps: amount, method, review and central pending commit.
+        $botReply = static function (string $page, int $actor, string $data, int &$updateId)
+            use ($telegramLog, $botCalls, $sendCallbackFor): array {
+            file_put_contents($telegramLog, '');
+            $sendCallbackFor($page, $actor, $data, ++$updateId);
+            return $botCalls()[0] ?? [];
+        };
+        $initialOwnerPage = static function (int &$updateId)
+            use ($db, $channels, $menuChannel, $buttonMap, $botReply): array {
+            [, $buttons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
+                'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
+            $token = $buttonMap($buttons)['شارژ حساب نمایندگی (بات)'] ?? '';
+            checkRoute(is_string($token) && str_starts_with($token, 'v3:'), 'Owner menu missing charge token');
+            return $botReply('ownerBot/agencyFund', 420001, $token, $updateId);
+        };
+        $initialMainPage = static function (int &$updateId)
+            use ($telegramLog, $botCalls, $sendLegacy): array {
+            file_put_contents($telegramLog, '');
+            $id = ++$updateId;
+            $sendLegacy(['update_id' => $id, 'message' => ['message_id' => 7000 + $id, 'date' => time(),
+                'chat' => ['id' => 9100, 'type' => 'private'],
+                'from' => ['id' => 9100, 'is_bot' => false, 'first_name' => 'Owner'], 'text' => '/agencyfund']]);
+            return $botCalls()[0] ?? [];
+        };
+        $chargeFlow = static function (string $page, int $actor, callable $initialPage) use (
+            &$updateId, $botReply, $buttonMap, $db
+        ): void {
+            $button = static function (array $reply, string $needle) use ($buttonMap, $page): string {
+                foreach ($buttonMap($reply['reply_markup']['inline_keyboard'] ?? []) as $label => $data) {
+                    if (str_contains($label, $needle)) return $data;
+                }
+                throw new RuntimeException('Missing charge button ' . $needle . ' on ' . $page);
+            };
+            $click = static function (array $reply, string $needle, string $expect) use (
+                $button, $page, $actor, &$updateId, $botReply
+            ): array {
+                $next = $botReply($page, $actor, $button($reply, $needle), $updateId);
+                checkRoute(str_contains($next['text'] ?? '', $expect), 'Charge step missed ' . $expect . ' on ' . $page);
+                return $next;
+            };
+            // Entry 1: amount button opens amount step, then advances through method and review steps.
+            $amountStep = $click($initialPage($updateId), 'انتخاب مبلغ', 'مرحلهٔ انتخاب مبلغ شارژ');
+            $amountLabels = array_keys($buttonMap($amountStep['reply_markup']['inline_keyboard'] ?? []));
+            checkRoute(str_contains(implode(' ', $amountLabels), '۵۰٬۰۰۰ تومان'),
+                'Amount step omitted presets on ' . $page);
+            $methodStep = $click($amountStep, '۵۰٬۰۰۰', 'مرحلهٔ انتخاب روش پرداخت');
+            checkRoute(str_contains($methodStep['text'] ?? '', '۵۰٬۰۰۰ تومان'), 'Method step lost chosen amount on ' . $page);
+            $click($methodStep, 'کارت‌به‌کارت', 'مرحلهٔ بازبینی شارژ');
+            // Entry 2: method button opens method step, then carries the method through amount and review.
+            $methodFirst = $click($initialPage($updateId), 'کارت‌به‌کارت', 'مرحلهٔ انتخاب روش پرداخت');
+            $amountAfterMethod = $click($methodFirst, 'کارت‌به‌کارت', 'مرحلهٔ انتخاب مبلغ شارژ');
+            $click($amountAfterMethod, '۵۰٬۰۰۰', 'مرحلهٔ بازبینی شارژ');
+            // Entry 3: review button without amount redirects to the real amount step.
+            $click($initialPage($updateId), 'بازبینی شارژ', 'مرحلهٔ انتخاب مبلغ شارژ');
+            // Full flow reaches a real funding review and a pending central request without self-approval.
+            $full = $click($initialPage($updateId), 'انتخاب مبلغ', 'مرحلهٔ انتخاب مبلغ شارژ');
+            $full = $click($full, '۵۰٬۰۰۰', 'مرحلهٔ انتخاب روش پرداخت');
+            $full = $click($full, 'کارت‌به‌کارت', 'مرحلهٔ بازبینی شارژ');
+            $confirm = $click($full, 'بازبینی شارژ', 'بازبینی نهایی');
+            checkRoute(str_contains($confirm['text'] ?? '', 'مرکز آزمایشی')
+                && str_contains($confirm['text'] ?? '', '۵۰٬۰۰۰ تومان')
+                && str_contains($confirm['text'] ?? '', 'کارت‌به‌کارت (تأیید دستی)'),
+                'Review summary missed destination, amount or method on ' . $page);
+            $beneficiary = $page === 'mainBot/agencyFund' ? '21' : '22';
+            $read = $db->prepare("SELECT LOWER(HEX(id)) AS id,state,tenant_id,requester,amount_toman,destination_id
+                FROM checkout_bank_funding WHERE tenant_id=21 AND purpose='agency' AND beneficiary=?
+                AND amount_toman=50000 ORDER BY id DESC LIMIT 1");
+            $read->execute([$beneficiary]);
+            $reviewRow = $read->fetch(PDO::FETCH_ASSOC);
+            checkRoute($reviewRow && $reviewRow['state'] === 'review'
+                && $reviewRow['destination_id'] === 'centre-test' && $reviewRow['requester'] === (string) $actor,
+                'Charge review did not create a real pending-review row on ' . $page);
+            $creditBefore = SellerCredit::statement($db, (int) $beneficiary);
+            $pending = $click($confirm, 'تأیید نهایی', 'در انتظار تأیید وصول بانکی');
+            checkRoute(str_contains($pending['text'] ?? '', 'اعتباری به حساب اضافه نمی‌شود'),
+                'Pending charge did not state that central verification is required on ' . $page);
+            $read->execute([$beneficiary]);
+            $pendingRow = $read->fetch(PDO::FETCH_ASSOC);
+            $creditAfter = SellerCredit::statement($db, (int) $beneficiary);
+            checkRoute($pendingRow && $pendingRow['state'] === 'pending'
+                && $pendingRow['id'] === $reviewRow['id']
+                && $creditAfter['prepaidToman'] === $creditBefore['prepaidToman']
+                && $creditAfter['purchaseCapacityToman'] === $creditBefore['purchaseCapacityToman'],
+                'Bot charge commit did not stay pending until central verification on ' . $page);
+        };
+        $chargeFlow('ownerBot/agencyFund', 420001, $initialOwnerPage);
+        $chargeFlow('mainBot/agencyFund', 9100, $initialMainPage);
+        // The legacy main bot resolves its owner from the admin table, not a test-injected owner id.
+        file_put_contents($telegramLog, '');
+        $strangerId = ++$updateId;
+        $sendLegacy(['update_id' => $strangerId, 'message' => ['message_id' => 7000 + $strangerId, 'date' => time(),
+            'chat' => ['id' => 9101, 'type' => 'private'],
+            'from' => ['id' => 9101, 'is_bot' => false, 'first_name' => 'Stranger'], 'text' => '/agencyfund']]);
+        $stranger = $botCalls()[0] ?? [];
+        checkRoute(!isset($stranger['reply_markup']['inline_keyboard'])
+            && str_contains($stranger['text'] ?? '', 'در دسترس نیست'),
+            'Legacy mainBot allowed a non-admin charge menu');
+        // MainBot fund status reads the pending charge created by the admin owner above.
+        file_put_contents($telegramLog, '');
+        $statusId = ++$updateId;
+        $sendLegacy(['update_id' => $statusId, 'message' => ['message_id' => 7000 + $statusId, 'date' => time(),
+            'chat' => ['id' => 9100, 'type' => 'private'],
+            'from' => ['id' => 9100, 'is_bot' => false, 'first_name' => 'Owner'], 'text' => '/fundstatus']]);
+        $mainStatus = $botCalls()[0] ?? [];
+        checkRoute(str_contains($mainStatus['text'] ?? '', '50,000'),
+            'MainBot fund status did not show the pending charge');
         // A customer cannot use an owner token or forge a token.
         [$freshOwnerText, $freshOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
             'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
