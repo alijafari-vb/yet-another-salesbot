@@ -85,3 +85,5 @@ check($ownerMenuAfter === $ownerMenu
     && [SellerCredit::statement($pdo, 22), SellerCredit::statement($pdo, 24)] === $creditBefore,
     'Rotation changed a store link, its native menu, delivered service or wholesale balance');
 echo "Agent brand reconnect passed: confirmed profile, owner, open invoice, service link, separate brand and no-store.\n";
+require __DIR__ . '/agent-receipt-renewal.php';
+require __DIR__ . '/agent-subagency-rejection.php';

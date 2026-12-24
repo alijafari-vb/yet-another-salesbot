@@ -84,7 +84,7 @@ final class SellerBot
                 ? ($match[2] ?? $match[1]) : null;
             // Only customer actions are routed here. Never forward unknown seller
             // commands or callbacks into the main bot's admin/enrollment handlers.
-            if ($command === 'start' && preg_match('/\A\/start (?:requestagent|agentpanel|reseller|agent|seller-apply)(?:[_-]|\z)/i', $text)) {
+            if ($command === 'start' && preg_match('/\A\/start (?:request[-_]?agent|agent[-_]?panel|agent[-_]?services|reseller|agent|seller[-_]?apply)(?:[_-]|\z)/i', $text)) {
                 Response::ok();
             }
             $owner = $channel['registrationOwner'] ?? $channel['cardOwner'] ?? null;
