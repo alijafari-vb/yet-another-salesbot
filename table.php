@@ -3950,6 +3950,7 @@ try {
     try {
         $connect->query(\Faoxima\Telegram\Runtime\SellerBot::schema());
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::schema());
+        $connect->query(\Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::schema());
         $connect->query(\Faoxima\Telegram\Runtime\SellerBotRegistry::credentialSchema());
         rxSafeAddColumn($connect, 'seller_bot_registry', 'profile_confirmed', 'TINYINT UNSIGNED NOT NULL DEFAULT 0');
         // A managed reservation may already contain an owner confirmation while its bot challenge is pending.

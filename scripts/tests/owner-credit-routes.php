@@ -59,8 +59,8 @@ $destination = ['channel'=>'primary','destinationId'=>'centre-test','card'=>'411
 putenv('FAOXIMA_BANK_FUNDING=' . json_encode($destination, JSON_THROW_ON_ERROR));
 
 foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), SellerBot::schema(), SellerBotRegistry::schema(),
-    SellerBotRegistry::credentialSchema(), AgentShop::schema(), AgentShop::supportSchema(),
-    \Faoxima\Orders\Checkout\SellerPlans::schema()] as $sql) {
+    SellerBotRegistry::credentialSchema(), \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::schema(),
+    AgentShop::schema(), AgentShop::supportSchema(), \Faoxima\Orders\Checkout\SellerPlans::schema()] as $sql) {
     $db->exec($sql);
 }
 $db->exec('CREATE TABLE user (id BIGINT PRIMARY KEY, agent VARCHAR(10), expire BIGINT, User_Status VARCHAR(32)) ENGINE=InnoDB');
@@ -266,30 +266,19 @@ try {
     // Eight bot destinations exist and owner chat exposes charge/status without exposing them to customers.
     $botPages = ['mainBot/agencyFund', 'mainBot/fundStatus', 'ownerBot/agencyFund', 'ownerBot/fundStatus',
         'ownerBot/creditHub', 'ownerBot/chat', 'ownerBot/payg', 'sellerBot/chat'];
+    $ownerTokens = [];
     foreach ($botPages as $page) {
         checkRoute(in_array($page, NativeWorkspace::routes(), true), 'Missing bot destination ' . $page);
-        $definition = NativeWorkspace::definition($page);
-        $buttons = [];
-        foreach ($definition['actions'] as $key => $label) {
-            $buttons[$key] = $key === 'wcMethod'
-                ? ['method' => 'manual', 'token' => 'route-' . count($buttons)]
-                : 'route-' . count($buttons);
-        }
-        $rendered = NativeWorkspace::message($page, ['facts' => [], 'actions' => $buttons]);
-        $tokenCount = 0;
-        foreach ($rendered['reply_markup']['inline_keyboard'] ?? [] as $row) {
-            foreach ($row as $button) {
-                checkRoute(str_starts_with($button['callback_data'] ?? '', 'v3:'), 'Bot destination button invalid ' . $page);
-                $tokenCount++;
+        $token = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, $page);
+        checkRoute(preg_match('/\Av3:[a-f0-9]{32}\z/', $token) === 1, 'Bot destination token format failed ' . $page);
+        $ownerTokens[$page] = $token;
+        if ($page !== 'sellerBot/chat') {
+            try {
+                \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420002, $page);
+                throw new RuntimeException('Customer was issued owner token for ' . $page);
+            } catch (DomainException) {
             }
         }
-        $denied = NativeWorkspace::message($page, ['state' => 'denied', 'facts' => ['order' => 'secret'],
-            'actions' => $buttons]);
-        $deniedRows = $denied['reply_markup']['inline_keyboard'] ?? [];
-        checkRoute(str_contains($rendered['text'], $definition['title'])
-            && $definition['actions'] !== [] && $tokenCount === count($buttons)
-            && !str_contains($denied['text'], 'secret') && count($deniedRows) <= 1,
-            'Bot destination rendering or access denial failed ' . $page);
     }
     $menuChannel = $seller;
     $menuChannel['allowPlans'] = true;
@@ -306,6 +295,85 @@ try {
     $customerJson = json_encode($customerButtons, JSON_UNESCAPED_UNICODE);
     checkRoute(!str_contains($customerJson, 'owner/agencyFund') && !str_contains($customerJson, 'owner/fundStatus')
         && !str_contains($customerJson, 'owner/creditHub'), 'Customer chat exposed owner destinations');
+
+    // Real bot webhook callbacks: each rendered v3 token is consumed by the seller bot HTTP route.
+    $telegramLog = tempnam(sys_get_temp_dir(), 'yasb-owner-credit-tg-');
+    $proxy = [getenv('NO_PROXY'), getenv('no_proxy')];
+    putenv('NO_PROXY=127.0.0.1,localhost');
+    putenv('no_proxy=127.0.0.1,localhost');
+    putenv('OWNER_TEST_TG_LOG=' . $telegramLog);
+    [$telegramServer, $telegramPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-telegram.php', 'yasb-owner-credit-tg.log');
+    putenv('OWNER_TEST_WEBHOOK_SECRET=' . $seller['webhookSecret']);
+    putenv('FAOXIMA_SELLER_BOT_FIXTURE_API=http://127.0.0.1:' . $telegramPort);
+    $relayAlias = getenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS', true);
+    putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS=');
+    [$botServer, $botPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-bot-router.php', 'yasb-owner-credit-bot.log');
+    $sendBotCallback = static function (int $actor, string $data, int $updateId) use ($botPort, $seller): void {
+        $from = ['id' => $actor, 'is_bot' => false, 'first_name' => 'Fixture'];
+        $message = ['message_id' => 100 + $updateId, 'date' => time(),
+            'chat' => ['id' => $actor, 'type' => 'private'], 'from' => $from, 'text' => 'old'];
+        $update = ['update_id' => $updateId, 'callback_query' => ['id' => (string) (9000 + $updateId),
+            'from' => $from, 'message' => $message, 'chat_instance' => 'fixture', 'data' => $data]];
+        $context = stream_context_create(['http' => ['method' => 'POST',
+            'header' => "Content-Type: application/json\r\nX-Telegram-Bot-Api-Secret-Token: " . $seller['webhookSecret'],
+            'content' => json_encode($update, JSON_THROW_ON_ERROR), 'ignore_errors' => true, 'timeout' => 8]]);
+        @file_get_contents('http://127.0.0.1:' . $botPort . '/?channel=seller', false, $context);
+        $status = isset($http_response_header[0]) ? (int) explode(' ', $http_response_header[0])[1] : 0;
+        checkRoute($status === 200, 'Bot callback HTTP route failed');
+    };
+    $botCalls = static function () use ($telegramLog): array {
+        $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
+        return array_map(static fn (string $line): array =>
+            json_decode(explode(' ', $line, 2)[1] ?? '{}', true), $lines);
+    };
+    try {
+        $updateId = 7100;
+        foreach ($botPages as $page) {
+            file_put_contents($telegramLog, '');
+            $sendBotCallback(420001, $ownerTokens[$page], ++$updateId);
+            $call = $botCalls()[0] ?? [];
+            $title = NativeWorkspace::definition($page)['title'];
+            checkRoute(str_contains($call['text'] ?? '', $title), 'Bot callback opened wrong destination ' . $page);
+            // Replaying the same consumed token is refused without route data.
+            file_put_contents($telegramLog, '');
+            $sendBotCallback(420001, $ownerTokens[$page], ++$updateId);
+            $replay = $botCalls()[0] ?? [];
+            checkRoute(!str_contains($replay['text'] ?? '', $title)
+                && str_contains($replay['text'] ?? '', 'معتبر یا مجاز نیست'),
+                'Bot callback allowed token replay for ' . $page);
+        }
+        // A customer cannot use an owner token or forge a token.
+        foreach (['ownerBot/creditHub', 'ownerBot/agencyFund', 'mainBot/agencyFund'] as $page) {
+            $token = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, $page);
+            file_put_contents($telegramLog, '');
+            $sendBotCallback(420002, $token, ++$updateId);
+            $denied = $botCalls()[0] ?? [];
+            $title = NativeWorkspace::definition($page)['title'];
+            checkRoute(!str_contains($denied['text'] ?? '', $title)
+                && str_contains($denied['text'] ?? '', 'معتبر یا مجاز نیست'),
+                'Customer bot callback reached owner destination ' . $page);
+        }
+        file_put_contents($telegramLog, '');
+        $sendBotCallback(420001, 'v3:' . str_repeat('a', 32), ++$updateId);
+        $forged = $botCalls()[0] ?? [];
+        checkRoute(str_contains($forged['text'] ?? '', 'معتبر یا مجاز نیست'), 'Forged bot callback token was accepted');
+        // sellerBot/chat is allowed to a customer of the same shop.
+        $customerChat = \Faoxima\Telegram\Runtime\NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420002, 'sellerBot/chat');
+        file_put_contents($telegramLog, '');
+        $sendBotCallback(420002, $customerChat, ++$updateId);
+        $allowedChat = $botCalls()[0] ?? [];
+        checkRoute(str_contains($allowedChat['text'] ?? '', NativeWorkspace::definition('sellerBot/chat')['title']),
+            'Customer could not open sellerBot/chat with a valid token');
+        $stored = $db->query('SELECT COUNT(*) FROM workspace_callback_token')->fetchColumn();
+        checkRoute((int) $stored >= count($botPages), 'Workspace callback tokens were not stored server-side');
+    } finally {
+        proc_terminate($botServer); proc_close($botServer);
+        proc_terminate($telegramServer); proc_close($telegramServer);
+        putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS' . ($relayAlias === false ? '' : '=' . $relayAlias));
+        putenv('NO_PROXY' . ($proxy[0] === false ? '' : '=' . $proxy[0]));
+        putenv('no_proxy' . ($proxy[1] === false ? '' : '=' . $proxy[1]));
+        @unlink($telegramLog);
+    }
 
 } finally {
     proc_terminate($server);

@@ -74,6 +74,8 @@ final class SellerBot
             $text = $message['text'] ?? null;
             $callbackId = $callback['id'] ?? null;
             $validCallback = is_string($callbackId) && preg_match('/\A[0-9]{1,32}\z/', $callbackId);
+            $nativeCallback = $validCallback && is_string($callback['data'] ?? null)
+                && str_starts_with($callback['data'], 'v3:');
             $bindCallback = AgentShop::enabled($channel) && $validCallback && is_string($callback['data'] ?? null)
                 && preg_match('/\Aseller:bind:([a-f0-9]{32})\z/', $callback['data'], $bind);
             $challenge = isset($channel['identityApp']) && ($callback === null || $validCallback)
@@ -127,7 +129,7 @@ final class SellerBot
             };
             if (($chat['type'] ?? null) !== 'private' || !is_int($chatId) || $chatId <= 0 || $sender !== $chatId
                 || ($ownerAction === null && $ticket === null && $challenge === null && !$help && !$bindCallback
-                    && $command === null && $action === null)) {
+                    && !$nativeCallback && $command === null && $action === null)) {
                 Response::ok();
             }
             if (($action !== null || $ticket !== null) && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)) {
@@ -184,7 +186,18 @@ final class SellerBot
                 && $sender !== $shopOwner
                 && \Faoxima\Orders\Checkout\OwnerCustomers::blocked($pdo, (int) $channel['sellerId'], (string) $sender);
             try {
-                if ($blockedCustomer) {
+                if ($nativeCallback) {
+                    $nativeRoute = NativeWorkspaceCallbacks::consume(
+                        $pdo, $name, $channel, (int) $sender, (string) $callback['data']);
+                    $method = 'sendMessage';
+                    if ($nativeRoute === null) {
+                        $payload = ['chat_id' => $chatId, 'text' => 'این دکمه معتبر یا مجاز نیست.',
+                            'link_preview_options' => ['is_disabled' => true]];
+                    } else {
+                        $payload = NativeWorkspaceCallbacks::response($nativeRoute);
+                        $payload['chat_id'] = $chatId;
+                    }
+                } elseif ($blockedCustomer) {
                     // Blocked customers get one neutral reply before any purchase, menu, quote or receipt effect.
                     $method = 'sendMessage';
                     $payload = ['chat_id' => $chatId, 'text' => CheckoutConversation::UNAVAILABLE,
