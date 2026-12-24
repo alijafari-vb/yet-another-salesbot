@@ -476,7 +476,10 @@ final class NativeWorkspaceCallbacks
         $lines[] = 'درخواست شارژ ثبت شد و در انتظار تأیید وصول بانکی مرکز است.';
         $lines[] = 'مبلغ · ' . $text;
         $lines[] = 'روش پرداخت · کارت‌به‌کارت (تأیید دستی)';
-        $lines[] = 'مقصد مرکزی · ' . $destination['holder'] . ' · کارت منتهی به ' . substr((string) $destination['card'], -4);
+        $lines[] = 'مقصد مرکزی · ' . $destination['holder'];
+        $lines[] = 'شمارهٔ کارت مقصد · ' . $destination['card'];
+        $paymentLink = self::paymentLink($destination);
+        if ($paymentLink !== null) $lines[] = 'پیوند پرداخت · ' . $paymentLink;
         $lines[] = 'تا تأیید وصول بانکی، اعتباری به حساب اضافه نمی‌شود.';
         $statusRoute = $route === 'mainBot/agencyFund' ? 'mainBot/fundStatus' : 'ownerBot/fundStatus';
         $actions = ['refresh' => self::issueRaw($db, $channelName, $channel, $actor, $statusRoute, 'refresh')];
@@ -485,8 +488,12 @@ final class NativeWorkspaceCallbacks
             'destination' => $destination['holder'],
             'reference' => (string) $funding['id'],
         ];
-        return NativeWorkspace::message($route, ['state' => 'pending', 'facts' => $facts,
+        $message = NativeWorkspace::message($route, ['state' => 'pending', 'facts' => $facts,
             'lines' => $lines, 'actions' => $actions]);
+        if ($paymentLink !== null) {
+            $message['reply_markup']['inline_keyboard'][] = [['text' => 'پرداخت آنلاین', 'url' => $paymentLink]];
+        }
+        return $message;
     }
 
     private static function mainBotFunding(
@@ -521,6 +528,20 @@ final class NativeWorkspaceCallbacks
         $destination = BankFunding::destination($primary, $channel);
         if (!$destination) throw new DomainException('Funding destination unavailable');
         return $destination;
+    }
+
+    private static function paymentLink(array $destination): ?string
+    {
+        foreach (['paymentLink', 'paymentUrl'] as $key) {
+            $value = $destination[$key] ?? null;
+            if (!is_string($value)) continue;
+            $value = trim($value);
+            if ($value === '' || strlen($value) > 500) continue;
+            $scheme = strtolower((string) (parse_url($value, PHP_URL_SCHEME) ?? ''));
+            $host = (string) (parse_url($value, PHP_URL_HOST) ?? '');
+            if ($scheme === 'https' && $host !== '') return $value;
+        }
+        return null;
     }
 
     private static function newReference(): string
@@ -590,8 +611,10 @@ final class NativeWorkspaceCallbacks
             $history = BankFunding::agencyHistory($db, $tenant, (string) $tenant);
             $lines = ['پیگیری شارژ نمایندگی'];
             if ($history) {
+                $now = time();
                 foreach (array_slice($history, 0, 3) as $entry) {
-                    $lines[] = substr($entry['id'], -8) . ' · ' . number_format($entry['amountToman']) . ' تومان';
+                    $lines[] = substr($entry['id'], -8) . ' · ' . number_format($entry['amountToman'])
+                        . ' تومان · ' . self::mainBotFundingStatus($entry, $now);
                 }
             } else $lines[] = 'درخواست شارژی ثبت نشده است.';
             return $lines;
@@ -604,6 +627,16 @@ final class NativeWorkspaceCallbacks
         $destination = BankFunding::destination($channelName, $channel);
         if ($destination) $lines[] = 'مقصد مرکزی · ' . $destination['holder'];
         return $lines;
+    }
+
+    private static function mainBotFundingStatus(array $entry, int $now): string
+    {
+        $state = (string) ($entry['state'] ?? '');
+        if ($state === 'paid') return 'تأییدشده';
+        if ($state === 'review') return 'در انتظار تأیید درخواست';
+        if (!empty($entry['held']) || (int) ($entry['receivedToman'] ?? 0) > 0) return 'وصول‌شده';
+        if ((int) ($entry['expiresAt'] ?? 0) <= $now) return 'مهلت گذشته';
+        return 'در انتظار وصول بانکی';
     }
 
     private static function workspaceLines(array $model): array

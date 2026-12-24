@@ -28,6 +28,33 @@ function checkRoute(bool $ok, string $message): void
     if (!$ok) throw new RuntimeException($message);
 }
 
+function copyTree(string $source, string $target): void
+{
+    if (is_dir($source)) {
+        if (!is_dir($target) && !mkdir($target, 0700, true)) throw new RuntimeException("Cannot create fixturedir");
+        foreach (scandir($source) as $name) {
+            if ($name === "." || $name === "..") continue;
+            copyTree($source . "/" . $name, $target . "/" . $name);
+        }
+        return;
+    }
+    if (!copy($source, $target)) throw new RuntimeException("Cannot copy fixture file " . basename($source));
+}
+
+function removeTree(string $path): void
+{
+    if (!file_exists($path)) return;
+    if (is_dir($path)) {
+        foreach (scandir($path) as $name) {
+            if ($name === "." || $name === "..") continue;
+            removeTree($path . "/" . $name);
+        }
+        @rmdir($path);
+        return;
+    }
+    @unlink($path);
+}
+
 function serveRoute(string $router, string $logName): array
 {
     $log = sys_get_temp_dir() . '/' . $logName;
@@ -50,6 +77,78 @@ function serveRoute(string $router, string $logName): array
     throw new RuntimeException('Cannot start owner route test server');
 }
 
+function serveApp(string $docroot, string $prepend, string $logName): array
+{
+    $log = sys_get_temp_dir() . '/' . $logName;
+    for ($attempt = 0; $attempt < 25; $attempt++) {
+        $port = random_int(20000, 45000);
+        $process = proc_open([PHP_BINARY, '-d', 'auto_prepend_file=' . $prepend, '-d', 'display_errors=0',
+            '-t', $docroot, '-S', '127.0.0.1:' . $port],
+            [1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, $docroot);
+        if (!is_resource($process)) continue;
+        $ready = false;
+        for ($i = 0; $i < 40; $i++) {
+            $open = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.2);
+            if ($open) { fclose($open); $ready = true; break; }
+            if (!proc_get_status($process)['running']) break;
+            usleep(80000);
+        }
+        if ($ready) { usleep(80000); return [$process, $port]; }
+        proc_terminate($process);
+        proc_close($process);
+    }
+    throw new RuntimeException('Cannot start full index.php test server');
+}
+
+function prepareIndexApp(string $root): string
+{
+    $dir = sys_get_temp_dir() . '/yasb-owner-index-' . bin2hex(random_bytes(8));
+    if (!mkdir($dir, 0700, true)) throw new RuntimeException('Cannot create full index fixture directory');
+    foreach (['index.php', 'botapi.php', 'jdf.php', 'function.php', 'version'] as $file) {
+        if (!copy($root . '/' . $file, $dir . '/' . $file)) throw new RuntimeException('Cannot copy ' . $file);
+    }
+    copyTree($root . '/src', $dir . '/src');
+    copyTree($root . '/lib', $dir . '/lib');
+    file_put_contents($dir . '/config.php', <<<'PHP'
+<?php
+$pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root',
+    getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+$connect = null;
+$dbname = ''; $usernamedb = ''; $passworddb = ''; $dbhost = ''; $dsn = '';
+$APIKEY = (string) getenv('YASB_OWNER_APIKEY');
+$adminnumber = '9100';
+$domainhosts = 'fixture.invalid';
+$usernamebot = 'FixtureMainBot';
+$telegramCurlTimeout = 4;
+$telegramStrictIpValidation = false;
+$GLOBALS['pdo'] = $pdo;
+$GLOBALS['connect'] = $connect;
+$GLOBALS['APIKEY'] = $APIKEY;
+$GLOBALS['adminnumber'] = $adminnumber;
+$GLOBALS['domainhosts'] = $domainhosts;
+$GLOBALS['usernamebot'] = $usernamebot;
+$GLOBALS['telegramCurlTimeout'] = $telegramCurlTimeout;
+$GLOBALS['telegramStrictIpValidation'] = $telegramStrictIpValidation;
+PHP);
+    file_put_contents($dir . '/prepend.php', <<<'PHP'
+<?php
+$_SERVER['HTTPS'] = 'on';
+function faoxima_apply_curl_proxy(CurlHandle $handle, string $service): void
+{
+    if ($service !== 'telegram') return;
+    $url = curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
+    if (is_string($url) && preg_match('~\\Ahttps://api\\.telegram\\.org/bot[^/]+/([A-Za-z]+)\\z~', $url, $match)) {
+        curl_setopt($handle, CURLOPT_URL, rtrim((string) getenv('YASB_OWNER_TG_RELAY'), '/') . '/?method=' . $match[1]);
+    }
+}
+PHP);
+    return $dir;
+}
+
 $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
@@ -57,7 +156,8 @@ $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a di
 checkRoute($db->query('SHOW TABLES')->fetchColumn() === false, 'Expected an empty owner route database');
 putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
 $destination = ['channel'=>'primary','destinationId'=>'centre-test','card'=>'4111111111111111',
-    'holder'=>'مرکز آزمایشی','maxToman'=>1000000];
+    'holder'=>'مرکز آزمایشی','maxToman'=>1000000,
+    'paymentLink'=>'https://pay.centre-test.invalid/charge/agency'];
 putenv('FAOXIMA_BANK_FUNDING=' . json_encode($destination, JSON_THROW_ON_ERROR));
 
 foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), ...OwnerCustomers::schema(), SellerBot::schema(),
@@ -75,11 +175,14 @@ $db->exec('CREATE TABLE seller_shop_draft (application_id BINARY(16) PRIMARY KEY
 $db->exec('CREATE TABLE seller_draft_member (application_id BINARY(16) NOT NULL, account_id BINARY(16) NOT NULL, revoked_at BIGINT UNSIGNED NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE seller_publication (application_id BINARY(16) PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, channel VARCHAR(64) NOT NULL) ENGINE=InnoDB');
 $db->exec('CREATE TABLE storefront_account (id BINARY(16) PRIMARY KEY, login_key VARBINARY(32) NOT NULL, password_hash VARCHAR(255) NOT NULL, revision BIGINT UNSIGNED NOT NULL DEFAULT 1) ENGINE=InnoDB');
+$db->exec('CREATE TABLE processed_updates (update_id BIGINT UNSIGNED PRIMARY KEY, processed_at INT UNSIGNED NOT NULL, KEY idx_processed_updates_time (processed_at)) ENGINE=InnoDB');
 
+$primaryBotToken = '123:' . bin2hex(random_bytes(24));
 $botTwo = '124:' . bin2hex(random_bytes(24));
 $config = json_encode([
-    'primary' => ['sellerId' => 21, 'botToken' => '123:' . bin2hex(random_bytes(24)),
-        'webhookSecret' => hash('sha256', 'route-primary-hook'), 'paymentSigningKey' => str_repeat('a', 64),
+    'primary' => ['sellerId' => 21, 'botToken' => $primaryBotToken,
+        'webhookSecret' => hash('sha256', $primaryBotToken . '_faoxima_webhook_secret'),
+        'paymentSigningKey' => str_repeat('a', 64),
         'offers' => ['standard' => ['target' => 'standard', 'finalPrice' => 89000]]],
     'seller' => ['sellerId' => 22, 'botToken' => $botTwo,
         'webhookSecret' => hash('sha256', 'route-seller-hook'), 'agentSetup' => true,
@@ -329,13 +432,25 @@ try {
     $relayAlias = getenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS', true);
     putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS=');
     [$botServer, $botPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-bot-router.php', 'yasb-owner-credit-bot.log');
-    putenv('OWNER_TEST_WEBHOOK_SECRET=' . $channels['primary']['webhookSecret']);
     putenv('OWNER_TEST_TG_API=http://127.0.0.1:' . $telegramPort);
-    [$legacyServer, $legacyPort] = serveRoute(__DIR__ . '/fixtures/owner-customers-legacy-router.php', 'yasb-owner-credit-legacy.log');
+    putenv('YASB_OWNER_TG_RELAY=http://127.0.0.1:' . $telegramPort);
+    putenv('YASB_OWNER_APIKEY=' . $primaryBotToken);
+    $legacyApp = prepareIndexApp(dirname(__DIR__, 2));
+    [$legacyServer, $legacyPort] = serveApp($legacyApp, $legacyApp . '/prepend.php', 'yasb-owner-credit-index.log');
     $botCalls = static function () use ($telegramLog): array {
         $lines = is_file($telegramLog) ? file($telegramLog, FILE_IGNORE_NEW_LINES) : [];
-        return array_map(static fn (string $line): array =>
-            json_decode(explode(' ', $line, 2)[1] ?? '{}', true), $lines);
+        return array_map(static function (string $line): array {
+            $raw = explode(' ', $line, 2)[1] ?? '{}';
+            $payload = json_decode($raw, true);
+            if (!is_array($payload)) {
+                parse_str($raw, $payload);
+            }
+            if (isset($payload['reply_markup']) && is_string($payload['reply_markup'])) {
+                $markup = json_decode($payload['reply_markup'], true);
+                if (is_array($markup)) $payload['reply_markup'] = $markup;
+            }
+            return $payload;
+        }, $lines);
     };
     $sendBotCallback = static function (int $actor, string $data, int $updateId) use ($botPort, $seller): void {
         $from = ['id' => $actor, 'is_bot' => false, 'first_name' => 'Fixture'];
@@ -353,10 +468,10 @@ try {
     $sendLegacy = static function (array $update) use ($legacyPort, $channels): void {
         $context = stream_context_create(['http' => ['method' => 'POST',
             'header' => "Content-Type: application/json\r\nX-Telegram-Bot-Api-Secret-Token: " . $channels['primary']['webhookSecret'],
-            'content' => json_encode($update, JSON_THROW_ON_ERROR), 'ignore_errors' => true, 'timeout' => 8]]);
+            'content' => json_encode($update, JSON_THROW_ON_ERROR), 'ignore_errors' => true, 'timeout' => 15]]);
         @file_get_contents('http://127.0.0.1:' . $legacyPort . '/index.php', false, $context);
         $status = isset($http_response_header[0]) ? (int) explode(' ', $http_response_header[0])[1] : 0;
-        checkRoute($status === 200, 'Legacy main bot HTTP route failed');
+        checkRoute($status === 200, 'Full index.php main bot route failed with HTTP ' . $status);
     };
     $sendCallbackFor = static function (string $page, int $actor, string $data, int $updateId)
         use ($sendBotCallback, $sendLegacy): void {
@@ -490,8 +605,13 @@ try {
                 'Charge review did not create a real pending-review row on ' . $page);
             $creditBefore = SellerCredit::statement($db, (int) $beneficiary);
             $pending = $click($confirm, 'تأیید نهایی', 'در انتظار تأیید وصول بانکی');
-            checkRoute(str_contains($pending['text'] ?? '', 'اعتباری به حساب اضافه نمی‌شود'),
-                'Pending charge did not state that central verification is required on ' . $page);
+            $pendingButtons = array_merge(...($pending['reply_markup']['inline_keyboard'] ?? [[]]));
+            checkRoute(str_contains($pending['text'] ?? '', 'اعتباری به حساب اضافه نمی‌شود')
+                && str_contains($pending['text'] ?? '', '4111111111111111')
+                && str_contains($pending['text'] ?? '', 'https://pay.centre-test.invalid/charge/agency')
+                && in_array('https://pay.centre-test.invalid/charge/agency',
+                    array_column($pendingButtons, 'url'), true),
+                'Pending charge omitted full destination card or payment link on ' . $page);
             $read->execute([$beneficiary]);
             $pendingRow = $read->fetch(PDO::FETCH_ASSOC);
             $creditAfter = SellerCredit::statement($db, (int) $beneficiary);
@@ -513,15 +633,35 @@ try {
         checkRoute(!isset($stranger['reply_markup']['inline_keyboard'])
             && str_contains($stranger['text'] ?? '', 'در دسترس نیست'),
             'Legacy mainBot allowed a non-admin charge menu');
-        // MainBot fund status reads the pending charge created by the admin owner above.
-        file_put_contents($telegramLog, '');
-        $statusId = ++$updateId;
-        $sendLegacy(['update_id' => $statusId, 'message' => ['message_id' => 7000 + $statusId, 'date' => time(),
-            'chat' => ['id' => 9100, 'type' => 'private'],
-            'from' => ['id' => 9100, 'is_bot' => false, 'first_name' => 'Owner'], 'text' => '/fundstatus']]);
-        $mainStatus = $botCalls()[0] ?? [];
-        checkRoute(str_contains($mainStatus['text'] ?? '', '50,000'),
-            'MainBot fund status did not show the pending charge');
+        // MainBot fund status shows the pending charge, then held receipt, then verified state.
+        $sendFundStatus = static function () use (&$updateId, $sendLegacy, $telegramLog, $botCalls): array {
+            file_put_contents($telegramLog, '');
+            $id = ++$updateId;
+            $sendLegacy(['update_id' => $id, 'message' => ['message_id' => 7000 + $id, 'date' => time(),
+                'chat' => ['id' => 9100, 'type' => 'private'],
+                'from' => ['id' => 9100, 'is_bot' => false, 'first_name' => 'Owner'], 'text' => '/fundstatus']]);
+            return $botCalls()[0] ?? [];
+        };
+        $mainStatus = $sendFundStatus();
+        checkRoute(str_contains($mainStatus['text'] ?? '', '50,000')
+            && str_contains($mainStatus['text'] ?? '', 'در انتظار وصول بانکی'),
+            'MainBot fund status did not show the pending charge state');
+        $pendingMainId = $db->query("SELECT LOWER(HEX(id)) FROM checkout_bank_funding
+            WHERE tenant_id=21 AND purpose='agency' AND beneficiary='21' AND state='pending' ORDER BY id DESC LIMIT 1")
+            ->fetchColumn();
+        checkRoute(is_string($pendingMainId) && $pendingMainId !== '', 'No shared pending mainBot request to verify');
+        $db->prepare('UPDATE checkout_bank_funding SET expires_at=? WHERE id=UNHEX(?)')
+            ->execute([time() - 10, $pendingMainId]);
+        checkRoute(BankFunding::verify($db, 21, $pendingMainId, 'bank:mainbot-late', 'centre-test', 50000, time()) === 'held',
+            'Late mainBot receipt was not held for central review');
+        $heldStatus = $sendFundStatus();
+        checkRoute(str_contains($heldStatus['text'] ?? '', 'وصول‌شده'),
+            'MainBot fund status did not show the received-but-unverified state');
+        checkRoute(BankFunding::verify($db, 21, $pendingMainId, 'bank:mainbot-late', 'centre-test', 50000, time(), true) === 'recorded',
+            'Central verifier did not post the mainBot charge');
+        $paidStatus = $sendFundStatus();
+        checkRoute(str_contains($paidStatus['text'] ?? '', 'تأییدشده'),
+            'MainBot fund status did not show the confirmed state');
         // A customer cannot use an owner token or forge a token.
         [$freshOwnerText, $freshOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
             'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
@@ -569,6 +709,7 @@ try {
         proc_terminate($botServer); proc_close($botServer);
         proc_terminate($legacyServer); proc_close($legacyServer);
         proc_terminate($telegramServer); proc_close($telegramServer);
+        if (isset($legacyApp)) removeTree($legacyApp);
         putenv('FAOXIMA_SELLER_BOT_RELAY_ALIAS' . ($relayAlias === false ? '' : '=' . $relayAlias));
         putenv('NO_PROXY' . ($proxy[0] === false ? '' : '=' . $proxy[0]));
         putenv('no_proxy' . ($proxy[1] === false ? '' : '=' . $proxy[1]));
