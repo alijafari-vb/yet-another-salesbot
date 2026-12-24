@@ -59,6 +59,14 @@ $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a di
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 checkReport($db->query('SHOW TABLES')->fetchColumn() === false, 'Expected an empty report test database');
+$sqlMode = (string) $db->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+$modes = array_filter(explode(',', $sqlMode), static fn (string $mode): bool => $mode !== '');
+if (!in_array('ONLY_FULL_GROUP_BY', $modes, true)) $modes[] = 'ONLY_FULL_GROUP_BY';
+$sqlMode = implode(',', $modes);
+$db->prepare('SET SESSION sql_mode = ?')->execute([$sqlMode]);
+checkReport(str_contains((string) $db->query('SELECT @@SESSION.sql_mode')->fetchColumn(), 'ONLY_FULL_GROUP_BY'),
+    'ONLY_FULL_GROUP_BY was not enabled for the report test');
+putenv('FAOXIMA_TEST_SQL_MODE=' . $sqlMode);
 putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
 
 foreach ([CheckoutDrafts::tableDdl(), ...CheckoutInvoices::schema(), SellerBot::schema(), SellerBotRegistry::schema(),

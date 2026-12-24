@@ -178,8 +178,11 @@ $limitedMenu = $menuItems($shopMessages[0]);
 $buyerMenu = $menuItems($shopMessages[1]);
 check(array_column($limitedMenu, 'callback_data') === ['plans:list:0', 'seller:view']
     && !array_column($limitedMenu, 'web_app'), 'Plan-only peer exposed financial controls');
-check(array_column($buyerMenu, 'text') === ['خرید اشتراک','اشتراک‌ها','حساب','راهنمای اتصال','سوابق','ورود به مینی‌اپ']
-    && array_column($buyerMenu, 'callback_data') === ['ys:c:0','ys:v:0','ys:s:0'],
+$buyerCallbacks = array_column($buyerMenu, 'callback_data');
+check(array_column($buyerMenu, 'text') === ['خرید اشتراک','اشتراک‌ها','حساب','راهنمای اتصال','سوابق','خانهٔ فروشگاه','ورود به مینی‌اپ']
+    && array_slice($buyerCallbacks, 0, 3) === ['ys:c:0','ys:v:0','ys:s:0']
+    && count($buyerCallbacks) === 4 && preg_match('/\Av3:[a-f0-9]{32}\z/', $buyerCallbacks[3]) === 1
+    && !str_contains(json_encode($buyerMenu, JSON_UNESCAPED_UNICODE), 'owner/'),
     'An ordinary customer received the wrong sellerBot/chat actions');
 $links = array_column($buyerMenu, 'web_app', 'text');
 $store = str_ends_with($links['ورود به مینی‌اپ']['url'], '&view=customer')
@@ -187,6 +190,15 @@ $store = str_ends_with($links['ورود به مینی‌اپ']['url'], '&view=cu
 $guide = $links['راهنمای اتصال']['url'];
 $managedAccountLink = $links['حساب']['url'];
 
+$normalizeDynamicMenu = static function (array $menu): array {
+    return array_map(static function (array $button): array {
+        if (($button['text'] ?? null) === 'خانهٔ فروشگاه'
+            && preg_match('/\Av3:[a-f0-9]{32}\z/', (string) ($button['callback_data'] ?? '')) === 1) {
+            $button['callback_data'] = 'v3:dynamic';
+        }
+        return $button;
+    }, $menu);
+};
 $menuCallback = static function (int $actor, string $choice) use ($makeUpdate, $edgeUpdate): void {
     $event = $makeUpdate($actor, 'ys:fixture');
     $event['callback_query']['data'] = $choice;
@@ -199,7 +211,8 @@ check($managedSellerSends() === $beforeMenus, 'A customer switched to an owner-o
 $menuCallback(420001, 'seller:view');
 $allMenus = $managedSellerSends();
 $previewMenu = $menuItems(end($allMenus));
-check(array_pop($previewMenu)['callback_data'] === 'seller:owner' && $previewMenu === $buyerMenu,
+check(array_pop($previewMenu)['callback_data'] === 'seller:owner'
+    && $normalizeDynamicMenu($previewMenu) === $normalizeDynamicMenu($buyerMenu),
     'Owner preview must match the customer keyboard with a way back');
 $menuCallback(420001, 'seller:owner');
 $allMenus = $managedSellerSends();
@@ -210,9 +223,14 @@ check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
     && $manage === "$store&section=transfer&workspace=owner/manage" && $guide === "$store&section=guide&view=customer"
     && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
+$ownerCallbacks = array_column($ownerMenu, 'callback_data');
+$ownerDynamic = array_values(array_filter($ownerCallbacks,
+    static fn ($data): bool => is_string($data) && preg_match('/\Av3:[a-f0-9]{32}\z/', $data) === 1));
 check($ownerLinks['سفارش و واریز']['url'] === "$store&section=transfer&workspace=owner/inbox"
     && $ownerLinks['تنظیمات']['url'] === "$store&section=transfer&workspace=owner/settings"
-    && array_column($ownerMenu, 'callback_data') === ['seller:view'] && !isset($ownerLinks['پلن‌ها']),
+    && count($ownerDynamic) === 5
+    && array_values(array_diff($ownerCallbacks, $ownerDynamic)) === ['seller:view']
+    && !isset($ownerLinks['پلن‌ها']),
     'Wrong ownerBot/chat destinations or unauthorized plan editor');
 echo "Private owner and buyer menus, limited peer, view switch, and forged role selection passed.\n";
 

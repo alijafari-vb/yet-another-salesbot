@@ -37,7 +37,22 @@ $secondOrderBefore = $readSecond($secondInvoice);
 $openBefore = $request($openPath, 200, null, $buyerProof)['obj'];
 $serviceBefore = $request($servicePath, 200, null, $buyerProof)['obj'];
 $nextServiceLink = $serviceBefore['subscriptionUrl'];
-$ownerMenu = $shopReply('/start manage', 'seller', 420001);
+$normalizeWorkspaceTokens = static function (array $message): array {
+    $visit = static function (&$value) use (&$visit): void {
+        if (!is_array($value)) return;
+        foreach ($value as $key => &$item) {
+            if ($key === 'callback_data' && is_string($item)
+                && preg_match('/\Av3:[a-f0-9]{32}\z/', $item) === 1) {
+                $item = 'v3:<fresh>';
+            } elseif (is_array($item)) {
+                $visit($item);
+            }
+        }
+    };
+    $visit($message);
+    return $message;
+};
+$ownerMenu = $normalizeWorkspaceTokens($shopReply('/start manage', 'seller', 420001));
 $creditBefore = [SellerCredit::statement($pdo, 22), SellerCredit::statement($pdo, 24)];
 check(isset($brandBefore['logo'], $secondBefore['logo']) && $brandBefore['name'] !== $secondBefore['name']
     && $openBefore['status'] === 'awaiting_payment' && $serviceBefore['status'] === 'delivered'
@@ -79,7 +94,7 @@ $request($sellerApi . '&card=inbox', 200, [], $freshOwner);
 check($request($openPath, 200, null, $freshBuyer)['obj'] === $openBefore
     && $request($servicePath, 200, null, $freshBuyer)['obj'] === $serviceBefore
     && $readSecond($secondInvoice) === $secondOrderBefore, 'Rotation changed an open invoice or delivered service');
-$ownerMenuAfter = $shopReply('/start manage', 'seller', 420001);
+$ownerMenuAfter = $normalizeWorkspaceTokens($shopReply('/start manage', 'seller', 420001));
 check($ownerMenuAfter === $ownerMenu
     && str_contains($shopReply('ys:o:' . $workerInvoice)['text'], $nextServiceLink)
     && [SellerCredit::statement($pdo, 22), SellerCredit::statement($pdo, 24)] === $creditBefore,

@@ -23,16 +23,21 @@ async function run() {
             } else {
                 if (mode==='purchase') {
                     await open('services');
+                    await expect(page.locator('#q3')).toBeVisible();
                     await open('detailSelf:0');
                     await expect(body).toContainText('مصرف‌شده');
                     await open('config');
+                    await expect(page.locator('[data-go="file3"]')).toBeVisible();
                     await open('qr');
                     await expect(page.locator('main svg[role=img] path')).toHaveAttribute('d',/^M/);
                     await open('buy');
+                    await expect(page.locator('[data-go="choosePlan:0"]')).toBeVisible();
                     await open('choosePlan:0');
+                    await expect(page.locator('[data-go="toQuote"]')).toBeVisible();
                     await open('toQuote');
                     await expect(body).toContainText('۱۰ گیگابایت');
                     await open('methods3');
+                    await expect(page.locator('[data-go="card3"]')).toBeVisible();
                 }
                 await open('card3');
                 await expect(body).toContainText(mode === 'purchase' ? '5555555555554444' : '4111111111111111');

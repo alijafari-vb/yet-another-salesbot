@@ -41,6 +41,7 @@ async function run() {
         await credit.locator('[data-intent=back]').click();
         await expect(credit.locator('h1')).toHaveText('اعتبار نمایندگی');
         await credit.locator('[data-intent=back]').click();
+        await expect(credit.locator('h1')).toHaveText('مدیریت فروشگاه آزمایشی');
         await page.locator('.top .nav').getByRole('button', { name: 'تنظیمات' }).click();
         await dashboard.locator('[data-intent=localPolicy]').click({timeout:5000});
         const policy = page.locator('#workspace3');

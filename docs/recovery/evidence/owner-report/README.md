@@ -52,6 +52,13 @@
 - هر دو collation با exit 0 گذشتند و رگرسیون‌های `checkout-drafts`، `customer-wallet` و `native-workspace` هم exit 0 دادند.
 - **نمایش اخطار کسری در t13:** اخطارهای کوتاه‌شدن ریز رسید/سفارش حالا جدا از دو اخطار اول انتخاب و به‌صورت تضمینی به `t13` اضافه می‌شوند؛ آزمون HTTP با ۲۰۲ رسید و ۳۰۲ سفارش بررسی می‌کند که هر دو عبارت «ریز رسیدها» و «ریز سفارش‌ها» در `t13` دیده شوند و اخطارهای دیگر در `gaps` حفظ شوند.
 
+### اصلاح سازگاری MySQL 8 · ONLY_FULL_GROUP_BY
+
+- **ریشهٔ خطای ۵۰۳:** در `OwnerReport::orders()` شمارش وضعیت‌ها با `GROUP BY state` نوشته شده بود؛ چون جدول تحویل هم ستون `state` دارد، MySQL 8 با `sql_mode=ONLY_FULL_GROUP_BY` عبارت `CASE ... d.expired_at` را خارج از GROUP BY می‌دید و خطای ۱۰۵۵ می‌داد. شمارش اکنون روی زیرپرس‌وجوی `counted` با `GROUP BY state` انجام می‌شود و رفتار شمارش/فیلتر وضعیت تغییر نکرده است.
+- **بررسی سایر پرس‌وجوها:** تمام `GROUP BY`های `OwnerReport.php` و مسیرهای جدید A02.04/A02.05 بررسی شدند؛ مورد دیگر `GROUP BY r.state` در رسیدهاست که ستون مستقیم است و با حالت سخت‌گیرانه سازگار است.
+- **پوشش آزمون:** `scripts/tests/owner-report.php` و `scripts/tests/owner-credit-routes.php` اکنون در نشست پایگاه و همهٔ fixtureهای HTTP، `ONLY_FULL_GROUP_BY` را فعال و بررسی می‌کنند تا این اختلاف دیگر پنهان نماند. هر دو آزمون با `utf8mb4_unicode_ci` و `utf8mb4_general_ci` و همین sql_mode سخت‌گیرانه exit 0 دادند؛ `checkout-drafts.php`، `customer-wallet.php`، `bank-funding.php`، `native-workspace.php`، `node scripts/tests/owner-credit-render.cjs` و اجرای کامل `primary-checkout.php` با `YASB_FOUR_ENTRY=1` (شامل fixture منوی مشتری `agent-shop-binding`) نیز exit 0 شدند.
+- **شاهد استیجینگ:** خطای ۱۰۵۵ روی MySQL 8 استیجینگ برای فروشگاه‌های `900000000000001` و `900000000000002` بازتولید شده بود و این اصلاح همان مسیر `owner/orders` و `owner/report` را پوشش می‌دهد؛ تکرار آزمون روی استیجینگ پس از push انجام می‌شود.
+
 ## محدودیت و ریسک باقی‌مانده
 
 - سند هزینه و مشاهدهٔ سرویس بدون سقف خوانده می‌شوند؛ ریز رسید/سفارش برای نمایش تا ۲۰۰/۳۰۰ ردیف کوتاه می‌شود ولی فیلتر وضعیت پیش از سقف اعمال می‌شود، شمارش‌ها کامل‌اند و کسری نمایش در `gaps` می‌آید.

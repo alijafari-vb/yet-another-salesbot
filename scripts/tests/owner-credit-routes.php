@@ -117,6 +117,8 @@ $pdo = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'ro
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
+$mode = getenv('FAOXIMA_TEST_SQL_MODE');
+if ($mode !== false && $mode !== '') $pdo->exec('SET SESSION sql_mode = ' . $pdo->quote($mode));
 $connect = null;
 $dbname = ''; $usernamedb = ''; $passworddb = ''; $dbhost = ''; $dsn = '';
 $APIKEY = (string) getenv('YASB_OWNER_APIKEY');
@@ -154,6 +156,14 @@ $db = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a di
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 checkRoute($db->query('SHOW TABLES')->fetchColumn() === false, 'Expected an empty owner route database');
+$sqlMode = (string) $db->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+$modes = array_filter(explode(',', $sqlMode), static fn (string $mode): bool => $mode !== '');
+if (!in_array('ONLY_FULL_GROUP_BY', $modes, true)) $modes[] = 'ONLY_FULL_GROUP_BY';
+$sqlMode = implode(',', $modes);
+$db->prepare('SET SESSION sql_mode = ?')->execute([$sqlMode]);
+checkRoute(str_contains((string) $db->query('SELECT @@SESSION.sql_mode')->fetchColumn(), 'ONLY_FULL_GROUP_BY'),
+    'ONLY_FULL_GROUP_BY was not enabled for the owner route test');
+putenv('FAOXIMA_TEST_SQL_MODE=' . $sqlMode);
 putenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL=primary');
 $destination = ['channel'=>'primary','destinationId'=>'centre-test','card'=>'4111111111111111',
     'holder'=>'مرکز آزمایشی','maxToman'=>1000000,

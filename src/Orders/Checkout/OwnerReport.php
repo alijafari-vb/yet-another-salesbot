@@ -464,7 +464,7 @@ final class OwnerReport
             JOIN checkout_seller_delivery delivery ON delivery.invoice_id=i.id';
         $stateSql = "CASE WHEN delivery.state <> 'delivered' AND d.expired_at IS NOT NULL
             THEN 'expired' ELSE delivery.state END";
-        $countsRead = $db->prepare("SELECT $stateSql AS state, COUNT(*) AS c $fromSql WHERE $base GROUP BY state");
+        $countsRead = $db->prepare("SELECT state, COUNT(*) AS c FROM (SELECT $stateSql AS state $fromSql WHERE $base) counted GROUP BY state");
         $countsRead->execute([$seller, $from, $until]);
         $counts = [];
         foreach ($countsRead->fetchAll(PDO::FETCH_ASSOC) as $row) $counts[(string) $row['state']] = (int) $row['c'];
