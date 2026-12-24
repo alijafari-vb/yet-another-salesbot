@@ -86,7 +86,8 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     $workspace = $_GET['workspace'] ?? '';
     $sellerWorkspace = !$web && in_array($workspace, [SellerManagementWorkspace::ROUTE,
         SellerManagementWorkspace::SETTINGS, SellerReceiptWorkspace::INBOX, SellerPlanWorkspace::PRODUCTS,
-        'owner/creditHub', 'owner/agencyFund'], true);
+        \Faoxima\Api\Runtime\OwnerCustomerWorkspace::PEOPLE, \Faoxima\Api\Runtime\OwnerCustomerWorkspace::CUSTOMER,
+        \Faoxima\Api\Runtime\OwnerCustomerWorkspace::BROADCAST, 'owner/creditHub', 'owner/agencyFund'], true);
     $migratedWorkspace = $sellerWorkspace || in_array($workspace, ['owner/bank','owner/localPolicy','admin/rules'], true);
     $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
     if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy']) && ($customerView

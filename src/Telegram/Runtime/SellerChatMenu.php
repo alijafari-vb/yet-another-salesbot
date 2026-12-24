@@ -78,6 +78,9 @@ final class SellerChatMenu
         }
         $text .= "\nواریزهای منتظر بررسی: " . SellerTransfer::pending($db, $seller);
         $buttons[] = [self::app('سفارش و واریز', $workspace . 'inbox')];
+        if (\Faoxima\Api\Runtime\OwnerCustomerWorkspace::available($db, $seller)) {
+            $buttons[] = [self::app('مشتریان', $workspace . 'people')];
+        }
         if ($plans) $buttons[] = [self::app('پلن‌ها', $workspace . 'products')];
         $tools = [];
         if ($credit) $tools[] = self::app('اعتبار نمایندگی', $workspace . 'creditHub');

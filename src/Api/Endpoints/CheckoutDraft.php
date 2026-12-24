@@ -6,6 +6,7 @@ namespace Faoxima\Api\Endpoints;
 
 use Faoxima\Api\Runtime\StorefrontDomain;
 use Faoxima\Api\Runtime\BankFundingWorkspace;
+use Faoxima\Api\Runtime\OwnerCustomerWorkspace;
 use Faoxima\Api\Runtime\SellerCreditWorkspace;
 use Faoxima\Api\Runtime\SellerManagementWorkspace;
 use Faoxima\Api\Runtime\SellerPlanWorkspace;
@@ -21,6 +22,7 @@ use Faoxima\Orders\Checkout\CheckoutDeliveryRouter;
 use Faoxima\Orders\Checkout\CheckoutFunnel;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
+use Faoxima\Orders\Checkout\OwnerCustomers;
 use Faoxima\Orders\Checkout\OwnerOrder;
 use Faoxima\Orders\Checkout\OwnerQuote;
 use Faoxima\Orders\Checkout\SubscriptionTransfer;
@@ -142,6 +144,9 @@ final class CheckoutDraft
             $customerId = $webCustomer === null
                 ? self::authenticateCustomer($channel['botToken'])
                 : $webCustomer($name, $channel, $webOwner);
+            if (OwnerCustomers::blocked($connect(), $sellerId, $customerId)) {
+                Response::forbidden('Customer access is blocked');
+            }
 
             $templates = $channel;
             if (CheckoutChannels::directSupport($channel)) {
@@ -197,6 +202,18 @@ final class CheckoutDraft
                     return;
                 }
                 if (!$bankOwner && !$webOwner) Response::forbidden();
+                if (in_array($payload['route'] ?? null, OwnerCustomerWorkspace::ROUTES, true)) {
+                    $db = $connect();
+                    if (!$bankOwner || !OwnerCustomerWorkspace::available($db, (int) $sellerId)) Response::forbidden();
+                    try {
+                        Response::ok(OwnerCustomerWorkspace::handle($db, $name, $channel, (int) $customerId, $payload));
+                    } catch (InvalidArgumentException) {
+                        Response::badRequest();
+                    } catch (DomainException) {
+                        Response::fail(409, 'Review current customer');
+                    }
+                    return;
+                }
                 if (in_array($payload['route'] ?? null, SellerReceiptWorkspace::ROUTES, true)) {
                     if (!$bankOwner) Response::forbidden();
                     try {
@@ -434,6 +451,9 @@ final class CheckoutDraft
                         $result['workspace'][] = SellerManagementWorkspace::ROUTE;
                         $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
                         array_push($result['workspace'], ...SellerReceiptWorkspace::ROUTES);
+                        if (OwnerCustomerWorkspace::available($connect(), (int) $sellerId)) {
+                            array_push($result['workspace'], ...OwnerCustomerWorkspace::ROUTES);
+                        }
                         if (!empty($result['managePlans'])) {
                             $result['workspace'][] = SellerPlanWorkspace::PRODUCTS;
                             $result['workspace'][] = SellerPlanWorkspace::EDITOR;

@@ -110,6 +110,7 @@ final class CheckoutInvoices
             CheckoutRenewals::schema(),
             Notices::schema(),
             ...StorefrontIdentityLink::schema(),
+            ...OwnerCustomers::schema(),
         ];
     }
 

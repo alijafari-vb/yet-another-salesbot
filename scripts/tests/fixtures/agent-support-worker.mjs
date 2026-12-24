@@ -96,9 +96,11 @@ if (invoice === null) {
         return (await response.json()).obj;
     };
     const nativeOwner = ['owner/manage','owner/settings','owner/inbox','owner/receipt','owner/receiptDesk'];
-    assert.deepEqual(brand.workspace,['owner/creditHub',...nativeOwner,'owner/agencyFund']);
+    // A buyer draft already exists for this shop, so the owner gets the customer-management routes too.
+    const customers = ['owner/people','owner/customer','owner/caseSubs','owner/caseMoney','owner/broadcast'];
+    assert.deepEqual(brand.workspace,['owner/creditHub',...nativeOwner,...customers,'owner/agencyFund']);
     assert.deepEqual((await call(owner,undefined,200,cards)).workspace,[
-        'owner/bank','owner/localPolicy','owner/creditHub',...nativeOwner,'owner/agencyFund',
+        'owner/bank','owner/localPolicy','owner/creditHub',...nativeOwner,...customers,'owner/agencyFund',
     ]);
     assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
     const read = {route:'owner/bank',context:{},phase:'read'};
