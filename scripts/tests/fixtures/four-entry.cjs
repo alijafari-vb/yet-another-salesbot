@@ -230,7 +230,7 @@ async function run() {
                 const ownerPage = await phone.newPage();
                 await ownerPage.goto(manifest + '&ui=design&section=account');
                 await ownerPage.locator('[data-go=agency]').click();
-                await ownerPage.getByRole('button', { name: 'نمایندگی من', exact: true }).click();
+                await ownerPage.getByRole('heading', { name: 'نمایندگی من', exact: true }).waitFor();
                 await ownerPage.getByText('راه‌اندازی فروشگاه من', { exact: true }).click();
                 const setup = ownerPage.locator('details[data-shop-managed]');
                 await expect(setup.locator('input')).toHaveCount(2);
