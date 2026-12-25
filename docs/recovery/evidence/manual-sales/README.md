@@ -8,7 +8,24 @@
 - `78214d9` — `feat(manual-sales): add append-only person ledger and migration services`
 - `94d97af` — `feat(manual-sales): rebuild web and Telegram flows on the shared ledger`
 - `d064c12` — `test(manual-sales): cover ledger, migration, web and bot flows`
+- `91d0948` — `fix(manual-sales): serialize ledger writes and harden migration`
+- `b4eacd5` — `fix(manual-sales): enforce CSRF guards on manual sales panels`
+- `ab545e5` — `fix(manual-sales): require creditor confirmation and show person credit`
+- `2f4ff8b` — `test(manual-sales): cover ledger races, migration pause and creditor flows`
 - این سند در commit مستندات روی همین شاخه ثبت شد (SHA نهایی در گزارش تحویل).
+
+## رفع بازبینی کیان (روی commitهای جدا)
+
+- **مسدودکننده هم‌زمانی ledger:** در `ManualLedger::txLockPersons` ابتدا `lockPeople` (قفل صفتی شخص به ترتیب صعودی) و بعد `assertWritingAllowed` اجرا می‌شود؛ سایر خواندن‌های گارد در `append` هم بعد از قفل هستند. `assertWritingAllowed` در تراکنش، قفل مشترک ردیف کنترل را با `LOCK IN SHARE MODE` می‌گیرد تا pause از نوشتن در جریان جلوتر نزند. مسیر `ManualSaleProvisioning::complete` هم قفل شخص را پیش از کنترل و ردیف سفارش می‌گیرد و `ManualSales::removeSubscription` برای ledger فعال اشخاص را قبل از assert قفل می‌کند. تست دو اتصال واقعی (coordinator قفل شخص را نگه می‌دارد تا دو worker در انتظار قفل بمانند) برای پرداخت هم‌زمان (۱۰۰+۱۰۰ روی سفارش ۱۰۰: تخصیص ۱۰۰ و اعتبار ۱۰۰)، کاهش دستی هم‌زمان (یکی پذیرفته و یکی رد بستانکار) و برگشت پرداخت هم‌زمان (یکی اعمال و یکی رد `InvalidArgumentException`) اضافه شد.
+- **CSRF:** `Csrf::fx_csrf_guard()` در `panel/manual_sales.php`، `panel/manual_sales_people.php` و گاردهای داخل `panel/manual_sales_ledger.php` و `panel/manual_sales_people_ledger.php` صدا زده می‌شود.
+- **توقف نوشتن پیش از پشتیبان مهاجرت:** `ManualSalesMigration::run` خارج از تراکنش باز اجرا می‌شود، ابتدا `ManualReceiptControl::setAccepting(false)` را commit می‌کند و سپس پشتیبان می‌گیرد؛ در `finally` وضعیت قبلی کنترل برمی‌گردد (اگر از قبل pause بود، pause می‌ماند). در خطای غیرمنتظره هم rollback و بازگشت کنترل تست شد. تست probe تأیید می‌کند هنگام خواندن `admin_manual_subscription` برای پشتیبان، کنترل از اتصال دوم pause دیده می‌شود.
+- **رمز لینک در پشتیبان:** در backup JSON ستون `admin_manual_subscription.link` با `null` جایگزین و در `redacted_columns` ثبت می‌شود؛ فایل با `umask(0077)` و `chmod 0600` روی POSIX محدود می‌شود. تست تأیید می‌کند متن لینک در فایل نباشد، ردیف پشتیبان `link => null` داشته باشد، لینک زندهٔ دیتابیس و لینک اشتراک پس از مهاجرت سالم بمانند و روی POSIX مجوز 0600 باشد (ویندوز چک مجوز POSIX ندارد چون redaction خودش لینک را حذف می‌کند).
+- **تأیید صریح بستانکار:** `ManualLedger::reverseOrderForDeleteInTx` و `adjustOrderPrice` و متعاقباً `ManualSaleService::deleteOrder/changePrice/deleteSubscription` در نبود تأیید صریح، حذف سفارش دارای پرداخت/بستانکار، کاهش قیمت زیر پرداخت‌های تخصیص‌یافته و حذف اشتراک با سفارش پرداخت‌شده را رد می‌کنند. فرم‌های سفارش وب چک‌باکس `confirm_creditor` و هشدار بستانکار دارند. ربات ledger و CLI پس از مهاجرت مسیر حذف سفارش/اصلاح قیمت ندارند و سرویس به‌طور پیش‌فرض رد می‌کند؛ مسیرهای قدیمی قبل از مهاجرت دست‌نخورده‌اند.
+- **نمایش اعتبار:** هشدار «اعتبار/بستانکار» و تفکیک «تخصیص‌یافته به سفارش / مانده» در جزئیات سفارش و انتخاب مشتری وب، پرونده و بازبینی فروش/تمدید ربات اضافه شد تا سفارش جدید در حضور اعتبار شخص بدون هشدار دریافت دوباره نمایش داده نشود.
+- **تاریخچهٔ قیمت:** جدول `admin_manual_sale_price` حذف نشد، در پشتیبان می‌ماند و به دفتر کل کپی نمی‌شود؛ تست نگه‌داشته‌شدن ردیف آن و نبود سطر ledger برای آن اضافه شد.
+- **بررسی‌های تکمیلی:** `ManualSaleProvisioning` از نظر قفل/توقف بررسی و تست شد (تحویل موفق یک charge، ناموفق/مشکوک بدون charge، تکراری idempotent، توقف قبل از فراخوانی provider)؛ گاردهای نوشتن قدیمی در `ManualSales`، `ManualSaleProvisioning`، `ManualSalesAssignments` و `ManualSaleReceipts` اضافه شد؛ دسترسی چت خصوصی با role غیرمجاز، گروه و mismatch شناسهٔ چت تست شد؛ نوشتن legacy `ManualSaleReceipts::enable/receive` بعد از مهاجرت رد می‌شود و `receipts-install`/`receipts-enable` در CLI هم fail closed شدند (فرمان‌های read-only و pause/resume کنترل دست‌نخورده‌اند؛ اجرای end-to-end خود CLI با `config.php` این worktree انجام نشد چون اعتبارنامهٔ دیتابیس در آن خالی است و منطق سرویس/اسکریپت تست شد).
+- **MySQL 8:** در دسترس نبود؛ نسخهٔ محلی `10.4.32-MariaDB` روی پورت 3307 بود. تست‌های جدید روی هر دو collation `utf8mb4_unicode_ci` و `utf8mb4_general_ci` و تست‌های قدیمی روی `utf8mb4_unicode_ci` مجدداً سبز شدند (همان خروجی‌های بخش قبل، به‌علاوهٔ تست‌های هم‌زمانی/توقف/تأیید بستانکار).
+
 
 ## فایل‌ها
 
@@ -101,8 +118,8 @@ M01.5 readiness: exact integer toman, cursor, journal replay, legacy parity, blo
 ## ریسک‌ها و یادداشت برگشت
 
 - Production HOLD است؛ push و استقرار staging انجام نشد و باید با هماهنگی بستهٔ سورش انجام شود.
-- حذف سفارش پرداخت‌شده در دفتر کل append-only فقط charge (و تعدیل‌های همان سفارش) را برمی‌گرداند؛ پرداخت ثبت‌شده به‌عنوان اعتبار (بستانکار) شخص می‌ماند و سطر پرداخت حذف/تغییر نمی‌شود. این با «بدهی نباید بماند» سازگار است ولی با گزارش قدیمی که دریافت سفارش حذف‌شده را کنار می‌گذاشت تفاوت نمایشی دارد.
-- مهاجرت روی داده‌ای که هم‌زمان نوشتن جدید دارد باید در توقف نوشتن (`ManualReceiptControl` pause یا پنجرهٔ توقف) اجرا شود؛ backup پیش از اجرای غیر dry-run به‌صورت پیش‌فرض در `storage/backups/manual-sales-before-ledger-<زمان>.json` نوشته می‌شود.
+- حذف سفارش پرداخت‌شده در دفتر کل append-only فقط charge (و تعدیل‌های همان سفارش) را برمی‌گرداند؛ پرداخت ثبت‌شده به‌عنوان اعتبار (بستانکار) شخص می‌ماند و سطر پرداخت حذف/تغییر نمی‌شود. اکنون این عمل و کاهش قیمت زیر پرداخت‌ها فقط با تأیید صریح بستانکار انجام می‌شود و UI/ربات هشدار اعتبار را نشان می‌دهد.
+- مهاجرت خودش نوشتن را قبل از پشتیبان متوقف و بعد از تطبیق/خطا برمی‌گرداند؛ با این حال اجرای آن باید در پنجرهٔ عملیاتی و با پشتیبان کامل DB/app انجام شود. پشتیبان JSON به‌صورت پیش‌فرض در `storage/backups/manual-sales-before-ledger-<زمان>.json` نوشته می‌شود و لینک اشتراک در آن redact است.
 - کد مسیر قدیمی برای نصب‌های unmigrated حفظ شده تا تست‌های موجود سبز بمانند؛ پس از `ledger-migrate` موفق، UI/ربات فقط ledger را می‌نویسند/می‌خوانند.
 - جدول‌های قدیمی (`admin_manual_sale_payment`, `admin_manual_sale_price`, `admin_manual_order_debtor`, بخش مالی `admin_manual_person_event` و پیوندهای قدیمی) حذف نشدند و برای خواندن/برگشت مهاجرت باقی‌اند.
 - برگشت: فایل backup JSON جدول‌های قدیمی را نگه می‌دارد؛ جدول‌های ledger با تریگر append-only محافظت می‌شوند و بازگشت کامل به حالت قبل نیازمند restore پشتیبان DB/app است (طبق رویهٔ عملیاتی).
