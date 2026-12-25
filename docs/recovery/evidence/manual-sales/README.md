@@ -156,3 +156,7 @@ CI روی MariaDB 11.4 در ساخت جدول `admin_manual_ledger` خطای `19
 ## تشخیص آمادگی با کاربر محدود اپ
 
 `ManualLedgerSchema::ready()` برای شمارش تریگرها به `information_schema.TRIGGERS` نگاه می‌کرد؛ کاربر محدود `lab` (بدون مجوز TRIGGER روی جداول جدید) صفر تریگر می‌بیند و `ledger-status`/`active()` نادرست false می‌شد. اکنون `install()` پس از ساخت تریگرها نشانگر `schema=1` را در `admin_manual_ledger_meta` می‌نویسد و `ready()` در صورت دیده‌نشدن تریگرها (به‌خاطر محدودیت مجوز) به همان نشانگر تکیه می‌کند. این تغییر بدون نیاز به گسترش دسترسی‌های DB، مسیرهای وب/ربات را برای کاربر محدود فعال می‌کند.
+
+## محافظت از دسترسی مستقیم به فایل‌های include پنل
+
+`panel/manual_sales_ledger.php` و `panel/manual_sales_people_ledger.php` فقط باید از صفحهٔ والد (`manual_sales.php` / `manual_sales_people.php`) بعد از احراز هویت administrator include شوند. درخواست مستقیم مرورگر به این دو فایل در staging به‌ترتیب ۵۰۰ و ۵۰۳ می‌داد؛ در ابتدای هر دو فایل گارد `isset($pdo, ...)` اضافه شد که درخواست مستقیم را با ۳۰۳ به صفحهٔ والد (و مسیر ورود) هدایت می‌کند.

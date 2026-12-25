@@ -9,6 +9,10 @@ use Faoxima\Admin\Reporting\ManualSaleService;
 use Faoxima\Admin\Reporting\ManualSalesWeb;
 use Faoxima\Admin\Reporting\ManualSales;
 
+if (!isset($pdo, $actorId, $input)) {
+    header('Location: manual_sales_people.php', true, 303);
+    exit;
+}
 $getValue = static fn (string $key): string => is_string($_GET[$key] ?? null) ? trim($_GET[$key]) : '';
 $postValue = static fn (string $key): string => is_string($_POST[$key] ?? null) ? trim($_POST[$key]) : '';
 $ledgerE = static fn ($value): string => ManualSalesWeb::escape($value);

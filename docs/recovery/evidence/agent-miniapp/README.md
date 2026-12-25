@@ -98,3 +98,7 @@
 - `PYTHONUTF8=1 python scripts/design-v3.py` → خروجی بدون تغییر نسبت به `design-views.js` فعلی (یعنی فایل تولیدشده حالا دقیقاً با تولیدکننده هم‌خوان است).
 - `PYTHONUTF8=1 python scripts/design-v3.py --check` → **EXIT=0**.
 - `node scripts/tests/design-v3.cjs` → «317 rendered screens match…» و «24 full-page PNG pairs are byte-identical…» **پاس**.
+
+## رفع flaky بودن تست `owner-report.php`
+
+تست در بررسی «Report leaked another shop» از `str_contains(json_encode(...), '777')` استفاده می‌کرد؛ چون شناسه‌های تصادفی ۳۲ رقمی hex در JSON می‌توانند به‌طور شانسی زیررشتهٔ `777` بسازند، تست روی MySQL 8 گاهی شکست می‌خورد. بررسی به مقدار واقعیِ مبلغ فروش فروشگاه دیگر (`777000`) تغییر کرد؛ این مقدار تصادفی در شناسه‌های hex رخ نمی‌دهد و تست همان نشت واقعی را رد می‌کند.

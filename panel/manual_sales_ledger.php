@@ -8,6 +8,10 @@ use Faoxima\Admin\Reporting\ManualSaleService;
 use Faoxima\Admin\Reporting\ManualSalesWeb;
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 
+if (!isset($pdo, $adminId, $input, $isPost, $provider)) {
+    header('Location: manual_sales.php', true, 303);
+    exit;
+}
 $ledgerTabs = ['sale' => 'فروش دستی', 'renew' => 'تمدید دستی', 'report' => 'گزارش'];
 $ledgerTab = $input($_GET, 'tab');
 $ledgerTab = isset($ledgerTabs[$ledgerTab]) ? $ledgerTab : 'sale';

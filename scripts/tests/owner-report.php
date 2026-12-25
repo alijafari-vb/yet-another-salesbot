@@ -241,7 +241,7 @@ checkReport($data['services']['total'] === 3 && $data['services']['active'] === 
 checkReport($data['orders']['problemCount'] === 1 && ($data['orders']['counts']['delivered'] ?? 0) === 3
     && $data['receipts']['problemCount'] === 1 && ($data['receipts']['counts']['pending'] ?? 0) === 1,
     'Problem order or receipt counts mismatch');
-checkReport(str_contains(json_encode($model, JSON_UNESCAPED_UNICODE), '777') === false
+checkReport(str_contains(json_encode($model, JSON_UNESCAPED_UNICODE), '777000') === false
     && !in_array($invoiceForeign, array_column($data['orderItems'], 'invoice'), true), 'Report leaked another shop');
 checkReport(count($data['gaps']) >= 4 && str_contains(implode(' ', $data['gaps']), 'پیش از تخفیف'),
     'Data gap reporting mismatch');
