@@ -433,8 +433,11 @@ function mountOwnerSetup(root) {
     if (cardForm) cardForm.onsubmit = async event => {
         event.preventDefault();
         const status = cardForm.querySelector('[data-card-status]');
-        const card = (cardForm.elements.card.value || '').replace(/[ -]/g, '').trim();
-        if (!/^[0-9۰-۹]{12,19}$/.test(card)) { status.textContent = 'شماره کارت را درست وارد کنید.'; return; }
+        const card = (cardForm.elements.card.value || '')
+            .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+            .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+            .replace(/[ -]/g, '').trim();
+        if (!/^[0-9]{12,19}$/.test(card)) { status.textContent = 'شماره کارت را درست وارد کنید.'; return; }
         const button = cardForm.querySelector('button');
         if (button) button.disabled = true;
         status.textContent = 'در حال ثبت…';
