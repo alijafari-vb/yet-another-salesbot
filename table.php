@@ -3924,7 +3924,25 @@ try {
         rxSafeAddColumn($connect, 'checkout_gateway_notice', 'attempts', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0');
         rxSafeAddColumn($connect, 'checkout_gateway_notice', 'next_attempt_at', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
         rxSafeAddColumn($connect, 'checkout_gateway_notice', 'last_error', 'VARCHAR(64) CHARACTER SET ascii NULL');
-        try { $connect->query('ALTER TABLE checkout_gateway_notice ADD KEY IF NOT EXISTS idx_gateway_notice_due (channel,state,next_attempt_at,created_at)'); } catch (Throwable) {}
+        try {
+            $dueIndex = $connect->query("SHOW INDEX FROM checkout_gateway_notice WHERE Key_name='idx_gateway_notice_due'");
+            if ($dueIndex && isset($dueIndex->num_rows) && $dueIndex->num_rows > 0) {
+                $connect->query('ALTER TABLE checkout_gateway_notice DROP INDEX idx_gateway_notice_due');
+            }
+            $pendingIndex = $connect->query("SHOW INDEX FROM checkout_gateway_notice WHERE Key_name='idx_gateway_notice_pending'");
+            $pendingColumns = [];
+            if ($pendingIndex && isset($pendingIndex->num_rows) && $pendingIndex->num_rows > 0) {
+                while ($indexRow = $pendingIndex->fetch_assoc()) {
+                    $pendingColumns[(int) $indexRow['Seq_in_index']] = (string) $indexRow['Column_name'];
+                }
+                ksort($pendingColumns);
+            }
+            if (array_values($pendingColumns) !== ['channel', 'state', 'next_attempt_at', 'created_at']) {
+                $connect->query($pendingColumns === []
+                    ? 'ALTER TABLE checkout_gateway_notice ADD INDEX idx_gateway_notice_pending (channel,state,next_attempt_at,created_at)'
+                    : 'ALTER TABLE checkout_gateway_notice DROP INDEX idx_gateway_notice_pending, ADD INDEX idx_gateway_notice_pending (channel,state,next_attempt_at,created_at)');
+            }
+        } catch (Throwable) {}
     } catch (Throwable $e) {
         error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
     }
