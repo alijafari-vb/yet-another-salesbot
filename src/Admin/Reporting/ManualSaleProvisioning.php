@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Faoxima\Admin\Reporting;
 
+use Faoxima\Core\Database\Db;
 use Faoxima\Orders\Pricing\CustomDuration;
 use Faoxima\Orders\Pricing\ExchangePricing;
 use Faoxima\Orders\Pricing\PlanPrices;
@@ -103,6 +104,10 @@ final class ManualSaleProvisioning
 
     public static function registerDebt(PDO $pdo, object $provider, string $admin, string $id, string $target, int $amount): array
     {
+        ManualLedger::assertWritingAllowed($pdo);
+        if (ManualLedger::active($pdo)) {
+            throw new InvalidArgumentException('پس از مهاجرت، بدهی قبلی را از پروندهٔ مشتری با افزایش دستی ثبت کنید.');
+        }
         if (!ManualSales::validId($id) || $amount < 1 || $amount > ManualSales::MAX_PRICE) {
             throw new InvalidArgumentException('مبلغ بدهی را به‌صورت عدد صحیح و بیشتر از صفر وارد کنید.');
         }
@@ -170,6 +175,7 @@ final class ManualSaleProvisioning
                 throw new InvalidArgumentException('هویت فعلی اشتراک از پنل تأیید نشد. اشتراک را دوباره بررسی کنید.');
             }
             return Store::tx($pdo, static function () use ($pdo, $admin, $id, $amount, $name, $panel, $live, $invoice, $sub, $idInLedger): array {
+                ManualLedger::assertWritingAllowed($pdo);
                 $now = time();
                 if ($sub === null) {
                     self::insertSubscription($pdo, $idInLedger, $panel, $name, $invoice['id_invoice'] ?? null, $now);
@@ -324,6 +330,7 @@ final class ManualSaleProvisioning
             }
             return $existing;
         }
+        ManualLedger::assertWritingAllowed($pdo);
         $volume = (int) ($draft['volume'] ?? 0);
         $days = (int) ($draft['days'] ?? 0);
         $price = (int) ($draft['price'] ?? -1);
@@ -379,7 +386,8 @@ final class ManualSaleProvisioning
                 'on_hold' => self::rebeccaStartsOnConnect($panel)];
             $limit = ConnectionPolicy::customIpLimit($panel);
             Store::tx($pdo, static function () use ($pdo, $draft, $admin, $panel, $username, $id, $now, $limit, $evidence): void {
-                self::insertSubscription($pdo, $id, $panel, $username, null, $now);
+                ManualLedger::assertWritingAllowed($pdo);
+                self::insertSubscription($pdo, $id, $panel, $username, null, $now, $draft['person_id'] ?? null);
                 self::insertOrder($pdo, $draft, $id, $admin, $panel, $username, 'sale', $limit, $evidence, $now);
             });
         } finally {
@@ -460,8 +468,9 @@ final class ManualSaleProvisioning
             $evidence = ['plan' => $plan, 'identity' => self::identity($live['raw']), 'panel' => $panel['name_panel'],
                 'link_hash' => ManualSales::linkHash(ManualSales::remoteLink($live['raw']))];
             Store::tx($pdo, static function () use ($pdo, $subscription, $subId, $invoiceId, $panel, $username, $now, $draft, $admin, $live, $evidence): void {
+                ManualLedger::assertWritingAllowed($pdo);
                 if ($subscription === null) {
-                    self::insertSubscription($pdo, $subId, $panel, $username, $invoiceId, $now);
+                    self::insertSubscription($pdo, $subId, $panel, $username, $invoiceId, $now, $draft['person_id'] ?? null);
                     self::updateSubscription($pdo, $subId, $panel['code_panel'], $panel['name_panel'], $username, $live, []);
                 }
                 self::insertOrder($pdo, $draft, $subId, $admin, $panel, $username, 'renew', 0, $evidence, $now);
@@ -628,8 +637,10 @@ final class ManualSaleProvisioning
         return $check->fetchColumn() !== false;
     }
 
-    public static function deleteSubscription(PDO $pdo, string $id, ?object $provider = null): void
+    public static function deleteSubscription(PDO $pdo, string $id, ?object $provider = null, string $actor = 'system',
+        string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
+        ManualLedger::assertWritingAllowed($pdo);
         $sub = ManualSales::subscription($pdo, $id) ?? throw new InvalidArgumentException('اشتراک دستی پیدا نشد.');
         $invoiceId = $sub['source_invoice'];
         $key = ReservationStore::serviceKey($invoiceId ?? $id, '', '');
@@ -647,7 +658,7 @@ final class ManualSaleProvisioning
             if ($provider !== null) {
                 self::removeService($pdo, $provider, $sub);
             }
-            ManualSales::removeSubscription($pdo, $id, $provider !== null ? $invoiceId : null);
+            ManualSales::removeSubscription($pdo, $id, $provider !== null ? $invoiceId : null, $actor, $reason, $allowCreditor);
         } finally {
             ReservationStore::lockRelease($pdo, $key, $lock);
             if ($holdsInvoice) {
@@ -828,14 +839,29 @@ final class ManualSaleProvisioning
             'pending_duration' => $live['pending_duration'], 'observed_at' => time(), 'link' => ManualSales::remoteLink($live['raw'])];
     }
 
-    private static function insertSubscription(PDO $pdo, string $id, array $panel, string $username, ?string $invoice, int $now): void
+    private static function insertSubscription(PDO $pdo, string $id, array $panel, string $username, ?string $invoice, int $now, ?string $personId = null): void
     {
+        if (Db::rxTableColumnPresent($pdo, 'admin_manual_subscription', 'person_id')) {
+            $pdo->prepare('INSERT INTO admin_manual_subscription (id, panel_code, panel_name, username, source_invoice, created_at, person_id)
+                VALUES (?,?,?,?,?,?,?)')->execute([$id, $panel['code_panel'], $panel['name_panel'], $username, $invoice, $now, $personId]);
+            return;
+        }
         $pdo->prepare('INSERT INTO admin_manual_subscription (id, panel_code, panel_name, username, source_invoice, created_at)
             VALUES (?,?,?,?,?,?)')->execute([$id, $panel['code_panel'], $panel['name_panel'], $username, $invoice, $now]);
     }
 
     private static function insertOrder(PDO $pdo, array $draft, string $sub, string $admin, array $panel, string $name, string $kind, int $limit, array $evidence, int $now): void
     {
+        if (Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'person_id')) {
+            $pdo->prepare("INSERT INTO admin_manual_sale (id, subscription_id, admin_id, panel_code, panel_name, username,
+                gigabytes, days, amount, order_kind, paid_requested, ip_limit, state, created_at, evidence, person_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'provisioning',?,?,?)")->execute([
+                    $draft['id'], $sub, $admin, $panel['code_panel'], $panel['name_panel'], $name,
+                    (int) $draft['volume'], (int) $draft['days'], (int) $draft['price'], $kind, $draft['paid'] ? 1 : 0, $limit, $now, Claims::json($evidence),
+                    $draft['person_id'] ?? null,
+                ]);
+            return;
+        }
         $pdo->prepare("INSERT INTO admin_manual_sale (id, subscription_id, admin_id, panel_code, panel_name, username,
             gigabytes, days, amount, order_kind, paid_requested, ip_limit, state, created_at, evidence)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'provisioning',?,?)")->execute([
@@ -857,10 +883,34 @@ final class ManualSaleProvisioning
 
     private static function complete(PDO $pdo, string $id, array $live, array $remote = []): array
     {
-        return Store::tx($pdo, static function () use ($pdo, $id, $live, $remote): array {
+        ManualLedger::assertWritingAllowed($pdo);
+        $pre = ManualSales::find($pdo, $id, includeDeleted: true);
+        if ($pre === null) {
+            throw new InvalidArgumentException('سفارش پیدا نشد.');
+        }
+        if (!in_array($pre['state'], ['review', 'provisioning'], true)) {
+            return $pre;
+        }
+        $active = ManualLedger::active($pdo);
+        $personId = is_string($pre['person_id'] ?? null) && $pre['person_id'] !== '' ? $pre['person_id'] : null;
+        if ($active && $personId === null && $pre['subscription_id'] !== null) {
+            $personId = ManualPeople::ownerForSubscription($pdo, (string) $pre['subscription_id'], (string) $pre['admin_id']);
+        }
+        if ($active && ($personId === null || $personId === '')) {
+            throw new InvalidArgumentException('پروندهٔ مشتری برای ثبت فروش مشخص نیست.');
+        }
+        return Store::tx($pdo, static function () use ($pdo, $id, $live, $remote, $active, $personId): array {
+            // Keep the same person -> control -> order lock order as ledger and delete flows.
+            if ($active) {
+                ManualLedger::lockPerson($pdo, (string) $personId);
+            }
+            ManualLedger::assertWritingAllowed($pdo);
             $order = ManualSales::find($pdo, $id, true);
             if (!in_array($order['state'], ['review', 'provisioning'], true)) {
                 return $order;
+            }
+            if ($active && is_string($order['person_id'] ?? null) && $order['person_id'] !== '' && $order['person_id'] !== $personId) {
+                throw new InvalidArgumentException('پروندهٔ سفارش تغییر کرده است. دوباره بررسی کنید.');
             }
             $now = time();
             self::updateSubscription($pdo, $order['subscription_id'], $order['panel_code'], $order['panel_name'], $order['username'], $live, $remote);
@@ -876,7 +926,26 @@ final class ManualSaleProvisioning
             $evidence = (Claims::decode($order['evidence']) ?? []) + ['verified' => $actual];
             $pdo->prepare("UPDATE admin_manual_sale SET state='delivered', delivery_at=?, evidence=? WHERE id=?")
                 ->execute([$now, Claims::json($evidence), $id]);
-            if ((int) $order['payment_revision'] === 0 && ((int) $order['paid_requested'] === 1 || (int) $order['amount'] === 0)) {
+            if ($active) {
+                $pdo->prepare('UPDATE admin_manual_sale SET person_id=COALESCE(person_id, ?) WHERE id=?')->execute([$personId, $id]);
+                if ((int) $order['amount'] > 0) {
+                    if ($order['order_kind'] === 'debt') {
+                        ManualLedger::append($pdo, [
+                            'person_id' => $personId, 'kind' => 'manual_increase', 'amount' => (int) $order['amount'],
+                            'order_id' => $id, 'subscription_id' => $order['subscription_id'],
+                            'reason' => 'بدهی قبلی', 'actor_id' => (string) $order['admin_id'],
+                            'idem_key' => 'deliver:debt:' . $id, 'occurred_at' => $now,
+                        ]);
+                    } else {
+                        ManualLedger::append($pdo, [
+                            'person_id' => $personId, 'kind' => 'charge', 'amount' => (int) $order['amount'],
+                            'order_id' => $id, 'subscription_id' => $order['subscription_id'],
+                            'reason' => 'تحویل موفق سفارش', 'actor_id' => (string) $order['admin_id'],
+                            'idem_key' => 'deliver:charge:' . $id, 'occurred_at' => $now,
+                        ]);
+                    }
+                }
+            } elseif ((int) $order['payment_revision'] === 0 && ((int) $order['paid_requested'] === 1 || (int) $order['amount'] === 0)) {
                 ManualSales::writePayment($pdo, $id, $order['admin_id'], 1, (int) $order['amount'], $now, true, 'ثبت هنگام تأیید سفارش');
             }
             return ManualSales::find($pdo, $id);
@@ -885,6 +954,7 @@ final class ManualSaleProvisioning
 
     private static function state(PDO $pdo, string $id, string $state, ?array $evidence = null): array
     {
+        ManualLedger::assertWritingAllowed($pdo);
         $pdo->prepare("UPDATE admin_manual_sale SET state=?, evidence=COALESCE(?,evidence) WHERE id=? AND state IN ('review','provisioning')")
             ->execute([$state, $evidence === null ? null : Claims::json($evidence), $id]);
         return ManualSales::find($pdo, $id);

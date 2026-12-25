@@ -53,6 +53,9 @@ final class ManualSaleReceipts
     /** Explicitly opt a reconciled, unpaid order into the partial-receipt workflow. */
     public static function enable(PDO $pdo, string $id): void
     {
+        if (ManualLedger::active($pdo)) {
+            throw new InvalidArgumentException('پس از مهاجرت به دفتر کل، دریافت جزئی و فعال‌سازی قدیمی غیرفعال است؛ پرداخت را از پروندهٔ مشتری ثبت کنید.');
+        }
         $order = ManualSales::validId($id) ? ManualSales::find($pdo, $id) : null;
         $sub = $order === null ? null : ManualSales::subscription($pdo, (string) $order['subscription_id']);
         if ($sub === null || !ManualSalesDossier::available($pdo)) {
@@ -113,6 +116,9 @@ final class ManualSaleReceipts
     private static function post(PDO $pdo, string $id, string $actor, string $key, int $revision,
         ?int $amount, ?string $method, ?int $reverses, string $reason, string $generation): bool
     {
+        if (ManualLedger::active($pdo)) {
+            throw new InvalidArgumentException('پس از مهاجرت به دفتر کل، دریافت جزئی قدیمی غیرفعال است؛ پرداخت را از پروندهٔ مشتری ثبت کنید.');
+        }
         $reason = trim($reason);
         if (!preg_match('/\A[a-f0-9]{32}\z/', $key) || !preg_match('/\A[0-9]{1,32}\z/', $actor)) {
             throw new InvalidArgumentException('شناسهٔ ثبت دریافت معتبر نیست.');

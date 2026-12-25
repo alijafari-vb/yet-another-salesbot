@@ -18,6 +18,7 @@ final class ManualSalesAssignments
         }
 
         return Store::tx($pdo, static function () use ($pdo, $name, $actor, $eventId): string {
+            self::assertLegacyAssignmentOpen($pdo);
             $id = bin2hex(random_bytes(8));
             $now = time();
             $pdo->prepare('INSERT INTO admin_manual_person (id,display_name,created_at) VALUES (?,?,?)')->execute([$id, $name, $now]);
@@ -85,6 +86,7 @@ final class ManualSalesAssignments
     public static function confirm(PDO $pdo, array $preview, string $actor, string $eventId): void
     {
         Store::tx($pdo, static function () use ($pdo, $preview, $actor, $eventId): void {
+            self::assertLegacyAssignmentOpen($pdo);
             $reviewed = $preview['target'];
             $kind = $reviewed['kind'];
             $order = $reviewed['order_id'];
@@ -119,6 +121,14 @@ final class ManualSalesAssignments
             WHERE person_id=? ORDER BY occurred_at DESC, id DESC LIMIT 6');
         $statement->execute([$person]);
         return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private static function assertLegacyAssignmentOpen(PDO $pdo): void
+    {
+        ManualLedger::assertWritingAllowed($pdo);
+        if (ManualLedger::active($pdo)) {
+            throw new InvalidArgumentException('پس از مهاجرت به دفتر کل، انتساب قدیمی غیرفعال است؛ از پروندهٔ مشتری دفتر کل استفاده کنید.');
+        }
     }
 
     private static function event(PDO $pdo, string $id, string $operation, string $actor, ?string $sub, ?string $order,

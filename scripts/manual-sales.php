@@ -2,20 +2,23 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualLedger;
+use Faoxima\Admin\Reporting\ManualLedgerSchema;
 use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Reporting\ManualReceiptReadiness;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Reporting\ManualSalesDossierSchema;
+use Faoxima\Admin\Reporting\ManualSalesMigration;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
 $command = $argv[1] ?? '';
-if (!in_array($command, ['install', 'people-check', 'people-install', 'receipts-check', 'receipts-check-all', 'receipts-install', 'receipts-enable',
+if (!in_array($command, ['install', 'ledger-install', 'ledger-check', 'ledger-status', 'ledger-migrate', 'people-check', 'people-install', 'receipts-check', 'receipts-check-all', 'receipts-install', 'receipts-enable',
     'receipts-status', 'receipts-pause', 'receipts-resume'], true)) {
-    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-check-all|receipts-enable <order-id>|receipts-status|receipts-pause|receipts-resume\n");
+    fwrite(STDERR, "Usage: php scripts/manual-sales.php install|ledger-install|ledger-check|ledger-status|ledger-migrate [--dry-run] [--backup=<path>]|people-check|people-install|receipts-install|receipts-check [after-order-id]|receipts-check-all|receipts-enable <order-id>|receipts-status|receipts-pause|receipts-resume\n");
     exit(2);
 }
 
@@ -30,6 +33,27 @@ try {
     if (!$pdo instanceof PDO) {
         throw new RuntimeException('database_unavailable');
     }
+    if ($command === 'ledger-check' || $command === 'ledger-status') {
+        echo json_encode(ManualLedgerSchema::status($pdo), JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
+        exit(ManualLedgerSchema::ready($pdo) ? 0 : 3);
+    }
+    if ($command === 'ledger-install') {
+        ManualLedgerSchema::install($pdo);
+        echo "MANUAL LEDGER SCHEMA READY\n";
+        exit(0);
+    }
+    if ($command === 'ledger-migrate') {
+        $dryRun = in_array('--dry-run', $argv, true);
+        $backup = null;
+        foreach (array_slice($argv, 2) as $argument) {
+            if (str_starts_with($argument, '--backup=')) {
+                $backup = substr($argument, 9);
+            }
+        }
+        $report = ManualSalesMigration::run($pdo, $dryRun, $backup);
+        echo json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . PHP_EOL;
+        exit($report['ok'] ? 0 : 3);
+    }
     if ($command === 'receipts-check') {
         $report = ManualReceiptReadiness::inspect($pdo, $argv[2] ?? '');
         echo json_encode($report, JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT) . PHP_EOL;
@@ -41,6 +65,9 @@ try {
         exit($report['blocked_total'] === 0 ? 0 : 3);
     }
     if ($command === 'receipts-install') {
+        if (ManualLedger::active($pdo)) {
+            throw new RuntimeException('receipts_legacy_disabled_after_ledger');
+        }
         ManualSaleReceipts::install($pdo);
         echo "MANUAL RECEIPT SCHEMA READY\n";
         exit(0);
@@ -53,6 +80,9 @@ try {
         exit(0);
     }
     if ($command === 'receipts-enable') {
+        if (ManualLedger::active($pdo)) {
+            throw new RuntimeException('receipts_legacy_disabled_after_ledger');
+        }
         ManualSaleReceipts::enable($pdo, $argv[2] ?? '');
         echo "MANUAL RECEIPTS ENABLED FOR ORDER\n";
         exit(0);
