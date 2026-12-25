@@ -42,57 +42,26 @@ final class ChannelSecrets
         return $plain;
     }
 
+    public static function assertConfigured(): void
+    {
+        self::key();
+    }
+
     private static function key(): string
     {
-        static $cached = null;
-        if (is_string($cached)) return $cached;
-        $secret = '';
         $raw = getenv('FAOXIMA_CHANNEL_KEY', true);
-        if (is_string($raw) && trim($raw) !== '') {
-            $raw = trim($raw);
-            if (preg_match('/\A[0-9a-f]{64}\z/iD', $raw)) {
-                $cached = hex2bin($raw);
-                return $cached;
-            }
-            $decoded = base64_decode($raw, true);
-            if (is_string($decoded) && strlen($decoded) === 32) {
-                $cached = $decoded;
-                return $cached;
-            }
-            $secret = $raw;
-        }
-        if ($secret === '') {
-            foreach (['channelKey', 'APIKEY'] as $name) {
-                $value = $GLOBALS[$name] ?? null;
-                if (is_string($value) && trim($value) !== '') {
-                    $secret = trim($value);
-                    break;
-                }
-            }
-        }
-        if ($secret === '') {
-            $base = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
-            if (is_string($base) && $base !== '') {
-                $channels = json_decode($base, true);
-                if (is_array($channels)) {
-                    $primary = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
-                    $candidate = $channels[$primary]['botToken'] ?? null;
-                    if (!is_string($candidate) || $candidate === '') {
-                        foreach ($channels as $channel) {
-                            if (is_array($channel) && is_string($channel['botToken'] ?? null) && $channel['botToken'] !== '') {
-                                $candidate = $channel['botToken'];
-                                break;
-                            }
-                        }
-                    }
-                    if (is_string($candidate) && $candidate !== '') $secret = $candidate;
-                }
-            }
-        }
-        if ($secret === '') {
+        if (!is_string($raw) || trim($raw) === '') {
             throw new DomainException('Channel encryption key is unavailable.');
         }
-        $cached = hash_hkdf('sha256', $secret, 32, 'yasb.checkout.channel-secrets.v1');
-        return $cached;
+        $raw = trim($raw);
+        if (preg_match('/\A[0-9a-f]{64}\z/iD', $raw)) {
+            $decoded = hex2bin($raw);
+            if (is_string($decoded) && strlen($decoded) === 32) return $decoded;
+        }
+        $decoded = base64_decode($raw, true);
+        if (!is_string($decoded) || strlen($decoded) !== 32) {
+            throw new DomainException('Channel encryption key is invalid.');
+        }
+        return $decoded;
     }
 }

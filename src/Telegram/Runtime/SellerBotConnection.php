@@ -74,6 +74,7 @@ final class SellerBotConnection
     private static function connectLocked(PDO $db, string $owner, array $data, ?callable $telegram = null): array
     {
         self::assertOwner($db, $owner);
+        \Faoxima\Orders\Checkout\ChannelSecrets::assertConfigured();
         if (array_diff(array_keys($data), ['operation', 'title', 'logo', 'token'])
             || !isset($data['title'], $data['logo'], $data['token'])
             || !is_string($data['title']) || !is_string($data['logo']) || !is_string($data['token'])) {
@@ -245,6 +246,7 @@ final class SellerBotConnection
     private static function rotateLocked(PDO $db, string $owner, array $data, ?callable $telegram = null): array
     {
         self::assertOwner($db, $owner);
+        \Faoxima\Orders\Checkout\ChannelSecrets::assertConfigured();
         if (array_diff(array_keys($data), ['operation', 'token']) || !is_string($data['token'] ?? null)) {
             throw new DomainException('A fresh bot token is required.');
         }

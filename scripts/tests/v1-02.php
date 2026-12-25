@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Orders\Checkout\ChannelSecrets;
 use Faoxima\Orders\Checkout\CheckoutChannelStore;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Orders\Checkout\CheckoutDrafts;
@@ -104,6 +105,8 @@ $tokenB = '124:' . str_repeat('b', 32);
 $tokenC = '124:' . str_repeat('c', 32);
 $tokenBlue = '125:' . str_repeat('d', 32);
 $invalidToken = '999:' . str_repeat('z', 32);
+$tokenKeyTest = '126:' . str_repeat('h', 32);
+$channelEncryptionKey = bin2hex(random_bytes(32));
 $envForappKey = bin2hex(random_bytes(32));
 $baseConfig = json_encode([
     'primary' => [
@@ -133,6 +136,7 @@ $tokens = [
     $tokenC => ['id' => 124, 'username' => 'FixtureAgentBot'],
     $tokenBlue => ['id' => 125, 'username' => 'BlueAgentBot'],
     $invalidToken => ['id' => 999, 'username' => 'InvalidBot', 'valid' => false],
+    $tokenKeyTest => ['id' => 126, 'username' => 'KeyTestBot'],
 ];
 $env = array_replace(getenv(), [
     'FAOXIMA_TEST_DSN' => getenv('FAOXIMA_TEST_DSN'),
@@ -146,6 +150,7 @@ $env = array_replace(getenv(), [
     'FAOXIMA_SELLER_MINIAPP_URL' => 'https://store-fixture.invalid/app/seller.php',
     'FAOXIMA_STOREFRONT_WEB_ORIGIN' => 'https://store-fixture.invalid',
     'FAOXIMA_SELLER_BOT_RELAY_ALIAS' => '',
+    'FAOXIMA_CHANNEL_KEY' => $channelEncryptionKey,
     'YASB_V102_TG_STATE' => $telegramState,
     'YASB_V102_TG_TOKENS' => json_encode($tokens, JSON_THROW_ON_ERROR),
     'NO_PROXY' => '127.0.0.1,localhost', 'no_proxy' => '127.0.0.1,localhost',
@@ -415,6 +420,60 @@ try {
     checkV102($fallback['source'] === 'env' && $fallback['account'] === 'env-primary', 'ForUp fallback did not return to ENV.');
     $audit = $db->query('SELECT action FROM checkout_forapp_account_audit ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
     checkV102($audit === ['create', 'rotate', 'revoke'], 'ForUp account audit trail was incomplete.');
+
+    // Channel encryption key is mandatory and exclusive: no fallback to APIKEY/channelKey/primary bot token.
+    $dynamicBefore = (int) $db->query('SELECT COUNT(*) FROM checkout_dynamic_channel')->fetchColumn();
+    $GLOBALS['APIKEY'] = 'external-api-key-must-not-be-used';
+    $GLOBALS['channelKey'] = 'external-channel-key-must-not-be-used';
+    foreach ([null, '', 'short', str_repeat('a', 63), base64_encode(str_repeat('x', 31)), 'not-base64!!!'] as $badKey) {
+        if ($badKey === null) putenv('FAOXIMA_CHANNEL_KEY'); else putenv('FAOXIMA_CHANNEL_KEY=' . $badKey);
+        $rejected(fn () => ChannelSecrets::encrypt('secret'), 'Missing or invalid channel key was accepted.');
+        $rejected(fn () => CheckoutChannelStore::save($db, 'shop-key-missing', [
+            'sellerId' => 420099, 'registrationOwner' => 420002,
+            'botToken' => '127:' . str_repeat('g', 32), 'identityApp' => 'KeyTestBot', 'agentSetup' => true,
+            'brand' => ['name' => 'کلید', 'mark' => 'ک', 'accent' => '#155e75'], 'offers' => [],
+        ]), 'Dynamic channel saved without a valid channel key.');
+        $rejected(fn () => SellerBotConnection::connect($db, '420002', ['operation' => 'connect',
+            'title' => 'فروشگاه بی‌کلید', 'logo' => $logo, 'token' => $tokenKeyTest]),
+            'Seller bot connect proceeded without a valid channel key.');
+        checkV102((int) $db->query('SELECT COUNT(*) FROM checkout_dynamic_channel')->fetchColumn() === $dynamicBefore
+            && (int) $db->query("SELECT COUNT(*) FROM checkout_dynamic_channel WHERE channel='shop-key-missing' OR owner_id=420002")->fetchColumn() === 0,
+            'Missing channel key wrote dynamic channel data.');
+    }
+    $state = json_decode((string) file_get_contents($telegramState), true);
+    checkV102(!in_array($tokenKeyTest, array_column($state['calls'] ?? [], 'token'), true),
+        'Missing channel key reached a Telegram bot call.');
+    putenv('FAOXIMA_CHANNEL_KEY=' . $channelEncryptionKey);
+
+    // A stable channel key keeps dynamic channels decryptable when other secrets rotate.
+    $stableConfig = [
+        'sellerId' => 420098, 'registrationOwner' => 420002, 'botToken' => '127:' . str_repeat('g', 32),
+        'webhookSecret' => bin2hex(random_bytes(32)), 'identityApp' => 'StableKeyBot', 'agentSetup' => true,
+        'brand' => ['name' => 'فروشگاه پایدار', 'mark' => 'پ', 'accent' => '#155e75'],
+        'offers' => ['standard' => ['target' => 'standard', 'label' => 'اشتراک', 'finalPrice' => 89000, 'wholesalePrice' => 54000]],
+    ];
+    CheckoutChannelStore::save($db, 'shop-key-stable', $stableConfig);
+    $rotatedBase = json_decode($baseConfig, true, 8, JSON_THROW_ON_ERROR);
+    $rotatedBase['primary']['botToken'] = '123:' . str_repeat('9', 32);
+    $GLOBALS['APIKEY'] = 'rotated-api-key';
+    $GLOBALS['channelKey'] = 'rotated-channel-key';
+    $withKey = json_decode(CheckoutChannelStore::config($db, json_encode($rotatedBase, JSON_THROW_ON_ERROR)), true, 12, JSON_THROW_ON_ERROR);
+    checkV102(($withKey['shop-key-stable']['botToken'] ?? '') === $stableConfig['botToken']
+        && ($withKey['shop-420001']['botToken'] ?? '') === $tokenC
+        && ($withKey['primary']['botToken'] ?? '') === $rotatedBase['primary']['botToken'],
+        'Changing APIKEY or primary bot token removed or corrupted encrypted dynamic channels.');
+    $rawStable = (string) $db->query("SELECT payload FROM checkout_dynamic_channel WHERE channel='shop-key-stable'")->fetchColumn();
+    checkV102(!str_contains($rawStable, $stableConfig['botToken'])
+        && str_contains(ChannelSecrets::decrypt($rawStable), $stableConfig['botToken']),
+        'Dynamic channel did not stay encrypted with the stable key.');
+
+    // Existing ENV path stays usable when the dynamic channel key is absent.
+    putenv('FAOXIMA_CHANNEL_KEY');
+    $fallback = CheckoutChannels::parse(CheckoutChannelStore::config($db, json_encode($rotatedBase, JSON_THROW_ON_ERROR)));
+    checkV102(($fallback['primary']['botToken'] ?? '') === $rotatedBase['primary']['botToken']
+        && !isset($fallback['shop-key-stable']) && !isset($fallback['shop-420001']),
+        'ENV storefront did not stay healthy without a dynamic channel key.');
+    putenv('FAOXIMA_CHANNEL_KEY=' . $channelEncryptionKey);
     $draftC = CheckoutOffers::quote($db,
         CheckoutChannels::parse(CheckoutChannelStore::config($db))['primary'],
         'forapp-buyer-3', 'forapp-purchase-3', 'standard', null, time() - 30);
