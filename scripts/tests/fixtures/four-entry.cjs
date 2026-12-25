@@ -326,11 +326,18 @@ async function run() {
                 if (process.env.YASB_OWNER_MANAGE_SCREEN) {
                     await ownerPage.screenshot({path: process.env.YASB_OWNER_MANAGE_SCREEN, fullPage: true});
                 }
+                const ownerViewLoaded = workspaceResponse('owner/ownerView');
                 await slot('n8').click();
-                const preview = ownerPage.locator('dialog[open][data-screen="dealer/home"]');
-                await expect(preview).toBeVisible();
-                await expect(preview.locator('button:enabled')).toHaveCount(1);
-                await preview.locator('[data-intent=close]').click();
+                const ownerViewResponse = await ownerViewLoaded;
+                expect(ownerViewResponse.status()).toBe(200);
+                const ownerViewModel = (await ownerViewResponse.json()).obj;
+                expect(ownerViewModel.route).toBe('owner/ownerView');
+                expect(ownerViewModel.ownerView.brand.name).toBe('فروشگاه آزمایشی');
+                expect(ownerViewModel.ownerView.catalog.length).toBeGreaterThan(0);
+                await expect(ownerPage.locator('dialog[open][data-screen="dealer/home"]')).toHaveCount(0);
+                await expect(ownerPage.locator('#workspace3 .screen-body')).toBeVisible();
+                await back.click();
+                await expect(dashboard).toHaveText(model.values.t1);
                 ownerPage.off('request', record);
                 expect(reads).toEqual([]);
                 if (managedAccountBrand.workspace.includes('owner/creditHub')) {

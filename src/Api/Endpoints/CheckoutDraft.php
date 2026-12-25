@@ -530,23 +530,28 @@ final class CheckoutDraft
                         }
                         $result['handoff'] = $gatewayChannel === null;
                     }
-                    if ($telegramOwner) {
+                    $ownerIdentity = $webCustomer === null
+                        && (string) ($channel['registrationOwner'] ?? $channel['cardOwner'] ?? '') === $customerId;
+                    if ($ownerIdentity) {
                         if ($_GET['view'] === 'brand') {
                             $result['ownerPurchase'] = true;
-                            try {
-                                TransferDestination::bank($connect(), $name, $channel, (int) $ownerActor, ['phase' => 'read']);
-                                $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [], ['owner/bank'])));
-                            } catch (DomainException) {
-                                // Initial registration and suspended shops cannot rotate a destination.
-                            }
-                            if (CheckoutChannels::directSupport($channel) && ($gatewayChannel === null || $gatewayPlans)) {
-                                $result['managePlans'] = true;
+                            if ($bankOwner) {
+                                try {
+                                    TransferDestination::bank($connect(), $name, $channel, (int) $ownerActor, ['phase' => 'read']);
+                                    $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [], ['owner/bank'])));
+                                } catch (DomainException) {
+                                    // Initial registration and suspended shops cannot rotate a destination.
+                                }
                             }
                         } else {
                             foreach ($result as $index => $plan) {
                                 if (isset($channel['offers'][$plan['offer']]['wholesalePrice'])) $result[$index]['ownerPurchase'] = true;
                             }
                         }
+                    }
+                    if ($_GET['view'] === 'brand' && ($ownerIdentity || $telegramOwner)
+                        && CheckoutChannels::directSupport($channel) && ($gatewayChannel === null || $gatewayPlans)) {
+                        $result['managePlans'] = true;
                     }
                     if ($_GET['view'] === 'brand' && ($webOwner || $telegramOwner)) {
                         $policy = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,

@@ -29,7 +29,9 @@ async function checkout(request, url, sellerSupport, sellerCards, sellerPlans) {
         if (sellerCards && fields.length === 1 && selector.workspace === '1') {
             const body = await readJson(request, 2048);
             const routes = ['owner/bank','owner/localPolicy','owner/creditHub','owner/manage','owner/settings',
-                'owner/inbox','owner/receipt','owner/receiptDesk'];
+                'owner/ownerView','owner/orders','owner/setup','owner/agencyFund','owner/fundStatus',
+                'owner/report','owner/expense','owner/people','owner/customer','owner/caseSubs','owner/caseMoney',
+                'owner/broadcast','owner/inbox','owner/receipt','owner/receiptDesk'];
             if (sellerPlans) routes.push('owner/products','owner/editor');
             if (!routes.includes(body.route)) return null;
             return { method: 'POST', selector, proof, body };

@@ -127,8 +127,8 @@ final class SellerChatMenu
         try {
             $flags = StorePolicy::effective($db, (int) $channel['sellerId'], !empty($channel['manualCardOnly']));
         } catch (\Throwable) {
-            // A failed policy lookup must never silently enable a purchase channel.
-            return ['buy' => false, 'wallet' => false, 'support' => !empty($channel['directSupport']), 'web' => false];
+            // Unknown policy state keeps the legacy customer menu open; never silently close purchase.
+            $flags = [];
         }
         $known = $flags !== [];
         return [

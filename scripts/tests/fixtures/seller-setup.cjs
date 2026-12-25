@@ -25,6 +25,10 @@ async function run() {
         expect((await saved).status()).toBe(200);
         await expect(supportForm.locator('[data-support-status]')).toContainText('@SecondDesk');
         await page.reload();
+        await page.waitForSelector('#workspace3 [data-slot=n26], #workspace3 [data-setup-back]', {timeout:8000});
+        if (!(await page.locator('#workspace3 [data-slot=n26]').count())) {
+            await page.locator('#workspace3 [data-setup-back]').click();
+        }
         await page.locator('#workspace3 [data-slot=n26]').click();
         const bank = page.locator('#workspace3');
         await expect(bank).toContainText('سفارش‌های قبلی');

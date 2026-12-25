@@ -30,7 +30,10 @@ async function run() {
         await rules.locator('[data-confirm]').click({timeout:5000});
         await expect(rules.locator('[data-slot=n141].pill.gold:visible')).toHaveText('بسته');
         await page.reload();
-        await page.locator('[data-go="rules"]').click({timeout:8000});
+        await page.waitForSelector('#workspace3 [name=set3_card], [data-go="rules"]', {timeout:8000});
+        if (!(await page.locator('#workspace3 [name=set3_card]').count())) {
+            await page.locator('[data-go="rules"]').click({timeout:8000});
+        }
         await expect(mode).toHaveValue('off');
         if (process.env.YASB_RULE_SAVED) await rules.screenshot({path:process.env.YASB_RULE_SAVED});
     } finally { await browser.close(); }

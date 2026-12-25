@@ -59,8 +59,16 @@ if (pendingUpdate) {
     assert.equal(obj.values.t20, '۰');
     assert.equal(obj.values.t22, '۰');
     assert.equal(obj.actions.n27.route, 'owner/inbox');
-    assert.equal(obj.actions.n8.model.values.t1, 'فروشگاه آزمایشی');
-    assert.deepEqual(Object.keys(obj.actions.n8.model.values).sort(), ['t1', 't2']);
+    assert.equal(obj.actions.n8.kind, 'open');
+    assert.equal(obj.actions.n8.route, 'owner/ownerView');
+    const ownerView = await workspace(ownerProof, 'owner/ownerView');
+    assert.equal(ownerView.status, 200);
+    const ownerViewModel = (await ownerView.json()).obj;
+    assert.equal(ownerViewModel.route, 'owner/ownerView');
+    assert.equal(ownerViewModel.ownerView.brand.name, 'فروشگاه آزمایشی');
+    assert.ok(Array.isArray(ownerViewModel.ownerView.catalog) && ownerViewModel.ownerView.catalog.length > 0);
+    assert.equal(ownerViewModel.actions.n13.route, 'owner/manage');
+    assert.equal(ownerViewModel.actions.n15.route, 'owner/products');
     const settings = await workspace(ownerProof, 'owner/settings');
     assert.equal(settings.status, 200);
     const cardAction = (await settings.json()).obj.actions.n26;

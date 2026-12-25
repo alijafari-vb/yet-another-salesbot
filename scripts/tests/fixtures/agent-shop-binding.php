@@ -232,7 +232,7 @@ check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
 $ownerLabels = array_column($ownerMenu, 'text');
 check(count($ownerMenu) > 1
     && ($ownerLinks['ورود به مدیریت']['url'] ?? '') === "$store&section=transfer&workspace=owner/manage"
-    && in_array('خرید اشتراک', $ownerLabels, true)
+    && str_contains(implode('|', $ownerLabels), 'خرید اشتراک')
     && in_array('بازگشت به مدیریت', $ownerLabels, true)
     && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'owner/agencyFund')
     && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'plans:'),

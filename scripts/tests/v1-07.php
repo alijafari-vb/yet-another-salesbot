@@ -116,11 +116,15 @@ try {
     $ownerJson = json_encode(end($ownerSends)['fields']['reply_markup'] ?? [], JSON_UNESCAPED_UNICODE);
     $ownerFlat = array_merge(...(end($ownerSends)['fields']['reply_markup']['inline_keyboard'] ?? []));
     $ownerUrls = array_column(array_filter($ownerFlat, static fn ($b) => isset($b['web_app']['url'])), 'web_app', 'text');
+    $ownerCallbacks = array_column(array_filter($ownerFlat, static fn ($b) => isset($b['callback_data'])), 'callback_data');
     checkV107(!str_contains($ownerJson, 'legacy=1') && !str_contains($ownerJson, 'دریافت ادمین')
         && !str_contains($ownerJson, 'ownerBot/') && !str_contains($ownerJson, 'plans:list')
-        && !str_contains($ownerJson, 'v3:')
-        && ($ownerUrls['ورود به مدیریت']['url'] ?? '') === 'https://store-fixture.invalid/app/seller.php?channel=shop&section=transfer&workspace=owner/manage',
-        'Owner menu was not limited to the web management link: ' . $ownerJson);
+        && str_contains($ownerJson, 'v3:')
+        && ($ownerUrls['ورود به مدیریت']['url'] ?? '') === 'https://store-fixture.invalid/app/seller.php?channel=shop&section=transfer&workspace=owner/manage'
+        && in_array('ys:c:0', $ownerCallbacks, true) && in_array('ys:v:0', $ownerCallbacks, true)
+        && in_array('ys:s:0', $ownerCallbacks, true) && in_array('seller:owner', $ownerCallbacks, true)
+        && !str_contains($ownerJson, 'section=campaigns'),
+        'Owner menu lost management or customer actions: ' . $ownerJson);
 
     // Owner settings commands and plan callbacks never mutate state in the seller bot; they point to the web app.
     $latestSend = static function () use ($tgCalls): array {

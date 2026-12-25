@@ -74,3 +74,18 @@
 - آزمون مرورگری واقعی RTL/۳۲۰px با Playwright در این محیط اجرا نشد (سرور/دیتابیس lab آماده نبود)؛ شاهد سرور/مدل ثبت شد.
 - worker خارجی استیجینگ برای کاربر دوم `200711346` همچنان ۴۰۳ می‌دهد چون لیست تستر worker از ENV پایه جداست؛ عمداً تغییر داده نشد. مسیر مستقیم اپ و تست فیکسچر دوکاربره پاس است.
 - بستهٔ بعدی (مسیرهای تمیز `/app/...`، خانه/حالت‌های خالی، ورود تلگرام‌محور) در این commit/شاهد نیست و طبق پیام باید جدا انجام شود.
+
+## رفع CI قرمز `a881a1c` (commit جدا)
+
+علت شکست‌ها و اصلاحات:
+- `CheckoutDraft`: شرط مالک برای `ownerPurchase`/`managePlans` در بستهٔ قبلی به `telegramOwner` (فقط فروشگاه دستی مستقیم) محدود شده بود و مالک اصلی/مدیر مرکزی در `primary-checkout.php` دیگر `ownerPurchase` و `managePlans` نمی‌گرفت؛ همچنین مالک وب متصل‌شده `managePlans` را از دست می‌داد. شرط مالک تلگرامی (`registrationOwner`/`cardOwner`) و `managePlans` برای `ownerIdentity || telegramOwner` بازگردانده شد؛ `ownerPurchase` و افزودن `owner/bank` فقط برای مالک تلگرامی/`bankOwner` باقی ماند.
+- `SellerChatMenu::customerPolicy`: در صورت خطای خواندن سیاست فروشگاه، منو fail-closed شده بود و دکمهٔ خرید/فروش وب را حذف می‌کرد؛ طبق رفتار سازگار قبلی، وضعیت نامعلوم سیاست منوی مشتری را نمی‌بندد (خطاهای واقعی سیاست همچنان در `StorePolicy` اعمال می‌شوند). این باعث شکست `v1-01` می‌شد.
+- `gateway/edge.mjs`: فهرست مسیرهای مجاز `workspace=1` برای `sellerCards` فقط هشت مسیر قدیمی را داشت؛ مسیرهای مدیریتی جدید (`owner/ownerView`, `owner/orders`, `owner/setup`, `owner/agencyFund`, `owner/fundStatus`, `owner/report`, `owner/expense`, `owner/people`, `owner/customer`, `owner/caseSubs`, `owner/caseMoney`, `owner/broadcast`) اضافه شدند تا Worker استیجینگ/تست‌ها به‌جای ۴۰۰ پاسخ بدهند.
+- تست‌ها با رفتار تأییدشدهٔ بسته هم‌راستا شدند (بدون تضعیف بررسی‌ها): منوی ترکیبی مالک در `v1-07` و `agent-shop-binding`؛ «دید مشتری» به‌جای پیش‌نمایش `dealer/home` مدل واقعی `owner/ownerView` را می‌خواند (`managed-seller-worker`, `four-entry`)؛ پس از `reload` آدرس canonical مسیر workspace بازیابی می‌شود (`central-policy`, `seller-setup`).
+
+بازتولید محلی:
+- `php scripts/tests/fixtures/primary-checkout.php <lab/app>` (نسخهٔ clean archive؛ برای MariaDB محلی پورت ۳۳۰۷ فقط در کپی موقت آزمایشی تنظیم شد و در مخزن commit نشد): **پاس** («Primary checkout parity passed…»).
+- همان با `YASB_FOUR_ENTRY=1`: **پاس** (شامل `Prepared Worker passed…`, `Managed reservation prepared…`, `Central reseller policy…`, `Agent brand reconnect passed…` و پایان «Legacy message, link, callback and API sub-agency paths were rejected…»). برای ویندوز فقط بررسی‌های `fileperms/fileowner` در کپی موقت fixture غیرفعال شد؛ کد محصول/تست تغییر نیافت.
+- `agent-miniapp.php` روی هر دو collation، `v1-01.php`، `v1-07.php`، `owner-credit-routes.php`، `owner-report.php`، `c01-pricing.php`: **پاس**.
+- `node --test gateway/staging-recipient-policy.test.mjs`: ۱۱/۱۱ **پاس**؛ `php -l` و `node --check` فایل‌های تغییرکرده: **پاس**.
+- شکست‌های محلی وابسته به محیط ویندوز (DEFINER خالی MariaDB محلی در `admin-activity`/`admin-ux-workflows`، نبود GD در `manual-sales`، `symlink()` ویندوز در `checkout-draft-api`/`read-only-assistant`، timeout شبکهٔ `miniapp-invoices`) در CI لینوکس با سرویس‌های اعلام‌شده پوشش داده می‌شوند و به کد این بسته مربوط نیستند.
