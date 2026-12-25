@@ -152,3 +152,7 @@ M01.5 readiness: exact integer toman, cursor, journal replay, legacy parity, blo
 ## سازگاری MariaDB 11.4 / MySQL 8 برای `charge_order`
 
 CI روی MariaDB 11.4 در ساخت جدول `admin_manual_ledger` خطای `1901` داد: `IF(kind='charge', order_id, NULL)` در `GENERATED ALWAYS AS` مجاز نیست. ستون `charge_order` به ستون سادهٔ nullable تغییر کرد و `ManualLedger::append` مقدار آن را فقط برای ردیف `kind='charge'` برابر `order_id` و برای بقیه `NULL` می‌گذارد؛ `UNIQUE KEY uniq_aml_charge (charge_order)` همان تضمین «حداکثر یک charge برای هر سفارش» را روی MariaDB 10.4/11.4 و MySQL 8 حفظ می‌کند و تریگرهای append-only هم دست‌نخورده‌اند.
+
+## تشخیص آمادگی با کاربر محدود اپ
+
+`ManualLedgerSchema::ready()` برای شمارش تریگرها به `information_schema.TRIGGERS` نگاه می‌کرد؛ کاربر محدود `lab` (بدون مجوز TRIGGER روی جداول جدید) صفر تریگر می‌بیند و `ledger-status`/`active()` نادرست false می‌شد. اکنون `install()` پس از ساخت تریگرها نشانگر `schema=1` را در `admin_manual_ledger_meta` می‌نویسد و `ready()` در صورت دیده‌نشدن تریگرها (به‌خاطر محدودیت مجوز) به همان نشانگر تکیه می‌کند. این تغییر بدون نیاز به گسترش دسترسی‌های DB، مسیرهای وب/ربات را برای کاربر محدود فعال می‌کند.

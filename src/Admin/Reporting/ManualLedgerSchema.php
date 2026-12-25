@@ -30,7 +30,13 @@ final class ManualLedgerSchema
             $triggers = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.TRIGGERS
                 WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE IN ('" . self::LEDGER . "','" . self::ALLOCATION . "')
                 AND EVENT_MANIPULATION IN ('UPDATE','DELETE')")->fetchColumn();
-            return $triggers >= 4;
+            if ($triggers >= 4) {
+                return true;
+            }
+            // Restricted application users cannot see triggers in information_schema
+            // without TRIGGER privilege; fall back to the marker written by install().
+            $marker = $pdo->query("SELECT meta_value FROM admin_manual_ledger_meta WHERE meta_key='schema'")->fetchColumn();
+            return $marker === '1';
         } catch (\Throwable $error) {
             return false;
         }
@@ -89,6 +95,8 @@ final class ManualLedgerSchema
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
         self::installTriggers($pdo);
+        $pdo->prepare("INSERT INTO admin_manual_ledger_meta (meta_key, meta_value) VALUES ('schema', '1')
+            ON DUPLICATE KEY UPDATE meta_value=VALUES(meta_value)")->execute();
 
         if (!Db::rxTableColumnPresent($pdo, 'admin_manual_subscription', 'person_id')) {
             $pdo->exec("ALTER TABLE admin_manual_subscription
