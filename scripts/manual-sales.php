@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualLedgerSchema;
 use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Reporting\ManualReceiptReadiness;
@@ -64,6 +65,9 @@ try {
         exit($report['blocked_total'] === 0 ? 0 : 3);
     }
     if ($command === 'receipts-install') {
+        if (ManualLedger::active($pdo)) {
+            throw new RuntimeException('receipts_legacy_disabled_after_ledger');
+        }
         ManualSaleReceipts::install($pdo);
         echo "MANUAL RECEIPT SCHEMA READY\n";
         exit(0);
@@ -76,6 +80,9 @@ try {
         exit(0);
     }
     if ($command === 'receipts-enable') {
+        if (ManualLedger::active($pdo)) {
+            throw new RuntimeException('receipts_legacy_disabled_after_ledger');
+        }
         ManualSaleReceipts::enable($pdo, $argv[2] ?? '');
         echo "MANUAL RECEIPTS ENABLED FOR ORDER\n";
         exit(0);

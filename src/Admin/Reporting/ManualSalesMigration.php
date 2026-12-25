@@ -25,35 +25,44 @@ final class ManualSalesMigration
         if (!ManualLedgerSchema::ready($pdo)) {
             throw new RuntimeException('ابتدا جدول‌های دفتر کل فروش دستی را نصب کنید.');
         }
+        if ($pdo->inTransaction()) {
+            throw new RuntimeException('مهاجرت را خارج از تراکنش باز اجرا کنید تا توقف نوشتن قابل تضمین باشد.');
+        }
+        $hasControl = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='admin_manual_receipt_control'")->fetchColumn() > 0;
+        $wasOpen = !$hasControl || ManualReceiptControl::generation($pdo) !== null;
+        if (!$hasControl) {
+            ManualReceiptControl::install($pdo);
+        }
+        ManualReceiptControl::setAccepting($pdo, false);
         $backup = null;
-        if (!$dryRun) {
-            $backup = self::backup($pdo, $backupPath);
-        }
-        $own = !$pdo->inTransaction();
-        if ($own) {
-            $pdo->beginTransaction();
-        }
         try {
-            $report = self::migrateInTransaction($pdo, $dryRun);
-            $report['backup'] = $backup;
-            if (!$report['ok'] || $dryRun) {
-                if ($own) {
+            if (!$dryRun) {
+                $backup = self::backup($pdo, $backupPath);
+            }
+            $pdo->beginTransaction();
+            try {
+                $report = self::migrateInTransaction($pdo, $dryRun);
+                $report['backup'] = $backup;
+                if (!$report['ok'] || $dryRun) {
+                    $pdo->rollBack();
+                    $report['committed'] = false;
+                    return $report;
+                }
+                ManualLedger::markMigrated($pdo, true);
+                $pdo->commit();
+                $report['committed'] = true;
+                return $report;
+            } catch (\Throwable $error) {
+                if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                $report['committed'] = false;
-                return $report;
+                throw $error;
             }
-            ManualLedger::markMigrated($pdo, true);
-            if ($own) {
-                $pdo->commit();
+        } finally {
+            if ($wasOpen) {
+                ManualReceiptControl::setAccepting($pdo, true);
             }
-            $report['committed'] = true;
-            return $report;
-        } catch (\Throwable $error) {
-            if ($own && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $error;
         }
     }
 
@@ -346,16 +355,35 @@ final class ManualSalesMigration
         $tables = ['admin_manual_sale', 'admin_manual_subscription', 'admin_manual_sale_payment',
             'admin_manual_sale_price', 'admin_manual_person', 'admin_manual_subscription_person',
             'admin_manual_order_debtor', 'admin_manual_person_event'];
-        $snapshot = ['created_at' => date('c'), 'tables' => []];
+        $snapshot = ['created_at' => date('c'), 'redacted_columns' => ['admin_manual_subscription.link'], 'tables' => []];
         foreach ($tables as $table) {
             if (!self::tableExists($pdo, $table)) {
                 continue;
             }
-            $snapshot['tables'][$table] = $pdo->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC);
+            $rows = $pdo->query("SELECT * FROM `$table`")->fetchAll(PDO::FETCH_ASSOC);
+            if ($table === 'admin_manual_subscription') {
+                foreach ($rows as &$row) {
+                    if (array_key_exists('link', $row)) {
+                        $row['link'] = null;
+                    }
+                }
+                unset($row);
+            }
+            $snapshot['tables'][$table] = $rows;
         }
-        $written = file_put_contents($path, json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), LOCK_EX);
+        $oldUmask = umask(0077);
+        try {
+            $written = file_put_contents($path, json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), LOCK_EX);
+        } finally {
+            umask($oldUmask);
+        }
         if ($written === false) {
             throw new RuntimeException('نوشتن پشتیبان ممکن نشد.');
+        }
+        if (DIRECTORY_SEPARATOR !== '\\') {
+            if (!@chmod($path, 0600) || ((fileperms($path) & 0777) !== 0600)) {
+                throw new RuntimeException('محدودسازی دسترسی فایل پشتیبان ممکن نشد.');
+            }
         }
         return $path;
     }

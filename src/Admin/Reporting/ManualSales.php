@@ -340,6 +340,7 @@ final class ManualSales
     {
         $reason = self::reason($reason, !$paid);
         return Store::tx($pdo, static function () use ($pdo, $id, $admin, $revision, $paid, $reason): array {
+            self::assertLegacyFinancialOpen($pdo);
             $row = self::editable($pdo, $id, $revision);
             if ((int) $row['amount'] === 0 || $paid === ($row['paid_at'] !== null)) {
                 return $row;
@@ -357,6 +358,7 @@ final class ManualSales
             throw new InvalidArgumentException('مبلغ جدید معتبر نیست.');
         }
         return Store::tx($pdo, static function () use ($pdo, $id, $admin, $revision, $amount, $reason): array {
+            self::assertLegacyFinancialOpen($pdo);
             $row = self::editable($pdo, $id, $revision);
             $old = (int) $row['amount'];
             if ($amount === $old) {
@@ -401,6 +403,7 @@ final class ManualSales
     public static function deleteOrder(PDO $pdo, string $id, int $revision): void
     {
         Store::tx($pdo, static function () use ($pdo, $id, $revision): void {
+            self::assertLegacyFinancialOpen($pdo);
             $order = self::find($pdo, $id, true);
             if ($order === null || (int) $order['payment_revision'] !== $revision) {
                 throw new InvalidArgumentException('سفارش تغییر کرده است. جزئیات را دوباره باز کنید.');
@@ -431,21 +434,35 @@ final class ManualSales
         }
     }
 
-    public static function removeSubscription(PDO $pdo, string $id, ?string $legacyInvoice, string $actor = 'system', string $reason = 'حذف اشتراک'): void
+    public static function removeSubscription(PDO $pdo, string $id, ?string $legacyInvoice, string $actor = 'system',
+        string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
-        Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice, $actor, $reason): void {
+        $prelocked = [];
+        if (ManualLedger::active($pdo)) {
+            $people = $pdo->prepare("SELECT DISTINCT person_id FROM admin_manual_sale
+                WHERE subscription_id=? AND state<>'deleted' AND person_id IS NOT NULL AND person_id<>''");
+            $people->execute([$id]);
+            $prelocked = $people->fetchAll(PDO::FETCH_COLUMN);
+        }
+        Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice, $actor, $reason, $allowCreditor, $prelocked): void {
+            if ($prelocked !== []) {
+                ManualLedger::lockPeople($pdo, $prelocked);
+            }
+            ManualLedger::assertWritingAllowed($pdo);
             self::ensureRemovable($pdo, $id);
             if ($legacyInvoice !== null) {
                 $pdo->prepare("UPDATE invoice SET Status='removebyadmin' WHERE id_invoice=? AND bottype=?")
                     ->execute([$legacyInvoice, self::INVOICE_TYPE]);
             }
-            self::retireOrders($pdo, 'subscription_id', $id, $actor, $reason);
+            self::retireOrders($pdo, 'subscription_id', $id, $actor, $reason, $allowCreditor);
             $pdo->prepare('DELETE FROM admin_manual_subscription WHERE id=?')->execute([$id]);
         });
     }
 
-    private static function retireOrders(PDO $pdo, string $column, string $id, string $actor = 'system', string $reason = 'حذف اشتراک'): void
+    private static function retireOrders(PDO $pdo, string $column, string $id, string $actor = 'system',
+        string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
+        ManualLedger::assertWritingAllowed($pdo);
         if (ManualLedger::active($pdo)) {
             $select = $pdo->prepare("SELECT * FROM admin_manual_sale WHERE $column=? AND state<>'deleted'");
             $select->execute([$id]);
@@ -466,7 +483,7 @@ final class ManualSales
                 ManualLedger::lockPeople($pdo, $personIds);
                 foreach ($orders as $order) {
                     if ($order['person_id'] !== null) {
-                        ManualLedger::reverseOrderForDeleteInTx($pdo, (string) $order['id'], $actor, $reason);
+                        ManualLedger::reverseOrderForDeleteInTx($pdo, (string) $order['id'], $actor, $reason, $allowCreditor);
                     }
                 }
             }
@@ -480,6 +497,7 @@ final class ManualSales
     public static function writePayment(PDO $pdo, string $id, string $admin, int $revision, int $amount, int $now, bool $paid, string $reason,
         ?int $receivedAmount = null, ?bool $fullyPaid = null): void
     {
+        self::assertLegacyFinancialOpen($pdo);
         $pdo->prepare('INSERT INTO admin_manual_sale_payment (sale_id, revision, actor_id, occurred_at, action, amount, reason)
             VALUES (?,?,?,?,?,?,?)')->execute([$id, $revision, $admin, $now, $paid ? 'received' : 'reversed', $paid ? $amount : -$amount, $reason]);
         $paidAt = ($fullyPaid ?? $paid) ? $now : null;
@@ -488,6 +506,14 @@ final class ManualSales
         } else {
             $pdo->prepare('UPDATE admin_manual_sale SET paid_at=?, payment_revision=?, received_amount=? WHERE id=?')
                 ->execute([$paidAt, $revision, $receivedAmount, $id]);
+        }
+    }
+
+    private static function assertLegacyFinancialOpen(PDO $pdo): void
+    {
+        ManualLedger::assertWritingAllowed($pdo);
+        if (ManualLedger::active($pdo)) {
+            throw new InvalidArgumentException('پس از مهاجرت به دفتر کل، اصلاح مالی از صفحه‌ها و سرویس دفتر کل انجام می‌شود.');
         }
     }
 

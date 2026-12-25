@@ -60,7 +60,7 @@ final class ManualLedger
         } catch (\Throwable $error) {
             $exists = 0;
         }
-        if ((int) $exists > 0 && ManualReceiptControl::generation($pdo) === null) {
+        if ((int) $exists > 0 && ManualReceiptControl::generation($pdo, $pdo->inTransaction()) === null) {
             throw new InvalidArgumentException('ثبت مالی موقتاً متوقف است. مانده و سوابق همچنان قابل مشاهده‌اند.');
         }
     }
@@ -116,10 +116,11 @@ final class ManualLedger
     public static function txLockPersons(PDO $pdo, array $personIds, callable $callback, bool $checkControl = true)
     {
         $run = static function () use ($pdo, $personIds, $callback, $checkControl) {
+            // Lock the person rows first so the first consistent read starts after any wait.
+            self::lockPeople($pdo, $personIds);
             if ($checkControl) {
                 self::assertWritingAllowed($pdo);
             }
-            self::lockPeople($pdo, $personIds);
             return $callback($pdo);
         };
         return $pdo->inTransaction() ? $run() : Store::tx($pdo, $run);
@@ -133,6 +134,11 @@ final class ManualLedger
         $statement = $pdo->prepare('SELECT COALESCE(SUM(amount),0) FROM admin_manual_ledger WHERE person_id=?');
         $statement->execute([$personId]);
         return (int) $statement->fetchColumn();
+    }
+
+    public static function personCredit(int $balance): int
+    {
+        return max(0, -$balance);
     }
 
     public static function components(PDO $pdo, string $personId): array
@@ -454,7 +460,8 @@ final class ManualLedger
         return $created;
     }
 
-    public static function reverseOrderForDeleteInTx(PDO $pdo, string $orderId, string $actor, string $reason = ''): array
+    public static function reverseOrderForDeleteInTx(PDO $pdo, string $orderId, string $actor, string $reason = '',
+        bool $allowCreditor = false): array
     {
         if (!$pdo->inTransaction()) {
             throw new RuntimeException('ledger_transaction_required');
@@ -466,13 +473,28 @@ final class ManualLedger
         $rows = $pdo->prepare('SELECT * FROM admin_manual_ledger WHERE order_id=? AND kind IN ' . self::ORDER_KINDS . '
             ORDER BY occurred_at ASC, id ASC');
         $rows->execute([$orderId]);
-        $reversed = [];
+        $pending = [];
+        $pendingNet = 0;
         foreach ($rows->fetchAll(PDO::FETCH_ASSOC) as $row) {
             $check = $pdo->prepare('SELECT 1 FROM admin_manual_ledger WHERE reverses_id=? LIMIT 1');
             $check->execute([$row['id']]);
             if ($check->fetchColumn() !== false) {
                 continue;
             }
+            $pending[] = $row;
+            $pendingNet += (int) $row['amount'];
+        }
+        if ($pending === []) {
+            return [];
+        }
+        $personId = (string) ($pending[0]['person_id'] ?? '');
+        $balance = self::balance($pdo, $personId);
+        $allocated = self::orderAllocated($pdo, $orderId);
+        if (($allocated > 0 || $balance - $pendingNet < 0) && !$allowCreditor) {
+            throw new InvalidArgumentException('حذف این سفارش حساب را بستانکار می‌کند یا پرداخت تخصیص‌یافته دارد. برای تأیید صریح بستانکار دوباره تأیید کنید.');
+        }
+        $reversed = [];
+        foreach ($pending as $row) {
             [$kind, $amount] = match ($row['kind']) {
                 'charge' => ['charge_reversal', -(int) $row['amount']],
                 'manual_increase' => ['manual_decrease', -(int) $row['amount']],
@@ -529,7 +551,8 @@ final class ManualLedger
         });
     }
 
-    public static function adjustOrderPrice(PDO $pdo, string $orderId, int $newAmount, string $reason, string $actor, string $idemKey): array
+    public static function adjustOrderPrice(PDO $pdo, string $orderId, int $newAmount, string $reason, string $actor,
+        string $idemKey, bool $allowCreditor = false): array
     {
         if (!self::validId($orderId) || $newAmount < 0 || $newAmount > ManualSales::MAX_PRICE) {
             throw new InvalidArgumentException('مبلغ جدید سفارش معتبر نیست.');
@@ -542,7 +565,7 @@ final class ManualLedger
         if (!is_string($personId) || $personId === '') {
             throw new InvalidArgumentException('پروندهٔ سفارش مشخص نیست.');
         }
-        return self::txLockPersons($pdo, [$personId], static function (PDO $pdo) use ($orderId, $newAmount, $reason, $actor, $idem, $personId): array {
+        return self::txLockPersons($pdo, [$personId], static function (PDO $pdo) use ($orderId, $newAmount, $reason, $actor, $idem, $personId, $allowCreditor): array {
             $statement = $pdo->prepare('SELECT * FROM admin_manual_sale WHERE id=? FOR UPDATE');
             $statement->execute([$orderId]);
             $order = $statement->fetch(PDO::FETCH_ASSOC);
@@ -561,6 +584,11 @@ final class ManualLedger
                 return ['order' => $order, 'ledger' => null, 'created' => false];
             }
             $diff = $newAmount - $old;
+            $allocated = self::orderAllocated($pdo, $orderId);
+            $newBalance = self::balance($pdo, $personId) + $diff;
+            if ($diff < 0 && ($newAmount < $allocated || $newBalance < 0) && !$allowCreditor) {
+                throw new InvalidArgumentException('کاهش قیمت به زیر پرداخت‌های سفارش یا بستانکار شدن حساب نیاز به تأیید صریح بستانکار دارد.');
+            }
             $kind = $diff > 0 ? 'manual_increase' : 'manual_decrease';
             $appended = self::append($pdo, [
                 'person_id' => $personId, 'kind' => $kind, 'amount' => $diff,
