@@ -14,7 +14,17 @@
 - `2f4ff8b` — `test(manual-sales): cover ledger races, migration pause and creditor flows`
 - `035bc8e` — `fix(manual-sales): lock deletion targets and transfer owners before reads`
 - `4f4b07e` — `test(manual-sales): cover concurrent deletion and subscription lock races`
+- `407d44d` — `fix(manual-sales): resolve subscription owner before locking deletion`
+- `957d94d` — `test(manual-sales): cover placeholder, legacy link and transfer retry paths`
 - این سند در commit مستندات روی همین شاخه ثبت شد (SHA نهایی در گزارش تحویل).
+
+## رفع نکات نهایی کیان
+
+- **مالک/placeholder اشتراک بدون شخص:** `prelockedPeopleForTarget` برای حذف اشتراک همان `ManualPeople::ownerForSubscription` را قبل از تراکنش صدا می‌زند؛ بنابراین placeholder ساخته یا مالک موجود خوانده می‌شود و همان شناسه قبل از اولین خواندن داخل تراکنش قفل می‌شود. دیگر حذف اشتراک بدون شخص با تعارض کاذب رد نمی‌شود.
+- **پیوند قدیمی `admin_manual_subscription_person`:** چون حل مالک از همان `ownerForSubscription` می‌آید، مسیر پیوند قدیمی هم قبل از قفل دیده می‌شود؛ تست اختصاصی با جدول پیوند و reversal کامل اضافه شد.
+- **تست retry انتقال مالک:** worker انتقال با مالک اولیه خوانده‌شده وارد صف قفل می‌شود، مالک در فاصلهٔ خواندن تا قفل به شخص دیگری تغییر می‌کند، تراکنش اول با `transfer_owner_changed` برمی‌گردد و تلاش دوم با مالک تازه موفق می‌شود و `previous_person_id` درست را در meta ثبت می‌کند.
+- **تست‌ها:** هر سه تست جدید (`manual-ledger`, `manual-ledger-migration`, `manual-ledger-web-bot`) روی `utf8mb4_unicode_ci` و `utf8mb4_general_ci` و تست‌های قدیمی `manual-sales`, `manual-sales-dossier`, `manual-sales-assignments`, `manual-sale-receipts`, `manual-receipt-readiness`, `v1-08` سبز شدند. MySQL 8 و CLI end-to-end همچنان طبق توافق باز است.
+
 
 ## رفع بازبینی مجدد کیان
 
