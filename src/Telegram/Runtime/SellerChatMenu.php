@@ -357,7 +357,7 @@ final class SellerChatMenu
 
     private static function managementWeb(PDO $db, array $channel, string $brand, string $link): array
     {
-        $plansOnly = !$channel['allowCardSetup'];
+        $plansOnly = ($channel['allowCardSetup'] ?? true) === false;
         $route = $plansOnly ? 'owner/products' : 'owner/manage';
         $pending = 0;
         if (!$plansOnly) {

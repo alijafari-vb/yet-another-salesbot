@@ -296,6 +296,19 @@ function designShow(view, push = true) {
         $('main > .titlebar')?.remove();
         mountWorkspace();
     }
+    // Keep workspace routes (including owner/settings) canonical across reloads and
+    // both entry paths: management button and account icon -> account.
+    try {
+        const canonical = new URL(location.href);
+        if (page === 'workspace' && workspace3?.route) {
+            canonical.searchParams.set('workspace', workspace3.route);
+            canonical.searchParams.set('section', 'transfer');
+        } else if (canonical.searchParams.has('workspace')) {
+            canonical.searchParams.delete('workspace');
+            if (page === 'account') canonical.searchParams.set('section', 'account');
+        }
+        if (canonical.href !== location.href) history.replaceState(null, '', canonical);
+    } catch (_) { }
     window.scrollTo(0,0);
 }
 
@@ -315,7 +328,7 @@ function designContent() {
         case 'unavailable': return card('<h2>این بخش در طراحی جدید فعال نیست</h2><p class=muted>'+safe(designUnavailableText||'این بخش هنوز در طراحی جدید پیاده نشده است.')+'</p>'+b('بازگشت به حساب','account'));
         case 'authUnavailable': return card('<h2>ورود رمز در این فروشگاه فعال نیست</h2><p class=muted>برای ادامه از اتصال تلگرام استفاده کنید یا از مدیر بخواهید رابط قدیمی را انتخاب کند.</p>');
         case 'connectUnavailable': return card('<h2>اتصال تلگرام از این حساب ممکن نیست</h2><p class=muted>برای اتصال تلگرام باید حساب محلی همین فروشگاه فعال باشد.</p>'+b('بازگشت به حساب','account'));
-        case 'changeUnavailable': return card('<h2>تغییر رمز از این حساب ممکن نیست</h2><p class=muted>تغییر رمز فقط برای حساب محلی همین فروشگاه فعال است.</p>'+b('بازگشت به امنیت','security'));
+        case 'changeUnavailable': return card('<h2>تغییر رمز فقط در حساب وب</h2><p class=muted>در مینی‌اپ تلگرام، حساب با تلگرام شما تأیید می‌شود و رمز جداگانه‌ای ندارد؛ برای تغییر رمز وارد فروشگاه وب شوید.</p>'+b('بازگشت به امنیت','security'));
         case 'services': return subsPage();
         case 'alerts': return details3(picked());
         case 'service': case 'qr': case 'config': return picked() ? details3(picked()) : subsPage();

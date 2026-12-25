@@ -6,6 +6,7 @@ namespace Faoxima\Api\Runtime;
 
 use DomainException;
 use Faoxima\Orders\Checkout\SellerPlans;
+use Faoxima\Telegram\Runtime\SellerBotRegistry;
 use InvalidArgumentException;
 use PDO;
 
@@ -29,7 +30,16 @@ final class SellerPlanWorkspace
         $context = $data['context'] ?? null;
         $phase = $data['phase'] ?? null;
         if ($route === self::PRODUCTS && $phase === 'read' && $context === [] && count($data) === 3) {
-            return self::products(SellerPlans::handle($db,$name,$channel,$actor,['planAction'=>'list'],true), SellerPlans::diagnose($db,$channel));
+            try {
+                $state = SellerPlans::handle($db,$name,$channel,$actor,['planAction'=>'list'],true);
+            } catch (DomainException $error) {
+                // Keep the owner-facing catalog readable when the commercial terms
+                // (agent level, routes or wholesale prices) are not configured.
+                if ($actor !== (string) ($channel['registrationOwner'] ?? '')
+                    || SellerBotRegistry::status($db,$name,$channel) !== 'active') throw $error;
+                $state = ['offers'=>[],'version'=>'','items'=>[],'rates'=>[],'revision'=>0,'plans'=>[]];
+            }
+            return self::products($state, SellerPlans::diagnose($db,$channel));
         }
         if ($route !== self::EDITOR || !is_array($context) || count($context) !== 1 ||
             !is_string($id = $context['id'] ?? null)) throw new InvalidArgumentException();

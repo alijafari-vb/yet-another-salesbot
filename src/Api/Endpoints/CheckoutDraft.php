@@ -662,7 +662,7 @@ final class CheckoutDraft
                     if ($webCustomer !== null && !isset($_SERVER['HTTP_X_STORE_VIEW'])) Response::forbidden();
                     try {
                         $model = BankFundingWorkspace::handle($connect(),$name,$channels,$customerId,$webOwner,
-                            $bankOwner ? (int)$customerId : null,$payload);
+                            $ownerActor,$payload);
                         if (!$model) Response::forbidden();
                         Response::ok($model);
                     } catch (DomainException | SellerCreditConflict) {

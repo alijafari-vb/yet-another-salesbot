@@ -157,7 +157,9 @@ const { designAuth, designPersonalize } = (() => {
                 if (state.state === 'linked') {
                     stop();
                     linked = true;
-                    designShow('home');
+                    // Refresh brand so owner management routes appear immediately after linking.
+                    await boot();
+                    designShow('account', false);
                     return flash('تلگرام متصل شد');
                 }
             } catch (error) {
@@ -271,7 +273,7 @@ const { designAuth, designPersonalize } = (() => {
             return designShow('welcome');
         }
         if (action === 'connect') {
-            if (!designWeb) return consentDialog(false);
+            if (!designWeb) return flash('این حساب همان حساب تلگرام است و اتصال جداگانه لازم ندارد.');
             return consentDialog(false);
         }
         if (action === 'mergeOK') {
