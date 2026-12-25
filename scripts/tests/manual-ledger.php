@@ -45,28 +45,20 @@ function runLockedLedgerWorkers(PDO $pdo, string $personId, array $workerCalls):
         $lock->execute([$personId]);
         checkLedger($lock->fetchColumn() !== false, 'Coordinator locked the person row');
         $workers = [];
-        foreach ($workerCalls as $args) {
+        foreach ($workerCalls as $index => $args) {
             $process = proc_open([PHP_BINARY, __FILE__, ...$args],
                 [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
             checkLedger(is_resource($process), 'Start ledger concurrency worker');
             fclose($pipes[0]);
+            stream_set_timeout($pipes[1], 5);
+            $ready = fgets($pipes[1]);
+            checkLedger(is_string($ready) && trim($ready) === 'READY', 'Ledger concurrency worker started. ' . (string) $ready);
             $workers[] = [$process, $pipes];
-        }
-        $waiters = 0;
-        for ($i = 0; $i < 100; $i++) {
-            try {
-                $waiters = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state='LOCK WAIT'")->fetchColumn();
-            } catch (Throwable $error) {
-                $waiters = 0;
+            if ($index === 0) {
+                usleep(150000);
             }
-            if ($waiters >= count($workerCalls)) {
-                break;
-            }
-            usleep(50000);
         }
-        if ($waiters < count($workerCalls)) {
-            usleep(300000);
-        }
+        usleep(250000);
         $pdo->commit();
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) {
@@ -110,10 +102,12 @@ $dsn = getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposabl
 $user = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
 $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
 
-if (in_array($argv[1] ?? '', ['pay-worker', 'adjust-worker', 'reverse-worker'], true)) {
+if (in_array($argv[1] ?? '', ['pay-worker', 'adjust-worker', 'reverse-worker', 'delete-order-worker', 'delete-sub-worker'], true)) {
     $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
     $pdo->exec('SET SESSION innodb_lock_wait_timeout=10');
     $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    fwrite(STDOUT, "READY\n");
+    fflush(STDOUT);
     try {
         $mode = $argv[1];
         if ($mode === 'pay-worker') {
@@ -124,10 +118,18 @@ if (in_array($argv[1] ?? '', ['pay-worker', 'adjust-worker', 'reverse-worker'], 
             [$personId, $kind, $amount, $key] = array_slice($argv, 2, 4);
             $result = ManualSaleService::adjust($pdo, '10', $personId, $kind, (int) $amount, 'تست هم‌زمانی', $key, false);
             $out = ['ok' => true, 'created' => $result['created'], 'balance' => $result['balance']];
-        } else {
+        } elseif ($mode === 'reverse-worker') {
             [$paymentId, $key] = array_slice($argv, 2, 2);
             $result = ManualSaleService::reversePayment($pdo, '10', $paymentId, $key, 'برگشت هم‌زمانی');
             $out = ['ok' => true, 'created' => $result['created']];
+        } elseif ($mode === 'delete-order-worker') {
+            [$orderId, $key] = array_slice($argv, 2, 2);
+            $result = ManualSaleService::deleteOrder($pdo, $orderId, '10', $key, 'حذف هم‌زمان');
+            $out = ['ok' => true, 'state' => $result['order']['state'] ?? null];
+        } else {
+            [$subscriptionId] = array_slice($argv, 2, 1);
+            ManualSaleService::deleteSubscription($pdo, $subscriptionId, null, '10', 'حذف هم‌زمان');
+            $out = ['ok' => true];
         }
     } catch (Throwable $error) {
         $out = ['ok' => false, 'class' => $error::class, 'message' => $error->getMessage()];
@@ -168,11 +170,11 @@ $subSeq = 1;
 $orderSeq = 1;
 $nextSub = static function () use (&$subSeq): string { return sprintf('c%015x', $subSeq++); };
 $nextOrder = static function () use (&$orderSeq): string { return sprintf('d%015x', $orderSeq++); };
-$addSubscription = static function (string $id, string $username, string $person) use ($pdo, $now): void {
+$addSubscription = static function (string $id, string $username, ?string $person) use ($pdo, $now): void {
     $pdo->prepare('INSERT INTO admin_manual_subscription (id,panel_code,panel_name,username,created_at,person_id)
         VALUES (?,?,?,?,?,?)')->execute([$id, 'r1', 'Fixture', $username, $now, $person]);
 };
-$addOrder = static function (string $id, string $sub, string $person, int $amount, string $state = 'delivered', int $deliveredAt = 0, string $kind = 'sale') use ($pdo, $now): void {
+$addOrder = static function (string $id, string $sub, ?string $person, int $amount, string $state = 'delivered', int $deliveredAt = 0, string $kind = 'sale') use ($pdo, $now): void {
     $pdo->prepare('INSERT INTO admin_manual_sale (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,
         state,created_at,delivery_at,subscription_id,order_kind,person_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
         ->execute([$id, '10', 'r1', 'Fixture', 'user-' . substr($id, -4), 10, 30, $amount, 0, $state, $now,
@@ -297,6 +299,11 @@ $deletedAgain = ManualSaleService::deleteOrder($pdo, $orderB2, '10', 'delete-1',
 checkLedger($deletedAgain['reversed'] === [] && ManualLedger::balance($pdo, $personB['id']) === $balanceWithB2 - 45000,
     'Repeated order deletion never adds a second reversal');
 rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteOrder($pdo, $orderReview, '10', 'delete-review'));
+$directDeleteBalance = ManualLedger::balance($pdo, $personA['id']);
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSales::deleteOrder($pdo, $orderA1, 0));
+checkLedger(ManualSales::find($pdo, $orderA1)['state'] === 'delivered'
+    && ManualLedger::balance($pdo, $personA['id']) === $directDeleteBalance,
+    'Direct legacy order deletion stays blocked after ledger migration and changes nothing');
 
 // Paid-order deletion and under-allocation price cuts require explicit creditor confirmation.
 $personD = ManualPeople::create($pdo, 'مشتری تأیید بستانکار', '10');
@@ -412,7 +419,7 @@ checkLedger(count(array_filter($racePay, static fn (array $r): bool => !empty($r
     && ManualLedger::orderAllocated($pdo, $orderPayRace) === 100000
     && ManualLedger::balance($pdo, $personPayRace['id']) === -100000
     && (int) $pdo->query("SELECT COALESCE(SUM(amount),0) FROM admin_manual_ledger_allocation WHERE order_id=" . $pdo->quote($orderPayRace))->fetchColumn() === 100000,
-    'Concurrent payments on one person allocate once and leave the second as credit');
+    'Concurrent payments on one person allocate once and leave the second as credit ' . json_encode($racePay, JSON_UNESCAPED_UNICODE));
 
 $personDecRace = ManualPeople::create($pdo, 'همزمانی کاهش', '10');
 ManualSaleService::adjust($pdo, '10', $personDecRace['id'], 'manual_increase', 100000, 'بدهی اولیه', 'race-dec-seed');
@@ -427,7 +434,7 @@ checkLedger($okCount === 1 && count($rejected) === 1
     && str_contains((string) $rejected[0]['message'], 'بستانکار')
     && ManualLedger::balance($pdo, $personDecRace['id']) === 0
     && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE person_id=" . $pdo->quote($personDecRace['id']) . " AND kind='manual_decrease'")->fetchColumn() === 1,
-    'Concurrent manual decreases accept one and reject the creditor over-decrease');
+    'Concurrent manual decreases accept one and reject the creditor over-decrease ' . json_encode($raceDec, JSON_UNESCAPED_UNICODE));
 
 $personRevRace = ManualPeople::create($pdo, 'همزمانی برگشت', '10');
 $subRevRace = $nextSub();
@@ -448,7 +455,60 @@ checkLedger($okCount === 1 && count($rejected) === 1
     && ManualLedger::balance($pdo, $personRevRace['id']) === 100000
     && ManualLedger::orderAllocated($pdo, $orderRevRace) === 0
     && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE person_id=" . $pdo->quote($personRevRace['id']) . " AND kind='payment_reversal'")->fetchColumn() === 1,
-    'Concurrent payment reversals apply once and the second is rejected cleanly');
+    'Concurrent payment reversals apply once and the second is rejected cleanly ' . json_encode($raceRev, JSON_UNESCAPED_UNICODE));
+
+// Deleting an order concurrently with a payment keeps ledger and confirmation checks serialized.
+$personDelOrder = ManualPeople::create($pdo, 'هم‌زمانی حذف سفارش', '10');
+$subDelOrder = $nextSub();
+$addSubscription($subDelOrder, 'race-delorder', $personDelOrder['id']);
+$orderDelOrder = $nextOrder();
+$addOrder($orderDelOrder, $subDelOrder, $personDelOrder['id'], 100000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderDelOrder, $personDelOrder['id'], 100000, '10', 'charge-race-delorder');
+$raceDelOrder = runLockedLedgerWorkers($pdo, $personDelOrder['id'], [
+    ['pay-worker', $personDelOrder['id'], '100000', 'race-pay-delorder'],
+    ['delete-order-worker', $orderDelOrder, 'race-delorder'],
+]);
+checkLedger(!empty($raceDelOrder[0]['ok']) && (int) ($raceDelOrder[0]['credit'] ?? -1) === 0
+    && empty($raceDelOrder[1]['ok']) && $raceDelOrder[1]['class'] === InvalidArgumentException::class
+    && str_contains((string) $raceDelOrder[1]['message'], 'بستانکار')
+    && ManualSales::find($pdo, $orderDelOrder)['state'] === 'delivered'
+    && ManualLedger::orderAllocated($pdo, $orderDelOrder) === 100000
+    && ManualLedger::balance($pdo, $personDelOrder['id']) === 0,
+    'Concurrent payment then unconfirmed order deletion is rejected after the person lock ' . json_encode($raceDelOrder, JSON_UNESCAPED_UNICODE));
+
+// Deleting a subscription with an unassigned order person still locks the subscription owner first.
+$personDelSub = ManualPeople::create($pdo, 'هم‌زمانی حذف اشتراک', '10');
+$subDelSub = $nextSub();
+$addSubscription($subDelSub, 'race-delsub', $personDelSub['id']);
+$orderDelSub = $nextOrder();
+$addOrder($orderDelSub, $subDelSub, $personDelSub['id'], 100000, 'delivered', $now);
+$pdo->prepare('UPDATE admin_manual_sale SET person_id=NULL WHERE id=?')->execute([$orderDelSub]);
+ManualLedger::charge($pdo, $orderDelSub, $personDelSub['id'], 100000, '10', 'charge-race-delsub');
+$raceDelSub = runLockedLedgerWorkers($pdo, $personDelSub['id'], [
+    ['pay-worker', $personDelSub['id'], '100000', 'race-pay-delsub'],
+    ['delete-sub-worker', $subDelSub],
+]);
+checkLedger(!empty($raceDelSub[0]['ok']) && (int) ($raceDelSub[0]['credit'] ?? -1) === 100000
+    && empty($raceDelSub[1]['ok']) && $raceDelSub[1]['class'] === InvalidArgumentException::class
+    && str_contains((string) $raceDelSub[1]['message'], 'بستانکار')
+    && ManualSales::subscription($pdo, $subDelSub) !== null
+    && ManualSales::find($pdo, $orderDelSub)['state'] === 'delivered'
+    && ManualLedger::balance($pdo, $personDelSub['id']) === 0
+    && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE order_id=" . $pdo->quote($orderDelSub) . " AND kind='charge_reversal'")->fetchColumn() === 0,
+    'Concurrent payment then unconfirmed subscription deletion does not leave a stale-snapshot creditor ' . json_encode($raceDelSub, JSON_UNESCAPED_UNICODE));
+
+// If the resolved order people differ from the pre-locked set, deletion stops instead of guessing.
+$personUnassigned = ManualPeople::create($pdo, 'هم‌زمانی پرونده تغییرکرده', '10');
+$subUnassigned = $nextSub();
+$addSubscription($subUnassigned, 'race-unassigned', null);
+$orderUnassigned = $nextOrder();
+$addOrder($orderUnassigned, $subUnassigned, null, 50000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderUnassigned, $personUnassigned['id'], 50000, '10', 'charge-race-unassigned');
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteSubscription($pdo, $subUnassigned, null, '10', 'حذف هم‌زمان'));
+checkLedger(ManualSales::subscription($pdo, $subUnassigned) !== null
+    && ManualSales::find($pdo, $orderUnassigned)['state'] === 'delivered'
+    && ManualLedger::balance($pdo, $personUnassigned['id']) === 50000,
+    'Deletion stops when post-lock order people differ from the pre-locked set');
 
 // Writing stops while the shared receipt control is paused and reinstall preserves the pause.
 $pausedBalance = ManualLedger::balance($pdo, $personC['id']);
