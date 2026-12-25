@@ -483,6 +483,7 @@ final class CheckoutDraft
                         $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
                         $result['workspace'][] = SellerManagementWorkspace::ORDERS;
                         $result['workspace'][] = SellerManagementWorkspace::OWNER_VIEW;
+                        $result['workspace'][] = 'owner/setup';
                         array_push($result['workspace'], ...SellerReceiptWorkspace::ROUTES);
                         if (OwnerCustomerWorkspace::available($connect(), (int) $sellerId)) {
                             array_push($result['workspace'], ...OwnerCustomerWorkspace::ROUTES);

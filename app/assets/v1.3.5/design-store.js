@@ -95,19 +95,6 @@ function forget(key) {
     try { sessionStorage.removeItem(key); } catch (_) { }
 }
 
-function designLegacy(section, fromManage = false) {
-    const url = new URL(location.href);
-    url.searchParams.delete('workspace');
-    url.searchParams.set('legacy','1');
-    url.searchParams.set('section',section);
-    if (fromManage) {
-        url.searchParams.set('ownerReturn','manage');
-        return location.assign(url);
-    }
-    if (designWeb) url.hash = '/'+section;
-    location.replace(url);
-}
-
 function designUserName() {
     return designWeb ? (designSession.username || designSession.account || user || 'حساب من')
         : (designTelegram?.initDataUnsafe?.user?.first_name || user || 'حساب من');
@@ -132,6 +119,7 @@ function designSectionPage(section) {
         ticket: 'ticket', tickets: 'ticket', support: 'support', guide: 'guide', alerts: 'alerts',
         prefs: 'prefs', campaigns: 'prefs', security: 'security', install: 'install',
         loyalty: 'loyalty', 'loyalty-history': 'loyalty', config: 'config', qr: 'qr', groupRenew: 'services',
+        agency: 'agency',
     };
     return map[section] ?? null;
 }
@@ -218,8 +206,41 @@ async function mountLoyalty() {
                 : note('هنوز امتیازی ثبت نشده است.','sky'))) +
             '<div class="group">' + b('بازگشت به حساب','account') + '</div>';
     } catch (error) {
-        if (error.status === 401) return location.reload();
+        if (error.status === 401) return designShow('login');
         root.innerHTML = card(note('باشگاه مشتریان دریافت نشد.','gold')+b('تلاش دوباره','loyalty','RefreshCw')+link('بازگشت به حساب','account'));
+    }
+}
+function designAgencyShell() {
+    return '<div class="stack" id="agency3"><section class="card stack"><p role="status">در حال دریافت وضعیت نمایندگی…</p></section></div>';
+}
+async function mountAgency() {
+    const root = $('#agency3');
+    if (!root) return;
+    if (!designWeb) {
+        root.innerHTML = card('<h2>نمایندگی من</h2><p class=muted>ثبت و مدیریت نمایندگی از فروشگاه وب انجام می‌شود. وارد فروشگاه وب شوید و از حساب خود «نمایندگی من» را باز کنید.</p>'+b('بازگشت به حساب','account'));
+        return;
+    }
+    try {
+        const module = await import('./seller-enrollment.js?v=14');
+        root.innerHTML = '<section class="stack agency-embed" id="agencyMount"></section>';
+        const mount = $('#agencyMount');
+        if (!mount) return;
+        const passwordField = (name, label, required = false) => '<label>' + safe(label) + '<input type="password" name="' + safe(name) + '" dir="ltr" autocomplete="current-password"' + (required ? ' required' : '') + '></label>';
+        const signal = text => { if (text) flash(text); };
+        const lock = busy => {
+            root.setAttribute('aria-busy', busy ? 'true' : 'false');
+            root.querySelectorAll('input,button,textarea,select').forEach(el => { el.disabled = !!busy; });
+        };
+        const focusHeading = () => { const h = mount.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus({preventScroll:true}); } };
+        await module.sellerEnrollment({
+            content: mount,
+            request: (fields = {}, body) => designRequest(fields, body),
+            passwordField, signal, lock, focusHeading,
+        }).open(query.get('slug'));
+    } catch (error) {
+        if (error && error.status === 401) return designShow('login');
+        if (!root.isConnected) return;
+        root.innerHTML = card('<h2>نمایندگی من</h2>'+note('وضعیت نمایندگی دریافت نشد. دوباره تلاش کنید.','gold')+b('تلاش دوباره','agency','RefreshCw')+link('بازگشت به حساب','account'));
     }
 }
 
@@ -257,6 +278,7 @@ function designShow(view, push = true) {
     if (page === 'security' && !workspaceEnabled('passkeys')) $('main [data-go="passkeys"]')?.remove();
     if (page === 'ticket') mountTickets();
     if (page === 'loyalty') mountLoyalty();
+    if (page === 'agency') mountAgency();
     if (page === 'workspace') {
         $('main > .titlebar')?.remove();
         mountWorkspace();
@@ -276,6 +298,7 @@ function designContent() {
         case 'prefs': return designPrefs();
         case 'support': return designSupport();
         case 'loyalty': return designLoyaltyShell();
+        case 'agency': return designAgencyShell();
         case 'unavailable': return card('<h2>این بخش در طراحی جدید فعال نیست</h2><p class=muted>'+safe(designUnavailableText||'این بخش هنوز در طراحی جدید پیاده نشده است.')+'</p>'+b('بازگشت به حساب','account'));
         case 'authUnavailable': return card('<h2>ورود رمز در این فروشگاه فعال نیست</h2><p class=muted>برای ادامه از اتصال تلگرام استفاده کنید یا از مدیر بخواهید رابط قدیمی را انتخاب کند.</p>');
         case 'connectUnavailable': return card('<h2>اتصال تلگرام از این حساب ممکن نیست</h2><p class=muted>برای اتصال تلگرام باید حساب محلی همین فروشگاه فعال باشد.</p>'+b('بازگشت به حساب','account'));
@@ -632,7 +655,7 @@ async function act(button) {
             return designShow('qr');
         }
         case 'loyalty': designShow('loyalty'); return;
-        case 'agency': return designLegacy('account');
+        case 'agency': return designShow('agency');
         case 'other3': return modal('مدیریت '+safe(picked().name),list(
             row('MapPin','تغییر موقعیت','','relocate'),
             row('Undo2','درخواست بازپرداخت','','askRefund'),row('Headphones','پشتیبانی','','support')));

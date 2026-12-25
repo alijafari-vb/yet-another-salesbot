@@ -126,8 +126,7 @@ final class SellerManagementWorkspace
                 return ['route' => self::SETTINGS, 'layout' => 'v32', 'actions' => [
                     'n6' => ['kind' => 'open', 'route' => 'owner/creditHub'],
                     'n11' => ['kind' => 'open', 'route' => 'owner/localPolicy'],
-                    'n26' => $cardReady ? ['kind' => 'open', 'route' => 'owner/bank']
-                        : ['kind' => 'owner-legacy', 'section' => 'transfer'],
+                    'n26' => ['kind' => 'owner-setup'],
                     'n52' => $preview,
                 ], 'values' => [
                     't1' => 'اعتبار نمایندگی', 't2' => 'مانده، گردش و هشدار',
@@ -151,9 +150,6 @@ final class SellerManagementWorkspace
             if ($credit) $actions['n15'] = ['kind' => 'open', 'route' => 'owner/creditHub'];
             if ($funding && $creditReady && !$credit['suspended']) {
                 $actions['n22'] = ['kind' => 'open', 'route' => 'owner/agencyFund'];
-            }
-            if ($canPurchase) {
-                $actions['n23'] = ['kind' => 'owner-legacy', 'section' => 'shop'];
             }
             if ($plans) $actions['n38'] = ['kind' => 'open', 'route' => SellerPlanWorkspace::PRODUCTS];
 

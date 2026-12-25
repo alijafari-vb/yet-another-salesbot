@@ -14,6 +14,16 @@ use Faoxima\Orders\Checkout\CheckoutChannels;
 
 header('Cache-Control: no-store, max-age=0');
 header('Referrer-Policy: no-referrer');
+if (getenv('YASB_STOREFRONT_UI', true) !== 'legacy'
+    && (isset($_GET['legacy']) || ($_GET['ui'] ?? '') === 'legacy')
+    && !(defined('YASB_STOREFRONT_WEB') && isset($_GET['shop']))) {
+    $clean = $_GET;
+    unset($clean['legacy'], $clean['ui'], $clean['ownerReturn']);
+    $path = (string) (parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '/app/seller.php');
+    $query = http_build_query($clean);
+    header('Location: ' . $path . ($query !== '' ? '?' . $query : ''), true, 302);
+    exit;
+}
 $short = defined('YASB_STOREFRONT_WEB') && isset($_GET['shop']);
 $privateSlug = null;
 $channel = $short ? 'pending' : ($_GET['channel'] ?? '');
@@ -93,15 +103,26 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
         ...SellerManagementWorkspace::EXTRA,
         SellerReceiptWorkspace::INBOX, SellerPlanWorkspace::PRODUCTS,
         \Faoxima\Api\Runtime\OwnerCustomerWorkspace::PEOPLE, \Faoxima\Api\Runtime\OwnerCustomerWorkspace::CUSTOMER,
-        \Faoxima\Api\Runtime\OwnerCustomerWorkspace::BROADCAST, 'owner/creditHub', 'owner/agencyFund',
-        'owner/fundStatus', 'owner/report', 'owner/expense'], true);
+        \Faoxima\Api\Runtime\OwnerCustomerWorkspace::BROADCAST, 'owner/creditHub', 'owner/bank', 'owner/setup',
+        'owner/agencyFund', 'owner/fundStatus', 'owner/report', 'owner/expense'], true);
     $migratedWorkspace = $sellerWorkspace || in_array($workspace, ['owner/bank','owner/localPolicy','admin/rules'], true);
     $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
-    if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy']) && ($customerView
-        || getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
+    if (!$privateSlug && ($migratedWorkspace || $customerView
+        || getenv('YASB_STOREFRONT_UI', true) !== 'legacy')): ?>
     <style>html[data-theme="dark"]{color-scheme:dark;background:#0c171f}html[data-theme="light"]{color-scheme:light;background:#f3f6f7}</style>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
+    <style>
+    .agency-embed .card-body{display:grid;gap:10px;width:100%}
+    .agency-embed .btn-ghost,.agency-embed .btn-primary{display:block;width:100%;margin-top:8px;padding:11px 14px;border-radius:12px;border:0;background:#0f766e;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+    .agency-embed .btn-ghost{background:#e2e8f0;color:#0f172a}
+    .agency-embed .seller-link,.agency-embed input,.agency-embed textarea,.agency-embed select{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #cbd5e1;font:inherit;background:#fff;color:#0f172a}
+    .agency-embed dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:8px 0}
+    .agency-embed dt{color:#64748b}.agency-embed dd{margin:0;font-weight:700}
+    .agency-embed .seller-list{display:grid;gap:10px}.agency-embed .seller-membership{border:1px solid #cbd5e1;border-radius:12px;padding:10px}
+    .owner-setup form{display:grid;gap:10px;margin-top:10px}.owner-setup input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #cbd5e1;font:inherit}
+    .owner-setup .result{word-break:break-all;background:#f1f5f9;padding:10px;border-radius:10px;direction:ltr;text-align:left}
+    </style>
     <?php if (!$web): ?>
     <script src="js/telegram-web-app.js?v=<?= substr(hash_file('sha256', __DIR__ . '/js/telegram-web-app.js'), 0, 16) ?>"></script>
     <?php endif; ?>

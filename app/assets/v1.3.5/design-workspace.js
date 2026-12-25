@@ -61,11 +61,12 @@ const YASBWorkspace = (() => {
         'admin/adjust','admin/preview','owner/prefs','owner/receiptDesk','owner/tenantPreview',
         'dealer/config','dealer/gateStop','dealer/guide','dealer/prefs','dealer/qr',
         'dealer/reset','dealer/security','dealer/tglogin','dealer/trial',
-        'dealer/newpass','dealer/change','dealer/passkeys','dealer/connect','dealer/groupRenew'
+        'dealer/newpass','dealer/change','dealer/passkeys','dealer/connect','dealer/groupRenew',
+        'owner/setup'
     ]);
     const variants = {rename3:'نام اشتراک',toggle3:'وضعیت اشتراک',labelMulti:'برچسب گروهی',
         relocate:'تغییر موقعیت',askRefund:'درخواست بازپرداخت',beginMulti:'تمدید گروهی',ledger:'گردش کیف پول'};
-    const title = route => secondary.has(route) ? names[route.split('/')[1]]||'جزئیات' : route === 'owner/manage' ? 'مدیریت فروشگاه' : (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
+    const title = route => route === 'owner/setup' ? 'کارت و پشتیبانی' : secondary.has(route) ? names[route.split('/')[1]]||'جزئیات' : route === 'owner/manage' ? 'مدیریت فروشگاه' : (registry.has(route) && (titles3[route.split('/')[1]] || registry.get(route))) || (/^(web|dealer)\//.test(route) &&
         Object.hasOwn(variants,route.split('/')[1]) ? variants[route.split('/')[1]] : '');
     const inputs = {
         charge:['amount'],agencyFund:['amount'],adjust:['amount','reason'],expense:['amount','reason'],
@@ -394,12 +395,104 @@ function workspaceAction(key) {
     designShow('workspace');
     return true;
 }
+function openOwnerSetup() {
+    workspace3 = {route:'owner/setup', context:{}};
+    designShow('workspace');
+}
+function mountOwnerSetup(root) {
+    const isWeb = designWeb;
+    const hasBank = Array.isArray(designBrand.workspace) && designBrand.workspace.includes('owner/bank');
+    const back = () => {
+        workspace3 = {route:'owner/settings', context:{}};
+        designShow('workspace');
+    };
+    const support = designBrand.directSupport || '';
+    root.innerHTML = pair('<h2 tabindex="-1">کارت و پشتیبانی</h2>', '<button type="button" class="link" data-setup-back>بازگشت</button>') +
+        card('<h2>کارت دریافت وجه</h2>' +
+            '<p class="muted">' + (hasBank ? 'برای تغییر کارت، شمارهٔ جدید و نام صاحب کارت را وارد کنید.' : 'شمارهٔ کارت و نام صاحب کارت را برای دریافت وجه ثبت کنید.') + '</p>' +
+            '<form class="owner-setup" data-card-form>' +
+            '<label>شماره کارت<input name="card" dir="ltr" inputmode="numeric" autocomplete="off" maxlength="19" required></label>' +
+            (isWeb ? '<label>رمز حساب فروشگاه<input name="password" type="password" dir="ltr" autocomplete="current-password" required></label>'
+                   : '<label>نام صاحب کارت<input name="holder" dir="ltr" autocomplete="off" maxlength="80" required></label>') +
+            '<button class="btn" type="submit">' + (isWeb ? 'ثبت کارت' : hasBank ? 'درخواست تغییر کارت' : 'ثبت کارت') + '</button>' +
+            '<p role="status" data-card-status></p></form>') +
+        (!isWeb ? card('<h2>پشتیبانی</h2>' +
+            '<p class="muted">' + (support ? 'آیدی فعلی: @' + safe(support) : 'آیدی پشتیبانی هنوز ثبت نشده است.') + '</p>' +
+            '<form class="owner-setup" data-support-form>' +
+            '<label>آیدی پشتیبانی (بدون @)<input name="username" dir="ltr" autocomplete="off" maxlength="32" required></label>' +
+            '<button class="btn alt" type="submit">ذخیره پشتیبانی</button>' +
+            '<p role="status" data-support-status></p></form>')
+            : card('<h2>پشتیبانی</h2><p class="muted">' + (support ? 'آیدی پشتیبانی: @' + safe(support) : 'پشتیبانی مستقیم برای این فروشگاه تنظیم نشده است.') + '</p>'));
+    const heading = root.querySelector('h2');
+    if (heading) heading.focus({preventScroll:true});
+    root.onclick = event => {
+        const button = event.target.closest('[data-setup-back]');
+        if (button) back();
+    };
+    const cardForm = root.querySelector('[data-card-form]');
+    if (cardForm) cardForm.onsubmit = async event => {
+        event.preventDefault();
+        const status = cardForm.querySelector('[data-card-status]');
+        const card = (cardForm.elements.card.value || '').replace(/[ -]/g, '').trim();
+        if (!/^[0-9۰-۹]{12,19}$/.test(card)) { status.textContent = 'شماره کارت را درست وارد کنید.'; return; }
+        const button = cardForm.querySelector('button');
+        if (button) button.disabled = true;
+        status.textContent = 'در حال ثبت…';
+        try {
+            let result;
+            if (isWeb) {
+                result = await designRequest({session:'seller-register-card'}, {card, password: cardForm.elements.password.value});
+                cardForm.elements.password.value = '';
+                status.textContent = result && result.registered ? 'کارت ثبت شد.' : 'کارت ثبت نشد.';
+            } else if (hasBank) {
+                result = await designRequest({card:'rotate'}, {card, holder: cardForm.elements.holder.value.trim()});
+                status.textContent = 'فرمان تأیید را در ربات اصلی بفرستید:';
+                if (result && typeof result.command === 'string') {
+                    const out = document.createElement('div');
+                    out.className = 'result';
+                    out.dir = 'ltr';
+                    out.textContent = result.command;
+                    status.after(out);
+                }
+            } else {
+                result = await designRequest({card:'register'}, {card, holder: cardForm.elements.holder.value.trim()});
+                status.textContent = result && result.registered ? 'کارت ثبت شد.' : 'کارت ثبت نشد.';
+            }
+        } catch (error) {
+            status.textContent = error.status === 409 ? 'کارت فعلی یا اطلاعات واردشده معتبر نیست.' : error.status === 401 ? 'رمس حساب یا نشست معتبر نیست.' : 'ثبت کارت انجام نشد. دوباره تلاش کنید.';
+        } finally {
+            if (button) button.disabled = false;
+        }
+    };
+    const supportForm = root.querySelector('[data-support-form]');
+    if (supportForm) supportForm.onsubmit = async event => {
+        event.preventDefault();
+        const status = supportForm.querySelector('[data-support-status]');
+        const username = (supportForm.elements.username.value || '').trim().replace(/^@+/, '');
+        if (!/^[A-Za-z0-9_]{4,32}$/.test(username)) { status.textContent = 'آیدی پشتیبانی معتبر نیست.'; return; }
+        const button = supportForm.querySelector('button');
+        if (button) button.disabled = true;
+        status.textContent = 'در حال ذخیره…';
+        try {
+            const result = await designRequest({support:'direct'}, {username});
+            status.textContent = result && result.username ? 'آیدی پشتیبانی ذخیره شد: @' + result.username : 'آیدی پشتیبانی ذخیره نشد.';
+        } catch (error) {
+            status.textContent = error.status === 409 ? 'آیدی پشتیبانی معتبر نیست.' : 'ذخیره پشتیبانی انجام نشد.';
+        } finally {
+            if (button) button.disabled = false;
+        }
+    };
+}
 function mountWorkspace() {
     const workspace = workspace3;
     const actor = workspace.route.split('/')[0];
     const root=$('#workspace3');
     const ownerHeader = actor === 'owner' && Array.isArray(designBrand.workspace)
         && designBrand.workspace.includes('owner/manage') ? $('.top') : null;
+    if (workspace.route === 'owner/setup') {
+        if (!designWorkspaceAllowed('owner/setup', designBrand)) return designShow('account');
+        return mountOwnerSetup(root);
+    }
     if (ownerHeader) {
         ownerHeader.querySelector('.brand').dataset.go='manage';
         ownerHeader.querySelector('.nav').replaceChildren();
