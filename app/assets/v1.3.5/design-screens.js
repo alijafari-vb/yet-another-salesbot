@@ -568,7 +568,7 @@ const YASBScreens = (() => {
             event.preventDefault();
             if(root.hasAttribute('aria-busy'))return;
             if(cmd.kind==='back')return back();
-            if(cmd.kind==='owner-legacy'){designUnavailableText='ثبت اولیهٔ کارت دریافت وجه هنوز در طراحی جدید فعال نشده است.';return designShow('unavailable');}
+            if(cmd.kind==='owner-legacy')return designLegacy(ownerSections.get(model.route+'/'+cmd.key),true);
             if(cmd.kind==='policyScope' && model.route==='admin/rules' && model.policy) {
                 if(cmd.id!==model.policy.scope) return open(model.route,{scope:cmd.id},false);
                 return;
