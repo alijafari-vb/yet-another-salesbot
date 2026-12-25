@@ -316,34 +316,82 @@ final class SellerBot
                 'help' => "خرید اشتراک: /shop\nمصرف و تمدید: /services\nوضعیت پرداخت: /orders\nحساب من: /account\nپشتیبانی: /support",
                 default => "به $brand خوش آمدید.\nبرای بررسی مصرف یا تمدید، «سرویس‌های من» را انتخاب کنید.",
             };
-            $buttons = [
-                [['text' => 'خرید اشتراک', 'callback_data' => 'ys:c:0'], ['text' => 'پیگیری سفارش', 'callback_data' => 'ys:s:0']],
-                [['text' => 'سرویس‌های من', 'callback_data' => 'ys:v:0'],
-                    ['text' => 'جزئیات مصرف', 'web_app' => ['url' => $link . '&section=services']]],
-                [['text' => 'حساب من', 'web_app' => ['url' => $link . '&section=account']],
-                    ['text' => 'تنظیم پیام‌ها', 'web_app' => ['url' => $link . '&section=campaigns']]],
-            ];
-            if (($channel['customerWallet'] ?? false) === true) {
-                $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
+            $keyboardRows = SellerChatMenu::keyboardRows($pdo, $channel, $link);
+            if ($keyboardRows === []) {
+                $buttons = [
+                    [['text' => 'خرید اشتراک', 'callback_data' => 'ys:c:0', '_rxsk' => 'home_buy'],
+                        ['text' => 'پیگیری سفارش', 'callback_data' => 'ys:s:0']],
+                    [['text' => 'سرویس‌های من', 'callback_data' => 'ys:v:0', '_rxsk' => 'home_myservices'],
+                        ['text' => 'جزئیات مصرف', 'web_app' => ['url' => $link . '&section=services']]],
+                    [['text' => 'حساب من', 'web_app' => ['url' => $link . '&section=account'], '_rxsk' => 'home_account'],
+                        ['text' => 'تنظیم پیام‌ها', 'web_app' => ['url' => $link . '&section=campaigns']]],
+                ];
+                if (($channel['customerWallet'] ?? false) === true) {
+                    $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
+                }
+                $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help', '_rxsk' => 'helpbtns']];
+                if (isset($channel['supportKey'])) {
+                    $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
+                        ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
+                    $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
+                }
+                if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
+                    $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
+                    $label = 'کارت و رسیدهای فروشگاه';
+                    if ($pending) $label .= " · بررسی رسیدها ($pending)";
+                    $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
+                }
+                $buttons[] = $helpRow;
+            } else {
+                $seen = [];
+                foreach ($keyboardRows as $row) {
+                    foreach ($row as $item) {
+                        $action = SellerChatMenu::buttonAction($item);
+                        if ($action !== null) $seen[$action] = true;
+                    }
+                }
+                $buttons = $keyboardRows;
+                $buyRow = [];
+                if (!isset($seen['buy'])) {
+                    $buyRow[] = ['text' => 'خرید اشتراک', 'callback_data' => 'ys:c:0', '_rxsk' => 'home_buy'];
+                }
+                $buyRow[] = ['text' => 'پیگیری سفارش', 'callback_data' => 'ys:s:0'];
+                $buttons[] = $buyRow;
+                $serviceRow = [];
+                if (!isset($seen['services'])) {
+                    $serviceRow[] = ['text' => 'سرویس‌های من', 'callback_data' => 'ys:v:0', '_rxsk' => 'home_myservices'];
+                }
+                $serviceRow[] = ['text' => 'جزئیات مصرف', 'web_app' => ['url' => $link . '&section=services']];
+                $buttons[] = $serviceRow;
+                $accountRow = [];
+                if (!isset($seen['account'])) {
+                    $accountRow[] = ['text' => 'حساب من', 'web_app' => ['url' => $link . '&section=account'], '_rxsk' => 'home_account'];
+                }
+                $accountRow[] = ['text' => 'تنظیم پیام‌ها', 'web_app' => ['url' => $link . '&section=campaigns']];
+                $buttons[] = $accountRow;
+                if (($channel['customerWallet'] ?? false) === true) {
+                    $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
+                }
+                $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help', '_rxsk' => 'helpbtns']];
+                if (isset($channel['supportKey'])) {
+                    $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
+                        ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
+                    $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
+                }
+                if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
+                    $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
+                    $label = 'کارت و رسیدهای فروشگاه';
+                    if ($pending) $label .= " · بررسی رسیدها ($pending)";
+                    $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
+                }
+                $buttons[] = $helpRow;
             }
-            $helpRow = [['text' => 'راهنما', 'callback_data' => 'seller:help']];
-            if (isset($channel['supportKey'])) {
-                $buttons[] = [['text' => 'تیکت‌های من', 'callback_data' => 'ys:t:list:0'],
-                    ['text' => 'تیکت جدید', 'callback_data' => 'ys:t:new:0']];
-                $helpRow[] = ['text' => 'پشتیبانی و پیوست‌ها', 'web_app' => ['url' => $link . '&section=tickets']];
-            }
-            if (($channel['registrationOwner'] ?? $channel['cardOwner'] ?? null) === $chatId) {
-                $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($pdo, $channel['sellerId']);
-                $label = 'کارت و رسیدهای فروشگاه';
-                if ($pending) $label .= " · بررسی رسیدها ($pending)";
-                $buttons[] = [['text' => $label, 'web_app' => ['url' => $link . '&section=transfer']]];
-            }
-            $buttons[] = $helpRow;
         }
         array_unshift($buttons, [
             ['text' => 'باز کردن فروشگاه', 'web_app' => ['url' => $link]],
             ['text' => 'سفارش‌های من', 'web_app' => ['url' => $link . '&section=orders']],
         ]);
+        $buttons = SellerChatMenu::styleRows($pdo, $buttons);
         return ['sendMessage', ['chat_id' => $chatId, 'text' => $text,
             'reply_markup' => ['inline_keyboard' => $buttons]]];
     }

@@ -399,6 +399,15 @@ PHP);
             'Seller menu and callback must each send exactly once for their bot');
         check(($sellerCalls[0][1]['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
             === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Seller menu must target its own storefront');
+        $sellerMenu = array_merge(...$sellerCalls[0][1]['reply_markup']['inline_keyboard']);
+        $sellerMenuCallbacks = array_values(array_filter(array_column($sellerMenu, 'callback_data'), 'is_string'));
+        $sellerMenuLabels = array_column($sellerMenu, 'text');
+        check(in_array('ys:c:0', $sellerMenuCallbacks, true) && in_array('ys:v:0', $sellerMenuCallbacks, true)
+            && in_array('🔐 خرید اشتراک', $sellerMenuLabels, true) && in_array('♻️ تمدید اشتراک', $sellerMenuLabels, true)
+            && !array_intersect($sellerMenuCallbacks, ['requestagent', 'agentpanel', 'admin', 'ys:w:0'])
+            && !str_contains(json_encode($sellerMenu, JSON_UNESCAPED_UNICODE), 'زیر مجموعه')
+            && !str_contains(json_encode($sellerMenu, JSON_UNESCAPED_UNICODE), 'گردونه'),
+            'Seller menu must reuse the scoped main keyboard without forbidden actions');
     }
     $legacySession = static fn (int $buyer): string => $request('/api/verify.php', 200, [], [$proof($buyer)])['token'];
     $gatewayRequest = static function (string $method, array $payload, string $token, int $status, string $peer = 'stage-peer')
@@ -554,6 +563,10 @@ PHP);
         return $request($web, 200, ['draftId' => $draft['draftId']], [$origin], $browser)['obj']['invoiceId'];
     };
     $webBuy = $webIssue(['requestReference' => 'web-buy', 'offer' => 'standard'], 89000);
+    $primaryInvoiceBody = $request("$web&invoiceId=$webBuy", 200, null, [], $browser)['obj'];
+    check(($primaryInvoiceBody['paymentMethod'] ?? null) !== 'manual_card'
+        && ($primaryInvoiceBody['paymentInstructions'] ?? '') === 'راهنمای پرداخت آزمایشی فروشگاه',
+        'Primary checkout lost its configured collection instructions');
     usleep(1050000);
     if ($upgrade === null) {
         $issued = $pdo->prepare('SELECT issued_at FROM checkout_seller_invoice WHERE id=UNHEX(?)');
@@ -656,6 +669,15 @@ PHP);
         $nativeSeller = static function (string $command) use ($id, $makeUpdate, $edgeUpdate): void {
             $edgeUpdate($makeUpdate($id, $command), 200, 'seller');
         };
+        $sellerBrand = $request('/api/checkout-draft.php?channel=seller&view=brand', 200, null,
+            [$proof($id, $sellerBotKey)])['obj'];
+        $sellerBrandJson = json_encode($sellerBrand, JSON_UNESCAPED_UNICODE);
+        check(($sellerBrand['paymentMethod'] ?? null) === 'manual_card'
+            && !str_contains($sellerBrandJson, 'forapp')
+            && !str_contains($sellerBrandJson, $channels['seller']['forappKey'])
+            && !str_contains($sellerBrandJson, 'paymentSigningKey')
+            && !str_contains($sellerBrandJson, 'راهنمای پرداخت آزمایشی فروشگاه'),
+            'Seller brand must advertise only manual card payment');
         $nativeSeller('/setcard 4111111111111111');
         check(str_contains($lastSeller()['text'], '1111'), 'Seller card activation failed');
         $nativeSeller('/shop');
@@ -664,6 +686,16 @@ PHP);
         $sellerQuote = $lastSeller();
         $nativeSeller($button(['reply_markup' => json_encode($sellerQuote['reply_markup'], JSON_THROW_ON_ERROR)], 'p'));
         $sellerInvoice = $invoice($lastSeller());
+        $sellerInvoiceBody = $request('/api/checkout-draft.php?channel=seller&invoiceId=' . $sellerInvoice, 200, null,
+            [$proof($id, $sellerBotKey)])['obj'];
+        $sellerInvoiceJson = json_encode($sellerInvoiceBody, JSON_UNESCAPED_UNICODE);
+        check(($sellerInvoiceBody['paymentMethod'] ?? null) === 'manual_card'
+            && str_contains($sellerInvoiceBody['paymentInstructions'] ?? '', 'کارت‌به‌کارت')
+            && !str_contains($sellerInvoiceJson, 'forapp')
+            && !str_contains($sellerInvoiceJson, $channels['seller']['forappKey'])
+            && !str_contains($sellerInvoiceJson, 'راهنمای پرداخت آزمایشی فروشگاه')
+            && !isset($sellerInvoiceBody['walletToman']),
+            'Seller invoice must advertise only manual card payment');
         $notice = $pdo->prepare("SELECT channel, tenant_id, state, kind FROM checkout_gateway_notice WHERE invoice_id=UNHEX(?)");
         $notice->execute([$sellerInvoice]);
         $queued = $notice->fetchAll(PDO::FETCH_ASSOC);
@@ -707,10 +739,14 @@ PHP);
         };
         $photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nWQAAAAASUVORK5CYII=';
         $card('inbox', [], 403, $id + 1);
+        $card('upload', ['invoice' => $sellerInvoice, 'photo' => 'not-image'], 409, $id);
+        $card('upload', ['invoice' => str_repeat('f', 32), 'photo' => $photo], 409, $id);
         $card('upload', ['invoice' => $sellerInvoice, 'photo' => $photo], 409, $id + 1);
+        $card('approve', ['receipt' => str_repeat('a', 32), 'amount' => '89000', 'tracking' => '12345678'], 403, $id + 1);
         $upload = ['invoice' => $sellerInvoice, 'photo' => $photo];
         $card('upload', $upload);
         $card('upload', $upload);
+        $card('upload', ['invoice' => $sellerInvoice, 'photo' => base64_encode(base64_decode($photo) . "\0")], 409, $id);
         $nativeSeller('/menu');
         check(str_contains(json_encode($lastSeller()['reply_markup'], JSON_UNESCAPED_UNICODE), 'بررسی رسیدها (1)'), 'Missing owner notification');
         $nativeSeller('ys:o:' . $sellerInvoice);

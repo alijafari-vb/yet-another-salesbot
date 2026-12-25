@@ -844,19 +844,25 @@ final class CheckoutDraft
                 $body['walletToman'] = CustomerWallet::balance($db, $seller, $walletCustomer);
             }
         }
-        if ($body['status'] === 'expired' && CheckoutChannels::directSupport($channel)
-            && \Faoxima\Orders\Checkout\TransferDestination::forInvoice($db, $channel['sellerId'], $invoice['invoice_id'])) {
+        if ($body['status'] === 'expired' && !empty($channel['manualCardOnly'])) {
             $receipt = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
             $body += ['paymentMethod' => 'manual_card', 'receiptState' => $receipt, 'paymentBlocked' => true,
-                'allowLateReceipt' => in_array($receipt, [null, 'rejected'], true),
+                'allowLateReceipt' => CheckoutChannels::directSupport($channel) && in_array($receipt, [null, 'rejected'], true),
                 'paymentInstructions' => 'مهلت پرداخت پایان یافته است. فقط واریز قبلی را پیگیری کنید. دوباره واریز نکنید.'];
         }
+        $card = null;
+        $holder = null;
         $payment = $body['status'] === 'awaiting_payment'
             ? \Faoxima\Orders\Checkout\SellerTransfer::instructions($db, $channel, $card, $holder, $invoice['invoice_id']) : null;
-        if ($body['status'] === 'awaiting_payment' && $payment !== null) {
+        if ($body['status'] === 'awaiting_payment') {
             if (!empty($channel['manualCardOnly'])) {
                 $body['paymentMethod'] = 'manual_card';
                 $body['receiptState'] = SellerTransfer::status($db, $channel['sellerId'], $invoice['invoice_id']);
+                if ($payment === null) {
+                    $card = null;
+                    $body['paymentBlocked'] = true;
+                    $payment = 'کارت‌به‌کارت (تأیید دستی)\nشماره کارت ثبت نشده است. واریز نکنید و با نماینده تماس بگیرید.';
+                }
                 if (CheckoutChannels::directSupport($channel) && (!$card || $body['receiptState'] !== null
                     || !SellerCheckoutReadiness::payable($db, $channel['sellerId'], $invoice))) {
                     $card = null;
@@ -868,8 +874,10 @@ final class CheckoutDraft
                     $body['transferAmountToman'] = (string) $invoice['final_price'];
                     if ($holder !== null) $body['transferHolder'] = $holder;
                 }
+                $body['paymentInstructions'] = $payment;
+            } elseif ($payment !== null) {
+                $body['paymentInstructions'] = $payment;
             }
-            $body['paymentInstructions'] = $payment;
         }
         if (in_array($body['receiptState'] ?? null, ['pending', 'rejected'], true)) {
             $body += SellerTransfer::reviewProgress($db, $channel['sellerId'], $invoice['invoice_id']);

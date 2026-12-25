@@ -151,9 +151,11 @@ final class CheckoutChannels
             && !getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true)))) {
             return $channel;
         }
-        unset($channel['customerWallet'], $channel['forappKey'], $channel['forappAccount'], $channel['paymentSigningKey']);
+        foreach (array_keys($channel) as $key) {
+            if (str_starts_with(strtolower((string) $key), 'forapp')) unset($channel[$key]);
+        }
+        unset($channel['customerWallet'], $channel['paymentSigningKey'], $channel['paymentInstructions']);
         $channel['manualCardOnly'] = true;
-        unset($channel['paymentInstructions']);
         return $channel;
     }
 
@@ -203,6 +205,7 @@ final class CheckoutChannels
         }
         $result = ['name' => trim($name), 'mark' => trim($mark), 'accent' => strtolower($accent)];
         if (isset($channel['publicSlug'], $brand['appearance'])) $result['appearance'] = $brand['appearance'];
+        if (!empty($channel['manualCardOnly'])) $result['paymentMethod'] = 'manual_card';
         return $result;
     }
 

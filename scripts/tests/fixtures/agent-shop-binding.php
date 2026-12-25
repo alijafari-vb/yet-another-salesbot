@@ -179,15 +179,17 @@ $buyerMenu = $menuItems($shopMessages[1]);
 check(array_column($limitedMenu, 'callback_data') === ['plans:list:0', 'seller:view']
     && !array_column($limitedMenu, 'web_app'), 'Plan-only peer exposed financial controls');
 $buyerCallbacks = array_column($buyerMenu, 'callback_data');
-check(array_column($buyerMenu, 'text') === ['خرید اشتراک','اشتراک‌ها','حساب','راهنمای اتصال','سوابق','خانهٔ فروشگاه','ورود به مینی‌اپ']
+check(array_column($buyerMenu, 'text') === ['🔐 خرید اشتراک','♻️ تمدید اشتراک','حساب','📚 آموزش','سوابق','خانهٔ فروشگاه','ورود به مینی‌اپ']
     && array_slice($buyerCallbacks, 0, 3) === ['ys:c:0','ys:v:0','ys:s:0']
     && count($buyerCallbacks) === 4 && preg_match('/\Av3:[a-f0-9]{32}\z/', $buyerCallbacks[3]) === 1
+    && ($buyerMenu[0]['style'] ?? null) === 'success' && ($buyerMenu[1]['style'] ?? null) === 'success'
+    && ($buyerMenu[2]['style'] ?? null) === 'success' && ($buyerMenu[3]['style'] ?? null) === 'primary'
     && !str_contains(json_encode($buyerMenu, JSON_UNESCAPED_UNICODE), 'owner/'),
     'An ordinary customer received the wrong sellerBot/chat actions');
 $links = array_column($buyerMenu, 'web_app', 'text');
 $store = str_ends_with($links['ورود به مینی‌اپ']['url'], '&view=customer')
     ? substr($links['ورود به مینی‌اپ']['url'], 0, -strlen('&view=customer')) : '';
-$guide = $links['راهنمای اتصال']['url'];
+$guide = $links['📚 آموزش']['url'];
 $managedAccountLink = $links['حساب']['url'];
 
 $normalizeDynamicMenu = static function (array $menu): array {
