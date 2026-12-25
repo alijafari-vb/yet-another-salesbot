@@ -44,6 +44,7 @@ $orderId = $getValue('order');
 $page = max(1, min(9999, (int) $getValue('page')));
 
 try {
+    \Faoxima\Admin\Web\Support\Csrf::fx_csrf_guard();
     if ($isPost) {
         $action = $postValue('_action');
         if ($action === 'create_person') {
@@ -88,7 +89,8 @@ try {
                 throw new InvalidArgumentException('سفارش پیدا نشد.');
             }
             $parsed = ManualSalesWeb::parsePriceInput($_POST);
-            ManualSaleService::changePrice($pdo, $adminId, $targetOrder['id'], $parsed['amount'], $parsed['reason'], $parsed['command_key']);
+            ManualSaleService::changePrice($pdo, $adminId, $targetOrder['id'], $parsed['amount'], $parsed['reason'],
+                $parsed['command_key'], $parsed['allow_creditor']);
             $_SESSION['fx_ledger_notice'] = 'اصلاح قیمت به‌صورت سطر تعدیل در دفتر کل ثبت شد.';
             $ledgerGo(['tab' => $ledgerTab, 'order' => $targetOrder['id']]);
         } elseif ($action === 'delete_order') {
@@ -97,7 +99,8 @@ try {
                 throw new InvalidArgumentException('سفارش پیدا نشد.');
             }
             $reason = $postValue('reason') !== '' ? $postValue('reason') : 'حذف سفارش';
-            $deleted = ManualSaleService::deleteOrder($pdo, $targetOrder['id'], $adminId, $postValue('command_key'), $reason);
+            $deleted = ManualSaleService::deleteOrder($pdo, $targetOrder['id'], $adminId, $postValue('command_key'), $reason,
+                $postValue('confirm_creditor') === '1');
             $_SESSION['fx_ledger_notice'] = 'سفارش حذف و اثر مالی آن با سطر جبرانی برگشت خورد.';
             $person = $deleted['order']['person_id'] ?? null;
             $ledgerGo($person ? ['tab' => 'sale', 'person' => $person] : ['tab' => 'sale']);
@@ -184,7 +187,15 @@ unset($_SESSION['fx_ledger_notice']);
     <?php if ($ledgerNotice !== null): ?><div class="aw-notice aw-notice--success" role="status"><?= $ledgerE($ledgerNotice) ?></div><?php endif; ?>
 
     <?php if ($order !== null): ?>
-        <?php $ledgerStatus = $order['state'] === 'deleted' ? 'deleted' : ManualLedger::orderStatus($pdo, $order); ?>
+        <?php
+        $ledgerStatus = $order['state'] === 'deleted' ? 'deleted' : ManualLedger::orderStatus($pdo, $order);
+        $ledgerOrderBalance = $orderPerson !== null ? (int) $orderPerson['debt'] : 0;
+        $ledgerOrderAllocated = $order['state'] === 'delivered' ? ManualLedger::orderAllocated($pdo, $order['id']) : 0;
+        $ledgerOrderNet = $order['state'] === 'delivered' ? ManualLedger::orderNet($pdo, $order['id']) : 0;
+        $ledgerOrderRemaining = $order['state'] === 'delivered' ? ManualLedger::orderRemaining($pdo, $order['id']) : 0;
+        $ledgerDeleteNeedsCreditor = $order['state'] === 'delivered'
+            && ($ledgerOrderAllocated > 0 || ($ledgerOrderBalance - $ledgerOrderNet) < 0);
+        ?>
         <section class="aw-card ms-detail">
             <div class="aw-card__head"><h2>سفارش دستی</h2>
                 <span class="ms-state"><?= $ledgerE($order['state'] === 'deleted' ? 'حذف‌شده' : ManualLedger::orderStatusLabel($ledgerStatus)) ?></span></div>
@@ -192,12 +203,17 @@ unset($_SESSION['fx_ledger_notice']);
                 <div><dt>نام اشتراک</dt><dd><bdi><?= $ledgerE($order['username']) ?></bdi></dd></div>
                 <div><dt>موقعیت</dt><dd><?= $ledgerE($order['panel_name']) ?></dd></div>
                 <div><dt>مبلغ سفارش</dt><dd><?= $ledgerE($ledgerMoney($order['amount'])) ?> تومان</dd></div>
+                <?php if ($order['state'] === 'delivered' && $order['order_kind'] !== 'debt'): ?>
+                    <div><dt>پرداخت تخصیص‌یافته به سفارش</dt><dd><?= $ledgerE($ledgerMoney($ledgerOrderAllocated)) ?> تومان</dd></div>
+                    <div><dt>اعتبار شخص</dt><dd><?= $ledgerE($ledgerMoney(ManualLedger::personCredit($ledgerOrderBalance))) ?> تومان</dd></div>
+                <?php endif; ?>
                 <div><dt>وضعیت تحویل</dt><dd><?= $ledgerE(ManualSales::ORDER_STATES[$order['state']] ?? ($order['state'] === 'deleted' ? 'حذف‌شده' : $order['state'])) ?></dd></div>
                 <div><dt>زمان ثبت</dt><dd><?= $ledgerE($ledgerDate($order['created_at'])) ?></dd></div>
                 <?php if ($orderPerson !== null): ?><div><dt>پروندهٔ مشتری</dt><dd><a href="<?= $ledgerE($ledgerUrl(['tab' => 'sale', 'person' => $orderPerson['id']])) ?>"><?= $ledgerE($orderPerson['display_name']) ?></a> <small><bdi><?= $ledgerE($orderPerson['id']) ?></bdi></small></dd></div><?php endif; ?>
             </dl>
             <?php if ($order['state'] === 'delivered' && $order['order_kind'] !== 'debt'): ?>
-                <p class="aw-note">مانده از دفتر کل: <?= $ledgerE($ledgerMoney(ManualLedger::orderRemaining($pdo, $order['id']))) ?> تومان</p>
+                <?= ManualSalesWeb::creditNotice($ledgerOrderBalance, $ledgerStatus) ?>
+                <p class="aw-note">مانده از دفتر کل: <?= $ledgerE($ledgerMoney($ledgerOrderRemaining)) ?> تومان · تخصیص‌یافته: <?= $ledgerE($ledgerMoney($ledgerOrderAllocated)) ?> تومان</p>
                 <div class="aw-report-grid">
                     <form class="aw-card aw-form" method="post" action="<?= $ledgerE($ledgerUrl(['tab' => $ledgerTab, 'order' => $order['id']])) ?>">
                         <?= ManualSalesWeb::csrfField() ?>
@@ -207,6 +223,7 @@ unset($_SESSION['fx_ledger_notice']);
                         <h2>اصلاح قیمت سفارش</h2>
                         <label class="aw-field">مبلغ جدید (تومان)<input name="amount" inputmode="numeric" value="<?= (int) $order['amount'] ?>" required></label>
                         <label class="aw-field">دلیل اصلاح<input name="reason" maxlength="250" required></label>
+                        <label class="aw-field"><input type="checkbox" name="confirm_creditor" value="1"> در صورت کاهش قیمت به زیر پرداخت‌ها یا بستانکار شدن حساب، تأیید صریح می‌کنم</label>
                         <footer><button class="btn btn-outline" type="submit">ثبت اختلاف در دفتر کل</button></footer>
                     </form>
                     <form class="aw-card aw-form" method="post" action="<?= $ledgerE($ledgerUrl(['tab' => $ledgerTab, 'order' => $order['id']])) ?>">
@@ -216,7 +233,9 @@ unset($_SESSION['fx_ledger_notice']);
                         <input type="hidden" name="command_key" value="<?= $ledgerE(bin2hex(random_bytes(16))) ?>">
                         <h2>حذف سفارش</h2>
                         <p class="aw-note">اثر مالی سفارش با سطر جبرانی برمی‌گردد و سرویس روی پنل باقی می‌ماند.</p>
+                        <?php if ($ledgerDeleteNeedsCreditor): ?><p class="aw-note">⚠️ با حذف این سفارش حساب مشتری بستانکار می‌شود یا پرداخت تخصیص‌یافته دارد؛ برای ادامه تأیید صریح بستانکار لازم است.</p><?php endif; ?>
                         <label class="aw-field">دلیل حذف<input name="reason" maxlength="250" required></label>
+                        <label class="aw-field"><input type="checkbox" name="confirm_creditor" value="1"> تأیید صریح بستانکار شدن حساب</label>
                         <footer><button class="btn ms-danger" type="submit">تأیید حذف سفارش</button></footer>
                     </form>
                 </div>
@@ -231,6 +250,7 @@ unset($_SESSION['fx_ledger_notice']);
             <p><strong><?= $ledgerE($selectedPerson['display_name']) ?></strong> <small>شناسه <bdi><?= $ledgerE($selectedPerson['id']) ?></bdi></small></p>
             <p>بدهی فعلی: <?= $ledgerE($ledgerMoney($selectedPerson['debt'])) ?> تومان <?= (int) $selectedPerson['debt'] < 0 ? '(بستانکار)' : '' ?>
                 · تعداد اشتراک: <?= (int) $selectedPerson['subscriptions_count'] ?></p>
+            <?= ManualSalesWeb::creditNotice((int) $selectedPerson['debt']) ?>
             <a class="btn btn-outline" href="<?= $ledgerE($ledgerUrl(['tab' => 'sale'])) ?>">انتخاب مشتری دیگر</a>
         </section>
         <form class="aw-card aw-form" method="post" action="<?= $ledgerE($ledgerUrl(['tab' => 'sale', 'person' => $selectedPerson['id']])) ?>">
@@ -304,7 +324,8 @@ unset($_SESSION['fx_ledger_notice']);
         <section class="aw-card">
             <h2>اشتراک انتخاب‌شده</h2>
             <p><strong><bdi><?= $ledgerE($selectedSubscription['username']) ?></bdi></strong> · <?= $ledgerE($selectedSubscription['panel_name']) ?></p>
-            <?php if (!empty($selectedSubscription['owner'])): ?><p>مشتری: <?= $ledgerE($selectedSubscription['owner']['display_name']) ?> <small><bdi><?= $ledgerE($selectedSubscription['owner']['id']) ?></bdi></small></p><?php endif; ?>
+            <?php if (!empty($selectedSubscription['owner'])): ?><p>مشتری: <?= $ledgerE($selectedSubscription['owner']['display_name']) ?> <small><bdi><?= $ledgerE($selectedSubscription['owner']['id']) ?></bdi></small></p>
+                <?= ManualSalesWeb::creditNotice((int) ($selectedSubscription['owner']['debt'] ?? 0)) ?><?php endif; ?>
             <a class="btn btn-outline" href="<?= $ledgerE($ledgerUrl(['tab' => 'renew'])) ?>">انتخاب اشتراک دیگر</a>
         </section>
         <form class="aw-card aw-form" method="post" action="<?= $ledgerE($ledgerUrl(['tab' => 'renew', 'subscription' => $selectedSubscription['id']])) ?>">

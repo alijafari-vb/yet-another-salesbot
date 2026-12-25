@@ -119,13 +119,15 @@ final class ManualSaleService
         return ManualLedger::adjust($pdo, $personId, $kind, $amount, $reason, $actor, $idem, $orderId, null, $allowCreditor);
     }
 
-    public static function changePrice(PDO $pdo, string $actor, string $orderId, int $newAmount, string $reason, string $commandKey): array
+    public static function changePrice(PDO $pdo, string $actor, string $orderId, int $newAmount, string $reason,
+        string $commandKey, bool $allowCreditor = false): array
     {
         $idem = 'price:' . ManualLedger::normalizeIdem($commandKey);
-        return ManualLedger::adjustOrderPrice($pdo, $orderId, $newAmount, $reason, $actor, $idem);
+        return ManualLedger::adjustOrderPrice($pdo, $orderId, $newAmount, $reason, $actor, $idem, $allowCreditor);
     }
 
-    public static function deleteOrder(PDO $pdo, string $orderId, string $actor, string $commandKey, string $reason = 'حذف سفارش'): array
+    public static function deleteOrder(PDO $pdo, string $orderId, string $actor, string $commandKey,
+        string $reason = 'حذف سفارش', bool $allowCreditor = false): array
     {
         if (!ManualSales::validId($orderId)) {
             throw new InvalidArgumentException('سفارش معتبر نیست.');
@@ -148,7 +150,7 @@ final class ManualSaleService
         if ($personId === '' || !ManualSales::validId($personId)) {
             throw new InvalidArgumentException('پروندهٔ سفارش مشخص نیست.');
         }
-        return ManualLedger::txLockPersons($pdo, [$personId], static function () use ($pdo, $orderId, $actor, $reason, $order): array {
+        return ManualLedger::txLockPersons($pdo, [$personId], static function () use ($pdo, $orderId, $actor, $reason, $order, $allowCreditor): array {
             $statement = $pdo->prepare('SELECT * FROM admin_manual_sale WHERE id=? FOR UPDATE');
             $statement->execute([$orderId]);
             $current = $statement->fetch(PDO::FETCH_ASSOC);
@@ -161,7 +163,7 @@ final class ManualSaleService
             if (in_array($current['state'], ['provisioning', 'review'], true)) {
                 throw new InvalidArgumentException('ابتدا نتیجهٔ سفارش را از پنل بررسی کنید.');
             }
-            $reversed = ManualLedger::reverseOrderForDeleteInTx($pdo, $orderId, $actor, $reason);
+            $reversed = ManualLedger::reverseOrderForDeleteInTx($pdo, $orderId, $actor, $reason, $allowCreditor);
             $pdo->prepare("UPDATE admin_manual_sale SET delivery_at=COALESCE(delivery_at, IF(state='delivered', created_at, NULL)),
                 state='deleted' WHERE id=?")->execute([$orderId]);
             $statement->execute([$orderId]);
@@ -203,8 +205,9 @@ final class ManualSaleService
             'more' => $offset + $perPage < $total, 'total' => $total];
     }
 
-    public static function deleteSubscription(PDO $pdo, string $subscriptionId, ?object $provider, string $actor, string $reason = 'حذف اشتراک'): void
+    public static function deleteSubscription(PDO $pdo, string $subscriptionId, ?object $provider, string $actor,
+        string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
-        ManualSaleProvisioning::deleteSubscription($pdo, $subscriptionId, $provider, $actor, $reason);
+        ManualSaleProvisioning::deleteSubscription($pdo, $subscriptionId, $provider, $actor, $reason, $allowCreditor);
     }
 }

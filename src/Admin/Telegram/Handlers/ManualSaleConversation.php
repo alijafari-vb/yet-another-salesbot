@@ -1479,10 +1479,10 @@ final class ManualLedgerConversation
                 ]);
                 self::store($pdo, $admin);
                 $debt = ManualLedger::balance($pdo, (string) $draft['person']);
-                $text = ($order['state'] === 'delivered' ? '✅ سفارش ثبت و تحویل شد.' : '⏳ سفارش ثبت شد و منتظر تأیید تحویل است.')
+                $text = ($order['state'] === 'delivered' ? '✅ سفارش ثبت و تحویل شد.' : '⏳ سفارش ثبت و منتظر تأیید تحویل است.')
                     . "\n\n👤 " . self::e((string) $draft['person_name']) . "\n📦 <code>" . self::e((string) $draft['username']) . "</code>"
                     . "\n💰 " . self::money((int) $draft['price']) . " تومان"
-                    . "\n💳 بدهی فعلی: " . self::money($debt) . ' تومان' . ($debt < 0 ? ' (بستانکار)' : '');
+                    . self::accountSummary($pdo, (string) $draft['person']);
                 self::reply($admin, $text, [
                     [['👥 پروندهٔ مشتری', 'person:' . $draft['person'] . ':1']],
                     [['🆕 فروش دستی دیگر', 'new'], ['🔄 تمدید دستی', 'renew']],
@@ -1503,7 +1503,7 @@ final class ManualLedgerConversation
                 $text = ($order['state'] === 'delivered' ? '✅ تمدید ثبت و تحویل شد.' : '⏳ تمدید ثبت شد و منتظر تأیید تحویل است.')
                     . "\n\n📦 <code>" . self::e((string) $draft['username']) . '</code>'
                     . "\n💰 " . self::money((int) $draft['price']) . " تومان"
-                    . "\n💳 بدهی فعلی: " . self::money($debt) . ' تومان' . ($debt < 0 ? ' (بستانکار)' : '');
+                    . self::accountSummary($pdo, (string) $draft['person']);
                 self::reply($admin, $text, [
                     [['👥 پروندهٔ مشتری', 'person:' . $draft['person'] . ':1']],
                     [['🔄 تمدید دستی دیگر', 'renew'], ['🆕 فروش دستی', 'new']],
@@ -1797,10 +1797,12 @@ final class ManualLedgerConversation
                 . "\n📍 " . self::e((string) ($draft['panel_name'] ?? ''))
                 . "\n📦 <code>" . self::e((string) ($draft['username'] ?? '')) . '</code>'
                 . "\n📊 " . (int) ($draft['volume'] ?? 0) . ' گیگابایت · ' . (int) ($draft['days'] ?? 0) . ' روز'
-                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان',
+                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان'
+                . self::accountSummary($pdo, (string) ($draft['person'] ?? '')),
             'renew_review' => "<b>بازبینی تمدید دستی</b>\n\n📦 <code>" . self::e((string) ($draft['username'] ?? '')) . '</code>'
                 . "\n📊 " . (int) ($draft['volume'] ?? 0) . ' گیگابایت · ' . (int) ($draft['days'] ?? 0) . ' روز'
-                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان',
+                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان'
+                . self::accountSummary($pdo, (string) ($draft['person'] ?? '')),
             'person_new_name' => 'نام شخص جدید را بفرستید.',
             'pay_amount' => 'مبلغ پرداخت را به تومان بفرستید.\nشخص: ' . self::e((string) ($draft['person'] ?? '')),
             'pay_order' => 'پرداخت به کدام سفارش تعلق دارد؟ بدون ارجاع یعنی تخصیص FIFO به قدیمی‌ترین سفارش باز.',
@@ -1838,6 +1840,19 @@ final class ManualLedgerConversation
         }
         $rows[] = $nav;
         self::reply($admin, $prefix . $text, $rows);
+    }
+
+    private static function accountSummary(PDO $pdo, string $personId): string
+    {
+        if ($personId === '' || ManualPeople::find($pdo, $personId) === null) {
+            return '';
+        }
+        $balance = ManualLedger::balance($pdo, $personId);
+        $credit = ManualLedger::personCredit($balance);
+        if ($credit > 0) {
+            return "\n💳 اعتبار فعلی: " . self::money($credit) . ' تومان (بستانکار؛ پیش از دریافت وجه جدید بررسی کنید)';
+        }
+        return "\n💳 بدهی فعلی: " . self::money($balance) . ' تومان';
     }
 
     private static function adjustConfirmText(PDO $pdo, array $draft): string
@@ -1902,12 +1917,18 @@ final class ManualLedgerConversation
         if ($profile['needs_naming']) {
             $text .= "\n⚠️ این پرونده نیازمند نام‌گذاری است.";
         }
+        $credit = ManualLedger::personCredit($debt);
+        if ($credit > 0) {
+            $text .= "\n⚠️ اعتبار شخص: " . self::money($credit) . ' تومان (بستانکار؛ پیش از دریافت وجه جدید بررسی کنید)';
+        }
         foreach (array_slice($subscriptions, 0, 3) as $subscription) {
             $text .= "\n\n📦 <code>" . self::e((string) $subscription['username']) . '</code> · ' . self::e((string) $subscription['panel_name']);
         }
         foreach ($orders['items'] as $order) {
             $text .= "\n🧾 " . self::e((string) $order['username']) . ' · ' . self::money((int) $order['amount'])
-                . ' تومان · ' . self::e((string) $order['status_label']);
+                . ' تومان · ' . self::e((string) $order['status_label'])
+                . ' · تخصیص ' . self::money((int) ($order['allocated'] ?? 0))
+                . ' · مانده ' . self::money((int) ($order['remaining'] ?? 0));
         }
         foreach ($transactions['items'] as $row) {
             $text .= "\n• " . self::e(ManualLedger::KINDS[$row['kind']] ?? '') . ' '

@@ -115,7 +115,20 @@ final class ManualSalesWeb
         $amount = self::intInput($input['amount'] ?? null, 0, ManualSales::MAX_PRICE, 'مبلغ جدید را به تومان صحیح وارد کنید.');
         $reason = ManualLedger::validateReason((string) ($input['reason'] ?? ''), true);
         return ['amount' => $amount, 'reason' => $reason,
+            'allow_creditor' => !empty($input['confirm_creditor']),
             'command_key' => ManualLedger::normalizeIdem((string) ($input['command_key'] ?? ''))];
+    }
+
+    public static function creditNotice(int $personBalance, string $orderStatus = ''): string
+    {
+        $credit = ManualLedger::personCredit($personBalance);
+        if ($credit <= 0) {
+            return '';
+        }
+        $tail = in_array($orderStatus, ['unpaid', 'partial'], true)
+            ? ' این سفارش هنوز به‌طور کامل تخصیص نیافته است.' : '';
+        return '<div class="aw-notice" role="status"><p>این مشتری ' . self::escape(self::money($credit))
+            . ' تومان اعتبار (بستانکار) دارد؛ پیش از دریافت وجه جدید دوباره بررسی کنید.' . $tail . '</p></div>';
     }
 
     public static function similarWarning(array $similar): string

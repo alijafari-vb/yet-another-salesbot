@@ -236,6 +236,7 @@ final class ManualPeople
             $item['ledger_status'] = ManualLedger::orderStatus($pdo, $item);
             $item['status_label'] = ManualLedger::orderStatusLabel($item['ledger_status']);
             $item['remaining'] = ManualLedger::orderRemaining($pdo, (string) $item['id']);
+            $item['allocated'] = ManualLedger::orderAllocated($pdo, (string) $item['id']);
         }
         unset($item);
         return ['items' => $items, 'page' => $page, 'more' => $offset + $size < $total, 'total' => $total];

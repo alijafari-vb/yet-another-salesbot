@@ -48,6 +48,7 @@ $pendingPersonName = '';
 $pendingCreateToken = '';
 $report = null;
 try {
+    \Faoxima\Admin\Web\Support\Csrf::fx_csrf_guard();
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         $action = $postValue('_action');
         if ($action === 'record_payment' && $personId !== '') {
