@@ -650,6 +650,10 @@ $copyTree = static function (string $from, string $to) use (&$copyTree): void {
     }
 };
 $removeTree = static function (string $path) use (&$removeTree): void {
+    if (is_link($path)) {
+        @unlink($path);
+        return;
+    }
     if (!is_dir($path)) {
         @unlink($path);
         return;
