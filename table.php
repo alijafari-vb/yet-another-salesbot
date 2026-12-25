@@ -3890,7 +3890,7 @@ try {
                 $connect->query("ALTER TABLE checkout_order ADD COLUMN {$ckColumn} {$ckDefinition}");
             }
         }
-        $connect->query("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved'");
+        $connect->query("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved' AND reservation_expires_at IS NOT NULL AND reservation_expires_at < UNIX_TIMESTAMP()");
     } catch (Throwable $e) {
         error_log('[table.php] checkout_order migrate: ' . $e->getMessage());
     }

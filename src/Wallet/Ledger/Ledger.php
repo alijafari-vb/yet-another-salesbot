@@ -14,13 +14,16 @@ final class Ledger
 {
     public static function record($runtimePdo, $userId, string $direction, $amount, string $category, ?string $description = null, ?string $idOrder = null, ?string $refTable = null, ?string $refId = null): bool {
         $pdo = $runtimePdo;
-        $amount = (int) round((float) $amount);
-        if ($amount <= 0 || !in_array($direction, ['credit', 'debit'], true)) return false;
+        $amount = self::positiveInteger($amount);
+        if ($amount === null || !in_array($direction, ['credit', 'debit'], true)) return false;
         try {
             $balanceAfter = null;
             $bal = \Faoxima\Wallet\Balance\Balances::read($pdo, $userId);
             if ($bal !== false) {
-                $balanceAfter = (int) $bal;
+                $rawBalance = trim((string) $bal);
+                if (preg_match('/^-?[0-9]+$/D', $rawBalance)) {
+                    $balanceAfter = $rawBalance;
+                }
             }
             $stmt = $pdo->prepare(
                 "INSERT INTO wallet_ledger (id_user, direction, amount, balance_after, category, description, id_order, ref_table, ref_id) "
@@ -41,6 +44,40 @@ final class Ledger
             error_log('wallet_ledger_record failed: ' . $e->getMessage());
             return false;
         }
+    }
+
+    private static function positiveInteger($amount): ?int
+    {
+        if (is_int($amount)) {
+            return $amount > 0 ? $amount : null;
+        }
+        if (is_string($amount)) {
+            $value = trim($amount);
+            if (preg_match('/^\\+?([0-9]+)(?:\\.0+)?$/D', $value, $match) !== 1) {
+                return null;
+            }
+            $digits = ltrim($match[1], '0');
+            if ($digits === '') {
+                return null;
+            }
+            $max = (string) PHP_INT_MAX;
+            if (strlen($digits) > strlen($max)
+                || (strlen($digits) === strlen($max) && strcmp($digits, $max) > 0)) {
+                return null;
+            }
+            $value = (int) $digits;
+            return $value > 0 ? $value : null;
+        }
+        if (is_float($amount)) {
+            // Legacy callers sometimes pass integral floats from pricing code.
+            // Reject fractional, non-finite and imprecise large float values.
+            if (!is_finite($amount) || $amount <= 0 || floor($amount) != $amount
+                || $amount > 9007199254740991) {
+                return null;
+            }
+            return (int) $amount;
+        }
+        return null;
     }
 
     public static function adjustByAdmin(PDO $pdo, string $userId, string $adminId, string $direction, int $amount, string $reason, string $operation): bool

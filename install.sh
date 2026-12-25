@@ -9,9 +9,15 @@ elif locale -a 2>/dev/null | grep -qi '^C\.UTF-8$'; then
 fi
 
 readonly FAOXIMA_VERSION="1.3.5"
-readonly FAOXIMA_REPO="${FAOXIMA_REPOSITORY:-Mmd-Amir/Faoxima}"
+readonly FAOXIMA_PROJECT_REPOSITORY="alijafari-vb/yet-another-salesbot"
+readonly FAOXIMA_REPO="${FAOXIMA_REPOSITORY:-$FAOXIMA_PROJECT_REPOSITORY}"
 if [[ ! "$FAOXIMA_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]; then
     printf '%s\n' 'FAOXIMA_REPOSITORY must use owner/repository format.' >&2
+    exit 2
+fi
+if [ "$(printf '%s' "$FAOXIMA_REPO" | tr '[:upper:]' '[:lower:]')" = "mmd-amir/faoxima" ] \
+    && [ "${FAOXIMA_ALLOW_UPSTREAM_REPOSITORY:-0}" != "1" ]; then
+    printf '%s\n' 'Refusing to update from upstream Mmd-Amir/Faoxima. Use the project repository or set FAOXIMA_ALLOW_UPSTREAM_REPOSITORY=1 explicitly.' >&2
     exit 2
 fi
 readonly FAOXIMA_GITHUB="https://github.com/${FAOXIMA_REPO}"

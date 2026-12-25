@@ -507,29 +507,78 @@ final class OwnerReport
     /** @param list<array{key:string,weight:int,source:string}> $entries */
     private static function allocate(array $entries, int $total): array
     {
-        $sum = array_sum(array_column($entries, 'weight'));
+        $useBc = function_exists('bcmul') && function_exists('bcdiv') && function_exists('bcmod')
+            && function_exists('bcadd') && function_exists('bccomp');
+        $sumString = '0';
+        $sumInt = 0;
+        $sumOverflow = false;
+        $weights = [];
+        foreach ($entries as $entry) {
+            $weight = max(0, (int) $entry['weight']);
+            $weights[$entry['key']] = $weight;
+            if ($useBc) {
+                $sumString = bcadd($sumString, (string) $weight);
+            } elseif (!$sumOverflow) {
+                if ($sumInt > PHP_INT_MAX - $weight) {
+                    $sumOverflow = true;
+                    $sumString = self::decimalAdd((string) $sumInt, (string) $weight);
+                } else {
+                    $sumInt += $weight;
+                    $sumString = (string) $sumInt;
+                }
+            } else {
+                $sumString = self::decimalAdd($sumString, (string) $weight);
+            }
+        }
+        $sum = $useBc ? self::numericValue($sumString) : ($sumOverflow ? $sumString : $sumInt);
+        $sumIsBig = is_string($sum);
+        $sumString = (string) $sum;
         $shares = [];
-        foreach ($entries as $entry) $shares[$entry['key']] = ['key' => $entry['key'], 'source' => $entry['source'],
-            'weight' => $entry['weight'], 'numerator' => 0, 'denominator' => $sum, 'allocatedToman' => 0,
-            'remainder' => 0];
-        if ($total <= 0 || $sum <= 0) {
+        foreach ($entries as $entry) {
+            $weight = $weights[$entry['key']];
+            $shares[$entry['key']] = ['key' => $entry['key'], 'source' => $entry['source'],
+                'weight' => $entry['weight'], 'numerator' => 0, 'denominator' => $sum,
+                'allocatedToman' => 0, 'remainder' => 0];
+        }
+        if ($total <= 0 || $sum === 0 || $sum === '0') {
             return ['basis' => 'net_sales', 'totalToman' => $total, 'weightToman' => $sum,
                 'allocatedToman' => 0, 'unallocatedToman' => $total, 'shares' => array_values($shares)];
         }
         $allocated = 0;
         foreach ($shares as &$share) {
-            $numerator = $total * $share['weight'];
+            $weight = $weights[$share['key']];
+            $quotient = 0;
+            $remainder = 0;
+            $numerator = 0;
+            if (!$sumIsBig && $weight <= intdiv(PHP_INT_MAX, max(1, $total))) {
+                $numerator = $total * $weight;
+                $quotient = intdiv($numerator, (int) $sum);
+                $remainder = $numerator % (int) $sum;
+            } elseif ($useBc) {
+                $product = bcmul((string) $total, (string) $weight);
+                $quotient = (int) bcdiv($product, $sumString, 0);
+                $remainder = self::numericValue(bcmod($product, $sumString));
+                $numerator = self::numericValue($product);
+            } else {
+                $product = self::decimalMultiply((string) $total, (string) $weight);
+                [$quotientString, $remainderString] = self::decimalDivMod($product, $sumString);
+                $quotient = (int) $quotientString;
+                $remainder = self::numericValue($remainderString);
+                $numerator = self::numericValue($product);
+            }
             $share['numerator'] = $numerator;
-            $share['allocatedToman'] = intdiv($numerator, $sum);
-            $share['remainder'] = $numerator % $sum;
-            $allocated += $share['allocatedToman'];
+            $share['allocatedToman'] = $quotient;
+            $share['remainder'] = $remainder;
+            $allocated += $quotient;
         }
         unset($share);
         $leftover = $total - $allocated;
         if ($leftover > 0) {
             $order = array_keys($shares);
-            usort($order, static fn (string $a, string $b): int =>
-                [$shares[$b]['remainder'], $a] <=> [$shares[$a]['remainder'], $b]);
+            usort($order, static function (string $a, string $b) use ($shares): int {
+                $comparison = self::compareNumeric($shares[$b]['remainder'], $shares[$a]['remainder']);
+                return $comparison !== 0 ? $comparison : strcmp($a, $b);
+            });
             for ($i = 0; $i < $leftover; $i++) $shares[$order[$i % count($order)]]['allocatedToman']++;
         }
         return ['basis' => 'net_sales', 'totalToman' => $total, 'weightToman' => $sum,
@@ -538,6 +587,112 @@ final class OwnerReport
                 unset($share['remainder']);
                 return $share;
             }, array_values($shares))];
+    }
+
+    private static function numericValue(string $value)
+    {
+        $value = ltrim(trim($value), '0');
+        if ($value === '') return 0;
+        $max = (string) PHP_INT_MAX;
+        if (strlen($value) < strlen($max) || (strlen($value) === strlen($max) && strcmp($value, $max) <= 0)) {
+            return (int) $value;
+        }
+        return $value;
+    }
+
+    private static function compareNumeric($left, $right): int
+    {
+        $left = ltrim((string) $left, '0');
+        $right = ltrim((string) $right, '0');
+        $left = $left === '' ? '0' : $left;
+        $right = $right === '' ? '0' : $right;
+        $max = (string) PHP_INT_MAX;
+        $leftInt = strlen($left) < strlen($max) || (strlen($left) === strlen($max) && strcmp($left, $max) <= 0);
+        $rightInt = strlen($right) < strlen($max) || (strlen($right) === strlen($max) && strcmp($right, $max) <= 0);
+        if ($leftInt && $rightInt) return ((int) $left) <=> ((int) $right);
+        return strlen($left) <=> strlen($right) ?: strcmp($left, $right);
+    }
+
+    private static function decimalAdd(string $left, string $right): string
+    {
+        $left = ltrim($left, '0');
+        $right = ltrim($right, '0');
+        $i = strlen($left) - 1;
+        $j = strlen($right) - 1;
+        $carry = 0;
+        $result = '';
+        while ($i >= 0 || $j >= 0 || $carry > 0) {
+            $sum = $carry + ($i >= 0 ? (int) $left[$i--] : 0) + ($j >= 0 ? (int) $right[$j--] : 0);
+            $result = (string) ($sum % 10) . $result;
+            $carry = intdiv($sum, 10);
+        }
+        return ltrim($result, '0') ?: '0';
+    }
+
+    private static function decimalMultiply(string $left, string $right): string
+    {
+        $left = ltrim($left, '0');
+        $right = ltrim($right, '0');
+        if ($left === '' || $right === '') return '0';
+        $digits = array_fill(0, strlen($left) + strlen($right), 0);
+        for ($i = strlen($left) - 1; $i >= 0; $i--) {
+            for ($j = strlen($right) - 1; $j >= 0; $j--) {
+                $digits[$i + $j + 1] += (int) $left[$i] * (int) $right[$j];
+            }
+        }
+        for ($i = count($digits) - 1; $i > 0; $i--) {
+            $digits[$i - 1] += intdiv($digits[$i], 10);
+            $digits[$i] %= 10;
+        }
+        return ltrim(implode('', $digits), '0') ?: '0';
+    }
+
+    private static function decimalCompare(string $left, string $right): int
+    {
+        $left = ltrim($left, '0') ?: '0';
+        $right = ltrim($right, '0') ?: '0';
+        if (strlen($left) !== strlen($right)) return strlen($left) <=> strlen($right);
+        return strcmp($left, $right) <=> 0;
+    }
+
+    private static function decimalSubtract(string $left, string $right): string
+    {
+        $i = strlen($left) - 1;
+        $j = strlen($right) - 1;
+        $borrow = 0;
+        $result = '';
+        while ($i >= 0) {
+            $digit = (int) $left[$i--] - $borrow - ($j >= 0 ? (int) $right[$j--] : 0);
+            if ($digit < 0) {
+                $digit += 10;
+                $borrow = 1;
+            } else {
+                $borrow = 0;
+            }
+            $result = (string) $digit . $result;
+        }
+        return ltrim($result, '0') ?: '0';
+    }
+
+    /** @return array{0:string,1:string} */
+    private static function decimalDivMod(string $dividend, string $divisor): array
+    {
+        $dividend = ltrim($dividend, '0') ?: '0';
+        $divisor = ltrim($divisor, '0') ?: '0';
+        if ($divisor === '0') return ['0', '0'];
+        if (self::decimalCompare($dividend, $divisor) < 0) return ['0', $dividend];
+        $quotient = '';
+        $remainder = '0';
+        foreach (str_split($dividend) as $digit) {
+            $remainder = ltrim($remainder . $digit, '0') ?: '0';
+            $count = 0;
+            while (self::decimalCompare($remainder, $divisor) >= 0) {
+                $remainder = self::decimalSubtract($remainder, $divisor);
+                $count++;
+            }
+            $quotient .= (string) $count;
+        }
+        return [ltrim($quotient, '0') ?: '0', $remainder];
     }
 
     private static function amount(int $value): string

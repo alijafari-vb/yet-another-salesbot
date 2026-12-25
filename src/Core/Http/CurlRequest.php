@@ -13,7 +13,7 @@ class CurlRequest {
     private $api_key = null;
     private $cookie = null;
     private bool $redactUrl = false;
-    private bool $verifyTls = false;
+    private ?bool $verifyTls = null;
     public function __construct($url) {
         $this->url = $url;
     }
@@ -26,6 +26,11 @@ class CurlRequest {
     public function requireTlsVerification(): void
     {
         $this->verifyTls = true;
+    }
+
+    public function setTlsVerification(bool $verify): void
+    {
+        $this->verifyTls = $verify;
     }
 
     public function setTimeout($seconds) {
@@ -90,9 +95,12 @@ class CurlRequest {
         foreach (\Faoxima\Services\Panels\PanelHttp::faoxima_curl_tls_options() as $tlsOption => $tlsValue) {
             curl_setopt($ch, $tlsOption, $tlsValue);
         }
-        if ($this->verifyTls) {
+        if ($this->verifyTls === true) {
             curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
             curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+        } elseif ($this->verifyTls === false) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
         }
 
         if (function_exists('faoxima_apply_curl_proxy')) {

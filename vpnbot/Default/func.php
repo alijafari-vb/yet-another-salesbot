@@ -24,15 +24,20 @@ function DirectPaymentbot($order_id,$image = 'images.jpg'){
         : ($Payment_report['dec_not_confirmed'] ?? '');
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = \Faoxima\Core\Database\Db::select("user", "*", "id", $Payment_report['id_user'],"select");
-    $Balance_id['Balance'] = json_decode(file_get_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json"),true)['Balance'];
+    $Balance_id['Balance'] = \Faoxima\Wallet\Balance\AgentBotWallet::readUserFile("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json");
     \Faoxima\Core\Database\Db::update("user","Processing_value","0", "id",$Balance_id['id']);
     \Faoxima\Core\Database\Db::update("user","Processing_value_one","0", "id",$Balance_id['id']);
     \Faoxima\Core\Database\Db::update("user","Processing_value_tow","0", "id",$Balance_id['id']);
     \Faoxima\Core\Database\Db::update("user","Processing_value_four","0", "id",$Balance_id['id']);
-        $Balance_confrim = intval($Balance_id['Balance']) + intval($Payment_report['price']);
-        $userbalance = json_decode(file_get_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json"),true);
-        $userbalance['Balance'] = $Balance_confrim;
-        file_put_contents("data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json",json_encode($userbalance));
+        $credited = \Faoxima\Wallet\Balance\AgentBotWallet::creditUserFile(
+            "data/{$Payment_report['id_user']}/{$Payment_report['id_user']}.json",
+            (int) $Payment_report['price']
+        );
+        if (empty($credited['ok'])) {
+            error_log('DirectPaymentbot wallet credit failed for ' . $Payment_report['id_user']);
+            return;
+        }
+        $Balance_confrim = (int) $credited['balance'];
         \Faoxima\Core\Database\Db::update("Payment_report","payment_Status","paid","id_order",$Payment_report['id_order']);
         $Payment_report['price'] = number_format($Payment_report['price'], 0);
         $format_price_cart = $Payment_report['price'];

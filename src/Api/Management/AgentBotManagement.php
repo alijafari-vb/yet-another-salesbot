@@ -8,10 +8,33 @@ use PDO;
 
 final class AgentBotManagement
 {
+    /**
+     * The old reseller bot is a legacy surface. Creating new copies stays
+     * disabled unless the operator explicitly enables it with
+     * FAOXIMA_LEGACY_AGENT_BOTS_ENABLED=1 (or the matching constant).
+     */
+    public static function legacyAgentBotsEnabled(): bool
+    {
+        $raw = defined('FAOXIMA_LEGACY_AGENT_BOTS_ENABLED')
+            ? FAOXIMA_LEGACY_AGENT_BOTS_ENABLED
+            : getenv('FAOXIMA_LEGACY_AGENT_BOTS_ENABLED');
+        if ($raw === false || $raw === null || $raw === '') {
+            return false;
+        }
+        if (is_bool($raw)) {
+            return $raw;
+        }
+        return in_array(strtolower(trim((string) $raw)), ['1', 'true', 'on', 'yes'], true);
+    }
+
     public static function activeBotAgent(PDO $pdo, string $method, array $data, ?string $domainhosts): void
     {
         EndpointSupport::validateMethod('POST', $method);
 
+        if (!self::legacyAgentBotsEnabled()) {
+            error_log('[api/users active_bot_agent] legacy agent bot creation is disabled');
+            EndpointSupport::sendJsonResponse(false, 'Legacy agent bot creation is disabled; use the managed seller bot.', [], 403);
+        }
 
         if (!isset($data['chat_id']) || empty($data['chat_id']))
             EndpointSupport::sendJsonResponse(false, "user-id empty", [], 200);

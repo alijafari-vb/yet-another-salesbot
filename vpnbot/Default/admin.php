@@ -368,10 +368,7 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     $stmt->bind_param("ssssssss", $user['Processing_value'], $randomString, $dateacc, $text, $payment_Status, $Payment_Method, $invoice, $ApiToken);
     $stmt->execute();
     sendmessage($from_id, $textbotlang['Admin']['ManageUser']['addbalanced'], $keyboardadmin, 'html');
-    $userbalance = json_decode(file_get_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json"), true);
-    $Balance_add_user = $userbalance['Balance'] + $text;
-    $userbalance['Balance'] = $Balance_add_user;
-    file_put_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json", json_encode($userbalance));
+    \Faoxima\Wallet\Balance\AgentBotWallet::creditUserFile("data/{$user['Processing_value']}/{$user['Processing_value']}.json", (int) $text);
     $heibalanceuser = number_format($text, 0);
     $textadd = "💎 کاربر عزیز مبلغ $heibalanceuser تومان به موجودی کیف پول تان اضافه گردید.";
     sendmessage($user['Processing_value'], $textadd, null, 'HTML');
@@ -399,10 +396,7 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     $stmt->bind_param("ssssssss", $user['Processing_value'], $randomString, $dateacc, $text, $payment_Status, $Payment_Method, $invoice, $ApiToken);
     $stmt->execute();
     sendmessage($from_id, $textbotlang['Admin']['ManageUser']['lowbalanced'], $keyboardadmin, 'html');
-    $userbalance = json_decode(file_get_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json"), true);
-    $Balance_add_user = intval($userbalance['Balance']) - intval($text);
-    $userbalance['Balance'] = $Balance_add_user;
-    file_put_contents("data/{$user['Processing_value']}/{$user['Processing_value']}.json", json_encode($userbalance));
+    \Faoxima\Wallet\Balance\AgentBotWallet::adjustUserFile("data/{$user['Processing_value']}/{$user['Processing_value']}.json", -(int) $text, true);
     $lowbalanceuser = number_format($text, 0);
     $textkam = "❌ کاربر عزیز مبلغ $lowbalanceuser تومان از  موجودی کیف پول تان کسر گردید.";
     sendmessage($user['Processing_value'], $textkam, null, 'HTML');

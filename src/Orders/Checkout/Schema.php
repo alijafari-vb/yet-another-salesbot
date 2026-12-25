@@ -74,7 +74,7 @@ final class Schema
                     $pdo->exec("ALTER TABLE checkout_order ADD COLUMN {$column} {$definition}");
                 }
             }
-            $pdo->exec("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved'");
+            $pdo->exec("UPDATE checkout_order SET reservation_state = 'released', reservation_expires_at = NULL WHERE reservation_state = 'reserved' AND reservation_expires_at IS NOT NULL AND reservation_expires_at < UNIX_TIMESTAMP()");
             if (method_exists(\Faoxima\Payments\Fulfillment\FulfillmentRuntime::class, 'rx_pf_wallet_ready')) {
                 \Faoxima\Payments\Fulfillment\WalletSchema::walletReady($runtimePdo);
             }

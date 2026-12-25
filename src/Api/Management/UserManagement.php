@@ -56,7 +56,7 @@ final class UserManagement
                 UserAccountManagement::manageShowCart($method, $data);
                 return;
             case 'zero_balance':
-                UserFunds::zeroBalance($method, $data);
+                UserFunds::zeroBalance($method, $data, $pdo);
                 return;
             case 'affiliates_users':
                 UserDirectory::affiliatesUsers($pdo, $method, $data);

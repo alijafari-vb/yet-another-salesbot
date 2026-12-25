@@ -150,7 +150,7 @@ final class Rebecca
         if (self::rebeccaVersionMarkerNew($versionPanel)) {
             return ['status' => true, 'contract' => self::CONTRACT_BY_ID, 'source' => 'version_panel', 'version' => $versionPanel];
         }
-        $response = self::rebeccaApiRequest($panelConfig, 'GET', '/api/system', null, true, true, 5, (bool) ($panelConfig['verify_tls'] ?? false));
+        $response = self::rebeccaApiRequest($panelConfig, 'GET', '/api/system', null, true, true, 5, self::rebeccaVerifyTls($panelConfig));
         $status = (int) ($response['status'] ?? 0);
         if (!empty($response['error']) && $status === 0) {
             $failure = self::rebeccaError(self::ERR_UNAVAILABLE, 'Rebecca system API is unavailable', null, ['curl_error' => (string) $response['error']]);
@@ -238,8 +238,45 @@ final class Rebecca
     ];
 }
 
-    public static function rebeccaApiRequest(array $panelConfig, string $method, string $endpoint, $payload = null, bool $asJson = true, bool $redactUrl = false, ?int $timeout = null, bool $verifyTls = false)
+    public static function rebeccaVerifyTls(array $panelConfig): bool
+    {
+        $sources = [$panelConfig];
+        if (is_array($panelConfig['panel'] ?? null)) {
+            $sources[] = $panelConfig['panel'];
+        }
+        foreach ($sources as $source) {
+            if (array_key_exists('verify_tls', $source) && $source['verify_tls'] !== null && $source['verify_tls'] !== '') {
+                return self::rebeccaTlsFlag($source['verify_tls']);
+            }
+        }
+        foreach (['FAOXIMA_REBECCA_VERIFY_TLS', 'BOT_CURL_VERIFY_TLS'] as $name) {
+            if (defined($name)) {
+                return self::rebeccaTlsFlag(constant($name));
+            }
+            $value = getenv($name);
+            if ($value !== false && trim((string) $value) !== '') {
+                return self::rebeccaTlsFlag($value);
+            }
+        }
+        return true;
+    }
+
+    private static function rebeccaTlsFlag($value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value) || is_float($value)) {
+            return $value != 0;
+        }
+        return !in_array(strtolower(trim((string) $value)), ['0', 'false', 'off', 'no'], true);
+    }
+
+    public static function rebeccaApiRequest(array $panelConfig, string $method, string $endpoint, $payload = null, bool $asJson = true, bool $redactUrl = false, ?int $timeout = null, bool $verifyTls = true)
 {
+    if (func_num_args() < 8) {
+        $verifyTls = self::rebeccaVerifyTls($panelConfig);
+    }
     $panel = $panelConfig['panel'];
     $apiKey = $panelConfig['api_key'];
     $baseUrl = self::rebeccaGetBaseUrl($panel['url_panel'] ?? null);
@@ -247,6 +284,8 @@ final class Rebecca
     $request = new CurlRequest($url);
     if ($verifyTls) {
         $request->requireTlsVerification();
+    } else {
+        $request->setTlsVerification(false);
     }
     if ($redactUrl) {
         $request->redactUrl();
@@ -634,7 +673,7 @@ final class Rebecca
 
     private static function rebeccaRequest(array $config, string $method, string $path, ?array $payload = null, bool $strictJson = false, ?int $timeout = 8): array
     {
-        $response = self::rebeccaApiRequest($config, $method, $path, $payload, true, true, $timeout, (bool) ($config['verify_tls'] ?? false));
+        $response = self::rebeccaApiRequest($config, $method, $path, $payload, true, true, $timeout, self::rebeccaVerifyTls($config));
         return self::rebeccaDecodeResponse($response, $strictJson);
     }
 
@@ -1015,7 +1054,7 @@ final class Rebecca
         }
 
         $path = '/api/users/by-id/' . $id;
-        $raw = self::rebeccaApiRequest($config, 'PATCH', $path, ['username' => $newUsername], true, true, 8, (bool) ($config['verify_tls'] ?? false));
+        $raw = self::rebeccaApiRequest($config, 'PATCH', $path, ['username' => $newUsername], true, true, 8, self::rebeccaVerifyTls($config));
         $http = (int) ($raw['status'] ?? 0);
         $transportFailure = $http === 0 || $http >= 500 || (!empty($raw['error']) && $http >= 500);
         $patchFailure = null;
@@ -1505,6 +1544,7 @@ final class Rebecca
         CURLOPT_TIMEOUT => (int) $timeoutInfo['timeout'],
         CURLOPT_CONNECTTIMEOUT => (int) $timeoutInfo['connect_timeout'],
         CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
     ]);
     $success = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);

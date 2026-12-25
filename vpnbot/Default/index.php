@@ -194,13 +194,7 @@ if ($from_id != 0) {
     $randomString = bin2hex(random_bytes(6));
     $date = time();
     $valueverify = 1;
-    if (!is_dir("data/$from_id")) {
-        mkdir("data/$from_id");
-        $data_user = json_encode(array(
-            "Balance" => 0,
-        ));
-        file_put_contents("data/$from_id/$from_id.json", $data_user);
-    }
+    \Faoxima\Wallet\Balance\AgentBotWallet::ensureUserFile("data/$from_id/$from_id.json", 0);
     $initialProcessingValue = '0';
     $initialProcessingValueOne = 'none';
     $initialProcessingValueTow = 'none';
@@ -223,7 +217,7 @@ if ($from_id != 0) {
     $stmt->execute();
 }
 $user = \Faoxima\Core\Database\Db::select("user", "*", "id", $from_id, "select");
-$user['Balance'] = json_decode(file_get_contents("data/$from_id/$from_id.json"), true)['Balance'];
+$user['Balance'] = \Faoxima\Wallet\Balance\AgentBotWallet::readUserFile("data/$from_id/$from_id.json");
 $usernameinvoice = \Faoxima\Core\Database\Db::select("invoice", "username", null, null, "FETCH_COLUMN");
 $buyreport = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "buyreport", "select")['idreport'];
 $reportnight = \Faoxima\Core\Database\Db::select("topicid", "idreport", "report", "reportnight", "select")['idreport'];
@@ -1268,6 +1262,38 @@ if (mysqli_num_rows($locationproduct) == 1) {
         \Faoxima\Telegram\Navigation\Steps::step('get_price', $from_id);
         return;
     }
+    $userWalletFile = "data/$from_id/$from_id.json";
+    $balanceBeforeUser = (int) $user['Balance'];
+    $balanceBeforeAgent = (int) $userbotbalance['Balance'];
+    if (intval($userbotbalance['pricediscount']) != 0) {
+        $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;
+        $datafactor['price_productMain'] = $datafactor['price_productMain'] - $resultper;
+    }
+    $customerCharge = (int) round($datafactor['price_product']);
+    $agentCharge = (int) round($datafactor['price_productMain']);
+    $charged = \Faoxima\Wallet\Balance\AgentBotWallet::charge(
+        $pdo,
+        (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
+        $userWalletFile,
+        $agentCharge,
+        $customerCharge
+    );
+    if (empty($charged['ok'])) {
+        sendmessage($from_id, ($charged['reason'] ?? '') === 'insufficient_user'
+            ? "❌ موجودی شما برای خرید سرویس کافی نمی باشد."
+            : "❌ خطایی در خرید رخ داده است برای رفع مشکل با پشتیبانی در ارتباط باشید", $keyboard, 'HTML');
+        if (($charged['reason'] ?? '') === 'insufficient_agent') {
+            foreach ($admin_ids as $admin) {
+                sendmessage($admin, "❌ ادمین عزیز موجودی شما به پایان رسید برای فعالسازی به ربات اصلی مراجعه و ربات خود را شارژ نمایید.", null, 'HTML');
+            }
+        }
+        \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+        return;
+    }
+    $Balance_prim = (int) $charged['user_balance'];
+    $Balancebot = (int) $charged['agent_balance'];
+    $user['Balance'] = $Balance_prim;
+    $userbotbalance['Balance'] = $Balancebot;
     Editmessagetext($from_id, $message_id, "♻️ در حال ساختن سرویس شما...", null);
     $datetimestep = strtotime("+" . $datafactor['Service_time'] . "days");
     if ($datafactor['Service_time'] == 0) {
@@ -1284,6 +1310,13 @@ if (mysqli_num_rows($locationproduct) == 1) {
     );
     $dataoutput = $ManagePanel->createUser($marzban_list_get['name_panel'], $datafactor['code_product'], $username_ac, $datac);
     if (empty($dataoutput['username'])) {
+        \Faoxima\Wallet\Balance\AgentBotWallet::credit(
+            $pdo,
+            (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
+            $userWalletFile,
+            $agentCharge,
+            $customerCharge
+        );
         $dataoutput['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($dataoutput['msg'] ?? null, $dataoutput['detail'] ?? null);
         sendmessage($from_id, $textbotlang['users']['sell']['ErrorConfig'], $keyboard, 'HTML');
         $texterros = "⭕️ خطای ساخت اشتراک  در ربات نماینده
@@ -1412,18 +1445,6 @@ if (mysqli_num_rows($locationproduct) == 1) {
         }
     }
     sendmessage($from_id, $textbotlang['users']['selectoption'], $keyboard, 'HTML');
-    if (intval($userbotbalance['pricediscount']) != 0) {
-        $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;
-        $datafactor['price_productMain'] = $datafactor['price_productMain'] - $resultper;
-    }
-    if (intval($datafactor['price_product']) != 0) {
-        $Balance_prim = $user['Balance'] - $datafactor['price_product'];
-        $userbalance = json_decode(file_get_contents("data/$from_id/$from_id.json"), true);
-        $userbalance['Balance'] = $Balance_prim;
-        file_put_contents("data/$from_id/$from_id.json", json_encode($userbalance));
-    }
-    $Balancebot = $userbotbalance['Balance'] - $datafactor['price_productMain'];
-    \Faoxima\Core\Database\Db::update("user", "Balance", $Balancebot, "id", $userbotbalance['id']);
     if ($marzban_list_get['MethodUsername'] == "متن دلخواه + عدد ترتیبی" || $marzban_list_get['MethodUsername'] == "نام کاربری + عدد به ترتیب" || $marzban_list_get['MethodUsername'] == "آیدی عددی+عدد ترتیبی" || $marzban_list_get['MethodUsername'] == "متن دلخواه نماینده + عدد ترتیبی") {
         $value = intval($user['number_username']) + 1;
         \Faoxima\Core\Database\Db::update("user", "number_username", $value, "id", $from_id);
@@ -1441,8 +1462,8 @@ if (mysqli_num_rows($locationproduct) == 1) {
     if ($countinvoice == 1) {
         $textonebuy = "📌 خرید اول کاربر";
     }
-    $balanceformatsellbefore = number_format($user['Balance'], 0);
-    $balanceagent_before = number_format($userbotbalance['Balance'], 0);
+    $balanceformatsellbefore = number_format($balanceBeforeUser, 0);
+    $balanceagent_before = number_format($balanceBeforeAgent, 0);
     $balanceagent_after = number_format($Balancebot, 0);
     $balance_after = number_format($Balance_prim, 0);
     $timejalali = jdate('Y/m/d H:i:s');
@@ -2073,9 +2094,47 @@ $textonebuy
         \Faoxima\Telegram\Navigation\Steps::step('get_price', $from_id);
         return;
     }
+    $userWalletFile = "data/$from_id/$from_id.json";
+    $balanceBeforeUser = (int) $user['Balance'];
+    if (intval($userbotbalance['pricediscount']) != 0) {
+        $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;
+        $datafactor['price_productMain'] = $datafactor['price_productMain'] - $resultper;
+    }
+    $customerCharge = (int) round($datafactor['price_product']);
+    $agentCharge = (int) round($datafactor['price_productMain']);
+    $charged = \Faoxima\Wallet\Balance\AgentBotWallet::charge(
+        $pdo,
+        (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
+        $userWalletFile,
+        $agentCharge,
+        $customerCharge
+    );
+    if (empty($charged['ok'])) {
+        sendmessage($from_id, ($charged['reason'] ?? '') === 'insufficient_user'
+            ? "❌ موجودی شما برای خرید سرویس کافی نمی باشد."
+            : "❌ خطایی در تمدید رخ داده است برای رفع مشکل با پشتیبانی در ارتباط باشید", $keyboard, 'HTML');
+        if (($charged['reason'] ?? '') === 'insufficient_agent') {
+            foreach ($admin_ids as $admin) {
+                sendmessage($admin, "❌ ادمین عزیز موجودی شما به پایان رسید برای فعالسازی به ربات اصلی مراجعه و ربات خود را شارژ نمایید.", null, 'HTML');
+            }
+        }
+        \Faoxima\Telegram\Navigation\Steps::step("home", $from_id);
+        return;
+    }
+    $Balance_prim = (int) $charged['user_balance'];
+    $Balancebot = (int) $charged['agent_balance'];
+    $user['Balance'] = $Balance_prim;
+    $userbotbalance['Balance'] = $Balancebot;
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
     $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $datafactor['Volume_constraint'], $datafactor['Service_time'], $nameloc['username'], $datafactor['code_product'], $marzban_list_get['code_panel']);
     if ($extend['status'] == false && !\Faoxima\Services\Renewal\RenewalText::rxRenewalIsPending($extend)) {
+        \Faoxima\Wallet\Balance\AgentBotWallet::credit(
+            $pdo,
+            (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
+            $userWalletFile,
+            $agentCharge,
+            $customerCharge
+        );
         $extend['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extend['msg'] ?? null, $extend['detail'] ?? null);
         $textreports = "
 خطای تمدید سرویس در ربات نماینده
@@ -2109,18 +2168,6 @@ $textonebuy
     $stmt->execute();
     $stmt->close();
     \Faoxima\Core\Database\Db::update("invoice", "Status", "active", "id_invoice", $id_invoice);
-    if (intval($datafactor['price_product']) != 0) {
-        $Balance_prim = $user['Balance'] - $datafactor['price_product'];
-        $userbalance = json_decode(file_get_contents("data/$from_id/$from_id.json"), true);
-        $userbalance['Balance'] = $Balance_prim;
-        file_put_contents("data/$from_id/$from_id.json", json_encode($userbalance));
-    }
-    if (intval($userbotbalance['pricediscount']) != 0) {
-        $resultper = ($datafactor['price_productMain'] * $userbotbalance['pricediscount']) / 100;
-        $datafactor['price_productMain'] = $datafactor['price_productMain'] - $resultper;
-    }
-    $Balancebot = $userbotbalance['Balance'] - $datafactor['price_productMain'];
-    \Faoxima\Core\Database\Db::update("user", "Balance", $Balancebot, "id", $userbotbalance['id']);
     $keyboardextendfnished = json_encode([
         'inline_keyboard' => [
             [
@@ -2132,8 +2179,8 @@ $textonebuy
         ]
     ]);
     $priceproductformat = number_format($datafactor['price_product']);
-    $balanceformatsell = number_format($userbalance = json_decode(file_get_contents("data/$from_id/$from_id.json"), true)['Balance']);
-    $balanceformatsellbefore = number_format($user['Balance'], 0);
+    $balanceformatsell = number_format(\Faoxima\Wallet\Balance\AgentBotWallet::readUserFile("data/$from_id/$from_id.json"));
+    $balanceformatsellbefore = number_format($balanceBeforeUser, 0);
     $textextend = "✅ تمدید برای سرویس شما با موفقیت صورت گرفت
 
 ▫️نام سرویس : {$nameloc['username']}
