@@ -144,3 +144,7 @@ M01.5 readiness: exact integer toman, cursor, journal replay, legacy parity, blo
 - جدول‌های قدیمی (`admin_manual_sale_payment`, `admin_manual_sale_price`, `admin_manual_order_debtor`, بخش مالی `admin_manual_person_event` و پیوندهای قدیمی) حذف نشدند و برای خواندن/برگشت مهاجرت باقی‌اند.
 - برگشت: فایل backup JSON جدول‌های قدیمی را نگه می‌دارد؛ جدول‌های ledger با تریگر append-only محافظت می‌شوند و بازگشت کامل به حالت قبل نیازمند restore پشتیبان DB/app است (طبق رویهٔ عملیاتی).
 - تست واقعی روی MySQL 8 اجرا نشد (محیط محلی MariaDB 10.4.32 بود)؛ نحو generated column و window function با MySQL 8 سازگار است ولی پیش از استقرار staging یک اجرای smoke مطلوب است.
+
+## نقشه‌برداری UI/UX (رفع `plan` CI)
+
+دو فایل پنل جدید `panel/manual_sales_ledger.php` و `panel/manual_sales_people_ledger.php` به فهرست `sources` ردیف `OP-03` در `docs/recovery/UI-UX/audit.tsv` اضافه شدند تا `check_audit.py` (job `plan`) آن‌ها را «Unmapped files in monitored directories» حساب نکند. `python3 docs/recovery/UI-UX/check_audit.py` بعد از تغییر با موفقیت اجرا شد.
