@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualLedgerSchema;
 use Faoxima\Admin\Reporting\ManualPeople;
+use Faoxima\Admin\Reporting\ManualReceiptControl;
+use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSaleService;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesMigration;
@@ -156,10 +158,10 @@ ManualLedger::charge($pdo, $orderId, $person['id'], 100000, '10', 'bot-charge-1'
 
 $access = TelegramAccess::forSender('10', ['10', '11']);
 $staffAccess = TelegramAccess::forSender('11', ['10', '11']);
-$send = static function (string $input, bool $callback = true, string $role = 'administrator', string $chatType = 'private')
+$send = static function (string $input, bool $callback = true, string $role = 'administrator', string $chatType = 'private', ?string $chatId = null)
     use ($pdo, $access, $staffAccess): bool {
     $sender = $role === 'support' ? '11' : '10';
-    $chat = ['id' => $chatType === 'private' ? $sender : '-100123', 'type' => $chatType];
+    $chat = ['id' => $chatId ?? ($chatType === 'private' ? $sender : '-100123'), 'type' => $chatType];
     $update = $callback
         ? ['callback_query' => ['data' => $input, 'message' => ['chat' => $chat], 'id' => 'ledger-cb']]
         : ['message' => ['chat' => $chat, 'text' => $input]];
@@ -248,8 +250,9 @@ checkBotLedger(($draft()['stage'] ?? '') === 'adj_confirm' && str_contains($last
 $confirmAdjust = $callbackFor('adminsale:adjokc:');
 $send($confirmAdjust);
 checkBotLedger($balance() === -30000 && str_contains($last()[1], 'بستانکار')
+    && str_contains($last()[1], 'اعتبار شخص') && str_contains($last()[1], '30,000')
     && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE kind='manual_decrease'")->fetchColumn() === 1,
-    'Confirmed creditor decrease posts with creditor label');
+    'Confirmed creditor decrease posts with creditor label and person credit warning');
 $send($confirmAdjust);
 checkBotLedger($balance() === -30000 && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE kind='manual_decrease'")->fetchColumn() === 1,
     'Repeated adjustment callback has no second effect');
@@ -279,16 +282,23 @@ checkBotLedger($draft() === [] && (int) $pdo->query('SELECT COUNT(*) FROM admin_
 
 $send('adminsale:new');
 $send('علي', false);
-$pickNew = $callbackFor('adminsale:spick:');
-checkBotLedger($pickNew !== null, 'Sale customer search returns results');
+$pickNew = null;
+foreach ($flat() as $button) {
+    if (($button['callback_data'] ?? '') === 'adminsale:spick:' . $draft()['id'] . ':' . $person['id']) {
+        $pickNew = $button['callback_data'];
+        break;
+    }
+}
+checkBotLedger($pickNew !== null, 'Sale customer search returns results for the creditor person');
 $send($pickNew);
 checkBotLedger(($draft()['stage'] ?? '') === 'sale_username', 'Single panel skips panel selection');
 $send('new-bot-user', false);
 $send('10', false);
 $send('30', false);
 $send('50000', false);
-checkBotLedger(($draft()['stage'] ?? '') === 'sale_review' && $callbackFor('adminsale:sfinish:') !== null,
-    'Sale reaches review with confirmation');
+checkBotLedger(($draft()['stage'] ?? '') === 'sale_review' && $callbackFor('adminsale:sfinish:') !== null
+    && str_contains($last()[1], 'اعتبار فعلی') && str_contains($last()[1], '30,000'),
+    'Sale review shows the person credit before collecting payment again');
 $send('adminsale:stepback:' . $draft()['id']);
 checkBotLedger(($draft()['stage'] ?? '') === 'sale_price', 'Step back reopens the previous sale step');
 $send('adminsale:cancel');
@@ -313,6 +323,9 @@ $beforeState = $draft();
 $send('adminsale:menu', true, 'support');
 checkBotLedger($draft() === $beforeState && str_contains((string) ($GLOBALS['ledgerTelegram'][0][1]['text'] ?? ''), 'خصوصی'),
     'Support cannot use the manual ledger conversation');
+$send('adminsale:menu', true, 'administrator', 'private', '99');
+checkBotLedger($draft() === $beforeState && str_contains((string) ($GLOBALS['ledgerTelegram'][0][1]['text'] ?? ''), 'خصوصی'),
+    'A private chat whose ID differs from the admin sender is rejected');
 $send('adminsale:menu', true, 'administrator', 'supergroup');
 checkBotLedger($draft() === $beforeState, 'Group updates cannot use the manual ledger conversation');
 
@@ -330,6 +343,19 @@ checkBotLedger($sold['state'] === 'delivered' && $soldAgain['id'] === $sold['id'
     && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE order_id=" . $pdo->quote($sold['id']) . " AND kind='charge'")->fetchColumn() === 1
     && $soldItem['person_id'] === $person['id'],
     'Successful delivery posts exactly one charge and duplicate confirmation is idempotent');
+$callsBeforePause = $provider->calls;
+$ordersBeforePause = (int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn();
+ManualReceiptControl::setAccepting($pdo, false);
+try {
+    ManualSaleService::sale($pdo, $provider, '10', ['person_id' => $person['id'], 'panel' => 'r1',
+        'username' => 'paused-provision', 'volume' => 1, 'days' => 5, 'price' => 12000, 'command_key' => bin2hex(random_bytes(16))]);
+    throw new RuntimeException('paused provisioning was accepted');
+} catch (InvalidArgumentException $pausedError) {
+    checkBotLedger(str_contains($pausedError->getMessage(), 'متوقف') && $provider->calls === $callsBeforePause
+        && (int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale')->fetchColumn() === $ordersBeforePause,
+        'Paused write control blocks provisioning before any provider call or order insert');
+}
+ManualReceiptControl::setAccepting($pdo, true);
 $provider->uncertain = true;
 $pending = ManualSaleService::sale($pdo, $provider, '10', ['person_id' => $person['id'], 'panel' => 'r1',
     'username' => 'ledger-review', 'volume' => 5, 'days' => 10, 'price' => 77000, 'command_key' => bin2hex(random_bytes(16))]);

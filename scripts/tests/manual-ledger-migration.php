@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualLedgerSchema;
 use Faoxima\Admin\Reporting\ManualPeople;
+use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesMigration;
 
@@ -18,9 +19,29 @@ function checkMigration(bool $ok, string $message): void
     }
 }
 
-$pdo = new PDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
+final class MigrationProbePDO extends PDO
+{
+    public static ?PDO $probe = null;
+    public static bool $backupSeen = false;
+    public static bool $pausedAtBackup = false;
+
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if (self::$probe !== null && str_contains($query, 'SELECT * FROM `admin_manual_subscription`')) {
+            self::$backupSeen = true;
+            if (ManualReceiptControl::generation(self::$probe) === null) {
+                self::$pausedAtBackup = true;
+            }
+        }
+        return parent::query($query, $fetchMode, ...$fetchModeArgs);
+    }
+}
+
+$pdo = new MigrationProbePDO(getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.'),
     getenv('FAOXIMA_TEST_DB_USER') ?: 'root', getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '',
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+MigrationProbePDO::$probe = new PDO(getenv('FAOXIMA_TEST_DSN'), getenv('FAOXIMA_TEST_DB_USER') ?: 'root',
+    getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
 $pdo->exec('CREATE TABLE invoice (id_invoice VARCHAR(200) PRIMARY KEY,bottype VARCHAR(32),user_info TEXT)');
 ManualSales::install($pdo);
@@ -57,6 +78,8 @@ foreach ([
 ] as $row) {
     $sub->execute([$row[0], 'r1', 'Fixture', $row[1], $now]);
 }
+$secretLink = 'https://secret.invalid/sub/SECRET-LINK-TOKEN-309';
+$pdo->prepare('UPDATE admin_manual_subscription SET link=? WHERE id=?')->execute([$secretLink, 'c000000000000001']);
 $pdo->exec("INSERT INTO admin_manual_subscription_person VALUES ('c000000000000001','$p1','101',1700000000)");
 $pdo->exec("INSERT INTO admin_manual_order_debtor VALUES ('d000000000000011','c000000000000001','$p0','101',1700000000)");
 
@@ -90,6 +113,8 @@ $pay->execute(['d000000000000003', 1, '101', $now, 'received', 30000, 'first']);
 $pay->execute(['d000000000000003', 2, '101', $now + 1, 'received', 10000, 'second']);
 // o8: discrepancy fixture (payments exceed received_amount 0).
 $pay->execute(['d000000000000008', 1, '101', $now, 'received', 1000, 'bad']);
+$pdo->prepare('INSERT INTO admin_manual_sale_price (sale_id,revision,actor_id,occurred_at,old_amount,new_amount,reason)
+    VALUES (?,?,?,?,?,?,?)')->execute(['d000000000000001', 1, '101', $now, 90000, 100000, 'legacy price history']);
 
 ManualLedgerSchema::install($pdo);
 checkMigration(ManualLedgerSchema::ready($pdo) && !ManualLedger::active($pdo), 'Ledger installs on legacy schema including old person columns');
@@ -102,9 +127,24 @@ checkMigration(!$dryBad['ok'] && !$dryBad['committed'] && $ledgerCount() === 0
     && in_array('legacy_payments_exceed_received', array_column($dryBad['discrepancies'], 'reason'), true),
     'Dry-run reports a payment discrepancy without writing');
 $realBad = ManualSalesMigration::run($pdo, false, $backupPath);
+$backupJson = (string) file_get_contents($backupPath);
+$backupData = json_decode($backupJson, true);
+$backupSubscriptions = $backupData['tables']['admin_manual_subscription'] ?? [];
+$backupSub = array_values(array_filter($backupSubscriptions, static fn (array $row): bool => $row['id'] === 'c000000000000001'))[0] ?? [];
 checkMigration(!$realBad['ok'] && !$realBad['committed'] && !ManualLedger::active($pdo) && $ledgerCount() === 0
-    && is_file($backupPath) && isset(json_decode((string) file_get_contents($backupPath), true)['tables']['admin_manual_sale']),
-    'Non-zero discrepancy stops migration, rolls back ledger and keeps a backup snapshot');
+    && is_file($backupPath) && isset($backupData['tables']['admin_manual_sale'])
+    && (ManualReceiptControl::generation($pdo) !== null),
+    'Non-zero discrepancy stops migration, rolls back ledger, restores writes and keeps a backup snapshot');
+checkMigration(MigrationProbePDO::$backupSeen && MigrationProbePDO::$pausedAtBackup,
+    'Migration pauses the shared write control before taking the backup snapshot');
+checkMigration(!str_contains($backupJson, $secretLink) && !str_contains($backupJson, 'SECRET-LINK-TOKEN-309')
+    && array_key_exists('link', $backupSub) && $backupSub['link'] === null
+    && in_array('admin_manual_subscription.link', $backupData['redacted_columns'] ?? [], true)
+    && (string) $pdo->query("SELECT link FROM admin_manual_subscription WHERE id='c000000000000001'")->fetchColumn() === $secretLink,
+    'Backup redacts subscription access links and leaves the live subscription link intact');
+if (DIRECTORY_SEPARATOR !== '\\') {
+    checkMigration((fileperms($backupPath) & 0777) === 0600, 'Backup file is mode 0600 on POSIX');
+}
 unlink($backupPath);
 
 $pdo->exec("UPDATE admin_manual_sale SET received_amount=1000 WHERE id='d000000000000008'");
@@ -161,13 +201,42 @@ $dryAgain = ManualSalesMigration::run($pdo, true);
 $realAgain = ManualSalesMigration::run($pdo, false, $backupPath);
 checkMigration($dryAgain['ok'] && !$dryAgain['committed'] && $dryAgain['created'] === 0
     && $realAgain['ok'] && $realAgain['committed'] && $realAgain['created'] === 0 && $realAgain['skipped'] > 0
-    && $ledgerCount() === $countBefore, 'Repeated migration and dry-run are idempotent');
+    && $ledgerCount() === $countBefore && ManualReceiptControl::generation($pdo) !== null,
+    'Repeated migration and dry-run are idempotent and restore the open write control');
 checkMigration((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale_payment')->fetchColumn() === $paymentsBefore
     && (string) $pdo->query("SELECT GROUP_CONCAT(amount ORDER BY id) FROM admin_manual_sale")->fetchColumn() === $saleAmountBefore,
     'Legacy financial tables remain read-only after migration');
 checkMigration(ManualPeople::find($pdo, $p1)['normalized_name'] === 'هم نام', 'Legacy person rows are preserved and normalized');
 if (is_file($backupPath)) {
     unlink($backupPath);
+}
+checkMigration((int) $pdo->query('SELECT COUNT(*) FROM admin_manual_sale_price')->fetchColumn() === 1
+    && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE reason='legacy price history'")->fetchColumn() === 0,
+    'Legacy price history table stays intact and is not copied as a ledger row');
+checkMigration((string) $pdo->query("SELECT link FROM admin_manual_subscription WHERE id='c000000000000001'")->fetchColumn() === $secretLink,
+    'Migration keeps the live subscription link usable after backup redaction');
+ManualReceiptControl::setAccepting($pdo, false);
+$pausedDry = ManualSalesMigration::run($pdo, true);
+checkMigration($pausedDry['ok'] && !$pausedDry['committed'] && ManualReceiptControl::generation($pdo) === null,
+    'Dry-run started while paused keeps the write control paused');
+ManualReceiptControl::setAccepting($pdo, true);
+$faultOrder = 'dfffffffffffffff';
+$pdo->prepare("INSERT INTO admin_manual_sale (id,admin_id,panel_code,panel_name,username,gigabytes,days,amount,ip_limit,
+    state,created_at,delivery_at,subscription_id,order_kind,person_id)
+    VALUES (?,'101','r1','Fixture','fault',1,1,1000,0,'delivered',?,?,?,'sale',?)")
+    ->execute([$faultOrder, $now, $now, 'c000000000000001', 'ffffffffffffffff']);
+$faultBackup = sys_get_temp_dir() . '/yasb309-fault-' . bin2hex(random_bytes(4)) . '.json';
+$faultThrown = false;
+try {
+    ManualSalesMigration::run($pdo, false, $faultBackup);
+} catch (RuntimeException $error) {
+    $faultThrown = str_contains($error->getMessage(), 'قابل انتساب');
+}
+checkMigration($faultThrown && ManualReceiptControl::generation($pdo) !== null
+    && $ledgerCount() === $countBefore && is_file($faultBackup),
+    'Unexpected migration error rolls back, restores writes and keeps the backup');
+if (is_file($faultBackup)) {
+    unlink($faultBackup);
 }
 
 echo "Manual ledger migration: dry-run, backup, discrepancy stop, exact zero-diff reconciliation, debt orders, historical payments, reversals, flagged people and repeat idempotency passed.\n";

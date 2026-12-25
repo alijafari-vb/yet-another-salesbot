@@ -5,7 +5,11 @@ declare(strict_types=1);
 use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualLedgerSchema;
 use Faoxima\Admin\Reporting\ManualPeople;
+use Faoxima\Admin\Reporting\ManualReceiptControl;
+use Faoxima\Admin\Reporting\ManualSaleProvisioning;
+use Faoxima\Admin\Reporting\ManualSaleReceipts;
 use Faoxima\Admin\Reporting\ManualSaleService;
+use Faoxima\Admin\Reporting\ManualSalesAssignments;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesWeb;
 use Faoxima\Admin\Web\Support\PanelAccess;
@@ -33,6 +37,58 @@ function rejectsLedger(string $class, callable $action): void
     throw new RuntimeException("Expected $class.");
 }
 
+function runLockedLedgerWorkers(PDO $pdo, string $personId, array $workerCalls): array
+{
+    $pdo->beginTransaction();
+    try {
+        $lock = $pdo->prepare('SELECT id FROM admin_manual_person WHERE id=? FOR UPDATE');
+        $lock->execute([$personId]);
+        checkLedger($lock->fetchColumn() !== false, 'Coordinator locked the person row');
+        $workers = [];
+        foreach ($workerCalls as $args) {
+            $process = proc_open([PHP_BINARY, __FILE__, ...$args],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            checkLedger(is_resource($process), 'Start ledger concurrency worker');
+            fclose($pipes[0]);
+            $workers[] = [$process, $pipes];
+        }
+        $waiters = 0;
+        for ($i = 0; $i < 100; $i++) {
+            try {
+                $waiters = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state='LOCK WAIT'")->fetchColumn();
+            } catch (Throwable $error) {
+                $waiters = 0;
+            }
+            if ($waiters >= count($workerCalls)) {
+                break;
+            }
+            usleep(50000);
+        }
+        if ($waiters < count($workerCalls)) {
+            usleep(300000);
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+    $results = [];
+    foreach ($workers as [$process, $pipes]) {
+        $out = trim(stream_get_contents($pipes[1]));
+        $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $code = proc_close($process);
+        checkLedger($code === 0 && $out !== '', 'Ledger concurrency worker finished. ' . $err . ' ' . $out);
+        $decoded = json_decode($out, true);
+        checkLedger(is_array($decoded), 'Ledger concurrency worker returned JSON. ' . $out . ' ' . $err);
+        $results[] = $decoded;
+    }
+    return $results;
+}
+
 final class CountingPDO extends PDO
 {
     public int $statements = 0;
@@ -53,6 +109,32 @@ final class CountingPDO extends PDO
 $dsn = getenv('FAOXIMA_TEST_DSN') ?: throw new RuntimeException('Use a disposable test database.');
 $user = getenv('FAOXIMA_TEST_DB_USER') ?: 'root';
 $password = getenv('FAOXIMA_TEST_DB_PASSWORD') ?: '';
+
+if (in_array($argv[1] ?? '', ['pay-worker', 'adjust-worker', 'reverse-worker'], true)) {
+    $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout=10');
+    $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    try {
+        $mode = $argv[1];
+        if ($mode === 'pay-worker') {
+            [$personId, $amount, $key] = array_slice($argv, 2, 3);
+            $result = ManualSaleService::recordPayment($pdo, '10', $personId, (int) $amount, $key);
+            $out = ['ok' => true, 'created' => $result['created'], 'credit' => $result['credit']];
+        } elseif ($mode === 'adjust-worker') {
+            [$personId, $kind, $amount, $key] = array_slice($argv, 2, 4);
+            $result = ManualSaleService::adjust($pdo, '10', $personId, $kind, (int) $amount, 'تست هم‌زمانی', $key, false);
+            $out = ['ok' => true, 'created' => $result['created'], 'balance' => $result['balance']];
+        } else {
+            [$paymentId, $key] = array_slice($argv, 2, 2);
+            $result = ManualSaleService::reversePayment($pdo, '10', $paymentId, $key, 'برگشت هم‌زمانی');
+            $out = ['ok' => true, 'created' => $result['created']];
+        }
+    } catch (Throwable $error) {
+        $out = ['ok' => false, 'class' => $error::class, 'message' => $error->getMessage()];
+    }
+    echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+    exit(0);
+}
 
 if (($argv[1] ?? '') === 'transfer-worker') {
     [$worker, $subA, $subB, $personA, $personB] = array_slice($argv, 2, 6);
@@ -216,6 +298,49 @@ checkLedger($deletedAgain['reversed'] === [] && ManualLedger::balance($pdo, $per
     'Repeated order deletion never adds a second reversal');
 rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteOrder($pdo, $orderReview, '10', 'delete-review'));
 
+// Paid-order deletion and under-allocation price cuts require explicit creditor confirmation.
+$personD = ManualPeople::create($pdo, 'مشتری تأیید بستانکار', '10');
+$subD = $nextSub();
+$addSubscription($subD, 'paid-order', $personD['id']);
+$orderD = $nextOrder();
+$addOrder($orderD, $subD, $personD['id'], 60000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderD, $personD['id'], 60000, '10', 'charge-paid-d');
+ManualSaleService::recordPayment($pdo, '10', $personD['id'], 60000, 'pay-paid-d', $orderD, 'full payment');
+checkLedger(ManualLedger::orderAllocated($pdo, $orderD) === 60000 && ManualLedger::balance($pdo, $personD['id']) === 0,
+    'Paid order fixture is fully allocated');
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::changePrice($pdo, '10', $orderD, 50000, 'تخفیف', 'price-underpaid-d'));
+checkLedger((int) ManualSales::find($pdo, $orderD)['amount'] === 60000 && ManualLedger::balance($pdo, $personD['id']) === 0,
+    'Price below allocated payments is rejected without explicit creditor confirmation');
+$priceConfirmed = ManualSaleService::changePrice($pdo, '10', $orderD, 50000, 'تخفیف', 'price-underpaid-d', true);
+checkLedger($priceConfirmed['created'] && (int) $priceConfirmed['order']['amount'] === 50000
+    && ManualLedger::balance($pdo, $personD['id']) === -10000 && ManualPeople::person($pdo, $personD['id'])['creditor'],
+    'Confirmed price cut below allocated payments records a creditor balance');
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteOrder($pdo, $orderD, '10', 'delete-paid-d', 'حذف'));
+checkLedger(ManualSales::find($pdo, $orderD)['state'] === 'delivered' && ManualLedger::balance($pdo, $personD['id']) === -10000,
+    'Deleting a paid order is rejected without explicit creditor confirmation');
+$deletedPaid = ManualSaleService::deleteOrder($pdo, $orderD, '10', 'delete-paid-d', 'حذف', true);
+checkLedger($deletedPaid['order']['state'] === 'deleted' && ManualLedger::balance($pdo, $personD['id']) === -60000
+    && ManualPeople::person($pdo, $personD['id'])['creditor'] && ManualLedger::personCredit(-60000) === 60000,
+    'Confirmed paid-order deletion succeeds with creditor label');
+$creditNotice = ManualSalesWeb::creditNotice(-60000, 'unpaid');
+checkLedger(str_contains($creditNotice, 'بستانکار') && str_contains($creditNotice, 'اعتبار')
+    && str_contains($creditNotice, '60,000') && str_contains($creditNotice, 'تخصیص'),
+    'Credit notice for an unpaid order explains the person credit before collecting again');
+$personE = ManualPeople::create($pdo, 'مشتری حذف اشتراک بستانکار', '10');
+$subE = $nextSub();
+$addSubscription($subE, 'sub-creditor', $personE['id']);
+$orderE = $nextOrder();
+$addOrder($orderE, $subE, $personE['id'], 30000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderE, $personE['id'], 30000, '10', 'charge-paid-e');
+ManualSaleService::recordPayment($pdo, '10', $personE['id'], 30000, 'pay-paid-e', $orderE, 'full payment');
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteSubscription($pdo, $subE, null, '10', 'حذف اشتراک'));
+checkLedger(ManualSales::subscription($pdo, $subE) !== null && ManualSales::find($pdo, $orderE)['state'] === 'delivered',
+    'Subscription deletion with a paid order is rejected without explicit creditor confirmation');
+ManualSaleService::deleteSubscription($pdo, $subE, null, '10', 'حذف اشتراک', true);
+checkLedger(ManualSales::subscription($pdo, $subE) === null && ManualSales::find($pdo, $orderE, includeDeleted: true)['state'] === 'deleted'
+    && ManualLedger::balance($pdo, $personE['id']) === -30000,
+    'Confirmed subscription deletion reverses paid orders into creditor balance');
+
 // Append-only database triggers and unique keys.
 rejectsLedger(PDOException::class, fn () => $pdo->exec('UPDATE admin_manual_ledger SET amount=1'));
 rejectsLedger(PDOException::class, fn () => $pdo->exec('DELETE FROM admin_manual_ledger'));
@@ -269,15 +394,78 @@ checkLedger(ManualSales::find($pdo, $orderA1)['person_id'] === $personA['id']
     && ManualLedger::balance($pdo, $personC['id']) === 0,
     'Subscription transfer keeps historical order debt with the previous person');
 
+// Two real connections racing on one person: payment, manual decrease and reversal.
+$personPayRace = ManualPeople::create($pdo, 'همزمانی پرداخت', '10');
+$subPayRace = $nextSub();
+$addSubscription($subPayRace, 'race-pay', $personPayRace['id']);
+$orderPayRace = $nextOrder();
+$addOrder($orderPayRace, $subPayRace, $personPayRace['id'], 100000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderPayRace, $personPayRace['id'], 100000, '10', 'charge-race-pay');
+$racePay = runLockedLedgerWorkers($pdo, $personPayRace['id'], [
+    ['pay-worker', $personPayRace['id'], '100000', 'race-pay-1'],
+    ['pay-worker', $personPayRace['id'], '100000', 'race-pay-2'],
+]);
+$credits = array_map(static fn (array $r): int => (int) ($r['credit'] ?? -1), $racePay);
+sort($credits);
+checkLedger(count(array_filter($racePay, static fn (array $r): bool => !empty($r['ok']))) === 2
+    && $credits === [0, 100000]
+    && ManualLedger::orderAllocated($pdo, $orderPayRace) === 100000
+    && ManualLedger::balance($pdo, $personPayRace['id']) === -100000
+    && (int) $pdo->query("SELECT COALESCE(SUM(amount),0) FROM admin_manual_ledger_allocation WHERE order_id=" . $pdo->quote($orderPayRace))->fetchColumn() === 100000,
+    'Concurrent payments on one person allocate once and leave the second as credit');
+
+$personDecRace = ManualPeople::create($pdo, 'همزمانی کاهش', '10');
+ManualSaleService::adjust($pdo, '10', $personDecRace['id'], 'manual_increase', 100000, 'بدهی اولیه', 'race-dec-seed');
+$raceDec = runLockedLedgerWorkers($pdo, $personDecRace['id'], [
+    ['adjust-worker', $personDecRace['id'], 'manual_decrease', '100000', 'race-dec-1'],
+    ['adjust-worker', $personDecRace['id'], 'manual_decrease', '100000', 'race-dec-2'],
+]);
+$okCount = count(array_filter($raceDec, static fn (array $r): bool => !empty($r['ok'])));
+$rejected = array_values(array_filter($raceDec, static fn (array $r): bool => empty($r['ok'])));
+checkLedger($okCount === 1 && count($rejected) === 1
+    && $rejected[0]['class'] === InvalidArgumentException::class
+    && str_contains((string) $rejected[0]['message'], 'بستانکار')
+    && ManualLedger::balance($pdo, $personDecRace['id']) === 0
+    && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE person_id=" . $pdo->quote($personDecRace['id']) . " AND kind='manual_decrease'")->fetchColumn() === 1,
+    'Concurrent manual decreases accept one and reject the creditor over-decrease');
+
+$personRevRace = ManualPeople::create($pdo, 'همزمانی برگشت', '10');
+$subRevRace = $nextSub();
+$addSubscription($subRevRace, 'race-rev', $personRevRace['id']);
+$orderRevRace = $nextOrder();
+$addOrder($orderRevRace, $subRevRace, $personRevRace['id'], 100000, 'delivered', $now);
+ManualLedger::charge($pdo, $orderRevRace, $personRevRace['id'], 100000, '10', 'charge-race-rev');
+$racePayment = ManualSaleService::recordPayment($pdo, '10', $personRevRace['id'], 50000, 'race-pay-origin');
+$raceRev = runLockedLedgerWorkers($pdo, $personRevRace['id'], [
+    ['reverse-worker', $racePayment['ledger']['id'], 'race-rev-1'],
+    ['reverse-worker', $racePayment['ledger']['id'], 'race-rev-2'],
+]);
+$okCount = count(array_filter($raceRev, static fn (array $r): bool => !empty($r['ok'])));
+$rejected = array_values(array_filter($raceRev, static fn (array $r): bool => empty($r['ok'])));
+checkLedger($okCount === 1 && count($rejected) === 1
+    && $rejected[0]['class'] === InvalidArgumentException::class
+    && str_contains((string) $rejected[0]['message'], 'قبلاً')
+    && ManualLedger::balance($pdo, $personRevRace['id']) === 100000
+    && ManualLedger::orderAllocated($pdo, $orderRevRace) === 0
+    && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE person_id=" . $pdo->quote($personRevRace['id']) . " AND kind='payment_reversal'")->fetchColumn() === 1,
+    'Concurrent payment reversals apply once and the second is rejected cleanly');
+
 // Writing stops while the shared receipt control is paused and reinstall preserves the pause.
 $pausedBalance = ManualLedger::balance($pdo, $personC['id']);
-\Faoxima\Admin\Reporting\ManualReceiptControl::setAccepting($pdo, false);
+ManualReceiptControl::setAccepting($pdo, false);
 ManualLedgerSchema::install($pdo);
-checkLedger(\Faoxima\Admin\Reporting\ManualReceiptControl::generation($pdo) === null, 'Reinstall keeps a paused write control paused');
+checkLedger(ManualReceiptControl::generation($pdo) === null, 'Reinstall keeps a paused write control paused');
 rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::recordPayment($pdo, '10', $personC['id'], 1000, 'pay-paused'));
-checkLedger(ManualLedger::balance($pdo, $personC['id']) === $pausedBalance, 'Paused control rejects new financial writes');
-\Faoxima\Admin\Reporting\ManualReceiptControl::setAccepting($pdo, true);
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSales::changePayment($pdo, $orderA1, '10', (int) ManualSales::find($pdo, $orderA1)['payment_revision'], true));
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleProvisioning::registerDebt($pdo, new stdClass(), '10', str_repeat('a', 16), 'x', 1000));
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSalesAssignments::createPerson($pdo, 'شخص توقف', '10', bin2hex(random_bytes(16))));
+checkLedger(ManualLedger::balance($pdo, $personC['id']) === $pausedBalance, 'Paused control rejects new ledger, legacy, dossier and provisioning writes');
+ManualReceiptControl::setAccepting($pdo, true);
 checkLedger(ManualSaleService::recordPayment($pdo, '10', $personC['id'], 1000, 'pay-paused')['created'], 'Resumed control accepts the retried write');
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleReceipts::enable($pdo, $orderA1));
+rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleReceipts::receive($pdo, $orderA1, '10', bin2hex(random_bytes(16)), 0, 1000, 'cash', 'x', str_repeat('a', 32)));
+checkLedger(str_contains((string) file_get_contents(dirname(__DIR__) . '/manual-sales.php'), 'receipts_legacy_disabled_after_ledger'),
+    'Legacy receipt CLI mutations are disabled after ledger migration');
 
 // Web validation, escaping, CSRF field and access boundary.
 $saleInput = ManualSalesWeb::parseSaleInput(['person_id' => $personA['id'], 'panel' => 'r1', 'username' => 'new-user',
@@ -316,5 +504,15 @@ $source = (string) file_get_contents(dirname(__DIR__, 2) . '/panel/manual_sales_
     . (string) file_get_contents(dirname(__DIR__, 2) . '/panel/manual_sales_people_ledger.php');
 checkLedger(str_contains($source, 'ManualSalesWeb::csrfField()') && !str_contains($source, 'echo $person[\'display_name\']'),
     'Web pages render escaped fragments and CSRF-protected forms');
+checkLedger(str_contains($source, 'confirm_creditor') && str_contains($source, 'بستانکار') && str_contains($source, 'اعتبار'),
+    'Web order forms expose explicit creditor confirmation and person credit labels');
+foreach (['manual_sales.php', 'manual_sales_people.php', 'manual_sales_ledger.php', 'manual_sales_people_ledger.php'] as $panelFile) {
+    $panelSource = (string) file_get_contents(dirname(__DIR__, 2) . '/panel/' . $panelFile);
+    checkLedger(str_contains($panelSource, 'fx_csrf_guard'), 'CSRF guard is called by ' . $panelFile);
+}
+$oldWriteSource = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Admin/Reporting/ManualSales.php')
+    . (string) file_get_contents(dirname(__DIR__, 2) . '/src/Admin/Reporting/ManualSaleProvisioning.php')
+    . (string) file_get_contents(dirname(__DIR__, 2) . '/src/Admin/Reporting/ManualSalesAssignments.php');
+checkLedger(substr_count($oldWriteSource, 'assertWritingAllowed') >= 10, 'Legacy, provisioning and dossier assignment write paths check the write pause control');
 
 echo "Manual ledger: schema, append-only triggers, charge/payment/adjust/price/delete, FIFO/explicit allocation, reversal, idempotency, locks, reports, web validation/escaping/access passed.\n";
