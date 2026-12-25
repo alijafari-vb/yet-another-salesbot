@@ -443,7 +443,7 @@ final class ManualSales
         string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
         ManualLedger::assertWritingAllowed($pdo);
-        $prelocked = self::prelockedPeopleForTarget($pdo, 'subscription_id', $id);
+        $prelocked = self::prelockedPeopleForTarget($pdo, 'subscription_id', $id, $actor, true);
         Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice, $actor, $reason, $allowCreditor, $prelocked): void {
             if ($prelocked !== []) {
                 ManualLedger::lockPeople($pdo, $prelocked);
@@ -460,7 +460,8 @@ final class ManualSales
     }
 
     /** Resolve the people who could be touched before the first consistent read inside the transaction. */
-    private static function prelockedPeopleForTarget(PDO $pdo, string $column, string $id): array
+    private static function prelockedPeopleForTarget(PDO $pdo, string $column, string $id, string $actor = 'system',
+        bool $resolveOwner = false): array
     {
         if (!ManualLedger::active($pdo)) {
             return [];
@@ -468,17 +469,26 @@ final class ManualSales
         $select = $pdo->prepare("SELECT * FROM admin_manual_sale WHERE $column=? AND state<>'deleted'");
         $select->execute([$id]);
         $ids = [];
+        $owners = [];
         foreach ($select->fetchAll(PDO::FETCH_ASSOC) as $order) {
             $personId = is_string($order['person_id'] ?? null) ? $order['person_id'] : '';
             if ($personId === '' && $order['subscription_id'] !== null) {
-                $subscription = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=?');
-                $subscription->execute([(string) $order['subscription_id']]);
-                $candidate = $subscription->fetchColumn();
-                if (is_string($candidate) && $candidate !== '') {
-                    $personId = $candidate;
+                $subscriptionId = (string) $order['subscription_id'];
+                if ($resolveOwner) {
+                    if (!array_key_exists($subscriptionId, $owners)) {
+                        $owners[$subscriptionId] = ManualPeople::ownerForSubscription($pdo, $subscriptionId, $actor);
+                    }
+                    $personId = $owners[$subscriptionId];
                 } else {
-                    $placeholder = ManualPeople::byCreateKey($pdo, 'mig:subscription:' . $order['subscription_id']);
-                    $personId = is_array($placeholder) ? (string) $placeholder['id'] : '';
+                    $subscription = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=?');
+                    $subscription->execute([$subscriptionId]);
+                    $candidate = $subscription->fetchColumn();
+                    if (is_string($candidate) && $candidate !== '') {
+                        $personId = $candidate;
+                    } else {
+                        $placeholder = ManualPeople::byCreateKey($pdo, 'mig:subscription:' . $subscriptionId);
+                        $personId = is_array($placeholder) ? (string) $placeholder['id'] : '';
+                    }
                 }
             }
             if ($personId !== '' && ManualLedger::validId($personId)) {
