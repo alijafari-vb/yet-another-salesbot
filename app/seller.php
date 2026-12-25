@@ -108,6 +108,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     $migratedWorkspace = $sellerWorkspace || in_array($workspace, ['owner/bank','owner/localPolicy','admin/rules'], true);
     $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
     if (!$privateSlug && ($migratedWorkspace || $customerView
+        || ($_GET['ui'] ?? '') === 'design'
         || getenv('YASB_STOREFRONT_UI', true) !== 'legacy')): ?>
     <style>html[data-theme="dark"]{color-scheme:dark;background:#0c171f}html[data-theme="light"]{color-scheme:light;background:#f3f6f7}</style>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
