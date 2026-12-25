@@ -15,7 +15,7 @@ final class AgentNotices
     private static function scope(): ?array
     {
         if (getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) !== 'primary') return null;
-        $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}', true);
+        $channels = json_decode(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($db ?? null) ?: '{}', true);
         $main = $channels['primary'] ?? null;
         if (!is_int($main['sellerId'] ?? null) || $main['sellerId'] < 1 || !is_string($main['botToken'] ?? null)
             || !preg_match('/^([1-9][0-9]{0,15}):/', $main['botToken'], $bot)

@@ -57,7 +57,9 @@ final class ForappRequest
         &$fxViewDeposit,
         &$fxViewOrder,
         $pdo,
-        &$query
+        &$query,
+        &$fxForappAccount = null,
+        &$fxSecretOnce = null
     ) {
         $query = $pdo->prepare("SELECT * FROM admin WHERE username=:username");
         $query->bindParam("username", $_SESSION["user"], PDO::PARAM_STR);
@@ -70,6 +72,68 @@ final class ForappRequest
         }
 
         \Faoxima\Admin\Web\Support\Csrf::fx_csrf_guard();
+
+        $fxAccountActions = ['forapp_create', 'forapp_rotate', 'forapp_revoke', 'forapp_health'];
+        if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['_fx_action'] ?? '', $fxAccountActions, true)) {
+            if (!\Faoxima\Admin\Security\WebAccess::allowsRole($adminRow, ['administrator'])) {
+                http_response_code(403);
+                exit('دسترسی غیرمجاز');
+            }
+            $fxAccountChannel = \Faoxima\Payments\Receipts\ForappAccounts::primaryName();
+            $fxAccountActor = (string) ($_SESSION['user'] ?? '');
+            try {
+                $fxAction = (string) $_POST['_fx_action'];
+                if ($fxAction === 'forapp_create') {
+                    $requested = isset($_POST['account']) && is_string($_POST['account']) ? trim($_POST['account']) : null;
+                    $result = \Faoxima\Payments\Receipts\ForappAccounts::create($pdo, $fxAccountChannel, $fxAccountActor, $requested);
+                    $_SESSION['_forapp_secret_once'] = $result + ['kind' => 'created'];
+                    $_SESSION['_forapp_flash'] = ['type' => 'ok', 'text' => 'حساب وصول فوراپ ساخته شد. کلید فقط همین یک‌بار نمایش داده می‌شود.'];
+                    \Faoxima\Payments\Receipts\Settings::log('FORAPP_ACCOUNT_CREATED', 'collection account created', ['account' => $result['account'], 'actor' => $fxAccountActor]);
+                } elseif ($fxAction === 'forapp_rotate') {
+                    $revision = filter_var($_POST['revision'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                    if ($revision === false) throw new \DomainException();
+                    $result = \Faoxima\Payments\Receipts\ForappAccounts::rotate($pdo, $fxAccountChannel, $fxAccountActor, $revision);
+                    $_SESSION['_forapp_secret_once'] = $result + ['kind' => 'rotated'];
+                    $_SESSION['_forapp_flash'] = ['type' => 'ok', 'text' => 'کلید وصول چرخید و کلید قبلی فوراً باطل شد. کلید تازه فقط همین یک‌بار نمایش داده می‌شود.'];
+                    \Faoxima\Payments\Receipts\Settings::log('FORAPP_ACCOUNT_ROTATED', 'collection key rotated', ['account' => $result['account'], 'actor' => $fxAccountActor]);
+                } elseif ($fxAction === 'forapp_revoke') {
+                    $revision = filter_var($_POST['revision'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                    if ($revision === false || !\Faoxima\Payments\Receipts\ForappAccounts::revoke($pdo, $fxAccountChannel, $fxAccountActor, $revision)) {
+                        throw new \DomainException();
+                    }
+                    $_SESSION['_forapp_flash'] = ['type' => 'ok', 'text' => 'حساب وصول فوراپ ابطال شد و کلید آن از دسترس خارج گردید.'];
+                    \Faoxima\Payments\Receipts\Settings::log('FORAPP_ACCOUNT_REVOKED', 'collection account revoked', ['actor' => $fxAccountActor]);
+                } else {
+                    $summary = \Faoxima\Payments\Receipts\ForappAccounts::summary($pdo, $fxAccountChannel);
+                    $ok = $summary['allowed'] && $summary['source'] !== 'none' && $summary['state'] !== 'revoked';
+                    $_SESSION['_forapp_flash'] = ['type' => $ok ? 'ok' : 'err',
+                        'text' => $ok ? 'حساب وصول فعال و مسیر ورودی آماده است.' : 'حساب وصول فعالی برای این فروشگاه ثبت نشده است.'];
+                }
+            } catch (\Throwable $error) {
+                $text = 'تغییر حساب وصول انجام نشد. وضعیت فعلی را بررسی کنید.';
+                if ($error instanceof \DomainException) {
+                    $text = match ($error->getMessage()) {
+                        'An active ForUp account already exists.' => 'یک حساب وصول فعال از قبل ثبت شده است. برای تغییر، کلید را بچرخانید یا حساب را ابطال کنید.',
+                        'ForUp account is already registered.' => 'این نام حساب قبلاً ثبت شده است. نام دیگری انتخاب کنید.',
+                        'ForUp account name is invalid.' => 'نام حساب باید با حرف کوچک انگلیسی شروع شود و فقط حروف کوچک، عدد و خط تیره داشته باشد.',
+                        'ForUp collection is available only for the primary storefront.' => 'حساب وصول فقط برای فروشگاه اصلی در دسترس است.',
+                        'ForUp account changed or is not active.' => 'حساب وصول تغییر کرده یا فعال نیست. صفحه را تازه کنید و دوباره بررسی کنید.',
+                        'Could not generate a unique ForUp key.' => 'ساخت کلید یکتا ممکن نشد. دوباره تلاش کنید.',
+                        default => $text,
+                    };
+                }
+                $_SESSION['_forapp_flash'] = ['type' => 'err', 'text' => $text];
+            }
+            header('Location: forapp.php', true, 303);
+            exit;
+        }
+        if (isset($_SESSION['_forapp_secret_once'])) {
+            $fxSecretOnce = $_SESSION['_forapp_secret_once'];
+            unset($_SESSION['_forapp_secret_once']);
+            header('Cache-Control: no-store, max-age=0');
+            header('Pragma: no-cache');
+        }
+        $fxForappAccount = \Faoxima\Payments\Receipts\ForappAccounts::summary($pdo);
 
         if (isset($_GET['media']) && $_GET['media'] !== '') {
             $mediaOrder = (string) $_GET['media'];

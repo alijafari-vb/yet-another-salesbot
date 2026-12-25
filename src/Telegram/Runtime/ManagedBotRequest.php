@@ -37,7 +37,7 @@ final class ManagedBotRequest
         $owner = TelegramUpdate::privateSender($update, true);
         if (!$owner || !is_int($update['update_id'] ?? null) || $update['update_id'] <= 0) return true;
         try {
-            $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+            $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($db) ?: '{}');
         } catch (\JsonException | \InvalidArgumentException $invalid) {
             return true;
         }

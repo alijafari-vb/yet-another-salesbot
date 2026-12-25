@@ -87,10 +87,22 @@ final class SellerEnrollment
             default => [],
         }, match ($action) {
             'seller-setup' => ['theme', 'headline', 'guide'],
-            'seller-agent' => ['reference', 'source', 'offer', 'quantity', 'title', 'logo', 'proof'],
+            'seller-agent' => ['reference', 'source', 'offer', 'quantity', 'title', 'logo', 'proof', 'token'],
             default => [],
         });
         if ($action === 'seller-agent' && !isset($policy['agentScope'])) Response::forbidden();
+        $botOps = ['connect', 'bot-rotate', 'bot-suspend', 'bot-restore', 'bot-disconnect'];
+        if ($action === 'seller-agent' && in_array($data['operation'] ?? null, $botOps, true)) {
+            $owner = MainAgentEnrollment::ownerForBot($db, $account, $policy);
+            if ($owner === null) Response::forbidden();
+            try {
+                $result = \Faoxima\Telegram\Runtime\SellerBotConnection::dispatch($db, $owner, $data);
+            } catch (DomainException) {
+                Response::fail(409, 'اتصال بات یا توکن را دوباره بررسی کنید.');
+            }
+            Response::ok(['shop' => $result]);
+            return;
+        }
         if ($action === 'seller-register-card') {
             StorefrontAccounts::reauthenticate($db, $account, $policy['source'], $data['password']);
         }

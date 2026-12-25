@@ -54,7 +54,7 @@ final class PolicyEntry
         if (!$new->fetchColumn()) return null;
         $chat = self::channel($db);
         if (!$chat) return null;
-        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS',true) ?: '{}');
+        $config = CheckoutChannels::parse(CheckoutChannelStore::config($db) ?: '{}');
         $token = $config[getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL',true)]['botToken'] ?? null;
         if (!$token) return null;
         if (!function_exists('telegram')) require_once dirname(__DIR__,3).'/botapi.php';

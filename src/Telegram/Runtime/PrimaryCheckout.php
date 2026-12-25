@@ -26,7 +26,7 @@ final class PrimaryCheckout
     public static function handle(PDO $pdo, array $update, string $mainToken): bool
     {
         $name = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true);
-        $config = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        $config = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo);
         if (!$name || !$config || $mainToken === '') {
             return false;
         }

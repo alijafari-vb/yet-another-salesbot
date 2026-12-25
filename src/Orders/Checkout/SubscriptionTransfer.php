@@ -31,7 +31,7 @@ final class SubscriptionTransfer
     /** Only the authenticated recipient can create a code or accept a specific offer. */
     public static function handle(PDO $db, string $channel, int $actor, array $data): array
     {
-        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}')[$channel] ?? [];
+        $config = CheckoutChannels::parse(CheckoutChannelStore::config($db) ?: '{}')[$channel] ?? [];
         $owner = $config['registrationOwner'] ?? 0;
         $op = $data['handoff'] ?? null;
         $code = $data['code'] ?? '';

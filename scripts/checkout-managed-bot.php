@@ -45,7 +45,7 @@ try {
         }
         return $body['result'] ?? null;
     };
-    $channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}';
+    $channels = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo) ?: '{}';
     $origin = getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true) ?: '';
     $miniApp = getenv('FAOXIMA_SELLER_MINIAPP_URL', true) ?: '';
     $publish = static function (array $prepared) use ($directory, $output, &$temporary): void {

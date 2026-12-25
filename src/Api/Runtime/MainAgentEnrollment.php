@@ -40,6 +40,21 @@ final class MainAgentEnrollment
         return self::forUser($db, $pair['telegram_customer'], $pair['approval'], $apply, $data, $scope, $review !== null, $localDraft) + $extra;
     }
 
+    /** Resolve the live main-bot account for a seller web session before a network bot action. */
+    public static function ownerForBot(PDO $db, array $account, array $policy): ?string
+    {
+        if (!isset($policy['agentScope']) || !StorefrontAccounts::current($db, $account)) return null;
+        $scope = $policy['agentScope'];
+        if ($scope[0] !== $policy['source']) return null;
+        $grant = $db->prepare('SELECT g.telegram_customer FROM storefront_auth_grant g JOIN checkout_identity_link l
+            USING (tenant_id,channel,bot_id,web_customer,telegram_customer)
+            WHERE g.tenant_id=? AND g.channel=? AND g.bot_id=? AND g.account_id=UNHEX(?)
+            AND g.web_customer=?');
+        $grant->execute([...$scope, $account['id'], StorefrontAccounts::customer($db, $scope[0], $account['id'])]);
+        $owner = $grant->fetchColumn();
+        return is_string($owner) && preg_match('/\A[1-9][0-9]{0,15}\z/', $owner) ? $owner : null;
+    }
+
     /** The Mini App handler supplies only the authenticated main account. */
     public static function miniApp(PDO $db, string $id, bool $apply, array $data): array
     {

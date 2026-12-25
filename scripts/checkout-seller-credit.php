@@ -74,15 +74,15 @@ define('FAOXIMA_LAZY_MYSQLI', true);
 require dirname(__DIR__) . '/src/bootstrap.php';
 
 try {
-    $channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+    require dirname(__DIR__) . '/config.php';
+    if (!$pdo instanceof PDO) {
+        throw new RuntimeException('database_unavailable');
+    }
+    $channels = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo);
     $seller = $channels ? (CheckoutChannels::parse($channels)[$channel]['sellerId'] ?? null) : null;
     if ($seller === null) {
         fwrite(STDERR, "Checkout seller is not configured.\n");
         exit(2);
-    }
-    require dirname(__DIR__) . '/config.php';
-    if (!$pdo instanceof PDO) {
-        throw new RuntimeException('database_unavailable');
     }
 
     if (in_array($action, ['verify-funding', 'late-funding', 'resolve-late-funding', 'verify-funding-part', 'funding-parts', 'resolve-funding-parts'], true)) {

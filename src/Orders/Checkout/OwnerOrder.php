@@ -27,7 +27,7 @@ final class OwnerOrder
 
     private static function authorize(PDO $db, string $channel, int $actor): int
     {
-        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}')[$channel] ?? null;
+        $config = CheckoutChannels::parse(CheckoutChannelStore::config($db) ?: '{}')[$channel] ?? null;
         if (($config['registrationOwner'] ?? null) !== $actor
             || SellerBotRegistry::status($db, $channel, $config, true) !== 'active') {
             throw new DomainException('Inactive seller owner');
@@ -38,7 +38,7 @@ final class OwnerOrder
     /** Delivery workers have no client session. Check the live registration again before panel access. */
     public static function active(PDO $db, int $seller, int $actor): bool
     {
-        $channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        $channels = CheckoutChannelStore::config($db);
         if (!$channels) return false;
         foreach (CheckoutChannels::parse($channels) as $name => $config) {
             if ($config['sellerId'] === $seller && ($config['registrationOwner'] ?? null) === $actor) {
@@ -112,7 +112,7 @@ final class OwnerOrder
             }
             $sale = $cost = $profit = $delivered = 0;
             $items = [];
-            $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true))[$channel];
+            $config = CheckoutChannels::parse(CheckoutChannelStore::config($db))[$channel];
             $config = SellerPlans::channel($db, $config);
             $terms = $config['offers'][$rows[0]['offer_key']] ?? [];
             $plan = json_decode($rows[0]['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);

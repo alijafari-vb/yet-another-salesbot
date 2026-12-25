@@ -22,8 +22,14 @@ final class AgentEnrollmentHandler extends BaseHandler
             unset($input['actions']);
             try {
                 $db = Db::pdo();
-                $result = AgentServices::dispatch($db, $input, fn ($params) =>
-                    Store::tx($db, fn () => AgentServices::run($db, (string) $this->user['id'], $params)));
+                $botOps = ['connect', 'bot-rotate', 'bot-suspend', 'bot-restore', 'bot-disconnect'];
+                if (in_array($input['operation'] ?? null, $botOps, true)) {
+                    $result = ['shop' => \Faoxima\Telegram\Runtime\SellerBotConnection::dispatch(
+                        $db, (string) $this->user['id'], $input)];
+                } else {
+                    $result = AgentServices::dispatch($db, $input, fn ($params) =>
+                        Store::tx($db, fn () => AgentServices::run($db, (string) $this->user['id'], $params)));
+                }
             } catch (DomainException) {
                 Response::fail(409, 'سطح، اعتبار یا وضعیت سفارش را بررسی کنید.');
             }

@@ -18,7 +18,7 @@ $short = defined('YASB_STOREFRONT_WEB') && isset($_GET['shop']);
 $privateSlug = null;
 $channel = $short ? 'pending' : ($_GET['channel'] ?? '');
 $web = defined('YASB_STOREFRONT_WEB');
-$registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+$registration = \Faoxima\Orders\Checkout\CheckoutChannelStore::config();
 if (!is_string($channel) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $channel)
     || !$registration
     || !getenv($web ? 'FAOXIMA_STOREFRONT_WEB_ORIGIN' : 'FAOXIMA_SELLER_MINIAPP_URL', true)) {

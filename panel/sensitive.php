@@ -18,7 +18,7 @@ if (!is_array($admin)) { http_response_code(403); exit('دسترسی غیرمج�
 $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $channels = [];
 try {
-    $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+    $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo ?? null) ?: '{}');
 } catch (\InvalidArgumentException | \JsonException) {
     $channels = [];
 }

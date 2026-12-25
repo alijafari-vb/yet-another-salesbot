@@ -22,8 +22,12 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 
 try {
     [, $peer, $channel] = $argv;
+    require dirname(__DIR__) . '/config.php';
+    if (!$pdo instanceof PDO) {
+        throw new RuntimeException('Gateway database unavailable');
+    }
     $peers = Protocol::peers(getenv('FAOXIMA_CHECKOUT_GATEWAY_PEERS', true) ?: '');
-    $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '');
+    $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo) ?: '');
     $target = getenv('FAOXIMA_CHECKOUT_GATEWAY_NOTIFY', true) ?: '';
     $url = parse_url($target);
     if (!isset($peers[$peer], $channels[$channel]) || !in_array($channel, $peers[$peer]['channels'], true)
@@ -32,11 +36,6 @@ try {
         || ($url['scheme'] !== 'https' && !($url['scheme'] === 'http' && $url['host'] === '127.0.0.1'))) {
         throw new RuntimeException('Invalid notice route');
     }
-    require dirname(__DIR__) . '/config.php';
-    if (!$pdo instanceof PDO) {
-        throw new RuntimeException('Gateway database unavailable');
-    }
-
     if (isset($channels[$channel]['registrationOwner'])
         && !\Faoxima\Telegram\Runtime\SellerBotRegistry::active($pdo, $channel, $channels[$channel])) {
         echo json_encode(['paused' => true, 'sent' => 0], JSON_THROW_ON_ERROR) . PHP_EOL;

@@ -30,7 +30,7 @@ final class LegacyAgentReview
         if ($bot === null) return false;
         $channel = $config['channel'] ?? null;
         $source = $config['seller'] ?? null;
-        $channels = json_decode(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}', true);
+        $channels = json_decode(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($db) ?: '{}', true);
         if (!is_string($channel) || !is_int($source) || ($channels[$channel]['sellerId'] ?? null) !== $source
             || !is_string($bot) || !preg_match('/^[1-9][0-9]{0,15}$/D', $bot)
             || explode(':', $channels[$channel]['botToken'] ?? '', 2)[0] !== $bot) {

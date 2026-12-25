@@ -9,12 +9,8 @@ use Faoxima\Api\Runtime\StorefrontSession;
 ini_set('display_errors', '0');
 require_once __DIR__ . '/../src/bootstrap.php';
 
-$channels = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
 $origin = getenv('FAOXIMA_STOREFRONT_WEB_ORIGIN', true);
 $issuer = getenv('FAOXIMA_STOREFRONT_WEB_ISSUER', true);
-if (!$channels || !$issuer || !is_string($origin) || !preg_match('~\Ahttps://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\z~', $origin)) {
-    Response::notFound();
-}
 if (($_SERVER['HTTP_HOST'] ?? '') !== substr($origin, 8)) {
     Response::forbidden();
 }
@@ -23,7 +19,7 @@ if (array_key_exists('event', $_GET)
     Response::notFound();
 }
 
-$connect = static function (): PDO {
+$dbConnect = static function (): PDO {
     static $database;
     if ($database instanceof PDO) {
         return $database;
@@ -35,6 +31,12 @@ $connect = static function (): PDO {
     }
     return $database = $pdo;
 };
-CheckoutDraft::run($channels, $connect, static function (string $channel, array $config, ?array &$owner = null) use ($origin, $issuer, $connect): string {
-    return StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $connect, $config, $owner);
+$db = null;
+try { $db = $dbConnect(); } catch (Throwable) {}
+$channels = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($db);
+if (!$channels || !$issuer || !is_string($origin) || !preg_match('~\Ahttps://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\z~', $origin)) {
+    Response::notFound();
+}
+CheckoutDraft::run($channels, $dbConnect, static function (string $channel, array $config, ?array &$owner = null) use ($origin, $issuer, $dbConnect): string {
+    return StorefrontSession::authorize($origin, $issuer, $channel, $config['sellerId'], $dbConnect, $config, $owner);
 });

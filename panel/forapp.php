@@ -19,6 +19,8 @@ require_once __DIR__ . '/lib/search_filter.php';
 require_once __DIR__ . '/lib/extra_filter.php';
 require_once __DIR__ . '/lib/csrf.php';
 require_once __DIR__ . '/lib/bulk_delete.php';
+$fxForappAccount = null;
+$fxSecretOnce = null;
 
 if (\Faoxima\Admin\Web\Pages\ForappRequest::handle(
         APIKEY: $APIKEY ?? null,
@@ -66,7 +68,9 @@ if (\Faoxima\Admin\Web\Pages\ForappRequest::handle(
         fxViewDeposit: $fxViewDeposit,
         fxViewOrder: $fxViewOrder,
         pdo: $pdo ?? null,
-        query: $query
+        query: $query,
+        fxForappAccount: $fxForappAccount,
+        fxSecretOnce: $fxSecretOnce
     ) !== true) {
     unset($adminWebPage);
     return;
@@ -110,6 +114,73 @@ unset($adminWebPage);
 
             <?php if (!$fxSchemaReady): ?>
                 <div class="alert alert-danger">جداول پرداخت فوراپ در دسترس نیستند. پس از آماده‌سازی سامانه دوباره تلاش کنید.</div>
+            <?php endif; ?>
+
+            <?php $fxFa = is_array($fxForappAccount ?? null) ? $fxForappAccount : null; ?>
+            <?php if (is_array($fxSecretOnce ?? null)): ?>
+                <div class="alert alert-success" role="status" id="forapp-secret-once">
+                    <strong><?= ($fxSecretOnce['kind'] ?? '') === 'rotated' ? 'کلید تازهٔ وصول فوراپ' : 'کلید وصول فوراپ' ?>:</strong>
+                    <p>این کلید فقط همین یک‌بار نمایش داده می‌شود. آن را در تنظیمات فرستنده ثبت کنید؛ در پاسخ‌های بعدی نمایش داده نمی‌شود.</p>
+                    <div class="detail-sheet__field"><span class="detail-sheet__field-label">حساب وصول</span><span class="detail-sheet__field-value"><bdi dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxSecretOnce['account'] ?? '') ?></bdi></span></div>
+                    <div class="detail-sheet__field"><span class="detail-sheet__field-label">کلید ۳۲بایتی</span><span class="detail-sheet__field-value"><code dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxSecretOnce['key'] ?? '') ?></code></span></div>
+                    <div class="detail-sheet__field"><span class="detail-sheet__field-label">هدر</span><span class="detail-sheet__field-value"><code dir="ltr">X-API-Key: <?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxSecretOnce['key'] ?? '') ?></code></span></div>
+                    <div class="detail-sheet__field"><span class="detail-sheet__field-label">نشانی callback</span><span class="detail-sheet__field-value"><bdi dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxSecretOnce['callback'] ?? '') ?></bdi></span></div>
+                </div>
+            <?php endif; ?>
+            <?php if ($fxFa): ?>
+                <section class="card invoice-results" id="forapp-collection">
+                    <div class="invoice-results__head">
+                        <div>
+                            <h2><?php echo \Faoxima\Admin\Web\Support\Icons::icon('credit-card', 'svg-icon svg-sm'); ?> حساب وصول فوراپ فروشگاه اصلی</h2>
+                            <p>ساخت حساب یکتا، دریافت یک‌بارهٔ کلید، چرخش کلید و ابطال؛ کلید خام در پایگاه داده ذخیره نمی‌شود.</p>
+                        </div>
+                    </div>
+                    <div class="card__body">
+                        <dl class="seller-membership">
+                            <dt>وضعیت</dt><dd><?= $fxFa['source'] === 'dynamic' ? ($fxFa['state'] === 'active' ? 'فعال (حساب داینامیک)' : 'ابطال‌شده') : ($fxFa['source'] === 'env' ? 'فعال از پیکربندی محیطی (fallback)' : 'ثبت نشده') ?></dd>
+                            <dt>حساب وصول</dt><dd><bdi dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxFa['account'] ?? '—') ?></bdi></dd>
+                            <?php if ($fxFa['callback']): ?><dt>نشانی callback</dt><dd><bdi dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxFa['callback']) ?></bdi></dd><?php endif; ?>
+                            <dt>هدر اتصال</dt><dd><code dir="ltr"><?= \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappH($fxFa['header']) ?></code></dd>
+                            <?php if ($fxFa['dynamic']): ?>
+                                <dt>نسخه</dt><dd><?= (int) $fxFa['dynamic']['revision'] ?></dd>
+                                <dt>آخرین استفادهٔ معتبر</dt><dd><?= $fxFa['dynamic']['last_used_at'] ? \Faoxima\Admin\Web\Pages\ForappRequestHelpers::fxForappJdate($fxFa['dynamic']['last_used_at']) : 'هنوز ثبت نشده' ?></dd>
+                            <?php endif; ?>
+                        </dl>
+                        <?php if (!$fxFa['allowed']): ?>
+                            <p role="alert">این حساب وصول فقط برای کانال اصلی فروشگاه در دسترس است.</p>
+                        <?php else: ?>
+                            <?php if (!$fxFa['dynamic'] || $fxFa['dynamic']['state'] !== 'active'): ?>
+                                <form method="POST" action="forapp.php" class="forapp-action" autocomplete="off">
+                                    <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
+                                    <input type="hidden" name="_fx_action" value="forapp_create">
+                                    <label>نام حساب وصول (اختیاری؛ حروف کوچک انگلیسی، عدد و خط تیره)
+                                        <input class="form-control" dir="ltr" name="account" maxlength="63" pattern="[a-z][a-z0-9-]{0,63}" placeholder="forapp-primary">
+                                    </label>
+                                    <p class="muted">اگر خالی بماند نام یکتا خودکار ساخته می‌شود. کلید ۳۲بایتی فقط یک‌بار نمایش داده می‌شود.</p>
+                                    <button type="submit" class="btn btn-primary btn-sm">ساخت حساب و کلید وصول</button>
+                                </form>
+                            <?php else: ?>
+                                <form method="POST" action="forapp.php" class="forapp-action" onsubmit="return confirm('کلید قبلی فوراً باطل شود و کلید تازه ساخته شود؟');">
+                                    <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
+                                    <input type="hidden" name="_fx_action" value="forapp_rotate">
+                                    <input type="hidden" name="revision" value="<?= (int) $fxFa['revision'] ?>">
+                                    <button type="submit" class="btn btn-primary btn-sm">چرخش کلید وصول</button>
+                                </form>
+                                <form method="POST" action="forapp.php" class="forapp-action" onsubmit="return confirm('حساب وصول ابطال شود و کلید آن دیگر پذیرفته نشود؟');">
+                                    <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
+                                    <input type="hidden" name="_fx_action" value="forapp_revoke">
+                                    <input type="hidden" name="revision" value="<?= (int) $fxFa['revision'] ?>">
+                                    <button type="submit" class="btn btn-soft-danger btn-sm">ابطال حساب وصول</button>
+                                </form>
+                            <?php endif; ?>
+                            <form method="POST" action="forapp.php" class="forapp-action">
+                                <?php echo \Faoxima\Admin\Web\Support\Csrf::fx_csrf_field(); ?>
+                                <input type="hidden" name="_fx_action" value="forapp_health">
+                                <button type="submit" class="btn btn-outline btn-sm">آزمون سلامت و اتصال</button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                </section>
             <?php endif; ?>
 
             <div class="receipt-summary-grid">

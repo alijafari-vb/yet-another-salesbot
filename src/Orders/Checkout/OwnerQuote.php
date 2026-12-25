@@ -35,7 +35,7 @@ final class OwnerQuote
     public static function open(PDO $db, string $channel, int $actor, string $reference, string $offer,
         string $base, int $quantity = 1): array
     {
-        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}')[$channel] ?? null;
+        $config = CheckoutChannels::parse(CheckoutChannelStore::config($db) ?: '{}')[$channel] ?? null;
         if (($config['registrationOwner'] ?? null) !== $actor || $quantity < 1 || $reference === ''
             || strlen($reference) > 128 || strlen($offer) > 128 || strlen($base) > 64
             || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D', $base)) throw new DomainException('Invalid owner quote');
@@ -119,7 +119,7 @@ final class OwnerQuote
         foreach ($items as $item) {
             if (empty($item['renewable'])) throw new DomainException('Unavailable subscription');
         }
-        $config = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}')[$channel] ?? null;
+        $config = CheckoutChannels::parse(CheckoutChannelStore::config($db) ?: '{}')[$channel] ?? null;
         $offer = $order['offer'];
         $id = Store::tx($db, static function () use ($db, $channel, $actor, $config, $offer, $items): string {
             if (($config['registrationOwner'] ?? null) !== $actor

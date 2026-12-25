@@ -34,7 +34,9 @@ final class SellerBot
             Response::methodNotAllowed('POST');
         }
         try {
-            $channels = CheckoutChannels::parse($config);
+            $pdo = null;
+            try { $pdo = $connect(); } catch (Throwable) {}
+            $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo, $config));
             $name = $_GET['channel'] ?? null;
             $channel = is_string($name) && count($_GET) === 1 ? ($channels[$name] ?? null) : null;
             if (!isset($channel['webhookSecret'])) {
@@ -102,9 +104,8 @@ final class SellerBot
             $planAction = $channel['allowPlans'] && $owner === $sender && ($callback === null || $validCallback)
                 ? PlanConversation::action($update, $channel) : null;
             if ($planAction) $command = 'plans';
-            $pdo = null;
             if ($owner === $sender && AgentShop::enabled($channel) && isset($message['reply_to_message'])) {
-                $pdo = $connect();
+                $pdo ??= $connect();
                 $channel = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $channel);
             }
             $ownerAction = isset($channel['registrationOwner']) && $sender === $channel['registrationOwner']

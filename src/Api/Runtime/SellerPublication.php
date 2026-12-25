@@ -82,7 +82,7 @@ final class SellerPublication
         }
         if ($revision === $data['revision']) return $revision;
 
-        $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+        $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($db) ?: '{}');
         $routes = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true);
         ksort($channels);
         foreach ($channels as $name => $slot) {

@@ -8,11 +8,7 @@ use Faoxima\Api\Runtime\Response;
 ini_set('display_errors', '0');
 require_once __DIR__ . '/../src/bootstrap.php';
 
-$registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
-if (!$registration) {
-    Response::notFound();
-}
-StorefrontIdentity::run($registration, static function (): PDO {
+$dbConnect = static function (): PDO {
     static $database;
     if ($database instanceof PDO) {
         return $database;
@@ -23,4 +19,11 @@ StorefrontIdentity::run($registration, static function (): PDO {
         throw new RuntimeException('Identity database unavailable');
     }
     return $database = $pdo;
-});
+};
+$db = null;
+try { $db = $dbConnect(); } catch (Throwable) {}
+$registration = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($db);
+if (!$registration) {
+    Response::notFound();
+}
+StorefrontIdentity::run($registration, $dbConnect);

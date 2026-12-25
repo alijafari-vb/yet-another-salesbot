@@ -138,7 +138,7 @@ final class NativeWorkspaceCallbacks
     /** Legacy main-bot webhook entry using the real environment and the same admin list as User::handle(). */
     public static function handleLegacyWebhook(PDO $db, array $update, ?callable $sender = null): bool
     {
-        $raw = (string) getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS');
+        $raw = (string) \Faoxima\Orders\Checkout\CheckoutChannelStore::config($db);
         if ($raw === '') return false;
         $name = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
         $channels = CheckoutChannels::parse($raw);

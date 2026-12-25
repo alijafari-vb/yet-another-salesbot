@@ -113,7 +113,7 @@ final class AgentAndUserMessages
                 $buttons = null;
                 $chat = $update['callback_query']['message']['chat'] ?? $update['message']['chat'] ?? [];
                 if (($chat['type'] ?? '') === 'private' && (string) ($chat['id'] ?? '') === (string) $from_id
-                    && getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true)) {
+                    && \Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo ?? null)) {
                     try {
                         $summary = \Faoxima\Payments\Fulfillment\Store::tx($pdo, static fn ($db) =>
                             \Faoxima\Orders\Checkout\AgentServices::run($db, (string) $from_id, ['operation' => 'list']));

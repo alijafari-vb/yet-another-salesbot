@@ -3967,6 +3967,9 @@ try {
         $connect->query(\Faoxima\Telegram\Runtime\AgentShop::supportSchema());
         $connect->query(\Faoxima\Orders\Checkout\SellerPlans::schema());
         $connect->query(\Faoxima\Telegram\Runtime\ManagedBotRequest::schema());
+        $connect->query(\Faoxima\Orders\Checkout\CheckoutChannelStore::schema());
+        $connect->query(\Faoxima\Payments\Receipts\ForappAccounts::schema());
+        $connect->query(\Faoxima\Payments\Receipts\ForappAccounts::auditSchema());
     } catch (Throwable $e) {
         error_log('[table.php] seller bot updates create: ' . $e->getMessage());
     }

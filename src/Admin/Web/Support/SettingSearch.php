@@ -168,7 +168,7 @@ final class SettingSearch
         }
         if (!PanelAccess::allows($admin, 'shopsettings.php', 'GET', $owner)) return;
         try {
-            $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+            $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config() ?: '{}');
         } catch (\InvalidArgumentException | \JsonException) {
             $channels = [];
         }

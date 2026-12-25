@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Faoxima\Payments\Receipts;
 
 use Faoxima\Orders\Checkout\CheckoutChannels;
+use Faoxima\Orders\Checkout\CheckoutChannelStore;
 use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Payments\Fulfillment\Store;
 use PDO;
@@ -15,24 +16,36 @@ final class CheckoutForapp
 {
     public static function respond(?PDO $pdo, mixed $account): void
     {
-        $config = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        $config = CheckoutChannelStore::config($pdo);
         if (!$config || !is_string($account) || count($_GET) !== 1) {
             ForappCallbacks::forapp_respond(404, ['ok' => false, 'error' => 'account_not_found']);
         }
         try {
             $channel = null;
-            foreach (CheckoutChannels::parse($config) as $candidate) {
-                if (($candidate['forappAccount'] ?? null) === $account) {
-                    $channel = $candidate;
-                    break;
-                }
-            }
-            if ($channel === null) {
-                ForappCallbacks::forapp_respond(404, ['ok' => false, 'error' => 'account_not_found']);
-            }
             $key = DepositMatching::header('X-API-Key');
-            if (!hash_equals($channel['forappKey'], $key)) {
-                ForappCallbacks::forapp_respond(401, ['ok' => false, 'error' => 'unauthorized']);
+            $dynamic = $pdo instanceof PDO ? ForappAccounts::findByAccount($pdo, $account) : null;
+            if ($dynamic !== null) {
+                $ownerChannels = CheckoutChannels::parse($config);
+                $channel = $ownerChannels[$dynamic['channel']] ?? null;
+                if ($channel === null || ($channel['forappAccount'] ?? null) !== $account
+                    || !hash_equals($dynamic['key_hash'], hash('sha256', $key, true))) {
+                    ForappCallbacks::forapp_respond(401, ['ok' => false, 'error' => 'unauthorized']);
+                }
+                ForappAccounts::recordUse($pdo, (string) $dynamic['channel'], $account);
+            } else {
+                $base = CheckoutChannels::parse(CheckoutChannelStore::baseConfig() ?: '{}');
+                foreach ($base as $candidate) {
+                    if (($candidate['forappAccount'] ?? null) === $account) {
+                        $channel = $candidate;
+                        break;
+                    }
+                }
+                if ($channel === null) {
+                    ForappCallbacks::forapp_respond(404, ['ok' => false, 'error' => 'account_not_found']);
+                }
+                if (!isset($channel['forappKey']) || !hash_equals((string) $channel['forappKey'], $key)) {
+                    ForappCallbacks::forapp_respond(401, ['ok' => false, 'error' => 'unauthorized']);
+                }
             }
             if ($pdo === null || hash_equals(Settings::apiKey($pdo), $key)) {
                 throw new RuntimeException('Invalid collection account deployment');

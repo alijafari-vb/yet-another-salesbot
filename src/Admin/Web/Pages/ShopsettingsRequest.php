@@ -109,7 +109,7 @@ final class ShopsettingsRequest
 
 
         try {
-            $channels = CheckoutChannels::parse(getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true) ?: '{}');
+            $channels = CheckoutChannels::parse(\Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo) ?: '{}');
         } catch (\InvalidArgumentException | \JsonException) {
             error_log('[shopsettings] Web login requires valid checkout channels');
             $channels = [];

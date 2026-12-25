@@ -29,7 +29,7 @@ final class PanelAccess
         $read = in_array($method, ['GET', 'HEAD'], true);
         $write = $method === 'POST';
         if ($page === 'tickets.php' && WebAccess::allowsRole($admin, ['seller'])
-            && !WebAccess::allowsRole($admin, ['administrator'], $owner) && self::hasSharedStorefronts()) {
+            && !WebAccess::allowsRole($admin, ['administrator'], $owner) && self::hasSharedStorefronts($pdo ?? null)) {
             return false;
         }
         return ($read || $write) && (WebAccess::allowsRole($admin, ['administrator'], $owner)
@@ -37,9 +37,9 @@ final class PanelAccess
                 && ($read ? in_array($page, self::STAFF_PAGES, true) : self::staffCanWrite($page, $action))));
     }
 
-    private static function hasSharedStorefronts(): bool
+    private static function hasSharedStorefronts(?PDO $pdo = null): bool
     {
-        $registration = getenv('FAOXIMA_CHECKOUT_DRAFT_CHANNELS', true);
+        $registration = \Faoxima\Orders\Checkout\CheckoutChannelStore::config($pdo);
         if ($registration === false || $registration === '') {
             return false;
         }
