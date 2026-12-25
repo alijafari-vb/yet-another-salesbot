@@ -402,7 +402,12 @@ final class ManualSales
 
     public static function deleteOrder(PDO $pdo, string $id, int $revision): void
     {
-        Store::tx($pdo, static function () use ($pdo, $id, $revision): void {
+        ManualLedger::assertWritingAllowed($pdo);
+        $prelocked = self::prelockedPeopleForTarget($pdo, 'id', $id);
+        Store::tx($pdo, static function () use ($pdo, $id, $revision, $prelocked): void {
+            if ($prelocked !== []) {
+                ManualLedger::lockPeople($pdo, $prelocked);
+            }
             self::assertLegacyFinancialOpen($pdo);
             $order = self::find($pdo, $id, true);
             if ($order === null || (int) $order['payment_revision'] !== $revision) {
@@ -414,7 +419,7 @@ final class ManualSales
             if (in_array($order['state'], ['provisioning', 'review'], true)) {
                 throw new InvalidArgumentException('ابتدا نتیجهٔ سفارش را از پنل بررسی کنید.');
             }
-            self::retireOrders($pdo, 'id', $id, (string) $order['admin_id'], 'حذف سفارش');
+            self::retireOrders($pdo, 'id', $id, (string) $order['admin_id'], 'حذف سفارش', false, $prelocked);
         });
     }
 
@@ -437,13 +442,8 @@ final class ManualSales
     public static function removeSubscription(PDO $pdo, string $id, ?string $legacyInvoice, string $actor = 'system',
         string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
     {
-        $prelocked = [];
-        if (ManualLedger::active($pdo)) {
-            $people = $pdo->prepare("SELECT DISTINCT person_id FROM admin_manual_sale
-                WHERE subscription_id=? AND state<>'deleted' AND person_id IS NOT NULL AND person_id<>''");
-            $people->execute([$id]);
-            $prelocked = $people->fetchAll(PDO::FETCH_COLUMN);
-        }
+        ManualLedger::assertWritingAllowed($pdo);
+        $prelocked = self::prelockedPeopleForTarget($pdo, 'subscription_id', $id);
         Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice, $actor, $reason, $allowCreditor, $prelocked): void {
             if ($prelocked !== []) {
                 ManualLedger::lockPeople($pdo, $prelocked);
@@ -454,13 +454,42 @@ final class ManualSales
                 $pdo->prepare("UPDATE invoice SET Status='removebyadmin' WHERE id_invoice=? AND bottype=?")
                     ->execute([$legacyInvoice, self::INVOICE_TYPE]);
             }
-            self::retireOrders($pdo, 'subscription_id', $id, $actor, $reason, $allowCreditor);
+            self::retireOrders($pdo, 'subscription_id', $id, $actor, $reason, $allowCreditor, $prelocked);
             $pdo->prepare('DELETE FROM admin_manual_subscription WHERE id=?')->execute([$id]);
         });
     }
 
+    /** Resolve the people who could be touched before the first consistent read inside the transaction. */
+    private static function prelockedPeopleForTarget(PDO $pdo, string $column, string $id): array
+    {
+        if (!ManualLedger::active($pdo)) {
+            return [];
+        }
+        $select = $pdo->prepare("SELECT * FROM admin_manual_sale WHERE $column=? AND state<>'deleted'");
+        $select->execute([$id]);
+        $ids = [];
+        foreach ($select->fetchAll(PDO::FETCH_ASSOC) as $order) {
+            $personId = is_string($order['person_id'] ?? null) ? $order['person_id'] : '';
+            if ($personId === '' && $order['subscription_id'] !== null) {
+                $subscription = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=?');
+                $subscription->execute([(string) $order['subscription_id']]);
+                $candidate = $subscription->fetchColumn();
+                if (is_string($candidate) && $candidate !== '') {
+                    $personId = $candidate;
+                } else {
+                    $placeholder = ManualPeople::byCreateKey($pdo, 'mig:subscription:' . $order['subscription_id']);
+                    $personId = is_array($placeholder) ? (string) $placeholder['id'] : '';
+                }
+            }
+            if ($personId !== '' && ManualLedger::validId($personId)) {
+                $ids[] = $personId;
+            }
+        }
+        return array_values(array_unique($ids));
+    }
+
     private static function retireOrders(PDO $pdo, string $column, string $id, string $actor = 'system',
-        string $reason = 'حذف اشتراک', bool $allowCreditor = false): void
+        string $reason = 'حذف اشتراک', bool $allowCreditor = false, array $prelocked = []): void
     {
         ManualLedger::assertWritingAllowed($pdo);
         if (ManualLedger::active($pdo)) {
@@ -479,12 +508,16 @@ final class ManualSales
                 }
             }
             unset($order);
-            if ($personIds !== []) {
-                ManualLedger::lockPeople($pdo, $personIds);
-                foreach ($orders as $order) {
-                    if ($order['person_id'] !== null) {
-                        ManualLedger::reverseOrderForDeleteInTx($pdo, (string) $order['id'], $actor, $reason, $allowCreditor);
-                    }
+            $personIds = array_values(array_unique($personIds));
+            $locked = array_values(array_unique(array_filter($prelocked, static fn ($value): bool => is_string($value) && $value !== '')));
+            sort($personIds, SORT_STRING);
+            sort($locked, SORT_STRING);
+            if ($personIds !== $locked) {
+                throw new InvalidArgumentException('پروندهٔ سفارش‌ها هم‌زمان تغییر کرده است؛ عملیات متوقف شد و دوباره تلاش کنید.');
+            }
+            foreach ($orders as $order) {
+                if ($order['person_id'] !== null) {
+                    ManualLedger::reverseOrderForDeleteInTx($pdo, (string) $order['id'], $actor, $reason, $allowCreditor);
                 }
             }
         }

@@ -9,6 +9,7 @@ use Faoxima\Payments\Fulfillment\Store;
 use InvalidArgumentException;
 use PDO;
 use PDOException;
+use RuntimeException;
 
 /**
  * People directory, Persian normalization, duplicate-name warnings and ownership transfers.
@@ -307,37 +308,58 @@ final class ManualPeople
         if (!ManualSales::validId($toPersonId) || self::find($pdo, $toPersonId) === null) {
             throw new InvalidArgumentException('پروندهٔ مقصد پیدا نشد.');
         }
-        $source = $pdo->prepare('SELECT id, person_id FROM admin_manual_subscription WHERE id=?');
+        $source = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=?');
         $source->execute([$subscriptionId]);
         $subscription = $source->fetch(PDO::FETCH_ASSOC);
         if ($subscription === false) {
             throw new InvalidArgumentException('اشتراک پیدا نشد.');
         }
-        $from = is_string($subscription['person_id']) && $subscription['person_id'] !== '' ? $subscription['person_id'] : null;
+        $hint = is_string($subscription['person_id']) && $subscription['person_id'] !== '' ? $subscription['person_id'] : null;
         $metaKey = 'transfer:' . substr(hash('sha256', $idem), 0, 32);
-        $run = static function () use ($pdo, $subscriptionId, $toPersonId, $actor, $reason, $from, $metaKey): array {
-            $existing = $pdo->prepare('SELECT meta_value FROM admin_manual_ledger_meta WHERE meta_key=?');
-            $existing->execute([$metaKey]);
-            $value = $existing->fetchColumn();
-            if ($value !== false) {
-                return ['changed' => false, 'previous_person_id' => $from, 'person_id' => $toPersonId];
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $lockedIds = array_values(array_unique(array_filter([$hint, $toPersonId], static fn ($id): bool => is_string($id) && $id !== '')));
+            try {
+                return ManualLedger::txLockPersons($pdo, $lockedIds, static function () use ($pdo, $subscriptionId, $toPersonId, $actor, $reason, $metaKey, $lockedIds, $hint): array {
+                    $existing = $pdo->prepare('SELECT meta_value FROM admin_manual_ledger_meta WHERE meta_key=?');
+                    $existing->execute([$metaKey]);
+                    $value = $existing->fetchColumn();
+                    if ($value !== false) {
+                        $meta = json_decode((string) $value, true);
+                        return ['changed' => false,
+                            'previous_person_id' => is_array($meta) ? ($meta['previous_person_id'] ?? null) : $hint,
+                            'person_id' => $toPersonId];
+                    }
+                    $current = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=? FOR UPDATE');
+                    $current->execute([$subscriptionId]);
+                    $row = $current->fetch(PDO::FETCH_ASSOC);
+                    if ($row === false) {
+                        throw new InvalidArgumentException('اشتراک پیدا نشد.');
+                    }
+                    $currentFrom = is_string($row['person_id'] ?? null) && $row['person_id'] !== '' ? $row['person_id'] : null;
+                    if ($currentFrom !== null && !in_array($currentFrom, $lockedIds, true)) {
+                        throw new RuntimeException('transfer_owner_changed');
+                    }
+                    if ($currentFrom === $toPersonId) {
+                        return ['changed' => false, 'previous_person_id' => $currentFrom, 'person_id' => $toPersonId];
+                    }
+                    $pdo->prepare('UPDATE admin_manual_subscription SET person_id=? WHERE id=?')->execute([$toPersonId, $subscriptionId]);
+                    $pdo->prepare('INSERT INTO admin_manual_ledger_meta (meta_key, meta_value) VALUES (?, ?)')
+                        ->execute([$metaKey, json_encode(['subscription_id' => $subscriptionId, 'person_id' => $toPersonId,
+                            'previous_person_id' => $currentFrom, 'actor_id' => $actor, 'reason' => $reason, 'at' => time()],
+                            JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+                    return ['changed' => true, 'previous_person_id' => $currentFrom, 'person_id' => $toPersonId];
+                });
+            } catch (RuntimeException $error) {
+                if ($error->getMessage() !== 'transfer_owner_changed' || $attempt === 4) {
+                    throw $error;
+                }
+                $fresh = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=?');
+                $fresh->execute([$subscriptionId]);
+                $latest = $fresh->fetchColumn();
+                $hint = is_string($latest) && $latest !== '' ? $latest : $hint;
             }
-            $current = $pdo->prepare('SELECT person_id FROM admin_manual_subscription WHERE id=? FOR UPDATE');
-            $current->execute([$subscriptionId]);
-            $currentFrom = $current->fetchColumn();
-            $currentFrom = is_string($currentFrom) && $currentFrom !== '' ? $currentFrom : null;
-            if ($currentFrom === $toPersonId) {
-                return ['changed' => false, 'previous_person_id' => $currentFrom, 'person_id' => $toPersonId];
-            }
-            $pdo->prepare('UPDATE admin_manual_subscription SET person_id=? WHERE id=?')->execute([$toPersonId, $subscriptionId]);
-            $pdo->prepare('INSERT INTO admin_manual_ledger_meta (meta_key, meta_value) VALUES (?, ?)')
-                ->execute([$metaKey, json_encode(['subscription_id' => $subscriptionId, 'person_id' => $toPersonId,
-                    'previous_person_id' => $currentFrom, 'actor_id' => $actor, 'reason' => $reason, 'at' => time()],
-                    JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
-            return ['changed' => true, 'previous_person_id' => $currentFrom, 'person_id' => $toPersonId];
-        };
-        $ids = array_values(array_filter([$from, $toPersonId], static fn ($id): bool => is_string($id)));
-        return ManualLedger::txLockPersons($pdo, $ids, $run);
+        }
+        throw new RuntimeException('transfer_retry_exhausted');
     }
 
     public static function ensureNormalized(PDO $pdo): int
