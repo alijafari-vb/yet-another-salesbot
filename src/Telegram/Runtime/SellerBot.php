@@ -175,15 +175,23 @@ final class SellerBot
                     }
                 }
                 $active = SellerBotRegistry::active($pdo, $name, $channel);
-                if ($active && $bindLink && !$bound) Response::ok();
-                if (!$active) {
+            if ($active && $bindLink && !$bound) Response::ok();
+            $inactiveCustomer = false;
+            if (!$active) {
+                $customerCommand = in_array($command, ['start', 'menu', 'shop', 'buy', 'orders', 'services',
+                    'renew', 'account', 'support', 'help'], true);
+                if ($sender !== $channel['registrationOwner'] && AgentShop::enabled($channel) && $customerCommand) {
+                    // An inactive shop still answers its customers instead of silently dropping /start.
+                    $inactiveCustomer = true;
+                } else {
                     if (($text !== '/start' && !$bindLink) || $sender !== $channel['registrationOwner']
                         || !AgentShop::enabled($channel)) {
                         Response::ok();
                     }
                     $offerManagedConfirmation = true;
                 }
-                if ($active) {
+            }
+            if ($active) {
                     $channel['offers'] = \Faoxima\Orders\Checkout\SellerPlans::channel($pdo, $templates)['offers'];
                     $brand = AgentShop::brand($pdo, $channel, $brand);
                     if (isset($brand['directSupport'])) {
@@ -223,6 +231,13 @@ final class SellerBot
                             $native['route'], $native['action'], $native['payload']);
                         $payload['chat_id'] = $chatId;
                     }
+                } elseif ($inactiveCustomer) {
+                    [$text, $buttons] = SellerChatMenu::render($pdo, $channels, $name, $channel, $brand['name'], $link, $chatId, $command);
+                    $method = 'sendMessage';
+                    $payload = ['chat_id' => $chatId,
+                        'text' => "این فروشگاه در حال آماده‌سازی است و به‌زودی خرید در آن فعال می‌شود.\n" . $text,
+                        'reply_markup' => ['inline_keyboard' => $buttons],
+                        'link_preview_options' => ['is_disabled' => true]];
                 } elseif ($offerManagedConfirmation) {
                     $nonce = SellerBotRegistry::renewManaged($pdo, $name, $channel, $sender);
                     if ($nonce === null) Response::ok();

@@ -53,9 +53,6 @@ final class SellerChatMenu
     {
         $owner = $actor === $channel['registrationOwner']
             && SellerManagementWorkspace::available($db, $name, $channel, $actor);
-        if ($owner && in_array($command, ['start', 'menu'], true)) {
-            return self::managementWeb($db, $channel, $brand, $link);
-        }
         if ($owner && in_array($command, ['plansSettings', 'cardSettings', 'supportSettings'], true)) {
             return self::settingsWeb($channel, $link, $command);
         }
@@ -72,7 +69,13 @@ final class SellerChatMenu
         }
 
         // Seller policy disables customer wallets and trials. Do not expose the main shop's facilities.
-        return [$text, self::customerButtons($db, $name, $channel, $link, $actor, $owner)];
+        $buttons = self::customerButtons($db, $name, $channel, $link, $actor, $owner);
+        if ($owner && in_array($command, ['start', 'menu'], true)) {
+            [$manageText, $manageButtons] = self::managementWeb($db, $channel, $brand, $link);
+            $buttons = array_merge($manageButtons, $buttons);
+            $text = $manageText . "\n" . $text;
+        }
+        return [$text, $buttons];
     }
 
     /**
@@ -119,12 +122,13 @@ final class SellerChatMenu
     /** Effective customer actions for this shop; unknown policy tables keep the safe legacy menu. */
     public static function customerPolicy(PDO $db, array $channel): array
     {
+        $walletConfigured = ($channel['customerWallet'] ?? false) === true;
         try {
             $flags = StorePolicy::effective($db, (int) $channel['sellerId'], !empty($channel['manualCardOnly']));
         } catch (\Throwable) {
-            $flags = [];
+            // A failed policy lookup must never silently enable a purchase channel.
+            return ['buy' => false, 'wallet' => false, 'support' => !empty($channel['directSupport']), 'web' => false];
         }
-        $walletConfigured = ($channel['customerWallet'] ?? false) === true;
         $known = $flags !== [];
         return [
             'buy' => !$known || !empty($flags['card']) || !empty($flags['online']) || !empty($flags['crypto'])
@@ -152,7 +156,7 @@ final class SellerChatMenu
             }
             if ($policy['wallet']) $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
             $buttons[] = [['text' => 'سوابق', 'callback_data' => 'ys:s:0']];
-            $buttons[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, 'sellerBot/chat')];
+            $buttons[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, $owner ? 'ownerBot/chat' : 'sellerBot/chat')];
             $buttons[] = [self::app('ورود به مینی‌اپ', $link . '&view=customer')];
             if ($owner) $buttons[] = [['text' => 'بازگشت به مدیریت', 'callback_data' => 'seller:owner']];
             return self::styleRows($db, $buttons, $settings);
@@ -181,7 +185,7 @@ final class SellerChatMenu
         if ($helpRow !== []) $missing[] = $helpRow;
         if ($policy['wallet']) $missing[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
         if (!isset($seen['orders'])) $missing[] = [['text' => 'سوابق', 'callback_data' => 'ys:s:0']];
-        $missing[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, 'sellerBot/chat')];
+        $missing[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, $owner ? 'ownerBot/chat' : 'sellerBot/chat')];
         if (!isset($seen['miniapp'])) $missing[] = [self::app('ورود به مینی‌اپ', $link . '&view=customer')];
         if ($owner) $missing[] = [['text' => 'بازگشت به مدیریت', 'callback_data' => 'seller:owner']];
         return self::styleRows($db, array_merge($rows, $missing), $settings);
