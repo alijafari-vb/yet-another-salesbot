@@ -110,7 +110,7 @@ async function setHostTheme(page, light) {
     await once(mockBotApi, 'listening');
     let browser, server, provider;
     try {
-        assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
+        assert.match(process.env.FAOXIMA_TEST_DSN ?? '', /^mysql:host=127\.0\.0\.1;(?:port=[0-9]+;)?dbname=yasb_seller_[a-z0-9_]+;charset=utf8mb4$/);
         const env = { ...process.env, YASB_STOREFRONT_UI: 'legacy', FAOXIMA_CHECKOUT_DRAFT_CHANNELS: JSON.stringify(channels),
             FAOXIMA_CHECKOUT_DELIVERY_ROUTES: JSON.stringify(boughtRoutes),
             YASB_LEGACY_FORAPP_KEY: legacyCollector,
@@ -158,7 +158,7 @@ async function setHostTheme(page, light) {
             const menu = sent[index].message.reply_markup.inline_keyboard.flat();
             assert.ok(menu.some(button => button.callback_data === 'ys:v:0'));
             assert.ok(!menu.some(button => ['requestagent', 'agentpanel', 'admin'].includes(button.callback_data)));
-            for (const section of ['services', 'account', 'tickets', 'campaigns']) {
+            for (const section of ['services', 'account', 'tickets']) {
                 const target = new URL(menu.find(button => button.web_app?.url.endsWith('&section=' + section)).web_app.url);
                 assert.equal(target.searchParams.get('channel'), channel);
                 await page.goto(launchUrl(origin + target.pathname + target.search, initData(config.botToken)));
@@ -166,7 +166,7 @@ async function setHostTheme(page, light) {
                 if (section === 'account') {
                     await expect(page.locator('#seller-content [data-section="tickets"]')).toBeVisible();
                 } else {
-                    const title = { services: 'اشتراک‌های من', tickets: 'پشتیبانی', campaigns: 'پیام‌های فروشگاه' }[section];
+                    const title = { services: 'اشتراک‌های من', tickets: 'پشتیبانی' }[section];
                     await expect(page.getByRole('heading', { name: title })).toBeVisible();
                 }
             }

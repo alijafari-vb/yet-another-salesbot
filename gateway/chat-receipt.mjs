@@ -38,15 +38,15 @@ async function download(token, fileId) {
     }
 }
 
-async function submit(call, kind, data) {
-    const response = await call(kind, 'seller', data);
+async function submit(call, kind, data, channel) {
+    const response = await call(kind, channel, data);
     if (response.status === 200) return (await readJson(response, 4096)).obj;
     await response.body?.cancel();
     if (response.status >= 500 || response.status === 429) throw new Error('Core unavailable');
     return null;
 }
 
-export async function chatReceipt(update, token, allowTester, call, sendBot) {
+export async function chatReceipt(update, token, allowTester, call, sendBot, channel = 'seller') {
     const { message: m, update_id: updateId } = update;
     const chatId = m.chat?.id;
     const reply = m.reply_to_message;
@@ -54,23 +54,23 @@ export async function chatReceipt(update, token, allowTester, call, sendBot) {
     const invoice = /^فاکتور ([a-f0-9]{32})\n/.exec(reply?.text)?.[1];
     if (Object.keys(update).length !== 2 || Object.keys(m).some(key => !fields.has(key))
         || m.chat?.type !== 'private' || !positive(chatId) || m.from?.id !== chatId || m.from.is_bot !== false
-        || !allowTester?.('seller', chatId) || !invoice || !botId || reply.chat?.id !== chatId
+        || !allowTester?.(channel, chatId) || !invoice || !botId || reply.chat?.id !== chatId
         || reply.chat.type !== 'private' || reply.from?.is_bot !== true || String(reply.from.id) !== botId
         || reply.forward_origin || reply.via_bot || !Array.isArray(m.photo) || !m.photo.length || m.photo.length > 10) return 200;
     const data = { botId, chatId, updateId, invoice };
-    if ((await submit(call, 'receipt-check', data))?.ready !== true) return 200;
+    if ((await submit(call, 'receipt-check', data, channel))?.ready !== true) return 200;
 
     const best = m.photo.filter(p => positive(p?.width) && positive(p.height) && p.width * p.height <= 12000000
         && (p.file_size === undefined || (positive(p.file_size) && p.file_size <= limit))
         && typeof p.file_id === 'string' && /^[A-Za-z0-9_-]{1,512}$/.test(p.file_id))
         .sort((a, b) => b.width * b.height - a.width * a.height)[0];
     const photo = best && await download(token, best.file_id);
-    const result = photo && await submit(call, 'chat-receipt', { ...data, photo });
+    const result = photo && await submit(call, 'chat-receipt', { ...data, photo }, channel);
     if (result?.stored === false) return 200;
     const text = result?.stored === true
         ? 'رسید ثبت شد و در انتظار بررسی نماینده است. دوباره واریز نکنید.'
         : 'ثبت عکس انجام نشد. وضعیت فاکتور را در مینی‌اپ بررسی کنید و دوباره واریز نکنید.';
     // A failed acknowledgement must never replay a committed receipt.
-    try { await sendBot('seller', chatId, text, 'chat-receipt'); } catch {}
+    try { await sendBot(channel, chatId, text, 'chat-receipt'); } catch {}
     return 200;
 }

@@ -12,10 +12,11 @@ use PDO;
 final class ChatReceipt
 {
     /** Repeat eligibility inside the write transaction after the Worker downloads the photo. */
-    public static function accept(PDO $db, array $channel, array $data, bool $upload): bool
+    public static function accept(PDO $db, array $channel, array $data, bool $upload, string $name = 'seller'): bool
     {
-        return Store::tx($db, static function () use ($db, $channel, $data, $upload): bool {
-            if (SellerBotRegistry::status($db, 'seller', $channel, true) !== 'active') return false;
+        return Store::tx($db, static function () use ($db, $channel, $data, $upload, $name): bool {
+            if (isset($channel['registrationOwner'])
+                && SellerBotRegistry::status($db, $name, $channel, true) !== 'active') return false;
             $key = [$data['botId'], $data['updateId']];
             $seen = $db->prepare('SELECT 1 FROM seller_bot_updates WHERE bot_id=? AND update_id=?');
             $seen->execute($key);

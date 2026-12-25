@@ -82,44 +82,21 @@ $planBot = static function (array $update, string $peer = 'stage-peer') use ($la
     return [];
 };
 check(!$planBot($makeUpdate(420002, '/plans')) && !$planBot($makeUpdate(420001, '/plans'), 'cards-peer'), 'Plan permissions');
-$menuPlan = $planBot($makeUpdate(420001, '/plans'));
+$beforeBot = $planApi($readPlans);
+$plansReply = $planBot($makeUpdate(420001, '/plans'));
+$plansLink = $plansReply['reply_markup']['inline_keyboard'][0][0]['web_app']['url'] ?? '';
+check(str_ends_with($plansLink, 'workspace=owner/products')
+    && !str_contains(json_encode($plansReply, JSON_UNESCAPED_UNICODE), 'plans:list'),
+    'Seller bot /plans did not redirect to the web plan editor');
 $callbackPlan = $makeUpdate(420001, 'ys:c:0');
-$callbackPlan['callback_query']['data'] = $menuPlan['reply_markup']['inline_keyboard'][0][0]['callback_data'];
-$promptPlan = $planBot($callbackPlan);
-$answerPlan = $makeUpdate(420001, '۱۰ ۳۰ ۸۵۰۰۰');
-$answerPlan['message']['reply_to_message'] = ['from' => ['id' => 124, 'is_bot' => true], 'text' => $promptPlan['text'], 'message_id' => 91];
-$previewPlan = $planBot($answerPlan);
-check(str_contains($previewPlan['text'], '31000') && $publicPlans()[0]['finalPrice'] === 81000, 'Preview before applying edit');
-$tapPlan = static function (array $reply, string $prefix) use ($makeUpdate, $planBot): array {
-    foreach (array_merge(...$reply['reply_markup']['inline_keyboard']) as $buttonPlan) {
-        if (str_starts_with($buttonPlan['callback_data'], 'plans:' . $prefix . ':')) {
-            $update = $makeUpdate(420001, 'ys:c:0');
-            $update['callback_query']['data'] = $buttonPlan['callback_data'];
-            return $planBot($update);
-        }
-    }
-    throw new RuntimeException('Missing plan action ' . $prefix);
-};
-$botEdited = $tapPlan($previewPlan, 'editOK');
-check(str_contains($botEdited['text'], '85000') && $publicPlans()[0]['finalPrice'] === 85000, 'Bot edit');
-$botPrompt = $tapPlan($botEdited, 'add');
-$botCreate = $makeUpdate(420001, '10 30 92000');
-$botCreate['message']['reply_to_message'] = ['text' => $botPrompt['text']] + $answerPlan['message']['reply_to_message'];
-$botAdded = $tapPlan($planBot($botCreate), 'addOK');
-check($publicPlans()[2]['finalPrice'] === 92000, 'Bot create');
-$botRaised = $tapPlan($botAdded, 'up');
-check($publicPlans()[1]['finalPrice'] === 92000, 'Bot move');
-$botStopped = $tapPlan($botRaised, 'toggle');
-check(count($publicPlans()) === 2, 'Bot pause');
-$botClone = $tapPlan($botStopped, 'clone');
-check(count($planApi($readPlans)['items']) === 4 && count($publicPlans()) === 2, 'Bot clone');
-$tapPlan($tapPlan($botClone, 'archive'), 'confirm');
-$indexUpdate = $makeUpdate(420001, 'ys:c:0');
-$indexUpdate['callback_query']['data'] = 'plans:list:1';
-$tapPlan($tapPlan($planBot($indexUpdate), 'archive'), 'confirm');
-check(count($planApi($readPlans)['items']) === 2 && count($publicPlans()) === 2, 'Archive stopped copy');
-check(!$planBot($answerPlan), 'Duplicate update');
-echo "Seller plans passed: role, tier, stale writes, loss protection, bot edit, clone, order, archive, draft and payment history.\n";
+$callbackPlan['callback_query']['data'] = 'plans:list:1';
+$callbackReply = $planBot($callbackPlan);
+$callbackLink = $callbackReply['reply_markup']['inline_keyboard'][0][0]['web_app']['url'] ?? '';
+check(str_ends_with($callbackLink, 'workspace=owner/products')
+    && !str_contains(json_encode($callbackReply, JSON_UNESCAPED_UNICODE), 'plans:list')
+    && $planApi($readPlans) === $beforeBot,
+    'Seller bot plan callback still mutated the catalog');
+echo "Seller plans passed: role, tier, stale writes, loss protection, web-only bot redirect, order, archive, draft and payment history.\n";
 
 $mobile = proc_open(['node', __DIR__ . '/seller-plans.cjs'], [0 => ['pipe', 'r']], $mobilePipes);
 check(is_resource($mobile), 'Cannot start plan browser');

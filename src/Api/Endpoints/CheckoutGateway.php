@@ -69,12 +69,13 @@ final class CheckoutGateway
             }
             if (in_array($packet['kind'], ['receipt-check', 'chat-receipt'], true)) {
                 $peer = $peers[$envelope['peer']];
-                $allowed = self::testers('seller');
+                $allowed = self::testers($channel);
                 $write = $packet['kind'] === 'chat-receipt';
-                if ($channel !== 'seller' || !CheckoutChannels::directSupport($registration)
-                    || ($registration['chatReceipts'] ?? false) !== true
+                $directSeller = isset($registration['registrationOwner']) && CheckoutChannels::directSupport($registration);
+                if (($channel !== 'seller' && !$directSeller)
+                    || (($registration['chatReceipts'] ?? false) !== true && !$directSeller)
                     || ($peer['telegramUpdates'] ?? false) !== true || ($peer['sellerCards'] ?? false) !== true
-                    || !in_array((string) $registration['registrationOwner'], $allowed, true)
+                    || !in_array((string) ($registration['registrationOwner'] ?? ''), $allowed, true)
                     || !is_int($data['chatId'] ?? null) || !in_array((string) $data['chatId'], $allowed, true)
                     || ($data['botId'] ?? null) !== strstr($registration['botToken'], ':', true)) Response::notFound();
                 if (count($data) !== ($write ? 5 : 4) || ($write && !is_string($data['photo'] ?? null))
@@ -83,7 +84,7 @@ final class CheckoutGateway
                     Response::badRequest('Invalid receipt reference');
                 }
                 try {
-                    $accepted = \Faoxima\Telegram\Runtime\ChatReceipt::accept($connect(), $registration, $data, $write);
+                    $accepted = \Faoxima\Telegram\Runtime\ChatReceipt::accept($connect(), $registration, $data, $write, $channel);
                 } catch (\DomainException) {
                     Response::fail(409, 'Receipt unavailable');
                 }

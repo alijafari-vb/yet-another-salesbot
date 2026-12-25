@@ -62,9 +62,20 @@ $helpUpdate = $makeUpdate(420001, 'ys:fixture');
 $helpUpdate['callback_query']['data'] = 'seller:help';
 $edgeUpdate($helpUpdate, 200, 'seller');
 $helpRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
-check(str_contains(json_decode(end($helpRows), true)[1]['text'], '/setsupport'), 'Missing support setup help');
-$edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller');
-check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Bot contact not reflected in Mini App');
+$helpText = json_decode(end($helpRows), true)[1]['text'];
+check(str_contains($helpText, 'وب‌اپ مدیریت') && !str_contains($helpText, '/setsupport')
+    && !str_contains($helpText, '/setcard'), 'Seller help still advertised bot settings commands');
+$supportCount = (int) $scalar('SELECT COUNT(*) FROM seller_bot_support');
+$edgeUpdate($makeUpdate(420001, '/setsupport @UpdatedFixture'), 200, 'seller', 'cards-peer');
+$supportRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+$supportReply = json_decode(end($supportRows), true)[1];
+check(str_contains($supportReply['text'], 'وب‌اپ مدیریت')
+    && str_ends_with($supportReply['reply_markup']['inline_keyboard'][0][0]['web_app']['url'], 'workspace=owner/settings')
+    && $customerBrand()['directSupport'] === 'HelpFixture'
+    && (int) $scalar('SELECT COUNT(*) FROM seller_bot_support') === $supportCount,
+    'Seller bot /setsupport mutated contact instead of pointing to the web app');
+$contactApi('@UpdatedFixture');
+check($customerBrand()['directSupport'] === 'UpdatedFixture', 'Support settings were not saved through the Mini App');
 // Card and amount are copied separately on the buyer's private invoice.
 SellerCredit::configure($pdo, 22, 1000000, false);
 $runSellerWorker = static function (?string $order, string $invoiceText = '') use ($proof, $base, $gatewayPeers, $sellerBotKey, $botKey): void {
@@ -122,7 +133,14 @@ $assertBlocked = static function (string $why, int $status = 409) use ($resume, 
 $pdo->prepare("INSERT INTO marzban_panel (code_panel,type,status,url_panel,username_panel,
     version_panel,conecton,api_key,on_hold_test) VALUES ('beta','rebecca','active',?,'beta','0','offconecton','fixture-beta','0')")->execute([$provider]);
 $assertBlocked('missing card');
-$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 403, 'seller');
+$edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 200, 'seller', 'cards-peer');
+$cardRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
+$cardReply = json_decode(end($cardRows), true)[1];
+check(str_contains($cardReply['text'], 'وب‌اپ مدیریت')
+    && str_ends_with($cardReply['reply_markup']['inline_keyboard'][0][0]['web_app']['url'], 'workspace=owner/settings')
+    && !str_contains(json_encode($cardReply), '4111')
+    && !(int) $scalar('SELECT COUNT(*) FROM checkout_transfer_card WHERE tenant_id=22'),
+    'Seller bot /setcard registered a card instead of pointing to the web app');
 $pdo->exec("UPDATE user SET expire='1' WHERE id=420001");
 $request($sellerApi . '&card=register', 409, ['card' => '4111111111111111', 'holder' => 'نام آزمایشی'],
     [$proof(420001, $sellerBotKey)]);
@@ -132,13 +150,24 @@ check(!(int) $scalar('SELECT COUNT(*) FROM checkout_transfer_card WHERE tenant_i
     'An expired agent registered a payment destination');
 $pdo->exec("UPDATE user SET expire=NULL WHERE id=420001");
 $runSellerWorker(null);
-// Simulate a destination registered before the holder table existed, then complete it from chat.
+$request($sellerApi . '&card=register', 200, ['card' => '4111111111111111', 'holder' => 'نام آزمایشی'],
+    [$proof(420001, $sellerBotKey)]);
+check((int) $scalar('SELECT COUNT(*) FROM checkout_transfer_card WHERE tenant_id=22') === 1
+    && (int) $scalar('SELECT COUNT(*) FROM checkout_transfer_holder WHERE tenant_id=22') === 1,
+    'Payment destination was not registered through the Mini App');
+// Simulate a destination registered before the holder table existed, then complete it from the web API.
 $pdo->exec('DELETE FROM checkout_transfer_holder WHERE tenant_id=22');
 $assertBlocked('legacy card without holder');
 $edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام آزمایشی'), 200, 'seller', 'cards-peer');
-$cardRows = file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES);
-check(str_contains(json_decode(end($cardRows), true)[1]['text'], '1111 ثبت شد'), 'Same holder from the bot');
+check(!(int) $scalar('SELECT COUNT(*) FROM checkout_transfer_holder WHERE tenant_id=22'),
+    'Seller bot /setcard completed a legacy holder');
+$request($sellerApi . '&card=register', 200, ['card' => '4111111111111111', 'holder' => 'نام آزمایشی'],
+    [$proof(420001, $sellerBotKey)]);
+check((int) $scalar('SELECT COUNT(*) FROM checkout_transfer_holder WHERE tenant_id=22') === 1,
+    'Web card registration did not complete the same holder');
 $edgeUpdate($makeUpdate(420001, '/setcard 4111111111111111 نام دیگر'), 200, 'seller', 'cards-peer');
+check((int) $scalar("SELECT COUNT(*) FROM checkout_transfer_holder WHERE tenant_id=22 AND holder='نام آزمایشی'") === 1,
+    'Seller bot /setcard replaced the registered holder');
 
 $pdo->exec("UPDATE marzban_panel SET code_panel='absent' WHERE code_panel='beta'");
 $assertBlocked('missing panel');

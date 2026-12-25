@@ -218,9 +218,10 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 const update = await readJson(request, 65536);
                 if (enableTelegramUpdates) {
                     if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
-                    if (chatReceipt && enableSellerCards && channel === 'seller' && update.message?.photo) {
+                    if (chatReceipt && enableSellerCards
+                        && (channel === 'seller' || channels[channel]?.seller === true) && update.message?.photo) {
                         try {
-                            return reply(await chatReceipt(update, channels.seller.botToken, allowTester, makeCaller(), sendBot));
+                            return reply(await chatReceipt(update, channels[channel].botToken, allowTester, makeCaller(), sendBot, channel));
                         } catch {
                             return reply(503);
                         }

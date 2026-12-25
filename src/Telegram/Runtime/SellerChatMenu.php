@@ -4,11 +4,8 @@ declare(strict_types=1);
 
 namespace Faoxima\Telegram\Runtime;
 
-use Faoxima\Api\Runtime\BankFundingWorkspace;
 use Faoxima\Api\Runtime\SellerManagementWorkspace;
-use Faoxima\Orders\Checkout\BankFunding;
-use Faoxima\Orders\Checkout\SellerCredit;
-use Faoxima\Orders\Checkout\SellerTransfer;
+use Faoxima\Orders\Checkout\StorePolicy;
 use PDO;
 
 /** Published sellerBot/chat and ownerBot/chat for an active, privately addressed agent shop. */
@@ -57,8 +54,10 @@ final class SellerChatMenu
         $owner = $actor === $channel['registrationOwner']
             && SellerManagementWorkspace::available($db, $name, $channel, $actor);
         if ($owner && in_array($command, ['start', 'menu'], true)) {
-            [$text, $buttons] = self::management($db, $channels, $name, $channel, $brand, $link, $actor);
-            return [$text, self::styleRows($db, $buttons)];
+            return self::managementWeb($db, $channel, $brand, $link);
+        }
+        if ($owner && in_array($command, ['plansSettings', 'cardSettings', 'supportSettings'], true)) {
+            return self::settingsWeb($channel, $link, $command);
         }
 
         $text = match ($command) {
@@ -69,8 +68,7 @@ final class SellerChatMenu
             default => "به $brand خوش آمدید.",
         };
         if ($owner && in_array($command, ['help', 'support'], true)) {
-            if ($channel['allowCardSetup']) $text .= "\nثبت یک‌باره کارت و نام صاحب حساب\n/setcard شماره‌کارت نام صاحب حساب";
-            $text .= "\nتنظیم آیدی پشتیبانی\n/setsupport @username\nحذف آیدی\n/setsupport -";
+            $text .= "\nتنظیم کارت، پشتیبانی و پلن‌ها از وب‌اپ مدیریت انجام می‌شود.";
         }
 
         // Seller policy disables customer wallets and trials. Do not expose the main shop's facilities.
@@ -118,19 +116,41 @@ final class SellerChatMenu
         return $result;
     }
 
+    /** Effective customer actions for this shop; unknown policy tables keep the safe legacy menu. */
+    public static function customerPolicy(PDO $db, array $channel): array
+    {
+        try {
+            $flags = StorePolicy::effective($db, (int) $channel['sellerId'], !empty($channel['manualCardOnly']));
+        } catch (\Throwable) {
+            $flags = [];
+        }
+        $walletConfigured = ($channel['customerWallet'] ?? false) === true;
+        $known = $flags !== [];
+        return [
+            'buy' => !$known || !empty($flags['card']) || !empty($flags['online']) || !empty($flags['crypto'])
+                || ($walletConfigured && !empty($flags['wallet']) && !empty($flags['spend'])),
+            'wallet' => $walletConfigured && (!$known || (!empty($flags['wallet']) && !empty($flags['spend']))),
+            'support' => !empty($channel['directSupport']),
+            'web' => !$known || !empty($flags['web']),
+        ];
+    }
+
     private static function customerButtons(PDO $db, string $name, array $channel, string $link, int $actor, bool $owner): array
     {
         $settings = self::settings($db);
+        $policy = self::customerPolicy($db, $channel);
         $rows = self::buildKeyboardRows($db, $channel, $link, $settings);
         if ($rows === []) {
-            $buttons = [
-                [self::buyButton('خرید اشتراک', 'home_buy'), self::servicesButton('اشتراک‌ها', 'home_myservices')],
-                [self::accountButton('حساب', $link)],
-                [self::helpButton('راهنمای اتصال', $link)],
-            ];
+            $buttons = [];
+            $first = $policy['buy'] ? [self::buyButton('خرید اشتراک', 'home_buy')] : [];
+            $first[] = self::servicesButton('اشتراک‌ها', 'home_myservices');
+            $buttons[] = $first;
+            $buttons[] = [self::accountButton('حساب', $link)];
+            $buttons[] = [self::helpButton('راهنمای اتصال', $link)];
             if (!empty($channel['directSupport'])) {
                 $buttons[2][] = self::supportButton('پشتیبانی', $channel['directSupport']);
             }
+            if ($policy['wallet']) $buttons[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
             $buttons[] = [['text' => 'سوابق', 'callback_data' => 'ys:s:0']];
             $buttons[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, 'sellerBot/chat')];
             $buttons[] = [self::app('ورود به مینی‌اپ', $link . '&view=customer')];
@@ -146,9 +166,9 @@ final class SellerChatMenu
             }
         }
         $missing = [];
-        if (!isset($seen['buy']) || !isset($seen['services'])) {
+        if (($policy['buy'] && !isset($seen['buy'])) || !isset($seen['services'])) {
             $pair = [];
-            if (!isset($seen['buy'])) $pair[] = self::buyButton('خرید اشتراک', 'home_buy');
+            if ($policy['buy'] && !isset($seen['buy'])) $pair[] = self::buyButton('خرید اشتراک', 'home_buy');
             if (!isset($seen['services'])) $pair[] = self::servicesButton('اشتراک‌ها', 'home_myservices');
             if ($pair !== []) $missing[] = $pair;
         }
@@ -159,6 +179,7 @@ final class SellerChatMenu
             $helpRow[] = self::supportButton('پشتیبانی', $channel['directSupport']);
         }
         if ($helpRow !== []) $missing[] = $helpRow;
+        if ($policy['wallet']) $missing[] = [['text' => 'کیف پول این فروشگاه', 'callback_data' => 'ys:w:0']];
         if (!isset($seen['orders'])) $missing[] = [['text' => 'سوابق', 'callback_data' => 'ys:s:0']];
         $missing[] = [self::bot('خانهٔ فروشگاه', $db, $name, $channel, $actor, 'sellerBot/chat')];
         if (!isset($seen['miniapp'])) $missing[] = [self::app('ورود به مینی‌اپ', $link . '&view=customer')];
@@ -168,6 +189,7 @@ final class SellerChatMenu
 
     private static function buildKeyboardRows(PDO $db, array $channel, string $link, array $settings): array
     {
+        $policy = self::customerPolicy($db, $channel);
         $raw = $settings['keyboardmain'] ?? '';
         if (!is_string($raw) || trim($raw) === '') return [];
         $layout = json_decode($raw, true);
@@ -196,7 +218,8 @@ final class SellerChatMenu
                     : (is_array($rawButton) && is_string($rawButton['text'] ?? null) ? trim($rawButton['text']) : '');
                 if ($token === '' || !isset(self::TOKEN_ACTIONS[$token])) continue;
                 [$action, $styleKey] = self::TOKEN_ACTIONS[$token];
-                if ($action === 'support' && empty($channel['directSupport'])) continue;
+                if ($action === 'buy' && !$policy['buy']) continue;
+                if ($action === 'support' && !$policy['support']) continue;
                 if (isset($seen[$action])) continue;
                 $label = self::label($token, $labels);
                 $button = match ($action) {
@@ -290,6 +313,7 @@ final class SellerChatMenu
         if (str_starts_with($callback, 'ys:c:')) return 'buy';
         if (str_starts_with($callback, 'ys:v:')) return 'services';
         if (str_starts_with($callback, 'ys:s:')) return 'orders';
+        if (str_starts_with($callback, 'ys:t:')) return 'support';
         if (str_starts_with($callback, 'v3:')) return 'home';
         $url = (string) ($button['web_app']['url'] ?? '');
         if ($url !== '') {
@@ -326,62 +350,30 @@ final class SellerChatMenu
         return ['text' => $label, 'url' => 'https://t.me/' . $username, '_rxsk' => $styleKey];
     }
 
-    private static function management(PDO $db, array $channels, string $name, array $channel, string $brand,
-        string $link, int $actor): array
+    private static function managementWeb(PDO $db, array $channel, string $brand, string $link): array
     {
-        $text = "مدیریت $brand";
-        $buttons = [];
-        $workspace = $link . '&section=transfer&workspace=owner/';
-        $plans = $channel['allowPlans'];
-        $view = ['text' => 'دید مشتری', 'callback_data' => 'seller:view'];
-        if (!$channel['allowCardSetup']) {
-            if ($plans) $buttons[] = [['text' => 'پلن‌ها', 'callback_data' => 'plans:list:0']];
-            $buttons[] = [$view];
-            return [$text, $buttons];
+        $plansOnly = !$channel['allowCardSetup'];
+        $route = $plansOnly ? 'owner/products' : 'owner/manage';
+        $pending = 0;
+        if (!$plansOnly) {
+            try { $pending = \Faoxima\Orders\Checkout\SellerTransfer::pending($db, (int) $channel['sellerId']); }
+            catch (\Throwable) { $pending = 0; }
         }
+        $label = 'ورود به مدیریت' . ($pending > 0 ? " · بررسی رسیدها ($pending)" : '');
+        return ["مدیریت $brand از وب‌اپ انجام می‌شود.", [[
+            self::app($label, $link . '&section=transfer&workspace=' . $route),
+        ]]];
+    }
 
-        $seller = $channel['sellerId'];
-        $credit = SellerCredit::statement($db, $seller);
-        $capacity = $credit && $credit['reconciled'] && !$credit['suspended'] ? $credit['purchaseCapacityToman'] : 0;
-        if ($credit) {
-            $text .= !$credit['reconciled'] ? "\nمانده نیازمند تطبیق مالی مرکز است."
-                : "\nاعتبار قابل استفاده: $capacity تومان\nرزرو: {$credit['reservedToman']} تومان";
-            if ($credit['suspended']) $text .= "\nمصرف اعتبار معلق است.";
-            $routes = BankFundingWorkspace::routes($db, $name, $channels, (string) $actor, null, $actor);
-            if ($credit['reconciled'] && !$credit['suspended'] && in_array(BankFunding::AGENCY, $routes, true)) {
-                $buttons[] = [self::app('شارژ حساب نمایندگی', $workspace . 'agencyFund')];
-                if (in_array(BankFunding::FUND_OWNER, $routes, true)) {
-                    $buttons[] = [self::app('پیگیری شارژ نمایندگی', $workspace . 'fundStatus')];
-                }
-            }
-        }
-        $text .= "\nواریزهای منتظر بررسی: " . SellerTransfer::pending($db, $seller);
-        $buttons[] = [self::bot('خانهٔ مدیریت', $db, $name, $channel, $actor, 'ownerBot/chat'),
-            self::bot('اعتبار نمایندگی (بات)', $db, $name, $channel, $actor, 'ownerBot/creditHub')];
-        $buttons[] = [self::bot('شارژ حساب نمایندگی (بات)', $db, $name, $channel, $actor, 'ownerBot/agencyFund'),
-            self::bot('پیگیری شارژ (بات)', $db, $name, $channel, $actor, 'ownerBot/fundStatus')];
-        $buttons[] = [self::bot('مصرف و هزینه (بات)', $db, $name, $channel, $actor, 'ownerBot/payg')];
-        $buttons[] = [self::app('سفارش و واریز', $workspace . 'inbox')];
-        if (\Faoxima\Api\Runtime\OwnerCustomerWorkspace::available($db, $seller)) {
-            $buttons[] = [self::app('مشتریان', $workspace . 'people')];
-        }
-        if ($plans) $buttons[] = [self::app('پلن‌ها', $workspace . 'products')];
-        $tools = [];
-        if ($credit) $tools[] = self::app('اعتبار نمایندگی', $workspace . 'creditHub');
-        $tools[] = self::app('تنظیمات', $workspace . 'settings');
-        $buttons[] = $tools;
-        $shortcuts = [];
-        foreach ($channel['offers'] as $offer) {
-            $cost = $offer['wholesalePrice'] ?? 0;
-            if ($cost > 0 && $capacity >= $cost) {
-                $shortcuts[] = self::app('دریافت ادمین', $link . '&legacy=1&section=shop&ownerReturn=manage');
-                break;
-            }
-        }
-        $shortcuts[] = $view;
-        $buttons[] = $shortcuts;
-        $buttons[] = [self::app('ورود به مدیریت', $workspace . 'manage')];
-        return [$text, $buttons];
+    private static function settingsWeb(array $channel, string $link, string $command): array
+    {
+        $route = $command === 'plansSettings' ? 'owner/products' : 'owner/settings';
+        $text = match ($command) {
+            'plansSettings' => 'مدیریت پلن‌ها از وب‌اپ انجام می‌شود.',
+            'cardSettings' => 'ثبت کارت دریافت وجه از وب‌اپ مدیریت انجام می‌شود.',
+            default => 'تنظیم آیدی پشتیبانی از وب‌اپ مدیریت انجام می‌شود.',
+        };
+        return [$text, [[self::app('ورود به وب‌اپ مدیریت', $link . '&section=transfer&workspace=' . $route)]]];
     }
 
     private static function app(string $text, string $url): array

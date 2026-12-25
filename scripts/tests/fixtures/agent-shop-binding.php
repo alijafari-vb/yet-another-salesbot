@@ -176,8 +176,12 @@ check(count($shopMessages) === 2, 'Binding should send exactly one owner menu');
 $menuItems = static fn ($message) => array_merge(...$message[1]['reply_markup']['inline_keyboard']);
 $limitedMenu = $menuItems($shopMessages[0]);
 $buyerMenu = $menuItems($shopMessages[1]);
-check(array_column($limitedMenu, 'callback_data') === ['plans:list:0', 'seller:view']
-    && !array_column($limitedMenu, 'web_app'), 'Plan-only peer exposed financial controls');
+check(count($limitedMenu) === 1
+    && str_ends_with($limitedMenu[0]['web_app']['url'] ?? '', 'workspace=owner/products')
+    && !isset($limitedMenu[0]['callback_data'])
+    && !str_contains(json_encode($limitedMenu, JSON_UNESCAPED_UNICODE), 'ownerBot/')
+    && !str_contains(json_encode($limitedMenu, JSON_UNESCAPED_UNICODE), 'plans:list'),
+    'Plan-only peer exposed financial controls or inline plan actions');
 $buyerCallbacks = array_column($buyerMenu, 'callback_data');
 check(array_column($buyerMenu, 'text') === ['🔐 خرید اشتراک','♻️ تمدید اشتراک','حساب','📚 آموزش','سوابق','خانهٔ فروشگاه','ورود به مینی‌اپ']
     && array_slice($buyerCallbacks, 0, 3) === ['ys:c:0','ys:v:0','ys:s:0']
@@ -226,14 +230,11 @@ check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
     && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
 $ownerCallbacks = array_column($ownerMenu, 'callback_data');
-$ownerDynamic = array_values(array_filter($ownerCallbacks,
-    static fn ($data): bool => is_string($data) && preg_match('/\Av3:[a-f0-9]{32}\z/', $data) === 1));
-check($ownerLinks['سفارش و واریز']['url'] === "$store&section=transfer&workspace=owner/inbox"
-    && $ownerLinks['تنظیمات']['url'] === "$store&section=transfer&workspace=owner/settings"
-    && count($ownerDynamic) === 5
-    && array_values(array_diff($ownerCallbacks, $ownerDynamic)) === ['seller:view']
-    && !isset($ownerLinks['پلن‌ها']),
-    'Wrong ownerBot/chat destinations or unauthorized plan editor');
+check(count($ownerMenu) === 1 && count(array_filter($ownerCallbacks, 'is_string')) === 0
+    && ($ownerLinks['ورود به مدیریت']['url'] ?? '') === "$store&section=transfer&workspace=owner/manage"
+    && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'ownerBot/')
+    && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'plans:'),
+    'Seller management menu was not limited to the web app link:' . json_encode($ownerMenu, JSON_UNESCAPED_UNICODE));
 echo "Private owner and buyer menus, limited peer, view switch, and forged role selection passed.\n";
 
 $helpSettings = $pdo->query('SELECT keyboardmain, categoryhelp FROM setting LIMIT 1')->fetch(PDO::FETCH_ASSOC);

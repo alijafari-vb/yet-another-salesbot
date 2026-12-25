@@ -393,11 +393,12 @@ try {
     $menuChannel['allowCardSetup'] = true;
     [$ownerText, $ownerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
         'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
-    $ownerUrls = array_column(array_merge(...$ownerButtons), 'web_app', 'text');
-    checkRoute(isset($ownerUrls['شارژ حساب نمایندگی'], $ownerUrls['پیگیری شارژ نمایندگی'])
-        && str_contains($ownerUrls['شارژ حساب نمایندگی']['url'], 'workspace=owner/agencyFund')
-        && str_contains($ownerUrls['پیگیری شارژ نمایندگی']['url'], 'workspace=owner/fundStatus'),
-        'Owner chat omitted charge or status destinations');
+    $ownerFlat = array_merge(...$ownerButtons);
+    checkRoute(count($ownerFlat) === 1
+        && ($ownerFlat[0]['web_app']['url'] ?? '') === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=transfer&workspace=owner/manage'
+        && !isset($ownerFlat[0]['callback_data'])
+        && !str_contains(json_encode($ownerButtons, JSON_UNESCAPED_UNICODE), 'owner/agencyFund'),
+        'Seller management menu was not limited to the owner web app link');
     $buttonMap = static function (array $rows): array {
         $map = [];
         foreach ($rows as $row) {
@@ -407,17 +408,12 @@ try {
         }
         return $map;
     };
-    $ownerMap = $buttonMap($ownerButtons);
-    $ownerTokenByLabel = [
-        'خانهٔ مدیریت' => 'ownerBot/chat', 'اعتبار نمایندگی (بات)' => 'ownerBot/creditHub',
-        'شارژ حساب نمایندگی (بات)' => 'ownerBot/agencyFund', 'پیگیری شارژ (بات)' => 'ownerBot/fundStatus',
-        'مصرف و هزینه (بات)' => 'ownerBot/payg',
-    ];
+    $ownerRoutes = ['ownerBot/chat', 'ownerBot/creditHub', 'ownerBot/agencyFund', 'ownerBot/fundStatus', 'ownerBot/payg'];
     $tokens = [];
-    foreach ($ownerTokenByLabel as $label => $route) {
-        $token = $ownerMap[$label] ?? null;
-        checkRoute(is_string($token) && preg_match('/\Av3:[a-f0-9]{32}\z/', $token) === 1,
-            'Real owner menu did not issue v3 token for ' . $route);
+    foreach ($ownerRoutes as $route) {
+        $token = NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, $route);
+        checkRoute(preg_match('/\Av3:[a-f0-9]{32}\z/', $token) === 1,
+            'Owner workspace token issuance failed for ' . $route);
         $tokens[$route] = $token;
     }
     [$customerText, $customerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
@@ -528,10 +524,14 @@ try {
             $buttons = $buttonMap($call['reply_markup']['inline_keyboard'] ?? []);
             $titleOk = in_array($page, ['ownerBot/chat', 'sellerBot/chat'], true)
                 || str_contains($call['text'] ?? '', $title);
+            $rawButtons = array_merge(...($call['reply_markup']['inline_keyboard'] ?? []));
+            $v3Count = count(array_filter($buttons, static fn (string $data): bool => str_starts_with($data, 'v3:')));
+            $chatMenuOk = $page === 'ownerBot/chat'
+                ? ($v3Count === 0 && count($rawButtons) === 1
+                    && str_ends_with($rawButtons[0]['web_app']['url'] ?? '', 'workspace=owner/manage'))
+                : ($v3Count > 0 && count($buttons) > 0);
             checkRoute($titleOk
-                && str_contains($call['text'] ?? '', $expectedData[$page])
-                && count($buttons) > 0
-                && count(array_filter($buttons, static fn (string $data): bool => str_starts_with($data, 'v3:'))) > 0,
+                && str_contains($call['text'] ?? '', $expectedData[$page]) && $chatMenuOk,
                 'Bot callback did not return real data and operational buttons for ' . $page);
             // Replaying the same consumed token is refused without route data.
             file_put_contents($telegramLog, '');
@@ -548,12 +548,8 @@ try {
             $sendCallbackFor($page, $actor, $data, ++$updateId);
             return $botCalls()[0] ?? [];
         };
-        $initialOwnerPage = static function (int &$updateId)
-            use ($db, $channels, $menuChannel, $buttonMap, $botReply): array {
-            [, $buttons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
-                'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
-            $token = $buttonMap($buttons)['شارژ حساب نمایندگی (بات)'] ?? '';
-            checkRoute(is_string($token) && str_starts_with($token, 'v3:'), 'Owner menu missing charge token');
+        $initialOwnerPage = static function (int &$updateId) use ($db, $seller, $botReply): array {
+            $token = NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, 'ownerBot/agencyFund');
             return $botReply('ownerBot/agencyFund', 420001, $token, $updateId);
         };
         $initialMainPage = static function (int &$updateId)
@@ -714,11 +710,7 @@ try {
         checkRoute($ownerCreditAfter['prepaidToman'] === $ownerCreditBefore['prepaidToman']
             && $ownerCreditAfter['purchaseCapacityToman'] === $ownerCreditBefore['purchaseCapacityToman'],
             'Partial ownerBot receipt changed shop credit before central settlement');
-        [, $statusOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
-            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
-        $statusOwnerToken = $buttonMap($statusOwnerButtons)['پیگیری شارژ (بات)'] ?? '';
-        checkRoute(is_string($statusOwnerToken) && str_starts_with($statusOwnerToken, 'v3:'),
-            'Owner menu missing fresh fund status token');
+        $statusOwnerToken = NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, 'ownerBot/fundStatus');
         $ownerStatus = $botReply('ownerBot/fundStatus', 420001, $statusOwnerToken, $updateId);
         $ownerPartialLine = '';
         foreach (explode("\n", (string) ($ownerStatus['text'] ?? '')) as $line) {
@@ -730,10 +722,7 @@ try {
             && !str_contains($ownerPartialLine, 'وصول کامل'),
             'OwnerBot fund status did not separate partial receipt and remaining amount');
         // A customer cannot use an owner token or forge a token.
-        [$freshOwnerText, $freshOwnerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel,
-            'فروشگاه آزمایشی', 'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
-        $freshOwner = $buttonMap($freshOwnerButtons);
-        $ownerToken = $freshOwner['شارژ حساب نمایندگی (بات)'] ?? '';
+        $ownerToken = NativeWorkspaceCallbacks::issue($db, 'seller', $seller, 420001, 'ownerBot/agencyFund');
         file_put_contents($telegramLog, '');
         $sendBotCallback(420002, $ownerToken, ++$updateId);
         $denied = $botCalls()[0] ?? [];

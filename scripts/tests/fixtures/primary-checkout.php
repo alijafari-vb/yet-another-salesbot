@@ -397,17 +397,14 @@ PHP);
             file("$lab/telegram/calls.jsonl", FILE_IGNORE_NEW_LINES)), static fn ($row) => str_starts_with($row[0], 'seller:')));
         check(array_column($sellerCalls, 0) === ['seller:sendmessage', 'seller:answercallbackquery'],
             'Seller menu and callback must each send exactly once for their bot');
-        check(($sellerCalls[0][1]['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
-            === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Seller menu must target its own storefront');
         $sellerMenu = array_merge(...$sellerCalls[0][1]['reply_markup']['inline_keyboard']);
-        $sellerMenuCallbacks = array_values(array_filter(array_column($sellerMenu, 'callback_data'), 'is_string'));
-        $sellerMenuLabels = array_column($sellerMenu, 'text');
-        check(in_array('ys:c:0', $sellerMenuCallbacks, true) && in_array('ys:v:0', $sellerMenuCallbacks, true)
-            && in_array('🔐 خرید اشتراک', $sellerMenuLabels, true) && in_array('♻️ تمدید اشتراک', $sellerMenuLabels, true)
-            && !array_intersect($sellerMenuCallbacks, ['requestagent', 'agentpanel', 'admin', 'ys:w:0'])
-            && !str_contains(json_encode($sellerMenu, JSON_UNESCAPED_UNICODE), 'زیر مجموعه')
-            && !str_contains(json_encode($sellerMenu, JSON_UNESCAPED_UNICODE), 'گردونه'),
-            'Seller menu must reuse the scoped main keyboard without forbidden actions');
+        check(count($sellerMenu) === 1
+            && str_ends_with($sellerMenu[0]['web_app']['url'] ?? '', '&section=transfer&workspace=owner/manage')
+            && !isset($sellerMenu[0]['callback_data'])
+            && !str_contains(json_encode($sellerCalls[0][1], JSON_UNESCAPED_UNICODE), 'plans:list')
+            && !str_contains(json_encode($sellerCalls[0][1], JSON_UNESCAPED_UNICODE), 'admin')
+            && str_contains($sellerCalls[0][1]['text'] ?? '', 'وب‌اپ'),
+            'Owner seller menu must be limited to the web app link');
     }
     $legacySession = static fn (int $buyer): string => $request('/api/verify.php', 200, [], [$proof($buyer)])['token'];
     $gatewayRequest = static function (string $method, array $payload, string $token, int $status, string $peer = 'stage-peer')
@@ -678,8 +675,15 @@ PHP);
             && !str_contains($sellerBrandJson, 'paymentSigningKey')
             && !str_contains($sellerBrandJson, 'راهنمای پرداخت آزمایشی فروشگاه'),
             'Seller brand must advertise only manual card payment');
-        $nativeSeller('/setcard 4111111111111111');
-        check(str_contains($lastSeller()['text'], '1111'), 'Seller card activation failed');
+        $nativeSeller('/setcard 4111111111111111 نام دیگر');
+        $sellerCardHint = $lastSeller();
+        check(str_contains($sellerCardHint['text'], 'وب‌اپ مدیریت')
+            && str_ends_with($sellerCardHint['reply_markup']['inline_keyboard'][0][0]['web_app']['url'] ?? '',
+                'workspace=owner/settings')
+            && !str_contains(json_encode($sellerCardHint, JSON_UNESCAPED_UNICODE), '4111'),
+            'Seller bot /setcard did not point to the web app');
+        $request('/api/checkout-draft.php?channel=seller&card=register', 200,
+            ['card' => '4111111111111111', 'holder' => 'نام آزمایشی'], [$proof($id, $sellerBotKey)]);
         $nativeSeller('/shop');
         $sellerCatalog = $lastSeller();
         $nativeSeller($button(['reply_markup' => json_encode($sellerCatalog['reply_markup'], JSON_THROW_ON_ERROR)], 'q'));
@@ -813,8 +817,9 @@ PHP);
         $base = server($app, 'reconnected', ['-d', "auto_prepend_file=$lab/prepend.php", '-d', 'display_errors=0']);
         $bindSeller($channels['seller']);
         $nativeSeller('/menu');
-        check(($lastSeller()['reply_markup']['inline_keyboard'][0][1]['web_app']['url'] ?? null)
-            === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=orders', 'Wrong reconnected menu');
+        check(($lastSeller()['reply_markup']['inline_keyboard'][0][0]['web_app']['url'] ?? null)
+            === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=transfer&workspace=owner/manage',
+            'Wrong reconnected owner menu');
         $nativeSeller('/orders');
         $open = $button(['reply_markup' => json_encode($lastSeller()['reply_markup'], JSON_THROW_ON_ERROR)], 'o');
         check($open === 'ys:o:' . $sellerInvoice, 'Order history did not survive rotation');
