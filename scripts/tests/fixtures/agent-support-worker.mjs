@@ -99,7 +99,7 @@ if (invoice === null) {
     // A buyer draft already exists for this shop, so the owner gets the customer-management routes too.
     const customers = ['owner/people','owner/customer','owner/caseSubs','owner/caseMoney','owner/broadcast'];
     const tabs = ['owner/manage','owner/settings','owner/orders','owner/ownerView'];
-    assert.deepEqual(brand.workspace,['owner/creditHub',...tabs,'owner/inbox','owner/receipt','owner/receiptDesk',
+    assert.deepEqual(brand.workspace,['owner/creditHub',...tabs,'owner/setup','owner/inbox','owner/receipt','owner/receiptDesk',
         ...customers,'owner/report','owner/expense','owner/agencyFund','owner/fundStatus']);
     assert.deepEqual((await call(owner,undefined,200,cards)).workspace,[
         'owner/bank','owner/localPolicy','owner/creditHub',...tabs,'owner/inbox','owner/receipt','owner/receiptDesk',
