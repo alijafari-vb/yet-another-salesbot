@@ -168,7 +168,7 @@ const YASBScreens = (() => {
             return el;
         }
         for(const spec of tree.slice(2))form.append(node(spec,model));
-        if (!model.dialog && Array.isArray(model.rows) && model.rows.length) {
+        if (!model.dialog && Array.isArray(model.rows) && model.rows.length && !(model.route==='owner/orders' && model.repeat?.n12)) {
             const list=document.createElement('div');
             list.className='list';
             list.dataset.rows='1';

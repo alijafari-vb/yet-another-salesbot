@@ -25,6 +25,7 @@ use Faoxima\Orders\Checkout\CheckoutInvoices;
 use Faoxima\Orders\Checkout\CheckoutOffers;
 use Faoxima\Orders\Checkout\OwnerCustomers;
 use Faoxima\Orders\Checkout\OwnerOrder;
+use Faoxima\Orders\Checkout\OwnerReport;
 use Faoxima\Orders\Checkout\OwnerQuote;
 use Faoxima\Orders\Checkout\SubscriptionTransfer;
 use Faoxima\Orders\Checkout\CheckoutSubscriptions;
@@ -174,20 +175,32 @@ final class CheckoutDraft
             $bankOwner = $webCustomer === null && ($gatewayChannel === null || $gatewayCards)
                 && !empty($channel['manualCardOnly']) && CheckoutChannels::directSupport($channel)
                 && (string) ($channel['registrationOwner'] ?? '') === $customerId;
+            // A web account linked to the store owner's Telegram identity gets the same
+            // management authority as the owner in Telegram. A record-sharing link alone
+            // never grants access to another account.
+            $linkedOwner = false;
+            $linkedTelegram = null;
+            if ($webCustomer !== null && empty($channel['manualCardOnly']) === false
+                && CheckoutChannels::directSupport($channel) && !empty($channel['registrationOwner'])) {
+                $linkedTelegram = self::linkedCustomer($connect(), $name, $channel, $customerId);
+                $linkedOwner = $linkedTelegram !== null && $linkedTelegram === (string) $channel['registrationOwner'];
+            }
+            $telegramOwner = $bankOwner || $linkedOwner;
+            $ownerActor = $telegramOwner ? ($bankOwner ? (int) $customerId : (int) $linkedTelegram) : null;
             $centralActor = empty($channel['manualCardOnly']) && $webCustomer === null && $gatewayChannel === null
                 && $name === getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true);
             $fundingRoutes = [];
             if (($_GET['view'] ?? null) === 'brand'
-                || (($method === 'POST') && ($_GET['workspace'] ?? null) === '1' && ($webOwner || $bankOwner))) {
+                || (($method === 'POST') && ($_GET['workspace'] ?? null) === '1' && ($webOwner || $telegramOwner))) {
                 $primaryName = getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary';
                 if (BankFunding::destination($primaryName,$channels[$primaryName] ?? [])) {
                     $fundingRoutes = BankFundingWorkspace::routes($connect(),$name,$channels,$customerId,$webOwner,
-                        $bankOwner ? (int)$customerId : null);
+                        $ownerActor);
                 }
             }
             if (array_key_exists('workspace', $_GET)) {
                 header('Cache-Control: private, no-store');
-                if ((!$bankOwner && !$webOwner && !$centralActor) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
+                if ((!$telegramOwner && !$webOwner && !$centralActor) || ($gatewayChannel !== null && $gatewayBody === null)) Response::forbidden();
                 $payload = self::decodePayload($gatewayBody ?? self::readPostBody());
                 if (($payload['route'] ?? null) === ResellerCardPolicy::ROUTE) {
                     if (!$centralActor) Response::forbidden();
@@ -202,12 +215,12 @@ final class CheckoutDraft
                     Response::ok($result);
                     return;
                 }
-                if (!$bankOwner && !$webOwner) Response::forbidden();
+                if (!$telegramOwner && !$webOwner) Response::forbidden();
                 if (in_array($payload['route'] ?? null, OwnerCustomerWorkspace::ROUTES, true)) {
                     $db = $connect();
-                    if (!$bankOwner || !OwnerCustomerWorkspace::available($db, (int) $sellerId)) Response::forbidden();
+                    if (!$telegramOwner || !OwnerCustomerWorkspace::available($db, (int) $sellerId)) Response::forbidden();
                     try {
-                        Response::ok(OwnerCustomerWorkspace::handle($db, $name, $channel, (int) $customerId, $payload));
+                        Response::ok(OwnerCustomerWorkspace::handle($db, $name, $channel, (int) $ownerActor, $payload));
                     } catch (InvalidArgumentException) {
                         Response::badRequest();
                     } catch (DomainException) {
@@ -216,11 +229,17 @@ final class CheckoutDraft
                     return;
                 }
                 if (in_array($payload['route'] ?? null, OwnerReportWorkspace::ROUTES, true)) {
-                    if (!$bankOwner) Response::forbidden();
+                    if (!$telegramOwner) Response::forbidden();
                     parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? '', $ownerSession);
                     $sessionStart = isset($ownerSession['auth_date']) ? (int) $ownerSession['auth_date'] : null;
+                    if (($payload['route'] ?? null) === OwnerReportWorkspace::REPORT
+                        && ($payload['context'] ?? null) === []) {
+                        // The immutable Telegram auth_date is a new session each time the
+                        // Mini App opens. Use a useful default window instead of an empty one.
+                        $payload['context'] = ['days' => 7];
+                    }
                     try {
-                        Response::ok(OwnerReportWorkspace::handle($connect(), $name, $channel, (int) $customerId, $payload, $sessionStart));
+                        Response::ok(OwnerReportWorkspace::handle($connect(), $name, $channel, (int) $ownerActor, $payload, $sessionStart));
                     } catch (InvalidArgumentException) {
                         Response::badRequest();
                     } catch (DomainException) {
@@ -229,9 +248,9 @@ final class CheckoutDraft
                     return;
                 }
                 if (in_array($payload['route'] ?? null, SellerReceiptWorkspace::ROUTES, true)) {
-                    if (!$bankOwner) Response::forbidden();
+                    if (!$telegramOwner) Response::forbidden();
                     try {
-                        Response::ok(SellerReceiptWorkspace::handle($connect(), $name, $channel, (int) $customerId, $payload));
+                        Response::ok(SellerReceiptWorkspace::handle($connect(), $name, $channel, (int) $ownerActor, $payload));
                     } catch (DomainException) {
                         Response::fail(409, 'Review current receipt');
                     } catch (InvalidArgumentException) {
@@ -240,9 +259,9 @@ final class CheckoutDraft
                     return;
                 }
                 if (in_array($payload['route'] ?? null, [SellerPlanWorkspace::PRODUCTS, SellerPlanWorkspace::EDITOR], true)) {
-                    if (!$bankOwner || ($gatewayChannel !== null && !$gatewayPlans)) Response::forbidden();
+                    if (!$telegramOwner || ($gatewayChannel !== null && !$gatewayPlans)) Response::forbidden();
                     try {
-                        Response::ok(SellerPlanWorkspace::handle($connect(), $name, $templates, $customerId, $payload));
+                        Response::ok(SellerPlanWorkspace::handle($connect(), $name, $templates, (string) $ownerActor, $payload));
                     } catch (DomainException) {
                         Response::fail(409, 'Review current plan and pricing');
                     } catch (InvalidArgumentException) {
@@ -252,7 +271,7 @@ final class CheckoutDraft
                 }
                 if (in_array($payload['route'] ?? null, [SellerManagementWorkspace::ROUTE, SellerManagementWorkspace::SETTINGS,
                     SellerManagementWorkspace::OWNER_VIEW, SellerManagementWorkspace::ORDERS], true)) {
-                    if (!$bankOwner) Response::forbidden();
+                    if (!$telegramOwner) Response::forbidden();
                     $orderStatus = 'all';
                     if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== []) {
                         Response::badRequest();
@@ -271,9 +290,9 @@ final class CheckoutDraft
                         Response::badRequest();
                     }
                     // This is the same proof already validated above for this channel and owner.
-                    parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'], $session);
-                    $dashboard = SellerManagementWorkspace::read($connect(), $name, $channel, (int) $customerId,
-                        (int) $session['auth_date'], $payload['route'],
+                    parse_str($_SERVER['HTTP_X_TELEGRAM_INIT_DATA'] ?? '', $session);
+                    $dashboard = SellerManagementWorkspace::read($connect(), $name, $channel, (int) $ownerActor,
+                        (int) ($session['auth_date'] ?? time()), $payload['route'],
                         $gatewayChannel === null || $gatewayPlans,
                         in_array(BankFunding::AGENCY, $fundingRoutes, true)
                             || in_array(BankFunding::AGENCY_WEB, $fundingRoutes, true), $orderStatus);
@@ -286,7 +305,8 @@ final class CheckoutDraft
                         Response::badRequest();
                     }
                     $credit = SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner,
-                        $bankOwner ? (int) $customerId : null, in_array(BankFunding::AGENCY,$fundingRoutes,true));
+                        $ownerActor, in_array(BankFunding::AGENCY,$fundingRoutes,true)
+                            || in_array(BankFunding::AGENCY_WEB,$fundingRoutes,true));
                     if (!$credit) Response::forbidden();
                     Response::ok($credit);
                     return;
@@ -304,12 +324,74 @@ final class CheckoutDraft
                     Response::ok($result);
                     return;
                 }
-                if (!$bankOwner || ($payload['route'] ?? null) !== 'owner/bank') Response::forbidden();
+                $deadRoute = $payload['route'] ?? null;
+                if (in_array($deadRoute, ['owner/crm', 'owner/analytics', 'owner/payg'], true)) {
+                    if (!$telegramOwner) Response::forbidden();
+                    if (($payload['phase'] ?? null) !== 'read' || ($payload['context'] ?? null) !== [] || count($payload) !== 3) {
+                        Response::badRequest();
+                    }
+                    $db = $connect();
+                    $until = time() + 1;
+                    $report = OwnerReport::report($db, (int) $sellerId, max(1, $until - 30 * 86400), $until, 'all');
+                    $prefix = $deadRoute === 'owner/crm' ? 'crm' : ($deadRoute === 'owner/analytics' ? 'analytics' : 'payg');
+                    $sales = $report['sales'];
+                    if ($deadRoute === 'owner/crm') {
+                        $customers = OwnerCustomers::search($db, (int) $sellerId, '', 'all');
+                        $rows = [];
+                        foreach ($customers as $row) {
+                            $rows[] = ['label' => OwnerCustomerWorkspace::labelFor((string) $row['customer']),
+                                'detail' => OwnerCustomerWorkspace::shortIdFor((string) $row['customer']),
+                                'value' => self::amount((int) $row['balance']) . ' تومان'];
+                        }
+                        Response::ok(['route' => $deadRoute, 'layout' => 'v32', 'rows' => $rows,
+                            'values' => ['t2' => 'مشتریان همین فروشگاه', 't3' => self::amount(count($rows)) . ' مشتری',
+                                't55' => self::amount((int) $sales['orderCount']) . ' سفارش در ۳۰ روز',
+                                't56' => 'فقط مشتریان همین فروشگاه', 't57' => '۰ مورد',
+                                't58' => 'پیام‌رسانی از پروندهٔ مشتری و صندوق فروشگاه انجام می‌شود.']]);
+                        return;
+                    }
+                    if ($deadRoute === 'owner/analytics') {
+                        Response::ok(['route' => $deadRoute, 'layout' => 'v32',
+                            'values' => ['t1' => 'بازهٔ ۳۰ روز اخیر',
+                                't2' => self::amount((int) $sales['orderCount']) . ' سفارش',
+                                't3' => self::amount((int) $sales['orderCount']) . ' فاکتور',
+                                't4' => self::amount((int) $sales['retailGrossToman']) . ' تومان فروش',
+                                't5' => self::amount((int) $sales['retailNetToman']) . ' تومان خالص',
+                                't6' => self::amount((int) $report['marginToman']) . ' تومان حاشیه',
+                                't7' => self::amount((int) $report['orders']['problemCount']) . ' سفارش مشکل‌دار',
+                                't8' => self::amount((int) $report['services']['total']) . ' سرویس',
+                                't9' => self::amount((int) $report['services']['active']) . ' فعال',
+                                't10' => 'بر اساس دادهٔ واقعی فروشگاه',
+                                't11' => self::amount((int) $report['receipts']['problemCount']) . ' رسید مشکل‌دار',
+                                't12' => 'ریز سفارش‌ها در گزارش مالی']]);
+                        return;
+                    }
+                    Response::ok(['route' => $deadRoute, 'layout' => 'v32',
+                        'values' => ['t1' => 'مصرف و هزینه', 't2' => 'گزارش ۳۰ روز اخیر',
+                            't3' => self::amount((int) $sales['retailGrossToman']) . ' تومان',
+                            't4' => self::amount((int) $report['cost']['totalToman']) . ' تومان',
+                            't5' => self::amount((int) $sales['orderCount']) . ' سفارش',
+                            't6' => 'سقف روز محاسبه نشده', 't7' => 'سقف دوره محاسبه نشده',
+                            't8' => 'از فروش‌های ثبت‌شده', 't9' => 'در دسترس',
+                            't10' => 'اثر مالی دوره', 't11' => 'جمع فروش',
+                            't12' => self::amount((int) $sales['retailNetToman']) . ' تومان',
+                            't13' => self::amount((int) $sales['orderCount']),
+                            't14' => 'فروشگاه', 't15' => self::amount((int) $report['credit']['availableToman'] ?? 0) . ' تومان']]);
+                    return;
+                }
+                if (!$telegramOwner || ($payload['route'] ?? null) !== 'owner/bank') Response::forbidden();
                 self::validateBankRequest($payload);
                 try {
-                    Response::ok(TransferDestination::bank($connect(), $name, $channel, (int) $customerId, $payload));
-                } catch (DomainException) {
-                    Response::fail(409, 'Review transfer details');
+                    Response::ok(TransferDestination::bank($connect(), $name, $channel, (int) $ownerActor, $payload));
+                } catch (DomainException $error) {
+                    $reason = in_array($error->getMessage(), ['invalid_card','invalid_holder','unchanged'], true) ? $error->getMessage() : 'conflict';
+                    $message = match ($reason) {
+                        'invalid_card' => 'شماره کارت باید ۱۶ رقم و معتبر باشد (رقم کنترلی کارت را بررسی کنید).',
+                        'invalid_holder' => 'نام صاحب کارت را فقط با حروف فارسی یا لاتین و بدون رقم وارد کنید.',
+                        'unchanged' => 'مشخصات جدید با کارت و صاحب کارت فعلی یکسان است؛ تغییری وارد کنید.',
+                        default => 'درخواست تأیید کارت معتبر نیست؛ دوباره تلاش کنید.',
+                    };
+                    Response::fail(409, $message, ['reason' => $reason]);
                 }
                 return;
             }
@@ -441,23 +523,21 @@ final class CheckoutDraft
                             $result['pendingReceipts'] = SellerTransfer::pending($connect(), $sellerId);
                         }
                     }
-                    if ($_GET['view'] === 'brand' && $webCustomer === null && !empty($channel['registrationOwner'])) {
+                    if ($_GET['view'] === 'brand' && !empty($channel['registrationOwner'])) {
                         $result = \Faoxima\Telegram\Runtime\AgentShop::brand($connect(), $channel, $result);
                         if ($gatewayChannel !== null && CheckoutChannels::directSupport($channel)) {
                             $result['gatewayCards'] = $gatewayCards;
                         }
                         $result['handoff'] = $gatewayChannel === null;
                     }
-                    if ($webCustomer === null && (string) ($channel['registrationOwner'] ?? '') === $customerId) {
+                    if ($telegramOwner) {
                         if ($_GET['view'] === 'brand') {
                             $result['ownerPurchase'] = true;
-                            if ($bankOwner) {
-                                try {
-                                    TransferDestination::bank($connect(), $name, $channel, (int) $customerId, ['phase' => 'read']);
-                                    $result['workspace'] = ['owner/bank'];
-                                } catch (DomainException) {
-                                    // Initial registration and suspended shops cannot rotate a destination.
-                                }
+                            try {
+                                TransferDestination::bank($connect(), $name, $channel, (int) $ownerActor, ['phase' => 'read']);
+                                $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [], ['owner/bank'])));
+                            } catch (DomainException) {
+                                // Initial registration and suspended shops cannot rotate a destination.
                             }
                             if (CheckoutChannels::directSupport($channel) && ($gatewayChannel === null || $gatewayPlans)) {
                                 $result['managePlans'] = true;
@@ -468,17 +548,17 @@ final class CheckoutDraft
                             }
                         }
                     }
-                    if ($_GET['view'] === 'brand' && ($webOwner || isset($result['workspace']))) {
+                    if ($_GET['view'] === 'brand' && ($webOwner || $telegramOwner)) {
                         $policy = SellerLocalPolicy::handle($connect(),$name,$channels,$webOwner,
-                            $bankOwner ? (int)$customerId : null,['phase'=>'read']);
+                            $ownerActor,['phase'=>'read']);
                         if ($policy) $result['workspace'][] = SellerLocalPolicy::ROUTE;
                     }
-                    if ($_GET['view'] === 'brand' && ($webOwner || $bankOwner)
-                        && SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner, $bankOwner ? (int) $customerId : null)) {
+                    if ($_GET['view'] === 'brand' && ($webOwner || $telegramOwner)
+                        && SellerCreditWorkspace::read($connect(), $name, $channels, $webOwner, $ownerActor)) {
                         $result['workspace'][] = SellerCreditWorkspace::ROUTE;
                     }
-                    if ($_GET['view'] === 'brand' && $bankOwner
-                        && SellerManagementWorkspace::available($connect(), $name, $channel, (int) $customerId)) {
+                    if ($_GET['view'] === 'brand' && $telegramOwner
+                        && SellerManagementWorkspace::available($connect(), $name, $channel, (int) $ownerActor)) {
                         $result['workspace'][] = SellerManagementWorkspace::ROUTE;
                         $result['workspace'][] = SellerManagementWorkspace::SETTINGS;
                         $result['workspace'][] = SellerManagementWorkspace::ORDERS;
@@ -500,6 +580,9 @@ final class CheckoutDraft
                     }
                     if ($_GET['view'] === 'brand' && $fundingRoutes) {
                         $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [],$fundingRoutes)));
+                    }
+                    if ($_GET['view'] === 'brand' && isset($result['workspace'])) {
+                        $result['workspace'] = array_values(array_unique($result['workspace']));
                     }
                     if ($_GET['view'] === 'brand' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3') {
                         try {
@@ -1199,4 +1282,11 @@ final class CheckoutDraft
         return [$reference, $offer, $source, $label !== null ? trim($label) : null,
             $rateVersion !== null ? $rateVersion : null];
     }
+    private static function amount(int|string|null $toman): string
+    {
+        if ($toman === null) return 'نامعلوم';
+        $grouped = preg_replace('/\B(?=(?:[0-9]{3})+\b)/', '٬', (string) $toman);
+        return strtr($grouped, ['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+    }
+
 }

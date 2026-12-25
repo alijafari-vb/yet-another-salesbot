@@ -174,8 +174,17 @@ final class TransferDestination
             if ($data['phase'] === 'review') {
                 $card = str_replace([' ', '-'], '', strtr($data['values']['cardNo'],
                     array_combine(preg_split('//u', '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', -1, PREG_SPLIT_NO_EMPTY), str_split('01234567890123456789'))));
-                $holder = SellerTransfer::validate($card, $data['values']['holder']);
-                if ($current['destination'] === $card && $current['holder'] === $holder) throw new DomainException();
+                if (!preg_match('/\A[0-9]{16}\z/', $card) || strlen(count_chars($card, 3)) < 2) {
+                    throw new DomainException('invalid_card');
+                }
+                $holder = SellerTransfer::validateHolder($data['values']['holder']);
+                $sum = 0;
+                foreach (str_split($card) as $index => $digit) {
+                    $value = (int) $digit * ($index % 2 === 0 ? 2 : 1);
+                    $sum += $value > 9 ? $value - 9 : $value;
+                }
+                if ($sum % 10 !== 0) throw new DomainException('invalid_card');
+                if ($current['destination'] === $card && $current['holder'] === $holder) throw new DomainException('unchanged');
                 $token = bin2hex(random_bytes(16));
                 $digest = hash_hmac('sha256', $reference . $token, $scope, true);
                 $db->prepare('DELETE FROM checkout_card_review WHERE tenant_id=?')->execute([$shop]);

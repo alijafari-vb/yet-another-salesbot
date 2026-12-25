@@ -52,15 +52,20 @@ final class SellerTransfer
         return $query->fetchColumn() ?: null;
     }
 
+    public static function validateHolder(?string $holder): ?string
+    {
+        if ($holder === null) return null;
+        $holder = preg_replace('/ +/', ' ', trim($holder, ' '));
+        if (!preg_match('/\A(?=.{2,80}\z)\p{L}[\p{L}\p{Mn}]*(?:[ \x{200C}-]\p{L}[\p{L}\p{Mn}]*)*\z/u', $holder)) {
+            throw new DomainException('invalid_holder');
+        }
+        return $holder;
+    }
+
     public static function validate(string $card, ?string $holder): ?string
     {
-        if (!preg_match('/\A[0-9]{16}\z/', $card) || strlen(count_chars($card, 3)) < 2) throw new DomainException();
-        if ($holder !== null) {
-            $holder = preg_replace('/ +/', ' ', trim($holder, ' '));
-            if (!preg_match('/\A(?=.{2,80}\z)\p{L}[\p{L}\p{Mn}]*(?:[ \x{200C}-]\p{L}[\p{L}\p{Mn}]*)*\z/u', $holder)) {
-                throw new DomainException();
-            }
-        }
+        if (!preg_match('/\A[0-9]{16}\z/', $card) || strlen(count_chars($card, 3)) < 2) throw new DomainException('invalid_card');
+        if ($holder !== null) $holder = self::validateHolder($holder);
         $sum = 0;
         foreach (str_split($card) as $index => $digit) {
             $value = (int) $digit * ($index % 2 === 0 ? 2 : 1);

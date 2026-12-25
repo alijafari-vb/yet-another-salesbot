@@ -29,7 +29,7 @@ final class SellerPlanWorkspace
         $context = $data['context'] ?? null;
         $phase = $data['phase'] ?? null;
         if ($route === self::PRODUCTS && $phase === 'read' && $context === [] && count($data) === 3) {
-            return self::products(SellerPlans::handle($db,$name,$channel,$actor,['planAction'=>'list'],true));
+            return self::products(SellerPlans::handle($db,$name,$channel,$actor,['planAction'=>'list'],true), SellerPlans::diagnose($db,$channel));
         }
         if ($route !== self::EDITOR || !is_array($context) || count($context) !== 1 ||
             !is_string($id = $context['id'] ?? null)) throw new InvalidArgumentException();
@@ -121,7 +121,7 @@ final class SellerPlanWorkspace
         return isset($item['gb']) ? \Faoxima\Orders\Checkout\SellerPlans::autoLabel((int) $item['gb'], (int) $item['days']) : 'مسیر ناموجود';
     }
 
-    private static function products(array $state): array
+    private static function products(array $state, array $reasons = []): array
     {
         $rows = [];
         foreach ($state['items'] as $item) {
@@ -135,9 +135,13 @@ final class SellerPlanWorkspace
                 'actions'=>['n9'=>['kind'=>'open','route'=>self::EDITOR,'id'=>$item['id']]]];
         }
         $create = count($rows)<50 && $state['rates'] ? ['kind'=>'open','route'=>self::EDITOR,'id'=>''] : null;
+        $message = $rows ? '' : ($create ? 'هنوز پلنی تعریف نشده است؛ با «پلن جدید» اولین پلن را بسازید.'
+            : 'نرخ قابل عرضه‌ای وجود ندارد. علت: ' . implode(' ', $reasons)
+                . ' راه‌حل: سطح نمایندگی، نرخ عمده و مسیر تحویل فروشگاه را از فروشگاه اصلی یا پشتیبانی پیگیری کنید.');
         return ['route'=>self::PRODUCTS,'layout'=>'v32','rateVersion'=>$state['version'],
             'repeat'=>['n9'=>$rows,'n15'=>[],'n21'=>[],'n27'=>[]],
-            'actions'=>['n5'=>$create],'message'=>$rows ? '' : ($create ? 'هنوز پلنی تعریف نشده است.' : 'نرخ قابل عرضه‌ای وجود ندارد.')];
+            'actions'=>['n5'=>$create ?? ['kind'=>'disabled']],'message'=>$message,
+            'rates'=>$state['rates'],'reasons'=>$reasons];
     }
 
     private static function editor(array $state, string $id): array

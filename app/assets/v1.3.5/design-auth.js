@@ -77,18 +77,22 @@ const { designAuth, designPersonalize } = (() => {
         user = designWeb ? designSession.username || '' : app().initDataUnsafe?.user?.username || '';
         // Only the authenticated status can show a Telegram link, including after reload.
         const status = await identity(designWeb ? 'resume' : 'telegram-status').catch(() => null);
-        linked = status?.state === 'linked';
+        // A Telegram Mini App session is already authenticated by Telegram.
+        linked = designWeb ? status?.state === 'linked' : true;
         if (status?.state === 'pending') pending = status;
         await designReady(brand, pending ? 'connect' : initial);
         if (pending && page === 'connect') wait(pending);
     }
 
     function message(error) {
-        return error.status === 429 ? 'کمی صبر کنید و دوباره تلاش کنید.'
-            : error.status === 401 ? 'اطلاعات ورود یا کد معتبر نیست.'
-            : error.status === 409 ? 'درخواست معتبر نیست. دوباره تلاش کنید.'
-            : error.status === 404 ? 'این امکان در این فروشگاه فعال نیست.'
-            : 'درخواست انجام نشد. اتصال خود را بررسی کنید.';
+        if (error.status === 429) return 'کمی صبر کنید و دوباره تلاش کنید.';
+        if (error.status === 401) return 'اطلاعات ورود یا کد معتبر نیست. دوباره وارد شوید.';
+        if (error.status === 403) return 'اجازهٔ این عملیات برای این حساب فعال نیست. اگر حساب وب دارید ابتدا وارد شوید.';
+        if (error.status === 409) return 'درخواست معتبر نیست یا پیش‌تر استفاده شده است. دوباره تلاش کنید.';
+        if (error.status === 428) return 'برای امنیت، رمز فعلی را دوباره وارد کنید.';
+        if (error.status === 404) return 'این امکان در این فروشگاه فعال نیست.';
+        if (error.status === 503) return 'سرویس موقتاً در دسترس نیست. کمی بعد دوباره تلاش کنید.';
+        return 'درخواست انجام نشد. اتصال خود را بررسی کنید.';
     }
 
     async function submit(form) {
@@ -267,7 +271,7 @@ const { designAuth, designPersonalize } = (() => {
             return designShow('welcome');
         }
         if (action === 'connect') {
-            if (!designWeb || designSession.account !== 'local') return designShow('connectUnavailable');
+            if (!designWeb) return consentDialog(false);
             return consentDialog(false);
         }
         if (action === 'mergeOK') {
@@ -299,7 +303,7 @@ const { designAuth, designPersonalize } = (() => {
             $('#dialog').close();
             return designShow('security');
         }
-        if (action === 'change' && (!designWeb || designSession.account !== 'local')) return designShow('changeUnavailable');
+        if (action === 'change' && !designWeb) return designShow('changeUnavailable');
         return designShow(action);
     }
 

@@ -266,8 +266,12 @@ const YASBWorkspace = (() => {
                 }
                 if (route==='owner/bank' && error.status===409 && payload.phase!=='read') {
                     const review=payload.phase==='review';
-                    target.insertAdjacentHTML('afterbegin','<div role="alert">'+(review?
-                        'شماره کارت و نام صاحب کارت را بررسی کنید. مشخصات جدید باید با کارت فعلی تفاوت داشته باشد.':
+                    const reason=error.reason||error.data?.obj?.reason;
+                    const detail=reason==='invalid_card'?'شماره کارت باید ۱۶ رقم و معتبر باشد (رقم کنترلی کارت را بررسی کنید).'
+                        :reason==='invalid_holder'?'نام صاحب کارت را فقط با حروف و بدون رقم وارد کنید.'
+                        :reason==='unchanged'?'مشخصات جدید با کارت و صاحب کارت فعلی یکسان است؛ تغییری وارد کنید.'
+                        :(error.data?.msg||'شماره کارت و نام صاحب کارت را بررسی کنید.');
+                    target.insertAdjacentHTML('afterbegin','<div role="alert">'+(review?detail:
                         'این درخواست دیگر معتبر نیست. وضعیت کارت را دوباره بررسی کنید.<button class="link" data-reload>بازخوانی</button>')+'</div>');
                     if(!review)target.querySelector('[data-reload]').onclick=()=>send({phase:'read'},target);
                     return;

@@ -159,7 +159,7 @@ final class OwnerCustomerWorkspace
             }
             $row = $rows[$index];
             $values['t' . ($base + 1)] = self::label($row['customer']);
-            $values['t' . ($base + 2)] = $row['customer'];
+            $values['t' . ($base + 2)] = self::shortIdFor($row['customer']);
             $values['t' . ($base + 3)] = ' · ' . self::digits((string) $row['subscriptions']) . ' اشتراک';
             $values['t' . ($base + 4)] = self::amount($row['balance']);
             $actions[$slot] = ['kind' => 'open', 'route' => self::CUSTOMER, 'id' => $row['customer']];
@@ -503,4 +503,12 @@ final class OwnerCustomerWorkspace
     {
         return self::digits(gmdate('Y-m-d H:i', $stamp));
     }
+    public static function labelFor(string $customer): string { return self::label($customer); }
+    public static function shortIdFor(string $customer): string
+    {
+        return str_starts_with($customer, 'web:')
+            ? 'web:' . substr($customer, -8)
+            : (strlen($customer) > 12 ? '…' . substr($customer, -8) : $customer);
+    }
+
 }

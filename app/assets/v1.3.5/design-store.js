@@ -24,7 +24,7 @@ const flag = key => {
     if (key === 'deposit') return workspaceEnabled('charge');
     return false;
 };
-const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
+const designBalance = currency => (currency ? money : fa)(Number.isFinite(me().balance) ? me().balance : 0);
 const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
 const url3 = s => s.url || '';
 const query = new URLSearchParams(location.search);
@@ -43,10 +43,11 @@ async function designRequest(fields = {}, body, display = '3') {
         body: body && JSON.stringify(body),
     });
     if (!response.ok) {
-        const failure = body?.draftId ? await response.json().catch(() => null) : null;
+        const failure = await response.json().catch(() => null);
         const paymentUnavailable = failure?.obj?.reason === 'payment_unavailable'
             || (body?.draftId && response.status === 503 && !!failure?.obj?.reason);
-        throw Object.assign(new Error('Checkout request unsuccessful'), { status: response.status, paymentUnavailable });
+        throw Object.assign(new Error(failure?.msg || 'Checkout request unsuccessful'),
+            { status: response.status, paymentUnavailable, data: failure, reason: failure?.obj?.reason });
     }
     if (designWeb && fields.view === 'brand') {
         for (const key of ['View','Username','Account','Seller']) {
@@ -173,15 +174,27 @@ function designAccount() {
             row('LogOut','خروج','','logout3','','red'))));
 }
 function designSecurity() {
-    return split(list(row('KeyRound','تغییر رمز','','change'),
+    const account = designWeb ? (designSession.account === 'local' ? 'حساب وب همین فروشگاه' : 'نشست وب') : 'حساب تلگرام';
+    return split(list(row('KeyRound','تغییر رمز',designWeb?'رمز حساب وب':'مدیریت رمز از حساب تلگرام','change'),
         row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),
         row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),
-        card('<h2>نشست‌های فعال</h2>'+line('این دستگاه','نشست فعلی')));
+        card('<h2>نشست‌های فعال</h2>'+line('این دستگاه',account)+
+            line('وضعیت تلگرام',linked?'متصل':'متصل نیست')+
+            (designWeb?b('خروج از همه دستگاه‌ها','logoutAll','LogOut','out'):note('برای خروج، پنجرهٔ مینی‌اپ را ببندید.','sky'))+
+            link('بازگشت به حساب','account')));
+}
+function prefsState() {
+    try { return JSON.parse(localStorage.getItem('yasb-prefs') || '{}'); } catch (_) { return {}; }
 }
 function designPrefs() {
-    return stack(card('<h2>اعلان‌ها و ترجیحات</h2>'+line('اعلان‌های سفارش','از طریق تلگرام و همین صفحه')+
-        line('پیام‌های فروشگاهی','با پشتیبانی فروشگاه هماهنگ می‌شود')+
-        note('تنظیم پیام‌های بازاریابی در این صفحه هنوز فعال نشده است.','sky')+link('بازگشت به حساب','account')));
+    const pref = prefsState();
+    const toggle = (key, title, detail) => row('Bell',title,detail,'pref:'+key,pill(pref[key]===false?'خاموش':'روشن',pref[key]===false?'gold':'green'));
+    return stack(card('<h2>اعلان‌ها و ترجیحات</h2>'+
+        toggle('orders','اعلان سفارش‌ها','پیگیری وضعیت سفارش و رسید در همین صفحه و تلگرام')+
+        toggle('wallet','اعلان کیف پول','شارژ و برداشت از کیف پول')+
+        toggle('marketing','پیام‌های فروشگاهی','پیشنهادها و اطلاع‌رسانی فروشگاه')+
+        note('ترجیحات روی همین مرورگر ذخیره می‌شود؛ برای اعلان تلگرام، اتصال تلگرام باید فعال باشد.','sky')+
+        link('بازگشت به حساب','account')));
 }
 function designSupport() {
     return card('<h2>پشتیبانی</h2><p class=muted>برای پیگیری سفارش، رسید یا اشتراک با فروشگاه تماس بگیرید.</p>'+
@@ -522,6 +535,16 @@ async function act(button) {
             return;
         }
         case 'account': case 'install': case 'guide': case 'prefs': case 'security': return designShow(key);
+        case 'pref': {
+            const pref = prefsState();
+            pref[arg] = pref[arg] === false;
+            try { localStorage.setItem('yasb-prefs', JSON.stringify(pref)); } catch (_) { }
+            return designShow('prefs');
+        }
+        case 'logoutAll': {
+            try { await designRequest({session:'end-all'}, {}); } catch (_) { }
+            return location.reload();
+        }
         case 'home': await Promise.all([refreshServices(),refreshHistory()]); return designShow(key);
         case 'services': await refreshServices(); return designShow(key);
         case 'history': await refreshHistory(); return designShow(key);

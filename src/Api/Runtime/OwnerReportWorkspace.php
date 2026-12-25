@@ -95,7 +95,7 @@ final class OwnerReportWorkspace
         $orders = $data['orders'];
         $margin = (int) $data['marginToman'];
         $net = (int) $sales['retailNetToman'] + (int) $sales['adminSalesToman'];
-        $rate = $net > 0 ? self::amount((int) round($margin * 100 / $net)) . '٪' : '—';
+        $rate = $net > 0 ? self::amount((int) round($margin * 100 / $net)) . '٪' : 'نامعلوم';
         $summary = 'خدمات فعال ' . self::amount((int) $services['active'])
             . ' · سفارش مشکل‌دار ' . self::amount((int) $orders['problemCount'])
             . ' · رسید مشکل‌دار ' . self::amount((int) $receipts['problemCount']);
@@ -124,19 +124,19 @@ final class OwnerReportWorkspace
                 't5' => self::amount((int) $sales['orderCount']) . ' سفارش',
                 't6' => self::amount($net),
                 't7' => self::amount((int) $sales['retailGrossToman']),
-                't8' => '— / ' . self::amount((int) $sales['refundsToman']),
+                't8' => 'بدون تخفیف / ' . self::amount((int) $sales['refundsToman']),
                 't9' => self::amount((int) $cost['totalToman']),
                 't10' => self::amount($margin) . ' · ' . $rate,
                 't11' => self::amount((int) $expenses['feesToman']) . ' / ' . self::amount((int) $expenses['otherToman']),
                 't12' => self::amount((int) $data['contributionToman']),
                 't13' => implode(' · ', $notices),
                 't14' => 'عمده · قرارداد سپهر',
-                't15' => $credit === null ? '—' : self::amount((int) $credit['capturedToman']),
-                't16' => $credit === null ? '—' : self::amount((int) $credit['reservedToman']),
-                't17' => $credit === null ? '—' : self::amount((int) $credit['availableToman']),
+                't15' => $credit === null ? 'نامعلوم' : self::amount((int) $credit['capturedToman']),
+                't16' => $credit === null ? 'نامعلوم' : self::amount((int) $credit['reservedToman']),
+                't17' => $credit === null ? 'نامعلوم' : self::amount((int) $credit['availableToman']),
                 't18' => self::amount((int) $collections['externalReceiptsToman']),
                 't19' => self::amount((int) $collections['walletTopupsToman']),
-                't20' => '—',
+                't20' => self::amount((int) ($collections['walletRefundsToman'] ?? 0)),
                 't21' => self::amount((int) $collections['walletPaymentsToman']),
                 't22' => self::amount((int) $sales['adminSalesToman']),
                 't23' => self::amount((int) $collections['pendingReceipts']),
@@ -244,7 +244,7 @@ final class OwnerReportWorkspace
 
     private static function range(int $from, int $until): string
     {
-        return self::digits(gmdate('Y-m-d H:i', $from)) . ' تا ' . self::digits(gmdate('Y-m-d H:i', $until));
+        return self::digits(gmdate('Y-m-d H:i:s', $from)) . ' تا ' . self::digits(gmdate('Y-m-d H:i:s', $until));
     }
 
     private static function amount(int $value): string

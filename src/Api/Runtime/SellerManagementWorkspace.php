@@ -60,10 +60,6 @@ final class SellerManagementWorkspace
             $seller = $channel['sellerId'];
             $credit = SellerCredit::statement($db, $seller);
             $brand = AgentShop::brand($db, $channel, CheckoutChannels::brand($channel) ?? ['name' => 'فروشگاه']);
-            $preview = ['kind' => 'preview', 'route' => 'dealer/home', 'model' => [
-                'values' => ['t1' => $brand['name'], 't2' => 'فروشگاه اشتراک'],
-                'states' => ['n8' => ['hidden' => true]],
-            ]];
             if ($route === self::OWNER_VIEW) {
                 $customer = (string) $actor;
                 $page = CheckoutSubscriptions::page($db, $seller, $customer, null, null, 25,
@@ -76,40 +72,54 @@ final class SellerManagementWorkspace
                     $used += (int) ($item['used_bytes'] ?? 0);
                     $limit += (int) ($item['limit_bytes'] ?? 0);
                 }
+                $catalog = CheckoutChannels::catalog($channel);
                 return ['route' => self::OWNER_VIEW, 'layout' => 'v32',
-                    'message' => 'خرید و تمدید در دید خریدار مالک غیرفعال است؛ آن‌ها را از حساب خریدار همین فروشگاه انجام دهید.',
+                    'message' => 'نمای واقعی مشتری همین فروشگاه: برند، کاتالوگ و اشتراک شخصی مالک. خرید مستقیم روی حساب مالک غیرفعال است؛ خرید و تمدید را از کاتالوگ پلن‌ها یا حساب مشتری انجام دهید.',
                     'actions' => [
-                        'n13' => ['kind' => 'disabled'],
-                        'n15' => ['kind' => 'disabled'],
+                        'n13' => ['kind' => 'open', 'route' => self::ROUTE],
+                        'n15' => ['kind' => 'open', 'route' => 'owner/products'],
                         'n16' => ['kind' => 'open', 'route' => self::ROUTE],
                     ],
                     'values' => [
-                        't1' => 'دید خریدار مالک · اشتراک شخصی و خرید از همین فروشگاه',
+                        't1' => 'دید خریدار · ' . $brand['name'] . ' · ' . self::amount(count($catalog)) . ' پلن فعال',
                         't2' => self::amount($used) . ' از ' . ($limit > 0 ? self::amount($limit) : 'نامحدود'),
                     ],
                     'ownerView' => ['subscriptions' => count($page['items']), 'active' => $active,
-                        'next' => $page['next'], 'restoreRoute' => self::ROUTE]];
+                        'next' => $page['next'], 'restoreRoute' => self::ROUTE,
+                        'brand' => $brand, 'catalog' => $catalog]];
             }
             if ($route === self::ORDERS) {
                 $list = OwnerReport::orderList($db, $seller, $orderStatus);
                 $rows = [];
+                $repeat = [];
                 foreach ($list['items'] as $item) {
-                    $rows[] = ['label' => substr($item['invoice'], -8) . ' · ' . self::statusLabel($item['status']),
+                    $code = substr($item['invoice'], -8);
+                    $customer = $item['customer'];
+                    $shortCustomer = str_starts_with($customer, 'web:')
+                        ? 'مشتری ' . substr($customer, -4) : 'مشتری ' . substr($customer, -4);
+                    $status = self::statusLabel($item['status']);
+                    $state = $item['problem'] ? 'نیازمند بررسی' : 'تکمیل‌شده';
+                    $rows[] = ['label' => $code . ' · ' . $status,
                         'detail' => self::amount($item['amountToman']) . ' تومان · '
-                            . ($item['paid'] ? 'پرداخت‌شده' : 'بدون پرداخت') . ' · اسناد ' . $item['customer'],
-                        'value' => $item['problem'] ? 'نیازمند بررسی' : 'تکمیل‌شده'];
+                            . ($item['paid'] ? 'پرداخت‌شده' : 'بدون پرداخت') . ' · ' . $shortCustomer,
+                        'value' => $state];
+                    $repeat[] = ['values' => [
+                        't1' => 'سفارش ' . $code,
+                        't2' => '#' . $code,
+                        't3' => ' · ' . self::amount($item['amountToman']) . ' تومان · ' . $shortCustomer,
+                        't4' => $state,
+                    ], 'actions' => ['n12' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX]],
+                        'states' => ['n18' => ['tone' => $item['problem'] ? 'gold' : 'green']]];
                 }
                 return ['route' => self::ORDERS, 'layout' => 'v32', 'rows' => $rows,
-                    'values' => [
-                        't1' => 'سفارش‌ها و واریزها',
-                        't2' => self::amount($list['total']) . ' سند در این فروشگاه',
-                        't3' => 'سفارش مشکل‌دار ' . self::amount($list['problemCount']),
-                        't4' => 'همه', 't5' => 'نیازمند اقدام', 't6' => 'شارژها', 't7' => 'تکمیل‌شده',
-                    ],
+                    'repeat' => ['n12' => $repeat],
+                    'states' => ['n20' => ['hidden' => true], 'n25' => ['hidden' => true]],
+                    'message' => $rows === [] ? 'در این فروشگاه سفارشی با این فیلتر ثبت نشده است.' : '',
+                    'values' => [],
                     'actions' => [
                         'n7' => ['kind' => 'query', 'id' => 'all', 'selected' => $orderStatus === 'all'],
                         'n8' => ['kind' => 'query', 'id' => 'problem', 'selected' => $orderStatus === 'problem'],
-                        'n9' => ['kind' => 'open', 'route' => 'owner/creditHub'],
+                        'n9' => ['kind' => 'query', 'id' => 'all', 'selected' => false],
                         'n10' => ['kind' => 'query', 'id' => 'delivered', 'selected' => $orderStatus === 'delivered'],
                         'n12' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
                         'n20' => ['kind' => 'open', 'route' => 'owner/report'],
@@ -122,18 +132,22 @@ final class SellerManagementWorkspace
             }
             if ($route === self::SETTINGS) {
                 $card = SellerTransfer::card($db, $seller);
-                $cardReady = $card !== null && SellerTransfer::holder($db, $seller) !== null;
+                $holder = SellerTransfer::holder($db, $seller);
+                $cardReady = $card !== null && $holder !== null;
+                $support = $brand['directSupport'] ?? '';
                 return ['route' => self::SETTINGS, 'layout' => 'v32', 'actions' => [
                     'n6' => ['kind' => 'open', 'route' => 'owner/creditHub'],
                     'n11' => ['kind' => 'open', 'route' => 'owner/localPolicy'],
                     'n26' => $cardReady ? ['kind' => 'open', 'route' => 'owner/bank']
                         : ['kind' => 'owner-setup'],
-                    'n52' => $preview,
+                    'n52' => ['kind' => 'open', 'route' => self::OWNER_VIEW],
                 ], 'values' => [
                     't1' => 'اعتبار نمایندگی', 't2' => 'مانده، گردش و هشدار',
                     't3' => 'اختیارهای فروشگاه', 't4' => 'مقدار مؤثر و سقف‌ها',
                     't9' => 'کارت و پشتیبانی',
-                    't10' => $card ? 'پایان ' . strtr(substr($card, -4), self::PERSIAN_DIGITS) : 'ثبت نشده',
+                    't10' => $card ? 'کارت ' . $card . ($holder ? ' · ' . $holder : '') : 'ثبت نشده',
+                    't13' => 'پشتیبانی تلگرام',
+                    't14' => $support !== '' ? '@' . $support : 'ثبت نشده',
                     't17' => 'دید مشتری',
                 ]];
             }
@@ -145,28 +159,37 @@ final class SellerManagementWorkspace
             $sales = self::sales($db, $seller, $sessionStart);
             $states = $canSell ? [] : ['n7' => ['tone' => 'gold']];
             $actions = [
-                'n8' => $preview,
+                'n8' => ['kind' => 'open', 'route' => self::OWNER_VIEW],
+                'n15' => ['kind' => 'open', 'route' => 'owner/creditHub'],
                 'n27' => ['kind' => 'open', 'route' => SellerReceiptWorkspace::INBOX],
             ];
-            if ($credit) $actions['n15'] = ['kind' => 'open', 'route' => 'owner/creditHub'];
             if ($funding && $creditReady && !$credit['suspended']) {
                 $actions['n22'] = ['kind' => 'open', 'route' => 'owner/agencyFund'];
+            } elseif ($plans) {
+                $actions['n22'] = ['kind' => 'disabled'];
             }
             if ($plans) $actions['n38'] = ['kind' => 'open', 'route' => SellerPlanWorkspace::PRODUCTS];
+            $message = '';
+            if (!$credit) $message = 'حساب اعتبار نمایندگی هنوز ثبت نشده است؛ شارژ و فروش عمده در دسترس نیست.';
+            elseif (!$credit['reconciled']) $message = 'مانده اعتبار نمایندگی نیازمند تطبیق مالی مرکز است.';
+            elseif ($credit['suspended']) $message = 'اعتبار نمایندگی تعلیق شده است؛ برای پیگیری با فروشگاه اصلی تماس بگیرید.';
+            elseif ($canPurchase && !$canSell) $message = 'برای فروش، کارت دریافت وجه و نام صاحب کارت را در تنظیمات کامل کنید.';
+            elseif ($plans && $channel['offers'] === []) $message = 'هنوز نرخ یا پلن قابل عرضه‌ای برای این فروشگاه ثبت نشده است.';
 
-            return ['route' => self::ROUTE, 'layout' => 'v32', 'states' => $states, 'actions' => $actions, 'values' => [
+            return ['route' => self::ROUTE, 'layout' => 'v32', 'states' => $states, 'actions' => $actions,
+                'message' => $message, 'values' => [
                 't1' => 'مدیریت ' . $brand['name'],
                 't2' => $canSell ? 'فروش فعال' : 'توقف فروش',
                 't3' => 'اعتبار نمایندگی',
-                't4' => self::amount($creditAvailable),
+                't4' => $creditAvailable === null ? 'نامعلوم' : self::amount($creditAvailable),
                 't5' => 'تومان',
-                't6' => 'قابل استفاده · نزد فراز',
-                't7' => 'رزرو ' . self::amount($creditReady ? $credit['reservedToman'] : null) . ' تومان',
+                't6' => $creditAvailable === null ? 'حساب اعتبار تنظیم نشده' : 'قابل استفاده · نزد فراز',
+                't7' => 'رزرو ' . ($creditReady ? self::amount($credit['reservedToman']) . ' تومان' : 'نامعلوم'),
                 't8' => 'واریزهای منتظر', 't9' => 'شارژ و خرید',
                 't10' => self::amount(SellerTransfer::pending($db, $seller)),
                 't13' => 'پلن‌های فروش', 't14' => 'قیمت و سود',
-                't19' => 'فروش این نشست', 't20' => self::amount($sales['gross']),
-                't21' => 'حاشیهٔ ناخالص', 't22' => self::amount($sales['margin']),
+                't19' => 'فروش این نشست', 't20' => self::amount($sales['gross'] ?? 0),
+                't21' => 'حاشیهٔ ناخالص', 't22' => $sales['margin'] === null ? 'نامعلوم' : self::amount($sales['margin']),
             ]];
         });
     }
@@ -210,7 +233,7 @@ final class SellerManagementWorkspace
 
     private static function amount(int|string|null $toman): string
     {
-        if ($toman === null) return '—';
+        if ($toman === null) return 'نامعلوم';
         $grouped = preg_replace('/\B(?=(?:[0-9]{3})+\b)/', '٬', (string) $toman);
         return strtr($grouped, self::PERSIAN_DIGITS);
     }

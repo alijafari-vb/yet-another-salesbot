@@ -280,11 +280,12 @@ try {
         checkRoute($status === 200 && ($model['obj']['route'] ?? null) === $route, 'Owner route failed: ' . $route);
         if ($route === 'owner/ownerView') {
             checkRoute(($model['obj']['ownerView']['active'] ?? null) === 1, 'OwnerView did not scope own subscription');
-            checkRoute(($model['obj']['actions']['n13']['kind'] ?? null) === 'disabled'
-                && ($model['obj']['actions']['n15']['kind'] ?? null) === 'disabled'
+            checkRoute(($model['obj']['actions']['n15']['kind'] ?? null) === 'open'
+                && ($model['obj']['actions']['n15']['route'] ?? null) === 'owner/products'
                 && ($model['obj']['actions']['n16']['route'] ?? null) === 'owner/manage'
-                && str_contains($model['obj']['message'] ?? '', 'غیرفعال'),
-                'OwnerView buy/renew buttons did not disable or explain themselves');
+                && str_contains($model['obj']['message'] ?? '', 'نمای واقعی')
+                && isset($model['obj']['ownerView']['catalog']),
+                'OwnerView did not expose the real customer catalog and working actions');
         }
         if ($route === 'owner/orders') {
             checkRoute(count($model['obj']['rows'] ?? []) === 2, 'Owner orders tab missed a tenant order');
@@ -394,11 +395,13 @@ try {
     [$ownerText, $ownerButtons] = SellerChatMenu::render($db, $channels, 'seller', $menuChannel, 'فروشگاه آزمایشی',
         'https://store-fixture.invalid/app/seller.php?channel=seller', 420001, 'menu');
     $ownerFlat = array_merge(...$ownerButtons);
-    checkRoute(count($ownerFlat) === 1
-        && ($ownerFlat[0]['web_app']['url'] ?? '') === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=transfer&workspace=owner/manage'
-        && !isset($ownerFlat[0]['callback_data'])
+    $ownerLinks = array_column($ownerFlat, 'web_app', 'text');
+    $ownerLabels = array_column($ownerFlat, 'text');
+    checkRoute(($ownerLinks['ورود به مدیریت']['url'] ?? '') === 'https://store-fixture.invalid/app/seller.php?channel=seller&section=transfer&workspace=owner/manage'
+        && in_array('خرید اشتراک', $ownerLabels, true)
+        && in_array('اشتراک‌ها', $ownerLabels, true)
         && !str_contains(json_encode($ownerButtons, JSON_UNESCAPED_UNICODE), 'owner/agencyFund'),
-        'Seller management menu was not limited to the owner web app link');
+        'Seller management menu did not keep both management and customer actions');
     $buttonMap = static function (array $rows): array {
         $map = [];
         foreach ($rows as $row) {
@@ -526,9 +529,10 @@ try {
                 || str_contains($call['text'] ?? '', $title);
             $rawButtons = array_merge(...($call['reply_markup']['inline_keyboard'] ?? []));
             $v3Count = count(array_filter($buttons, static fn (string $data): bool => str_starts_with($data, 'v3:')));
+            $manageUrl = array_column($rawButtons, 'web_app', 'text')['ورود به مدیریت']['url'] ?? '';
             $chatMenuOk = $page === 'ownerBot/chat'
-                ? ($v3Count === 0 && count($rawButtons) === 1
-                    && str_ends_with($rawButtons[0]['web_app']['url'] ?? '', 'workspace=owner/manage'))
+                ? ($v3Count > 0 && count($rawButtons) > 1
+                    && str_ends_with($manageUrl, 'workspace=owner/manage'))
                 : ($v3Count > 0 && count($buttons) > 0);
             checkRoute($titleOk
                 && str_contains($call['text'] ?? '', $expectedData[$page]) && $chatMenuOk,

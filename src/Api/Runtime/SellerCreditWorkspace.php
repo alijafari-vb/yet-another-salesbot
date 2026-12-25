@@ -37,9 +37,6 @@ final class SellerCreditWorkspace
             $shop = self::shop($db,$name,$channels,$owner,$telegram);
             if ($shop === null) return null;
             $credit = SellerCredit::statement($db, $shop);
-            if (!$credit) {
-                return null;
-            }
 
             // Keep the existing layout. Omit controls whose operations are not connected here.
             $states = [];
@@ -48,6 +45,17 @@ final class SellerCreditWorkspace
             }
             $model = ['route' => self::ROUTE, 'layout' => 'v32', 'states' => $states,
                 'actions' => ['n12' => null, 'n40' => null]];
+            if (!$credit) {
+                return $model + ['rows' => [],
+                    'message' => 'حساب اعتبار نمایندگی هنوز تنظیم نشده است؛ برای فعال‌سازی با فروشگاه اصلی هماهنگ کنید.',
+                    'values' => [
+                        't1' => 'اعتبار قابل استفاده', 't2' => '۰', 't3' => 'تومان',
+                        't4' => 'بدهی ۰ تومان', 't5' => 'اعتبار تنظیم نشده',
+                        't8' => '۰ تومان', 't9' => '۰ تومان',
+                        't10' => '۰ تومان اعتبار بدهی', 't11' => '۰ تومان سقف بدهی',
+                        't12' => 'تنظیم نشده', 't13' => '۰ تومان پیش‌پرداخت', 't14' => '۰ تومان بدهی',
+                    ], 'credit' => ['reconciled' => false, 'suspended' => false, 'ledger' => []]];
+            }
             if (!$credit['reconciled']) {
                 $model['states']['n6'] = ['hidden' => true];
                 return $model + ['message' => 'مانده نیازمند تطبیق مالی مرکز است.'];

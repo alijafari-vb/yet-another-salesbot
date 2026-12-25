@@ -72,6 +72,7 @@ final class SellerChatMenu
         $buttons = self::customerButtons($db, $name, $channel, $link, $actor, $owner);
         if ($owner && in_array($command, ['start', 'menu'], true)) {
             [$manageText, $manageButtons] = self::managementWeb($db, $channel, $brand, $link);
+            if (($channel['allowCardSetup'] ?? true) === false) return [$manageText, $manageButtons];
             $buttons = array_merge($manageButtons, $buttons);
             $text = $manageText . "\n" . $text;
         }

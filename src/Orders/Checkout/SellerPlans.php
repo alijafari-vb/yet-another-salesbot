@@ -231,4 +231,45 @@ final class SellerPlans
         } else throw new DomainException();
         return $plans;
     }
+    /** Human-readable reasons why no wholesale rate is currently offerable. */
+    public static function diagnose(PDO $db, array $channel): array
+    {
+        $reasons = [];
+        try {
+            $user = $db->prepare('SELECT agent,expire,User_Status FROM user WHERE id=?');
+            $user->execute([$channel['registrationOwner'] ?? 0]);
+            $row = $user->fetch(PDO::FETCH_ASSOC);
+            if (!$row || !isset(ResellerCredit::LEVELS[$row['agent']])
+                || strtolower((string) $row['User_Status']) === 'block'
+                || ($row['expire'] !== null && (int) $row['expire'] <= time())) {
+                $reasons[] = 'سطح نمایندگی مالک (agent) معتبر نیست یا حساب منقضی/مسدود است.';
+            }
+        } catch (\Throwable) {
+            $reasons[] = 'اطلاعات حساب مالک در دسترس نیست.';
+        }
+        $routesRaw = getenv('FAOXIMA_CHECKOUT_DELIVERY_ROUTES', true) ?: '{}';
+        $validRoutes = 0;
+        $pricedOffers = 0;
+        try {
+            foreach ($channel['offers'] as $offer) {
+                $plan = CheckoutDeliveryRouter::plan($routesRaw, $channel['sellerId'], $offer['target']);
+                if ($plan !== null && ($plan['driver'] ?? null) === 'rebecca'
+                    && ($plan['dataLimitBytes'] ?? 0) >= 1 && ($plan['dataLimitBytes'] ?? 0) % 1073741824 === 0
+                    && ($plan['durationDays'] ?? 0) >= 1) {
+                    $validRoutes++;
+                }
+                $prices = $offer['agentPrices'][$row['agent'] ?? ''] ?? $offer;
+                if (isset($prices['wholesalePrice']) && is_int($prices['wholesalePrice']) && $prices['wholesalePrice'] >= 1) {
+                    $pricedOffers++;
+                }
+            }
+        } catch (\Throwable) {
+            // Report the missing configuration below.
+        }
+        if ($validRoutes === 0) $reasons[] = 'مسیر تحویل Rebecca برای پلن‌های این فروشگاه تعریف نشده است.';
+        if ($pricedOffers === 0) $reasons[] = 'نرخ عمده (wholesalePrice) برای پیشنهادهای فروشگاه ثبت نشده است.';
+        if ($reasons === []) $reasons[] = 'هیچ نرخ سازگاری با سطح نمایندگی و مسیر تحویل پیدا نشد.';
+        return $reasons;
+    }
+
 }
