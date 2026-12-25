@@ -18,6 +18,7 @@ Csrf::fx_session_start();
 require_once dirname(__DIR__) . '/config.php';
 require_once __DIR__ . '/lib/ad_boot.php';
 $admin = Csrf::fx_admin_require_access($pdo, ['administrator'], $adminnumber ?? null);
+Csrf::fx_csrf_guard();
 $adminId = (string) $admin['id_admin'];
 $receiptFormSecret = $_SESSION['fx_manual_receipt_form_secret'] ??= bin2hex(random_bytes(32));
 $signReceipt = static fn (string $order, int $revision, string $key, ?int $receipt, string $generation): string =>
