@@ -17,7 +17,7 @@ const launch = (start, mode = 'dark') => '#' + new URLSearchParams({ tgWebAppDat
     tgWebAppPlatform: 'android', tgWebAppThemeParams: JSON.stringify({ bg_color: mode === 'light' ? '#f5f6fa' : '#1b1b1d' }) });
 const php = process.env.FAOXIMA_TEST_PHP || 'php';
 const shell = new Map(['0', '1'].map(enabled => [enabled, execFileSync(php, [
-    '-r', `putenv('FAOXIMA_CUSTOMER_IDENTITY_STAGING=${enabled}'); $_SERVER['SCRIPT_NAME'] = '/fixture/app/index.php'; require 'app/index.php';`,
+    '-r', `putenv('FAOXIMA_CUSTOMER_IDENTITY_STAGING=${enabled}'); putenv('FAOXIMA_TEST_LEGACY_MINIAPP=1'); $_SERVER['SCRIPT_NAME'] = '/fixture/app/index.php'; require 'app/index.php';`,
 ], { cwd: root, encoding: 'utf8' })]));
 
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };

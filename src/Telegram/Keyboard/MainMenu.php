@@ -37,16 +37,7 @@ final class MainMenu
         }
 
         $rxMiniAppApply = function (array $rows, bool $inline) use ($datatextbot, $rxMiniAppDomain, $log) {
-            $rxMiniAppUrl = '';
-            $rxMiniAppHost = rtrim((string)preg_replace('#^https?://#i', '', trim($rxMiniAppDomain)), '/');
-            if ($rxMiniAppHost !== '') {
-                $rxMiniAppCandidate = 'https://' . $rxMiniAppHost . '/app/';
-                if (filter_var($rxMiniAppCandidate, FILTER_VALIDATE_URL) !== false
-                    && strtolower((string)parse_url($rxMiniAppCandidate, PHP_URL_SCHEME)) === 'https'
-                    && (string)parse_url($rxMiniAppCandidate, PHP_URL_HOST) !== '') {
-                    $rxMiniAppUrl = $rxMiniAppCandidate;
-                }
-            }
+            $rxMiniAppUrl = \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($rxMiniAppDomain);
             $rxMiniAppLabel = (string)($datatextbot['text_miniapp_button'] ?? '');
             if (trim($rxMiniAppLabel) === '') $rxMiniAppLabel = '🚀 Open Mini App';
             $rxMiniAppFound = false;

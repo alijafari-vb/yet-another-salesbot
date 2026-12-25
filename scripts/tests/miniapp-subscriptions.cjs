@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 const { accessibilitySuite, themes, widths } = require('./fixtures/accessibility.cjs');
 
 const assets = join(__dirname, '../../app/assets');
-const primaryNav = readFileSync(join(assets, '../index.php'), 'utf8').match(/<nav class="tabbar"[^>]*>[\s\S]+?<\/nav>/)[0];
+const primaryNav = readFileSync(join(__dirname, 'fixtures/legacy-miniapp.php'), 'utf8').match(/<nav class="tabbar"[^>]*>[\s\S]+?<\/nav>/)[0];
 const secret = 'https://panel.example.test/sub/test-key';
 const paymentFailureReason = '<strong>توضیح آزمایشی درگاه</strong>';
 const name = 'customer-with-a-long-username-1234567890';

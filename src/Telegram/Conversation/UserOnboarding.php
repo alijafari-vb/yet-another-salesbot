@@ -116,8 +116,7 @@ final class UserOnboarding
         if ($rxMiniAppLabel === '') $rxMiniAppLabel = '🚀 Open Mini App';
         if ($Chat_type === 'private' && empty($callback_query_id)
             && is_string($text) && trim($text) === $rxMiniAppLabel) {
-            $rxMiniAppHost = rtrim((string)preg_replace('#^https?://#i', '', trim((string)($domainhosts ?? ''))), '/');
-            $rxMiniAppUrl = $rxMiniAppHost !== '' ? 'https://' . $rxMiniAppHost . '/app/' : '';
+            $rxMiniAppUrl = \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($domainhosts ?? null);
             if ($rxMiniAppUrl === '' || filter_var($rxMiniAppUrl, FILTER_VALIDATE_URL) === false
                 || (string)parse_url($rxMiniAppUrl, PHP_URL_HOST) === '') {
                 sendmessage($from_id, \Faoxima\Telegram\Support\MessageTemplates::get('onboarding_miniapp_not_configured'), null, 'html');

@@ -128,7 +128,7 @@ final class User
                 $user['first_name'] ?? '',
                 $domainhosts ?? null,
                 $rxSuggestText !== '' ? $rxSuggestText : '📱 برای استفاده از خدمات ما، مینی‌اپ را باز کنید.',
-                '/app/',
+                \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($domainhosts ?? null),
                 'Editmessagetext',
                 'sendmessage',
                 !empty($callback_query_id)

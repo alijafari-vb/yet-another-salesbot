@@ -49,7 +49,7 @@ final class Tickets
                 $firstName,
                 $host,
                 $text !== '' ? $text : \Faoxima\Telegram\Support\MessageTemplates::get('ticket_miniapp_only_notice'),
-                '/app/#/tickets',
+                \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($host, 'tickets'),
                 'Editmessagetext',
                 'sendmessage',
             );

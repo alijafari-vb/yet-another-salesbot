@@ -91,7 +91,7 @@ final class TicketCreationAndListing
 
             if ((string)($setting['miniapp_ticket_mode'] ?? '0') === '1') {
                 $host = isset($domainhosts) ? rtrim(preg_replace('#^https?://#', '', (string)$domainhosts), '/') : '';
-                $kb = ($host !== '') ? json_encode(['inline_keyboard' => [[['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_panel_tickets_continue_in_miniapp_btn', '🚀 ادامه گفتگو در مینی‌اپ'), 'web_app' => ['url' => 'https://' . $host . '/app/#/tickets/' . $T]]]]], JSON_UNESCAPED_UNICODE) : null;
+                $kb = ($host !== '') ? json_encode(['inline_keyboard' => [[['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_panel_tickets_continue_in_miniapp_btn', '🚀 ادامه گفتگو در مینی‌اپ'), 'web_app' => ['url' => \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($host, 'tickets')]]]]], JSON_UNESCAPED_UNICODE) : null;
                 $note = \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_panel_tickets_miniapp_only_note', "\n\n⚠️ ادامه گفتگو فقط از طریق مینی‌اپ امکان‌پذیر است.");
             } else {
                 $kb = json_encode(['inline_keyboard' => [[['text' => \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_panel_tickets_my_tickets_btn', '🎫 تیکت‌های من'), 'callback_data' => 'supporttickets']]]], JSON_UNESCAPED_UNICODE);

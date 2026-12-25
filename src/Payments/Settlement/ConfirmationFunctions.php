@@ -9,8 +9,7 @@ final class ConfirmationFunctions
         $bot = isset($usernamebot) ? ltrim(trim((string)$usernamebot), '@') : '';
 
         $host = isset($domainhosts) ? trim((string)$domainhosts) : '';
-        $host = rtrim(preg_replace('#^https?://#', '', $host), '/');
-        $miniAppUrl = $host !== '' ? ('https://' . $host . '/app/') : '';
+        $miniAppUrl = \Faoxima\Telegram\Runtime\PrimaryMiniApp::url($host, 'wallet');
 
         $supportRow = \Faoxima\Core\Database\Db::runtimeReady()
             ? \Faoxima\Core\Database\Db::select('setting', '*', null, null, 'select')
@@ -25,7 +24,7 @@ final class ConfirmationFunctions
 
         $rows = [];
         if ($miniAppUrl !== '') {
-            $rows[] = [['text' => '🔁 شارژ مجدد', 'web_app' => ['url' => $miniAppUrl . '#/recharge']]];
+            $rows[] = [['text' => '🔁 شارژ مجدد', 'web_app' => ['url' => $miniAppUrl]]];
         }
         if ($supportUrl !== '') {
             $rows[] = [['text' => '📞 پشتیبانی', 'url' => $supportUrl]];

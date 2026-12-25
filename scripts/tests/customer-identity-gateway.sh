@@ -85,7 +85,7 @@ origin="https://$address"
 
 docker run -d --name "$php" --network "$private_network" --network-alias identity-php \
     --mount "type=bind,src=$work/repo,dst=/repo,readonly" \
-    -e FAOXIMA_CUSTOMER_IDENTITY_STAGING=1 -e "FAOXIMA_CUSTOMER_IDENTITY_ORIGIN=$origin" \
+    -e FAOXIMA_CUSTOMER_IDENTITY_STAGING=1 -e FAOXIMA_TEST_LEGACY_MINIAPP=1 -e "FAOXIMA_CUSTOMER_IDENTITY_ORIGIN=$origin" \
     -e FAOXIMA_CUSTOMER_IDENTITY_ISSUER=https://identity.example.test \
     -e FAOXIMA_CUSTOMER_IDENTITY_TELEGRAM_APP=FaoximaFixtureBot/customer_fixture \
     -e FAOXIMA_CUSTOMER_IDENTITY_BROWSER_API=/protected/customer-api \

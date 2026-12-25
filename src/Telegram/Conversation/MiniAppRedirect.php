@@ -30,9 +30,10 @@ final class MiniAppRedirect
         $first = trim((string) $firstName);
         $text = str_replace('{first_name}', $first !== '' ? $first : 'کاربر', $template);
         $host = rtrim(preg_replace('#^https?://#', '', (string) $domain), '/');
-        $keyboard = $host !== '' ? json_encode(['inline_keyboard' => [[[
+        $url = str_starts_with($appPath, 'https://') ? $appPath : ($host !== '' ? 'https://' . $host . $appPath : '');
+        $keyboard = $url !== '' ? json_encode(['inline_keyboard' => [[[
             'text' => '🚀 باز کردن مینی‌اپ',
-            'web_app' => ['url' => 'https://' . $host . $appPath],
+            'web_app' => ['url' => $url],
         ]]]], JSON_UNESCAPED_UNICODE) : null;
 
         if ($acknowledge !== null) {
