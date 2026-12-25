@@ -215,11 +215,12 @@ final class ManualLedger
             $occurredAt = $now;
         }
         $id = bin2hex(random_bytes(16));
+        $chargeOrder = $kind === 'charge' ? $orderId : null;
         try {
             $pdo->prepare('INSERT INTO admin_manual_ledger (id,person_id,kind,amount,order_id,subscription_id,reverses_id,
-                reason,actor_id,occurred_at,idem_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+                reason,actor_id,occurred_at,idem_key,created_at,charge_order) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
                 ->execute([$id, $person, $kind, $amount, $orderId, $subscriptionId, $reversesId, $reason, $actor,
-                    $occurredAt, $idem, $now]);
+                    $occurredAt, $idem, $now, $chargeOrder]);
         } catch (PDOException $error) {
             if ((string) $error->getCode() !== '23000') {
                 throw $error;

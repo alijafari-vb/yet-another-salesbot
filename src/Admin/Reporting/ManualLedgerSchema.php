@@ -61,8 +61,7 @@ final class ManualLedgerSchema
             occurred_at BIGINT UNSIGNED NOT NULL,
             idem_key VARCHAR(190) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             created_at BIGINT UNSIGNED NOT NULL,
-            charge_order CHAR(16) CHARACTER SET ascii COLLATE ascii_bin
-                GENERATED ALWAYS AS (IF(kind='charge', order_id, NULL)) STORED,
+            charge_order CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
             UNIQUE KEY uniq_aml_idem (idem_key),
             UNIQUE KEY uniq_aml_charge (charge_order),
             UNIQUE KEY uniq_aml_reverses (reverses_id, kind),

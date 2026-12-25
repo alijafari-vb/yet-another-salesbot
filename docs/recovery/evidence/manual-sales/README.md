@@ -148,3 +148,7 @@ M01.5 readiness: exact integer toman, cursor, journal replay, legacy parity, blo
 ## نقشه‌برداری UI/UX (رفع `plan` CI)
 
 دو فایل پنل جدید `panel/manual_sales_ledger.php` و `panel/manual_sales_people_ledger.php` به فهرست `sources` ردیف `OP-03` در `docs/recovery/UI-UX/audit.tsv` اضافه شدند تا `check_audit.py` (job `plan`) آن‌ها را «Unmapped files in monitored directories» حساب نکند. `python3 docs/recovery/UI-UX/check_audit.py` بعد از تغییر با موفقیت اجرا شد.
+
+## سازگاری MariaDB 11.4 / MySQL 8 برای `charge_order`
+
+CI روی MariaDB 11.4 در ساخت جدول `admin_manual_ledger` خطای `1901` داد: `IF(kind='charge', order_id, NULL)` در `GENERATED ALWAYS AS` مجاز نیست. ستون `charge_order` به ستون سادهٔ nullable تغییر کرد و `ManualLedger::append` مقدار آن را فقط برای ردیف `kind='charge'` برابر `order_id` و برای بقیه `NULL` می‌گذارد؛ `UNIQUE KEY uniq_aml_charge (charge_order)` همان تضمین «حداکثر یک charge برای هر سفارش» را روی MariaDB 10.4/11.4 و MySQL 8 حفظ می‌کند و تریگرهای append-only هم دست‌نخورده‌اند.
