@@ -11,14 +11,16 @@ use Throwable;
  * Durable claim/recovery state for the legacy card-to-card confirmation path.
  *
  * Payment_report.payment_Status='approving' means a confirmation owns the row.
- * A small idempotent table records whether that owner has only claimed the row
- * ("claimed", wallet not credited yet) or already credited the wallet
- * ("credited", safe to mark paid without crediting again).
+ * A small idempotent table records the durable stage of that owner:
+ * "claimed" (credit has not started), "crediting" (credit may have started and
+ * requires manual review if interrupted), or "credited" (wallet credit is
+ * durably recorded, safe to mark paid without crediting again).
  */
 final class CardPaymentRecovery
 {
     public const TABLE = 'payment_receipt_claim';
     public const STAGE_CLAIMED = 'claimed';
+    public const STAGE_CREDITING = 'crediting';
     public const STAGE_CREDITED = 'credited';
 
     public static function ensureSchema(PDO $pdo): bool
@@ -146,8 +148,11 @@ final class CardPaymentRecovery
         }
     }
 
-    /** Conditional claimed -> credited transition immediately after wallet credit succeeds. */
-    public static function markCredited(PDO $pdo, string $orderId): bool
+    /**
+     * Conditional claimed -> crediting transition immediately before the wallet write starts.
+     * If this fails, the caller must restore the claim and must not credit the wallet.
+     */
+    public static function markCrediting(PDO $pdo, string $orderId): bool
     {
         if (!self::ensureSchema($pdo)) {
             return false;
@@ -176,7 +181,58 @@ final class CardPaymentRecovery
             }
             $update = $pdo->prepare('UPDATE `' . self::TABLE . '` SET stage = ?, updated_at = ?
                 WHERE id_order = ? AND stage = ?');
-            $update->execute([self::STAGE_CREDITED, time(), $orderId, self::STAGE_CLAIMED]);
+            $update->execute([self::STAGE_CREDITING, time(), $orderId, self::STAGE_CLAIMED]);
+            if ($update->rowCount() !== 1) {
+                $pdo->rollBack();
+                $started = false;
+                return false;
+            }
+            $pdo->commit();
+            $started = false;
+            return true;
+        } catch (Throwable $error) {
+            if ($started && $pdo->inTransaction()) {
+                try {
+                    $pdo->rollBack();
+                } catch (Throwable $rollbackError) {
+                }
+            }
+            error_log('CardPaymentRecovery markCrediting failed for ' . $orderId . ': ' . $error->getMessage());
+            return false;
+        }
+    }
+
+    /** Conditional crediting -> credited transition immediately after wallet credit succeeds. */
+    public static function markCredited(PDO $pdo, string $orderId): bool
+    {
+        if (!self::ensureSchema($pdo)) {
+            return false;
+        }
+        $started = false;
+        try {
+            if ($pdo->inTransaction()) {
+                return false;
+            }
+            $pdo->beginTransaction();
+            $started = true;
+            $stage = $pdo->prepare('SELECT stage FROM `' . self::TABLE . '` WHERE id_order = ? LIMIT 1 FOR UPDATE');
+            $stage->execute([$orderId]);
+            $stageValue = $stage->fetchColumn();
+            if ($stageValue !== self::STAGE_CREDITING) {
+                $pdo->rollBack();
+                $started = false;
+                return false;
+            }
+            $report = $pdo->prepare('SELECT payment_Status FROM Payment_report WHERE id_order = ? LIMIT 1 FOR UPDATE');
+            $report->execute([$orderId]);
+            if ((string) $report->fetchColumn() !== 'approving') {
+                $pdo->rollBack();
+                $started = false;
+                return false;
+            }
+            $update = $pdo->prepare('UPDATE `' . self::TABLE . '` SET stage = ?, updated_at = ?
+                WHERE id_order = ? AND stage = ?');
+            $update->execute([self::STAGE_CREDITED, time(), $orderId, self::STAGE_CREDITING]);
             if ($update->rowCount() !== 1) {
                 $pdo->rollBack();
                 $started = false;
@@ -211,7 +267,11 @@ final class CardPaymentRecovery
         }
     }
 
-    /** Restore an approving claim after a failed wallet credit and remove its claimed stage. */
+    /**
+     * Restore an approving claim after a failed wallet credit.
+     * Both claimed and crediting stages are accepted because the caller only invokes
+     * this path when creditUserFile failed and no wallet balance was committed.
+     */
     public static function restoreClaim(PDO $pdo, string $orderId, string $previousStatus): bool
     {
         if (!self::ensureSchema($pdo)) {
@@ -230,8 +290,8 @@ final class CardPaymentRecovery
             $stage = $pdo->prepare('SELECT stage FROM `' . self::TABLE . '` WHERE id_order = ? LIMIT 1 FOR UPDATE');
             $stage->execute([$orderId]);
             $stageValue = $stage->fetchColumn();
-            if ($stageValue !== false && $stageValue !== null && $stageValue !== ''
-                && $stageValue !== self::STAGE_CLAIMED) {
+            $hasStage = $stageValue !== false && $stageValue !== null && $stageValue !== '';
+            if ($hasStage && !in_array($stageValue, [self::STAGE_CLAIMED, self::STAGE_CREDITING], true)) {
                 $pdo->rollBack();
                 $started = false;
                 return false;
@@ -244,9 +304,14 @@ final class CardPaymentRecovery
                 $started = false;
                 return false;
             }
-            if ($stageValue === self::STAGE_CLAIMED) {
+            if ($hasStage) {
                 $delete = $pdo->prepare('DELETE FROM `' . self::TABLE . '` WHERE id_order = ? AND stage = ?');
-                $delete->execute([$orderId, self::STAGE_CLAIMED]);
+                $delete->execute([$orderId, (string) $stageValue]);
+                if ($delete->rowCount() !== 1) {
+                    $pdo->rollBack();
+                    $started = false;
+                    return false;
+                }
             }
             $pdo->commit();
             $started = false;
@@ -330,6 +395,7 @@ final class CardPaymentRecovery
     /**
      * Safe admin recovery for an approving receipt.
      * claimed -> restore previous status for a new confirmation.
+     * crediting -> do not change anything; wallet credit may have started, so manual review is required.
      * credited -> mark paid without any wallet credit.
      * missing/unknown stage -> report warning and leave the row unchanged.
      */
@@ -381,6 +447,18 @@ final class CardPaymentRecovery
                 return ['ok' => false, 'reason' => 'unknown_stage', 'report' => $report];
             }
             $stageValue = (string) ($stage['stage'] ?? '');
+            if ($stageValue === self::STAGE_CREDITING) {
+                $pdo->rollBack();
+                $started = false;
+                return [
+                    'ok' => false,
+                    'reason' => 'manual_review',
+                    'message' => 'Wallet credit may already have been applied; manual review is required before any status change',
+                    'status' => $status,
+                    'report' => $report,
+                    'stage' => $stage,
+                ];
+            }
             if ($stageValue === self::STAGE_CLAIMED) {
                 $previous = (string) ($stage['previous_status'] ?? '');
                 if (in_array($previous, ['paid', 'reject', 'approving'], true)) {

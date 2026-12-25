@@ -268,18 +268,21 @@ final class AdminOrderDirectory
                     $stageValue = (string) ($claimStage['stage'] ?? '');
                     $stageLabel = match ($stageValue) {
                         CardPaymentRecovery::STAGE_CLAIMED => 'claimed (هنوز واریز نشده)',
+                        CardPaymentRecovery::STAGE_CREDITING => 'crediting (واریز ممکن است انجام شده باشد)',
                         CardPaymentRecovery::STAGE_CREDITED => 'credited (واریز انجام شده)',
                         default => 'نامشخص / بدون مرحلهٔ ثبت‌شده',
                     };
                     $caption .= "\n♻️ مرحلهٔ بازیابی: " . $esc($stageLabel);
                     if ($stageValue === CardPaymentRecovery::STAGE_CLAIMED) {
                         $caption .= "\n↩️ بازیابی امن: بازگشت به وضعیت قبل برای تأیید مجدد.";
+                    } elseif ($stageValue === CardPaymentRecovery::STAGE_CREDITING) {
+                        $caption .= "\n⚠️ وضعیت نامشخص/نیازمند بررسی دستی: واریز ممکن است آغاز شده باشد؛ هیچ تغییر خودکاری انجام نمی‌شود.";
                     } elseif ($stageValue === CardPaymentRecovery::STAGE_CREDITED) {
                         $caption .= "\n✅ بازیابی امن: ثبت paid بدون واریز دوباره.";
                     } else {
                         $caption .= "\n⚠️ ردیف قدیمی/نامشخص بدون مرحله؛ هیچ تغییر خودکاری انجام نمی‌شود.";
                     }
-                    if ((string) $record['code'] !== '') {
+                    if ((string) $record['code'] !== '' && $stageValue !== CardPaymentRecovery::STAGE_CREDITING) {
                         $actions[] = [['text'=>'♻️ بازیابی پرداخت', 'callback_data'=>"oadm_r:x:$entry:$selection", 'style'=>'primary', '_rxkeep'=>true]];
                     }
                 } elseif ($record['method'] === 'cart to cart' && $record['state'] === 'waiting'
@@ -335,6 +338,7 @@ final class AdminOrderDirectory
             $notice = match ((string) ($result['reason'] ?? '')) {
                 'restored' => '♻️ بازیابی انجام شد؛ وضعیت به ' . ($result['status'] ?? '') . ' برگشت و تأیید مجدد ممکن است.',
                 'marked_paid' => '✅ بازیابی انجام شد؛ پرداخت بدون واریز مجدد به paid تغییر کرد.',
+                'manual_review' => '⚠️ وضعیت نامشخص/نیازمند بررسی دستی: واریز ممکن است آغاز شده باشد؛ هیچ تغییری انجام نشد. لطفاً گردش کیف پول را دستی بررسی کنید.',
                 'unknown_stage' => '⚠️ مرحلهٔ claim این پرداخت نامشخص/بدون ثبت است؛ هیچ تغییری انجام نشد و نیاز به بررسی دستی دارد.',
                 'not_needing_recovery' => 'این پرداخت در وضعیت approving نیست و نیاز به بازیابی ندارد.',
                 'race_lost' => '⏳ وضعیت پرداخت هم‌زمان تغییر کرد؛ دوباره بررسی کنید.',

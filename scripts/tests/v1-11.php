@@ -131,6 +131,9 @@ $addUser->execute(['202', 0, 'n', 'pay202', 'home', 'orders', '[]', '']);
 $addUser->execute(['203', 0, 'n', 'pay203', 'home', 'orders', '[]', '']);
 $addUser->execute(['204', 0, 'n', 'pay204', 'home', 'orders', '[]', '']);
 $addUser->execute(['205', 0, 'n', 'pay205', 'home', 'orders', '[]', '']);
+$addUser->execute(['206', 0, 'n', 'pay206', 'home', 'orders', '[]', '']);
+$addUser->execute(['207', 0, 'n', 'pay207', 'home', 'orders', '[]', '']);
+$addUser->execute(['208', 0, 'n', 'pay208', 'home', 'orders', '[]', '']);
 $addUser->execute(['cache201', 1000, 'n', 'cache201', 'home', 'orders', '[]', '']);
 $balanceOf = static fn (string $id): int => (int) $pdo->query(
     'SELECT Balance FROM user WHERE id=' . $pdo->quote($id))->fetchColumn();
@@ -187,7 +190,7 @@ $race = static function (array $calls): array {
 };
 
 $payRoot = sys_get_temp_dir() . '/v1-11-pay-' . bin2hex(random_bytes(6));
-foreach (['201', '202', '203', '204', '205'] as $payUser) {
+foreach (['201', '202', '203', '204', '205', '206', '207', '208'] as $payUser) {
     mkdir($payRoot . '/data/' . $payUser, 0700, true);
     file_put_contents($payRoot . '/data/' . $payUser . '/' . $payUser . '.json', json_encode(['Balance' => 0]));
 }
@@ -203,6 +206,9 @@ checkV111(!empty($autoClaim['ok']) && $tableExists(CardPaymentRecovery::TABLE)
     && ($autoStage['stage'] ?? '') === CardPaymentRecovery::STAGE_CLAIMED
     && ($autoStage['previous_status'] ?? '') === 'waiting',
     'First confirmation auto-creates the claim table and records the claimed stage before credit');
+checkV111(!CardPaymentRecovery::markCredited($pdo, 'auto001')
+    && (CardPaymentRecovery::stageFor($pdo, 'auto001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CLAIMED,
+    'markCredited refuses a claimed stage until crediting has been recorded');
 checkV111(CardPaymentRecovery::restoreClaim($pdo, 'auto001', 'waiting')
     && $paymentStatus('auto001') === 'waiting' && CardPaymentRecovery::stageFor($pdo, 'auto001') === null,
     'Restoring a failed claim clears the claimed stage for a later retry');
@@ -244,9 +250,61 @@ checkV111($claimedRaceOks === 1 && $claimedRaceRestored === 1 && $paymentStatus(
     && CardPaymentRecovery::stageFor($pdo, 'claimedrace') === null,
     'Two simultaneous recoveries on claimed restore the row exactly once');
 
+// Crash after credit starts and before markCredited: stage=crediting must never auto-restore or mark paid.
+$insertPayment->execute(['crediting001', '206', 'inv-crediting', 'waiting', 'cart to cart', 550, 'now', null, null]);
+$creditingPath = $payRoot . '/data/206/206.json';
+checkV111(!empty(CardPaymentRecovery::claim($pdo, 'crediting001')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'crediting001')
+    && $paymentStatus('crediting001') === 'approving'
+    && (CardPaymentRecovery::stageFor($pdo, 'crediting001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITING,
+    'Crediting crash fixture reached approving + crediting');
+AgentBotWallet::creditUserFile($creditingPath, 550);
+$recoveredCrediting = CardPaymentRecovery::recover($pdo, 'crediting001');
+checkV111(empty($recoveredCrediting['ok']) && ($recoveredCrediting['reason'] ?? '') === 'manual_review'
+    && $paymentStatus('crediting001') === 'approving'
+    && (CardPaymentRecovery::stageFor($pdo, 'crediting001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITING
+    && $jsonBalance($creditingPath) === 550
+    && str_contains((string) ($recoveredCrediting['message'] ?? ''), 'manual review'),
+    'Recovering a crediting-stage crash leaves the row unchanged for manual review and never restores or marks paid');
+$repeatCrediting = CardPaymentRecovery::recover($pdo, 'crediting001');
+checkV111(empty($repeatCrediting['ok']) && ($repeatCrediting['reason'] ?? '') === 'manual_review'
+    && $paymentStatus('crediting001') === 'approving'
+    && (CardPaymentRecovery::stageFor($pdo, 'crediting001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITING
+    && $jsonBalance($creditingPath) === 550,
+    'Repeating recovery on crediting leaves the row and wallet untouched');
+
+// A real failed wallet write while stage is crediting restores the previous status and clears the stage.
+$insertPayment->execute(['creditfail001', '208', 'inv-creditfail', 'waiting', 'cart to cart', 325, 'now', null, null]);
+$creditFailPath = $payRoot . '/data/208/208.json';
+file_put_contents($creditFailPath, '{broken');
+$creditFail = $race([['direct-pay', $payRoot, 'creditfail001']])[0];
+checkV111(empty($creditFail['ok']) && ($creditFail['reason'] ?? '') === 'credit_failed'
+    && !empty($creditFail['claim_restored'])
+    && $paymentStatus('creditfail001') === 'waiting'
+    && CardPaymentRecovery::stageFor($pdo, 'creditfail001') === null,
+    'A failed wallet credit during crediting restores the claim to waiting and removes the stage');
+
+// Successful crediting -> credited -> paid flow with one wallet credit.
+$insertPayment->execute(['flow001', '207', 'inv-flow', 'waiting', 'cart to cart', 250, 'now', null, null]);
+$flowPath = $payRoot . '/data/207/207.json';
+checkV111(!empty(CardPaymentRecovery::claim($pdo, 'flow001')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'flow001')
+    && (CardPaymentRecovery::stageFor($pdo, 'flow001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITING,
+    'Successful flow fixture reached claimed -> crediting');
+AgentBotWallet::creditUserFile($flowPath, 250);
+checkV111(CardPaymentRecovery::markCredited($pdo, 'flow001')
+    && (CardPaymentRecovery::stageFor($pdo, 'flow001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITED,
+    'After credit, markCredited conditionally moves crediting -> credited');
+$flowPaid = CardPaymentRecovery::recover($pdo, 'flow001');
+checkV111(!empty($flowPaid['ok']) && ($flowPaid['reason'] ?? '') === 'marked_paid'
+    && $paymentStatus('flow001') === 'paid'
+    && $jsonBalance($flowPath) === 250,
+    'Recovery after crediting -> credited -> paid settles paid without crediting again');
+
 // Crash after credit and before paid: recovery marks paid without crediting the wallet again.
 $insertPayment->execute(['credited001', '203', 'inv-credited', 'waiting', 'cart to cart', 500, 'now', null, null]);
 checkV111(!empty(CardPaymentRecovery::claim($pdo, 'credited001')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'credited001')
     && CardPaymentRecovery::markCredited($pdo, 'credited001')
     && $paymentStatus('credited001') === 'approving',
     'Credited crash fixture reached approving + credited');
@@ -265,6 +323,7 @@ checkV111(empty($repeatCredited['ok']) && ($repeatCredited['reason'] ?? '') === 
 // Concurrent recoveries on credited stage: one marks paid, one observes no recovery needed, wallet unchanged.
 $insertPayment->execute(['creditedrace', '204', 'inv-credrace', 'waiting', 'cart to cart', 400, 'now', null, null]);
 checkV111(!empty(CardPaymentRecovery::claim($pdo, 'creditedrace')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'creditedrace')
     && CardPaymentRecovery::markCredited($pdo, 'creditedrace'), 'Credited race fixture reached credited');
 $creditedRacePath = $payRoot . '/data/204/204.json';
 AgentBotWallet::creditUserFile($creditedRacePath, 400);
@@ -347,8 +406,29 @@ checkV111($handled === true && $paymentStatus('adminappr001') === 'waiting'
     && CardPaymentRecovery::stageFor($pdo, 'adminappr001') === null
     && str_contains((string) ($recoveryReply[1] ?? ''), 'بازیابی انجام شد'),
     'The admin recovery callback restores a claimed receipt to waiting status');
+$insertPayment->execute(['admincredit001', '201', 'getconfigafterpay|svc', 'waiting', 'cart to cart', 450, 'now', null, null]);
+checkV111(!empty(CardPaymentRecovery::claim($pdo, 'admincredit001')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'admincredit001'), 'Admin crediting fixture reached crediting');
+$adminCreditingEntry = $paymentId('admincredit001');
+$GLOBALS['v111Sent'] = [];
+$detailsMethod->invoke(null, $pdo, '10', 'r', (string) $adminCreditingEntry, 'oadm:receipts:t:d:1');
+$creditingDetailsReply = $GLOBALS['v111Sent'][array_key_last($GLOBALS['v111Sent'] ?? [])] ?? null;
+$creditingDetailsText = (string) ($creditingDetailsReply[1] ?? '');
+$creditingDetailsKeyboard = json_encode($creditingDetailsReply[2] ?? [], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';
+checkV111(str_contains($creditingDetailsText, 'crediting')
+    && str_contains($creditingDetailsText, 'نیازمند بررسی دستی')
+    && !str_contains($creditingDetailsKeyboard, 'oadm_r:x:' . $adminCreditingEntry),
+    'Admin receipt details warn that a crediting stage requires manual review and hide the automatic recovery action');
+$GLOBALS['v111Sent'] = [];
+AdminOrderDirectory::handle($pdo, '10', 'oadm_r:x:' . $adminCreditingEntry . ':receipts:t:d:1', [], ['id' => '10', 'Processing_value' => '']);
+$creditingRecoveryReply = $GLOBALS['v111Sent'][array_key_last($GLOBALS['v111Sent'] ?? [])] ?? null;
+checkV111($paymentStatus('admincredit001') === 'approving'
+    && (CardPaymentRecovery::stageFor($pdo, 'admincredit001')['stage'] ?? '') === CardPaymentRecovery::STAGE_CREDITING
+    && str_contains((string) ($creditingRecoveryReply[1] ?? ''), 'نیازمند بررسی دستی'),
+    'The admin recovery callback for a crediting stage returns a manual-review warning without changing the row');
 $insertPayment->execute(['admincred001', '201', 'getconfigafterpay|svc', 'waiting', 'cart to cart', 450, 'now', null, null]);
 checkV111(!empty(CardPaymentRecovery::claim($pdo, 'admincred001')['ok'])
+    && CardPaymentRecovery::markCrediting($pdo, 'admincred001')
     && CardPaymentRecovery::markCredited($pdo, 'admincred001'), 'Admin credited recovery fixture reached credited');
 $GLOBALS['v111Sent'] = [];
 AdminOrderDirectory::handle($pdo, '10', 'oadm_r:x:' . $paymentId('admincred001') . ':receipts:t:d:1', [], ['id' => '10', 'Processing_value' => '']);
@@ -424,6 +504,7 @@ checkV111(str_contains($adminDirectorySource, 'CardPaymentRecovery::ensureSchema
     && !str_contains($rejectSource, 'Db::update("Payment_report", "payment_Status", "reject"')
     && str_contains($maintenanceSource, "payment_Status = 'waiting'")
     && str_contains($tableSource, 'payment_receipt_claim')
+    && str_contains($legacyFuncSource, 'CardPaymentRecovery::markCrediting')
     && str_contains($legacyFuncSource, 'CardPaymentRecovery::markCredited'),
     'V1.11 recovery, status guards and schema wiring are present');
 

@@ -17,8 +17,8 @@ function readJsonFileIfExists($path, $default = [])
 
 /**
  * Atomically claim a card-to-card receipt before crediting the wallet.
- * The durable claimed/credited stage lives in payment_receipt_claim via
- * CardPaymentRecovery so a crashed confirmation can be reviewed and recovered.
+ * The durable claimed/crediting/credited stage lives in payment_receipt_claim
+ * via CardPaymentRecovery so a crashed confirmation can be reviewed and recovered.
  */
 function faoximaDirectPaymentClaim($order_id)
 {
@@ -37,6 +37,16 @@ function faoximaDirectPaymentRestoreClaim($order_id, $previousStatus)
         return false;
     }
     return \Faoxima\Payments\Receipts\CardPaymentRecovery::restoreClaim($pdo, (string) $order_id, (string) $previousStatus);
+}
+
+/** Mark the durable claim stage crediting immediately before the wallet write starts. */
+function faoximaDirectPaymentMarkCrediting($order_id)
+{
+    $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
+    if (!($pdo instanceof PDO)) {
+        return false;
+    }
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::markCrediting($pdo, (string) $order_id);
 }
 
 /** Mark the durable claim stage credited immediately after wallet credit succeeds. */
@@ -154,6 +164,21 @@ function faoximaDirectPaymentbotLocked($order_id,$image = 'images.jpg'){
     }
     $previousStatus = (string) $claim['previous_status'];
     $Payment_report = $claim['report'];
+    if (!faoximaDirectPaymentMarkCrediting($orderId)) {
+        $restored = faoximaDirectPaymentRestoreClaim($orderId, $previousStatus);
+        error_log('DirectPaymentbot could not mark claim stage crediting for order ' . $orderId
+            . '; claim_restore=' . ($restored ? 'ok' : 'failed'));
+        if (!$restored) {
+            error_log('CRITICAL DirectPaymentbot could not restore claim after crediting-stage failure for order ' . $orderId);
+        }
+        return [
+            'ok' => false,
+            'reason' => $restored ? 'crediting_failed' : 'crediting_and_restore_failed',
+            'message' => 'Could not mark wallet credit in progress; wallet was not credited',
+            'previous_status' => $previousStatus,
+            'claim_restored' => $restored,
+        ];
+    }
     $setting = \Faoxima\Core\Database\Db::select("setting", "*");
     $paymentNote = method_exists(\Faoxima\Payments\Settlement\PendingInvoices::class, 'formatPaymentReportNote')
         ? \Faoxima\Payments\Settlement\PendingInvoices::formatPaymentReportNote($Payment_report['dec_not_confirmed'] ?? null)
