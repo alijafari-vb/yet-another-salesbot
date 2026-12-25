@@ -17,8 +17,8 @@ function readJsonFileIfExists($path, $default = [])
 
 /**
  * Atomically claim a card-to-card receipt before crediting the wallet.
- * Returns the row snapshot plus the previous status so a failed credit can
- * restore the exact pre-claim state for a later retry.
+ * The durable claimed/credited stage lives in payment_receipt_claim via
+ * CardPaymentRecovery so a crashed confirmation can be reviewed and recovered.
  */
 function faoximaDirectPaymentClaim($order_id)
 {
@@ -26,44 +26,7 @@ function faoximaDirectPaymentClaim($order_id)
     if (!($pdo instanceof PDO)) {
         return ['ok' => false, 'reason' => 'db_error', 'message' => 'Database unavailable'];
     }
-    $orderId = (string) $order_id;
-    try {
-        $select = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? LIMIT 1');
-        $select->execute([$orderId]);
-        $report = $select->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($report)) {
-            return ['ok' => false, 'reason' => 'not_found', 'message' => 'Transaction not found'];
-        }
-        $previous = (string) ($report['payment_Status'] ?? '');
-        if (in_array($previous, ['paid', 'reject', 'approving'], true)) {
-            return [
-                'ok' => false,
-                'reason' => $previous === 'approving' ? 'in_progress' : 'already_reviewed',
-                'previous_status' => $previous,
-                'report' => $report,
-            ];
-        }
-        $claim = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'approving'
-            WHERE id_order = ? AND payment_Status = ?
-              AND payment_Status NOT IN ('paid', 'reject', 'approving')");
-        $claim->execute([$orderId, $previous]);
-        if ($claim->rowCount() !== 1) {
-            $fresh = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? LIMIT 1');
-            $fresh->execute([$orderId]);
-            $freshReport = $fresh->fetch(PDO::FETCH_ASSOC);
-            $state = is_array($freshReport) ? (string) ($freshReport['payment_Status'] ?? '') : '';
-            return [
-                'ok' => false,
-                'reason' => $state === 'approving' ? 'in_progress' : 'already_reviewed',
-                'previous_status' => $state,
-                'report' => is_array($freshReport) ? $freshReport : $report,
-            ];
-        }
-        return ['ok' => true, 'reason' => 'claimed', 'previous_status' => $previous, 'report' => $report];
-    } catch (\Throwable $error) {
-        error_log('DirectPaymentbot claim failed for ' . $orderId . ': ' . $error->getMessage());
-        return ['ok' => false, 'reason' => 'db_error', 'message' => $error->getMessage()];
-    }
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::claim($pdo, (string) $order_id);
 }
 
 /** Restore an approving claim after a failed wallet credit. */
@@ -73,19 +36,17 @@ function faoximaDirectPaymentRestoreClaim($order_id, $previousStatus)
     if (!($pdo instanceof PDO)) {
         return false;
     }
-    $previous = (string) $previousStatus;
-    if (in_array($previous, ['paid', 'reject', 'approving'], true)) {
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::restoreClaim($pdo, (string) $order_id, (string) $previousStatus);
+}
+
+/** Mark the durable claim stage credited immediately after wallet credit succeeds. */
+function faoximaDirectPaymentMarkCredited($order_id)
+{
+    $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
+    if (!($pdo instanceof PDO)) {
         return false;
     }
-    try {
-        $restore = $pdo->prepare("UPDATE Payment_report SET payment_Status = ?
-            WHERE id_order = ? AND payment_Status = 'approving'");
-        $restore->execute([$previous, (string) $order_id]);
-        return $restore->rowCount() === 1;
-    } catch (\Throwable $error) {
-        error_log('DirectPaymentbot claim restore failed for ' . $order_id . ': ' . $error->getMessage());
-        return false;
-    }
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::markCredited($pdo, (string) $order_id);
 }
 
 /** Mark an approving claim paid; never overwrites paid/reject/approving from another path. */
@@ -95,15 +56,7 @@ function faoximaDirectPaymentMarkPaid($order_id)
     if (!($pdo instanceof PDO)) {
         return false;
     }
-    try {
-        $paid = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'paid'
-            WHERE id_order = ? AND payment_Status = 'approving'");
-        $paid->execute([(string) $order_id]);
-        return $paid->rowCount() === 1;
-    } catch (\Throwable $error) {
-        error_log('DirectPaymentbot paid update failed for ' . $order_id . ': ' . $error->getMessage());
-        return false;
-    }
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::markPaid($pdo, (string) $order_id);
 }
 
 /** Atomically reject a pending card-to-card receipt; paid/approving/reject rows are untouched. */
@@ -113,41 +66,7 @@ function faoximaDirectPaymentReject($order_id)
     if (!($pdo instanceof PDO)) {
         return ['ok' => false, 'reason' => 'db_error', 'message' => 'Database unavailable'];
     }
-    $orderId = (string) $order_id;
-    try {
-        $select = $pdo->prepare('SELECT * FROM Payment_report WHERE id_order = ? LIMIT 1');
-        $select->execute([$orderId]);
-        $report = $select->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($report)) {
-            return ['ok' => false, 'reason' => 'not_found', 'message' => 'Transaction not found'];
-        }
-        $previous = (string) ($report['payment_Status'] ?? '');
-        if (in_array($previous, ['paid', 'reject', 'approving'], true)) {
-            return [
-                'ok' => false,
-                'reason' => $previous === 'approving' ? 'in_progress' : 'already_reviewed',
-                'previous_status' => $previous,
-                'report' => $report,
-            ];
-        }
-        $reject = $pdo->prepare("UPDATE Payment_report SET payment_Status = 'reject'
-            WHERE id_order = ? AND payment_Status = ?
-              AND payment_Status NOT IN ('paid', 'reject', 'approving')");
-        $reject->execute([$orderId, $previous]);
-        if ($reject->rowCount() !== 1) {
-            return [
-                'ok' => false,
-                'reason' => 'in_progress',
-                'previous_status' => $previous,
-                'report' => $report,
-            ];
-        }
-        $report['payment_Status'] = 'reject';
-        return ['ok' => true, 'reason' => 'rejected', 'previous_status' => $previous, 'report' => $report];
-    } catch (\Throwable $error) {
-        error_log('DirectPaymentbot reject failed for ' . $orderId . ': ' . $error->getMessage());
-        return ['ok' => false, 'reason' => 'db_error', 'message' => $error->getMessage()];
-    }
+    return \Faoxima\Payments\Receipts\CardPaymentRecovery::reject($pdo, (string) $order_id);
 }
 
 function faoximaDirectPaymentFailureReason($result)
@@ -210,6 +129,20 @@ function faoximaAgentBotRefundOrReport($orderLabel, $pdo, $agentId, $userWalletF
 }
 
 function DirectPaymentbot($order_id,$image = 'images.jpg'){
+    $orderId = (string) $order_id;
+    $orderLock = \Faoxima\Payments\Receipts\CardPaymentRecovery::acquireOrderLock($orderId);
+    if ($orderLock === null) {
+        error_log('DirectPaymentbot could not acquire order lock for ' . $orderId);
+        return ['ok' => false, 'reason' => 'lock_failed', 'message' => 'Could not lock payment for confirmation'];
+    }
+    try {
+        return faoximaDirectPaymentbotLocked($orderId, $image);
+    } finally {
+        \Faoxima\Payments\Receipts\CardPaymentRecovery::releaseOrderLock($orderLock);
+    }
+}
+
+function faoximaDirectPaymentbotLocked($order_id,$image = 'images.jpg'){
     global $pdo,$ManagePanel,$textbotlang,$keyboardextendfnished,$keyboard,$Confirm_pay,$from_id,$message_id,$datatextbot;
     $orderId = (string) $order_id;
     $claim = faoximaDirectPaymentClaim($orderId);
@@ -262,16 +195,22 @@ function DirectPaymentbot($order_id,$image = 'images.jpg'){
             'claim_restored' => $restored,
         ];
     }
-    if ($creditApplied && !faoximaDirectPaymentMarkPaid($orderId)) {
-        error_log('CRITICAL DirectPaymentbot credited wallet but could not mark payment paid for order ' . $orderId
-            . ' user=' . $Payment_report['id_user']);
-        return [
-            'ok' => false,
-            'reason' => 'paid_update_failed',
-            'message' => 'Wallet was credited but payment status could not be marked paid; reconcile order ' . $orderId,
-            'balance' => $Balance_confrim,
-            'claim_restored' => false,
-        ];
+    if ($creditApplied) {
+        if (!faoximaDirectPaymentMarkCredited($orderId)) {
+            error_log('CRITICAL DirectPaymentbot credited wallet but could not mark claim stage credited for order ' . $orderId
+                . ' user=' . $Payment_report['id_user']);
+        }
+        if (!faoximaDirectPaymentMarkPaid($orderId)) {
+            error_log('CRITICAL DirectPaymentbot credited wallet but could not mark payment paid for order ' . $orderId
+                . ' user=' . $Payment_report['id_user']);
+            return [
+                'ok' => false,
+                'reason' => 'paid_update_failed',
+                'message' => 'Wallet was credited but payment status could not be marked paid; reconcile order ' . $orderId,
+                'balance' => $Balance_confrim,
+                'claim_restored' => false,
+            ];
+        }
     }
     try {
         \Faoxima\Core\Database\Db::update("user","Processing_value","0", "id",$Balance_id['id']);

@@ -9,6 +9,24 @@ namespace Faoxima\Admin\Telegram\Handlers;
  */
 final class ReceiptRejectionAndInventory
 {
+    /** Atomic reject for the crypto manual-review flow; paid/approving rows are never changed. */
+    public static function rejectManualCrypto($pdo, string $orderId, string $reason): bool
+    {
+        if (!($pdo instanceof \PDO)) {
+            return false;
+        }
+        try {
+            $statement = $pdo->prepare("UPDATE Payment_report
+                SET payment_Status = 'reject', dec_not_confirmed = ?, at_updated = ?
+                WHERE id_order = ? AND payment_Status NOT IN ('paid', 'approving', 'reject')");
+            $statement->execute([$reason, date('Y/m/d H:i:s'), $orderId]);
+            return $statement->rowCount() === 1;
+        } catch (\Throwable $error) {
+            error_log('Manual crypto reject failed for ' . $orderId . ': ' . $error->getMessage());
+            return false;
+        }
+    }
+
     public static function handle(
         $adminAction,
         $adminExecution,
@@ -99,10 +117,10 @@ final class ReceiptRejectionAndInventory
                 ]);
                 return;
             }
-            if ($cmPayment['payment_Status'] == 'paid') {
+            if (in_array((string) $cmPayment['payment_Status'], ['paid', 'approving'], true)) {
                 telegram('answerCallbackQuery', [
                     'callback_query_id' => $callback_query_id,
-                    'text' => 'این فاکتور قبلاً تایید شده است.',
+                    'text' => $cmPayment['payment_Status'] === 'approving' ? 'این فاکتور در حال بررسی است.' : 'این فاکتور قبلاً تایید شده است.',
                     'show_alert' => true,
                     'cache_time' => 0,
                 ]);
@@ -139,8 +157,8 @@ final class ReceiptRejectionAndInventory
                 telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => 'فاکتور یافت نشد', 'show_alert' => true]);
                 return;
             }
-            if ($cmPayment['payment_Status'] === 'paid') {
-                telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => 'این فاکتور قبلاً تایید شده', 'show_alert' => true]);
+            if (in_array((string) $cmPayment['payment_Status'], ['paid', 'approving'], true)) {
+                telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $cmPayment['payment_Status'] === 'approving' ? 'این فاکتور در حال بررسی است.' : 'این فاکتور قبلاً تایید شده', 'show_alert' => true]);
                 return;
             }
             $cmFinalIrr = (int) ($cmPayment['price'] ?? 0);
@@ -153,8 +171,8 @@ final class ReceiptRejectionAndInventory
                 telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => 'فاکتور یافت نشد', 'show_alert' => true]);
                 return;
             }
-            if ($cmPayment['payment_Status'] === 'paid') {
-                telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => 'این فاکتور قبلاً تایید شده', 'show_alert' => true]);
+            if (in_array((string) $cmPayment['payment_Status'], ['paid', 'approving'], true)) {
+                telegram('answerCallbackQuery', ['callback_query_id' => $callback_query_id, 'text' => $cmPayment['payment_Status'] === 'approving' ? 'این فاکتور در حال بررسی است.' : 'این فاکتور قبلاً تایید شده', 'show_alert' => true]);
                 return;
             }
             \Faoxima\Core\Database\Db::update("user", "Processing_value_one", $cmOrderId, "id", $from_id);
@@ -195,8 +213,8 @@ final class ReceiptRejectionAndInventory
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
-            if ($cmPayment['payment_Status'] === 'paid') {
-                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ این فاکتور قبلاً تایید شده است.", $keyboardadmin, 'HTML');
+            if (in_array((string) $cmPayment['payment_Status'], ['paid', 'approving'], true)) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, $cmPayment['payment_Status'] === 'approving' ? "⏳ این فاکتور در حال بررسی است." : "❌ این فاکتور قبلاً تایید شده است.", $keyboardadmin, 'HTML');
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
@@ -243,10 +261,10 @@ final class ReceiptRejectionAndInventory
                 ]);
                 return;
             }
-            if ($cmPayment['payment_Status'] === 'paid') {
+            if (in_array((string) $cmPayment['payment_Status'], ['paid', 'approving'], true)) {
                 telegram('answerCallbackQuery', [
                     'callback_query_id' => $callback_query_id,
-                    'text' => 'این فاکتور قبلاً تایید شده است.',
+                    'text' => $cmPayment['payment_Status'] === 'approving' ? 'این فاکتور در حال بررسی است.' : 'این فاکتور قبلاً تایید شده است.',
                     'show_alert' => true,
                     'cache_time' => 0,
                 ]);
@@ -271,9 +289,12 @@ final class ReceiptRejectionAndInventory
                 \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "❌ دلیل معتبر نیست. حداکثر ۵۰۰ کاراکتر.", null, 'HTML');
                 return;
             }
-            \Faoxima\Core\Database\Db::update("Payment_report", "payment_Status", "reject", "id_order", $cmOrderId);
-            \Faoxima\Core\Database\Db::update("Payment_report", "dec_not_confirmed", $cmReason, "id_order", $cmOrderId);
-            \Faoxima\Core\Database\Db::update("Payment_report", "at_updated", date('Y/m/d H:i:s'), "id_order", $cmOrderId);
+            $pdo = \Faoxima\Core\Database\Db::getDatabaseConnection();
+            if (!self::rejectManualCrypto($pdo, $cmOrderId, $cmReason)) {
+                \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "⚠️ این درخواست دیگر قابل رد نیست (paid/approving یا قبلاً بررسی شده).", $keyboardadmin, 'HTML');
+                \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
+                return;
+            }
 
             sendmessage(
                 $cmUserId,

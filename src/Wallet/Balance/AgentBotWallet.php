@@ -88,6 +88,7 @@ final class AgentBotWallet
             $agentBalance = null;
             $jsonWritten = false;
             $started = false;
+            $result = null;
             try {
                 $data = self::readJson($userFile, true);
                 $original = $data;
@@ -139,10 +140,7 @@ final class AgentBotWallet
                     $pdo->commit();
                     $started = false;
                 }
-                if ($agentAmount > 0 && class_exists(SelectCache::class)) {
-                    SelectCache::clearSelectCacheRow('user', 'id', $agentId);
-                }
-                return ['ok' => true, 'reason' => 'charged', 'agent_balance' => $agentBalance, 'user_balance' => $nextUser];
+                $result = ['ok' => true, 'reason' => 'charged', 'agent_balance' => $agentBalance, 'user_balance' => $nextUser];
             } catch (Throwable $error) {
                 if ($started && $pdo->inTransaction()) {
                     try {
@@ -161,6 +159,14 @@ final class AgentBotWallet
                 return ['ok' => false, 'reason' => 'db_error', 'agent_balance' => $agentBalance,
                     'user_balance' => $userBalance, 'message' => $error->getMessage()];
             }
+            if ($agentAmount > 0 && class_exists(SelectCache::class)) {
+                try {
+                    SelectCache::clearSelectCacheRow('user', 'id', $agentId);
+                } catch (Throwable $cacheError) {
+                    error_log('agent_bot_wallet_cache_clear_failed: ' . $cacheError->getMessage());
+                }
+            }
+            return $result;
         });
     }
 
@@ -181,6 +187,7 @@ final class AgentBotWallet
             $original = null;
             $agentBalance = null;
             $userBalance = null;
+            $result = null;
             try {
                 if ($userFile !== null && $customerAmount > 0) {
                     $data = self::readJson($userFile, true);
@@ -213,10 +220,7 @@ final class AgentBotWallet
                     $pdo->commit();
                     $started = false;
                 }
-                if ($agentAmount > 0 && class_exists(SelectCache::class)) {
-                    SelectCache::clearSelectCacheRow('user', 'id', $agentId);
-                }
-                return ['ok' => true, 'reason' => 'credited', 'agent_balance' => $agentBalance, 'user_balance' => $userBalance];
+                $result = ['ok' => true, 'reason' => 'credited', 'agent_balance' => $agentBalance, 'user_balance' => $userBalance];
             } catch (Throwable $error) {
                 if ($started && $pdo->inTransaction()) {
                     try {
@@ -235,6 +239,14 @@ final class AgentBotWallet
                 return ['ok' => false, 'reason' => 'db_error', 'agent_balance' => $agentBalance,
                     'user_balance' => $userBalance, 'message' => $error->getMessage()];
             }
+            if ($agentAmount > 0 && class_exists(SelectCache::class)) {
+                try {
+                    SelectCache::clearSelectCacheRow('user', 'id', $agentId);
+                } catch (Throwable $cacheError) {
+                    error_log('agent_bot_wallet_cache_clear_failed: ' . $cacheError->getMessage());
+                }
+            }
+            return $result;
         };
         if ($userFile !== null && $customerAmount > 0) {
             return self::withLock($userFile, $apply);

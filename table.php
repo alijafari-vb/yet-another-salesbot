@@ -2641,6 +2641,13 @@ try {
         $rx_addcol('Payment_report', 'discount_amount', "VARCHAR(200) NULL");
         $rx_addcol('Payment_report', 'price_before_discount', "VARCHAR(200) NULL");
         $rx_addcol('Payment_report', 'discount_consumed', "VARCHAR(1) NULL");
+        $connect->query("CREATE TABLE IF NOT EXISTS payment_receipt_claim (
+            id_order VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL PRIMARY KEY,
+            stage VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+            previous_status VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+            created_at INT UNSIGNED NOT NULL DEFAULT 0,
+            updated_at INT UNSIGNED NOT NULL DEFAULT 0
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     }
     if ($rx_tableexists('invoice')) {
         $rx_addcol('invoice', 'discount_code', "VARCHAR(200) NULL");

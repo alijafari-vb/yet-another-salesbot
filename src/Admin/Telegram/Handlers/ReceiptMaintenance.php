@@ -11,6 +11,22 @@ use stdClass;
  */
 final class ReceiptMaintenance
 {
+    /** Soft-delete only pending waiting receipts; paid/approving rows are untouched. */
+    public static function softDeletePending($pdo): int
+    {
+        if (is_callable([\Faoxima\Payments\Receipts\ManualReview::class, 'receiptSoftDeleteAll'])) {
+            return (int) \Faoxima\Payments\Receipts\ManualReview::receiptSoftDeleteAll($pdo);
+        }
+        if (!($pdo instanceof \PDO)) {
+            return 0;
+        }
+        $sql = "UPDATE Payment_report SET payment_Status = 'reject', dec_not_confirmed = 'remove_all'
+            WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting'";
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute();
+        return $stmt->rowCount();
+    }
+
     public static function handle(
         $adminAction,
         $adminExecution,
@@ -43,13 +59,7 @@ final class ReceiptMaintenance
         case 1:
             deletemessage($from_id, $message_id);
             \Faoxima\Telegram\Support\Replies::nm_adminInstantReply($from_id, "✅  تمامی رسید ها با موفقیت حذف شدند ", null, 'HTML');
-            if (is_callable([\Faoxima\Payments\Receipts\ManualReview::class, 'receiptSoftDeleteAll'])) {
-                \Faoxima\Payments\Receipts\ManualReview::receiptSoftDeleteAll($pdo);
-            } else {
-                $sql = "UPDATE Payment_report SET payment_Status = 'reject',dec_not_confirmed = 'remove_all' WHERE Payment_Method = 'cart to cart' AND payment_Status = 'waiting'";
-                $stmt = $pdo->prepare($sql);
-                $stmt->execute();
-            }
+            self::softDeletePending($pdo);
             break;
         case 2:
             $idorder = $dataget[1];

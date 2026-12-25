@@ -10,6 +10,7 @@ use Faoxima\Admin\Keyboard\AdminBackButton;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Core\Database\Db;
 use Faoxima\Payments\Receipts\Cancellation;
+use Faoxima\Payments\Receipts\CardPaymentRecovery;
 use Faoxima\Payments\Receipts\ManualReview;
 use Faoxima\Services\Subscriptions\ServiceSearch;
 use Faoxima\Services\Subscriptions\SubscriptionInvoice;
@@ -44,7 +45,8 @@ final class AdminOrderDirectory
 
     public static function handle(PDO $pdo, $chat, string $callback, array $update, array $user): bool
     {
-        if (preg_match('/^oadm_r:([crd]):([0-9]{1,10}):(' . self::SELECTION . ')$/D', $callback, $receipt)) {
+        CardPaymentRecovery::ensureSchema($pdo);
+        if (preg_match('/^oadm_r:([crdx]):([0-9]{1,10}):(' . self::SELECTION . ')$/D', $callback, $receipt)) {
             self::receiptAction($pdo, $chat, $receipt[1], $receipt[2], $receipt[3], $user);
             return true;
         }
@@ -115,8 +117,11 @@ final class AdminOrderDirectory
                 'state'=>'status', 'amount'=>'price', 'created'=>'time',
             ]);
         }
-        if ($filter === 'receipts' || $query !== null) {
-            $scope = "Payment_Method = 'cart to cart' AND payment_Status = 'waiting'";
+        if ($filter === 'receipts' || $filter === 'open' || $query !== null) {
+            $scope = "(Payment_Method = 'cart to cart' AND payment_Status IN ('waiting','approving')) OR payment_Status = 'approving'";
+            if ($filter === 'open') {
+                $scope = "payment_Status = 'approving'";
+            }
             if ($query !== null) {
                 // Find exact payment codes without duplicating paid orders in the main list.
                 $scope = "id_order = ? AND id_order <> ''";
@@ -167,12 +172,15 @@ final class AdminOrderDirectory
             }
             $target = "oadm_d:{$row['source']}:$entry:$filter:$sort:$direction:$page";
             [$icon] = self::kind($row['kind']);
-            [$statusIcon] = self::status($row['source'], $row['state']);
+            [$statusIcon, $statusLabel] = self::status($row['source'], $row['state']);
+            $statusCell = strtolower((string) $row['state']) === 'approving'
+                ? "$statusIcon $statusLabel"
+                : $statusIcon;
             $name = trim((string) $row['label']) ?: (string) $row['entry'];
             $table[] = [
                 ManagementDirectory::cell("$icon $name", $target),
                 ManagementDirectory::cell(self::amount($row['amount']), $target),
-                ManagementDirectory::cell($statusIcon, $target),
+                ManagementDirectory::cell($statusCell, $target),
                 ManagementDirectory::cell(self::date($row['created'], false), $target),
             ];
         }
@@ -254,9 +262,28 @@ final class AdminOrderDirectory
                 };
                 $method = $record['method'] === 'cart to cart' ? 'کارت‌به‌کارت' : $record['method'];
                 $caption .= "\n💳 روش " . $esc($method) . "\n📌 بابت " . $purpose;
-                if ($record['method'] === 'cart to cart' && $record['state'] === 'waiting'
+                $selection = substr($back, strlen('oadm:'));
+                if (strtolower((string) $record['state']) === 'approving') {
+                    $claimStage = CardPaymentRecovery::stageFor($pdo, (string) $record['code']);
+                    $stageValue = (string) ($claimStage['stage'] ?? '');
+                    $stageLabel = match ($stageValue) {
+                        CardPaymentRecovery::STAGE_CLAIMED => 'claimed (هنوز واریز نشده)',
+                        CardPaymentRecovery::STAGE_CREDITED => 'credited (واریز انجام شده)',
+                        default => 'نامشخص / بدون مرحلهٔ ثبت‌شده',
+                    };
+                    $caption .= "\n♻️ مرحلهٔ بازیابی: " . $esc($stageLabel);
+                    if ($stageValue === CardPaymentRecovery::STAGE_CLAIMED) {
+                        $caption .= "\n↩️ بازیابی امن: بازگشت به وضعیت قبل برای تأیید مجدد.";
+                    } elseif ($stageValue === CardPaymentRecovery::STAGE_CREDITED) {
+                        $caption .= "\n✅ بازیابی امن: ثبت paid بدون واریز دوباره.";
+                    } else {
+                        $caption .= "\n⚠️ ردیف قدیمی/نامشخص بدون مرحله؛ هیچ تغییر خودکاری انجام نمی‌شود.";
+                    }
+                    if ((string) $record['code'] !== '') {
+                        $actions[] = [['text'=>'♻️ بازیابی پرداخت', 'callback_data'=>"oadm_r:x:$entry:$selection", 'style'=>'primary', '_rxkeep'=>true]];
+                    }
+                } elseif ($record['method'] === 'cart to cart' && $record['state'] === 'waiting'
                     && (string) $record['code'] !== '') {
-                    $selection = substr($back, strlen('oadm:'));
                     $actions[] = [
                         ['text'=>'✅ تأیید رسید', 'callback_data'=>"oadm_r:c:$entry:$selection", 'style'=>'success', '_rxkeep'=>true],
                         ['text'=>'❌ رد رسید', 'callback_data'=>"oadm_r:r:$entry:$selection", 'style'=>'danger', '_rxkeep'=>true],
@@ -286,9 +313,36 @@ final class AdminOrderDirectory
         return is_string($order) ? $order : null;
     }
 
+    private static function receiptOrder(PDO $pdo, string $entry): ?array
+    {
+        $statement = $pdo->prepare("SELECT id_order, payment_Status, Payment_Method FROM Payment_report WHERE id = ? LIMIT 1");
+        $statement->execute([$entry]);
+        $row = $statement->fetch(PDO::FETCH_ASSOC);
+        return is_array($row) ? $row : null;
+    }
+
     private static function receiptAction(PDO $pdo, $chat, string $action, string $entry, string $selection, array $user): void
     {
         $detail = "oadm_d:r:$entry:$selection";
+        if ($action === 'x') {
+            $receipt = self::receiptOrder($pdo, $entry);
+            $order = is_array($receipt) ? (string) ($receipt['id_order'] ?? '') : '';
+            if ($order === '') {
+                self::receiptResult($pdo, $chat, 'تراکنش یافت نشد.', $detail);
+                return;
+            }
+            $result = CardPaymentRecovery::recover($pdo, $order);
+            $notice = match ((string) ($result['reason'] ?? '')) {
+                'restored' => '♻️ بازیابی انجام شد؛ وضعیت به ' . ($result['status'] ?? '') . ' برگشت و تأیید مجدد ممکن است.',
+                'marked_paid' => '✅ بازیابی انجام شد؛ پرداخت بدون واریز مجدد به paid تغییر کرد.',
+                'unknown_stage' => '⚠️ مرحلهٔ claim این پرداخت نامشخص/بدون ثبت است؛ هیچ تغییری انجام نشد و نیاز به بررسی دستی دارد.',
+                'not_needing_recovery' => 'این پرداخت در وضعیت approving نیست و نیاز به بازیابی ندارد.',
+                'race_lost' => '⏳ وضعیت پرداخت هم‌زمان تغییر کرد؛ دوباره بررسی کنید.',
+                default => '⚠️ بازیابی انجام نشد: ' . (string) ($result['message'] ?? $result['reason'] ?? 'خطای ناشناخته'),
+            };
+            self::receiptResult($pdo, $chat, $notice, $detail);
+            return;
+        }
         $order = self::waitingReceipt($pdo, $entry);
         if ($order === null) {
             self::receiptResult($pdo, $chat, 'این رسید در انتظار تأیید نیست.', $detail);
@@ -372,6 +426,7 @@ final class AdminOrderDirectory
             'active', 'sendedwarn', 'on_hold', 'send_on_hold', 'end_of_time', 'end_of_volume', 'limited', 'disabled', 'disabledn', 'disablebyadmin'
                 => ['✅', 'سرویس ایجاد شده'],
             'waiting', 'review', 'manual_review' => ['⚠️', 'در انتظار بررسی'],
+            'approving' => ['⚠️', 'نیازمند بررسی/بازیابی'],
             'unpaid' => ['⏳', 'در انتظار پرداخت'],
             'wallet_pending', 'pending', 'processing', 'applying' => ['⏳', 'در حال پردازش'],
             'refunded' => ['↩️', 'بازپرداخت‌شده'],
