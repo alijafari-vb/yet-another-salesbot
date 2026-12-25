@@ -459,7 +459,7 @@ function mountOwnerSetup(root) {
                 status.textContent = result && result.registered ? 'کارت ثبت شد.' : 'کارت ثبت نشد.';
             }
         } catch (error) {
-            status.textContent = error.status === 409 ? 'کارت فعلی یا اطلاعات واردشده معتبر نیست.' : error.status === 401 ? 'رمس حساب یا نشست معتبر نیست.' : 'ثبت کارت انجام نشد. دوباره تلاش کنید.';
+            status.textContent = error.status === 409 ? 'کارت فعلی یا اطلاعات واردشده معتبر نیست.' : error.status === 401 ? 'رمز حساب یا نشست معتبر نیست.' : 'ثبت کارت انجام نشد. دوباره تلاش کنید.';
         } finally {
             if (button) button.disabled = false;
         }

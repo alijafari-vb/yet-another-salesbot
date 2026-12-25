@@ -64,8 +64,7 @@ if (pendingUpdate) {
     const settings = await workspace(ownerProof, 'owner/settings');
     assert.equal(settings.status, 200);
     const cardAction = (await settings.json()).obj.actions.n26;
-    assert.ok(cardAction.route === 'owner/bank' ||
-        (cardAction.kind === 'owner-legacy' && cardAction.section === 'transfer'));
+    assert.equal(cardAction.kind, 'owner-setup');
     for (const route of ['owner/manage', 'owner/settings']) {
         assert.ok([403, 404].includes((await workspace(proof, route)).status));
         assert.equal((await workspace(ownerProof, route, 'commit')).status, 400);
