@@ -12,10 +12,18 @@ const planName = () => offers[plan]?.label || '';
 const plans = () => offers.map(o => [o.dataLimitBytes / 1073741824, o.durationDays, o.finalPrice]);
 const showPlans = () => offers.map((_,i) => i);
 const price = () => offers[plan]?.finalPrice;
-const flag = key => (key === 'web' && designBrand.webSales !== false) || (key === 'card' && memo3().bank)
-    || (['wallet','spend'].includes(key) && Number.isSafeInteger(designInvoice?.walletToman))
-    || (key === 'deposit' && workspaceEnabled('charge'))
-    || (key === 'online' && designInvoice?.paymentMethod !== 'manual_card' && !!designInvoice?.paymentInstructions);
+const serverFlags = () => designBrand.flags && typeof designBrand.flags === 'object' && !Array.isArray(designBrand.flags) ? designBrand.flags : null;
+const flag = key => {
+    const flags = serverFlags();
+    const allowed = flags && Object.hasOwn(flags, key) ? flags[key] === true : null;
+    if (key === 'web') return designBrand.webSales !== false && (allowed === null || allowed);
+    if (allowed !== null) return allowed;
+    if (key === 'online') return designInvoice?.paymentMethod !== 'manual_card' && !!designInvoice?.paymentInstructions;
+    if (key === 'card') return !!memo3().bank;
+    if (['wallet', 'spend'].includes(key)) return Number.isSafeInteger(designInvoice?.walletToman);
+    if (key === 'deposit') return workspaceEnabled('charge');
+    return false;
+};
 const designBalance = currency => me().balance == null ? '—' : (currency ? money : fa)(me().balance);
 const designTime = () => fa(Math.max(0, Math.ceil(((designInvoice || designDraft).expiresAt - Date.now()/1000)/60))) + ' دقیقه';
 const url3 = s => s.url || '';
@@ -100,6 +108,121 @@ function designLegacy(section, fromManage = false) {
     location.replace(url);
 }
 
+function designUserName() {
+    return designWeb ? (designSession.username || designSession.account || user || 'حساب من')
+        : (designTelegram?.initDataUnsafe?.user?.first_name || user || 'حساب من');
+}
+let designUnavailableText = '', designLoyaltyData = null;
+
+function designApplyTheme(scheme) {
+    const dark = scheme === 'dark' || (scheme !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.body.classList.toggle('dark', dark);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1b1b1d' : '#f3f6f7');
+}
+function designTheme() {
+    if (!designWeb && designTelegram?.colorScheme) return designTelegram.colorScheme;
+    return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+function designSectionPage(section) {
+    const map = {
+        '': 'home', home: 'home', account: 'account', services: 'services', service: 'service', buy: 'buy',
+        renew: 'renew', quote: 'quote', methods: 'methods', card: 'card', gateway: 'gateway', review: 'review',
+        pending: 'pending', history: 'history', orders: 'history', wallet: 'wallet', charge: 'wallet',
+        ticket: 'ticket', tickets: 'ticket', support: 'support', guide: 'guide', alerts: 'alerts',
+        prefs: 'prefs', campaigns: 'prefs', security: 'security', install: 'install',
+        loyalty: 'loyalty', 'loyalty-history': 'loyalty', config: 'config', qr: 'qr', groupRenew: 'services',
+    };
+    return map[section] ?? null;
+}
+function designWorkspaceAllowed(route, brand) {
+    if (!route || !Array.isArray(brand.workspace) || !brand.workspace.includes(route)) return false;
+    if (!['admin', 'owner', 'web', surface(role), role].includes(route.split('/')[0])) return false;
+    return YASBWorkspace.registry.has(route) || YASBWorkspace.secondary.has(route);
+}
+function designWorkspaceContext() {
+    const context = {};
+    const raw = query.get('context');
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) Object.assign(context, parsed);
+        } catch (_) { }
+    }
+    for (const key of ['id', 'q', 'filter', 'tab', 'before', 'days', 'status', 'scope']) {
+        if (query.has(key) && query.get(key).length <= 160) context[key] = query.get(key);
+    }
+    return context;
+}
+function designAccount() {
+    const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
+    const name = designUserName(), initial = Array.from(name)[0] || 'ح';
+    const userTag = user ? shortId('@' + user) : '';
+    const mainRows = [
+        row('ReceiptText','سفارش‌ها و شارژها','','history'),
+        row('Bell','اعلان‌ها و ترجیحات','','prefs'),
+        row('ShieldCheck','امنیت و نشست‌ها','','security'),
+        row('Star','باشگاه مشتریان','امتیاز و تاریخچه','loyalty'),
+        row('Headphones','پشتیبانی','',seller()?'support':'ticket'),
+    ];
+    const workspaceRows = [];
+    if (scopes.includes('admin/dash')) workspaceRows.push(row('LayoutDashboard','مدیریت فروشگاه','','@admin:dash'));
+    if (scopes.includes('admin/rules')) workspaceRows.push(row('SlidersHorizontal','سیاست فروشگاه‌ها','شارژ، کیف پول، عضویت و مجوزها','rules'));
+    if (scopes.includes('owner/manage')) workspaceRows.push(row('Store','مدیریت فروشگاه من','','manage'));
+    if (scopes.includes('owner/localPolicy')) workspaceRows.push(row('Settings','اختیارهای فروشگاه','','localPolicy'));
+    if (scopes.includes('owner/creditHub')) workspaceRows.push(row('Wallet','اعتبار نمایندگی','','creditHub'));
+    if (workspaceEnabled('agency')) workspaceRows.push(row('Store','نمایندگی من','اعتبار، خرید و مدیریت عمده','agency'));
+    for (const [key, icon, title, sub] of [
+        ['meterBill','ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره'],
+        ['redeem','Gift','کد هدیه',''],['referral','Users','دعوت دوستان',''],
+        ['sendWallet','ArrowLeftRight','انتقال اعتبار','']]) {
+        if (workspaceEnabled(key)) workspaceRows.push(row(icon,title,sub,key));
+    }
+    return split(stack(card(pair('<div class=flex><span class=avatar>'+safe(initial)+'</span><div><h2>'+safe(name)+'</h2>'+userTag+'</div></div>',pill(store()))+
+        (!linked?link('اتصال به تلگرام','connect','Send'):pill('تلگرام متصل'))),walletSmall(),list(...mainRows)),
+        stack(workspaceRows.length?list(...workspaceRows):'',list(
+            row('BookOpen','راهنمای اتصال','','guide'),row('MonitorSmartphone','نصب فروشگاه','','install'),
+            row('LogOut','خروج','','logout3','','red'))));
+}
+function designSecurity() {
+    return split(list(row('KeyRound','تغییر رمز','','change'),
+        row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),
+        row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),
+        card('<h2>نشست‌های فعال</h2>'+line('این دستگاه','نشست فعلی')));
+}
+function designPrefs() {
+    return stack(card('<h2>اعلان‌ها و ترجیحات</h2>'+line('اعلان‌های سفارش','از طریق تلگرام و همین صفحه')+
+        line('پیام‌های فروشگاهی','با پشتیبانی فروشگاه هماهنگ می‌شود')+
+        note('تنظیم پیام‌های بازاریابی در این صفحه هنوز فعال نشده است.','sky')+link('بازگشت به حساب','account')));
+}
+function designSupport() {
+    return card('<h2>پشتیبانی</h2><p class=muted>برای پیگیری سفارش، رسید یا اشتراک با فروشگاه تماس بگیرید.</p>'+
+        b('گفت‌وگو با پشتیبانی','support','Headphones')+link('بازگشت به حساب','account'));
+}
+function designLoyaltyShell() { return '<div class="stack" id="loyalty3"><p role="status">در حال دریافت باشگاه مشتریان…</p></div>'; }
+async function mountLoyalty() {
+    const root = $('#loyalty3');
+    if (!root) return;
+    try {
+        const [summary, history] = await Promise.all([
+            designRequest({view:'loyalty'}), designRequest({view:'loyalty-history'}),
+        ]);
+        designLoyaltyData = {summary, history};
+        const items = Array.isArray(history.items) ? history.items : [];
+        root.innerHTML = card('<h2>باشگاه مشتریان</h2>'+line('امتیاز قابل استفاده',fa(Number(summary.balancePoints)||0)+' امتیاز')+
+            line('کل امتیاز کسب‌شده',fa(Number(summary.earnedPoints)||0))+line('امتیاز برگشتی',fa(Number(summary.reversedPoints)||0))+
+            (items.length
+                ? list(...items.map(item => row('History','سفارش '+shortId(String(item.invoiceId||'').slice(-8)),
+                    '+' + fa(Number(item.earned)||0) + (Number(item.reversed) ? ' · برگشتی ' + fa(Number(item.reversed)) : '') +
+                    (item.updated ? ' · ' + new Date(item.updated*1000).toLocaleDateString('fa-IR') : ''), '')))
+                : note('هنوز امتیازی ثبت نشده است.','sky'))) +
+            '<div class="group">' + b('بازگشت به حساب','account') + '</div>';
+    } catch (error) {
+        if (error.status === 401) return location.reload();
+        root.innerHTML = card(note('باشگاه مشتریان دریافت نشد.','gold')+b('تلاش دوباره','loyalty','RefreshCw')+link('بازگشت به حساب','account'));
+    }
+}
+
 function designShow(view, push = true) {
     if (page && page !== view && push && ready && !['loading','login','signup','offer','welcome','connect'].includes(page)) trail.push(page);
     if (page !== view) f = 0;
@@ -132,20 +255,8 @@ function designShow(view, push = true) {
         }
     }
     if (page === 'security' && !workspaceEnabled('passkeys')) $('main [data-go="passkeys"]')?.remove();
-    if (ready && !workspaceEnabled('meterBill')) $('main [data-go="meterBill"]')?.remove();
-    if (page === 'account' && ready) {
-        const scopes = Array.isArray(designBrand.workspace) ? designBrand.workspace : [];
-        if (!scopes.includes('admin/dash')) $('main [data-go="@admin:dash"]')?.remove();
-        const actions = (scopes.includes('admin/rules') ? row('SlidersHorizontal','سیاست فروشگاه‌ها','شارژ، کیف پول، عضویت و مجوزها','rules') : '')+
-            (scopes.includes('owner/manage') ? row('Store','مدیریت فروشگاه من','','manage') : '')+
-            (scopes.includes('owner/localPolicy') ? row('Settings','اختیارهای فروشگاه','','localPolicy') : '')+
-            (scopes.includes('owner/creditHub') ? row('Wallet','اعتبار نمایندگی','','creditHub') : '');
-        if (actions) $('main').insertAdjacentHTML('beforeend',list(actions));
-        for (const key of ['meterBill','redeem','prefs','referral','sendWallet']) {
-            if (!workspaceEnabled(key)) $('main [data-go="'+key+'"]')?.remove();
-        }
-    }
     if (page === 'ticket') mountTickets();
+    if (page === 'loyalty') mountLoyalty();
     if (page === 'workspace') {
         $('main > .titlebar')?.remove();
         mountWorkspace();
@@ -160,7 +271,15 @@ function designContent() {
         case 'wallet': return walletPage();
         case 'workspace': return '<div class="workspace stack" id="workspace3"></div>';
         case 'home': return home3();
-        case 'account': return stack(account3(), workspaceEnabled('meterBill') ? list(row('ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره','meterBill')) : '');
+        case 'account': return designAccount();
+        case 'security': return designSecurity();
+        case 'prefs': return designPrefs();
+        case 'support': return designSupport();
+        case 'loyalty': return designLoyaltyShell();
+        case 'unavailable': return card('<h2>این بخش در طراحی جدید فعال نیست</h2><p class=muted>'+safe(designUnavailableText||'این بخش هنوز در طراحی جدید پیاده نشده است.')+'</p>'+b('بازگشت به حساب','account'));
+        case 'authUnavailable': return card('<h2>ورود رمز در این فروشگاه فعال نیست</h2><p class=muted>برای ادامه از اتصال تلگرام استفاده کنید یا از مدیر بخواهید رابط قدیمی را انتخاب کند.</p>');
+        case 'connectUnavailable': return card('<h2>اتصال تلگرام از این حساب ممکن نیست</h2><p class=muted>برای اتصال تلگرام باید حساب محلی همین فروشگاه فعال باشد.</p>'+b('بازگشت به حساب','account'));
+        case 'changeUnavailable': return card('<h2>تغییر رمز از این حساب ممکن نیست</h2><p class=muted>تغییر رمز فقط برای حساب محلی همین فروشگاه فعال است.</p>'+b('بازگشت به امنیت','security'));
         case 'services': return subsPage();
         case 'alerts': return details3(picked());
         case 'service': case 'qr': case 'config': return picked() ? details3(picked()) : subsPage();
@@ -248,50 +367,38 @@ async function designReady(brand, initial) {
     designBrand = brand;
     me().balance = brand.walletToman;
     const section = query.get('section') || (designWeb && location.hash.startsWith('#/') ? location.hash.slice(2) : '');
-    const customerView = role === 'shop' && query.get('view') === 'customer' && !query.has('workspace')
-        && ['', 'guide'].includes(section);
-    const oldManage = section === 'transfer' && role === 'shop' && !query.has('workspace') && !query.has('legacy')
+    const oldManage = section === 'transfer' && !query.has('workspace') && !query.has('legacy')
         && Array.isArray(brand.workspace) && brand.workspace.includes('owner/manage');
     const requested = oldManage ? 'owner/manage' : query.get('workspace');
-    const manage = requested === 'owner/manage' && role === 'shop' && Array.isArray(brand.workspace)
-        && brand.workspace.includes(requested);
-    if (requested === 'owner/manage' && !manage) return designShow('denied');
-    const ownerEntryRoutes = ['owner/settings','owner/orders','owner/ownerView','owner/fundStatus','owner/inbox','owner/products'];
-    if (ownerEntryRoutes.includes(requested) && (role !== 'shop' || !brand.workspace?.includes(requested))) {
-        return designShow('denied');
-    }
-    if (manage || [...ownerEntryRoutes,'owner/bank','owner/localPolicy','owner/creditHub','owner/agencyFund','owner/report','owner/expense','web/agencyFund','web/fundStatus','admin/rules'].includes(requested)) {
-        if (!Array.isArray(brand.workspace) || !brand.workspace.includes(requested)) {
-            throw new Error('Unavailable workspace');
-        }
-        if (manage && brand.logo) brandRenderer = await import('./storefront-brand.js?v=1');
-        workspace3 = {route:requested,context:{}};
+    if (requested) {
+        if (!designWorkspaceAllowed(requested, brand)) return designShow('denied');
+        if (requested === 'owner/manage' && brand.logo) brandRenderer = await import('./storefront-brand.js?v=1');
+        workspace3 = {route:requested, context:designWorkspaceContext()};
         ready = true;
-        return designShow('workspace',false);
+        return designShow('workspace', false);
     }
-    // The bot's "My account" link opens the customer's account for sellers too.
-    // The separate management entry still carries the owner operations.
-    const telegramAccount = role === 'shop' && section === 'account' && !query.has('workspace');
-    const needsLegacyManagement = !telegramAccount && !customerView && (brand.ownerPurchase || brand.pendingReceipts);
-    if (needsLegacyManagement || section === 'campaigns' ||
-        new URLSearchParams(designTelegram?.initData).get('start_param')?.startsWith('seller_')) return designLegacy(section || 'home');
     await Promise.all([refreshServices(), refreshHistory(), catalog(),
         brand.logo ? import('./storefront-brand.js?v=1').then(renderer => { brandRenderer = renderer; }) : null]);
     ready = true;
     if (initial) return designShow(initial);
-    if (requested && Array.isArray(brand.workspace) && brand.workspace.includes(requested) &&
-        ['admin','owner',surface(role)].includes(requested.split('/')[0]) && (YASBWorkspace.registry.has(requested)||YASBWorkspace.secondary.has(requested))) {
-        workspace3={route:requested,context:{}};
-        return designShow('workspace');
-    }
     if (section === 'orders' && query.get('invoice')) return openInvoice(query.get('invoice'));
-    if (section === 'tickets' && document.body.hasAttribute('data-support')) return openTickets({});
-    if (section === 'wallet') return designShow('wallet');
-    if (section === 'guide') return designShow('guide');
-    if (section && !['home','services','buy','account','orders'].includes(section)) return designLegacy(section);
-    designShow(section === 'orders' ? 'history' : section || 'home');
+    const target = designSectionPage(section);
+    if (target === 'ticket') {
+        if (document.body.hasAttribute('data-support')) return openTickets({});
+        return designShow('support');
+    }
+    if (target === 'service' || target === 'qr' || target === 'config') return picked() ? designShow(target) : designShow('services');
+    if (target) return designShow(target);
+    if (section === 'campaigns') {
+        designUnavailableText = 'تنظیم پیام‌های فروشگاهی هنوز در طراحی جدید فعال نشده است.';
+        return designShow('unavailable');
+    }
+    if (section) {
+        designUnavailableText = 'این بخش هنوز در طراحی جدید پیاده نشده است.';
+        return designShow('unavailable');
+    }
+    designShow('home');
 }
-
 async function quote() {
     const item = offers[plan];
     const [key, requestReference] = remember(item.offer,renewal);
@@ -366,7 +473,7 @@ async function act(button) {
     if (action === 'close') return $('#dialog').close();
     if (await designAuth(action,button)) return;
     if (page === 'denied') return ownerEntry(false);
-    if (!ready) return location.reload();
+    if (!ready) return flash('در حال دریافت اطلاعات فروشگاه…');
     const [key,arg] = action.split(':');
     if (page === 'home' && ['refresh3','toggle3'].includes(key)) d.selected = 0;
     if (page === 'workspace' && workspace3.route === 'owner/manage' && key === 'account') return ownerEntry(false);
@@ -391,7 +498,7 @@ async function act(button) {
             if (previous === 'ticket') return ticketTask(api => api.open({}));
             return;
         }
-        case 'account': case 'install': case 'guide': return designShow(key);
+        case 'account': case 'install': case 'guide': case 'prefs': case 'security': return designShow(key);
         case 'home': await Promise.all([refreshServices(),refreshHistory()]); return designShow(key);
         case 'services': await refreshServices(); return designShow(key);
         case 'history': await refreshHistory(); return designShow(key);
@@ -524,11 +631,13 @@ async function act(button) {
             picked().matrix = matrix;
             return designShow('qr');
         }
-        case 'agency': case 'loyalty': return designLegacy('account');
+        case 'loyalty': designShow('loyalty'); return;
+        case 'agency': if (workspaceAction('agency')) return; designUnavailableText='میز نمایندگی در طراحی جدید هنوز فعال نشده است.'; return designShow('unavailable');
         case 'other3': return modal('مدیریت '+safe(picked().name),list(
-            row('ArrowLeftRight','انتقال مالکیت','','userMove'),row('MapPin','تغییر موقعیت','','relocate'),
+            row('MapPin','تغییر موقعیت','','relocate'),
             row('Undo2','درخواست بازپرداخت','','askRefund'),row('Headphones','پشتیبانی','','support')));
-        case 'userMove': return designLegacy('services');
+        case 'userMove': return flash('انتقال مالکیت در طراحی جدید هنوز فعال نشده است.');
+        case 'meterBill': if (workspaceEnabled('meterBill')) return workspaceAction('meterBill'); designUnavailableText='صورتحساب مصرف در طراحی جدید هنوز فعال نشده است.'; return designShow('unavailable');
         default: return flash('این امکان برای حساب شما فعال نیست.');
     }
     l.size = 8;
@@ -564,8 +673,11 @@ document.addEventListener('submit',event=>{
     if (event.target.matches('[data-ticket-form]')) return ticketTask(api => api.submit(event.target));
     if (event.target.id === 'auth') designAuth('submit',event.target);
 });
+designApplyTheme(designTheme());
+if (!designWeb) designTelegram?.onEvent?.('themeChanged',()=>designApplyTheme(designTelegram.colorScheme));
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{ if (!designTelegram?.colorScheme) designApplyTheme(designTheme()); });
 document.addEventListener('DOMContentLoaded',()=>{
-    document.body.classList.toggle('dark',matchMedia('(prefers-color-scheme: dark)').matches);
+    designApplyTheme(designTheme());
     const oldShop = designWeb && /^#shop\/s-([a-f0-9]{12}(?:[a-f0-9]{4})?)$/.exec(location.hash);
     if (oldShop) return location.replace(new URL('../s/'+oldShop[1],location.href));
     designAuth('boot');

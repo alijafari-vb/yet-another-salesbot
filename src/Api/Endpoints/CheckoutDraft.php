@@ -500,6 +500,25 @@ final class CheckoutDraft
                     if ($_GET['view'] === 'brand' && $fundingRoutes) {
                         $result['workspace'] = array_values(array_unique(array_merge($result['workspace'] ?? [],$fundingRoutes)));
                     }
+                    if ($_GET['view'] === 'brand' && ($_SERVER['HTTP_X_YASB_DESIGN'] ?? '') === '3') {
+                        try {
+                            $flags = StorePolicy::effective($connect(), $sellerId, !empty($channel['manualCardOnly']));
+                        } catch (Throwable) {
+                            $flags = [];
+                        }
+                        foreach (['wallet','deposit','spend','card','online','crypto','web','channel','phone','trial',
+                            'bulk','transfer','extra','reserve','pause','rotate','changes'] as $flagKey) {
+                            $flags[$flagKey] = ($flags[$flagKey] ?? false) === true;
+                        }
+                        if (!empty($channel['manualCardOnly']) || ($channel['customerWallet'] ?? false) !== true) {
+                            $flags['wallet'] = $flags['deposit'] = $flags['spend'] = false;
+                        }
+                        if (!empty($channel['manualCardOnly'])) {
+                            $flags['online'] = $flags['crypto'] = false;
+                        }
+                        $result['flags'] = $flags;
+                        $result['subscriptionNames'] = true;
+                    }
                     CheckoutFunnel::observe($connect, $sellerId, $customerId, $webCustomer === null ? 'miniapp' : 'web',
                         $_GET['view'] === 'offers');
                     Response::ok($result);
@@ -512,7 +531,7 @@ final class CheckoutDraft
                     $linked = self::linkedCustomer($pdo, $name, $channel, $customerId);
                     self::sendExportPage($services
                         ? CheckoutInvoices::services($pdo, $sellerId, $customerId, $after, $linked)
-                        : CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false);
+                        : CheckoutInvoices::exportPage($pdo, $sellerId, $customerId, $after, $linked), false, $channel);
                     return;
                 }
                 if (array_key_exists('invoiceId', $_GET)) {
@@ -647,7 +666,7 @@ final class CheckoutDraft
                         $channel);
                     return;
                 }
-                [$reference, $offerName, $source] = self::quoteRequest($payload);
+                [$reference, $offerName, $source, $subscriptionName] = self::quoteRequest($payload);
                 if (!isset($channel['offers'][$offerName])) {
                     Response::notFound();
                 }
@@ -656,7 +675,7 @@ final class CheckoutDraft
                     $customerId = CheckoutInvoices::find($db, $sellerId, $customerId, $source,
                         self::linkedCustomer($db, $name, $channel, $customerId))['customer_id'] ?? $customerId;
                 }
-                $quote = CheckoutOffers::quote($db, $channel, $customerId, $reference, $offerName, $source, time());
+                $quote = CheckoutOffers::quote($db, $channel, $customerId, $reference, $offerName, $source, time(), $subscriptionName);
                 if ($quote['status'] === 'not_found') {
                     Response::notFound();
                 }
@@ -836,7 +855,7 @@ final class CheckoutDraft
         if ($invoice === null) {
             Response::notFound();
         }
-        $body = self::invoiceSummary($invoice, time());
+        $body = self::invoiceSummary($invoice, time(), $channel);
         if ($walletCustomer !== null && $body['status'] === 'awaiting_payment' && $body['finalPrice'] > 0) {
             $seller = $channel['sellerId'];
             $policy = StorePolicy::effective($db, $seller, false);
@@ -967,7 +986,7 @@ final class CheckoutDraft
             } elseif (!$hasPayment && $awaiting && $net === '0') {
                 $reconciliation = 'unpaid';
             }
-            Response::ok(self::invoiceSummary($sale, time()) + [
+            Response::ok(self::invoiceSummary($sale, time(), $channel) + [
                 'issuedAt' => (int) $sale['issued_at'],
                 'customerId' => $sale['customer_id'],
                 'payment' => !$hasPayment ? null : [
@@ -981,7 +1000,7 @@ final class CheckoutDraft
             ]);
         }
         $after = self::exportCursor('seller-invoices');
-        self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true);
+        self::sendExportPage(CheckoutInvoices::exportSellerPage($connect(), $channel['sellerId'], $after), true, $channel);
     }
 
     private static function sendSellerAnalytics(callable $connect, int $seller, string $export, ?array $scope): void
@@ -1012,7 +1031,7 @@ final class CheckoutDraft
         return $after;
     }
 
-    private static function sendExportPage(?array $page, bool $includeCustomer): void
+    private static function sendExportPage(?array $page, bool $includeCustomer, ?array $channel = null): void
     {
         if ($page === null) {
             Response::notFound();
@@ -1020,7 +1039,7 @@ final class CheckoutDraft
         $now = time();
         $invoices = [];
         foreach ($page['invoices'] as $invoice) {
-            $summary = self::invoiceSummary($invoice, $now) + ['issuedAt' => (int) $invoice['issued_at']];
+            $summary = self::invoiceSummary($invoice, $now, $channel) + ['issuedAt' => (int) $invoice['issued_at']];
             if ($includeCustomer) {
                 $summary['customerId'] = $invoice['customer_id'];
             }
@@ -1029,7 +1048,7 @@ final class CheckoutDraft
         Response::ok(['invoices' => $invoices, 'next' => $page['next']]);
     }
 
-    private static function invoiceSummary(array $invoice, int $now): array
+    private static function invoiceSummary(array $invoice, int $now, ?array $channel = null): array
     {
         $status = $invoice['state'];
         if ($status === 'awaiting_payment' && ($invoice['expired_at'] !== null || (int) $invoice['expires_at'] <= $now)) {
@@ -1038,6 +1057,20 @@ final class CheckoutDraft
         $amount = (int) $invoice['final_price'];
         $summary = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
             'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
+        $manual = !empty($channel['manualCardOnly']);
+        $receiptState = array_key_exists('receipt_state', $invoice) ? $invoice['receipt_state'] : null;
+        if ($manual || $receiptState !== null) {
+            if ($manual) $summary['paymentMethod'] = 'manual_card';
+            if ($receiptState !== null) $summary['receiptState'] = $receiptState;
+            elseif ($manual) $summary['receiptState'] = null;
+            if (!empty($invoice['receipt_review_started_at'])) $summary['receiptReviewStarted'] = true;
+            elseif ($manual) $summary['receiptReviewStarted'] = false;
+            $reason = $invoice['receipt_review_reason'] ?? null;
+            if (is_string($reason) && isset(SellerTransfer::REVIEW_REASONS[$reason])) {
+                $summary['receiptReason'] = SellerTransfer::REVIEW_REASONS[$reason];
+            }
+            if ($manual) $summary['paymentBlocked'] = $status === 'expired' || $receiptState !== null;
+        }
         if (str_starts_with($invoice['operation_key'], CheckoutRenewals::KEY)) {
             $summary['renewalOf'] = substr($invoice['operation_key'], strlen(CheckoutRenewals::KEY));
         }
@@ -1132,11 +1165,15 @@ final class CheckoutDraft
         $offer = $payload['offer'] ?? null;
         $renew = array_key_exists('renewalOf', $payload);
         $source = $payload['renewalOf'] ?? null;
-        if (count($payload) !== ($renew ? 3 : 2) || !is_string($reference) || $reference === ''
+        $label = $payload['subscriptionName'] ?? null;
+        $nameCount = $label !== null ? 1 : 0;
+        if (count($payload) !== ($renew ? 3 : 2) + $nameCount || !is_string($reference) || $reference === ''
             || strlen($reference) > 128 || !is_string($offer) || $offer === ''
-            || ($renew && (!is_string($source) || !preg_match('/\A[0-9a-f]{32}\z/', $source)))) {
+            || ($renew && (!is_string($source) || !preg_match('/\A[0-9a-f]{32}\z/', $source)))
+            || ($label !== null && ($renew || !is_string($label) || $label === ''
+                || mb_strlen($label) > 38 || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,38}\z/u', $label)))) {
             Response::badRequest('A request reference and offer, with an optional subscription invoice, are required');
         }
-        return [$reference, $offer, $source];
+        return [$reference, $offer, $source, $label !== null ? trim($label) : null];
     }
 }

@@ -77,6 +77,11 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#1b1b1d">
+    <script>
+    (function () { var d = (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+        document.documentElement.dataset.theme = d;
+        var m = document.querySelector('meta[name=theme-color]'); if (m) m.content = d === 'dark' ? '#1b1b1d' : '#f3f6f7'; })();
+    </script>
     <title>فروشگاه اشتراک</title>
     <?php if ($web): ?>
     <link rel="manifest" crossorigin="use-credentials" href="../app/storefront-manifest.php?channel=<?= rawurlencode($channel) ?>">
@@ -94,6 +99,7 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
     $customerView = !$web && ($_GET['view'] ?? '') === 'customer' && CheckoutChannels::directSupport($store ?? []);
     if (!$privateSlug && ($migratedWorkspace || (!isset($_GET['legacy']) && ($customerView
         || getenv('YASB_STOREFRONT_UI', true) !== 'legacy' || ($_GET['ui'] ?? '') === 'design')))): ?>
+    <style>html[data-theme="dark"]{color-scheme:dark;background:#0c171f}html[data-theme="light"]{color-scheme:light;background:#f3f6f7}</style>
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design.css') ?>">
     <link rel="stylesheet" href="<?= $asset('assets/v1.3.5/design-workspace.css') ?>">
     <?php if (!$web): ?>
@@ -109,8 +115,8 @@ $themeIconsVersion = parse_url(StorefrontAssets::url(StorefrontAssets::THEME_ICO
 <body data-channel="<?= htmlspecialchars($channel, ENT_QUOTES) ?>" data-client="<?= $web ? 'web' : 'telegram' ?>"
     data-primary="<?= $channel === (getenv('FAOXIMA_PRIMARY_CHECKOUT_CHANNEL', true) ?: 'primary') ? '1' : '0' ?>"
     <?= $supportEnabled ? 'data-support' : '' ?>
-    data-brand="<?= htmlspecialchars($publicBrand['name'] ?? '', ENT_QUOTES) ?>">
-<div id="app"></div><dialog id="dialog" aria-label="گزینه‌ها و جزئیات"></dialog><div id="toast" role="status" hidden></div>
+    data-brand="<?= htmlspecialchars($publicBrand['name'] ?? '', ENT_QUOTES) ?>"<?= $pointsEnabled ? ' data-points' : '' ?>>
+<div id="app"><div class="narrow"><section class="card stack center" role="status">در حال دریافت اطلاعات فروشگاه…</section></div></div><dialog id="dialog" aria-label="گزینه‌ها و جزئیات"></dialog><div id="toast" role="status" hidden></div>
 </body>
 </html>
 <?php return; endif; ?>

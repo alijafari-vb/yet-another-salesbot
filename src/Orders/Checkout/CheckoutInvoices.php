@@ -17,7 +17,14 @@ final class CheckoutInvoices
     private const INVOICE_COLUMNS = 'LOWER(HEX(i.id)) AS invoice_id, d.customer_id,
         i.issued_at, d.final_price, d.operation_key, d.expires_at, d.expired_at, delivery.state,
         COALESCE((SELECT SUM(r.amount_toman) FROM checkout_seller_refund AS r
-            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman';
+            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id), 0) AS refunded_toman,
+        (SELECT r.state FROM checkout_card_receipt AS r WHERE r.invoice_id = i.id
+            AND r.tenant_id = d.tenant_id LIMIT 1) AS receipt_state,
+        (SELECT r.review_started_at FROM checkout_card_receipt AS r WHERE r.invoice_id = i.id
+            AND r.tenant_id = d.tenant_id LIMIT 1) AS receipt_review_started_at,
+        (SELECT h.reason FROM checkout_card_receipt AS r JOIN checkout_receipt_review AS h
+            ON h.receipt_id = r.receipt_id AND h.tenant_id = r.tenant_id
+            WHERE r.invoice_id = i.id AND r.tenant_id = d.tenant_id LIMIT 1) AS receipt_review_reason';
     private const INVOICE_JOINS = ' FROM checkout_seller_invoice AS i
         JOIN checkout_draft AS d ON d.id = i.draft_id
         JOIN checkout_seller_delivery AS delivery ON delivery.invoice_id = i.id';

@@ -371,7 +371,7 @@ function ownerEntry(manage) {
 function workspaceAction(key) {
     const management = {'@admin':'admin/dash',manage:'owner/manage',rules:'admin/rules',localPolicy:'owner/localPolicy',creditHub:'owner/creditHub'}[key];
     if (typeof management==='string' && Array.isArray(designBrand.workspace) && designBrand.workspace.includes(management)) {
-        if (role === 'shop' && key === 'manage' && page === 'account') {
+        if (key === 'manage' && page === 'account' && ['shop','dealer','web'].includes(role)) {
             ownerEntry(true);
             return true;
         }
@@ -398,7 +398,8 @@ function mountWorkspace() {
     const workspace = workspace3;
     const actor = workspace.route.split('/')[0];
     const root=$('#workspace3');
-    const ownerHeader = role === 'shop' && actor === 'owner' && designBrand.workspace.includes('owner/manage') ? $('.top') : null;
+    const ownerHeader = actor === 'owner' && Array.isArray(designBrand.workspace)
+        && designBrand.workspace.includes('owner/manage') ? $('.top') : null;
     if (ownerHeader) {
         ownerHeader.querySelector('.brand').dataset.go='manage';
         ownerHeader.querySelector('.nav').replaceChildren();
@@ -444,7 +445,7 @@ function mountWorkspace() {
                 'owner/settings','owner/orders','owner/ownerView','owner/inbox','owner/products'].includes(workspace.route)
                 && !trail.length) {
                 if (designBrand.workspace.includes('owner/manage')) return ownerEntry(true);
-                return designLegacy('transfer');
+                return designShow('account',false);
             }
             const previous=trail.pop()||'account';
             designShow(previous,false);

@@ -73,4 +73,27 @@ upload = js.split("card('<h2>ارسال رسید")[1].splitlines()[0]
 js += "function correction3(){return stack(note('دوباره واریز نکن. فقط رسید واریز قبلی را بفرست.','gold'),card('<h2>ارسال رسید" + upload.strip() + "}\n"
 js = js.replace("+link('استفاده از رسید نمونه','samplePhoto','ReceiptText')",'')
 js = js.replace("flag('deposit')&&flag('wallet')?b('شارژ'", "flag('deposit')?b('شارژ'")
+# V1.06: remove sample identity/session data and dead session revocation from generated storefront UI.
+security_old = "case 'security':return split(list(row('KeyRound','تغییر رمز','','change'),row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),card('<h2>نشست‌های فعال</h2>'+line('Chrome · ویندوز','این دستگاه')+row('Smartphone','موبایل','دیروز · ۲۱:۱۴','revoke',pill('خروج','red'))));"
+security_new = "case 'security':return split(list(row('KeyRound','تغییر رمز','','change'),row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),card('<h2>نشست‌های فعال</h2>'+line('این دستگاه','نشست فعلی')));"
+assert security_old in js, 'security snippet missing'
+js = js.replace(security_old, security_new, 1)
+account_old = "<span class=avatar>آ</span><div><h2>آروین راد</h2>"
+account_new = "<span class=avatar>'+safe(Array.from(designUserName())[0]||'ح')+'</span><div><h2>'+safe(designUserName())+'</h2>"
+assert account_old in js, 'account snippet missing'
+js = js.replace(account_old, account_new, 1)
+# V1.06: keep wallet card hidden when no wallet capability is advertised.
+wallet_old = "function walletSmall(){\n let d=memo3()\n return card("
+wallet_new = "function walletSmall(){\n if (serverFlags() && !flag('wallet') && !flag('deposit')) return ''\n let d=memo3()\n return card("
+assert wallet_old in js, 'wallet snippet missing'
+js = js.replace(wallet_old, wallet_new, 1)
+# V1.06: server capability flags gate payment choices; invoice-specific checks stay separate.
+pay_old = "if(!dep&&flag('wallet')&&flag('spend'))rows.push("
+pay_new = "if(!dep&&flag('wallet')&&flag('spend')&&Number.isSafeInteger(designInvoice?.walletToman))rows.push("
+assert pay_old in js, 'wallet pay snippet missing'
+js = js.replace(pay_old, pay_new, 1)
+online_old = "if(flag('online'))rows.push(row('Globe','کارت‌به‌کارت (تأیید فوری)','تطبیق خودکار واریز','gateway'))"
+online_new = "if(flag('online')&&designInvoice?.paymentMethod!=='manual_card'&&designInvoice?.paymentInstructions)rows.push(row('Globe','کارت‌به‌کارت (تأیید فوری)','تطبیق خودکار واریز','gateway'))"
+assert online_old in js, 'online pay snippet missing'
+js = js.replace(online_old, online_new, 1)
 emit(asset / 'design-views.js', js)

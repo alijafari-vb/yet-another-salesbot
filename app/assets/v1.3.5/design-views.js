@@ -57,7 +57,7 @@ switch(page){
 case 'login':case 'signup':case 'change':case 'newpass':return authForm();
 case 'offer':case 'welcome':return stack('<h1>خوش آمدی، <bdi>'+esc(user)+'</bdi></h1>',page==='offer'?telegram():'',split(card('<h2>اولین اشتراک تو</h2><p class=muted>از ۲۰ گیگابایت برای ۳۰ روز</p>'+b('انتخاب پلن','buy','ShoppingBag')),quick()));
 case 'connect':case 'reset':case 'tglogin':return center('Send',({connect:'اتصال حساب فراز',reset:'تغییر رمز '+store(),tglogin:'ورود به '+store()})[page],'درخواست را در ربات تأیید کن. فقط برای همین دستگاه · ۲ دقیقه',b('تأیید در بات آزمایشی',page==='connect'?'linked':page==='reset'?'newpass':'tgcheck','Send','sky')+link('لغو','back'),'sky');
-case 'security':return split(list(row('KeyRound','تغییر رمز','','change'),row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),card('<h2>نشست‌های فعال</h2>'+line('Chrome · ویندوز','این دستگاه')+row('Smartphone','موبایل','دیروز · ۲۱:۱۴','revoke',pill('خروج','red'))));
+case 'security':return split(list(row('KeyRound','تغییر رمز','','change'),row('Send','تلگرام',linked?'متصل':'متصل نیست',linked?'unlink':'connect',pill(linked?'قطع اتصال':'اتصال',linked?'red':'sky')),row('Fingerprint','کلید عبور','ورود با دستگاه','passkeys')),card('<h2>نشست‌های فعال</h2>'+line('این دستگاه','نشست فعلی')));
 case 'install':return center('MonitorSmartphone','نصب '+store(),'از منوی مرورگر «افزودن به صفحهٔ اصلی» را بزن.',b('بازگشت به حساب','account'));case 'guide':return card(tabs(['اندروید','iOS','ویندوز'],f)+'<h2>'+['اندروید','آیفون و آیپد','ویندوز'][f]+'</h2>'+line('۱','لینک اشتراک را کپی کن.')+line('۲','در برنامه، افزودن از حافظه را بزن.')+line('۳','پروفایل را انتخاب و وصل کن.')+b('کپی لینک','copy','Copy')+link('مشکل اتصال',main?'ticket':'support'));
 case 'public':return stack('<h1>انتخاب اشتراک</h1>', '<div class=tiles>'+showPlans().map(i=>{let [g,d,p]=plans()[i];return card('<h2>'+fa(g)+' گیگابایت</h2><small>'+fa(d)+' روزه</small><b>'+money(p)+'</b>'+b('انتخاب','guest:'+i,'','alt'))}).join('')+'</div>',link('ورود به حساب','login'));
 case 'unlinked':return center('Unlink','حساب متصلی پیدا نشد','برای اتصال تلگرام، ابتدا وارد حساب شو.',b('ورود با رمز','login')+link('ساخت حساب','signup'));
@@ -181,6 +181,7 @@ function drawSubs(){
 }
 function filterDialog(){let l=fl();modal('فیلتر و ترتیب',grp(opt('وضعیت','status3',states3.map(x=>[x,x]),l.state),opt('ترتیب','sort3',sorts3.map(x=>[x,x]),l.by))+grp(field('حداکثر روز باقی‌مانده','max3',l.max,'text','inputmode=numeric'),field('حداکثر گیگ باقی‌مانده','low3',l.low,'text','inputmode=decimal'))+field('برچسب خصوصی','tag3',l.tag)+grp(b('نمایش نتیجه','apply3','Check'),link('پاک‌کردن','clear3')))}
 function walletSmall(){
+ if (serverFlags() && !flag('wallet') && !flag('deposit')) return ''
  let d=memo3()
  return card(pair('<button class=flex data-go=wallet>'+box('Wallet')+'<span><b>کیف پول</b><small class=live>'+store()+'</small></span></button>',link('گردش','wallet','History'))+pair('<div class=balance3><b class=money>'+designBalance()+'</b> <small>تومان</small></div>',flag('deposit')?b('شارژ','charge','Plus','alt slim'):link('جزئیات','wallet')),'wallet3')
 }
@@ -195,7 +196,7 @@ function subscription(s){
 }
 function account3(){
  let d=memo3()
- return split(stack(card(pair('<div class=flex><span class=avatar>آ</span><div><h2>آروین راد</h2>'+shortId('@'+user)+'</div></div>',pill(store()))+(!linked?link('اتصال به تلگرام','connect','Send'):pill('تلگرام متصل'))),walletSmall(),list(row('ReceiptText','سفارش‌ها و شارژها','','history'),row('Bell','اعلان‌ها و ترجیحات','','prefs'),row('ShieldCheck','امنیت و نشست‌ها','','security'),row('Headphones','پشتیبانی','',seller()?'support':'ticket'))),stack(!seller()?list(row('Store','نمایندگی من','اعتبار، خرید و مدیریت عمده','agency'),row('LayoutDashboard','مدیریت فروشگاه','','@admin:dash'),row('Gift','کد هدیه','','redeem'),row('Users','دعوت دوستان','','referral'),row('Star','باشگاه مشتریان','','loyalty'),row('ArrowLeftRight','انتقال اعتبار','','sendWallet')):'',list(row('BookOpen','راهنمای اتصال','','guide'),row('MonitorSmartphone','نصب فروشگاه','','install'),row('LogOut','خروج','','logout3','','red'))))
+ return split(stack(card(pair('<div class=flex><span class=avatar>'+safe(Array.from(designUserName())[0]||'ح')+'</span><div><h2>'+safe(designUserName())+'</h2>'+shortId('@'+user)+'</div></div>',pill(store()))+(!linked?link('اتصال به تلگرام','connect','Send'):pill('تلگرام متصل'))),walletSmall(),list(row('ReceiptText','سفارش‌ها و شارژها','','history'),row('Bell','اعلان‌ها و ترجیحات','','prefs'),row('ShieldCheck','امنیت و نشست‌ها','','security'),row('Headphones','پشتیبانی','',seller()?'support':'ticket'))),stack(!seller()?list(row('Store','نمایندگی من','اعتبار، خرید و مدیریت عمده','agency'),row('LayoutDashboard','مدیریت فروشگاه','','@admin:dash'),row('Gift','کد هدیه','','redeem'),row('Users','دعوت دوستان','','referral'),row('Star','باشگاه مشتریان','','loyalty'),row('ArrowLeftRight','انتقال اعتبار','','sendWallet')):'',list(row('BookOpen','راهنمای اتصال','','guide'),row('MonitorSmartphone','نصب فروشگاه','','install'),row('LogOut','خروج','','logout3','','red'))))
 }
 const orderLabels={purchase:'خرید اشتراک',renew:'تمدید اشتراک',charge:'شارژ کیف پول',extra:'افزایش حجم',days:'افزایش زمان',batch:'تمدید گروهی',reserve:'رزرو تمدید',agency:'شارژ نمایندگی',admin:'دریافت ادمین',wholesale:'خرید عمده'}
 function makeQuote(k='purchase',total=180000,more={}){
@@ -230,9 +231,9 @@ function summary3(){if($('#summary3'))$('#summary3').innerHTML=line('مجموع'
 function payChoices(q){
  let d=memo3(),m=me(),dep=['charge','agency'].includes(q.k),gap=q.total-m.balance
  let rows=[]
- if(!dep&&flag('wallet')&&flag('spend'))rows.push(gap<=0?row('Wallet','پرداخت از کیف پول','مانده پس از خرید · '+money(-gap),'pay3',pill('کافی')):row('Wallet','کیف پول · '+money(m.balance),flag('deposit')?'شارژ کسری و بازگشت به سفارش':'موجودی کافی نیست',flag('deposit')?'gap3':'wallet',pill(fa(gap)+' کسری','gold')))
+ if(!dep&&flag('wallet')&&flag('spend')&&Number.isSafeInteger(designInvoice?.walletToman))rows.push(gap<=0?row('Wallet','پرداخت از کیف پول','مانده پس از خرید · '+money(-gap),'pay3',pill('کافی')):row('Wallet','کیف پول · '+money(m.balance),flag('deposit')?'شارژ کسری و بازگشت به سفارش':'موجودی کافی نیست',flag('deposit')?'gap3':'wallet',pill(fa(gap)+' کسری','gold')))
  if(flag('card')&&d.bank&&(seller()||accounts[0].card))rows.push(row('CreditCard','کارت‌به‌کارت (تأیید دستی)','واریز و ارسال رسید','card3'))
- if(flag('online'))rows.push(row('Globe','کارت‌به‌کارت (تأیید فوری)','تطبیق خودکار واریز','gateway'))
+ if(flag('online')&&designInvoice?.paymentMethod!=='manual_card'&&designInvoice?.paymentInstructions)rows.push(row('Globe','کارت‌به‌کارت (تأیید فوری)','تطبیق خودکار واریز','gateway'))
  if(flag('crypto'))rows.push(row('Coins','رمزارز','USDT و TRX','crypto'))
  return rows.length?stack(section('روش پرداخت'),list(...rows)):card(note('روش پرداختی برای این درخواست فعال نیست.','gold')+link('پشتیبانی','support'))
 }

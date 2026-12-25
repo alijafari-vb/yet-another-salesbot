@@ -10,7 +10,7 @@ final class CheckoutOffers
 {
     /** Resolve the server-side offer for a customer authenticated by the calling channel. */
     public static function quote(PDO $pdo, array $channel, string $customer, string $reference, string $offerName,
-        ?string $source, int $now): array
+        ?string $source, int $now, ?string $subscriptionName = null): array
     {
         $seller = $channel['sellerId'];
         $offer = $channel['offers'][$offerName] ?? null;
@@ -41,11 +41,15 @@ final class CheckoutOffers
             $wholesale = $offer['wholesalePrice'] ?? null;
         }
         $pointsKey = $source === null ? 'loyaltyPoints' : 'renewalLoyaltyPoints';
+        if ($subscriptionName !== null && $source === null) $terms['subscriptionName'] = $subscriptionName;
         $draft = CheckoutDrafts::open($pdo, $seller, $customer, $reference, $operation, $price, $now, $terms,
             $channel['forappAccount'] ?? null, $wholesale, $offer[$pointsKey] ?? null);
-        if ($draft && isset($terms['sellerOffer'])) {
+        if ($draft) {
             $saved = json_decode($draft['delivery_terms'], true, 6, JSON_THROW_ON_ERROR);
-            if (($saved['sellerOffer'] ?? null) !== $terms['sellerOffer']) return ['status' => 'conflict'];
+            if (isset($terms['sellerOffer']) && ($saved['sellerOffer'] ?? null) !== $terms['sellerOffer']) return ['status' => 'conflict'];
+            if ($subscriptionName !== null && $source === null && ($saved['subscriptionName'] ?? null) !== $subscriptionName) {
+                return ['status' => 'conflict'];
+            }
         }
         return $draft === null ? ['status' => 'conflict'] : ['status' => 'ok', 'draft' => $draft];
     }

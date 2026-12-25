@@ -70,7 +70,7 @@ const { designAuth, designPersonalize } = (() => {
             if (!designWeb) return designShow('expired');
             methods = await session('method');
             if (methods.telegram && methods.pendingTelegram) return wait(methods.pendingTelegram);
-            if (!methods.password && (methods.gateway || methods.email)) return designLegacy('account');
+            if (!methods.password && (methods.gateway || methods.email)) return designShow('authUnavailable');
             return designShow(location.hash.endsWith('/signup') ? 'signup' : 'login');
         }
         signedIn = true;
@@ -198,14 +198,10 @@ const { designAuth, designPersonalize } = (() => {
         if (page === 'account') {
             const profile = $('main span.avatar')?.nextElementSibling;
             if (profile) {
-                profile.querySelector('h2').textContent = name || user || 'حساب من';
-                profile.querySelector('bdi').textContent = user ? '@' + user : '';
-            }
-        } else if (page === 'security') {
-            const sessionRow = $('main [data-go="revoke"]');
-            if (sessionRow) {
-                sessionRow.previousElementSibling.querySelector('span').textContent = brandName;
-                sessionRow.remove();
+                const heading = profile.querySelector('h2');
+                const tag = profile.querySelector('bdi');
+                if (heading) heading.textContent = name || user || 'حساب من';
+                if (tag) tag.textContent = user ? '@' + user : '';
             }
         } else if (page === 'offer' || page === 'welcome') {
             const details = $('main [data-go="buy"]')?.closest('section')?.querySelector('p');
@@ -271,8 +267,7 @@ const { designAuth, designPersonalize } = (() => {
             return designShow('welcome');
         }
         if (action === 'connect') {
-            if (!designWeb) return designLegacy('account');
-            if (designSession.account !== 'local') return designLegacy('account');
+            if (!designWeb || designSession.account !== 'local') return designShow('connectUnavailable');
             return consentDialog(false);
         }
         if (action === 'mergeOK') {
@@ -304,7 +299,7 @@ const { designAuth, designPersonalize } = (() => {
             $('#dialog').close();
             return designShow('security');
         }
-        if (action === 'change' && (!designWeb || designSession.account !== 'local')) return designLegacy('account');
+        if (action === 'change' && (!designWeb || designSession.account !== 'local')) return designShow('changeUnavailable');
         return designShow(action);
     }
 
