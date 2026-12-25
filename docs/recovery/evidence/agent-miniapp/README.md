@@ -89,3 +89,12 @@
 - `agent-miniapp.php` روی هر دو collation، `v1-01.php`، `v1-07.php`، `owner-credit-routes.php`، `owner-report.php`، `c01-pricing.php`: **پاس**.
 - `node --test gateway/staging-recipient-policy.test.mjs`: ۱۱/۱۱ **پاس**؛ `php -l` و `node --check` فایل‌های تغییرکرده: **پاس**.
 - شکست‌های محلی وابسته به محیط ویندوز (DEFINER خالی MariaDB محلی در `admin-activity`/`admin-ux-workflows`، نبود GD در `manual-sales`، `symlink()` ویندوز در `checkout-draft-api`/`read-only-assistant`، timeout شبکهٔ `miniapp-invoices`) در CI لینوکس با سرویس‌های اعلام‌شده پوشش داده می‌شوند و به کد این بسته مربوط نیستند.
+
+## رفع CI قرمز `a0576a9` (همگام‌سازی تولیدکنندهٔ design-views)
+
+علت شکست `miniapp` در step «Exercise standalone web checkout and renewal with the Bot API offline»: `python3 scripts/design-v3.py --check` با خطای `AssertionError: Stale design asset: design-views.js` متوقف شد، چون تغییرات empty-state خانه (`home3`) و تفکیک «پلنی برای فروش فعال نیست»/«خرید متوقف است» (`buy3`) مستقیم در `app/assets/v1.3.5/design-views.js` اعمال شده بود ولی در تولیدکنندهٔ `scripts/design-v3.py` نبود.
+
+اصلاح: همان دو تبدیل به‌صورت replacement همراه assert در `scripts/design-v3.py` اضافه شد و `design-v3.py` بازتولید/بررسی شد:
+- `PYTHONUTF8=1 python scripts/design-v3.py` → خروجی بدون تغییر نسبت به `design-views.js` فعلی (یعنی فایل تولیدشده حالا دقیقاً با تولیدکننده هم‌خوان است).
+- `PYTHONUTF8=1 python scripts/design-v3.py --check` → **EXIT=0**.
+- `node scripts/tests/design-v3.cjs` → «317 rendered screens match…» و «24 full-page PNG pairs are byte-identical…» **پاس**.

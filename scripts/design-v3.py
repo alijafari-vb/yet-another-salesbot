@@ -96,4 +96,40 @@ online_old = "if(flag('online'))rows.push(row('Globe','کارت‌به‌کار�
 online_new = "if(flag('online')&&designInvoice?.paymentMethod!=='manual_card'&&designInvoice?.paymentInstructions)rows.push(row('Globe','کارت‌به‌کارت (تأیید فوری)','تطبیق خودکار واریز','gateway'))"
 assert online_old in js, 'online pay snippet missing'
 js = js.replace(online_old, online_new, 1)
+# Customer empty states: zero-subscription home and no-plan catalog states stay explicit.
+for _old_snippet, _new_snippet, _label in [
+    ('''function home3(){
+ let d=memo3(),s=me().subs.find(x=>!x.moved),others=me().subs.map((x,i)=>[x,i]).filter(([x])=>!x.moved&&x!==s).slice(0,2)
+ let pending=d.receipts.find(x=>x.uid===0&&['wait','deny','check','fresh'].includes(x.state)),latest=d.last||pending
+ return stack(pair('<div><h1>سلام، '+safe(user)+'</h1><small>'+store()+' · '+fa(me().subs.filter(x=>!x.moved&&!x.pause&&!x.stale&&x.days>0&&x.gb>0).length)+' اشتراک فعال</small></div>',b('خرید اشتراک','buy','Plus','slim')),split(stack(s?landscape(s,true):'',section('اشتراک‌های دیگر',link('همه','services','ChevronLeft')),'<div class="homegrid">'+others.map(([x,i])=>tinySub(x,i,true)).join('')+'</div>'),stack(walletSmall(),section('پیگیری',link('سوابق','history','ChevronLeft')),list(...[...new Set([pending,latest])].filter(Boolean).map(r=>reqRow(r))),section('دسترسی سریع'),list(row('BookOpen','راهنمای اتصال','','guide'),row('Headphones','پشتیبانی','',seller()?'support':'ticket'),flag('trial')&&!d.trial&&d.localTest?row('Gift','تست رایگان','۲۴ ساعت','trial'):'',!seller()?row('Store','نمایندگی من','خرید و مدیریت عمده','agency'):''))))
+}''', '''function home3(){
+ let d=memo3(),subs=me().subs.filter(x=>!x.moved),s=subs.find(x=>!x.moved),others=subs.map((x,i)=>[x,i]).filter(([x])=>!x.moved&&x!==s).slice(0,2)
+ let pending=d.receipts.find(x=>x.uid===0&&['wait','deny','check','fresh'].includes(x.state)),latest=d.last||pending
+ const empty=!subs.length?'<section class="card stack center"><h2>هنوز اشتراکی ندارید</h2><p class=muted>برای شروع، یک پلن از فروشگاه انتخاب کنید یا اگر قبلاً واریز کرده‌اید رسید را بفرستید.</p>'+b('خرید اشتراک','buy','Plus')+'</section>':''
+ const track=[...new Set([pending,latest])].filter(Boolean)
+ return stack(pair('<div><h1>سلام، '+safe(user)+'</h1><small>'+store()+' · '+fa(subs.filter(x=>!x.pause&&!x.stale&&x.days>0&&x.gb>0).length)+' اشتراک فعال</small></div>',b('خرید اشتراک','buy','Plus','slim')),split(stack(empty||(s?landscape(s,true):''),others.length?section('اشتراک‌های دیگر',link('همه','services','ChevronLeft')):'','<div class="homegrid">'+others.map(([x,i])=>tinySub(x,i,true)).join('')+'</div>'),stack(walletSmall(),section('پیگیری',link('سوابق','history','ChevronLeft')),track.length?list(...track.map(r=>reqRow(r))):note('سفارش یا واریزی در انتظار پیگیری نیست.','sky'),section('دسترسی سریع'),list(row('BookOpen','راهنمای اتصال','','guide'),row('Headphones','پشتیبانی','',seller()?'support':'ticket'),flag('trial')&&!d.trial&&d.localTest?row('Gift','تست رایگان','۲۴ ساعت','trial'):'',!seller()?row('Store','نمایندگی من','خرید و مدیریت عمده','agency'):''))))
+}''', 'home3'),
+    ('''function buy3(){
+ const d=memo3(),renewing=page==='renew',p=showPlans()
+ if(!p.length||d.saleMode===2||d.saleMode===1&&!renewing||seller()&&subWeb()&&!flag('web')||me().block)return center('Pause','فروش تازه متوقف است','سوابق قبلی در دسترس است.',b('سوابق','history'))
+ if(!p.includes(plan))plan=p[0]
+ if(!p.some(i=>f===0||(plans()[i][1]===30)===(f===1)))f=0
+ const vis=p.filter(i=>!f||(plans()[i][1]===30)===(f===1))
+ if(!vis.includes(plan))plan=vis[0]
+ return split(stack(renewing?note((delay3?'رزرو برای ':'تمدید ')+safe(picked().name)+' · '+timeLeft(picked())):'',pair('<h2>انتخاب پلن</h2>',tabs(['همه','۳۰ روزه','سایر'],f,'planGroup')),'<div class="grid pgrid">'+vis.map(i=>{
+ let [g,dd,v]=plans()[i];return '<button class="card plan p3 '+(plan===i?'sel':'')+'" aria-pressed="'+(plan===i)+'" data-go="choosePlan:'+i+'">'+pair('<span class="ic">'+ic(['Wind','Zap','Orbit','Rocket'][i%4])+'</span>','<span class=check>'+(plan===i?ic('Check'):'')+'</span>')+'<h2>'+dataSize(g)+'</h2><small>'+fa(dd)+' روزه</small><div class=cost3>'+money(v)+'</div></button>'}).join('')+'</div>'),card((renewing?line('اشتراک',safe(picked().name))+line('شروع',delay3?'پس از پایان دوره':'بلافاصله'):field('نام اشتراک · اختیاری','label',name3,'text','maxlength=38 placeholder="مثلاً لپ‌تاپ"')+(flag('bulk')?pair('<b>تعداد</b>','<div class=stepper>'+ib('Plus','plus3','افزایش تعداد')+'<input aria-label="تعداد" inputmode=numeric id=qty3 value="'+fa(qty3)+'">'+ib('Minus','minus3','کاهش تعداد')+'</div>'):''))+'<div id=summary3></div>'+b('ادامه','toQuote','ArrowLeft')+(renewing?'':link('مشاهدهٔ اشتراک‌ها','services'))))
+}''', '''function buy3(){
+ const d=memo3(),renewing=page==='renew',p=showPlans()
+ if(!p.length)return center('Package','پلنی برای فروش فعال نیست','فروشگاه هنوز پلن قابل خریدی ثبت نکرده است. اگر قبلاً خرید کرده‌اید سوابق در دسترس است.',b('سوابق','history'))
+ if(d.saleMode===2||d.saleMode===1&&!renewing||seller()&&subWeb()&&!flag('web')||me().block)return center('Pause','خرید متوقف است','سوابق قبلی در دسترس است؛ فروش تازه در حال حاضر فعال نیست.',b('سوابق','history'))
+ if(!p.includes(plan))plan=p[0]
+ if(!p.some(i=>f===0||(plans()[i][1]===30)===(f===1)))f=0
+ const vis=p.filter(i=>!f||(plans()[i][1]===30)===(f===1))
+ if(!vis.includes(plan))plan=vis[0]
+ return split(stack(renewing?note((delay3?'رزرو برای ':'تمدید ')+safe(picked().name)+' · '+timeLeft(picked())):'',pair('<h2>انتخاب پلن</h2>',tabs(['همه','۳۰ روزه','سایر'],f,'planGroup')),'<div class="grid pgrid">'+vis.map(i=>{
+ let [g,dd,v]=plans()[i];return '<button class="card plan p3 '+(plan===i?'sel':'')+'" aria-pressed="'+(plan===i)+'" data-go="choosePlan:'+i+'">'+pair('<span class="ic">'+ic(['Wind','Zap','Orbit','Rocket'][i%4])+'</span>','<span class=check>'+(plan===i?ic('Check'):'')+'</span>')+'<h2>'+dataSize(g)+'</h2><small>'+fa(dd)+' روزه</small><div class=cost3>'+money(v)+'</div></button>'}).join('')+'</div>'),card((renewing?line('اشتراک',safe(picked().name))+line('شروع',delay3?'پس از پایان دوره':'بلافاصله'):field('نام اشتراک · اختیاری','label',name3,'text','maxlength=38 placeholder="مثلاً لپ‌تاپ"')+(flag('bulk')?pair('<b>تعداد</b>','<div class=stepper>'+ib('Plus','plus3','افزایش تعداد')+'<input aria-label="تعداد" inputmode=numeric id=qty3 value="'+fa(qty3)+'">'+ib('Minus','minus3','کاهش تعداد')+'</div>'):''))+'<div id=summary3></div>'+b('ادامه','toQuote','ArrowLeft')+(renewing?'':link('مشاهدهٔ اشتراک‌ها','services'))))
+}''', 'buy3'),
+]:
+    assert _old_snippet in js, f'{_label} snippet missing'
+    js = js.replace(_old_snippet, _new_snippet, 1)
 emit(asset / 'design-views.js', js)
