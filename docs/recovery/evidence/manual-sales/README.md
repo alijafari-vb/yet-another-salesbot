@@ -12,7 +12,17 @@
 - `b4eacd5` — `fix(manual-sales): enforce CSRF guards on manual sales panels`
 - `ab545e5` — `fix(manual-sales): require creditor confirmation and show person credit`
 - `2f4ff8b` — `test(manual-sales): cover ledger races, migration pause and creditor flows`
+- `035bc8e` — `fix(manual-sales): lock deletion targets and transfer owners before reads`
+- `4f4b07e` — `test(manual-sales): cover concurrent deletion and subscription lock races`
 - این سند در commit مستندات روی همین شاخه ثبت شد (SHA نهایی در گزارش تحویل).
+
+## رفع بازبینی مجدد کیان
+
+- **`ManualSales::retireOrders` و مسیر حذف:** اشخاص هدف (سفارش یا همهٔ سفارش‌های اشتراک، شامل قیمت اشتراک وقتی `person_id` سفارش خالی است) خارج از تراکنش و فقط برای خواندن شناسایی می‌شوند؛ داخل تراکنش ابتدا `lockPeople`، سپس کنترل نوشتن و بعد از آن خواندن سفارش‌ها انجام می‌شود. بعد از قفل، ست اشخاص حل‌شده دوباره مقایسه می‌شود و اگر با ست قفل‌شده برابر نباشد عملیات با خطا متوقف و تراکنش rollback می‌شود. `ManualSales::deleteOrder` هم در حالت ledger فعال اشخاص را قبل از کنترل قفل می‌کند و سپس مثل قبل به‌دلیل فعال بودن ledger رد می‌شود؛ ترتیب قفل شخص→کنترل→سفارش رعایت شد.
+- **انتقال اشتراک (`ManualPeople::transferSubscription`):** خواندن اولیه فقط برای انتخاب قفل است؛ داخل تراکنش مالک فعلی با `FOR UPDATE` دوباره خوانده می‌شود و اگر با ست قفل‌شده یکی نبود تراکنش rollback و با مالک تازه دوباره تلاش می‌شود (حداکثر ۵ بار). شناسهٔ idempotent و ثبت meta حفظ شد.
+- **تست‌های هم‌زمانی جدید:** پرداخت هم‌زمان در برابر حذف سفارش بدون تأیید (باید رد شود و تخصیص/مانده حفظ شود)، پرداخت هم‌زمان در برابر حذف اشتراک با سفارش دارای `person_id` خالی (باید با قفل مالک اشتراک رد شود و بستانکار نسازد)، توقف در تغییر ست اشخاص بعد از قفل، و رد شدن حذف مستقیم قدیمی پس از مهاجرت. worker اول با خط `READY` همگام می‌شود و تست روی هر دو collation پایدار است (۶ اجرای پی‌درپی `manual-ledger` روی `utf8mb4_general_ci` هم سبز شد).
+- **وضعیت بازهای توافق‌شده:** MySQL 8 در دسترس نیست و اجرای end-to-end CLI با `config.php` این worktree انجام نشد؛ طبق پیام کیان این دو مورد فعلاً لازم نیستند.
+
 
 ## رفع بازبینی کیان (روی commitهای جدا)
 
