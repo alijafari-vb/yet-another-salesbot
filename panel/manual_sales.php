@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
@@ -67,6 +68,12 @@ $showDelivery = false;
 $term = '';
 $debtOnly = $input($_GET, 'debt') === '1';
 $receiptGeneration = null;
+
+if ($ready && ManualLedger::active($pdo)) {
+    require __DIR__ . '/manual_sales_ledger.php';
+    exit;
+}
+
 
 try {
     if (!$ready) {

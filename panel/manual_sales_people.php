@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Faoxima\Admin\Reporting\ManualLedger;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesAssignments;
 use Faoxima\Admin\Reporting\ManualSalesDossier;
@@ -48,6 +49,10 @@ $notice = $_SESSION['fx_dossier_notice'] ?? null;
 unset($_SESSION['fx_dossier_notice']);
 $error = '';
 try {
+    if (ManualLedger::active($pdo)) {
+        require __DIR__ . '/manual_sales_people_ledger.php';
+        exit;
+    }
     if (!ManualSalesDossier::available($pdo)) {
         http_response_code(503);
         $error = 'پرونده مشتریان برای این نصب آماده نیست. پس از بررسی و آماده‌سازی اتصال سفارش‌ها، دوباره این صفحه را باز کنید.';

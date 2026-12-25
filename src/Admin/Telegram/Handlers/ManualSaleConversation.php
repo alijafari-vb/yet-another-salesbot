@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Faoxima\Admin\Telegram\Handlers;
 
+use Faoxima\Admin\Reporting\ManualLedger;
+use Faoxima\Admin\Reporting\ManualPeople;
 use Faoxima\Admin\Reporting\ManualReceiptControl;
 use Faoxima\Admin\Reporting\ManualSaleProvisioning;
 use Faoxima\Admin\Reporting\ManualSaleReceipts;
+use Faoxima\Admin\Reporting\ManualSaleService;
 use Faoxima\Admin\Reporting\ManualSales;
 use Faoxima\Admin\Reporting\ManualSalesAssignments;
 use Faoxima\Admin\Reporting\ManualSalesDossier;
@@ -54,6 +57,9 @@ final class ManualSaleConversation
         if ($pdo === null || !ManualSales::available($pdo)) {
             self::reply($admin, 'جدول‌های فروش دستی مدیریت باید از طریق نصب‌کننده آماده شوند.');
             return true;
+        }
+        if (ManualLedger::active($pdo)) {
+            return ManualLedgerConversation::run($pdo, $access, $role, $update, $user);
         }
         $draft = ($user['step'] ?? '') === self::STEP ? json_decode((string) ($user['Processing_value'] ?? ''), true) : null;
         $draft = is_array($draft) && (int) ($draft['expires'] ?? 0) >= time() ? $draft : [];
@@ -1279,6 +1285,680 @@ final class ManualSaleConversation
         $keyboard = array_map(static fn (array $row): array => array_map(static fn (array $button): array => [
             'text' => $button[0], 'style' => $button[2] ?? 'primary', '_rxkeep' => true,
             'callback_data' => $button[1] === 'adm_hub_main' ? $button[1] : self::CALLBACK_PREFIX . $button[1],
+        ], $row), $rows);
+        Replies::nm_adminInstantReply($admin, $text, ['inline_keyboard' => $keyboard], 'HTML');
+    }
+}
+
+/** Ledger-based manual sales conversation used after migration. */
+final class ManualLedgerConversation
+{
+    private const STEP = 'admin_manual_sale';
+    private const INPUT_STAGES = [
+        'sale_person_search', 'sale_username', 'sale_volume', 'sale_days', 'sale_price',
+        'renew_search', 'renew_volume', 'renew_days', 'renew_price', 'people_search',
+        'person_new_name', 'pay_amount', 'pay_reason', 'adj_amount', 'adj_reason',
+    ];
+
+    public static function run(PDO $pdo, TelegramAccess $access, string $role, array $update, array $user): bool
+    {
+        $admin = (string) $access->senderId;
+        $callback = (string) ($update['callback_query']['data'] ?? '');
+        if ($callback === 'ms:menu') {
+            $callback = ManualSaleConversation::CALLBACK_PREFIX . 'menu';
+        }
+        $draft = ($user['step'] ?? '') === self::STEP ? json_decode((string) ($user['Processing_value'] ?? ''), true) : null;
+        $draft = is_array($draft) && (int) ($draft['expires'] ?? 0) >= time() ? $draft : [];
+        try {
+            if ($callback !== '') {
+                self::callback($pdo, $admin, $callback, $draft);
+            } elseif (isset($update['message']) && is_string($update['message']['text'] ?? null)) {
+                self::input($pdo, $admin, $update['message']['text'], $draft);
+            } else {
+                self::reply($admin, 'لطفاً مقدار خواسته‌شده را به‌صورت متن بفرستید.', [self::home()]);
+            }
+        } catch (InvalidArgumentException $error) {
+            if (in_array($draft['stage'] ?? '', self::INPUT_STAGES, true)) {
+                self::prompt($pdo, $admin, $draft, self::e($error->getMessage()) . "\n\n");
+            } else {
+                self::reply($admin, self::e($error->getMessage()), [self::home()]);
+            }
+        } catch (Throwable $error) {
+            error_log('[manual ledger telegram] ' . $error::class . ' ' . $error->getCode());
+            self::reply($admin, 'عملیات کامل نشد. دوباره از منوی فروش دستی تلاش کنید.', [self::home()]);
+        }
+        return true;
+    }
+
+    private static function callback(PDO $pdo, string $admin, string $callback, array $draft): void
+    {
+        [, $operation, $key, $arg] = array_pad(explode(':', $callback, 4), 4, '');
+        $page = ctype_digit($arg) ? max(1, min(9999, (int) $arg)) : 1;
+        switch ($operation) {
+            case 'menu':
+                self::store($pdo, $admin);
+                self::reply($admin, "🧾 <b>فروش دستی مدیریت</b>", [
+                    [['🆕 فروش دستی', 'new'], ['🔄 تمدید دستی', 'renew']],
+                    [['👥 مشتریان دستی', 'people:all:1'], ['📊 گزارش', 'report']],
+                    [['↩️ بازگشت به مدیریت', 'adm_hub_main']],
+                ]);
+                return;
+            case 'report':
+                self::store($pdo, $admin);
+                $report = ManualLedger::report($pdo);
+                $text = "📊 <b>گزارش دفتر کل دستی</b>\n\n"
+                    . 'فروش تحویل‌شده: <b>' . self::money($report['sales_delivered']) . "</b> تومان\n"
+                    . 'وصول: <b>' . self::money($report['collections']) . "</b> تومان\n"
+                    . 'بدهی: <b>' . self::money($report['debt']) . '</b> تومان' . ($report['creditor'] ? ' (بستانکار)' : '') . "\n\n"
+                    . "این سه عدد لزوماً برابر نیستند چون بدهی اولیه و تعدیل دستی هم وجود دارند.";
+                self::reply($admin, $text, [[['↩️ بازگشت', 'menu']]]);
+                return;
+            case 'new':
+                $panels = ManualSaleProvisioning::panels($pdo);
+                if ($panels === []) {
+                    throw new InvalidArgumentException('موقعیت فعال برای صدور اشتراک در دسترس نیست.');
+                }
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'stage' => 'sale_person_search'];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'renew':
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'stage' => 'renew_search'];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'lookup':
+                if (!in_array($key, ['sale', 'renew', 'people'], true)) {
+                    break;
+                }
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'stage' => match ($key) {'sale' => 'sale_person_search', 'renew' => 'renew_search', default => 'people_search'}];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'people':
+                self::peopleList($pdo, $admin, $draft, $key === 'debt' ? 'debt' : 'all', $page, '');
+                return;
+            case 'person':
+                self::showPerson($pdo, $admin, $key, $draft, $page);
+                return;
+            case 'personnew':
+                $draft = ['id' => bin2hex(random_bytes(8)), 'stage' => 'person_new_name',
+                    'create_token' => bin2hex(random_bytes(16)), 'source' => $key === 'people' ? 'people' : 'sale',
+                    'command_key' => $draft['command_key'] ?? bin2hex(random_bytes(16))];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'pnewok':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'person_new_name' || empty($draft['pending_name'])) {
+                    throw new InvalidArgumentException('این دکمه قدیمی است. دوباره شخص جدید بسازید.');
+                }
+                self::createPersonAndRoute($pdo, $admin, $draft);
+                return;
+            case 'spick':
+                if (($draft['id'] ?? '') !== $key || !in_array($draft['stage'] ?? '', ['sale_person_matches', 'sale_person_search'], true)) {
+                    throw new InvalidArgumentException('این دکمه قدیمی است. مشتری را دوباره جست‌وجو کنید.');
+                }
+                $person = ManualPeople::person($pdo, $arg);
+                if ($person === null) {
+                    throw new InvalidArgumentException('پروندهٔ مشتری پیدا نشد.');
+                }
+                $draft['person'] = $person['id'];
+                $draft['person_name'] = $person['display_name'];
+                $panels = ManualSaleProvisioning::panels($pdo);
+                if ($panels === []) {
+                    throw new InvalidArgumentException('موقعیت فعال برای صدور اشتراک در دسترس نیست.');
+                }
+                if (count($panels) === 1) {
+                    $draft['panel'] = $panels[0]['code_panel'];
+                    $draft['panel_name'] = $panels[0]['name_panel'];
+                    $draft['stage'] = 'sale_username';
+                } else {
+                    $draft['stage'] = 'sale_panel';
+                }
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'spanel':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'sale_panel') {
+                    throw new InvalidArgumentException('این دکمه قدیمی است. موقعیت را دوباره انتخاب کنید.');
+                }
+                $selected = null;
+                foreach (ManualSaleProvisioning::panels($pdo) as $panel) {
+                    if ($panel['code_panel'] === $arg) {
+                        $selected = $panel;
+                        break;
+                    }
+                }
+                if ($selected === null) {
+                    throw new InvalidArgumentException('موقعیت انتخاب‌شده در دسترس نیست.');
+                }
+                $draft['panel'] = $selected['code_panel'];
+                $draft['panel_name'] = $selected['name_panel'];
+                $draft['stage'] = 'sale_username';
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'rsel':
+                $subscription = ManualSales::validId($key) ? ManualSales::subscription($pdo, $key) : null;
+                if ($subscription === null) {
+                    throw new InvalidArgumentException('اشتراک پیدا نشد.');
+                }
+                $owner = ManualPeople::ownerForSubscription($pdo, $subscription['id'], $admin);
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'stage' => 'renew_volume', 'subscription' => $subscription['id'],
+                    'username' => $subscription['username'], 'panel_name' => $subscription['panel_name'], 'person' => $owner];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'rpick':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'renew_matches'
+                    || !isset($draft['matches'][$arg])) {
+                    throw new InvalidArgumentException('این دکمه قدیمی است. اشتراک را دوباره جست‌وجو کنید.');
+                }
+                $selected = $draft['matches'][$arg];
+                $draft['subscription'] = $selected['id'];
+                $draft['username'] = $selected['username'];
+                $draft['panel_name'] = $selected['panel_name'];
+                $draft['person'] = $selected['person_id'] ?? ManualPeople::ownerForSubscription($pdo, (string) $selected['id'], $admin);
+                $draft['stage'] = 'renew_volume';
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'sfinish':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'sale_review') {
+                    self::reply($admin, 'این درخواست قبلاً ثبت شده است؛ سفارش تکراری ساخته نشد.', [self::home()]);
+                    return;
+                }
+                $order = ManualSaleService::sale($pdo, self::provider(), $admin, [
+                    'person_id' => $draft['person'], 'panel' => $draft['panel'], 'username' => $draft['username'],
+                    'volume' => $draft['volume'], 'days' => $draft['days'], 'price' => $draft['price'],
+                    'command_key' => $draft['command_key'],
+                ]);
+                self::store($pdo, $admin);
+                $debt = ManualLedger::balance($pdo, (string) $draft['person']);
+                $text = ($order['state'] === 'delivered' ? '✅ سفارش ثبت و تحویل شد.' : '⏳ سفارش ثبت شد و منتظر تأیید تحویل است.')
+                    . "\n\n👤 " . self::e((string) $draft['person_name']) . "\n📦 <code>" . self::e((string) $draft['username']) . "</code>"
+                    . "\n💰 " . self::money((int) $draft['price']) . " تومان"
+                    . "\n💳 بدهی فعلی: " . self::money($debt) . ' تومان' . ($debt < 0 ? ' (بستانکار)' : '');
+                self::reply($admin, $text, [
+                    [['👥 پروندهٔ مشتری', 'person:' . $draft['person'] . ':1']],
+                    [['🆕 فروش دستی دیگر', 'new'], ['🔄 تمدید دستی', 'renew']],
+                    self::home(),
+                ]);
+                return;
+            case 'rfinish':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'renew_review') {
+                    self::reply($admin, 'این درخواست قبلاً ثبت شده است؛ تمدید تکراری ساخته نشد.', [self::home()]);
+                    return;
+                }
+                $order = ManualSaleService::renew($pdo, self::provider(), $admin, [
+                    'subscription_id' => $draft['subscription'], 'volume' => $draft['volume'],
+                    'days' => $draft['days'], 'price' => $draft['price'], 'command_key' => $draft['command_key'],
+                ]);
+                self::store($pdo, $admin);
+                $debt = ManualLedger::balance($pdo, (string) $draft['person']);
+                $text = ($order['state'] === 'delivered' ? '✅ تمدید ثبت و تحویل شد.' : '⏳ تمدید ثبت شد و منتظر تأیید تحویل است.')
+                    . "\n\n📦 <code>" . self::e((string) $draft['username']) . '</code>'
+                    . "\n💰 " . self::money((int) $draft['price']) . " تومان"
+                    . "\n💳 بدهی فعلی: " . self::money($debt) . ' تومان' . ($debt < 0 ? ' (بستانکار)' : '');
+                self::reply($admin, $text, [
+                    [['👥 پروندهٔ مشتری', 'person:' . $draft['person'] . ':1']],
+                    [['🔄 تمدید دستی دیگر', 'renew'], ['🆕 فروش دستی', 'new']],
+                    self::home(),
+                ]);
+                return;
+            case 'pay':
+                if (ManualPeople::find($pdo, $key) === null) {
+                    throw new InvalidArgumentException('پرونده پیدا نشد.');
+                }
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'flow' => 'pay', 'stage' => 'pay_amount', 'person' => $key];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'payorder':
+                if (($draft['id'] ?? '') !== $arg || ($draft['stage'] ?? '') !== 'pay_order' || ($draft['flow'] ?? '') !== 'pay') {
+                    throw new InvalidArgumentException('این دکمه قدیمی است. پرداخت را دوباره شروع کنید.');
+                }
+                if ($key === 'none') {
+                    $draft['order_id'] = null;
+                } else {
+                    $order = ManualSales::validId($key) ? ManualSales::find($pdo, $key) : null;
+                    if ($order === null || $order['state'] !== 'delivered' || $order['person_id'] !== $draft['person']) {
+                        throw new InvalidArgumentException('سفارش انتخاب‌شده برای این پرونده معتبر نیست.');
+                    }
+                    $draft['order_id'] = $key;
+                }
+                $draft['stage'] = 'pay_reason';
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'payok':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'pay_confirm') {
+                    self::reply($admin, 'این درخواست قبلاً ثبت شده است؛ پرداخت تکراری ثبت نشد.', [self::home()]);
+                    return;
+                }
+                $result = ManualSaleService::recordPayment($pdo, $admin, (string) $draft['person'], (int) $draft['amount'],
+                    (string) $draft['command_key'], $draft['order_id'] ?? null, (string) ($draft['reason'] ?? ''), 'transfer');
+                self::store($pdo, $admin);
+                $notice = !$result['created'] ? 'این درخواست قبلاً ثبت شده است.'
+                    : '✅ پرداخت ثبت شد.' . ((int) $result['credit'] > 0
+                        ? ' مبلغ ' . self::money((int) $result['credit']) . ' تومان به اعتبار (بستانکار) اضافه شد.' : '');
+                self::showPerson($pdo, $admin, (string) $draft['person'], [], 1, $notice);
+                return;
+            case 'inc':
+            case 'dec':
+                if (ManualPeople::find($pdo, $key) === null) {
+                    throw new InvalidArgumentException('پرونده پیدا نشد.');
+                }
+                $draft = ['id' => bin2hex(random_bytes(8)), 'command_key' => bin2hex(random_bytes(16)),
+                    'flow' => 'adjust', 'stage' => 'adj_amount', 'person' => $key,
+                    'kind' => $operation === 'inc' ? 'manual_increase' : 'manual_decrease'];
+                self::store($pdo, $admin, $draft);
+                self::prompt($pdo, $admin, $draft);
+                return;
+            case 'adjok':
+            case 'adjokc':
+                if (($draft['id'] ?? '') !== $key || ($draft['stage'] ?? '') !== 'adj_confirm') {
+                    self::reply($admin, 'این درخواست قبلاً ثبت شده است؛ تعدیل تکراری ثبت نشد.', [self::home()]);
+                    return;
+                }
+                $allowCreditor = $operation === 'adjokc' || !empty($draft['allow_creditor']);
+                $result = ManualSaleService::adjust($pdo, $admin, (string) $draft['person'], (string) $draft['kind'],
+                    (int) $draft['amount'], (string) $draft['reason'], (string) $draft['command_key'], $allowCreditor);
+                self::store($pdo, $admin);
+                $notice = !$result['created'] ? 'این درخواست قبلاً ثبت شده است.'
+                    : '✅ تعدیل دستی ثبت شد.' . (!empty($result['creditor']) ? ' حساب شخص اکنون بستانکار است.' : '');
+                self::showPerson($pdo, $admin, (string) $draft['person'], [], 1, $notice);
+                return;
+            case 'cancel':
+                self::store($pdo, $admin);
+                self::reply($admin, 'عملیات لغو شد.', [self::home()]);
+                return;
+            case 'stepback':
+                if (($draft['id'] ?? '') !== $key) {
+                    throw new InvalidArgumentException('این دکمه قدیمی است.');
+                }
+                self::stepBack($pdo, $admin, $draft);
+                return;
+        }
+        throw new InvalidArgumentException('این دکمه قدیمی است. صفحه را دوباره از منوی فروش دستی باز کنید.');
+    }
+
+    private static function input(PDO $pdo, string $admin, string $text, array $draft): void
+    {
+        $stage = $draft['stage'] ?? '';
+        if ($stage === 'sale_person_search') {
+            $term = trim($text);
+            if ($term === '' || mb_strlen($term) > 120) {
+                throw new InvalidArgumentException('نام یا شناسهٔ مشتری را تا ۱۲۰ نویسه بفرستید.');
+            }
+            $directory = ManualPeople::directory($pdo, $term, 'all', 'debt', 1, 8);
+            $draft['term'] = $term;
+            $draft['stage'] = 'sale_person_matches';
+            self::store($pdo, $admin, $draft);
+            $rows = [];
+            foreach ($directory['items'] as $person) {
+                $label = '👤 ' . mb_substr((string) $person['display_name'], 0, 24) . ' · '
+                    . self::money((int) $person['debt']) . ' تومان' . ((int) $person['debt'] < 0 ? ' (بستانکار)' : '');
+                $rows[] = [[mb_substr($label, 0, 72), 'spick:' . $draft['id'] . ':' . $person['id']]];
+            }
+            $text = $rows === [] ? 'مشتری‌ای با این عبارت پیدا نشد.' : 'مشتری مورد نظر را انتخاب کنید یا شخص جدید بسازید.';
+            $rows[] = [['➕ افزودن شخص جدید', 'personnew:sale']];
+            $rows[] = [['↩️ بازگشت', 'stepback:' . $draft['id']], ['❌ لغو', 'cancel']];
+            self::reply($admin, $text, $rows);
+            return;
+        }
+        if ($stage === 'renew_search') {
+            $term = trim($text);
+            if ($term === '' || mb_strlen($term) > 120) {
+                throw new InvalidArgumentException('نام اشتراک یا نام شخص را تا ۱۲۰ نویسه بفرستید.');
+            }
+            $result = ManualSaleService::searchSubscriptions($pdo, $term, 1, 8);
+            $draft['term'] = $term;
+            $draft['matches'] = array_map(static fn (array $row): array => [
+                'id' => $row['id'], 'username' => $row['username'], 'panel_name' => $row['panel_name'],
+                'person_id' => $row['person_id'],
+            ], $result['items']);
+            $draft['stage'] = 'renew_matches';
+            self::store($pdo, $admin, $draft);
+            $rows = [];
+            foreach ($draft['matches'] as $index => $match) {
+                $rows[] = [[mb_substr('📦 ' . $match['username'] . ' · ' . $match['panel_name'], 0, 72), 'rpick:' . $draft['id'] . ':' . $index]];
+            }
+            $rows[] = [['↩️ بازگشت', 'stepback:' . $draft['id']], ['❌ لغو', 'cancel']];
+            self::reply($admin, $rows === [] ? 'اشتراکی با این عبارت پیدا نشد.' : 'اشتراک مورد نظر را انتخاب کنید.', $rows);
+            return;
+        }
+        if ($stage === 'people_search') {
+            $term = trim($text);
+            if ($term === '' || mb_strlen($term) > 120) {
+                throw new InvalidArgumentException('نام یا شناسهٔ مشتری را تا ۱۲۰ نویسه بفرستید.');
+            }
+            self::peopleList($pdo, $admin, $draft, (string) ($draft['filter'] ?? 'all'), 1, $term);
+            return;
+        }
+        if ($stage === 'person_new_name') {
+            $name = ManualPeople::validateName($text);
+            $similar = ManualPeople::similar($pdo, $name);
+            $draft['pending_name'] = $name;
+            if ($similar !== []) {
+                self::store($pdo, $admin, $draft);
+                $lines = 'نام مشابه وجود دارد. پرونده‌ها ادغام نمی‌شوند:';
+                foreach ($similar as $person) {
+                    $lines .= "\n• " . self::e((string) $person['display_name']) . ' <code>' . self::e((string) $person['id']) . '</code>';
+                }
+                self::reply($admin, $lines, [
+                    [['➕ ساخت پروندهٔ مستقل جدید', 'pnewok:' . $draft['id']]],
+                    [['↩️ بازگشت', 'stepback:' . $draft['id']], ['❌ لغو', 'cancel']],
+                ]);
+                return;
+            }
+            self::createPersonAndRoute($pdo, $admin, $draft);
+            return;
+        }
+        if ($stage === 'sale_username') {
+            $username = ManualSales::username($text);
+            if ($username === null) {
+                throw new InvalidArgumentException('نام اشتراک باید ۳ تا ۳۲ نویسهٔ انگلیسی باشد.');
+            }
+            $existing = ManualSaleService::existingSubscription($pdo, (string) ($draft['panel'] ?? ''), $username);
+            if ($existing !== null) {
+                self::store($pdo, $admin, $draft);
+                self::reply($admin, 'این نام اشتراک قبلاً ثبت شده است.', [
+                    [['🔄 تمدید همین اشتراک', 'rsel:' . $existing['id']]],
+                    [['↩️ بازگشت', 'stepback:' . $draft['id']], ['❌ لغو', 'cancel']],
+                ]);
+                return;
+            }
+            $draft['username'] = $username;
+            $draft['stage'] = 'sale_volume';
+        } elseif ($stage === 'sale_volume' || $stage === 'renew_volume') {
+            $draft['volume'] = ManualSales::number($text, 1, 100000)
+                ?? throw new InvalidArgumentException('حجم را بین ۱ تا ۱۰۰۰۰۰ گیگابایت وارد کنید.');
+            $draft['stage'] = $stage === 'sale_volume' ? 'sale_days' : 'renew_days';
+        } elseif ($stage === 'sale_days' || $stage === 'renew_days') {
+            $draft['days'] = ManualSales::number($text, 1, 3650)
+                ?? throw new InvalidArgumentException('مدت را بین ۱ تا ۳۶۵۰ روز وارد کنید.');
+            $draft['stage'] = $stage === 'sale_days' ? 'sale_price' : 'renew_price';
+        } elseif ($stage === 'sale_price' || $stage === 'renew_price') {
+            $draft['price'] = ManualSales::number($text, 0, ManualSales::MAX_PRICE)
+                ?? throw new InvalidArgumentException('مبلغ را به تومان صحیح وارد کنید.');
+            $draft['stage'] = $stage === 'sale_price' ? 'sale_review' : 'renew_review';
+        } elseif ($stage === 'pay_amount') {
+            $draft['amount'] = ManualSales::number($text, 1, ManualSales::MAX_PRICE)
+                ?? throw new InvalidArgumentException('مبلغ پرداخت را به تومان صحیح وارد کنید.');
+            $draft['stage'] = 'pay_order';
+        } elseif ($stage === 'pay_reason') {
+            $reason = trim($text) === '-' ? '' : ManualLedger::validateReason($text, false);
+            $draft['reason'] = $reason;
+            $draft['stage'] = 'pay_confirm';
+        } elseif ($stage === 'adj_amount') {
+            $draft['amount'] = ManualSales::number($text, 1, ManualSales::MAX_PRICE)
+                ?? throw new InvalidArgumentException('مبلغ تعدیل را به تومان صحیح وارد کنید.');
+            $draft['stage'] = 'adj_reason';
+        } elseif ($stage === 'adj_reason') {
+            $draft['reason'] = ManualLedger::validateReason($text, true);
+            $draft['stage'] = 'adj_confirm';
+        } elseif (in_array($stage, ['sale_review', 'renew_review', 'pay_order', 'pay_confirm', 'adj_confirm', 'sale_panel'], true)) {
+            self::prompt($pdo, $admin, $draft);
+            return;
+        } else {
+            self::store($pdo, $admin);
+            self::reply($admin, 'از دکمه‌های همین بخش استفاده کنید.', [self::home()]);
+            return;
+        }
+        self::store($pdo, $admin, $draft);
+        self::prompt($pdo, $admin, $draft);
+    }
+
+    private static function createPersonAndRoute(PDO $pdo, string $admin, array $draft): void
+    {
+        $name = (string) ($draft['pending_name'] ?? '');
+        $person = ManualPeople::create($pdo, $name, $admin, 'bot:person:' . $draft['create_token']);
+        if (($draft['source'] ?? 'sale') === 'people') {
+            self::store($pdo, $admin);
+            self::reply($admin, "✅ پروندهٔ مشتری ساخته شد.\n" . self::e($person['display_name']),
+                [[['👥 مشاهدهٔ پرونده', 'person:' . $person['id'] . ':1']], [['👥 مشتریان دستی', 'people:all:1']], self::home()]);
+            return;
+        }
+        $draft['person'] = $person['id'];
+        $draft['person_name'] = $person['display_name'];
+        unset($draft['pending_name'], $draft['create_token']);
+        $panels = ManualSaleProvisioning::panels($pdo);
+        if ($panels === []) {
+            throw new InvalidArgumentException('موقعیت فعال برای صدور اشتراک در دسترس نیست.');
+        }
+        if (count($panels) === 1) {
+            $draft['panel'] = $panels[0]['code_panel'];
+            $draft['panel_name'] = $panels[0]['name_panel'];
+            $draft['stage'] = 'sale_username';
+        } else {
+            $draft['stage'] = 'sale_panel';
+        }
+        self::store($pdo, $admin, $draft);
+        self::prompt($pdo, $admin, $draft);
+    }
+
+    private static function stepBack(PDO $pdo, string $admin, array $draft): void
+    {
+        $stage = $draft['stage'] ?? '';
+        $previous = match ($stage) {
+            'sale_person_matches', 'sale_panel', 'sale_username', 'sale_volume' => 'sale_person_search',
+            'renew_matches' => 'renew_search',
+            'sale_days' => 'sale_volume',
+            'sale_price' => 'sale_days',
+            'sale_review' => 'sale_price',
+            'renew_volume' => 'renew_search',
+            'renew_days' => 'renew_volume',
+            'renew_price' => 'renew_days',
+            'renew_review' => 'renew_price',
+            'people_search' => 'people:all:1',
+            'person_new_name' => ($draft['source'] ?? '') === 'people' ? 'people:all:1' : 'new',
+            'pay_amount', 'adj_amount' => 'person:' . ($draft['person'] ?? '') . ':1',
+            'pay_order' => 'pay_amount',
+            'pay_reason' => 'pay_order',
+            'pay_confirm' => 'pay_reason',
+            'adj_reason' => 'adj_amount',
+            'adj_confirm' => 'adj_reason',
+            default => 'menu',
+        };
+        if (in_array($previous, ['new', 'menu'], true) || str_contains($previous, ':')) {
+            self::callback($pdo, $admin, ManualSaleConversation::CALLBACK_PREFIX . $previous, $draft);
+            return;
+        }
+        $draft['stage'] = $previous;
+        if (in_array($previous, ['sale_person_search', 'renew_search'], true)) {
+            $draft['command_key'] = $draft['command_key'] ?? bin2hex(random_bytes(16));
+        }
+        self::store($pdo, $admin, $draft);
+        self::prompt($pdo, $admin, $draft);
+    }
+
+    private static function prompt(PDO $pdo, string $admin, array $draft, string $prefix = ''): void
+    {
+        $id = (string) ($draft['id'] ?? '');
+        $rows = [];
+        $nav = [['↩️ بازگشت', 'stepback:' . $id], ['❌ لغو', 'cancel']];
+        $text = match ($draft['stage'] ?? '') {
+            'sale_person_search' => 'نام یا شناسهٔ مشتری را بفرستید. اعداد فارسی و عربی هم پذیرفته می‌شوند.',
+            'renew_search' => 'نام اشتراک یا نام مشتری را برای تمدید بفرستید.',
+            'people_search' => 'نام یا شناسهٔ مشتری را برای جست‌وجو بفرستید.',
+            'sale_panel' => "موقعیت صدور اشتراک را انتخاب کنید.\nمشتری: " . self::e((string) ($draft['person_name'] ?? '')),
+            'sale_username' => 'نام اشتراک را به انگلیسی (۳ تا ۳۲ نویسه) بفرستید.\nمشتری: ' . self::e((string) ($draft['person_name'] ?? ''))
+                . '\nموقعیت: ' . self::e((string) ($draft['panel_name'] ?? '')),
+            'sale_volume', 'renew_volume' => 'حجم را به گیگابایت بفرستید.',
+            'sale_days', 'renew_days' => 'مدت اعتبار را به روز بفرستید.',
+            'sale_price', 'renew_price' => 'مبلغ نهایی را به تومان بفرستید. برای سفارش رایگان صفر وارد کنید.',
+            'sale_review' => "<b>بازبینی فروش دستی</b>\n\n👤 " . self::e((string) ($draft['person_name'] ?? ''))
+                . "\n📍 " . self::e((string) ($draft['panel_name'] ?? ''))
+                . "\n📦 <code>" . self::e((string) ($draft['username'] ?? '')) . '</code>'
+                . "\n📊 " . (int) ($draft['volume'] ?? 0) . ' گیگابایت · ' . (int) ($draft['days'] ?? 0) . ' روز'
+                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان',
+            'renew_review' => "<b>بازبینی تمدید دستی</b>\n\n📦 <code>" . self::e((string) ($draft['username'] ?? '')) . '</code>'
+                . "\n📊 " . (int) ($draft['volume'] ?? 0) . ' گیگابایت · ' . (int) ($draft['days'] ?? 0) . ' روز'
+                . "\n💰 " . self::money((int) ($draft['price'] ?? 0)) . ' تومان',
+            'person_new_name' => 'نام شخص جدید را بفرستید.',
+            'pay_amount' => 'مبلغ پرداخت را به تومان بفرستید.\nشخص: ' . self::e((string) ($draft['person'] ?? '')),
+            'pay_order' => 'پرداخت به کدام سفارش تعلق دارد؟ بدون ارجاع یعنی تخصیص FIFO به قدیمی‌ترین سفارش باز.',
+            'pay_reason' => 'توضیح یا شمارهٔ پیگیری پرداخت را بفرستید. برای بدون توضیح «-» بفرستید.',
+            'pay_confirm' => "<b>تأیید پرداخت</b>\n\nمبلغ: " . self::money((int) ($draft['amount'] ?? 0)) . " تومان\n"
+                . 'سفارش: ' . (($draft['order_id'] ?? null) !== null ? '<code>' . self::e((string) $draft['order_id']) . '</code>' : 'تخصیص FIFO')
+                . "\nتوضیح: " . self::e((string) (($draft['reason'] ?? '') !== '' ? $draft['reason'] : '—')),
+            'adj_amount' => (($draft['kind'] ?? '') === 'manual_increase' ? 'مبلغ افزایش دستی بدهی' : 'مبلغ کاهش دستی بدهی') . ' را به تومان بفرستید.',
+            'adj_reason' => 'دلیل تعدیل دستی را تا ۲۵۰ نویسه و بدون لینک بفرستید.',
+            'adj_confirm' => self::adjustConfirmText($pdo, $draft),
+            default => 'مقدار خواسته‌شده را بفرستید.',
+        };
+        if (($draft['stage'] ?? '') === 'sale_panel') {
+            foreach (array_slice(ManualSaleProvisioning::panels($pdo), 0, 8) as $panel) {
+                $rows[] = [[mb_substr('📍 ' . $panel['name_panel'], 0, 60), 'spanel:' . $id . ':' . $panel['code_panel']]];
+            }
+        } elseif (($draft['stage'] ?? '') === 'sale_review') {
+            $rows[] = [['✅ تأیید و ایجاد اشتراک', 'sfinish:' . $id, 'success']];
+        } elseif (($draft['stage'] ?? '') === 'renew_review') {
+            $rows[] = [['✅ تأیید و تمدید', 'rfinish:' . $id, 'success']];
+        } elseif (($draft['stage'] ?? '') === 'pay_order') {
+            $rows[] = [['بدون ارجاع (FIFO)', 'payorder:none:' . $id]];
+            foreach (array_slice(ManualPeople::openOrders($pdo, (string) $draft['person']), 0, 8) as $order) {
+                $rows[] = [[mb_substr('📦 ' . $order['username'] . ' · مانده ' . self::money((int) $order['remaining']), 0, 64),
+                    'payorder:' . $order['id'] . ':' . $id]];
+            }
+        } elseif (($draft['stage'] ?? '') === 'pay_confirm') {
+            $rows[] = [['✅ تأیید ثبت پرداخت', 'payok:' . $id, 'success']];
+        } elseif (($draft['stage'] ?? '') === 'adj_confirm') {
+            $balance = ManualLedger::balance($pdo, (string) $draft['person']);
+            $creditor = ($draft['kind'] ?? '') === 'manual_decrease' && $balance - (int) ($draft['amount'] ?? 0) < 0;
+            $rows[] = $creditor
+                ? [['✅ تأیید با برچسب بستانکار', 'adjokc:' . $id, 'success']]
+                : [['✅ تأیید ثبت تعدیل', 'adjok:' . $id, 'success']];
+        }
+        $rows[] = $nav;
+        self::reply($admin, $prefix . $text, $rows);
+    }
+
+    private static function adjustConfirmText(PDO $pdo, array $draft): string
+    {
+        $balance = ManualLedger::balance($pdo, (string) $draft['person']);
+        $amount = (int) ($draft['amount'] ?? 0);
+        $increase = ($draft['kind'] ?? '') === 'manual_increase';
+        $text = ($increase ? '<b>تأیید افزایش دستی بدهی</b>' : '<b>تأیید کاهش دستی بدهی</b>')
+            . "\n\nمبلغ: " . self::money($amount) . " تومان\nدلیل: " . self::e((string) ($draft['reason'] ?? ''))
+            . "\nبدهی فعلی: " . self::money($balance) . ' تومان';
+        if (!$increase && $balance - $amount < 0) {
+            $text .= "\n\n⚠️ این کاهش بیشتر از بدهی است و حساب را بستانکار می‌کند. برای ادامه تأیید صریح لازم است.";
+        }
+        return $text;
+    }
+
+    private static function peopleList(PDO $pdo, string $admin, array $draft, string $filter, int $page, string $term): void
+    {
+        $result = ManualPeople::directory($pdo, $term, $filter === 'debt' ? 'debtors' : 'all', 'name', $page, 8);
+        $draft['stage'] = 'people_search';
+        $draft['term'] = $term;
+        $draft['filter'] = $filter;
+        self::store($pdo, $admin, $draft);
+        $rows = [];
+        foreach ($result['items'] as $person) {
+            $label = '👤 ' . mb_substr((string) $person['display_name'], 0, 24) . ' · '
+                . self::money((int) $person['debt']) . ' تومان' . ((int) $person['debt'] < 0 ? ' (بستانکار)' : '');
+            $rows[] = [[mb_substr($label, 0, 72), 'person:' . $person['id'] . ':' . $result['page']]];
+        }
+        $nav = [];
+        if ($result['page'] > 1) {
+            $nav[] = ['◀️ قبلی', 'people:' . $filter . ':' . ($result['page'] - 1)];
+        }
+        if ($result['more']) {
+            $nav[] = ['▶️ بعدی', 'people:' . $filter . ':' . ($result['page'] + 1)];
+        }
+        if ($nav !== []) {
+            $rows[] = $nav;
+        }
+        $rows[] = [[$filter === 'debt' ? '📋 همهٔ مشتریان' : '💳 فقط بدهکاران', 'people:' . ($filter === 'debt' ? 'all' : 'debt') . ':1']];
+        $rows[] = [['🔎 جست‌وجوی مشتری', 'lookup:people'], ['➕ مشتری جدید', 'personnew:people']];
+        $rows[] = [['↩️ بازگشت', 'menu']];
+        self::reply($admin, "<b>مشتریان دستی</b>\nنام / تعداد اشتراک / بدهی"
+            . ($filter === 'debt' ? "\nفیلتر: فقط بدهکاران" : '')
+            . ($result['items'] === [] ? "\nمشتری‌ای در این صفحه نیست." : ''), $rows);
+    }
+
+    private static function showPerson(PDO $pdo, string $admin, string $personId, array $draft, int $backPage, string $prefix = ''): void
+    {
+        $profile = ManualPeople::person($pdo, $personId);
+        if ($profile === null) {
+            throw new InvalidArgumentException('پروندهٔ مشتری پیدا نشد.');
+        }
+        $transactions = ManualLedger::transactions($pdo, $personId, '', 1, 5);
+        $orders = ManualPeople::orders($pdo, $personId, 1, 3);
+        $subscriptions = ManualPeople::subscriptions($pdo, $personId);
+        $debt = (int) $profile['debt'];
+        $text = "👥 <b>پروندهٔ مشتری</b>\n\nنام: " . self::e((string) $profile['display_name'])
+            . "\nشناسه: <code>" . self::e((string) $profile['id']) . '</code>'
+            . "\nتعداد اشتراک فعلی: " . (int) $profile['subscriptions_count']
+            . "\n💳 " . ($debt < 0 ? 'بستانکار' : 'بدهی') . ': <b>' . self::money($debt) . ' تومان</b>';
+        if ($profile['needs_naming']) {
+            $text .= "\n⚠️ این پرونده نیازمند نام‌گذاری است.";
+        }
+        foreach (array_slice($subscriptions, 0, 3) as $subscription) {
+            $text .= "\n\n📦 <code>" . self::e((string) $subscription['username']) . '</code> · ' . self::e((string) $subscription['panel_name']);
+        }
+        foreach ($orders['items'] as $order) {
+            $text .= "\n🧾 " . self::e((string) $order['username']) . ' · ' . self::money((int) $order['amount'])
+                . ' تومان · ' . self::e((string) $order['status_label']);
+        }
+        foreach ($transactions['items'] as $row) {
+            $text .= "\n• " . self::e(ManualLedger::KINDS[$row['kind']] ?? '') . ' '
+                . self::money((int) $row['amount']) . ' → مانده ' . self::money((int) $row['balance_after'])
+                . (($row['reason'] ?? '') !== '' ? ' · ' . self::e((string) $row['reason']) : '');
+        }
+        $rows = [
+            [['💵 ثبت پرداخت', 'pay:' . $personId], ['➕ افزایش بدهی', 'inc:' . $personId], ['➖ کاهش بدهی', 'dec:' . $personId]],
+            [['↩️ مشتریان دستی', 'people:all:' . max(1, $backPage)], ['🏠 منوی فروش دستی', 'menu']],
+        ];
+        self::reply($admin, $prefix !== '' ? self::e($prefix) . "\n\n" . $text : $text, $rows);
+    }
+
+    private static function store(PDO $pdo, string $admin, ?array $state = null): void
+    {
+        if ($state === null) {
+            $pdo->prepare("UPDATE user SET step='home', Processing_value='0' WHERE id=? AND step=?")->execute([$admin, self::STEP]);
+        } else {
+            $state['expires'] = time() + 1800;
+            $pdo->prepare('UPDATE user SET step=?, Processing_value=? WHERE id=?')
+                ->execute([self::STEP, json_encode($state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), $admin]);
+        }
+        SelectCache::clearSelectCacheRow('user', 'id', $admin);
+    }
+
+    private static function provider(): object
+    {
+        return PanelSetup::rxEnsureManagePanel() ?? throw new InvalidArgumentException('اتصال به سامانهٔ ساخت اشتراک در دسترس نیست.');
+    }
+
+    private static function home(string $text = '🏠 فروش دستی مدیریت'): array
+    {
+        return [[$text, 'menu']];
+    }
+
+    private static function money(int|string $amount): string
+    {
+        return number_format((int) $amount);
+    }
+
+    private static function e(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    private static function reply(string $admin, string $text, array $rows = []): void
+    {
+        $rows = $rows === [] ? [self::home()] : $rows;
+        $keyboard = array_map(static fn (array $row): array => array_map(static fn (array $button): array => [
+            'text' => $button[0], 'style' => $button[2] ?? 'primary', '_rxkeep' => true,
+            'callback_data' => $button[1] === 'adm_hub_main' ? $button[1] : ManualSaleConversation::CALLBACK_PREFIX . $button[1],
         ], $row), $rows);
         Replies::nm_adminInstantReply($admin, $text, ['inline_keyboard' => $keyboard], 'HTML');
     }
