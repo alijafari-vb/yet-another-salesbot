@@ -229,12 +229,14 @@ check($store === 'https://store-fixture.invalid/app/seller.php?channel=seller'
     && $manage === "$store&section=transfer&workspace=owner/manage" && $guide === "$store&section=guide&view=customer"
     && $managedAccountLink === "$store&section=account" && $beforeSetupBalance === $balance(),
     'Setup must preserve balance and use the shared platform origin');
-$ownerCallbacks = array_column($ownerMenu, 'callback_data');
-check(count($ownerMenu) === 1 && count(array_filter($ownerCallbacks, 'is_string')) === 0
+$ownerLabels = array_column($ownerMenu, 'text');
+check(count($ownerMenu) > 1
     && ($ownerLinks['ورود به مدیریت']['url'] ?? '') === "$store&section=transfer&workspace=owner/manage"
-    && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'ownerBot/')
+    && in_array('خرید اشتراک', $ownerLabels, true)
+    && in_array('بازگشت به مدیریت', $ownerLabels, true)
+    && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'owner/agencyFund')
     && !str_contains(json_encode($ownerMenu, JSON_UNESCAPED_UNICODE), 'plans:'),
-    'Seller management menu was not limited to the web app link:' . json_encode($ownerMenu, JSON_UNESCAPED_UNICODE));
+    'Seller management menu did not keep management and customer actions:' . json_encode($ownerMenu, JSON_UNESCAPED_UNICODE));
 echo "Private owner and buyer menus, limited peer, view switch, and forged role selection passed.\n";
 
 $helpSettings = $pdo->query('SELECT keyboardmain, categoryhelp FROM setting LIMIT 1')->fetch(PDO::FETCH_ASSOC);
