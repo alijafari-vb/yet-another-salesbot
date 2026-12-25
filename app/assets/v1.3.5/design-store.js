@@ -171,7 +171,7 @@ function designAccount() {
     if (scopes.includes('owner/manage')) workspaceRows.push(row('Store','مدیریت فروشگاه من','','manage'));
     if (scopes.includes('owner/localPolicy')) workspaceRows.push(row('Settings','اختیارهای فروشگاه','','localPolicy'));
     if (scopes.includes('owner/creditHub')) workspaceRows.push(row('Wallet','اعتبار نمایندگی','','creditHub'));
-    if (workspaceEnabled('agency')) workspaceRows.push(row('Store','نمایندگی من','اعتبار، خرید و مدیریت عمده','agency'));
+    if (!seller()) workspaceRows.push(row('Store','نمایندگی من','اعتبار، خرید و مدیریت عمده','agency'));
     for (const [key, icon, title, sub] of [
         ['meterBill','ChartSpline','صورتحساب مصرف','محاسبه و ریز دوره'],
         ['redeem','Gift','کد هدیه',''],['referral','Users','دعوت دوستان',''],
@@ -632,7 +632,7 @@ async function act(button) {
             return designShow('qr');
         }
         case 'loyalty': designShow('loyalty'); return;
-        case 'agency': if (workspaceAction('agency')) return; designUnavailableText='میز نمایندگی در طراحی جدید هنوز فعال نشده است.'; return designShow('unavailable');
+        case 'agency': return designLegacy('account');
         case 'other3': return modal('مدیریت '+safe(picked().name),list(
             row('MapPin','تغییر موقعیت','','relocate'),
             row('Undo2','درخواست بازپرداخت','','askRefund'),row('Headphones','پشتیبانی','','support')));

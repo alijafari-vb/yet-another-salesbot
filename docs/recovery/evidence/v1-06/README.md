@@ -28,6 +28,8 @@
 - رگرسیون محلی: `php scripts/tests/checkout-drafts.php` روی DB دورریختنی → `EXIT=0` (`checkout drafts: seller and customer scope, idempotency, cron isolation and legacy compatibility passed.`).
 - `git diff --check` تمیز (هشدار CRLF ویندوز برای `design-store.js` فقط از تنظیم محلی Git است).
 
+> نکتهٔ پیروی: برای حفظ جریان موجود ثبت‌نام/راه‌اندازی نمایندگی (agency onboarding) در وب اصلی، دکمهٔ «نمایندگی من» در حساب حفظ شد و این یک جریان onboarding جداگانه است که فعلاً از UI قدیمی استفاده می‌کند؛ بقیهٔ بخش‌های فروشگاه به طراحی جدید می‌مانند.
+
 ## محدودیت‌ها و شاهد باقی‌مانده
 
 - این آزمون‌ها با fixture/مرورگر محلی و DB دورریختنی اجرا شدند؛ staging و تلگرام/پول واقعی در این بسته تغییر نکردند. آزمون‌های مرورگری کامل CI (`storefront-p0.cjs`، `seller-bots.cjs`، `miniapp`) در CI لینوکس اجرا می‌شوند و باید در همین commit سبز باشند.
