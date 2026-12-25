@@ -200,7 +200,9 @@ final class CheckoutChannelStore
             }
             return ['channel' => $channel, 'state' => $state, 'revision' => $revision, 'bot_id' => (int) $bot[1]];
         };
-        return $db->inTransaction() ? $work() : Store::tx($db, $work);
+        $result = $db->inTransaction() ? $work() : Store::tx($db, $work);
+        if (!$db->inTransaction()) \Faoxima\Telegram\Gateway\Routes::syncChannel($db, $channel);
+        return $result;
     }
 
     public static function markState(PDO $db, string $channel, string $state, ?int $expectedRevision = null): bool
@@ -215,7 +217,9 @@ final class CheckoutChannelStore
             $update->execute([$state, time(), $channel]);
             return $update->rowCount() === 1;
         };
-        return $db->inTransaction() ? $work() : Store::tx($db, $work);
+        $result = $db->inTransaction() ? $work() : Store::tx($db, $work);
+        if ($result && !$db->inTransaction()) \Faoxima\Telegram\Gateway\Routes::syncChannel($db, $channel);
+        return $result;
     }
 
     public static function delete(PDO $db, string $channel, ?int $expectedRevision = null): bool
@@ -228,7 +232,9 @@ final class CheckoutChannelStore
             $db->prepare('DELETE FROM checkout_dynamic_channel WHERE channel=?')->execute([$channel]);
             return true;
         };
-        return $db->inTransaction() ? $work() : Store::tx($db, $work);
+        $result = $db->inTransaction() ? $work() : Store::tx($db, $work);
+        if ($result && !$db->inTransaction()) \Faoxima\Telegram\Gateway\Routes::syncChannel($db, $channel);
+        return $result;
     }
 
     public static function database(): ?PDO

@@ -44,6 +44,12 @@ export async function webhookSecretMatches(peer, expected, provided) {
     return crypto.subtle.verify('HMAC', key, tag, bytes.encode('yasb-telegram-webhook\n' + provided));
 }
 
+export async function webhookTagMatches(peer, tag, provided) {
+    if (typeof tag !== 'string' || !hex.test(tag) || !provided || provided.length > 256) return false;
+    const key = await signingKey(peer.key, ['sign', 'verify']);
+    return crypto.subtle.verify('HMAC', key, toBytes(tag), bytes.encode('yasb-telegram-webhook\n' + provided));
+}
+
 export async function readJson(request, limit = 32768) {
     const reader = request.body?.getReader();
     if (!reader) throw new Error('Missing body');

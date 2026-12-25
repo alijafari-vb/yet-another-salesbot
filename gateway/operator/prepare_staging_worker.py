@@ -22,7 +22,35 @@ def https_url(value, *, core=False):
         raise ValueError("Invalid core gateway endpoint")
     return value
 
-def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password, pending_seller=False):
+def validate_routes(routes):
+    if not isinstance(routes, list) or not routes:
+        raise ValueError("Invalid failover routes")
+    names = set()
+    result = []
+    for index, entry in enumerate(routes):
+        if not isinstance(entry, dict) or set(entry) - {"name", "url", "priority", "capabilities"}:
+            raise ValueError("Invalid failover route")
+        name = entry.get("name")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", name) or name in names:
+            raise ValueError("Invalid failover route name")
+        names.add(name)
+        url = https_url(entry.get("url"), core=True)
+        priority = entry.get("priority", (index + 1) * 10)
+        if type(priority) is not int or priority < 1 or priority > 9999:
+            raise ValueError("Invalid failover route priority")
+        route = {"name": name, "url": url, "priority": priority}
+        capabilities = entry.get("capabilities")
+        if capabilities is not None:
+            if not isinstance(capabilities, dict) or any(
+                    key not in {"primaryMiniApp", "sellerSupport", "sellerCards", "sellerPlans", "telegramUpdates"}
+                    or type(value) is not bool for key, value in capabilities.items()):
+                raise ValueError("Invalid failover route capabilities")
+            route["capabilities"] = capabilities
+        result.append(route)
+    return result
+
+def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password, pending_seller=False,
+                 routes=None, dynamic_registry=False):
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", peer):
         raise ValueError("Invalid staging peer")
     if not re.fullmatch(r"[0-9a-f]{64}", key):
@@ -64,6 +92,10 @@ def build_config(peer, key, core_url, channels, tester_ids, *, ingress_password,
     }
     if pending_seller:
         config.update(STAGING_MANAGED_SELLER_PENDING="1", ENABLE_TELEGRAM_UPDATES="1")
+    if routes is not None:
+        config["GATEWAY_ROUTES"] = json.dumps(validate_routes(routes), separators=(",", ":"))
+    if dynamic_registry:
+        config["GATEWAY_DYNAMIC_CHANNELS"] = "1"
     return config
 
 def new_staging_peer():
@@ -116,6 +148,8 @@ def main():
     setup = parser.add_mutually_exclusive_group()
     setup.add_argument("--pending-seller", action="store_true", help="Start the staging Worker with only the manager bot")
     setup.add_argument("--managed-seller", help="Private artifact from checkout-managed-bot.php prepare-staging")
+    parser.add_argument("--routes", help="JSON array of private failover core routes (no credentials)")
+    parser.add_argument("--dynamic-registry", action="store_true", help="Allow signed core route registry for dynamic seller channels")
     args = parser.parse_args()
     if args.new_peer != bool(args.core_peer_output):
         parser.error("--new-peer and --core-peer-output must be used together")
@@ -145,8 +179,10 @@ def main():
                 "storeUrl": getpass.getpass(role + " staging store URL: "),
             }
         ids = json.loads(getpass.getpass("Approved tester IDs (JSON integer array): "))
+        routes = json.loads(args.routes) if args.routes else None
         config = build_config(peer, key, core, channels, ids, ingress_password=ingress_password,
-                              pending_seller=args.pending_seller)
+                              pending_seller=args.pending_seller, routes=routes,
+                              dynamic_registry=args.dynamic_registry)
         if managed is not None and managed[1] not in ids:
             raise ValueError("Managed seller owner must be authorized in the staging Worker")
         if managed is not None:

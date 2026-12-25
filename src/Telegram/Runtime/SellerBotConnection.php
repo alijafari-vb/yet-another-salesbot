@@ -9,6 +9,7 @@ use Faoxima\Core\Http\CurlRequest;
 use Faoxima\Orders\Checkout\CheckoutChannelStore;
 use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Payments\Fulfillment\Store;
+use Faoxima\Telegram\Gateway\Routes;
 use PDO;
 use Throwable;
 
@@ -117,7 +118,7 @@ final class SellerBotConnection
                     if (!is_array($result) || $result['state'] !== 'pending') {
                         throw new DomainException('Seller bot challenge could not be issued.');
                     }
-                    self::ensureWebhook($call, $token, (string) $current['webhookSecret'], (string) $target, (int) $owner);
+                    self::ensureWebhook($call, $db, $token, (string) $current['webhookSecret'], (string) $target, (int) $owner);
                     return ['state' => 'pending', 'mode' => 'token', 'url' => $result['url']];
                 }
                 throw new DomainException('This shop already has a bot. Rotate the token or disconnect first.');
@@ -191,7 +192,7 @@ final class SellerBotConnection
         }
         $username = $me['username'];
         $storeUrl = self::storeUrl($target);
-        $webhookUrl = self::webhookUrl($target);
+        $webhookUrl = self::webhookUrl($target, $db);
         $webhookSecret = bin2hex(random_bytes(32));
         $storedExisting = CheckoutChannelStore::find($db, $target);
         if ($previous === null && $storedExisting !== null) {
@@ -203,7 +204,7 @@ final class SellerBotConnection
             $previous !== null ? (int) $previous['row']['revision'] : null);
         $newRevision = (int) $stored['revision'];
         try {
-            self::configureBot($call, $token, $webhookSecret, $target, (int) $owner, $storeUrl);
+            self::configureBot($call, $db, $token, $webhookSecret, $target, (int) $owner, $storeUrl);
         } catch (Throwable $error) {
             self::rollbackDynamic($db, $target, $previous, $newRevision);
             throw $error;
@@ -286,8 +287,9 @@ final class SellerBotConnection
         $saved = CheckoutChannelStore::save($db, $name, $newConfig, 'pending',
             $stored !== null ? (int) $stored['row']['revision'] : null);
         $newRevision = (int) $saved['revision'];
+        Routes::openChannel($db, $name);
         try {
-            self::configureBot($call, $token, $webhookSecret, $name, (int) $owner, $storeUrl, true);
+            self::configureBot($call, $db, $token, $webhookSecret, $name, (int) $owner, $storeUrl, true);
         } catch (Throwable $error) {
             self::rollbackDynamic($db, $name, $stored, $newRevision);
             throw $error;
@@ -303,7 +305,7 @@ final class SellerBotConnection
         } catch (Throwable $error) {
             self::rollbackDynamic($db, $name, $stored, $newRevision);
             try {
-                self::configureBot($call, $oldToken, (string) $oldConfig['webhookSecret'], $name, (int) $owner, $storeUrl, true);
+                self::configureBot($call, $db, $oldToken, (string) $oldConfig['webhookSecret'], $name, (int) $owner, $storeUrl, true);
             } catch (Throwable) {
             }
             throw $error;
@@ -331,7 +333,7 @@ final class SellerBotConnection
             self::persistState($db, $name, $config, $stored, 'suspended');
         } catch (Throwable $error) {
             try {
-                self::configureBot($call, $config['botToken'], $config['webhookSecret'], $name, (int) $owner, self::storeUrl($name));
+                self::configureBot($call, $db, $config['botToken'], $config['webhookSecret'], $name, (int) $owner, self::storeUrl($name));
             } catch (Throwable) {
             }
             throw $error;
@@ -353,11 +355,14 @@ final class SellerBotConnection
         if (!SellerBotRegistry::restore($db, $name, $config, 'owner:' . $owner)) {
             throw new DomainException('Bot state changed before restore.');
         }
+        Routes::openChannel($db, $name);
         try {
-            self::configureBot($call, $config['botToken'], $config['webhookSecret'], $name, (int) $owner,
+            self::configureBot($call, $db, $config['botToken'], $config['webhookSecret'], $name, (int) $owner,
                 self::storeUrl($name), true);
             self::persistState($db, $name, $config, $stored, 'active');
+            Routes::openChannel($db, $name);
         } catch (Throwable $error) {
+            Routes::closeChannel($db, $name);
             try {
                 SellerBotRegistry::suspend($db, $name, $config, 'owner:' . $owner);
             } catch (Throwable) {
@@ -452,15 +457,15 @@ final class SellerBotConnection
         return ['state' => 'active', 'mode' => 'token', 'url' => $url, 'manage' => $url . '?start=manage'];
     }
 
-    private static function ensureWebhook(callable $call, string $token, string $secret, string $channel, int $owner): void
+    private static function ensureWebhook(callable $call, PDO $db, string $token, string $secret, string $channel, int $owner): void
     {
-        self::configureBot($call, $token, $secret, $channel, $owner, self::storeUrl($channel), true);
+        self::configureBot($call, $db, $token, $secret, $channel, $owner, self::storeUrl($channel), true);
     }
 
-    private static function configureBot(callable $call, string $token, string $secret, string $channel, int $owner,
+    private static function configureBot(callable $call, PDO $db, string $token, string $secret, string $channel, int $owner,
         string $storeUrl, bool $allowSame = false): void
     {
-        $webhookUrl = self::webhookUrl($channel);
+        $webhookUrl = self::webhookUrl($channel, $db);
         $info = $call($token, 'getWebhookInfo', []);
         if (!is_array($info)) throw new DomainException('Telegram webhook state is unavailable.');
         $current = (string) ($info['url'] ?? '');
@@ -516,6 +521,7 @@ final class SellerBotConnection
             } else {
                 CheckoutChannelStore::delete($db, $channel, $newRevision);
             }
+            Routes::syncChannel($db, $channel);
         } catch (Throwable) {
         }
     }
@@ -642,8 +648,15 @@ final class SellerBotConnection
         return $token;
     }
 
-    private static function webhookUrl(string $channel): string
+    private static function webhookUrl(string $channel, ?PDO $db = null): string
     {
+        if ($db !== null) {
+            try {
+                $routed = Routes::webhookUrl($db, $channel);
+                if (is_string($routed) && self::httpsUrl($routed)) return $routed;
+            } catch (Throwable) {
+            }
+        }
         $template = getenv('FAOXIMA_SELLER_BOT_WEBHOOK_URL', true);
         if (is_string($template) && trim($template) !== '') {
             $url = str_replace('{channel}', rawurlencode($channel), trim($template));

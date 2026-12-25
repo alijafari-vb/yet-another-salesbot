@@ -20,10 +20,13 @@ final class Notices
             kind ENUM('welcome','purchase','renewal') NOT NULL,
             state ENUM('pending','sending','sent','review') NOT NULL DEFAULT 'pending',
             grant_token BINARY(16) NULL,
+            attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            next_attempt_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            last_error VARCHAR(64) CHARACTER SET ascii NULL,
             created_at BIGINT UNSIGNED NOT NULL,
             updated_at BIGINT UNSIGNED NOT NULL,
             PRIMARY KEY (channel,notice_id),
-            KEY idx_gateway_notice_pending (channel,state,created_at),
+            KEY idx_gateway_notice_pending (channel,state,next_attempt_at,created_at),
             CONSTRAINT fk_gateway_notice_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
         ) ENGINE=InnoDB";
     }
@@ -64,14 +67,15 @@ final class Notices
         return $q->rowCount() === 1 ? ['claim' => $claim, 'chatId' => $owner, 'kind' => 'receipt'] : null;
     }
 
-    public static function pending(PDO $pdo, string $channel, int $seller): array
+    public static function pending(PDO $pdo, string $channel, int $seller, ?int $now = null): array
     {
+        $now ??= time();
         $stmt = $pdo->prepare("SELECT n.notice_id FROM checkout_gateway_notice AS n
             LEFT JOIN checkout_seller_delivery AS j ON j.invoice_id = n.invoice_id
-            WHERE n.channel = ? AND n.tenant_id = ? AND n.state = 'pending'
+            WHERE n.channel = ? AND n.tenant_id = ? AND n.state = 'pending' AND n.next_attempt_at <= ?
             AND (n.invoice_id IS NULL OR j.state = 'delivered')
             ORDER BY n.created_at, n.notice_id LIMIT 20");
-        $stmt->execute([$channel, $seller]);
+        $stmt->execute([$channel, $seller, $now]);
         return $stmt->fetchAll(PDO::FETCH_COLUMN);
     }
 
@@ -79,12 +83,15 @@ final class Notices
     {
         return Store::tx($pdo, static function (PDO $pdo) use ($channel, $seller, $id): ?array {
             $claim = bin2hex(random_bytes(16));
+            $now = time();
             $write = $pdo->prepare("UPDATE checkout_gateway_notice AS n
-                SET state = 'sending', grant_token = UNHEX(?), updated_at = ?
+                SET state = 'sending', grant_token = UNHEX(?), attempts = attempts + 1,
+                    next_attempt_at = 0, last_error = NULL, updated_at = ?
                 WHERE n.channel = ? AND n.notice_id = ? AND n.tenant_id = ? AND n.state = 'pending'
+                AND n.next_attempt_at <= ?
                 AND (n.invoice_id IS NULL OR EXISTS (SELECT 1 FROM checkout_seller_delivery AS j
                     WHERE j.invoice_id = n.invoice_id AND j.state = 'delivered'))");
-            $write->execute([$claim, time(), $channel, $id, $seller]);
+            $write->execute([$claim, $now, $channel, $id, $seller, $now]);
             if ($write->rowCount() !== 1) {
                 return null;
             }
@@ -107,6 +114,37 @@ final class Notices
             WHERE channel = ? AND notice_id = ? AND tenant_id = ? AND state = 'sending' AND grant_token = UNHEX(?)");
         $stmt->execute([$outcome, time(), $channel, $id, $seller, $grant]);
         return $stmt->rowCount() === 1;
+    }
+
+    /** Leave a still-pending notice for a later retry with bounded exponential backoff. */
+    public static function defer(PDO $pdo, string $channel, int $seller, string $id, string $error = 'route_unavailable', ?int $now = null): bool
+    {
+        $now ??= time();
+        $safe = preg_replace('/[^a-zA-Z0-9_.:-]/', '_', $error) ?: 'route_unavailable';
+        $safe = substr($safe, 0, 64);
+        $read = $pdo->prepare("SELECT attempts FROM checkout_gateway_notice
+            WHERE channel=? AND notice_id=? AND tenant_id=? AND state='pending'");
+        $read->execute([$channel, $id, $seller]);
+        $attempts = $read->fetchColumn();
+        if ($attempts === false) return false;
+        $next = min(8, (int) $attempts + 1);
+        $delay = min(300, 1 << $next);
+        $update = $pdo->prepare("UPDATE checkout_gateway_notice
+            SET attempts=?, next_attempt_at=?, last_error=?, updated_at=?
+            WHERE channel=? AND notice_id=? AND tenant_id=? AND state='pending'");
+        $update->execute([$next, $now + $delay, $safe, $now, $channel, $id, $seller]);
+        return $update->rowCount() === 1;
+    }
+
+    /** Bounded cleanup of completed outbox rows; pending and uncertain rows are retained. */
+    public static function prune(PDO $pdo, ?int $now = null, int $retention = 172800, int $limit = 500): int
+    {
+        $now ??= time();
+        $cutoff = max(0, $now - max(60, $retention));
+        $stmt = $pdo->prepare("DELETE FROM checkout_gateway_notice
+            WHERE state IN ('sent','review') AND updated_at < ? ORDER BY updated_at LIMIT ?");
+        $stmt->execute([$cutoff, max(1, min(2000, $limit))]);
+        return $stmt->rowCount();
     }
 
     private static function enqueue(PDO $pdo, string $channel, string $id, int $seller, int $chat, ?string $invoice, string $kind, int $now): void

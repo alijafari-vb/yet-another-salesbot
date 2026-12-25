@@ -9,6 +9,7 @@ use Faoxima\Orders\Checkout\CheckoutChannels;
 use Faoxima\Telegram\Gateway\AgentNotices;
 use Faoxima\Telegram\Gateway\Notices;
 use Faoxima\Telegram\Gateway\Protocol;
+use Faoxima\Telegram\Gateway\Routes;
 use Faoxima\Telegram\Gateway\TelegramUpdate;
 use JsonException;
 use Throwable;
@@ -28,9 +29,36 @@ final class CheckoutGateway
         try {
             $envelope = json_decode($raw, true, 12, JSON_THROW_ON_ERROR);
             $peers = Protocol::peers($peerConfig);
-            $packet = is_array($envelope) ? Protocol::open($peers, $envelope) : null;
+            $channelAllowed = static function (string $name, string $channel, string $kind) use ($connect): bool {
+                if (($kind === 'channel-registry' || $kind === 'route-status') && $channel === 'registry') return true;
+                try {
+                    return Routes::allowsChannel($connect(), $name, $channel);
+                } catch (Throwable) {
+                    return false;
+                }
+            };
+            $packet = is_array($envelope) ? Protocol::open($peers, $envelope, $channelAllowed) : null;
             if ($packet === null) {
                 Response::unauthorized('Invalid gateway request');
+            }
+            $peerName = (string) $envelope['peer'];
+            $peerConfigValue = $peers[$peerName];
+            $data = $packet['data'];
+            if ($packet['kind'] === 'channel-registry') {
+                $registry = Routes::channelRegistry($connect(), CheckoutChannels::parse($channels), $peerName,
+                    $peerConfigValue, $data);
+                if ($registry['mismatches'] !== []) {
+                    Response::fail(409, 'Gateway capability mismatch', ['code' => 'capability_mismatch',
+                        'mismatches' => $registry['mismatches']]);
+                }
+                Response::ok(['channels' => (object) $registry['channels']]);
+                return null;
+            }
+            if ($packet['kind'] === 'route-status') {
+                $capabilities = [];
+                foreach (Routes::CAPABILITIES as $key) $capabilities[$key] = ($peerConfigValue[$key] ?? false) === true;
+                Response::ok(['routes' => Routes::health($connect(), $peerName), 'peerCapabilities' => $capabilities]);
+                return null;
             }
             $upload = $packet['kind'] === 'seller-receipt';
             if (!$upload && $packet['kind'] !== 'chat-receipt' && strlen($raw) > 270000) Response::fail(413, 'Gateway body is too large');
@@ -39,7 +67,6 @@ final class CheckoutGateway
             if (!isset($registration['botToken'])) {
                 Response::notFound();
             }
-            $data = $packet['data'];
             if (in_array($packet['kind'], ['receipt-check', 'chat-receipt'], true)) {
                 $peer = $peers[$envelope['peer']];
                 $allowed = self::testers('seller');
@@ -63,16 +90,19 @@ final class CheckoutGateway
                 Response::ok([($write ? 'stored' : 'ready') => $accepted]);
             }
             if ($packet['kind'] === 'telegram-update') {
-                if (!in_array($channel, ['primary', 'seller'], true)
-                    || ($peers[$envelope['peer']]['telegramUpdates'] ?? false) !== true
+                $telegramChannel = in_array($channel, ['primary', 'seller'], true)
+                    || (isset($registration['registrationOwner']) && CheckoutChannels::directSupport($registration));
+                if (!$telegramChannel || ($peers[$envelope['peer']]['telegramUpdates'] ?? false) !== true
                     || !isset($registration['webhookSecret'])) {
                     Response::notFound();
                 }
                 $request = self::telegramUpdate($data, $channel, $registration['webhookSecret']);
-                $request['sellerPlans'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                $sellerChannel = $channel === 'seller'
+                    || (isset($registration['registrationOwner']) && CheckoutChannels::directSupport($registration));
+                $request['sellerPlans'] = $sellerChannel && CheckoutChannels::directSupport($registration)
                     && ($peers[$envelope['peer']]['sellerPlans'] ?? false) === true
                     && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
-                $request['sellerCards'] = $channel === 'seller' && CheckoutChannels::directSupport($registration)
+                $request['sellerCards'] = $sellerChannel && CheckoutChannels::directSupport($registration)
                     && ($peers[$envelope['peer']]['sellerCards'] ?? false) === true
                     && in_array((string) $registration['registrationOwner'], self::testers($channel), true);
                 return $request;
@@ -85,7 +115,10 @@ final class CheckoutGateway
             }
             if ($packet['kind'] === 'checkout' || $upload) {
                 $peer = $peers[$envelope['peer']];
-                $testers = $channel === 'seller' && CheckoutChannels::directSupport($registration) ? self::testers($channel) : [];
+                $sellerChannel = $channel === 'seller'
+                    || (isset($registration['registrationOwner']) && CheckoutChannels::directSupport($registration));
+                $testers = $sellerChannel && CheckoutChannels::directSupport($registration)
+                    ? self::testers($channel) : [];
                 $assigned = $testers && in_array((string) $registration['registrationOwner'], $testers, true);
                 $sellerSupport = $assigned && ($peer['sellerSupport'] ?? false) === true;
                 $cardTesters = $assigned && ($peer['sellerCards'] ?? false) === true ? $testers : [];
@@ -159,7 +192,9 @@ final class CheckoutGateway
     private static function testers(string $channel): array
     {
         $testers = json_decode(getenv('FAOXIMA_STAGING_TELEGRAM_TESTERS', true) ?: 'null', true);
-        $allowed = $testers[$channel] ?? null;
+        $allowed = is_array($testers)
+            ? ($testers[$channel] ?? ($channel !== 'primary' ? ($testers['seller'] ?? null) : null))
+            : null;
         if (!is_array($allowed) || !array_is_list($allowed) || $allowed === []
             || array_filter($allowed, static fn ($id) => !is_string($id) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $id)) !== []) {
             return [];

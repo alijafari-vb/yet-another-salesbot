@@ -109,6 +109,7 @@ final class CheckoutInvoices
             ...SellerCampaigns::schema(),
             CheckoutRenewals::schema(),
             Notices::schema(),
+            ...\Faoxima\Telegram\Gateway\Routes::schema(),
             ...StorefrontIdentityLink::schema(),
             ...OwnerCustomers::schema(),
             ...OwnerReport::schema(),

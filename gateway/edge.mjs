@@ -1,4 +1,4 @@
-import { open, readJson, seal, webhookSecretMatches } from './protocol.mjs';
+import { open, readJson, seal, webhookSecretMatches, webhookTagMatches } from './protocol.mjs';
 
 const reply = (status, obj = {}, headers = {}) => Response.json({ status: status === 200, obj }, {
     status, headers: { 'Cache-Control': 'no-store', ...headers },
@@ -142,9 +142,23 @@ function coreResponse(result) {
 }
 
 export function createEdge({ peer, channels, callCore, sendBot, allowTester, enablePrimaryMiniApp = false, enableTelegramUpdates = false, enableSellerSupport = false, enableSellerCards = false, enableSellerPlans = false, chatReceipt }) {
-    const call = async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
+    function makeCaller() {
+        if (callCore && typeof callCore.begin === 'function') {
+            const session = callCore.begin();
+            return async (kind, channel, data) => session.call(
+                await seal(peer, 'core', kind, channel, data), kind);
+        }
+        return async (kind, channel, data) => callCore(await seal(peer, 'core', kind, channel, data), kind);
+    }
 
-    async function notify(envelope) {
+    async function webhookMatches(channelConfig, provided) {
+        if (typeof channelConfig?.webhookTag === 'string') {
+            return webhookTagMatches(peer, channelConfig.webhookTag, provided);
+        }
+        return webhookSecretMatches(peer, channelConfig?.webhookSecret, provided);
+    }
+
+    async function notify(envelope, call) {
         let request;
         try {
             request = await open(peer, 'edge', envelope);
@@ -172,12 +186,18 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
     return async request => {
         const url = new URL(request.url);
         if (enablePrimaryMiniApp && url.pathname === '/api/miniapp.php') {
-            return primaryMiniApp(request, url, call);
+            try {
+                return await primaryMiniApp(request, url, makeCaller());
+            } catch {
+                return reply(503);
+            }
         }
         if (url.pathname === '/notify' && request.method === 'POST' && !url.search) {
             let envelope;
             try { envelope = await readJson(request); } catch { return reply(400); }
-            try { return await notify(envelope); } catch { return reply(503); }
+            let caller;
+            try { caller = makeCaller(); } catch { return reply(503); }
+            try { return await notify(envelope, caller); } catch { return reply(503); }
         }
         const channel = url.searchParams.get('channel');
         if (url.searchParams.getAll('channel').length !== 1 || !Object.hasOwn(channels, channel)) return reply(404);
@@ -186,7 +206,7 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
         try {
             if (url.pathname === '/api/checkout-draft.php') {
                 kind = 'checkout';
-                const stagingSeller = channel === 'seller' && !!allowTester;
+                const stagingSeller = (channel === 'seller' || channels[channel]?.seller === true) && !!allowTester;
                 payload = await checkout(request, url, stagingSeller && enableSellerSupport, stagingSeller && enableSellerCards,
                     stagingSeller && enableSellerPlans);
                 if (payload?.selector.card === 'upload') kind = 'seller-receipt';
@@ -194,14 +214,13 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
                 // The core still authenticates the complete signed Telegram payload.
                 if (allowTester && !allowTester(channel, telegramUserId(payload.proof))) return reply(403);
             } else if (url.pathname === '/webhook' && request.method === 'POST' && [...url.searchParams].length === 1) {
-                if (!await webhookSecretMatches(peer, channels[channel]?.webhookSecret,
-                    request.headers.get('X-Telegram-Bot-Api-Secret-Token'))) return reply(401);
+                if (!await webhookMatches(channels[channel], request.headers.get('X-Telegram-Bot-Api-Secret-Token'))) return reply(401);
                 const update = await readJson(request, 65536);
                 if (enableTelegramUpdates) {
                     if (!Number.isSafeInteger(update.update_id) || update.update_id <= 0) return reply(400);
                     if (chatReceipt && enableSellerCards && channel === 'seller' && update.message?.photo) {
                         try {
-                            return reply(await chatReceipt(update, channels.seller.botToken, allowTester, call, sendBot));
+                            return reply(await chatReceipt(update, channels.seller.botToken, allowTester, makeCaller(), sendBot));
                         } catch {
                             return reply(503);
                         }
@@ -223,7 +242,8 @@ export function createEdge({ peer, channels, callCore, sendBot, allowTester, ena
             return reply(400);
         }
         try {
-            const result = await call(kind, channel, payload);
+            const caller = makeCaller();
+            const result = await caller(kind, channel, payload);
             if (kind === 'telegram-update') {
                 if (result.body) await result.body.cancel();
                 return result.status === 200 ? reply(200, {}, { 'X-YASB-Telegram-Ingress': 'core' }) : reply(503);

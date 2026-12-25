@@ -3921,6 +3921,10 @@ try {
         rxSafeAddColumn($connect, 'checkout_seller_credit', 'prepaid_toman', 'DECIMAL(32,0) UNSIGNED NOT NULL DEFAULT 0 AFTER suspended');
         rxSafeAddColumn($connect, 'checkout_seller_delivery', 'delivered_at', 'BIGINT UNSIGNED NULL AFTER state');
         rxSafeAddColumn($connect, 'checkout_seller_delivery_intent', 'provider_user_id', 'BIGINT UNSIGNED NULL AFTER service_expires_at');
+        rxSafeAddColumn($connect, 'checkout_gateway_notice', 'attempts', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0');
+        rxSafeAddColumn($connect, 'checkout_gateway_notice', 'next_attempt_at', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        rxSafeAddColumn($connect, 'checkout_gateway_notice', 'last_error', 'VARCHAR(64) CHARACTER SET ascii NULL');
+        try { $connect->query('ALTER TABLE checkout_gateway_notice ADD KEY IF NOT EXISTS idx_gateway_notice_due (channel,state,next_attempt_at,created_at)'); } catch (Throwable) {}
     } catch (Throwable $e) {
         error_log('[table.php] seller checkout invoice create: ' . $e->getMessage());
     }

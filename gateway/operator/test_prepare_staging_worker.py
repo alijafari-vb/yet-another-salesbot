@@ -140,6 +140,29 @@ class TestStagingBuilder(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build(channels={"primary": primary})
 
+    def test_failover_routes_and_dynamic_registry_are_optional_and_validated(self):
+        channels = fixture()
+        routes = [
+            {"name": "primary", "url": "https://core.fixture.invalid/api/checkout-gateway.php", "priority": 10},
+            {"name": "backup", "url": "https://backup.fixture.invalid/api/checkout-gateway.php", "priority": 20,
+             "capabilities": {"sellerSupport": True, "telegramUpdates": True}},
+        ]
+        config = self.build(channels)
+        config = build_config("fixture", "c"*64, "https://fixture.invalid/api/checkout-gateway.php", channels, [101, 202],
+                              ingress_password="d"*64, routes=routes, dynamic_registry=True)
+        saved = json.loads(config["GATEWAY_ROUTES"])
+        self.assertEqual([route["name"] for route in saved], ["primary", "backup"])
+        self.assertEqual(saved[1]["capabilities"], {"sellerSupport": True, "telegramUpdates": True})
+        self.assertEqual(config["GATEWAY_DYNAMIC_CHANNELS"], "1")
+        for bad in ([], [{"name": "primary", "url": "https://fixture.invalid/other"}],
+                    [{"name": "a", "url": "https://a.invalid/api/checkout-gateway.php"},
+                     {"name": "a", "url": "https://b.invalid/api/checkout-gateway.php"}],
+                    [{"name": "a", "url": "https://a.invalid/api/checkout-gateway.php?key=secret"}],
+                    [{"name": "a", "url": "https://a.invalid/api/checkout-gateway.php",
+                      "capabilities": {"sellerSupport": "yes"}}]):
+            with self.assertRaises(ValueError):
+                build_config("fixture", "c"*64, "https://fixture.invalid/api/checkout-gateway.php", channels, [101, 202],
+                             ingress_password="d"*64, routes=bad)
     def test_reject_wrong_endpoint(self):
         with self.assertRaises(ValueError):
             self.build(url="https://fixture.invalid/other")

@@ -28,7 +28,7 @@ final class Protocol
         return $peers;
     }
 
-    public static function open(array $peers, array $envelope): ?array
+    public static function open(array $peers, array $envelope, ?callable $channelAllowed = null): ?array
     {
         $name = $envelope['peer'] ?? null;
         $packet = $envelope['packet'] ?? null;
@@ -43,14 +43,23 @@ final class Protocol
             'telegram-update' => 132000,
             default => 24000,
         };
+        $channel = $decoded['channel'] ?? null;
+        $kind = $decoded['kind'] ?? null;
+        $control = in_array($kind, ['channel-registry', 'route-status'], true) && $channel === 'registry';
+        $allowed = is_string($channel) && (in_array($channel, $peers[$name]['channels'], true) || $control
+            || ($channelAllowed !== null && $channelAllowed($name, $channel, (string) $kind)));
         if (($decoded['version'] ?? null) !== 1 || !is_int($decoded['time'] ?? null) || abs(time() - $decoded['time']) > 60
-            || strlen($packet) > $limit
+            || strlen($packet) > $limit || !$allowed
             || !is_string($decoded['nonce'] ?? null) || !preg_match('/\A[0-9a-f-]{36}\z/', $decoded['nonce'])
-            || !in_array($decoded['channel'] ?? null, $peers[$name]['channels'], true)
             || !is_array($decoded['data'] ?? null)) {
             return null;
         }
         return $decoded;
+    }
+
+    public static function webhookTag(string $peerKey, string $secret): string
+    {
+        return hash_hmac('sha256', "yasb-telegram-webhook\n" . $secret, hex2bin($peerKey));
     }
 
     public static function notice(string $name, string $key, string $channel, string $id): array
