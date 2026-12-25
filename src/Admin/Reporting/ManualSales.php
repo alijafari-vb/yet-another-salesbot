@@ -124,13 +124,16 @@ final class ManualSales
         $received = self::collectedSql($pdo);
         $hasReceipts = Db::rxTableColumnPresent($pdo, 'admin_manual_sale', 'received_amount')
             ? 'MAX(m.received_amount IS NOT NULL)' : '0';
+        $group = 'x.id, x.panel_code, x.panel_name, x.username, x.source_invoice, x.link, x.link_hash, x.identity_hash, x.provider_id, x.snapshot, x.created_at';
+        if (Db::rxTableColumnPresent($pdo, 'admin_manual_subscription', 'person_id')) {
+            $group .= ', x.person_id';
+        }
         $query = $pdo->prepare("SELECT x.*, COALESCE(SUM(m.amount),0) AS booked,
             $hasReceipts AS has_receipt_orders,
             COALESCE(SUM($received),0) AS collected,
             COALESCE(SUM(CAST(m.amount AS DECIMAL(20,0)) - $received),0) AS debt,
             COUNT(m.id) AS orders FROM admin_manual_subscription x LEFT JOIN admin_manual_sale m
-            ON m.subscription_id=x.id AND m.state='delivered' WHERE x.id=? GROUP BY x.id, x.panel_code,
-            x.panel_name, x.username, x.source_invoice, x.link, x.link_hash, x.identity_hash, x.provider_id, x.snapshot, x.created_at");
+            ON m.subscription_id=x.id AND m.state='delivered' WHERE x.id=? GROUP BY $group");
         $query->execute([$id]);
         return $query->fetch(PDO::FETCH_ASSOC) ?: null;
     }
@@ -408,7 +411,7 @@ final class ManualSales
             if (in_array($order['state'], ['provisioning', 'review'], true)) {
                 throw new InvalidArgumentException('ابتدا نتیجهٔ سفارش را از پنل بررسی کنید.');
             }
-            self::retireOrders($pdo, 'id', $id);
+            self::retireOrders($pdo, 'id', $id, (string) $order['admin_id'], 'حذف سفارش');
         });
     }
 
@@ -428,21 +431,46 @@ final class ManualSales
         }
     }
 
-    public static function removeSubscription(PDO $pdo, string $id, ?string $legacyInvoice): void
+    public static function removeSubscription(PDO $pdo, string $id, ?string $legacyInvoice, string $actor = 'system', string $reason = 'حذف اشتراک'): void
     {
-        Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice): void {
+        Store::tx($pdo, static function () use ($pdo, $id, $legacyInvoice, $actor, $reason): void {
             self::ensureRemovable($pdo, $id);
             if ($legacyInvoice !== null) {
                 $pdo->prepare("UPDATE invoice SET Status='removebyadmin' WHERE id_invoice=? AND bottype=?")
                     ->execute([$legacyInvoice, self::INVOICE_TYPE]);
             }
-            self::retireOrders($pdo, 'subscription_id', $id);
+            self::retireOrders($pdo, 'subscription_id', $id, $actor, $reason);
             $pdo->prepare('DELETE FROM admin_manual_subscription WHERE id=?')->execute([$id]);
         });
     }
 
-    private static function retireOrders(PDO $pdo, string $column, string $id): void
+    private static function retireOrders(PDO $pdo, string $column, string $id, string $actor = 'system', string $reason = 'حذف اشتراک'): void
     {
+        if (ManualLedger::active($pdo)) {
+            $select = $pdo->prepare("SELECT * FROM admin_manual_sale WHERE $column=? AND state<>'deleted'");
+            $select->execute([$id]);
+            $orders = $select->fetchAll(PDO::FETCH_ASSOC);
+            $personIds = [];
+            foreach ($orders as &$order) {
+                $personId = is_string($order['person_id'] ?? null) ? $order['person_id'] : '';
+                if ($personId === '' && $order['subscription_id'] !== null) {
+                    $personId = ManualPeople::ownerForSubscription($pdo, (string) $order['subscription_id'], $actor);
+                }
+                $order['person_id'] = $personId !== '' ? $personId : null;
+                if ($personId !== '') {
+                    $personIds[] = $personId;
+                }
+            }
+            unset($order);
+            if ($personIds !== []) {
+                ManualLedger::lockPeople($pdo, $personIds);
+                foreach ($orders as $order) {
+                    if ($order['person_id'] !== null) {
+                        ManualLedger::reverseOrderForDeleteInTx($pdo, (string) $order['id'], $actor, $reason);
+                    }
+                }
+            }
+        }
         // Keep the original operation IDs so stale bot callbacks cannot recreate a deleted order.
         // The legacy statistics adapter also uses these IDs to exclude the old manual invoice.
         $pdo->prepare("UPDATE admin_manual_sale SET delivery_at=COALESCE(delivery_at, IF(state='delivered', created_at, NULL)),

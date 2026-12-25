@@ -54,8 +54,7 @@ final class ManualSalesDossierSchema
                 $missing[] = $table;
                 continue;
             }
-            if ($tables[$table] !== 'InnoDB' || ($keys[$table] ?? []) !== [$key]
-                || count($columns[$table] ?? []) !== count($expected)) {
+            if ($tables[$table] !== 'InnoDB' || ($keys[$table] ?? []) !== [$key]) {
                 $incompatible[] = $table;
                 continue;
             }
@@ -65,7 +64,7 @@ final class ManualSalesDossierSchema
                 $expectedType = strtolower(explode(' CHARACTER SET', $type)[0]);
                 $nullable = self::nullable($table, $name) ? 'YES' : 'NO';
                 $collation = $actual['COLLATION_NAME'] ?? '';
-                if ($actualType !== $expectedType || ($actual['IS_NULLABLE'] ?? null) !== $nullable
+                if ($actual === [] || $actualType !== $expectedType || ($actual['IS_NULLABLE'] ?? null) !== $nullable
                     || ($actual['EXTRA'] ?? null) !== ''
                     || (str_contains($type, 'ascii_bin') && $collation !== 'ascii_bin')
                     || (in_array($name, ['display_name', 'reason'], true) && !str_starts_with($collation, 'utf8mb4_'))) {
