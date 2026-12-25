@@ -25,8 +25,8 @@ final class Routes
                 route VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
                 peer VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 kind ENUM('direct','relay','worker') NOT NULL,
-                base_url VARCHAR(512) CHARACTER SET ascii NULL,
-                notify_url VARCHAR(512) CHARACTER SET ascii NULL,
+                base_url VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NULL,
+                notify_url VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NULL,
                 priority SMALLINT UNSIGNED NOT NULL DEFAULT 100,
                 enabled TINYINT(1) NOT NULL DEFAULT 1,
                 capabilities TEXT NULL,
@@ -36,11 +36,11 @@ final class Routes
                 backoff_until BIGINT UNSIGNED NOT NULL DEFAULT 0,
                 last_ok_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
                 last_error_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
-                last_error VARCHAR(64) CHARACTER SET ascii NULL,
+                last_error VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
                 created_at BIGINT UNSIGNED NOT NULL,
                 updated_at BIGINT UNSIGNED NOT NULL,
                 KEY route_peer_state (peer,enabled,state,priority)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
             "CREATE TABLE IF NOT EXISTS checkout_gateway_channel_route (
                 channel VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 route VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -49,7 +49,7 @@ final class Routes
                 updated_at BIGINT UNSIGNED NOT NULL,
                 PRIMARY KEY (channel,route),
                 KEY channel_route_route (route,enabled)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
     }
 

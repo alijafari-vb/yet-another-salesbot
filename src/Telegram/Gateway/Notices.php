@@ -22,13 +22,13 @@ final class Notices
             grant_token BINARY(16) NULL,
             attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
             next_attempt_at BIGINT UNSIGNED NOT NULL DEFAULT 0,
-            last_error VARCHAR(64) CHARACTER SET ascii NULL,
+            last_error VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
             created_at BIGINT UNSIGNED NOT NULL,
             updated_at BIGINT UNSIGNED NOT NULL,
             PRIMARY KEY (channel,notice_id),
             KEY idx_gateway_notice_pending (channel,state,next_attempt_at,created_at),
             CONSTRAINT fk_gateway_notice_invoice FOREIGN KEY (invoice_id) REFERENCES checkout_seller_invoice(id)
-        ) ENGINE=InnoDB";
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
     }
 
     /** Called in the same transaction that issues the invoice. */

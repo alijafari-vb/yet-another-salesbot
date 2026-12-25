@@ -3923,7 +3923,7 @@ try {
         rxSafeAddColumn($connect, 'checkout_seller_delivery_intent', 'provider_user_id', 'BIGINT UNSIGNED NULL AFTER service_expires_at');
         rxSafeAddColumn($connect, 'checkout_gateway_notice', 'attempts', 'SMALLINT UNSIGNED NOT NULL DEFAULT 0');
         rxSafeAddColumn($connect, 'checkout_gateway_notice', 'next_attempt_at', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
-        rxSafeAddColumn($connect, 'checkout_gateway_notice', 'last_error', 'VARCHAR(64) CHARACTER SET ascii NULL');
+        rxSafeAddColumn($connect, 'checkout_gateway_notice', 'last_error', 'VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL');
         try {
             $dueIndex = $connect->query("SHOW INDEX FROM checkout_gateway_notice WHERE Key_name='idx_gateway_notice_due'");
             if ($dueIndex && isset($dueIndex->num_rows) && $dueIndex->num_rows > 0) {
