@@ -102,7 +102,7 @@ if (invoice === null) {
     assert.deepEqual(brand.workspace,['owner/creditHub',...tabs,'owner/setup','owner/inbox','owner/receipt','owner/receiptDesk',
         ...customers,'owner/report','owner/expense','owner/agencyFund','owner/fundStatus']);
     assert.deepEqual((await call(owner,undefined,200,cards)).workspace,[
-        'owner/bank','owner/localPolicy','owner/creditHub',...tabs,'owner/inbox','owner/receipt','owner/receiptDesk',
+        'owner/bank','owner/localPolicy','owner/creditHub',...tabs,'owner/setup','owner/inbox','owner/receipt','owner/receiptDesk',
         ...customers,'owner/report','owner/expense','owner/agencyFund','owner/fundStatus',
     ]);
     assert.equal((await call(customer,undefined,200,cards)).workspace,undefined);
