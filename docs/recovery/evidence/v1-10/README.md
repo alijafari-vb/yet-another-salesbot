@@ -13,6 +13,14 @@
 5. **Rebecca TLS**: `rebeccaApiRequest` به‌صورت پیش‌فرض تأیید TLS دارد (`verify_tls = true` و حل‌کنندهٔ `rebeccaVerifyTls`)؛ خاموش‌کردن فقط با `verify_tls=false` در پیکربندی/پنل یا `FAOXIMA_REBECCA_VERIFY_TLS=0` / `BOT_CURL_VERIFY_TLS=0` ممکن است. `CurlRequest` حالا می‌تواند صریح TLS را خاموش/روشن کند و `rebeccaDownloadConfigFile` علاوه بر `CURLOPT_SSL_VERIFYPEER` مقدار `CURLOPT_SSL_VERIFYHOST => 2` را هم دارد.
 6. **نصاب**: `FAOXIMA_PROJECT_REPOSITORY` پیش‌فرض `alijafari-vb/yet-another-salesbot` است. اگر `FAOXIMA_REPOSITORY` (بدون حساسیت به بزرگی/کوچکی) به `Mmd-Amir/Faoxima` ست شود، نصاب پیش از هر دانلود/به‌روزرسانی با خطا خارج می‌شود مگر `FAOXIMA_ALLOW_UPSTREAM_REPOSITORY=1` صریحاً ست شود.
 
+## به‌روزرسانی پس از بازبینی مستقل (رفع BLOCKER واریز دوگانه)
+
+- **تأیید کارت‌به‌کارت اتمیک**: `DirectPaymentbot` در `vpnbot/Default/func.php` پیش از هر واریزی با `faoximaDirectPaymentClaim` ردیف `Payment_report` را با `UPDATE ... SET payment_Status='approving' WHERE id_order=? AND payment_Status=? AND payment_Status NOT IN ('paid','reject','approving')` claim می‌کند و فقط با `rowCount() === 1` ادامه می‌دهد. اگر claim نشد (پرداخت هم‌زمان یا تکراری) هیچ واریزی انجام نمی‌شود و نتیجهٔ `already_reviewed`/`in_progress` برمی‌گردد؛ `admin.php` پیام «قبلاً بررسی شده یا در حال بررسی است» را به ادمین نشان می‌دهد.
+- **شکست credit و retry**: اگر `creditUserFile` خطا برگرداند یا exception بدهد، `faoximaDirectPaymentRestoreClaim` فقط ردیف `approving` را به وضعیت قبلی برمی‌گرداند، خطا لاگ می‌شود و `admin.php` پیام خطای واقعی (نه «تأیید شد») می‌دهد؛ ردیف برای تلاش مجدد آماده می‌ماند. فقط پس از موفقیت credit، وضعیت با `faoximaDirectPaymentMarkPaid` به `paid` تغییر می‌کند و سپس فیلدهای `Processing_value` پاک می‌شوند.
+- **مسیر رد پرداخت**: `faoximaDirectPaymentReject` هم با همان شرط اتمیک و `NOT IN ('paid','reject','approving')` عمل می‌کند؛ ردیف `approving` یا `paid` با reject دست‌نخورده می‌ماند و `admin.php` دیگر وضعیت را با خواندن ساده تغییر نمی‌دهد.
+- **خطای پنل در خرید/تمدید**: فراخوانی‌های `createUser` و `extend` در `vpnbot/Default/index.php` داخل `try/catch (\Throwable)` هستند تا exception هم به refund جبرانی برسد. helper جدید `faoximaAgentBotRefundOrReport` نتیجهٔ `AgentBotWallet::credit` را بررسی می‌کند؛ در صورت شکست refund، خطای `CRITICAL` با جزئیات در لاگ ثبت می‌شود و پیام هشدار به ادمین‌ها و کانال گزارش ارسال می‌شود و متن گزارش خطای پنل هم هشدار بحرانی می‌گیرد.
+- **`vpnbot/update/`**: کد قدیمی orphan است، هیچ‌جا فراخوانی/اجرا نمی‌شود و در این اصلاح دست نخورد؛ مسیر اجرا فقط `vpnbot/Default/` است.
+
 ## تست‌ها و خروجی واقعی
 
 روی MariaDB 10.4 محلی (پورت 3307) و PHP 8.2.12 با دیتابیس موقت تازه:
@@ -20,7 +28,7 @@
 ```
 env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
   NO_PROXY=127.0.0.1,localhost \
-  FAOXIMA_TEST_DSN="mysql:host=127.0.0.1;port=3307;dbname=faoxima_v110_final;charset=utf8mb4" \
+  FAOXIMA_TEST_DSN="mysql:host=127.0.0.1;port=3307;dbname=faoxima_v110_fix_unicode;charset=utf8mb4" \
   FAOXIMA_TEST_DB_USER=root FAOXIMA_TEST_DB_PASSWORD="" \
   php scripts/tests/v1-10.php
 V1.10 legacy wallet atomicity, funds ledger rollback, exact allocation, reservation safety, Rebecca TLS and installer repository guards passed.
@@ -30,6 +38,8 @@ EXIT=0
 همین تست با collation `utf8mb4_general_ci` هم اجرا شد (`EXIT=0`). موارد منفی داخل تست عمداً در stderr لاگ می‌دهند: `wallet_ledger_record failed ... v110_reject` (شکست دفتر برای تست rollback)، `agent_bot_wallet_charge_failed: agent_missing`، `[api/users active_bot_agent] legacy agent bot creation is disabled` و `CurlRequest ... cURL error 60` (رد گواهی self-signed).
 
 پوشش `v1-10.php`: کسر هم‌زمان دو خرید روی یک نماینده/مشتری با دو پروسهٔ واقعی (فقط یکی موفق، موجودی نهایی ۴۰۰ از ۱۰۰۰)، کمبود موجودی مشتری/نماینده بدون تغییر هیچ طرف، اعتبار جبرانی، رفتار منفی `n2`، جلوگیری از گم‌شدن به‌روزرسانی JSON در دو نویسندهٔ هم‌زمان، شکست دفتر در add/withdrawal/zero با rollback کامل، ثبت دفتر zeroBalance، اعداد بزرگ `9007199254740993`/`PHP_INT_MAX`، تخصیص بزرگ‌ترین باقیمانده در چند حالت مرزی با bcmath و بدون bcmath (`disable_functions`)، رزرو معتبر/منقضی/بدون انقضا در `Schema::ensureSchema` و اجرای واقعی `table.php` در ریشهٔ موقت با `src`/`lib` کپی یا symlink، رد و پذیرش TLS با سرور محلی `openssl s_server` و گواهی self-signed، گارد ساخت ربات قدیمی، و رد مخزن upstream در `install.sh`.
+
+افزوده‌های بازبینی در `v1-10.php` (هر دو با collationهای `utf8mb4_unicode_ci` و `utf8mb4_general_ci`، `EXIT=0`): دو تأیید هم‌زمان واقعی `DirectPaymentbot` با دو پروسه روی یک `Payment_report` (فقط یکی `paid` و واریز یک‌بار؛ موجودی `0 → 1000`)، شکست credit با JSON خراب و برگشت claim به `waiting` و سپس retry موفق (`50 → 550`)، reject بدون اثر روی `approving` و `paid`، reject اتمیک `waiting` و نادیده‌گرفتن reject دوم، بررسی static مسیرهای محافظت‌شده، و هشدار ادمین در شکست refund.
 
 تست‌های رگرسیون موجود (روی دیتابیس‌های تازه، `EXIT=0`):
 
@@ -80,3 +90,5 @@ git diff --check
 - تست `table.php` با یک ریشهٔ موقت و `config.php`/`botapi.php` حداقلی و stub تلگرام اجرا شد تا فقط مسیر مهاجرت روی دیتابیس موقت سنجیده شود؛ مهاجرت روی نصب واقعی اجرا نشد.
 - ربات‌های نمایندهٔ قدیمی که قبلاً کپی شده‌اند تا وقتی فایل‌های کپی‌شده‌شان به‌روزرسانی نشوند از template جدید استفاده نمی‌کنند؛ ساخت نمونهٔ جدید از API مدیریت به‌صورت پیش‌فرض بسته است. مسیر وب‌هوک کامل ربات قدیمی در تست end-to-end اجرا نشد و تست روی helper مشترک و نقاط اتصال متمرکز است.
 - در محیط محلی، پروکسی `http_proxy` باعث مداخله در تست‌های loopback می‌شد؛ تست‌های شبکه‌ای محلی با حذف متغیرهای پروکسی اجرا شدند.
+- پنجرهٔ کرش بین credit موفق و تغییر وضعیت به `paid`: چون قفل فایل JSON و تراکنش DB جدا هستند و ترتیب claim → credit → paid عمداً ساده نگه داشته شده، اگر پروسه دقیقاً پس از واریز موفق و پیش از `paid` متوقف شود ردیف در `approving` می‌ماند؛ بنابراین واریز دوباره ممکن نیست ولی این ردیف برای آشتی دستی/عملیاتی باید بررسی شود (در این بسته worker بازیابی خودکار اضافه نشد).
+- `vpnbot/update/` نسخهٔ قدیمی و orphan است و در مسیر اجرا نیست؛ عمداً تغییر داده نشد.

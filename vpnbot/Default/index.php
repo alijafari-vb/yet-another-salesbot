@@ -1308,15 +1308,30 @@ if (mysqli_num_rows($locationproduct) == 1) {
         'username' => $username,
         'type' => 'buy_agent_user_bot'
     );
-    $dataoutput = $ManagePanel->createUser($marzban_list_get['name_panel'], $datafactor['code_product'], $username_ac, $datac);
+    try {
+        $dataoutput = $ManagePanel->createUser($marzban_list_get['name_panel'], $datafactor['code_product'], $username_ac, $datac);
+    } catch (\Throwable $providerError) {
+        error_log('agent_bot_create_user_exception: ' . $providerError->getMessage());
+        $dataoutput = ['username' => '', 'msg' => $providerError->getMessage(), 'detail' => ''];
+    }
+    if (!is_array($dataoutput)) {
+        $dataoutput = ['username' => '', 'msg' => 'پاسخ نامعتبر از پنل', 'detail' => ''];
+    }
     if (empty($dataoutput['username'])) {
-        \Faoxima\Wallet\Balance\AgentBotWallet::credit(
+        $refund = faoximaAgentBotRefundOrReport(
+            'خرید اشتراک',
             $pdo,
             (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
             $userWalletFile,
             $agentCharge,
-            $customerCharge
+            $customerCharge,
+            $from_id,
+            $admin_ids,
+            $settingmain,
+            $errorreport,
+            $APIKEY
         );
+        $refundFailed = empty($refund['ok']);
         $dataoutput['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($dataoutput['msg'] ?? null, $dataoutput['detail'] ?? null);
         sendmessage($from_id, $textbotlang['users']['sell']['ErrorConfig'], $keyboard, 'HTML');
         $texterros = "⭕️ خطای ساخت اشتراک  در ربات نماینده
@@ -1325,6 +1340,9 @@ if (mysqli_num_rows($locationproduct) == 1) {
 آیدی کابر : $from_id
 نام کاربری کاربر : @$username
 نام پنل : {$marzban_list_get['name_panel']}";
+        if ($refundFailed) {
+            $texterros .= "\n🚨 خطای بحرانی: بازگشت وجه انجام نشد. جزئیات در لاگ و گزارش ادمین/کانال ثبت شد.";
+        }
         if (strlen($settingmain['Channel_Report']) > 0) {
             telegram('sendmessage', [
                 'chat_id' => $settingmain['Channel_Report'],
@@ -2126,21 +2144,39 @@ $textonebuy
     $user['Balance'] = $Balance_prim;
     $userbotbalance['Balance'] = $Balancebot;
     $DataUserOut = $ManagePanel->DataUser($nameloc['Service_location'], $nameloc['username']);
-    $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $datafactor['Volume_constraint'], $datafactor['Service_time'], $nameloc['username'], $datafactor['code_product'], $marzban_list_get['code_panel']);
-    if ($extend['status'] == false && !\Faoxima\Services\Renewal\RenewalText::rxRenewalIsPending($extend)) {
-        \Faoxima\Wallet\Balance\AgentBotWallet::credit(
+    try {
+        $extend = $ManagePanel->extend($marzban_list_get['Methodextend'], $datafactor['Volume_constraint'], $datafactor['Service_time'], $nameloc['username'], $datafactor['code_product'], $marzban_list_get['code_panel']);
+    } catch (\Throwable $providerError) {
+        error_log('agent_bot_extend_exception: ' . $providerError->getMessage());
+        $extend = ['status' => false, 'msg' => $providerError->getMessage(), 'detail' => ''];
+    }
+    if (!is_array($extend)) {
+        $extend = ['status' => false, 'msg' => 'پاسخ نامعتبر از پنل', 'detail' => ''];
+    }
+    if (($extend['status'] ?? false) == false && !\Faoxima\Services\Renewal\RenewalText::rxRenewalIsPending($extend)) {
+        $refund = faoximaAgentBotRefundOrReport(
+            'تمدید اشتراک',
             $pdo,
             (string) ($userbotbalance['id'] ?? $dataBase['id_user']),
             $userWalletFile,
             $agentCharge,
-            $customerCharge
+            $customerCharge,
+            $from_id,
+            $admin_ids,
+            $settingmain,
+            $errorreport,
+            $APIKEY
         );
+        $refundFailed = empty($refund['ok']);
         $extend['msg'] = \Faoxima\Services\Panels\PanelMessages::rx_panel_error_text($extend['msg'] ?? null, $extend['detail'] ?? null);
         $textreports = "
 خطای تمدید سرویس در ربات نماینده
 نام پنل : {$marzban_list_get['name_panel']}
 نام کاربری سرویس : {$nameloc['username']}
 دلیل خطا : {$extend['msg']}";
+        if ($refundFailed) {
+            $textreports .= "\n🚨 خطای بحرانی: بازگشت وجه انجام نشد. جزئیات در لاگ و گزارش ادمین/کانال ثبت شد.";
+        }
         sendmessage($from_id, "❌خطایی در تمدید سرویس در ربات رخ داده با پشتیبانی در ارتباط باشید", null, 'HTML');
         if (strlen($settingmain['Channel_Report']) > 0) {
             telegram('sendmessage', [

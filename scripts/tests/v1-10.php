@@ -19,6 +19,19 @@ define('REFACTORED_LEGACY_ROOT', dirname(__DIR__, 2));
 if (!function_exists('sendmessage')) {
     function sendmessage($owner, $message, $keyboard = null, ...$args): array
     {
+        $GLOBALS['v110Sent'][] = [$owner, $message];
+        return ['ok' => true];
+    }
+}
+if (!function_exists('Editmessagetext')) {
+    function Editmessagetext($chatId, $messageId, $text, $keyboard = null, ...$args): array
+    {
+        return ['ok' => true];
+    }
+}
+if (!function_exists('telegram')) {
+    function telegram($method, $data = [], $token = null): array
+    {
         return ['ok' => true];
     }
 }
@@ -78,6 +91,29 @@ if ($mode === 'legacy-bot') {
     ], 'example.test');
     return;
 }
+if ($mode === 'direct-pay') {
+    require_once dirname(__DIR__, 2) . '/vpnbot/Default/func.php';
+    [, , $gate, $cwd, $orderId] = $argv;
+    chdir($cwd);
+    $GLOBALS['from_id'] = 'admin-1';
+    $GLOBALS['message_id'] = 1;
+    $GLOBALS['Confirm_pay'] = '{}';
+    $GLOBALS['textbotlang'] = ['Admin' => ['Payment' => ['reviewedpayment' => 'قبلاً بررسی شده است']]];
+    $start = fopen($gate, 'r');
+    echo "ready\n";
+    flock($start, LOCK_SH);
+    echo json_encode(DirectPaymentbot($orderId)), PHP_EOL;
+    return;
+}
+if ($mode === 'reject-pay') {
+    require_once dirname(__DIR__, 2) . '/vpnbot/Default/func.php';
+    [, , $gate, $orderId] = $argv;
+    $start = fopen($gate, 'r');
+    echo "ready\n";
+    flock($start, LOCK_SH);
+    echo json_encode(faoximaDirectPaymentReject($orderId)), PHP_EOL;
+    return;
+}
 if ($mode === 'allocate') {
     $method = new ReflectionMethod(OwnerReport::class, 'allocate');
     $method->setAccessible(true);
@@ -101,7 +137,9 @@ if ($mode === 'allocate') {
 $pdo->exec("CREATE TABLE setting (redis_enabled VARCHAR(10)) ENGINE=InnoDB");
 $pdo->exec("INSERT INTO setting VALUES ('off')");
 $pdo->exec("CREATE TABLE user (id VARCHAR(64) PRIMARY KEY, Balance BIGINT NOT NULL DEFAULT 0,
-    agent VARCHAR(10) NOT NULL DEFAULT 'n') ENGINE=InnoDB");
+    agent VARCHAR(10) NOT NULL DEFAULT 'n', username VARCHAR(64) NOT NULL DEFAULT 'fixture',
+    Processing_value VARCHAR(128) NULL, Processing_value_one VARCHAR(128) NULL,
+    Processing_value_tow VARCHAR(128) NULL, Processing_value_four VARCHAR(128) NULL) ENGINE=InnoDB");
 $pdo->exec("CREATE TABLE wallet_ledger (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     id_user VARCHAR(64) NOT NULL,
@@ -126,6 +164,8 @@ $addUser->execute(['u_zero', 100, 'n']);
 $addUser->execute(['u_ok', 250, 'n']);
 $addUser->execute(['u_big', '9007199254740993', 'n']);
 $addUser->execute(['u_big2', 0, 'n']);
+$addUser->execute(['pay_race_user', 0, 'n']);
+$addUser->execute(['pay_retry_user', 0, 'n']);
 $balanceOf = static fn (string $id): int => (int) $pdo->query(
     'SELECT Balance FROM user WHERE id=' . $pdo->quote($id))->fetchColumn();
 $jsonBalance = static function (string $path): int {
@@ -140,7 +180,7 @@ AgentBotWallet::ensureUserFile($walletFile, 1000);
 
 $legacyIndex = (string) file_get_contents(dirname(__DIR__, 2) . '/vpnbot/Default/index.php');
 checkV110(substr_count($legacyIndex, 'AgentBotWallet::charge') >= 2
-    && substr_count($legacyIndex, 'AgentBotWallet::credit') >= 2
+    && substr_count($legacyIndex, 'faoximaAgentBotRefundOrReport') >= 2
     && !str_contains($legacyIndex, '$Balancebot = $userbotbalance[\'Balance\'] -')
     && !str_contains($legacyIndex, 'file_put_contents("data/$from_id/$from_id.json"'),
     'Legacy purchase and renewal paths use the atomic wallet and no absolute balance write');
@@ -226,6 +266,103 @@ $adjustRace = $race([
 checkV110(count(array_filter($adjustRace, static fn (array $result): bool => !empty($result['ok']))) === 2
     && $jsonBalance($jsonRaceFile) === 200,
     'The JSON wallet lock prevents lost updates from simultaneous writers');
+
+// Card-to-card confirmation must atomically claim before crediting, restore on credit failure, and retry.
+$pdo->exec("CREATE TABLE Payment_report (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    id_order VARCHAR(100) NOT NULL,
+    id_user VARCHAR(64) NOT NULL,
+    id_invoice VARCHAR(100) NULL,
+    payment_Status VARCHAR(30) NOT NULL,
+    Payment_Method VARCHAR(50) NULL,
+    price BIGINT NOT NULL,
+    time VARCHAR(30) NULL,
+    dec_not_confirmed TEXT NULL,
+    UNIQUE KEY uniq_id_order (id_order)
+) ENGINE=InnoDB");
+$insertPayment = $pdo->prepare("INSERT INTO Payment_report
+    (id_order, id_user, id_invoice, payment_Status, Payment_Method, price, time, dec_not_confirmed)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+$paymentStatus = static fn (string $order): string => (string) $pdo->query(
+    "SELECT payment_Status FROM Payment_report WHERE id_order=" . $pdo->quote($order))->fetchColumn();
+$payRoot = sys_get_temp_dir() . '/v1-10-pay-' . bin2hex(random_bytes(6));
+mkdir($payRoot . '/data/pay_race_user', 0700, true);
+mkdir($payRoot . '/data/pay_retry_user', 0700, true);
+$payRaceFile = $payRoot . '/data/pay_race_user/pay_race_user.json';
+$payRetryFile = $payRoot . '/data/pay_retry_user/pay_retry_user.json';
+file_put_contents($payRaceFile, json_encode(['Balance' => 0]));
+$insertPayment->execute(['payrace001', 'pay_race_user', 'inv-race', 'waiting', 'cart to cart', 1000, 'now', null]);
+$payRace = $race([
+    ['direct-pay', $payRoot, 'payrace001'],
+    ['direct-pay', $payRoot, 'payrace001'],
+]);
+$payRaceSuccess = count(array_filter($payRace, static fn (array $result): bool => !empty($result['ok'])));
+$payRaceStatuses = array_map(static fn (array $result): string => (string) ($result['reason'] ?? ''), $payRace);
+checkV110($payRaceSuccess === 1 && $paymentStatus('payrace001') === 'paid'
+    && $jsonBalance($payRaceFile) === 1000
+    && count(array_intersect($payRaceStatuses, ['in_progress', 'already_reviewed'])) === 1,
+    'Two simultaneous card-payment confirmations credit the wallet exactly once');
+
+file_put_contents($payRetryFile, '{broken');
+$insertPayment->execute(['payretry001', 'pay_retry_user', 'inv-retry', 'waiting', 'cart to cart', 500, 'now', null]);
+$failedConfirm = $race([['direct-pay', $payRoot, 'payretry001']])[0];
+checkV110(empty($failedConfirm['ok']) && ($failedConfirm['reason'] ?? '') === 'credit_failed'
+    && !empty($failedConfirm['claim_restored']) && $paymentStatus('payretry001') === 'waiting',
+    'A failed wallet credit restores the approving claim to the previous status');
+file_put_contents($payRetryFile, json_encode(['Balance' => 50]));
+$retryConfirm = $race([['direct-pay', $payRoot, 'payretry001']])[0];
+checkV110(!empty($retryConfirm['ok']) && $paymentStatus('payretry001') === 'paid'
+    && $jsonBalance($payRetryFile) === 550,
+    'A card-payment confirmation can be retried after the failed credit restored the claim');
+
+$insertPayment->execute(['payapprove1', 'pay_race_user', 'inv-app', 'approving', 'cart to cart', 100, 'now', null]);
+$rejectApproving = $race([['reject-pay', 'payapprove1']])[0];
+checkV110(empty($rejectApproving['ok']) && ($rejectApproving['reason'] ?? '') === 'in_progress'
+    && $paymentStatus('payapprove1') === 'approving',
+    'Rejecting an approving payment has no effect');
+$insertPayment->execute(['paypaid001', 'pay_race_user', 'inv-paid', 'paid', 'cart to cart', 100, 'now', null]);
+$rejectPaid = $race([['reject-pay', 'paypaid001']])[0];
+checkV110(empty($rejectPaid['ok']) && ($rejectPaid['reason'] ?? '') === 'already_reviewed'
+    && $paymentStatus('paypaid001') === 'paid',
+    'Rejecting a paid payment has no effect');
+$insertPayment->execute(['payreject1', 'pay_race_user', 'inv-rej', 'waiting', 'cart to cart', 100, 'now', null]);
+$rejected = $race([['reject-pay', 'payreject1']])[0];
+$rejectAgain = $race([['reject-pay', 'payreject1']])[0];
+checkV110(!empty($rejected['ok']) && $paymentStatus('payreject1') === 'reject'
+    && empty($rejectAgain['ok']) && ($rejectAgain['reason'] ?? '') === 'already_reviewed',
+    'Rejecting a pending payment is atomic and a second reject is ignored');
+
+require_once dirname(__DIR__, 2) . '/vpnbot/Default/func.php';
+$adminSource = (string) file_get_contents(dirname(__DIR__, 2) . '/vpnbot/Default/admin.php');
+$paymentSource = (string) file_get_contents(dirname(__DIR__, 2) . '/vpnbot/Default/func.php');
+$legacyIndexSource = (string) file_get_contents(dirname(__DIR__, 2) . '/vpnbot/Default/index.php');
+checkV110(str_contains($adminSource, 'faoximaDirectPaymentReject')
+    && str_contains($adminSource, 'faoximaDirectPaymentFailureReason')
+    && !str_contains($adminSource, 'Db::update("Payment_report", "payment_Status", "paid"')
+    && str_contains($paymentSource, 'faoximaDirectPaymentClaim')
+    && str_contains($legacyIndexSource, 'faoximaAgentBotRefundOrReport')
+    && substr_count($legacyIndexSource, 'catch (\\Throwable $providerError)') >= 2,
+    'Payment confirmation and provider failures use the guarded helpers and refund path');
+$GLOBALS['v110Sent'] = [];
+$refundFailure = faoximaAgentBotRefundOrReport(
+    'تست بازگشت وجه', $pdo, 'missing-agent', $walletFile, 100, 100, 'pay_race_user', ['admin-1'], [], null, null
+);
+checkV110(empty($refundFailure['ok']) && count($GLOBALS['v110Sent']) === 1
+    && str_contains((string) ($GLOBALS['v110Sent'][0][1] ?? ''), 'خطای بحرانی'),
+    'A failed refund logs critically and notifies the administrator');
+$removePayTree = static function (string $path) use (&$removePayTree): void {
+    if (!is_dir($path)) {
+        @unlink($path);
+        return;
+    }
+    foreach (scandir($path) ?: [] as $item) {
+        if ($item !== '.' && $item !== '..') {
+            $removePayTree($path . '/' . $item);
+        }
+    }
+    @rmdir($path);
+};
+$removePayTree($payRoot);
 
 // Old funds API must roll back balance changes when the ledger insert fails.
 $pdo->exec("ALTER TABLE wallet_ledger ADD CONSTRAINT v110_reject CHECK (

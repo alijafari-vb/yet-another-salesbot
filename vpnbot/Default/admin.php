@@ -92,23 +92,48 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
     }
     $format_price_cart = number_format($Payment_report['price']);
     $Balance_id = \Faoxima\Core\Database\Db::select("user", "*", "id", $Payment_report['id_user'], "select");
-    if ($Payment_report['payment_Status'] == "paid" || $Payment_report['payment_Status'] == "reject") {
+    $paymentStatus = (string) ($Payment_report['payment_Status'] ?? '');
+    if (in_array($paymentStatus, ['paid', 'reject', 'approving'], true)) {
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedpayment'],
+            'text' => $paymentStatus === 'approving'
+                ? 'این تراکنش در حال بررسی است.'
+                : $textbotlang['Admin']['Payment']['reviewedpayment'],
             'show_alert' => true,
             'cache_time' => 5,
         ));
-        $textconfrom = "✅. پرداخت توسط ادمین دیگری تایید شده
+        if ($paymentStatus !== 'approving') {
+            $textconfrom = "✅. پرداخت توسط ادمین دیگری تایید شده
 👤 شناسه کاربر: <code>{$Balance_id['id']}</code>
 🛒 کد پیگیری پرداخت: {$Payment_report['id_order']}
 ⚜️ نام کاربری: @{$Balance_id['username']}
     💸 مبلغ پرداختی: $format_price_cart تومان
 ";
-        Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+            Editmessagetext($from_id, $message_id, $textconfrom, $Confirm_pay);
+        }
         return;
     }
-    DirectPaymentbot($order_id);
+    $paymentResult = DirectPaymentbot($order_id);
+    if (empty($paymentResult['ok'])) {
+        $failureText = faoximaDirectPaymentFailureReason($paymentResult);
+        telegram('answerCallbackQuery', array(
+            'callback_query_id' => $callback_query_id,
+            'text' => $failureText,
+            'show_alert' => true,
+            'cache_time' => 5,
+        ));
+        sendmessage($from_id, $failureText, null, 'HTML');
+        if (in_array((string) ($paymentResult['reason'] ?? ''), ['paid_update_failed', 'credit_and_restore_failed'], true)
+            && strlen((string) ($settingmain['Channel_Report'] ?? '')) > 0) {
+            telegram('sendmessage', [
+                'chat_id' => $settingmain['Channel_Report'],
+                'message_thread_id' => $paymentreports,
+                'text' => "🚨 خطای بحرانی تأیید پرداخت کارت به کارت\nکد پیگیری: {$order_id}\nدلیل: {$failureText}",
+                'parse_mode' => "HTML"
+            ]);
+        }
+        return;
+    }
     $Payment_report['price'] = number_format($Payment_report['price']);
     $text_report = "📣 نماینده رسیبد پرداخت کارت به کارت را تایید کرد.
 
@@ -126,34 +151,30 @@ if ($text == "📞 تنظیم نام کاربری پشتیبانی") {
             'parse_mode' => "HTML"
         ]);
     }
-    \Faoxima\Core\Database\Db::update("Payment_report", "payment_Status", "paid", "id_order", $Payment_report['id_order']);
     \Faoxima\Core\Database\Db::update("user", "Processing_value_one", "none", "id", $Balance_id['id']);
     \Faoxima\Core\Database\Db::update("user", "Processing_value_tow", "none", "id", $Balance_id['id']);
     \Faoxima\Core\Database\Db::update("user", "Processing_value_four", "none", "id", $Balance_id['id']);
 } elseif (preg_match('/reject_pay_(\w+)/', $datain, $datagetr)) {
     $id_order = $datagetr[1];
-    $Payment_report = \Faoxima\Core\Database\Db::select("Payment_report", "*", "id_order", $id_order, "select");
-    if ($Payment_report == false) {
+    $rejectResult = faoximaDirectPaymentReject($id_order);
+    if (empty($rejectResult['ok'])) {
+        $rejectReason = (string) ($rejectResult['reason'] ?? 'error');
+        $rejectText = $rejectReason === 'not_found'
+            ? 'تراکنش حذف شده است'
+            : (in_array($rejectReason, ['already_reviewed', 'in_progress'], true)
+                ? ($rejectReason === 'in_progress' ? 'این تراکنش در حال بررسی است.' : $textbotlang['Admin']['Payment']['reviewedpayment'])
+                : '❌ خطا در رد پرداخت: ' . (string) ($rejectResult['message'] ?? $rejectReason));
         telegram('answerCallbackQuery', array(
             'callback_query_id' => $callback_query_id,
-            'text' => "تراکنش حذف شده است",
+            'text' => $rejectText,
             'show_alert' => true,
             'cache_time' => 5,
         ));
         return;
     }
+    $Payment_report = $rejectResult['report'];
     \Faoxima\Core\Database\Db::update("user", "Processing_value", $Payment_report['id_user'], "id", $from_id);
     \Faoxima\Core\Database\Db::update("user", "Processing_value_one", $id_order, "id", $from_id);
-    if ($Payment_report['payment_Status'] == "reject" || $Payment_report['payment_Status'] == "paid") {
-        telegram('answerCallbackQuery', array(
-            'callback_query_id' => $callback_query_id,
-            'text' => $textbotlang['Admin']['Payment']['reviewedpayment'],
-            'show_alert' => true,
-            'cache_time' => 5,
-        ));
-        return;
-    }
-    \Faoxima\Core\Database\Db::update("Payment_report", "payment_Status", "reject", "id_order", $id_order);
 
     sendmessage($from_id, $textbotlang['Admin']['Payment']['Reasonrejecting'], $backadmin, 'HTML');
     \Faoxima\Telegram\Navigation\Steps::step('reject-dec', $from_id);
