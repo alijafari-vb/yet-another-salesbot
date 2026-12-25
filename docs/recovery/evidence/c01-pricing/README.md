@@ -95,3 +95,7 @@ git diff --check                                                          # تم
 ## یادداشت برگشت
 
 برای برگشت، commitهای این بسته را معکوس کنید (`git revert 6db2a56` و commit شاهد). جدول `seller_plan_catalog` و ردیف‌های نسخه‌دار، ستون `pricecustomip` و پیش‌فاکتور/سفارش‌های ساخته‌شده را حذف نکنید؛ نسخهٔ قبلی می‌تواند ستون اضافه و رکوردهای قدیمی را نادیده بگیرد. پیش از بازگشایی فروش، پیش‌فاکتورهای باز و نرخ‌های فعلی را بازخوانی کنید. Production HOLD است و staging دست‌نخورده ماند.
+
+## پیوست CI — اصلاح کاتالوگ اسکیما
+
+اجرای CI `51826133216` روی `0603724` دو کار `release-preflight` و `release-preflight-mysql` را با `RuntimeError: Database catalog differed after upgrade` متوقف کرد. علت: `pricecustomip` هم در `CREATE TABLE` و هم در مهاجرت میانی `table.php` بود؛ در نصب تازه پیش از `reservation_settings` و در ارتقا انتهای جدول اضافه می‌شد و `ORDINAL_POSITION` کاتالوگ فرق می‌کرد. اصلاح: حذف ستون از `CREATE TABLE` و انتقال `rxSafeAddColumn` به بلوک پایانی پس از `stock_source_panel` تا در نصب تازه و ارتقا آخرین ستون باشد. بازآزمایی محلی روی MariaDB 10.4 (نصب تازه با `table.php` جدید و ارتقا از `f2d6bb9`): هر ۲۷۴۷ ردیف شش پرس‌وجوی `docs/recovery/schema/catalog.sql` یکسان شد و `php -l table.php` بدون خطا بود.
