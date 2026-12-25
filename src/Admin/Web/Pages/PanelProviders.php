@@ -33,6 +33,7 @@ final class PanelProviders
     public const ROLE_FIELDS = [
         'priceextravolume' => 'قیمت حجم اضافه (تومان)', 'priceextratime' => 'قیمت روز اضافه (تومان)',
         'pricecustomvolume' => 'قیمت هر گیگ پلن دلخواه', 'pricecustomtime' => 'قیمت هر روز پلن دلخواه',
+        'pricecustomip' => 'قیمت هر IP پلن دلخواه',
         'mainvolume' => 'حداقل حجم پلن دلخواه', 'maxvolume' => 'حداکثر حجم پلن دلخواه',
         'maintime' => 'حداقل مدت پلن دلخواه', 'maxtime' => 'حداکثر مدت پلن دلخواه',
     ];

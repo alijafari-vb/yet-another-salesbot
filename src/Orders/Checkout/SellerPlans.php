@@ -25,27 +25,44 @@ final class SellerPlans
     public static function channel(PDO $db, array $channel): array
     {
         if (!CheckoutChannels::directSupport($channel)) return $channel;
-        $channel['offers'] = self::snapshot($db, $channel, false)['offers'];
+        $state = self::snapshot($db, $channel, false);
+        $channel['offers'] = $state['offers'];
+        $channel['planVersion'] = $state['version'] ?? '';
         return $channel;
+    }
+
+    public static function autoLabel(int $gb, int $days): string
+    {
+        return strtr("{$gb} گیگابایت · {$days} روزه", ['۰','۱','۲','۳','۴','۵','۶','۷','۸','۹']);
+    }
+
+    private static function cleanName($value): string
+    {
+        if (!is_string($value)) throw new DomainException();
+        $name = trim($value);
+        if ($name === '') return '';
+        if (mb_strlen($name) > 60 || preg_match('/[\x00-\x1f\x7f<>]/u', $name)) throw new DomainException();
+        return $name;
     }
 
     private static function snapshot(PDO $db, array $channel, bool $lock): array
     {
         $suffix = $lock ? ' FOR UPDATE' : '';
+        $empty = ['offers' => [], 'version' => '', 'items' => [], 'rates' => [], 'revision' => 0, 'plans' => []];
         $user = $db->prepare('SELECT agent,expire,User_Status FROM user WHERE id=?' . $suffix);
         $user->execute([$channel['registrationOwner']]);
         $row = $user->fetch(PDO::FETCH_ASSOC);
         if (!$row || !isset(ResellerCredit::LEVELS[$row['agent']]) || strtolower($row['User_Status']) === 'block'
             || ($row['expire'] !== null && (int) $row['expire'] <= time())) {
             if ($lock) throw new DomainException();
-            return ['offers' => []];
+            return $empty;
         }
         $read = $db->prepare('SELECT * FROM seller_plan_catalog WHERE tenant_id=? ORDER BY revision DESC LIMIT 1' . $suffix);
         $read->execute([$channel['sellerId']]);
         $stored = $read->fetch(PDO::FETCH_ASSOC);
         if ($stored && (string) $stored['owner_id'] !== (string) $channel['registrationOwner']) {
             if ($lock) throw new DomainException();
-            return ['offers' => []];
+            return $empty;
         }
         $revision = (int) ($stored['revision'] ?? 0);
         $plans = $stored ? json_decode($stored['plans'], true, 6, JSON_THROW_ON_ERROR) : [];
@@ -85,26 +102,52 @@ final class SellerPlans
             if (($rate['binding'] ?? null) !== $plan['binding']) $rate = null;
             $price = $plan['price'];
             $active = false;
+            $loss = false;
+            $label = self::autoLabel((int) ($rate['gb'] ?? 0), (int) ($rate['days'] ?? 0));
+            $renewPrice = $price;
             if ($rate) {
                 $offer = $channel['offers'][$plan['template']];
                 $offer['wholesalePrice'] = $rate['cost'];
                 $offer['finalPrice'] = $price;
-                if (empty($plan['original'])) {
-                    $offer['label'] = strtr("{$rate['gb']} گیگابایت · {$rate['days']} روزه",
-                        ['۰','۱','۲','۳','۴','۵','۶','۷','۸','۹']);
-                    if ($rate['renew'] !== null) $offer['renewalPrice'] = $price;
+                $customName = isset($plan['name']) && is_string($plan['name']) ? trim($plan['name']) : '';
+                if ($customName !== '') {
+                    $label = $customName;
+                } elseif (empty($plan['original'])) {
+                    $label = self::autoLabel((int) $rate['gb'], (int) $rate['days']);
+                } else {
+                    $label = trim((string) ($offer['label'] ?? $label));
                 }
+                if (array_key_exists('renewPrice', $plan)) {
+                    $renewPrice = (int) $plan['renewPrice'];
+                } elseif (!empty($plan['original'])) {
+                    $renewPrice = (int) ($offer['renewalPrice'] ?? $price);
+                }
+                $offer['label'] = $label;
+                if ($rate['renew'] !== null) $offer['renewalPrice'] = $renewPrice;
                 if ($rate['renew'] !== null) $offer['renewalWholesalePrice'] = $rate['renew'];
-                $active = $plan['enabled'] && $price >= $rate['cost']
-                    && ($rate['renew'] === null || $offer['renewalPrice'] >= $rate['renew']);
+                $saleLoss = $price < $rate['cost'];
+                $renewLoss = $rate['renew'] !== null && $renewPrice < $rate['renew'];
+                $loss = $saleLoss || $renewLoss;
+                $active = $plan['enabled'] && !$loss;
                 if ($active) {
                     $offer['managedPlan'] = true;
                     $offer['legacyPlan'] = !empty($plan['legacy']);
                     $offers[$id] = $offer;
                 }
             }
-            $items[] = compact('id','price','active') + ['enabled' => $plan['enabled'],
-                'renewPrice' => $rate ? ($offer['renewalPrice'] ?? null) : null] + ($rate ?? []);
+            $item = compact('id','price','active') + [
+                'enabled' => $plan['enabled'],
+                'renewPrice' => $rate ? ($offer['renewalPrice'] ?? null) : null,
+                'name' => isset($plan['name']) ? (string) $plan['name'] : '',
+                'label' => $label,
+                'loss' => $loss,
+                'needsReview' => $loss && !empty($plan['enabled']),
+            ] + ($rate ?? []);
+            if ($rate) {
+                $item['profit'] = $price - $rate['cost'];
+                $item['renewProfit'] = $rate['renew'] !== null ? $renewPrice - $rate['renew'] : null;
+            }
+            $items[] = $item;
         }
         $version = substr(hash('sha256', json_encode([$channel['sellerId'], $revision, $templates, $plans], JSON_THROW_ON_ERROR)), 0, 16);
         return compact('plans','revision','version','rates','items','offers');
@@ -123,7 +166,8 @@ final class SellerPlans
                     ->execute([$channel['sellerId'], $channel['registrationOwner'], $state['revision'] + 1, json_encode($plans, JSON_THROW_ON_ERROR)]);
                 $state = self::snapshot($db, $channel, true);
             }
-            $public = array_intersect_key($state, array_flip(['version','items','rates']));
+            $public = array_intersect_key($state, array_flip(['version','rateVersion','items','rates']));
+            $public['rateVersion'] = $state['version'];
             foreach (['items','rates'] as $group) {
                 foreach ($public[$group] as $i => $entry) unset($public[$group][$i]['template'], $public[$group][$i]['binding']);
             }
@@ -135,7 +179,7 @@ final class SellerPlans
     {
         $op = $data['planAction'] ?? null;
         $fields = ['planAction','version','id'];
-        if ($op === 'save') $fields = array_merge($fields, ['gb','days','price']);
+        if ($op === 'save') $fields = array_merge($fields, ['gb','days','price','name','renewPrice']);
         if (array_diff(array_keys($data), $fields) || ($data['version'] ?? null) !== $state['version']
             || !is_string($id = $data['id'] ?? null)) throw new DomainException();
         $plans = $state['plans'];
@@ -150,12 +194,23 @@ final class SellerPlans
             foreach (['gb','days','price'] as $field) {
                 if (!is_int($data[$field] ?? null) || $data[$field] < 1 || $data[$field] > 99999999999) throw new DomainException();
             }
+            $name = array_key_exists('name', $data) ? self::cleanName($data['name']) : null;
+            $renewPrice = array_key_exists('renewPrice', $data) ? $data['renewPrice'] : null;
+            if ($renewPrice !== null && (!is_int($renewPrice) || $renewPrice < 1 || $renewPrice > 99999999999)) throw new DomainException();
             foreach ($state['rates'] as $rate) {
                 if ($rate['gb'] !== $data['gb'] || $rate['days'] !== $data['days']) continue;
                 if ($data['price'] < max($rate['cost'], $rate['renew'] ?? 0)) throw new DomainException();
-                $plans[$adding ? count($plans) : $index] = ['id' => $id, 'template' => $rate['template'],
-                    'binding' => $rate['binding'], 'price' => $data['price'],
-                    'legacy' => !$adding && !empty($plans[$index]['legacy']), 'enabled' => $adding || $plans[$index]['enabled']];
+                if ($renewPrice !== null && $renewPrice < ($rate['renew'] ?? $rate['cost'])) throw new DomainException();
+                $entry = ['id' => $id, 'template' => $rate['template'], 'binding' => $rate['binding'],
+                    'price' => $data['price'], 'legacy' => !$adding && !empty($plans[$index]['legacy']),
+                    'enabled' => $adding || $plans[$index]['enabled']];
+                if ($name !== null) {
+                    if ($name !== '') $entry['name'] = $name;
+                } elseif (!$adding && !empty($plans[$index]['name'])) {
+                    $entry['name'] = $plans[$index]['name'];
+                }
+                if ($renewPrice !== null) $entry['renewPrice'] = $renewPrice;
+                $plans[$adding ? count($plans) : $index] = $entry;
                 return $plans;
             }
             throw new DomainException();

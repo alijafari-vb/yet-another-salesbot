@@ -25,7 +25,8 @@ final class CheckoutDraftCache
         if (is_array($snapshot) && ($snapshot['scope'] ?? null) === $scope && ($snapshot['id'] ?? null) === $draftId
             && is_int($snapshot['final_price'] ?? null) && $snapshot['final_price'] > 0
             && is_int($snapshot['expires_at'] ?? null) && $snapshot['expires_at'] > $now) {
-            return ['id' => $draftId, 'final_price' => $snapshot['final_price'], 'expires_at' => $snapshot['expires_at']];
+            return ['id' => $draftId, 'final_price' => $snapshot['final_price'], 'expires_at' => $snapshot['expires_at']]
+                + (isset($snapshot['rate_version']) ? ['rate_version' => $snapshot['rate_version']] : []);
         }
 
         $draft = CheckoutDrafts::find($pdo, $sellerId, $customerId, $draftId);
@@ -33,6 +34,8 @@ final class CheckoutDraftCache
         if ($draft !== null && $draft['expired_at'] === null && (int) $draft['expires_at'] > $now) {
             $snapshot = ['scope' => $scope, 'id' => $draftId, 'final_price' => (int) $draft['final_price'],
                 'expires_at' => (int) $draft['expires_at']];
+            $rateVersion = CheckoutDrafts::rateVersion($draft);
+            if ($rateVersion !== null) $snapshot['rate_version'] = $rateVersion;
             RedisCache::rx_redis_set($scope, json_encode($snapshot, JSON_THROW_ON_ERROR),
                 min(self::MAX_TTL, $snapshot['expires_at'] - $now), $pdo);
         }

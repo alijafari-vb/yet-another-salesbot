@@ -249,7 +249,7 @@ final class CustomDuration
                         }
                         if ($action === 'preview') {
                             $adjusted = \Faoxima\Orders\Pricing\ExchangePricing::fxAdjustBaseToman($unit, $panel, 'custom_volume');
-                            $total = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($state['sample'] * $adjusted, $panel, ['custom_volume', 'custom_time']);
+                            $total = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($state['sample'] * $adjusted, $panel, ['custom_volume', 'custom_time', 'custom_ip']);
                             $message .= ' → مبلغ کل: ' . number_format((float)$total) . ' تومان';
                         }
                         if (!isset(\Faoxima\Orders\Pricing\CustomDuration::fx_duration_tariffs($panel, $g)[$d])) {

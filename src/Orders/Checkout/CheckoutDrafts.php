@@ -65,6 +65,20 @@ final class CheckoutDrafts
         return $read->fetch(PDO::FETCH_ASSOC) ?: null;
     }
 
+    public static function rateVersion(?array $draft): ?string
+    {
+        if (!is_array($draft)) return null;
+        if (isset($draft['rate_version']) && is_string($draft['rate_version']) && $draft['rate_version'] !== '') {
+            return $draft['rate_version'];
+        }
+        if (!isset($draft['delivery_terms']) || !is_string($draft['delivery_terms']) || $draft['delivery_terms'] === '') {
+            return null;
+        }
+        $terms = json_decode($draft['delivery_terms'], true);
+        return is_array($terms) && isset($terms['rateVersion']) && is_string($terms['rateVersion']) && $terms['rateVersion'] !== ''
+            ? $terms['rateVersion'] : null;
+    }
+
     public static function lockActive(PDO $pdo, int $tenantId, string $customerId, int $draftId, int $now): ?array
     {
         if (!$pdo->inTransaction()) {

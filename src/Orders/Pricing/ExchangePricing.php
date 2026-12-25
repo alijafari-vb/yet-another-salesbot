@@ -14,6 +14,7 @@ final class ExchangePricing
             'product'       => 'apply_products',
             'custom_volume' => 'apply_custom_volume',
             'custom_time'   => 'apply_custom_time',
+            'custom_ip'     => 'apply_custom_ip',
             'extra_volume'  => 'apply_extra_volume',
             'extra_time'    => 'apply_extra_time',
         ];
@@ -177,6 +178,7 @@ final class ExchangePricing
             'apply_products'      => '1',
             'apply_custom_volume' => '1',
             'apply_custom_time'   => '1',
+            'apply_custom_ip'     => '1',
             'apply_extra_volume'  => '1',
             'apply_extra_time'    => '1',
             'enabled_at'          => null,
@@ -298,6 +300,14 @@ final class ExchangePricing
             'fetched_at'     => (int) $effective['fetched_at'],
             'stale'          => !empty($effective['stale']),
         ];
+        $context['rate_version'] = substr(hash('sha256', implode('|', [
+            (string) $context['code_panel'], (string) $context['pair'],
+            number_format((float) $context['current_rate'], 4, '.', ''),
+            number_format((float) $context['base_rate'], 4, '.', ''),
+            number_format((float) $context['markup_percent'], 4, '.', ''),
+            (string) $context['round_step'], (string) $context['source'],
+            (string) $context['fetched_at'],
+        ])), 0, 16);
         $GLOBALS['__fx_context_memo'][$memoKey] = $context;
         return $context;
     }
@@ -393,6 +403,7 @@ final class ExchangePricing
             'manual_rate'     => $context['manual'],
             'rate_fetched_at' => $context['fetched_at'],
             'rate_stale'      => $context['stale'],
+            'rate_version'    => $context['rate_version'],
             'created_at'      => time(),
         ], $extra);
     }
@@ -413,7 +424,9 @@ final class ExchangePricing
         }
         $volumeUnit = self::fxPanelRawUnitPrice($panel, 'pricecustomvolume', $agent) ?? 0.0;
         $timeUnit = self::fxPanelRawUnitPrice($panel, 'pricecustomtime', $agent) ?? 0.0;
-        return ((float) $volumeGb * $volumeUnit) + ((float) $days * $timeUnit);
+        $ipUnit = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_ip_raw_price($panel, (string) $agent);
+        $ipLimit = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_ip_limit($panel);
+        return ((float) $volumeGb * $volumeUnit) + ((float) $days * $timeUnit) + ($ipLimit * $ipUnit);
     }
 
     public static function fxStoreInvoiceSnapshot($idInvoice, ?array $snapshot): bool

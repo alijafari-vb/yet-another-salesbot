@@ -74,7 +74,7 @@ final class PurchaseDiscount
                 sendmessage($from_id, $textbotlang['users']['Discount']['notcode'], $backuser, 'HTML');
                 return;
             }
-            $__dv = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, $text, 'buy', (string)($info_product['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), (string)($info_product['category'] ?? ''), $user);
+            $__dv = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, $text, 'buy', (string)($info_product['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), (string)($info_product['category'] ?? ''), $user, false);
             if (empty($__dv['ok'])) {
                 sendmessage($from_id, (string)($__dv['reason'] ?? $textbotlang['Admin']['Discount']['invalidcodedis']), null, 'HTML');
                 return;
@@ -119,21 +119,22 @@ final class PurchaseDiscount
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
-            $fxBuyKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time'] : 'product';
+            $fxBuyKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if ($parts[0] != "customvolume") {
                 $info_product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($info_product, $marzban_list_get, $user['agent'] ?? 'f');
             }
             $info_product['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($info_product['price_product'], $marzban_list_get, $fxBuyKinds);
             $info_productmain = $info_product['price_product'];
-            if ($__dvt === 'free') {
-                $info_product['price_product'] = 0;
-            } elseif ($__dvt === 'amount') {
-                $info_product['price_product'] = $info_product['price_product'] - $__dval;
-            } else {
-                $result = ($__dval / 100) * $info_product['price_product'];
-                $info_product['price_product'] = $info_product['price_product'] - $result;
+            $rxDiscounts = [[
+                'source' => 'code', 'label' => (string) $__dlabel,
+                'type' => (string) $__dvt, 'value' => (float) $__dval,
+            ]];
+            $rxLevel = min(100, max(0, (int) ($user['pricediscount'] ?? 0)));
+            if ($rxLevel > 0) {
+                $rxDiscounts[] = ['source' => 'level', 'label' => 'تخفیف سطح ' . $rxLevel . '٪', 'type' => 'percent', 'value' => $rxLevel];
             }
-            $info_product['price_product'] = round($info_product['price_product']);
+            $rxApplied = \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts((float) $info_product['price_product'], $rxDiscounts);
+            $info_product['price_product'] = round($rxApplied['final']);
             if ($info_product['Service_time'] == 0)
                 $info_product['Service_time'] = $textbotlang['users']['stateus']['Unlimited'];
             if (($marzban_list_get['type'] ?? '') === 'jovadpanel' ? (is_numeric($info_product['Volume_constraint']) && (float) $info_product['Volume_constraint'] === 0.0) : intval($info_product['Volume_constraint']) == 0)

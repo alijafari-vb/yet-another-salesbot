@@ -317,7 +317,7 @@ final class RenewalSelection
                 sendmessage($from_id, $datatextbot['dyn_errors_extend_restart_process'] ?? "❌ خطایی رخ داده است مراحل تمدید را از اول انجام دهید.", $keyboard, 'HTML');
                 return;
             }
-            $fxRenewKinds = $product['code_product'] === "customvolume" ? ['custom_volume', 'custom_time'] : 'product';
+            $fxRenewKinds = $product['code_product'] === "customvolume" ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if ($product['code_product'] !== "customvolume") {
                 $product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($product, $marzban_list_get, $user['agent'] ?? 'f');
             }
@@ -405,7 +405,7 @@ final class RenewalSelection
             }
             $__extendProductRow = \Faoxima\Core\Database\Db::select("product", "*", "code_product", $userdate['code_product'] ?? '', "select");
             $__extendCategory = is_array($__extendProductRow) ? (string)($__extendProductRow['category'] ?? '') : '';
-            $__dv = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, $text, 'extend', (string)($userdate['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), $__extendCategory, $user);
+            $__dv = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, $text, 'extend', (string)($userdate['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), $__extendCategory, $user, false);
             if (empty($__dv['ok'])) {
                 sendmessage($from_id, (string)($__dv['reason'] ?? $textbotlang['Admin']['Discount']['invalidcodedis']), null, 'HTML');
                 return;
@@ -439,7 +439,7 @@ final class RenewalSelection
                 return;
             }
             $fxRenewCustom = ($nameloc['name_product'] == "🛍 حجم دلخواه" || $nameloc['name_product'] == "⚙️ سرویس دلخواه" || \Faoxima\Services\Renewal\Plans::renewalIsCustomCode($userdate['code_product'] ?? ''));
-            $fxRenewKinds = $fxRenewCustom ? ['custom_volume', 'custom_time'] : 'product';
+            $fxRenewKinds = $fxRenewCustom ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if (!$fxRenewCustom && is_array($info_product)) {
                 $info_product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($info_product, $marzban_list_get, $user['agent'] ?? 'f');
             }

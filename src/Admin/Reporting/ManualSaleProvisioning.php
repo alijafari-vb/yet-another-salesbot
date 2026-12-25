@@ -247,7 +247,7 @@ final class ManualSaleProvisioning
             } catch (InvalidArgumentException $error) {
                 continue;
             }
-            $amount = round((float) ExchangePricing::fxFinalizeAmount($base, $panel, ['custom_volume', 'custom_time']));
+            $amount = round((float) ExchangePricing::fxFinalizeAmount($base, $panel, ['custom_volume', 'custom_time', 'custom_ip']));
             if (is_finite($amount) && $amount >= 0 && $amount <= ManualSales::MAX_PRICE) {
                 $prices[$role] = (int) $amount;
             }

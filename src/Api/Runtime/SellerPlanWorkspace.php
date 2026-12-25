@@ -64,11 +64,17 @@ final class SellerPlanWorkspace
         $item = $info['item'];
         $summary = [['label'=>'عملیات','value'=>$op === 'toggle' && !$item['enabled'] ? 'ازسرگیری عرضه' : $label]];
         if ($op === 'save') {
-            if (count($values) !== 3) throw new InvalidArgumentException();
+            if (!in_array(count($values), [3, 4], true)
+                || array_diff(array_keys($values), ['vol','days','sale','name']) !== []) throw new InvalidArgumentException();
             foreach (['vol'=>'gb','days'=>'days','sale'=>'price'] as $field=>$target) {
                 $v = $values[$field] ?? null;
                 if (!is_int($v) || $v < 1 || $v > 99999999999) throw new InvalidArgumentException();
                 $change[$target] = $v;
+            }
+            if (array_key_exists('name', $values)) {
+                if (!is_string($values['name']) || mb_strlen(trim($values['name'])) > 60
+                    || preg_match('/[\x00-\x1f\x7f<>]/u', $values['name'])) throw new InvalidArgumentException();
+                $change['name'] = trim($values['name']);
             }
             $match = null;
             foreach ($state['rates'] as $rate) {
@@ -80,9 +86,15 @@ final class SellerPlanWorkspace
         } elseif ($values !== []) throw new InvalidArgumentException();
         $summary[] = ['label'=>'پلن','value'=>self::title($item)];
         $summary[] = ['label'=>'فروش','value'=>self::money($item['price'])];
-        if (isset($item['cost'])) $summary[] = ['label'=>'هزینهٔ امروز','value'=>self::money($item['cost'])];
-        if (isset($item['renew'])) $summary[] = ['label'=>'تمدید · فروش / هزینه','value'=>
-            self::money($item['renewPrice']).' / '.self::money($item['renew'])];
+        if (isset($item['cost'])) {
+            $summary[] = ['label'=>'هزینهٔ امروز','value'=>self::money($item['cost'])];
+            $summary[] = ['label'=>'سود خرید','value'=>self::signedMoney($item['price'] - $item['cost'])];
+        }
+        if (isset($item['renew'])) {
+            $summary[] = ['label'=>'تمدید · فروش / هزینه','value'=>
+                self::money($item['renewPrice']).' / '.self::money($item['renew'])];
+            $summary[] = ['label'=>'سود تمدید','value'=>self::signedMoney($item['renewPrice'] - $item['renew'])];
+        }
         $body = base64_encode(json_encode([time()+300,$change],JSON_THROW_ON_ERROR));
         return ['route'=>self::EDITOR,'token'=>$body.'.'.hash_hmac('sha256',$body,$key),'summary'=>$summary];
     }
@@ -97,23 +109,34 @@ final class SellerPlanWorkspace
         return self::digits(number_format($value,0,'.','٬')).' تومان';
     }
 
+    private static function signedMoney(int $value): string
+    {
+        return ($value < 0 ? 'زیان ' : 'سود ') . self::money(abs($value));
+    }
+
     private static function title(array $item): string
     {
-        return isset($item['gb']) ? self::digits($item['gb'].' گیگابایت · '.$item['days'].' روزه') : 'مسیر ناموجود';
+        if (!empty($item['name'])) return (string) $item['name'];
+        if (!empty($item['label']) && preg_match('/[0-9۰-۹]/u', (string) $item['label'])) return (string) $item['label'];
+        return isset($item['gb']) ? \Faoxima\Orders\Checkout\SellerPlans::autoLabel((int) $item['gb'], (int) $item['days']) : 'مسیر ناموجود';
     }
 
     private static function products(array $state): array
     {
         $rows = [];
         foreach ($state['items'] as $item) {
-            $status = $item['active'] ? 'فعال' : ($item['enabled'] ? 'عرضه ناممکن' : 'متوقف');
+            $status = $item['active'] ? 'فعال' : (($item['needsReview'] ?? false) ? 'نیازمند بازبینی نرخ' : ($item['enabled'] ? 'عرضه ناممکن' : 'متوقف'));
+            $costLine = isset($item['cost']) ? ' · هزینه '.self::money($item['cost']) : '';
+            if (isset($item['profit'])) $costLine .= ' · '.self::signedMoney($item['profit']);
+            if (isset($item['renew'], $item['renewPrice'])) $costLine .= ' · تمدید '.self::money($item['renewPrice']).' / '.self::money($item['renew']).' · '.self::signedMoney($item['renewPrice'] - $item['renew']);
             $rows[] = ['values'=>['t1'=>self::title($item),
-                't2'=>$status.(isset($item['cost']) ? ' · هزینه '.self::money($item['cost']) : ''),
+                't2'=>$status.$costLine,
                 't3'=>self::money($item['price'])],
                 'actions'=>['n9'=>['kind'=>'open','route'=>self::EDITOR,'id'=>$item['id']]]];
         }
         $create = count($rows)<50 && $state['rates'] ? ['kind'=>'open','route'=>self::EDITOR,'id'=>''] : null;
-        return ['route'=>self::PRODUCTS,'layout'=>'v32','repeat'=>['n9'=>$rows,'n15'=>[],'n21'=>[],'n27'=>[]],
+        return ['route'=>self::PRODUCTS,'layout'=>'v32','rateVersion'=>$state['version'],
+            'repeat'=>['n9'=>$rows,'n15'=>[],'n21'=>[],'n27'=>[]],
             'actions'=>['n5'=>$create],'message'=>$rows ? '' : ($create ? 'هنوز پلنی تعریف نشده است.' : 'نرخ قابل عرضه‌ای وجود ندارد.')];
     }
 
@@ -134,7 +157,10 @@ final class SellerPlanWorkspace
         foreach (['vol'=>'gb','days'=>'days','sale'=>'price'] as $field=>$source) {
             $inputs[$field] = ['integer'=>true,'min'=>1,'max'=>99999999999,'value'=>$item[$source] ?? '','maxLength'=>16];
         }
-        return ['route'=>self::EDITOR,'layout'=>'v32','actions'=>$actions,'inputs'=>$inputs,
+        $inputs['name'] = ['label'=>'نام نمایشی (اختیاری)','required'=>false,'type'=>'text','maxLength'=>60,
+            'value'=>$item['name'] ?? '','placeholder'=>'خالی = نام خودکار حجم و روز'];
+        return ['route'=>self::EDITOR,'layout'=>'v32','rateVersion'=>$state['version'],
+            'actions'=>$actions,'inputs'=>$inputs,
             'states'=>['n24'=>['hidden'=>$adding]],'plan'=>['rates'=>$state['rates'],'item'=>$item]];
     }
 }

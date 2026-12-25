@@ -31,8 +31,18 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
         $agent = (string) ($this->user['agent'] ?? 'f');
         $discountCode = \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code');
         if (!empty($custom)) {
-            $volume = max(0, (int)($custom['volume_gb'] ?? 0));
-            $days = max(0, (int)($custom['time_days'] ?? 0));
+            $quantity = static function ($raw, string $label): int {
+                if (is_bool($raw) || is_array($raw) || is_object($raw) || $raw === null) {
+                    \Faoxima\Api\Runtime\Response::badRequest($label . ' نامعتبر است.');
+                }
+                $text = \Faoxima\Orders\Pricing\ExchangePricing::fxAsciiDigits(is_string($raw) ? trim($raw) : (string) $raw);
+                if ($text === '' || !preg_match('/^\d{1,10}$/D', $text) || (int) $text > 1000000000) {
+                    \Faoxima\Api\Runtime\Response::badRequest($label . ' نامعتبر است.');
+                }
+                return (int) $text;
+            };
+            $volume = $quantity($custom['volume_gb'] ?? null, 'حجم');
+            $days = $quantity($custom['time_days'] ?? null, 'زمان');
             $pricingPanel = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_renew_panel($panel, $agent);
             if ($volume < (\Faoxima\Orders\Pricing\ExchangePricing::fxPanelRawUnitPrice($pricingPanel, 'mainvolume', $agent) ?? 0)
                 || $volume > (\Faoxima\Orders\Pricing\ExchangePricing::fxPanelRawUnitPrice($pricingPanel, 'maxvolume', $agent) ?? 0)
@@ -46,7 +56,7 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
             } catch (InvalidArgumentException $e) {
                 \Faoxima\Api\Runtime\Response::badRequest($e->getMessage());
             }
-            $kinds = ['custom_volume', 'custom_time'];
+            $kinds = ['custom_volume', 'custom_time', 'custom_ip'];
             try {
                 $panel = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_api_quote_panel($panel, $this->user, ['price_product' => $monetary['price'], 'code_product' => 'customvolume',
                     'Volume_constraint' => $volume, 'Service_time' => $days], 'extend', \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code'));
@@ -57,6 +67,12 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
             $rewardBase = (float) $panel['_custom_reward_base'];
             $monetary['price'] = $priceBeforeReward;
             $monetary['fx_quote'] = \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, $kinds);
+            $monetary['ip_limit'] = $monetary['ip_limit'] ?? 0;
+            $monetary['ip_price'] = $monetary['ip_price'] ?? 0;
+            $monetary['breakdown'] = $panel['_custom_quote_breakdown'] ?? null;
+            $monetary['explanation'] = is_array($panel['_custom_quote_breakdown'] ?? null)
+                ? \Faoxima\Orders\Pricing\PriceBreakdown::explain($panel['_custom_quote_breakdown']) : '';
+            $monetary['rate_version'] = $panel['_custom_quote_breakdown']['rate_version'] ?? ($monetary['rate_version'] ?? '');
         } else {
             $code = \Faoxima\Api\Runtime\Input::string($this->data, 'product_code');
             if ($code === '') {
@@ -79,7 +95,7 @@ final class ServiceRenewPreviewHandler extends \Faoxima\Api\Handlers\BaseHandler
             if ($discountCode !== '') {
                 $discount = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(
                     \Faoxima\Api\Runtime\Db::pdo(), $discountCode, 'extend', (string) $product['code_product'],
-                    (string) ($panel['code_panel'] ?? ''), \Faoxima\Orders\Catalog\NameCascades::nmProductCategoryList($product), $this->user
+                    (string) ($panel['code_panel'] ?? ''), \Faoxima\Orders\Catalog\NameCascades::nmProductCategoryList($product), $this->user, false
                 );
                 if (empty($discount['ok'])) {
                     \Faoxima\Api\Runtime\Response::fail(422, (string) ($discount['reason'] ?? 'کد تخفیف نامعتبر است.'));

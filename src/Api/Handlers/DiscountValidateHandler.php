@@ -66,14 +66,33 @@ final class DiscountValidateHandler extends \Faoxima\Api\Handlers\BaseHandler
         $codeCategories = array_values(array_filter(array_map('trim', explode(',', $codeCategory)), function ($v) {
             return $v !== '';
         }));
-        $result = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(\Faoxima\Api\Runtime\Db::pdo(), $code, $section, $codeProduct, $codePanel, $codeCategories, $this->user);
+        $result = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(\Faoxima\Api\Runtime\Db::pdo(), $code, $section, $codeProduct, $codePanel, $codeCategories, $this->user, false);
         if (empty($result['ok'])) {
             \Faoxima\Api\Runtime\Response::fail(422, (string)($result['reason'] ?? '❌ کد تخفیف نامعتبر است.'));
         }
 
         $row = $result['row'];
         $base = \Faoxima\Api\Runtime\Input::int($this->data, 'base_price', 0);
-        $finalPrice = $base > 0 ? (int) round(\Faoxima\Orders\Discounts\DiscountRules::applyToPrice($row, (float)$base)) : null;
+        $level = min(100, max(0, (int) ($this->user['pricediscount'] ?? 0)));
+        $discounts = [[
+            'source' => 'code',
+            'label' => (string) ($result['label'] ?? 'کد تخفیف'),
+            'type' => (string) ($result['value_type'] ?? 'percent'),
+            'value' => (float) ($result['value'] ?? 0),
+        ]];
+        if (!in_array($section, ['time', 'volume', 'charge'], true) && $level > 0) {
+            $discounts[] = ['source' => 'level', 'label' => 'تخفیف سطح ' . $level . '٪', 'type' => 'percent', 'value' => $level];
+        }
+        $applied = $base > 0 ? \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts($base, $discounts) : null;
+        $finalPrice = $applied !== null ? (int) round($applied['final']) : null;
+        $stackedPrice = $finalPrice;
+        if ($base > 0 && !in_array($section, ['time', 'volume', 'charge'], true)) {
+            $withLevel = \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts($base, [
+                $discounts[0],
+                ['source' => 'level', 'label' => 'تخفیف سطح ' . $level . '٪', 'type' => 'percent', 'value' => $level],
+            ]);
+            $stackedPrice = (int) round($withLevel['final']);
+        }
 
         if ($finalPrice !== null && in_array($section, ['time', 'volume'], true) && isset($invoice)) {
             $panel = \Faoxima\Core\Database\Db::select('marzban_panel', '*', 'name_panel', $invoice['Service_location'], 'select');
@@ -99,12 +118,36 @@ final class DiscountValidateHandler extends \Faoxima\Api\Handlers\BaseHandler
             ]);
         }
 
+        $breakdown = null;
+        if ($base > 0 && $applied !== null) {
+            $breakdown = [
+                'base' => $base,
+                'discounts' => $applied['discounts'],
+                'total_discount' => $applied['total_discount'],
+                'final_code' => $finalPrice,
+                'final_stacked' => $stackedPrice,
+                'discount_order' => array_column($applied['discounts'], 'source'),
+                'level_discount_percent' => $level,
+            ];
+        }
         \Faoxima\Api\Runtime\Response::ok([
             'code'        => (string)$result['code'],
             'value_type'  => (string)$result['value_type'],
             'label'       => (string)$result['label'],
             'base_price'  => $base > 0 ? $base : null,
             'final_price' => $finalPrice,
+            'stacked_final_price' => $stackedPrice,
+            'level_discount_percent' => $level,
+            'breakdown'   => $breakdown,
+            'explanation' => $breakdown !== null ? \Faoxima\Orders\Pricing\PriceBreakdown::explain([
+                'base' => $base, 'volume' => ['quantity' => 0, 'unit' => 0, 'amount' => 0],
+                'time' => ['quantity' => 0, 'unit' => 0, 'amount' => 0],
+                'ip' => ['quantity' => 0, 'unit' => 0, 'amount' => 0],
+                'subtotal' => $base, 'subtotal_before_currency' => $base,
+                'currency' => ['enabled' => false, 'version' => '', 'adjustment' => 0, 'multiplier' => 1],
+                'discounts' => $applied['discounts'], 'total_discount' => $applied['total_discount'],
+                'final' => $finalPrice,
+            ]) : '',
             'message'     => "🤩 کد تخفیف معتبر است؛ تخفیف {$result['label']} اعمال می‌شود.",
         ]);
     }

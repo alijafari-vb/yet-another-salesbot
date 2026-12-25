@@ -327,7 +327,7 @@ if (!function_exists('rxShrinkMarzbanPanelRow')) {
     {
         $columns = [
             'remna_api_token', 'xui_api_token',
-            'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime',
+            'priceextravolume', 'priceextratime', 'pricecustomvolume', 'pricecustomtime', 'pricecustomip',
             'mainvolume', 'maxvolume', 'maintime', 'maxtime',
         ];
         try {
@@ -898,6 +898,7 @@ try {
         priceextravolume TEXT NULL,
         pricecustomvolume TEXT NULL,
         pricecustomtime TEXT NULL,
+        pricecustomip TEXT NULL,
         custom_duration_pricing TEXT NULL,
         priceextratime TEXT NULL,
         mainvolume TEXT NULL,
@@ -1156,6 +1157,7 @@ try {
     rxSafeAddColumn($connect, "fx_rate_cache", "stale_notified_at", "INT UNSIGNED NOT NULL DEFAULT 0");
     rxSafeAddColumn($connect, "marzban_panel", "fx_pricing_config", "TEXT NULL");
     rxSafeAddColumn($connect, "marzban_panel", "custom_duration_pricing", "TEXT NULL");
+    rxSafeAddColumn($connect, "marzban_panel", "pricecustomip", "TEXT NULL");
 } catch (Exception $e) {
     error_log('[fx-pricing-migrate] ' . $e->getMessage());
 }

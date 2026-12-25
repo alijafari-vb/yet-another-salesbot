@@ -117,7 +117,7 @@ final class ServiceRenewConfirmHandler extends \Faoxima\Api\Handlers\BaseHandler
             }
         }
 
-        $fxKinds = !empty($custom) ? ['custom_volume', 'custom_time'] : 'product';
+        $fxKinds = !empty($custom) ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
         $fxBasePrice = !empty($custom)
             ? \Faoxima\Orders\Pricing\ExchangePricing::fxCustomBasePrice($panel, $agent, $product['Volume_constraint'] ?? 0, $product['Service_time'] ?? 0)
             : $product['price_product'];
@@ -125,12 +125,14 @@ final class ServiceRenewConfirmHandler extends \Faoxima\Api\Handlers\BaseHandler
             $product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($product, $panel, $this->user['agent'] ?? 'f');
         }
         $product['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($product['price_product'], $panel, $fxKinds);
+        $discountCode = \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code');
         if (!empty($custom)) {
             try {
-                $panel = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_api_quote_panel($panel, $this->user, $product, 'extend', \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code'));
+                $panel = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_api_quote_panel($panel, $this->user, $product, 'extend', $discountCode);
             } catch (InvalidArgumentException $e) {
                 \Faoxima\Api\Runtime\Response::badRequest($e->getMessage());
             }
+            $product['price_product'] = (float) $panel['_custom_quote_total'];
         }
         if (\Faoxima\Orders\Pricing\CustomDuration::fx_custom_quote_context($panel, $fxKinds) !== null && !\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteTokenValid(\Faoxima\Api\Runtime\Input::string($this->data, 'fx_quote'), $panel, $fxKinds)) {
             $fxDisplayPrice = empty($custom)
@@ -138,53 +140,84 @@ final class ServiceRenewConfirmHandler extends \Faoxima\Api\Handlers\BaseHandler
                 : $panel['_custom_quote_total'];
             $changed = \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiObj($fxDisplayPrice, \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, $fxKinds));
             if (!empty($custom)) {
-                $changed['price_per_gb'] = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_resolve($panel, $this->user['agent'] ?? 'f', $product['Volume_constraint'], $product['Service_time'])['price_per_gb'];
+                $resolvedChanged = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_resolve($panel, $this->user['agent'] ?? 'f', $product['Volume_constraint'], $product['Service_time']);
+                $changed['price_per_gb'] = $resolvedChanged['price_per_gb'];
+                $changed['ip_price'] = $resolvedChanged['ip_price'];
                 $changed['duration_pricing'] = \Faoxima\Orders\Pricing\CustomDuration::fx_duration_config($panel, $this->user['agent'] ?? 'f')['enabled'];
+                $changed['breakdown'] = $panel['_custom_quote_breakdown'] ?? null;
+                $changed['explanation'] = is_array($panel['_custom_quote_breakdown'] ?? null)
+                    ? \Faoxima\Orders\Pricing\PriceBreakdown::explain($panel['_custom_quote_breakdown']) : '';
+                $changed['rate_version'] = $resolvedChanged['rate_version'] ?? '';
             }
             \Faoxima\Api\Runtime\Response::fail(409, \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedApiMessage(), $changed);
         }
         $fxListPrice = (float) $product['price_product'];
 
 
-        $discountCode = \Faoxima\Api\Runtime\Input::string($this->data, 'discount_code');
-        if ($discountCode !== '') {
-            $dv = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(\Faoxima\Api\Runtime\Db::pdo(),
-                $discountCode,
-                'extend',
-                (string)($product['code_product'] ?? ''),
-                (string)($panel['code_panel'] ?? ''),
-                \Faoxima\Orders\Catalog\NameCascades::nmProductCategoryList($product),
-                $this->user
-            );
-            if (empty($dv['ok'])) {
-                \Faoxima\Api\Runtime\Response::fail(422, (string)($dv['reason'] ?? \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_invalid_discount_code', '❌ کد تخفیف نامعتبر است.')));
+        $discount = min(100, max(0, (int)($this->user['pricediscount'] ?? 0)));
+        if (empty($custom)) {
+            $discounts = [];
+            $dv = null;
+            if ($discountCode !== '') {
+                $dv = \Faoxima\Orders\Discounts\DiscountRules::validateSellForCategories(\Faoxima\Api\Runtime\Db::pdo(),
+                    $discountCode,
+                    'extend',
+                    (string)($product['code_product'] ?? ''),
+                    (string)($panel['code_panel'] ?? ''),
+                    \Faoxima\Orders\Catalog\NameCascades::nmProductCategoryList($product),
+                    $this->user,
+                    false
+                );
+                if (empty($dv['ok'])) {
+                    \Faoxima\Api\Runtime\Response::fail(422, (string)($dv['reason'] ?? \Faoxima\Telegram\Support\Texts::faoxima_textbot_get('dyn_purchase_invalid_discount_code', '❌ کد تخفیف نامعتبر است.')));
+                }
+                $discounts[] = ['source' => 'code', 'label' => (string) ($dv['label'] ?? 'کد تخفیف'),
+                    'type' => (string) $dv['value_type'], 'value' => (float) $dv['value']];
             }
-            $discPriceBefore = (float)$product['price_product'];
-            $product['price_product'] = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Discounts\DiscountRules::applyToPrice($dv['row'], $discPriceBefore), $panel, $fxKinds);
-            \Faoxima\Orders\Discounts\DiscountRules::logOrderDiscount(\Faoxima\Api\Runtime\Db::pdo(), [
-                'id_user' => $this->user['id'],
-                'id_invoice' => $invoice['id_invoice'] ?? null,
-                'code' => $discountCode,
-                'kind' => 'sell',
-                'value_type' => $dv['value_type'],
-                'value_raw' => $dv['value'],
-                'price_before' => $discPriceBefore,
-                'discount_amount' => $discPriceBefore - (float)$product['price_product'],
-                'price_after' => $product['price_product'],
-                'section' => 'extend',
-            ]);
+            if ($discount > 0) {
+                $discounts[] = ['source' => 'level', 'label' => 'تخفیف سطح ' . $discount . '٪', 'type' => 'percent', 'value' => $discount];
+            }
+            $baseForDiscount = (float) $product['price_product'];
+            if ($discounts !== []) {
+                $appliedProduct = \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts($baseForDiscount, $discounts);
+                $product['price_product'] = $appliedProduct['final'];
+                if ($dv !== null) {
+                    \Faoxima\Orders\Discounts\DiscountRules::logOrderDiscount(\Faoxima\Api\Runtime\Db::pdo(), [
+                        'id_user' => $this->user['id'],
+                        'id_invoice' => $invoice['id_invoice'] ?? null,
+                        'code' => $discountCode,
+                        'kind' => 'sell',
+                        'value_type' => $dv['value_type'],
+                        'value_raw' => $dv['value'],
+                        'price_before' => $baseForDiscount,
+                        'discount_amount' => $appliedProduct['total_discount'],
+                        'price_after' => $product['price_product'],
+                        'section' => 'extend',
+                    ]);
+                }
+            }
+            $finalPrice = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount((float) $product['price_product'], $panel, $fxKinds);
+            $cashbackBase = (float) $product['price_product'];
+        } else {
+            if ($discountCode !== '' || $discount > 0) {
+                \Faoxima\Orders\Discounts\DiscountRules::logOrderDiscount(\Faoxima\Api\Runtime\Db::pdo(), [
+                    'id_user' => $this->user['id'],
+                    'id_invoice' => $invoice['id_invoice'] ?? null,
+                    'code' => $discountCode,
+                    'kind' => 'sell',
+                    'value_type' => 'combined',
+                    'value_raw' => $discount,
+                    'price_before' => (float) $fxBasePrice,
+                    'discount_amount' => max(0, (float) $fxBasePrice - (float) $product['price_product']),
+                    'price_after' => (float) $product['price_product'],
+                    'section' => 'extend',
+                ]);
+            }
+            $finalPrice = (int) round((float) $product['price_product']);
+            $cashbackBase = (float) ($panel['_custom_reward_base'] ?? $product['price_product']);
         }
-
-
-        $discount = (int)($this->user['pricediscount'] ?? 0);
-        $finalPrice = (float)$product['price_product'];
-        if ($discount !== 0) {
-            $finalPrice = $finalPrice - (($finalPrice * $discount) / 100);
-        }
-        $finalPrice = (int) round($finalPrice);
-        $finalPrice = (int) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($finalPrice, $panel, $fxKinds);
         $cashback = \Faoxima\Cashback\RenewalReward::amount(
-            \Faoxima\Api\Runtime\Db::pdo(), $this->user, (float) $product['price_product'], $finalPrice
+            \Faoxima\Api\Runtime\Db::pdo(), $this->user, $cashbackBase, $finalPrice
         );
         $finalPrice -= $cashback;
         $expectedPrice = $this->data['expected_price'] ?? null;
@@ -601,8 +634,18 @@ final class ServiceRenewConfirmHandler extends \Faoxima\Api\Handlers\BaseHandler
 
     private function buildCustomProduct(array $panel, array $custom, string $agent): array
     {
-        $volume = (int)($custom['volume_gb'] ?? 0);
-        $time   = (int)($custom['time_days']  ?? 0);
+        $quantity = static function ($raw, string $label): int {
+            if (is_bool($raw) || is_array($raw) || is_object($raw) || $raw === null) {
+                \Faoxima\Api\Runtime\Response::badRequest($label . ' نامعتبر است.');
+            }
+            $text = \Faoxima\Orders\Pricing\ExchangePricing::fxAsciiDigits(is_string($raw) ? trim($raw) : (string) $raw);
+            if ($text === '' || !preg_match('/^\d{1,10}$/D', $text) || (int) $text > 1000000000) {
+                \Faoxima\Api\Runtime\Response::badRequest($label . ' نامعتبر است.');
+            }
+            return (int) $text;
+        };
+        $volume = $quantity($custom['volume_gb'] ?? null, 'حجم');
+        $time   = $quantity($custom['time_days'] ?? null, 'زمان');
 
         $minVol  = (int) $this->jsonAgentValue($panel['mainvolume'] ?? '', $agent);
         $maxVol  = (int) $this->jsonAgentValue($panel['maxvolume']  ?? '', $agent);

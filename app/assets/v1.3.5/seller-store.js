@@ -387,16 +387,19 @@ function margin(price, cost) {
 
 function showPlans() {
     const { items } = planState;
+    const version = planState.rateVersion || planState.version || '';
     const button = (action, label, index) =>
         `<button type="button" class="btn btn-ghost" data-plan="${action}" data-index="${index}">${label}</button>`;
     content.innerHTML = `<article class="card auth-card"><div class="card-body">
         <h2>پلن‌های فروشگاه</h2>
+        <p class="muted" dir="auto">نسخهٔ نرخ: ${escapeHtml(version)}</p>
         <button type="button" class="btn btn-primary" data-plan="new">افزودن پلن</button>
         ${items.map((item, index) => `<section class="card-body">
-            <h3>${item.cost ? item.gb + ' گیگابایت · ' + item.days + ' روزه' : 'مسیر ناموجود'} · ${item.active ? 'فعال' : 'متوقف'}</h3>
+            <h3>${escapeHtml(item.name || (item.cost ? item.gb + ' گیگابایت · ' + item.days + ' روزه' : 'مسیر ناموجود'))} · ${item.active ? 'فعال' : (item.needsReview ? 'نیازمند بازبینی نرخ' : 'متوقف')}</h3>
             <strong>فروش ${fmtPrice(item.price)}</strong>
             ${item.cost ? `<p>${margin(item.price, item.cost)}</p>` : ''}
             ${item.renew ? `<p>تمدید ${fmtPrice(item.renewPrice)}<br>${margin(item.renewPrice, item.renew)}</p>` : ''}
+            ${item.cost && Number.isInteger(item.renewPrice) && Number.isInteger(item.days) && item.days > 0 ? `<p class="muted">برآورد مصرف: روزانه ${escapeHtml(String(Math.round(item.gb / item.days * 100) / 100))} گیگ · ${item.gb} گیگ در ${item.days} روز</p>` : ''}
             ${item.enabled && !item.active ? '<p role="alert">فروش تا بررسی نرخ و مسیر متوقف است.</p>' : ''}
             <details><summary>ویرایش و مدیریت</summary>
             ${button('edit', 'ویرایش', index)}${button('clone', 'کپی غیرفعال', index)}
@@ -411,9 +414,13 @@ function showPlans() {
 function planEditor(item = {}) {
     const field = (name, label) => `<label class="form-row">${label}
         <input class="seller-link" dir="ltr" name="${name}" inputmode="numeric" maxlength="11" required value="${item[name] ?? ''}"></label>`;
+    const version = planState.rateVersion || planState.version || '';
     content.innerHTML = `<article class="card auth-card"><form class="card-body" data-plan-editor>
         <h2>${item.id ? 'ویرایش پلن' : 'پلن جدید'}</h2>
+        <p class="muted" dir="auto">نسخهٔ نرخ: ${escapeHtml(version)}</p>
         <p>حجم و مدت مجاز · ${planState.rates.map(r => r.gb + ' گیگ، ' + r.days + ' روز').join(' / ') || 'موردی پیدا نشد'}</p>
+        <label class="form-row">نام نمایشی (اختیاری · خالی = نام خودکار)
+            <input class="seller-link" name="name" maxlength="60" autocomplete="off" value="${escapeHtml(item.name || '')}" placeholder="۱۰ گیگ ۳۰ روزه"></label>
         ${field('gb', 'حجم به گیگابایت')}${field('days', 'مدت به روز')}${field('price', 'قیمت فروش و تمدید به تومان')}
         <p aria-live="polite"></p>
         <button class="btn btn-primary" type="submit">ذخیره پلن</button>
@@ -422,15 +429,19 @@ function planEditor(item = {}) {
     const form = content.querySelector('[data-plan-editor]');
     function preview() {
         const input = Object.fromEntries([...new FormData(form)].map(([key, value]) => {
+            if (key === 'name') return [key, String(value || '').trim()];
             const digits = latinDigits(value);
             return [key, /^[0-9]+$/.test(digits) ? Number(digits) : 0];
         }));
         const rate = planState.rates.find(r => r.gb === input.gb && r.days === input.days);
         const valid = rate && input.price >= Math.max(rate.cost, rate.renew || 0);
-        form.querySelector('p[aria-live]').textContent = !rate ? 'حجم و مدت مجاز را وارد کنید.'
-            : !input.price ? 'هزینه خرید ' + fmtPrice(rate.cost)
-            : margin(input.price, rate.cost) + (rate.renew ? ' · تمدید با ' + margin(input.price, rate.renew) : '')
-                + (valid ? '' : ' · قیمت کمتر از هزینه است.');
+        const autoName = rate ? `${input.gb} گیگ ${input.days} روزه` : '';
+        const estimate = rate ? ` · برآورد مصرف: روزانه ${Math.round(input.gb / input.days * 100) / 100} گیگ (${input.gb} گیگ در ${input.days} روز)` : '';
+        form.querySelector('p[aria-live]').textContent = (input.name ? `نام: ${input.name}` : (autoName ? `نام خودکار: ${autoName}` : ''))
+            + (!rate ? ' · حجم و مدت مجاز را وارد کنید.'
+            : !input.price ? ' · هزینه خرید ' + fmtPrice(rate.cost)
+            : ' · ' + margin(input.price, rate.cost) + (rate.renew ? ' · تمدید با ' + margin(input.price, rate.renew) : '')
+                + (valid ? '' : ' · قیمت کمتر از هزینه است.') + estimate);
         form.querySelector('[type=submit]').disabled = !valid;
         return valid && input;
     }

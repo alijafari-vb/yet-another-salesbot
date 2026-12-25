@@ -372,6 +372,7 @@ const YASBScreens = (() => {
     function planEditor(form,actions,model,read) {
         const {item,rates}=model.plan;
         const slot=n=>form.querySelector('[data-slot="n'+n+'"]');
+        const version=model.rateVersion||'';
         if(!item)slot(5).textContent='پلن جدید';
         else {
             if(!item.enabled)slot(27).textContent='ازسرگیری عرضه';
@@ -386,18 +387,23 @@ const YASBScreens = (() => {
             }
         }
         const update=()=>{
-            const {vol,days,sale}=read();
+            const {vol,days,sale,name}=read();
             const rate=rates.find(r=>r.gb===vol&&r.days===days);
             const priced=Number.isSafeInteger(sale)&&sale>0;
             const valid=rate&&priced&&sale>=Math.max(rate.cost,rate.renew||0)&&sale<=99999999999;
             slot(23).disabled=!valid;
-            slot(18).textContent=rate?fa(vol)+' گیگ · '+fa(days)+' روزه':'هزینه پس از تعیین حجم و مدت';
+            const customName=typeof name==='string'?name.trim():'';
+            const autoName=rate?fa(vol)+' گیگ '+fa(days)+' روزه':'';
+            slot(18).textContent=rate?(customName||autoName):'هزینه پس از تعیین حجم و مدت';
             slot(19).hidden=!rate;
             slot(21).textContent=rate?money(rate.cost):'';
             const margin=cost=>(sale>=cost?'سود ':'زیان ')+money(Math.abs(sale-cost));
+            const estimate=rate&&Number.isFinite(vol)&&Number.isFinite(days)&&vol>0&&days>0
+                ? ' · برآورد مصرف: روزانه '+(Math.round(vol/days*100)/100)+' گیگ ('+fa(vol)+' گیگ در '+fa(days)+' روز)' : '';
+            const versionText=version?' · نسخهٔ نرخ: '+version:'';
             slot(22).className='notice '+(valid?'green':rate&&priced?'red':'gold');
             slot(22).textContent=!rate ? (rates.length?'ترکیب‌های مجاز · '+rates.map(r=>fa(r.gb)+' گیگ / '+fa(r.days)+' روز').join('، '):'نرخ فعال موجود نیست.')
-                : !priced?'قیمت فروش را وارد کنید.':margin(rate.cost)+(rate.renew?' · تمدید با قیمت فروش جدید · '+margin(rate.renew):'');
+                : !priced?'قیمت فروش را وارد کنید.'+versionText:margin(rate.cost)+(rate.renew?' · تمدید با قیمت فروش جدید · '+margin(rate.renew):'')+estimate+versionText;
         };
         form.addEventListener('input',update);
         update();

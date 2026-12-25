@@ -93,7 +93,7 @@ const YASBWorkspace = (() => {
         else if (spec.type==='toggle') widget = '<input type="checkbox" name="'+key+'"'+(value===true?' checked':'')+'>';
         else if (key==='message'||key==='reason'||spec.type==='textArea')
             widget = '<textarea maxlength="4000" rows="4"'+attrs+'>'+initial+'</textarea>';
-        else widget = '<input maxlength="160"'+attrs+' value="'+initial+'"'+(numeric.has(key)||spec.type==='integer'?
+        else widget = '<input maxlength="'+(spec.maxLength||160)+'"'+attrs+' value="'+initial+'"'+(spec.placeholder?' placeholder="'+safe(spec.placeholder)+'"':'')+(numeric.has(key)||spec.type==='integer'?
             ' dir="ltr" inputmode="numeric" pattern="[0-9۰-۹٠-٩٬, ]+" data-integer':'')+'>';
         return '<label>'+caption+widget+'</label>';
     }

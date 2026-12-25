@@ -667,7 +667,7 @@ final class CheckoutDraft
                         $channel);
                     return;
                 }
-                [$reference, $offerName, $source, $subscriptionName] = self::quoteRequest($payload);
+                [$reference, $offerName, $source, $subscriptionName, $requestedVersion] = self::quoteRequest($payload);
                 if (!isset($channel['offers'][$offerName])) {
                     Response::notFound();
                 }
@@ -676,7 +676,12 @@ final class CheckoutDraft
                     $customerId = CheckoutInvoices::find($db, $sellerId, $customerId, $source,
                         self::linkedCustomer($db, $name, $channel, $customerId))['customer_id'] ?? $customerId;
                 }
-                $quote = CheckoutOffers::quote($db, $channel, $customerId, $reference, $offerName, $source, time(), $subscriptionName);
+                $quote = CheckoutOffers::quote($db, $channel, $customerId, $reference, $offerName, $source, time(), $subscriptionName, $requestedVersion);
+                if ($quote['status'] === 'stale_version') {
+                    Response::fail(409, 'نرخ تغییر کرده است؛ پیش‌فاکتور را دوباره بگیرید.', [
+                        'code' => 'stale_rate_version', 'rateVersion' => $quote['rateVersion'] ?? null,
+                    ]);
+                }
                 if ($quote['status'] === 'not_found') {
                     Response::notFound();
                 }
@@ -689,8 +694,14 @@ final class CheckoutDraft
                 $draft = $quote['draft'];
             }
 
-            Response::ok(['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
-                'expiresAt' => (int) $draft['expires_at']]);
+            $draftResponse = ['draftId' => (string) $draft['id'], 'finalPrice' => (int) $draft['final_price'],
+                'expiresAt' => (int) $draft['expires_at']];
+            $draftVersion = \Faoxima\Orders\Checkout\CheckoutDrafts::rateVersion($draft);
+            if ($draftVersion !== null) {
+                $draftResponse['rateVersion'] = $draftVersion;
+                $draftResponse['version'] = $draftVersion;
+            }
+            Response::ok($draftResponse);
         } catch (\Faoxima\Orders\Checkout\MembershipUnavailable) {
             Response::fail(503, 'Channel verification unavailable', ['reason'=>'membership_unavailable']);
         } catch (SellerPaymentUnavailable) {
@@ -1058,6 +1069,11 @@ final class CheckoutDraft
         $amount = (int) $invoice['final_price'];
         $summary = ['invoiceId' => $invoice['invoice_id'], 'status' => $status,
             'finalPrice' => $amount, 'expiresAt' => (int) $invoice['expires_at']];
+        $rateVersion = isset($invoice['delivery_terms']) ? \Faoxima\Orders\Checkout\CheckoutDrafts::rateVersion($invoice) : null;
+        if ($rateVersion !== null) {
+            $summary['rateVersion'] = $rateVersion;
+            $summary['version'] = $rateVersion;
+        }
         $manual = !empty($channel['manualCardOnly']);
         $receiptState = array_key_exists('receipt_state', $invoice) ? $invoice['receipt_state'] : null;
         if ($manual || $receiptState !== null) {
@@ -1167,14 +1183,20 @@ final class CheckoutDraft
         $renew = array_key_exists('renewalOf', $payload);
         $source = $payload['renewalOf'] ?? null;
         $label = $payload['subscriptionName'] ?? null;
+        $versionKeys = array_values(array_intersect(['rateVersion', 'version', 'planVersion'], array_keys($payload)));
+        if (count($versionKeys) > 1) Response::badRequest('Only one rate version field is accepted');
+        $rateVersion = $versionKeys === [] ? null : $payload[$versionKeys[0]];
         $nameCount = $label !== null ? 1 : 0;
-        if (count($payload) !== ($renew ? 3 : 2) + $nameCount || !is_string($reference) || $reference === ''
+        $versionCount = $rateVersion !== null ? 1 : 0;
+        if (count($payload) !== ($renew ? 3 : 2) + $nameCount + $versionCount || !is_string($reference) || $reference === ''
             || strlen($reference) > 128 || !is_string($offer) || $offer === ''
             || ($renew && (!is_string($source) || !preg_match('/\A[0-9a-f]{32}\z/', $source)))
             || ($label !== null && ($renew || !is_string($label) || $label === ''
-                || mb_strlen($label) > 38 || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,38}\z/u', $label)))) {
+                || mb_strlen($label) > 38 || !preg_match('/\A[^\x00-\x1f\x7f<>]{1,38}\z/u', $label)))
+            || ($rateVersion !== null && (!is_string($rateVersion) || !preg_match('/\A[a-zA-Z0-9_-]{4,64}\z/', $rateVersion)))) {
             Response::badRequest('A request reference and offer, with an optional subscription invoice, are required');
         }
-        return [$reference, $offer, $source, $label !== null ? trim($label) : null];
+        return [$reference, $offer, $source, $label !== null ? trim($label) : null,
+            $rateVersion !== null ? $rateVersion : null];
     }
 }

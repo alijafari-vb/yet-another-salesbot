@@ -111,12 +111,14 @@ final class ServiceRenewOptionsHandler extends \Faoxima\Api\Handlers\BaseHandler
 
         $customPriceVol  = $this->jsonAgentValue($panel['pricecustomvolume'] ?? '', $agent);
         $customPriceTime = $this->jsonAgentValue($panel['pricecustomtime']   ?? '', $agent);
+        $customPriceIp   = \Faoxima\Orders\Pricing\CustomDuration::fx_custom_ip_raw_price($panel, $agent);
         if ($customPriceVol !== '' && $customPriceVol !== null) {
             $customPriceVol = \Faoxima\Orders\Pricing\ExchangePricing::fxAdjustBaseToman($customPriceVol, $panel, 'custom_volume');
         }
         if ($customPriceTime !== '' && $customPriceTime !== null) {
             $customPriceTime = \Faoxima\Orders\Pricing\ExchangePricing::fxAdjustBaseToman($customPriceTime, $panel, 'custom_time');
         }
+        $customPriceIp = \Faoxima\Orders\Pricing\ExchangePricing::fxAdjustBaseToman($customPriceIp, $panel, 'custom_ip');
         $customStatus    = (string) $this->jsonAgentValue($panel['customvolume'] ?? '', $agent);
         $minVol  = (int) $this->jsonAgentValue($panel['mainvolume'] ?? '', $agent);
         $maxVol  = (int) $this->jsonAgentValue($panel['maxvolume']  ?? '', $agent);
@@ -146,10 +148,11 @@ final class ServiceRenewOptionsHandler extends \Faoxima\Api\Handlers\BaseHandler
             'products'        => $list,
             'show_price'      => $statusShowPrice !== 'offshowprice',
             'discount'        => $userDiscount,
-            'fx_enabled'      => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['product', 'custom_volume', 'custom_time']) !== null,
+            'fx_enabled'      => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['product', 'custom_volume', 'custom_time', 'custom_ip']) !== null,
+            'rate_version'    => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['product', 'custom_volume', 'custom_time', 'custom_ip'])['rate_version'] ?? '',
             'fx_quote'        => [
                 'product' => \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, 'product'),
-                'custom'  => \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, ['custom_volume', 'custom_time']),
+                'custom'  => \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteToken($panel, ['custom_volume', 'custom_time', 'custom_ip']),
             ],
             'balance'         => (float)($this->user['Balance'] ?? 0),
             'custom'          => [
@@ -158,12 +161,15 @@ final class ServiceRenewOptionsHandler extends \Faoxima\Api\Handlers\BaseHandler
                 'duration_tariffs' => \Faoxima\Orders\Pricing\CustomDuration::fx_duration_public_tariffs($panel, $agent),
                 'price_per_gb'   => (int)$customPriceVol,
                 'price_per_day'  => (int)$customPriceTime,
+                'price_per_ip'   => (int)$customPriceIp,
+                'ip_limit'       => \Faoxima\Orders\Pricing\CustomDuration::fx_custom_ip_limit($panel),
+                'rate_version'   => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['custom_volume', 'custom_time', 'custom_ip'])['rate_version'] ?? '',
                 'min_volume_gb'  => $minVol,
                 'max_volume_gb'  => $maxVol,
                 'min_time_days'  => $minTime,
                 'max_time_days'  => $maxTime,
                 'force'          => ($custom_only && !$nationalPanel),
-                'fx_round_step'  => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['custom_volume', 'custom_time'])['round_step'] ?? null,
+                'fx_round_step'  => \Faoxima\Orders\Pricing\ExchangePricing::fxContext($panel, ['custom_volume', 'custom_time', 'custom_ip'])['round_step'] ?? null,
             ],
         ]);
     }

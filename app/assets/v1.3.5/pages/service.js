@@ -1,4 +1,4 @@
-import { durationCardsHtml, bindDurationCards, customPriceSummaryHtml, updateCustomPriceSummary } from '../custom-duration.js?v=1';
+import { durationCardsHtml, bindDurationCards, customPriceSummaryHtml, updateCustomPriceSummary, priceBreakdownHtml } from '../custom-duration.js?v=1';
 import { call, ApiError, configFileUrl } from '../api.js?v=0.0.55';
 import { downloadFromUrl, downloadBlob, dataUriToBlob, decodeDataUriText, isTelegramApp, tgPlatform } from '../download.js?v=0.0.52';
 import {
@@ -1698,7 +1698,8 @@ function renderRenewCustomForm($panel, opts, username, orderId, reload) {
             const blocked = !!r?.obj?.blocked;
             monetary = blocked ? null : pricing;
             updateCustomPriceSummary($summary, { volume: v, days: d, tariff: Number(pricing.price_per_gb), total: Number(pricing.price),
-                state: blocked ? 'error' : 'ready', message: blocked ? (r.obj.text || 'تمدید این اشتراک فعلاً امکان‌پذیر نیست.') : '' });
+                state: blocked ? 'error' : 'ready', message: blocked ? (r.obj.text || 'تمدید این اشتراک فعلاً امکان‌پذیر نیست.') : '',
+                breakdown: pricing.breakdown || null, rateVersion: pricing.rate_version || '' });
             $submit.disabled = blocked;
         } catch (err) {
             if (seq !== priceSeq || !$summary.isConnected) return;
@@ -1762,6 +1763,7 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
                 <span class="kv-value mono">${escapeHtml(m.replace(/<[^>]+>/g,'').trim())}</span>
             </div>`).join('')}
             <div id="rc-preview" class="muted mt-sm" style="font-size:12px;white-space:pre-line">در حال دریافت پیش‌نمایش تمدید…</div>
+            <div id="rc-breakdown">${choice.breakdown ? priceBreakdownHtml(choice.breakdown) : ''}</div>
             <div class="kv">
                 <span class="kv-label">${icon('coin')} مبلغ</span>
                 <span class="kv-value mono accent" style="font-size:18px;font-weight:700" id="rc-amount">${fmtNum(choice.price)} تومان</span>
@@ -1843,7 +1845,13 @@ function renderRenewConfirm($panel, opts, choice, username, orderId, reload) {
                 choice.fx_quote = pobj.pricing.fx_quote || '';
                 choice.price_per_gb = pobj.pricing.price_per_gb;
                 choice.duration_pricing = pobj.pricing.mode === 'duration';
+                choice.breakdown = pobj.pricing.breakdown || choice.breakdown || null;
+                choice.explanation = pobj.pricing.explanation || choice.explanation || '';
+                choice.rate_version = pobj.pricing.rate_version || choice.rate_version || '';
+                const $bd = $host.querySelector('#rc-breakdown');
+                if ($bd && choice.breakdown) $bd.innerHTML = priceBreakdownHtml(choice.breakdown);
                 if (choice.duration_pricing && $preview) $preview.textContent += `\n${choice.time_days} روز · ${choice.volume_gb} گیگ · ${fmtNum(choice.price_per_gb)} تومان به ازای هر گیگ`;
+                if ($preview && choice.explanation) $preview.textContent += `\n${choice.explanation}`;
             }
             payable = Number(pobj.payable ?? (pobj.pricing?.price ?? basePrice));
             if ($amount) $amount.textContent = `${fmtNum(payable)} تومان`;

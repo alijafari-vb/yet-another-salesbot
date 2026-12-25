@@ -1,4 +1,4 @@
-import { durationCardsHtml, bindDurationCards, customPriceSummaryHtml, updateCustomPriceSummary } from '../custom-duration.js?v=1';
+import { durationCardsHtml, bindDurationCards, customPriceSummaryHtml, updateCustomPriceSummary, priceBreakdownHtml } from '../custom-duration.js?v=1';
 import { call } from '../api.js?v=0.0.53';
 import {
     escapeHtml, fmtPrice, fmtIpLimit, fmtSymbolicLimit, skeletonList, emptyState, toast, fmtNumber,
@@ -489,7 +489,8 @@ export async function buy(view) {
                             throw new Error('قیمت معتبر دریافت نشد؛ دوباره تلاش کنید.');
                         }
                         currentQuote = { ...quote, volume, days };
-                        updateCustomPriceSummary($summary, { volume, days, tariff: Number(quote.price_per_gb), total: Number(quote.price), state: 'ready' });
+                        updateCustomPriceSummary($summary, { volume, days, tariff: Number(quote.price_per_gb), total: Number(quote.price),
+                            state: 'ready', breakdown: quote.breakdown || null, rateVersion: quote.rate_version || '' });
                         $pick.disabled = false;
                     } catch (err) {
                         if (seq !== priceFetchSeq || !$summary.isConnected) return;
@@ -516,6 +517,9 @@ export async function buy(view) {
                         price_per_gb: quote.price_per_gb,
                         duration_pricing: quote.duration_pricing,
                         ip_limit: Number(quote.ip_limit) || 0,
+                        breakdown: quote.breakdown || null,
+                        explanation: quote.explanation || '',
+                        rate_version: quote.rate_version || '',
                         custom: true,
                     };
                     draft.customService = { traffic_gb: quote.volume, time_days: quote.days };
@@ -547,6 +551,7 @@ export async function buy(view) {
                 ${(p.hwid_limit_supported && Number(p.hwid_limit) > 0) ? `<div class="kv"><span class="kv-label">${icon('mobileDevice')} محدودیت دستگاه</span><span class="kv-value">${escapeHtml(String(p.hwid_limit))} دستگاه</span></div>` : ''}
                 ${p.duration_pricing ? `<div class="kv"><span class="kv-label">تعرفه هر گیگابایت</span><span class="kv-value" id="buy-tariff">${planNumber.format(p.price_per_gb)} تومان</span></div>` : ''}
                 <div class="kv"><span class="kv-label">${icon('wallet')} مبلغ قابل پرداخت</span><span class="kv-value gold" id="buy-price">${escapeHtml(fmtPrice(p.price))}</span></div>
+                ${p.breakdown ? priceBreakdownHtml(p.breakdown) : ''}
             </div>
 
             ${showUsername ? `
@@ -626,6 +631,9 @@ export async function buy(view) {
                     p.price_per_gb = quoted.obj.price_per_gb;
                     p.duration_pricing = quoted.obj.duration_pricing;
                     p.ip_limit = Number(quoted.obj.ip_limit) || 0;
+                    p.breakdown = quoted.obj.breakdown || p.breakdown;
+                    p.explanation = quoted.obj.explanation || p.explanation;
+                    p.rate_version = quoted.obj.rate_version || p.rate_version;
                     const shownPrice = host.querySelector('#buy-price');
                     if (shownPrice) shownPrice.textContent = fmtPrice(p.price);
                     const shownTariff = host.querySelector('#buy-tariff');

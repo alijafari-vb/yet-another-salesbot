@@ -142,7 +142,7 @@ final class ConfirmPurchase
             if (!array_key_exists('note', $info_product)) {
                 $info_product['note'] = '';
             }
-            $fxBuyKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time'] : 'product';
+            $fxBuyKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if ($parts[0] != "customvolume") {
                 $info_product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($info_product, $marzban_list_get, $user['agent'] ?? 'f');
             }
@@ -155,13 +155,19 @@ final class ConfirmPurchase
                 $priceproduct = $partsdic[1];
                 $fxBuyDiscountKey = \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteContextKey('buy_discount', (string) $user['Processing_value_one']);
                 if (!\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteCheck($from_id, $fxBuyDiscountKey, $priceproduct, $marzban_list_get, $fxBuyKinds)) {
-                    $fxRecheck = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, (string) $partsdic[0], 'buy', (string)($info_product['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), (string)($info_product['category'] ?? ''), $user);
+                    $fxRecheck = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, (string) $partsdic[0], 'buy', (string)($info_product['code_product'] ?? ''), (string)($marzban_list_get['code_panel'] ?? ''), (string)($info_product['category'] ?? ''), $user, false);
                     if (empty($fxRecheck['ok'])) {
                         sendmessage($from_id, (string)($fxRecheck['reason'] ?? $textbotlang['Admin']['Discount']['invalidcodedis']), null, 'HTML');
                         return;
                     }
-                    $fxNewDiscounted = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyDiscountRule(\Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($info_product['price_product'], $marzban_list_get, $fxBuyKinds), (string) $fxRecheck['value_type'], (float) $fxRecheck['value']);
-                    $fxNewDiscounted = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($fxNewDiscounted, $marzban_list_get, $fxBuyKinds);
+                    $fxDiscBase = (float) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($info_product['price_product'], $marzban_list_get, $fxBuyKinds);
+                    $fxDiscList = [[ 'source' => 'code', 'type' => (string) $fxRecheck['value_type'], 'value' => (float) $fxRecheck['value'] ]];
+                    $fxDiscLevel = min(100, max(0, (int) ($user['pricediscount'] ?? 0)));
+                    if ($fxDiscLevel > 0) {
+                        $fxDiscList[] = ['source' => 'level', 'type' => 'percent', 'value' => $fxDiscLevel];
+                    }
+                    $fxApplied = \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts($fxDiscBase, $fxDiscList);
+                    $fxNewDiscounted = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($fxApplied['final'], $marzban_list_get, $fxBuyKinds);
                     \Faoxima\Core\Database\Db::update("user", "Processing_value_four", $partsdic[0] . "_" . $fxNewDiscounted, "id", $from_id);
                     \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteStore($from_id, $fxBuyDiscountKey, $fxNewDiscounted, $marzban_list_get, $fxBuyKinds);
                     $_rx_nav_s = (isset($_rx_nav_styles) && is_array($_rx_nav_styles)) ? $_rx_nav_styles : [];
@@ -206,7 +212,7 @@ final class ConfirmPurchase
                     return;
                 }
             }
-            if (intval($user['pricediscount']) != 0) {
+            if (intval($user['pricediscount']) != 0 && $datain != "confirmandgetserviceDiscount") {
                 $result = ($priceproduct * $user['pricediscount']) / 100;
                 $priceproduct = $priceproduct - $result;
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');

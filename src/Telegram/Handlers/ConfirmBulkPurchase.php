@@ -83,7 +83,7 @@ final class ConfirmBulkPurchase
                 \Faoxima\Telegram\Navigation\Steps::step('home', $from_id);
                 return;
             }
-            $fxBulkKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time'] : 'product';
+            $fxBulkKinds = $parts[0] == "customvolume" ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if ($parts[0] != "customvolume") {
                 $info_product = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($info_product, $marzban_list_get, $user['agent'] ?? 'f');
             }

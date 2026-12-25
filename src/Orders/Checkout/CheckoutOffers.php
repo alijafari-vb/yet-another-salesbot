@@ -10,10 +10,15 @@ final class CheckoutOffers
 {
     /** Resolve the server-side offer for a customer authenticated by the calling channel. */
     public static function quote(PDO $pdo, array $channel, string $customer, string $reference, string $offerName,
-        ?string $source, int $now, ?string $subscriptionName = null): array
+        ?string $source, int $now, ?string $subscriptionName = null, ?string $rateVersion = null): array
     {
         $seller = $channel['sellerId'];
         $offer = $channel['offers'][$offerName] ?? null;
+        $currentVersion = isset($channel['planVersion']) && is_string($channel['planVersion']) && $channel['planVersion'] !== ''
+            ? $channel['planVersion'] : null;
+        if ($rateVersion !== null && $currentVersion !== null && !hash_equals($currentVersion, $rateVersion)) {
+            return ['status' => 'stale_version', 'rateVersion' => $currentVersion];
+        }
         if ($offer === null) {
             return ['status' => 'not_found'];
         }
@@ -42,6 +47,12 @@ final class CheckoutOffers
         }
         $pointsKey = $source === null ? 'loyaltyPoints' : 'renewalLoyaltyPoints';
         if ($subscriptionName !== null && $source === null) $terms['subscriptionName'] = $subscriptionName;
+        if ($currentVersion !== null) {
+            $terms['rateVersion'] = $currentVersion;
+            $terms['version'] = $currentVersion;
+        }
+        if ($wholesale !== null) $terms['costToman'] = (int) $wholesale;
+        if ($source !== null && isset($offer['renewalWholesalePrice'])) $terms['renewCostToman'] = (int) $offer['renewalWholesalePrice'];
         $draft = CheckoutDrafts::open($pdo, $seller, $customer, $reference, $operation, $price, $now, $terms,
             $channel['forappAccount'] ?? null, $wholesale, $offer[$pointsKey] ?? null);
         if ($draft) {

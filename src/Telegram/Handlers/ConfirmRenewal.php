@@ -107,7 +107,7 @@ final class ConfirmRenewal
                 return;
             }
             $fxRenewCustom = ($nameloc['name_product'] == "🛍 حجم دلخواه" || $nameloc['name_product'] == "⚙️ سرویس دلخواه" || \Faoxima\Services\Renewal\Plans::renewalIsCustomCode($userdata['code_product'] ?? ''));
-            $fxRenewKinds = $fxRenewCustom ? ['custom_volume', 'custom_time'] : 'product';
+            $fxRenewKinds = $fxRenewCustom ? ['custom_volume', 'custom_time', 'custom_ip'] : 'product';
             if (!$fxRenewCustom) {
                 $prodcut = \Faoxima\Orders\Pricing\ExchangePricing::fxApplyToProduct($prodcut, $marzban_list_get, $user['agent'] ?? 'f');
             }
@@ -122,12 +122,19 @@ final class ConfirmRenewal
                     $fxRenewDiscounted = true;
                     $fxRenewDiscountKey = \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteContextKey('renew_discount', $fxRenewRef);
                     if (!\Faoxima\Orders\Pricing\ExchangePricing::fxQuoteCheck($from_id, $fxRenewDiscountKey, $pricelastextend, $marzban_list_get, $fxRenewKinds)) {
-                        $fxRecheck = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, (string) $partsdic[1], 'extend', (string) ($userdata['code_product'] ?? ''), (string) ($marzban_list_get['code_panel'] ?? ''), (string) ($prodcut['category'] ?? ''), $user);
+                        $fxRecheck = \Faoxima\Orders\Discounts\DiscountRules::validateSell($pdo, (string) $partsdic[1], 'extend', (string) ($userdata['code_product'] ?? ''), (string) ($marzban_list_get['code_panel'] ?? ''), (string) ($prodcut['category'] ?? ''), $user, false);
                         if (empty($fxRecheck['ok'])) {
                             sendmessage($from_id, (string) ($fxRecheck['reason'] ?? $textbotlang['Admin']['Discount']['invalidcodedis']), null, 'HTML');
                             return;
                         }
-                        $fxNewDiscounted = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount(\Faoxima\Orders\Pricing\ExchangePricing::fxApplyDiscountRule($prodcut['price_product'], (string) $fxRecheck['value_type'], (float) $fxRecheck['value']), $marzban_list_get, $fxRenewKinds);
+                        $fxDiscBase = (float) \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($prodcut['price_product'], $marzban_list_get, $fxRenewKinds);
+                        $fxDiscList = [[ 'source' => 'code', 'type' => (string) $fxRecheck['value_type'], 'value' => (float) $fxRecheck['value'] ]];
+                        $fxDiscLevel = min(100, max(0, (int) ($user['pricediscount'] ?? 0)));
+                        if ($fxDiscLevel > 0) {
+                            $fxDiscList[] = ['source' => 'level', 'type' => 'percent', 'value' => $fxDiscLevel];
+                        }
+                        $fxApplied = \Faoxima\Orders\Pricing\PriceBreakdown::applyDiscounts($fxDiscBase, $fxDiscList);
+                        $fxNewDiscounted = \Faoxima\Orders\Pricing\ExchangePricing::fxFinalizeAmount($fxApplied['final'], $marzban_list_get, $fxRenewKinds);
                         \Faoxima\Core\Database\Db::update("user", "Processing_value_four", "dis_" . $partsdic[1] . "_" . $fxNewDiscounted, "id", $from_id);
                         \Faoxima\Orders\Pricing\ExchangePricing::fxQuoteStore($from_id, $fxRenewDiscountKey, $fxNewDiscounted, $marzban_list_get, $fxRenewKinds);
                         sendmessage($from_id, \Faoxima\Orders\Pricing\ExchangePricing::fxPriceChangedText($fxNewDiscounted) . ($fxRenewCustom ? \Faoxima\Orders\Pricing\CustomDuration::fx_custom_price_text($marzban_list_get, $user['agent'], $userdata['data_limit'], $userdata['time'], $fxNewDiscounted) : ''), json_encode(['inline_keyboard' => [[['text' => $textbotlang['users']['extend']['confirm'], 'callback_data' => "confirmserdiscount"]]]]), 'HTML');
@@ -147,7 +154,7 @@ final class ConfirmRenewal
                     return;
                 }
             }
-            if (intval($user['pricediscount']) != 0) {
+            if (intval($user['pricediscount']) != 0 && !$fxRenewDiscounted) {
                 $result = ($pricelastextend * $user['pricediscount']) / 100;
                 $pricelastextend = $pricelastextend - $result;
                 sendmessage($from_id, sprintf($textbotlang['users']['Discount']['discountapplied'], $user['pricediscount']), null, 'HTML');
