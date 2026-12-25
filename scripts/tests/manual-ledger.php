@@ -138,6 +138,24 @@ if (in_array($argv[1] ?? '', ['pay-worker', 'adjust-worker', 'reverse-worker', '
     exit(0);
 }
 
+if (($argv[1] ?? '') === 'transfer-retry-worker') {
+    [$subId, $toPerson, $key] = array_slice($argv, 2, 3);
+    $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout=10');
+    $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    fwrite(STDOUT, "READY\n");
+    fflush(STDOUT);
+    try {
+        $result = ManualPeople::transferSubscription($pdo, $subId, $toPerson, '10', 'تست تغییر مالک هنگام قفل', $key);
+        $out = ['ok' => true, 'changed' => $result['changed'], 'previous_person_id' => $result['previous_person_id'],
+            'person_id' => $result['person_id']];
+    } catch (Throwable $error) {
+        $out = ['ok' => false, 'class' => $error::class, 'message' => $error->getMessage()];
+    }
+    echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n";
+    exit(0);
+}
+
 if (($argv[1] ?? '') === 'transfer-worker') {
     [$worker, $subA, $subB, $personA, $personB] = array_slice($argv, 2, 6);
     $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_EMULATE_PREPARES => false]);
@@ -401,6 +419,45 @@ checkLedger(ManualSales::find($pdo, $orderA1)['person_id'] === $personA['id']
     && ManualLedger::balance($pdo, $personC['id']) === 0,
     'Subscription transfer keeps historical order debt with the previous person');
 
+// Ownership changed between the hint read and the lock: transfer retries with the new owner.
+$personRetryFrom = ManualPeople::create($pdo, 'انتقال مالک اول', '10');
+$personRetryMid = ManualPeople::create($pdo, 'انتقال مالک میانی', '10');
+$personRetryTo = ManualPeople::create($pdo, 'انتقال مالک مقصد', '10');
+$subRetry = $nextSub();
+$addSubscription($subRetry, 'transfer-retry', $personRetryFrom['id']);
+$retryKey = 'transfer-retry-key';
+$pdo->beginTransaction();
+$retryLock = $pdo->prepare('SELECT id FROM admin_manual_person WHERE id=? FOR UPDATE');
+$retryLock->execute([$personRetryFrom['id']]);
+$retryProcess = proc_open([PHP_BINARY, __FILE__, 'transfer-retry-worker', $subRetry, $personRetryTo['id'], $retryKey],
+    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $retryPipes);
+checkLedger(is_resource($retryProcess), 'Start transfer retry worker');
+fclose($retryPipes[0]);
+stream_set_timeout($retryPipes[1], 5);
+$retryReady = fgets($retryPipes[1]);
+checkLedger(is_string($retryReady) && trim($retryReady) === 'READY', 'Transfer retry worker started');
+usleep(300000);
+$pdo->prepare('UPDATE admin_manual_subscription SET person_id=? WHERE id=?')->execute([$personRetryMid['id'], $subRetry]);
+$pdo->commit();
+$retryOut = trim(stream_get_contents($retryPipes[1]));
+$retryErr = stream_get_contents($retryPipes[2]);
+fclose($retryPipes[1]);
+fclose($retryPipes[2]);
+$retryCode = proc_close($retryProcess);
+$retryResult = json_decode($retryOut, true);
+checkLedger($retryCode === 0 && is_array($retryResult) && !empty($retryResult['ok'])
+    && !empty($retryResult['changed']) && $retryResult['previous_person_id'] === $personRetryMid['id']
+    && $retryResult['person_id'] === $personRetryTo['id']
+    && (string) $pdo->query("SELECT person_id FROM admin_manual_subscription WHERE id=" . $pdo->quote($subRetry))->fetchColumn() === $personRetryTo['id'],
+    'Transfer retries after owner change and records the fresh previous owner ' . $retryOut . ' ' . $retryErr);
+$retryMetaKey = 'transfer:' . substr(hash('sha256', $retryKey), 0, 32);
+$retryMeta = $pdo->prepare('SELECT meta_value FROM admin_manual_ledger_meta WHERE meta_key=?');
+$retryMeta->execute([$retryMetaKey]);
+$retryMetaValue = json_decode((string) $retryMeta->fetchColumn(), true);
+checkLedger(is_array($retryMetaValue) && ($retryMetaValue['previous_person_id'] ?? null) === $personRetryMid['id']
+    && ($retryMetaValue['person_id'] ?? null) === $personRetryTo['id'],
+    'Retried transfer stores the corrected previous owner in ledger metadata');
+
 // Two real connections racing on one person: payment, manual decrease and reversal.
 $personPayRace = ManualPeople::create($pdo, 'همزمانی پرداخت', '10');
 $subPayRace = $nextSub();
@@ -497,18 +554,37 @@ checkLedger(!empty($raceDelSub[0]['ok']) && (int) ($raceDelSub[0]['credit'] ?? -
     && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE order_id=" . $pdo->quote($orderDelSub) . " AND kind='charge_reversal'")->fetchColumn() === 0,
     'Concurrent payment then unconfirmed subscription deletion does not leave a stale-snapshot creditor ' . json_encode($raceDelSub, JSON_UNESCAPED_UNICODE));
 
-// If the resolved order people differ from the pre-locked set, deletion stops instead of guessing.
-$personUnassigned = ManualPeople::create($pdo, 'هم‌زمانی پرونده تغییرکرده', '10');
+// A subscription without an owner or placeholder resolves/creates and locks that placeholder before the transaction.
 $subUnassigned = $nextSub();
 $addSubscription($subUnassigned, 'race-unassigned', null);
 $orderUnassigned = $nextOrder();
 $addOrder($orderUnassigned, $subUnassigned, null, 50000, 'delivered', $now);
-ManualLedger::charge($pdo, $orderUnassigned, $personUnassigned['id'], 50000, '10', 'charge-race-unassigned');
-rejectsLedger(InvalidArgumentException::class, fn () => ManualSaleService::deleteSubscription($pdo, $subUnassigned, null, '10', 'حذف هم‌زمان'));
-checkLedger(ManualSales::subscription($pdo, $subUnassigned) !== null
-    && ManualSales::find($pdo, $orderUnassigned)['state'] === 'delivered'
-    && ManualLedger::balance($pdo, $personUnassigned['id']) === 50000,
-    'Deletion stops when post-lock order people differ from the pre-locked set');
+ManualSaleService::deleteSubscription($pdo, $subUnassigned, null, '10', 'حذف اشتراک بدون شخص');
+$placeholderUnassigned = ManualPeople::byCreateKey($pdo, 'mig:subscription:' . $subUnassigned);
+checkLedger($placeholderUnassigned !== null && (int) $placeholderUnassigned['needs_naming'] === 1
+    && ManualSales::subscription($pdo, $subUnassigned) === null
+    && ManualSales::find($pdo, $orderUnassigned, includeDeleted: true)['state'] === 'deleted',
+    'Subscription deletion resolves and locks a newly created placeholder instead of false conflict');
+
+// The legacy subscription-person link is resolved before locking too.
+$pdo->exec("CREATE TABLE IF NOT EXISTS admin_manual_subscription_person (
+    subscription_id CHAR(16) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    person_id CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    actor_id VARCHAR(32) NOT NULL, linked_at BIGINT UNSIGNED NOT NULL) ENGINE=InnoDB");
+$personLinked = ManualPeople::create($pdo, 'مشتری پیوند قدیمی', '10');
+$subLinked = $nextSub();
+$addSubscription($subLinked, 'race-linked', null);
+$orderLinked = $nextOrder();
+$addOrder($orderLinked, $subLinked, null, 60000, 'delivered', $now);
+$pdo->prepare('INSERT INTO admin_manual_subscription_person (subscription_id,person_id,actor_id,linked_at) VALUES (?,?,?,?)')
+    ->execute([$subLinked, $personLinked['id'], '10', $now]);
+ManualLedger::charge($pdo, $orderLinked, $personLinked['id'], 60000, '10', 'charge-race-linked');
+ManualSaleService::deleteSubscription($pdo, $subLinked, null, '10', 'حذف اشتراک با پیوند قدیمی');
+checkLedger(ManualSales::subscription($pdo, $subLinked) === null
+    && ManualSales::find($pdo, $orderLinked, includeDeleted: true)['state'] === 'deleted'
+    && ManualLedger::balance($pdo, $personLinked['id']) === 0
+    && (int) $pdo->query("SELECT COUNT(*) FROM admin_manual_ledger WHERE order_id=" . $pdo->quote($orderLinked) . " AND kind='charge_reversal'")->fetchColumn() === 1,
+    'Subscription deletion follows the legacy subscription-person link before locking');
 
 // Writing stops while the shared receipt control is paused and reinstall preserves the pause.
 $pausedBalance = ManualLedger::balance($pdo, $personC['id']);
